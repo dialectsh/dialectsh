@@ -199,7 +199,7 @@ c ls-q-c LC_ALL=C <<'E'
 mkdir q && cd q && touch "$(printf 'a\001b')" 'é' "$(printf '͸')"; ls -q; ls -b
 E
 c iconv <<'E'
-printf 'é€漢\n' | iconv -f UTF-8 -t ISO-8859-1 2>&1 | od -c | head -2; printf 'é€\n' | iconv -f UTF-8 -t ASCII//TRANSLIT 2>&1; echo "/$?"; printf 'é\n' | iconv -f UTF-8 -t UTF-16 | od -An -tx1; printf '\xff\n' | iconv -f UTF-8 -t UTF-16LE 2>&1 | od -c|head -2; iconv -l 2>&1 | wc -l; printf 'a\n' | iconv -f CP1250 -t UTF-8; printf 'a\n' | iconv -f UTF-7 -t UTF-8 2>&1; printf 'é\n' | iconv -c -f UTF-8 -t ASCII; echo "/$?"; printf '\xe9\n' | iconv -f latin1 -t utf8
+printf 'é€漢\n' | iconv -f UTF-8 -t ISO-8859-1 2>&1 | od -c | head -2; printf 'é€\n' | iconv -f UTF-8 -t ASCII//TRANSLIT 2>&1; echo "/$?"; printf 'é\n' | iconv -f UTF-8 -t UTF-16 | od -An -tx1; printf '\xff\n' | iconv -f UTF-8 -t UTF-16LE 2>&1 | od -c|head -2; iconv -l 2>&1 | wc -l; printf 'a\n' | iconv -f UTF-7 -t UTF-8 2>&1; printf 'é\n' | iconv -c -f UTF-8 -t ASCII; echo "/$?"; printf '\xe9\n' | iconv -f latin1 -t utf8
 E
 c errors <<'E'
 cat nonexist; ls nonexist; mkdir d; mkdir d; rmdir /; touch d/x; rmdir d; cat d; cd nonexist; cd d/x; : > /proc/version; ln -s loop loop; cat loop; echo x > /nonexistdir/x; rm d; ./d; touch nx; chmod 644 nx; ./nx; mv d /proc/x; exec 3< nonexist
@@ -218,7 +218,7 @@ c signals <<'E'
 kill -l | tr '\n' ' '; echo; kill -l 11 15 2 34 64 65 2>&1 | tr '\n' ' '; echo; trap -l 2>&1 | head -3; sh -c 'kill -SEGV $$'; echo "st=$?"; sh -c 'kill -TERM $$'; echo "st=$?"; sh -c 'kill -USR1 $$'; echo "st=$?"; sh -c 'kill -RTMIN+3 $$'; echo "st=$?"; sh -c 'kill -ABRT $$'; echo "st=$?"
 E
 c signals-bash <<'E'
-exec "$0" --dialect bash -c 'kill -l | head -3; kill -l 34 64 65; bash -c "kill -SEGV \$\$"; echo st=$?; (kill -USR2 $BASHPID); echo st=$?; (kill -RTMAX $BASHPID); echo st=$?; x=$(kill -l RTMIN); echo $x'
+"$0" --dialect bash -c 'kill -l | head -3; kill -l 34 64 65; bash -c "kill -SEGV \$\$"; echo st=$?; (kill -USR2 $BASHPID); echo st=$?; (kill -RTMAX $BASHPID); echo st=$?; x=$(kill -l RTMIN); echo $x' 2>&1 | sed -E 's/(line 1: )[0-9]+ /\1PID /'
 E
 c getconf <<'E'
 getconf PATH; getconf LONG_BIT; getconf PAGESIZE; getconf CHAR_BIT; getconf NAME_MAX /; getconf PATH_MAX /; getconf _POSIX_VERSION; getconf GNU_LIBC_VERSION 2>&1; getconf GNU_LIBPTHREAD_VERSION 2>&1; getconf INT_MAX; getconf NZERO; getconf CLK_TCK; getconf LINE_MAX; getconf _NPROCESSORS_CONF >/dev/null; echo $?

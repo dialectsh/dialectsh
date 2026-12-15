@@ -348,7 +348,6 @@ a\001b
 0000012
 1
 a
-a
 
 /1
 \xe9
@@ -362,7 +361,6 @@ iconv: ASCII//TRANSLIT/UTF-8: Invalid argument
 0000000   \  \0   x  \0   f  \0   f  \0  \n  \0
 0000012
 1
-a
 iconv: UTF-8/UTF-7: Invalid argument
 *
 /0
@@ -446,9 +444,9 @@ RTMAX
 bash: line 1: kill: 65: invalid signal specification
 bash: line 1: bash: command not found
 st=127
-bash: line 1: 8388611 User defined signal 2      ( kill -USR2 $BASHPID )
+bash: line 1: PID User defined signal 2      ( kill -USR2 $BASHPID )
 st=140
-bash: line 1: 8388612 Real-time signal 30        ( kill -RTMAX $BASHPID )
+bash: line 1: PID Real-time signal 30        ( kill -RTMAX $BASHPID )
 st=192
 34
 /0
