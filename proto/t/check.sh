@@ -72,6 +72,7 @@ suite values sh "$P"/t/dsh/values.sh "$D"
 suite membudget sh "$P"/t/membudget.sh "$D"
 suite release sh "$P"/t/release.sh "$D"
 suite usand sh "$P"/t/usand.sh
+suite drift sh "$P"/t/drift.sh "$D"
 suite blocks "$D" --dialect lua "$P"/t/dsh/blocks.lua
 suite sanitize "$D" --dialect lua "$P"/t/dsh/sanitize.lua
 suite prompt env PROTO="$PWD" "$D" --dialect lua "$P"/t/dsh/prompt.lua

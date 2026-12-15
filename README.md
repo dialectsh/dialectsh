@@ -144,7 +144,7 @@ cd proto
 t/check.sh                       # tests build/dialectsh; or t/check.sh path/to/dialectsh
 ```
 
-It runs 14 suites and prints one line for each, then `check: 14 suites, ok=14 bad=0 skip=0`. It takes a few
+It runs 15 suites and prints one line for each, then `check: 15 suites, ok=15 bad=0 skip=0`. It takes a few
 minutes, and a failed suite's log is in `check-logs/` beside the tested binary (`build/check-logs/` for the default `build/dialectsh`), or in the directory named by `CHECK_LOGS`. Besides the build packages, the tests need the usual
 base utilities of a distribution (`timeout`, `mktemp`, `awk`, `sed`), `git` for the interactive-prompt suite, and
 `tzdata` for the time zone cases. They were run on Debian 13 and Ubuntu 24.04 with `git` and `tzdata` added.

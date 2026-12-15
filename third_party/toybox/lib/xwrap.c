@@ -925,7 +925,7 @@ double xstrtod(char *s)
 
   errno = 0;
   d = strtod(s, &end);
-  if (!errno && *end) errno = E2BIG;
+  if (end == s || *end) error_exit("invalid floating point argument: '%s'", s);
   if (errno) perror_exit("strtod %s", s);
 
   return d;

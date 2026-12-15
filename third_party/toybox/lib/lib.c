@@ -298,9 +298,17 @@ struct string_list *find_in_path(char *path, char *filename)
 
 long long estrtol(char *str, char **end, int base)
 {
-  errno = 0;
+  char *e;
+  long long l;
 
-  return strtoll(str, end, base);
+  errno = 0;
+  l = strtoll(str, &e, base);
+  // musl sets EINVAL when nothing was converted, glibc does not: callers look at
+  // the end pointer for that, so every C library gives the same diagnostic
+  if (errno == EINVAL && e == str) errno = 0;
+  if (end) *end = e;
+
+  return l;
 }
 
 long long xstrtol(char *str, char **end, int base)

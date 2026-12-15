@@ -143,6 +143,7 @@ void date_main(void)
   char *setdate = *toys.optargs, *format_string = "%a %b %e %H:%M:%S %Z %Y",
     *tz = NULL;
   time_t t;
+  struct tm *tm;
 
   if (FLAG(I)) {
     char *iso_formats[] = {"%F","%FT%H%:z","%FT%R%:z","%FT%T%:z","%FT%T,%N%:z"};
@@ -199,7 +200,8 @@ void date_main(void)
     if (settimeofday(&tv, NULL) < 0) perror_msg("cannot set date");
   }
 
-  puts_time(format_string, localtime(&t));
+  if (!(tm = localtime(&t))) error_exit("time %lld is out of range", (long long)t);
+  puts_time(format_string, tm);
 
   if (FLAG(u)) {
     if (tz) setenv("TZ", tz, 1);
