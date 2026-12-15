@@ -616,8 +616,8 @@ E
 # process. A 60 MB environment is copied for each job under a 1.2 GB limit;
 # also without a policy (trusted). A launch may also pass and the stage fail later for want of memory (building its
 # command's environment in its own state, or with no account at all): that is the job's launch failure, at wait()
-# Under --untrusted=3 the copy may instead fail in the runtime's own state (seen on a CI runner): caught as
-# "not enough memory on the runtime's side of the script", the script goes on.
+# The copy may instead fail in the runtime's own state or the script's (seen on CI runners, with and without a
+# policy): caught as "not enough memory" (on the runtime's side of the script, or bare), the script goes on.
 cat > mem.dsh <<'E'
 env["BIG"] = "x".repeat(60000000)
 val js = []
@@ -634,7 +634,7 @@ strands=$(env -u DSH_POLICY -u DSH_UNTRUSTED "${STRANDS_BIN:-$D}" --dialect lua 
 for m in policy trusted; do
   if [ "$strands" = processes ]; then echo "skip strand-nomem-$m (unshare refused: strands are processes, outside this memory limit)"; continue; fi
   got=$(if [ $m = trusted ]; then unset DSH_POLICY; fi; ulimit -c 0; ulimit -v 1200000; DSH_NOTRACE=1 timeout -k 2 60 "$D" $DF mem.dsh 2>&1 </dev/null; echo "/$?")
-  case $(printf %s "$got" | tr '\n' ' ') in "caught "*"cannot create strand: "*" alive /0"|"caught not enough memory on the runtime's side of the script: "*" alive /0"|"started late alive /0") echo "ok strand-nomem-$m" ;; *) echo "BAD strand-nomem-$m: $got"; bad=1 ;; esac; done
+  case $(printf %s "$got" | tr '\n' ' ') in "caught "*"cannot create strand: "*" alive /0"|"caught not enough memory"*" alive /0"|"started late alive /0") echo "ok strand-nomem-$m" ;; *) echo "BAD strand-nomem-$m: $got"; bad=1 ;; esac; done
 # a command whose own environment is larger than its stage kept for it fails after start(): at wait() when waited,
 # and a job nobody waited for says so at the end
 printf '%s\n' 'R.limits = {memory = 48 << 20} R.hooks[1] = function(S, ev) end' > p48.lua
