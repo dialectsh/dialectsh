@@ -1,0 +1,178 @@
+# bash
+
+**Status: experimental.** `dialectsh-bash` runs GNU bash 5.3 scripts.
+
+```console
+$ dialectsh-bash script.sh args
+$ dialectsh-bash -c 'declare -A m=([x]=1 [y]=2); echo "${#m[@]} keys, BASH_VERSION=$BASH_VERSION"'
+2 keys, BASH_VERSION=5.3.0(1)-release
+$ dialectsh-bash --version | head -n 1
+dialectsh 0.1 (GNU bash 5.3 compatible)
+```
+
+A link named `bash` runs the same mode, and so does `dialectsh --dialect bash`. `BASH_VERSION` and `BASH_VERSINFO`
+keep bash's values, so scripts that test them still work. `DIALECTSH_VERSION` is always set, so a script can tell
+which shell it is in.
+
+`dialectsh-bash --dump TEXT` prints the compiled Lua without running the script. Omitting `TEXT` is a usage
+error (status 2), even when standard input contains a script.
+
+## What works
+
+The bash language beyond POSIX:
+
+- indexed and associative arrays, namerefs, `local`, `declare` and its attributes;
+- `[[ ]]` with `=~` and `BASH_REMATCH`, `extglob`, brace expansion;
+- process substitution, `coproc` (including `n=$(wc -l <&"${COPROC[0]}")`), `mapfile`, `printf -v`;
+- `trap` with `DEBUG`, `ERR` and `RETURN`, `set -euo pipefail`, `PIPESTATUS`, `xtrace`, the `FUNCNAME` and
+  `BASH_SOURCE` frames. A `CHLD` trap can run commands without triggering itself recursively
+  or replacing the interrupted pipeline's `PIPESTATUS`. When a foreground external command
+  finishes, its `CHLD` trap sees the command's exit status in `$?`. For `! command`, the trap sees
+  the negated status in `$?` and the command's original status in `PIPESTATUS[0]`.
+  A background job's `CHLD` trap during `wait` sees the status from before `wait`, even with `! wait`.
+- bash's error messages.
+
+If a rename removes the logical path to the working directory, a relative `cd` in the default
+bash mode can still enter a subdirectory from the open working directory and update `PWD`.
+
+A background pipeline inherits standard input. Without job control, a single background command
+normally reads from `/dev/null` after expanding its arguments and prefix assignments. These expansions
+see the inherited input even when a `DEBUG` trap runs first. When a background brace group or loop
+redirects its own input, a single background command started inside it normally reads from `/dev/null`.
+This also holds when `time` or `!` precedes the group or loop.
+A standalone `{ ...; } >log &` or `( ... ) >log &` keeps the job's redirections in effect for its
+`EXIT` trap. Redirections inside the group still end with the command they apply to.
+
+In `producer | { ...; } &`, the final group runs in the job process,
+so a signal sent to `$!` reaches traps set by that group. With `pipefail`, `wait "$!"` reports the
+rightmost failure even when the group ends with `exec`. The group's `EXIT` trap does not run when it
+ends normally; a `( )` as the final stage does run its own. Descriptors the group saved from its input are
+closed when it ends, so the producer does not block on them.
+
+Command and process substitutions in background jobs run their full command lists. Each simultaneous
+process substitution gets a separate descriptor. If no descriptor is available, expansion fails.
+
+A script starting with `#!/bin/bash -l` runs as a login shell. If dialectsh rejects a shebang option,
+the script returns a nonzero status to its caller before running its body.
+Use LF line endings. In a CRLF `#!/bin/bash` line the carriage return belongs to the interpreter name.
+Linux passes the text after the interpreter as one argument. Use `#!/usr/bin/env -S bash -e`
+to split it. Without `-S`, `env` looks for a program named `bash -e`.
+
+When a sourced file returns a nonzero status with `return`, the caller's `ERR` trap sees that status
+in `$?` and the `source` or `.` command in `BASH_COMMAND`.
+
+`read` ignores positive timeouts from `-t` or `TMOUT` on regular files. `read -t 0` checks for input
+without consuming it.
+
+On a seekable regular file, `mapfile -n 5000 rows` reads in blocks and leaves the next row for the next
+read. With a callback (`-C`), it reads one line at a time so the callback can read from the same input.
+
+A pathname pattern ending in `/`, such as `*/build/`, matches only directories,
+including symbolic links to directories. Each match keeps the trailing slash.
+The same rule applies to `compgen -G '*/build/'`.
+
+With `shopt -s globstar`, `GLOBIGNORE=src` excludes `src` itself from the results of `**`.
+It still lets `**/*.c` find `src/main.c`. Use `GLOBIGNORE='src/*'` to exclude paths under `src`.
+
+At a terminal, running `bash --noprofile --norc` or `sh` from the interactive prompt opens another
+interactive shell. A script file or `-c` command still runs in batch mode by default.
+Interactive bash uses dialectsh's line editor with a subset of readline's Emacs keys. It supports
+`PS1`, `PS2` and `PROMPT_COMMAND`, and keeps bash's history list and file.
+If `HISTTIMEFORMAT` is set and the file starts with a `#<seconds>` timestamp, each timestamp starts a new
+entry. Recall and `HISTFILESIZE` keep the lines of a multiline entry together. If `history -r` cannot open
+or read the file, it returns status 1 and the prompt remains usable. In a noninteractive shell,
+`history -r` reads each nonempty command line separately unless the script itself assigns
+`HISTTIMEFORMAT`. A command-local assignment such as `HISTTIMEFORMAT="%F " history -r hist`
+also groups entries. Inheriting the variable alone leaves the lines separate.
+
+`history -a [file]` counts unsaved entries and appends that many entries from the end of the current list.
+Append before importing with `history -r`. In a script with one pending entry, importing a file containing
+`echo imported` and then appending to it leaves two copies of `echo imported` in the file.
+
+`history -w [file]` writes the whole list. It follows symbolic links, preserving the link even if the
+target cannot be created. It replaces regular files by rename and writes directly to a named pipe.
+Writing a copy to another file leaves entries pending for the normal save to `HISTFILE` at exit.
+Neither `-a` nor `-w` trims the file to `HISTFILESIZE`. That limit applies when the shell loads and saves `HISTFILE`.
+
+`history -c` clears the list and restarts numbering at 1, even after `HISTSIZE` has dropped older entries.
+In a bracketed paste, complete commands on different lines get separate history entries,
+even with a comment or blank line between them.
+Lines that continue a command stay together, including here-document bodies.
+
+With history expansion on (`set -H`), `!1:s/old/new version/:p` previews a substitution without running
+the command. Later commands in the same paste still run. A missing match or an unknown modifier
+stops expansion. Use `:q` to quote the selected text
+as one shell word. If entry 1 contains `foo`, both `!1:gs/foo/bar/` and a subsequent `!1:gs//baz/` replace every `foo`.
+An empty search without a previous substitution is an error.
+
+History expansion leaves here-document bodies and single-quoted text intact across input lines and
+respects single quotes inside `$(...)` until the matching `)`. A `case` pattern's closing `)` can end
+that quote context early. For example, after `echo prior`, the command
+`echo "$(case x in x) echo '!!';; esac)"` prints `echo prior`.
+With `interactive_comments` on, expansion skips comments through
+the end of the line. The `!` in `echo Done!; echo after` is literal. The `!` in `${!name}` and
+`${!array[@]}` belongs to parameter expansion.
+
+With job control, Ctrl-Z stops a single foreground command such as `cat >notes` or `grep -P hi >one` that reads from the terminal.
+This includes executable shell scripts such as `./ask` with a `#!/bin/sh` line. Scripts held open
+for an execution policy run in-process and cannot be stopped with Ctrl-Z.
+A reader resumed with `bg` stops again when it tries to read from the terminal.
+The most recently stopped job gets `+` in `jobs` and is the default for `fg` and `bg`.
+The listing includes output redirections so you can distinguish `grep hi >one` from `grep hi >two`.
+Ctrl-C during `wait %1` returns status 130 and leaves the background jobs running.
+
+Ctrl-E moves to the end of the line without accepting a suggestion. At the end of the line, press Right,
+End or Ctrl-F to accept it. Moving the cursor in a recalled command keeps your draft available with Down
+or Ctrl-N. `Alt-.` and `Alt-_` use the same word boundaries as history expansion, so `Q1\ report.txt` and
+`$(echo filename)` each stay together.
+At each new prompt these keys start with the latest history entry. Press again to go back through earlier entries.
+
+Alt-# prefixes each line with `#` and accepts the input immediately. With `interactive_comments` on,
+this comments out a command at a fresh prompt. Alt-t transposes words. Ctrl-Space sets the mark,
+which starts at the beginning of the line. Ctrl-X Ctrl-X exchanges the cursor and mark.
+Ctrl-O accepts the current line. After a history recall, including reverse search or an edited recall, it brings up
+the following entry at the next prompt, or repeats the newest entry with your edits if you recalled that one.
+This also works when adding the command evicts the recalled entry under `HISTSIZE=1`. Numeric arguments, keyboard
+macros, yank-pop and edit-and-execute-command have no bindings.
+
+Tab completion keeps `!` literal in filenames even if you started the name with a double quote. The editor
+preserves the terminal's echo setting across prompts and on exit. Changes made in line mode with
+`stty echo` or `stty -echo` persist. With echo off, the prompt stays visible and the editor hides
+the input, suggestions and menus. History settings still apply.
+
+## Measured
+
+269 differential cases, written by this project. Each one runs under GNU bash 5.3.20 and under dialectsh-bash, and
+stdout, stderr, the exit status and the files left behind must all match. All 269 are identical (measured 2026-12-13,
+development build of the 0.1 code, openSUSE Tumbleweed host).
+
+This says that the cases no longer find a difference. It does not say that a bash script picked at random will run,
+and bash's own test suite has not been run.
+
+The command, from the harness directory: `sh t/bash/run.sh` (it uses `/usr/bin/bash` as the reference). The
+harness is not in this repository; it is in the compatibility repository, [dialectsh/dialectsh-tests](https://github.com/dialectsh/dialectsh-tests).
+
+## Refused
+
+These stop with a message rather than doing something different:
+
+- restricted mode (`bash -r`, `set -r`);
+- loadable builtins (`enable -f`);
+- `history -p` (history expansion, including `^old^new^`) and `history -n`. The `-p` operation fails
+  before printing any arguments, even plain text.
+- `bind -x` and key macros such as `bind 'Control-o: "echo hello"'` in interactive shells.
+  This includes key sequences containing an escaped quote, such as `bind '"\C-x\"": "hello"'`.
+  Other `bind` settings have no effect. The editor does not read `~/.inputrc`.
+- `suspend` at a terminal.
+
+```console
+$ dialectsh-bash -r -c 'echo hi'
+bash: restricted mode (-r) is not supported by dialectsh
+```
+
+## Known differences
+
+- At a terminal, programmable completion (`complete -F` and the like at the prompt) and vi keys are not built.
+  `read` ignores `-e`, `-E` and the initial text supplied with `-i`.
+- The utilities are dialectsh's own (from toybox), not GNU coreutils. See [sh](sh.md#known-differences).
+- `$$` is the single dialectsh process and `$PPID` its parent, because subshells are threads, not forks.

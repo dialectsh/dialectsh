@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: MIT
+# embed.lst: what a release build (DSH_RELEASE=1) carries inside the binary, read by core/mkembed.lua.
+# One line per source directory: the directory (from proto/), the name its files have under the library root, and
+# optionally a build switch that must not be 0 (a build.sh environment variable; unset counts as its default, 1).
+# Every *.lua file under the directory goes in, each one zstd frame against a shared dictionary (DSH_EMBEDZ=0: as it is); a
+# symbolic link, or in a git work tree a file git does not track, stops the build. The names are the paths the
+# Lua library already uses below DSH_LIB, so a development build (files on disk) and a release build read the same names.
+lib                             .

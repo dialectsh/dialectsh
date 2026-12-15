@@ -1,0 +1,516 @@
+# How dialectsh works
+
+dialectsh is one process that runs many shell languages. This page explains the ideas behind it: how a shell can
+do most of its work without `fork`, how the work is split between C and Lua, how each language becomes Lua, where the hooks sit,
+and what the design costs. It describes 0.1, a research prototype for Linux x86_64. The parts marked "not built"
+are design only.
+
+The examples assume the build directory is on `PATH` (see the [README](../README.md)).
+
+## The idea in one paragraph
+
+A classic shell forks for every subshell, every pipeline stage and every `$(…)`, and forks and execs for every
+utility. dialectsh does the same work **in one process, on native threads**. A subshell is a thread with its own
+file descriptor table and working directory. A utility such as `grep` or `awk` is C code running on a thread of its
+own. Some work is still done by real child processes: programs dialectsh does not ship (git, a compiler, an editor),
+background jobs started with `&`, utilities not yet cleared to run as threads, and the work of the fallback and
+isolation modes. Every language but jq, from POSIX sh to Makefiles, is compiled to Lua (jq is an interpreter written
+in Lua), and all of them run on one runtime, so the same machinery serves all of them.
+
+## Four ways to run something
+
+The code, its `--dump` output and the rest of this page use four names. Two of them are dialectsh's own: a
+**strand** is a thread that plays the part of a forked shell, and an **applet** is a bundled utility running as a
+thread.
+
+| Kind | What it is | Stands in for | What it isolates |
+| --- | --- | --- | --- |
+| **Fiber** | a Lua coroutine inside a strand | nothing; used for value pipelines and async tasks | nothing: it shares all state |
+| **Strand** | an OS thread with a private fd table, cwd and umask, and its own Lua state holding a copy of the shell state | `fork()` of the shell, where the shell waits for the result: subshell, pipeline stage, `$(…)` | state, descriptors, cwd; **not** memory |
+| **Applet** | a fresh OS thread with a private fd table and cwd, running a C `main`-style function | `fork` + `exec` of a vetted utility | descriptors, cwd, its globals (made thread-local); its heap is tracked, not protected; **not** memory or crashes |
+| **Child** | a real process | external programs, `&` jobs, and utilities not yet cleared to run as threads | its address space; it runs as the same user, with the same file access |
+
+Starting a thread is much cheaper than starting a process, and that is where the design gains. The measurements
+are in [What it costs and what it saves](#what-it-costs-and-what-it-saves).
+
+You can see the model at work: `DSH_STATS=1` prints what a run started.
+
+```console
+$ DSH_STATS=1 dialectsh --dialect sh -c 'x=$(echo hi | tr a-z A-Z); (cd /tmp; echo "$x in $PWD"); echo "back in ${PWD##*/}"'
+HI in /tmp
+back in demo
+[stats] children=0 strands=4 applets=1
+```
+
+The subshell changed its directory and the main shell's did not move, with no child process: the `$(…)`, the two
+pipeline stages and the `( )` were strands, and `tr` was an applet (`echo` is a shell builtin). The counters record
+how work was dispatched. In Bash mode, `sleep 0.01 & wait "$!"` reports `children=1 strands=0 applets=0`
+for a direct launch. With a shell group, `{ sleep 0.01; } & wait "$!"` reports `children=0 strands=1 applets=0`.
+A strand that falls back to a process (see "Without `unshare`" below) also counts as a strand.
+A process trace (`strace -f`) shows the processes started.
+
+### Strands: fork semantics from the kernel
+
+The trick that makes threads behave like forked shells is `unshare(CLONE_FS | CLONE_FILES)`. Called on a new
+thread, it gives that thread **its own copy of the file descriptor table** and its own working directory and umask,
+while the memory stays shared. From then on:
+
+- `open`, `dup2`, `close` and `chdir` in one strand do not affect any other.
+- Pipes are ordinary kernel pipes. A reader sees end of file when the last write end closes, in any table, exactly as
+  between processes.
+- A child process started from a strand inherits that strand's descriptors and directory, so in-process stages and
+  external programs mix in one pipeline with no bridge.
+- Offsets belong to the open file, so `{ a; b; } > f` and `a & b &` share an offset as they would after `fork`.
+
+Launching a strand is a short handshake: the parent prepares the pipes, starts the thread and waits; the new thread
+unshares, closes the runtime's internal descriptors it must not keep (a stray pipe writer would keep end-of-file
+away forever), takes a Lua state from a pool, copies the shell state, and signals that it is ready. Only then does
+the parent go on. The shell state is plain data (strings, numbers, tables; functions are handles into a shared,
+immutable code store), so copying it is total and testable. A table reached by two paths stays one table in the
+copy, as `fork` would keep it.
+
+**Background jobs are processes.** A strand works for anything the shell waits for. A job started with `&` is
+different: the shell may exit before it, `$!` must be a pid that `kill` and other programs can use, and stopping
+and continuing a job are things the kernel does to processes. So a `&` job runs as a real process of the same
+binary, started with a copy of the shell state. It is one of the places where dialectsh gives up threads to keep the
+shell's behaviour, next to external programs and the utilities that run as child processes.
+
+A background subshell can replace an ignore set by the shell's `trap ''`. It keeps the original shell's record
+of signals ignored at startup. A fresh non-interactive `sh` or `bash` takes its own record at launch, even when
+it runs in a thread. Signals in that record stay ignored.
+
+### Applets: utilities as threads
+
+The bundled utilities come from toybox (0BSD) and onetrue-awk, plus a set written in Lua. A C utility becomes a
+thread-safe applet mostly by an **automated** change at build time, with targeted patches and runtime shims where
+needed:
+
+1. **No mutable process globals.** Every mutable global and function-local static becomes `_Thread_local`. A fresh
+   thread therefore starts with fresh initial values, and no reset code is needed. A build gate checks the object
+   files: an applet with a symbol in writable process-global data fails the build, except for a short list of names
+   that are effectively constant.
+2. **Heap and streams through a shim.** `malloc` and friends are tracked per thread and freed when the applet ends;
+   `stdin`, `stdout` and `stderr` are per thread.
+3. **`exit` unwinds.** It jumps back to the thread's base instead of ending the process.
+4. **Cancellation.** Blocking calls return `EINTR`, and reads and writes poll for a pending signal, so `kill` and
+   `timeout` stop an applet. When the bundled `timeout -s INT` identifies its child through `/proc` as running
+   the same executable, it marks the interrupt so the child also interrupts its in-process commands.
+   With `--foreground` it signals only the child. If marking fails, it sends a plain interrupt.
+5. **Forbidden calls.** No `fork`, `setlocale`, `signal` or `atexit`; a second gate checks the imports that act on
+   process-wide state. The gates are checks, not a proof of thread safety.
+
+The applet registry records whether each native applet can run as a thread.
+A native applet runs in-process only when it passes the two build gates, gives the same output as a thread, as a
+child process and as the host's own tool on a test set, survives a stress run under AddressSanitizer, and stops
+when cancelled. Other native applets run as child processes of the same binary. These include `tar`, `cpio`,
+`bzcat` and `xzcat`, because a crash in a thread would end the session.
+
+The Lua utilities run in-process. For example, the built-in checks `gzip -t f.gz` and `unzip -qqt z.zip`
+both run without starting a child process.
+
+Without a policy, the runtime passes calls it recognizes as unsupported to the next program of that name
+on `PATH`, skipping links to dialectsh. Before launch it checks option names for `awk`, tests and actions
+for `find` and operand names for `dd`. For `dd` it also checks `status` and every entry in `conv`, `iflag`
+and `oflag`. Examples that use the host include `awk --posix`, `find . -mount`, `dd conv=swab`,
+`dd iflag=fullblock` and `dd oflag=sync`. Here the host's GNU sort answers as one child process.
+
+```console
+$ DSH_STATS=1 dialectsh-sh -c 'sort --version | head -n 1'
+sort (GNU coreutils) 9.12
+[stats] children=1 strands=2 applets=1
+```
+
+If there is no such program, these calls fail with a message and status 2. Checks before launch do not
+cover every operand value. An error reported by a running utility does not trigger a retry.
+
+The bundled `dd` reads `x` as multiplication, so `count=0x2` warns and copies zero blocks.
+It rejects a minus sign on any factor, including `-0`, before opening the output.
+For `iflag=direct` or `oflag=direct`, both ends of the circular buffer are page-aligned.
+Full blocks and offsets on the direct side must meet the filesystem's alignment requirements.
+For a named output, `dd` switches to buffered writes at the first short output block.
+On inherited output, `oflag=append` appends each write without changing the caller's file flags.
+On a pipe, each nonempty read counts as one block for `skip`. With a `B` suffix or `iflag=skip_bytes`,
+`dd` counts the bytes read. If a skipped block is short or the pipe ends before the skip finishes,
+`dd` warns on standard error unless `status=none` is set. It still applies the output seek.
+
+Before opening the output, the bundled `dd` and `truncate` check that each size with its suffix
+applied fits in a signed 64-bit integer. For `truncate -s`, the rounding operators `/` and `%`
+require a positive divisor. A reduction stops at zero. If growth would overflow, the file keeps
+its original size.
+
+### Command lookup
+
+`PATH` order decides, as in any shell. When the first match on `PATH` is the system's own copy (`/usr/bin/sed`) or a
+link to the dialectsh binary itself, the built-in utility runs in its place, in-process. Any other file runs as
+itself, so a GNU sed in `/usr/local/bin` that comes first on `PATH` is the one you get. In sh, replacing a
+cached link to dialectsh with a wrapper takes effect on the next invocation. For locale collation outside
+the C locale family, Bash mode keeps the system's `sort`, `join`, `comm` and `uniq` when they come first.
+The locale includes command assignments such as `LC_ALL=en_US.UTF-8 sort`.
+Under a policy (`DSH_POLICY`) that does not set `R.hostfallback = true`, Bash mode uses the bundled `sort`, `join`, `comm` and `uniq` in byte order; with it, the host's program runs and the exec event carries `ev.fallback`.
+When no file of that name is on `PATH`, sh and dialectsh script still run the bundled utility.
+Bash reports "command not found".
+A trailing slash on the system directory keeps the same dispatch. In sh, a relative or empty entry before
+a system directory is searched again after `cd`, even if the previous match was an absolute path.
+The same lookup rule applies in make, just, ninja and task recipes and to commands started by `env`, `xargs`,
+`timeout` and `find -exec`, even as the last command of `bash -c`. Shell text passed to `sh -c` follows sh rules.
+
+`type`, `command -v`, `command -V` and `which` name that file. In Bash mode with `PATH=.:/usr/bin`, the
+three builtins recheck `.` before reporting a cached system path. A local match leaves that cached
+path available after `cd`. An explicit `hash -p` entry keeps its path.
+With `PATH=/usr/bin`, `type grep` prints
+`grep is /usr/bin/grep` even when the built-in grep runs in its place. In `dialectsh-sh`, `hash grep` checks
+the lookup and bare `hash` prints nothing. To run the host's grep, use `/usr/bin/grep` or `$(command -v grep)`.
+
+## C core and Lua runtime
+
+dialectsh is a small C core under a larger Lua runtime.
+
+| Layer | Language | What it does |
+| --- | --- | --- |
+| core | C | strands, applets, fd tables, process launch and reaping, signals, the terminal; bindings for PCRE2, zlib, zstd, SQLite, curl with mbedTLS |
+| applets | C | toybox and onetrue-awk, converted to thread-local state at build time |
+| runtime | Lua 5.4 | the shell state, words and expansion, commands, redirections, jobs, traps, value pipelines, hooks |
+| frontends | Lua | one compiler per language, from source text to Lua text |
+| libraries | Lua | the dialectsh script library, the Lua utilities, the frontends' own runtimes |
+
+The C core exposes a small API to Lua. Generated code never calls it: it calls the runtime (the `R.*` functions you
+see in `--dump` output), and the runtime calls the core.
+
+The Lua half is read through one seam in the core. A **development build** reads it from `../lib` relative to the
+binary (or from `DSH_LIB`), so a change takes effect without a rebuild. A **release build** compiles it into the executable: every file is
+compressed with zstd against one dictionary trained over the whole library at build time, and decompressed on first
+use. A release binary ignores any outside library directory, so the binary and its runtime are one unit.
+
+The build needs only a POSIX sh and a C11 compiler. Its first step compiles a plain Lua interpreter from the vendored
+sources; every later step (code generators, file copies, the symbol gates, the library embedding) is a Lua script
+run by it.
+
+## Frontends compile to Lua
+
+Every language but jq is a **frontend**: a parser and a compiler to Lua text, and nothing else. (jq is an
+interpreter written in Lua; it runs as dialectsh-jq and in `jq { }` blocks.) A frontend is loaded in an environment
+without the runtime or the operating system. It gets read-only views of what it needs: the session's aliases and
+options, command signatures, and for nu a way to read the files it `source`s or `use`s. So it cannot contain runtime
+code, and its output depends only on the source and those views. The point is to keep frontends small and testable; it is not a
+security measure.
+
+Generated code is a function of one argument, the shell state `S`, and calls `R.*`. You can see it with `--dump`:
+
+```console
+$ dialectsh --dialect sh --dump 'grep -c x f | sort > out'
+return function(S)
+R.pipeline(S,{function(S) S.tail=true S.line=1 R.simple(S,{"grep","-c","x","f"},nil,nil,1) end,function(S) S.tail=true S.line=1 R.simple(S,{"sort"},nil,{{1,">","out"}},1) end},false)
+end
+```
+
+`R.pipeline` starts one strand per stage, and `R.simple` runs one command after expansion: here `{1,">","out"}` is
+the redirection of descriptor 1. Two rules keep this safe across threads:
+
+1. **Bodies that may become a strand capture nothing.** A subshell, stage, `&` or `$(…)` body is moved to another
+   Lua state (or, for `&`, another process) as code, so it may not close over local variables. The runtime rejects a body that does.
+2. **The shell state is plain data plus code handles.** The copier rejects what it cannot copy faithfully; it never
+   drops or duplicates something silently.
+
+**Words keep their origin.** A shell word is not a string to expand later but a list of fragments, each tagged as
+literal or expansion, quoted or not, list or scalar. Splitting and globbing apply only to the fragments that call for
+them. This is how `"$a"$b*` comes out right, and it is also why a value inserted by a typed language can never be
+re-read as shell syntax.
+
+**One complete command at a time.** POSIX requires that aliases and syntax errors take effect command by command, so
+a frontend yields its output in units and the runtime drives them. `eval`, `source`, `sh -c` and traps all go
+through the same entry point, in any registered language.
+
+The frontends in 0.1:
+
+| Frontend | How it maps onto the runtime |
+| --- | --- |
+| sh | the reference: words, fields, jobs, traps |
+| bash, zsh | one parser and runtime with a bash and a zsh dialect switched on; arrays, `[[ ]]`, `(( ))`, process substitution |
+| nu | typed values: lists, records, tables and closures, as lazy pull streams inside one strand |
+| make, just, ninja, task | a parser plus a small runtime each; targets and recipes become tasks of one shared task engine; recipes run through dialectsh's own sh or bash, in-process |
+| jq | an engine in Lua, used by the `jq` command in every shell and by the `jq { }` block |
+| dialectsh script | a typed, Kotlin-like language; commands only inside blocks (see [the tour](tour.md)) |
+
+## Bytes and values
+
+Bytes travel in kernel pipes between strands, applets and children. There are no user-space ring buffers:
+back-pressure, end of file and `EPIPE` are the kernel's.
+
+Typed dialects (nu, dialectsh script's tables and sequences) pass **values** between stages inside one strand, as
+lazy pull streams: each stage asks the one before it for the next item, so `first 5` on an endless source stops it
+after five. Where a value stage meets a byte stage (`[1 2 3] | ^sort`), the runtime bridges the two with one poll
+loop over non-blocking pipes. Values never cross strands by reference; crossing means a copy.
+
+## Hooks and policy
+
+All dialects pass a few choke points, after expansion, with the final data:
+
+| Event | What a hook sees | What it may do |
+| --- | --- | --- |
+| `exec` | command name, argv, command kind, external path if applicable, cwd, environment | allow, deny, answer with a status, replace argv for shell commands |
+| `open` | path, resolved path (`real`), mode (file redirections, opens by utilities, the script File API) | allow, deny |
+| `look`, `fs` | file facts and file changes made by dialectsh script's File API | allow, deny |
+| `net` | the HTTP client's requests and connections | allow, deny |
+
+File redirections raise separate `open` events before `exec`. Denying a command or returning a status at
+`exec` leaves any file creation or truncation in place.
+
+The hooks are experimental, and their interface will change. A policy is a Lua file named by the `DSH_POLICY`
+environment variable. It is read once at start, before any code runs, and its hook list is
+then fixed for the process; it is passed on to every strand and to dialectsh's own child processes. Here is an audit
+log that also refuses `rm`:
+
+```lua
+R.cooperative = true
+R.hooks[1] = function(S, ev)
+  if ev.kind == "exec" then io.stderr:write("audit: ", table.concat(ev.argv, " "), "\n") end
+  if ev.kind == "exec" and ev.name == "rm" then return {deny = true} end
+end
+```
+
+```console
+$ DSH_POLICY=$PWD/audit.lua dialectsh-sh -c 'touch f; rm f; echo "rm status $?"; sh -c "rm f"'
+audit: touch f
+audit: rm f
+dialectsh-sh: 1: rm: denied by policy
+audit: echo rm status 126
+rm status 126
+audit: sh -c rm f
+audit: rm f
+sh: 1: rm: denied by policy
+```
+
+`R.cooperative = true` says that the policy is for audit and control of scripts you trust: they run as they would without a
+policy, and the hooks see what they do. Without it, a policy makes the session untrusted: dialectsh script runs in its
+restricted mode (see below), where for example `.capture()` is refused, and an event kind that the policy does not
+handle (see `R.events` below) is denied instead of allowed.
+
+The nested `sh -c` is not a new process: it re-enters the same resolver, so the hook sees its `rm` too. The same
+holds for `env`, `xargs`, `find -exec`, awk's `system()` and make recipes.
+A rule on a command's name refuses that command, not the effect: `find -delete`, `unlink`, `mv` or another
+program that removes files still runs, each asked under its own name.
+
+### Event fields
+
+A hook gets one table per event, `ev`. These are all the fields; a field the event does not carry this time
+(`real` for a builtin) is nil, and so is a field of another kind (`ev.name` on an `open`). Reading a name that no
+event has (`ev.resolved`, `ev.file`) is an error that names the field and lists the kind's fields. A hook that
+fails denies the operation, so a misspelt field fails closed and says why instead of never matching.
+
+Fields are strings unless indicated otherwise. Read `ev.cwd` and, on `exec`, `ev.env` directly. They are filled in on first
+access, so `pairs(ev)` and `rawget` can miss them.
+
+| Kind | Field | Value |
+| --- | --- | --- |
+| all | `kind` | `"exec"`, `"open"`, `"look"`, `"fs"` or `"net"` |
+| all | `cwd` | the current directory, absolute |
+| `exec` | `name` | what runs, without directory: `"rm"` for `/bin/rm`. A bundled utility reached another way (`toybox rm`, `exec -a rm`, a link named `rm` to dialectsh) is asked under its own name too |
+| `exec` | `argv` | a list of strings after expansion, with the command in `argv[1]`. In Nu, a flag that takes a value includes that value even when it is `false` or `true`. An enabled switch appears by name alone |
+| `exec` | `cmd` | `"builtin"`, `"special"`, `"function"`, `"applet"` (a bundled utility in C), `"lua"` (a bundled utility in Lua), `"external"`, `"nu"`, `"nu-def"` or `"builtin-table"`. An unresolved command can have nil here |
+| `exec` | `path` | the external program's path, given directly or found on `PATH` |
+| `exec` | `real` | an external program: that file with every link resolved, the file that runs |
+| `exec` | `interp` | an external `#!` script: its interpreter |
+| `exec` | `fallback` | `true` when the host's program runs because the bundled utility does not support the call (`R.hostfallback`) |
+| `exec` | `env` | the command environment, a table mapping string names to string values. For external processes this includes Bash’s adjustments to `_` and `SHLVL`, filtering of script-supplied variables and restoration of start-only values such as `TMPDIR`. When the command is dialectsh itself, the event also shows the `DSH_*` variables the shell adds to pass its policy, level and memory limit to the child (`DSH_POLICY`, `DSH_POLICY_FD`, `DSH_UNTRUSTED`, `DSH_MEMLIM`, `DSH_LIB`) |
+| `exec` | `ins` | in a dialectsh script `run { }` before any rewrite, one boolean per `argv` entry, true for inserted values and glob matches. The bundled `env`, `nice`, `time`, `timeout` and `xargs` preserve each forwarded word’s flag. Words added or substituted from `xargs` input count as inserted. If the wrapper starts afresh as a separate utility process, its new invocation has no `ins` |
+| `open` | `path` | the path as written, relative or absolute |
+| `open` | `real` | the resolved path. If resolution fails, the unresolved suffix can follow the resolved prefix |
+| `open` | `mode` | `"<"` read, `">"` write, `">\|"` force write even with noclobber, `">>"` append, `"<>"` read and write |
+| `open` | `excl` | `true` for an exclusive create, including bundled `mktemp`, new `gzip` and `gzip -d` outputs, and `File.createTemp()` |
+| `open` | `tmp` | `true` for an unnamed temporary file made in the directory `real`, which ends in `/` |
+| `open` | `utility` | `true` for opens by C applets such as `cat`. The Lua utilities `jq` and `zip` leave it nil on input reads, as do shell redirections and the File API. |
+| `look` | `op` | `"stat"`, `"dir"` (a listing) or `"glob"`: the dialectsh script File API and globs, nu `ls` and `glob` |
+| `look` | `path`, `real` | as for `open`. A glob can give just the pattern in `path`, with `real` nil |
+| `fs` | `op` | `"unlink"`, `"rmdir"`, `"rmtree"` (one event for the whole tree), `"mkdir"`, `"rename"`, `"chmod"`, `"utime"`, `"symlink"`: dialectsh script File API changes only; the `rm` applet is an `exec` |
+| `fs` | `path`, `real` | as for `open` |
+| `fs` | `to`, `toReal` | `rename` gives the written and resolved destination. For `symlink`, both fields contain the literal target. |
+| `fs` | `mode` | Octal text for `chmod` and explicit directory modes. Ordinary `mkdirs()` leaves the field nil. |
+| `net` | `phase` | `"request"` for each hop, then `"proxy"` for a proxy connection or `"connect"` for a direct connection |
+| `net` | `method`, `url`, `scheme`, `host`, `port`, `path` | The HTTP request. `url` keeps only query keys. `port` is the origin port at `request` and the peer port at `proxy` or `connect`. |
+| `net` | `ip` | the peer's IP address in `connect` or `proxy` |
+| `net` | `proxy` | the proxy in use, if any, including in `request`. The runtime strips credentials from proxy URLs |
+
+The `utility` flag marks the native utility hook. Lua's `io.open` leaves it nil.
+On `net` events, `port` is a number and `url` shows `…` in place of each query value.
+
+Policies declare the kinds beyond `exec` and `open` they handle with `R.events = {"exec", "open", "look", "fs",
+"net"}`. A generic logger can use `rawget(ev, "name")` to skip the field check.
+
+This policy denies every open below a directory named `secret`, whatever path names it:
+
+```lua
+R.cooperative = true
+R.hooks[1] = function(S, ev)
+  if ev.kind == "open" and ev.real:find("/secret/", 1, true) then return {deny = true, why = "secret"} end
+end
+```
+
+Renames, removals and other changes made without opening a file (`mv`, `rm`, `mkdir`, `ln`, `chmod`) are not
+opens. A policy that must keep a directory out of reach also needs `fs` rules for File API changes and `exec`
+rules for commands. The `fs` events cover File API renames and removals, not those made by bundled utilities.
+For example, this open-only policy allows `mv secret s2; cat s2/key` to read the renamed file.
+
+```console
+$ mkdir secret; echo key > secret/key
+$ DSH_POLICY=$PWD/deny.lua dialectsh-sh -c 'cat secret/key; read x < secret/key; cd secret && cat ./key'
+cat: secret/key: Permission denied
+dialectsh-sh: 1: secret/key: denied by policy
+cat: ./key: Permission denied
+```
+
+Without a policy, the runtime passes a call it recognizes as unsupported to the host's program of that name.
+Under a policy the call fails with status 2 because the host's program would be outside the hooks.
+A policy that sets `R.hostfallback = true` allows the host's program, and the hook sees it as an external
+command with `fallback = true`.
+Even with this setting, under a policy bundled `ln`, `link` and `cp -l` (also `cp -al`) refuse to create hard links, and bundled `mkfifo` refuses FIFO creation.
+
+**Hooks are visibility and cooperative control. They are not a security boundary.** What dialectsh runs itself,
+in-process or as its own child process (`&` jobs, a nested `sh -c`, `env`, `xargs`, `find -exec`, make and ninja
+recipes), goes through the policy. An external program is different: the hooks see it start, and what it does inside itself is outside them.
+With the same policy, perl removes the file that `rm` could not, and the hook sees only perl's command line:
+
+```console
+$ touch f
+$ DSH_POLICY=$PWD/audit.lua dialectsh-sh -c 'perl -e "unlink q(f)"; ls'
+audit: perl -e unlink q(f)
+audit: ls
+audit.lua
+```
+
+Inside the process there is no boundary either. All threads share one address space, so a bug in Lua, in a bundled
+library or in an applet can do anything the process can.
+
+dialectsh also has experimental restricted modes for dialectsh script (`--untrusted`): a reduced language (level
+2), and at level 3 also a separate Lua state; both limit threads and library file writes. Memory (`R.limits.memory`, 8 GiB unless the policy sets it) is charged for strands' Lua states, the utilities' heap and the C libraries (SQLite, zlib, PCRE2, zstd). At level 2 the script itself runs in the main Lua state, which is not capped; level 3 runs it in a separate Lua state with its own fixed cap of 256 MiB, which is not part of `R.limits.memory` and not changed by it. The limit covers the whole session's use in this process; a C utility that runs as its own process (awk, sort, grep and the other bundled C utilities after `ulimit`, as the last command of `bash -c`, tar, cpio, bzcat, xzcat, or where `unshare` is unavailable) receives the limit from its parent, applies it before it runs (the limit of such a process is the smaller of the policy limit and 8 GiB: a policy that raises `R.limits.memory` above 8 GiB does not raise it for these processes, and a `DSH_MEMLIM` set by anything else can only lower it), and counts its own use against it separately from the parent: each such process may use up to the full limit, so a script that starts many of them can hold more than the limit in total. A bundled utility written in Lua (jq, zip, unzip, rg and others) that runs as its own process, and a shell started as its own process (`sh -c … &`), are not limited by `R.limits.memory` in 0.1; inside the shell's process (in a subshell or a pipeline) they are.
+The write budget (`R.limits.write`) counts only library writes (File API, codecs and SQLite). Commands in
+`run { }` and their redirections are outside that budget; use `ulimit -f` or another OS limit for command writes.
+At both levels `.capture()` is refused with a message that names `for (line in run { … })` and `.result()` as the ways to read the output.
+These modes contain mistakes in well-behaved scripts. They are not built to withstand attacks, and 0.1 makes no security claim for them. For
+untrusted code, use an OS mechanism around the whole process: a container, a separate user, seccomp or Landlock.
+
+## What is unusual, and why
+
+| Choice | Why |
+| --- | --- |
+| Threads with private fd tables instead of `fork` | Utilities keep their ordinary `open`, `read`, `write` and `chdir`; nothing is ported to a stream API. Fork semantics (inherited descriptors, per-job cwd, EOF rules) come from the kernel, and subshells run in parallel. |
+| Real kernel pipes, not a virtual fd layer | In-process stages and external programs mix in one pipeline. A virtual descriptor layer with buffers in user space would need every utility rewritten against it. |
+| Copying the shell state, not sharing it | Copy-on-write tricks on shared state are a known source of leaks between subshells. A total copy of plain data is simple and testable; the cost is memory for each live strand. |
+| Automated thread-local conversion of C utilities | A C program written for one process becomes an applet mostly without hand edits; targeted patches and shims cover the rest, and the build gates catch some of what the conversion misses. |
+| Threads only on evidence | A utility runs in-process only after it passes the gates, differential tests and a sanitizer run; one that fails goes back to being a child process. |
+| Every language compiles to Lua text | One runtime, one set of hooks, one job model for all dialects. Lua text, not bytecode, keeps the generated code readable (`--dump`) and versioned with the source. |
+| Frontends are compilers | A frontend gets read-only views of what it needs and cannot reach the runtime or the OS; what it emits is all it can do. |
+| Refuse rather than guess | The aim is that an unsupported feature fails with a message saying so. A silently different result is treated as the worst kind of bug, and 0.1 still has some. |
+
+## What it costs and what it saves
+
+Measured on 2026-12-11 with the 0.1 release build, against dash 0.5.12 and GNU bash 5.3.20, on a Debian 13.8 KVM
+guest (Linux 6.12, 20 vCPUs of an Intel Core i7-12700H, 51 GiB RAM). Each workload ran five times after a warm-up,
+pinned to four CPUs at nice 5, with a warm file cache. The table gives the median wall time in seconds; `>20` means
+all five runs hit the 20-second limit. The "dialectsh script" column runs the loops written in dialectsh script,
+and the utility rows and `configure` from a `run { }` block. Rows marked `*` had a spread above 25% of the median in
+at least one cell: read them as rough.
+
+| Workload | dialectsh-sh | dialectsh-bash | dash | bash | dialectsh script |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 10,000 `x=$(printf x)` | 0.66 | 1.05 | 0.99 | 2.00 | 0.85 |
+| 2,000 `printf 'alpha\nbeta\n' \| grep alpha \| wc -l` `*` | 0.65 | 0.82 | 1.24 | 1.60 | 0.81 |
+| 100,000 turns of `i=$((i + 1))` | 0.56 | 1.33 | 0.07 | 0.23 | 0.04 |
+| 1,000 starts of `SHELL -c true` `*` | 8.6 | 10.6 | 0.69 | 0.90 | 27.2 |
+| `while read` over a 100 MB file `*` (before the fix, see below) | >20 | 2.03 | 17.4 | 0.75 | 0.77 |
+| `grep ERROR` on 100 MB `*` | 0.17 | 0.18 | 0.015 | 0.015 | 0.19 |
+| `awk '{print $3}'` on 100 MB `*` (before the fix, see below) | 1.44 | 1.46 | 0.043 | 0.056 | 1.57 |
+| `sed 's/service=/svc=/'` on 100 MB `*` | 0.17 | 0.18 | 0.069 | 0.062 | 0.18 |
+| `sort` on 100 MB `*` | 0.23 | 0.23 | 0.068 | 0.068 | 0.25 |
+| `sed \| grep \| awk \| sort \| uniq -c` on 100 MB | 0.23 | 0.23 | 0.062 | 0.063 | 0.23 |
+| `find \| xargs stat \| awk` over 100,000 files | 0.15 | 0.17 | 0.093 | 0.095 | 0.18 |
+| SQLite 3.46.1 `configure` `*` | 1.97 | 2.08 | 1.26 | 1.40 | 2.03 |
+
+Two rows predate fixes made after that run: in dialectsh-sh `read` now reads a regular file in blocks, and the
+bundled `awk` no longer locks stdio for each byte. Both rows were remeasured on 2026-12-11 with the 0.1 release build
+on another machine (openSUSE Tumbleweed, Linux 7.3, AMD Ryzen AI Max+ PRO 395, 32 threads, 125 GiB RAM; GNU bash
+5.3.20 and gawk 5.4.1, no dash), with the same workloads, wrapper and five runs after a warm-up. All runs were
+steady (spread under 5%). The `bash` column ran GNU awk.
+
+| Workload | dialectsh-sh | dialectsh-bash | bash | dialectsh script |
+| --- | ---: | ---: | ---: | ---: |
+| `while read` over a 100 MB file | 0.77 | 1.61 | 0.91 | 0.87 |
+| `awk '{print $3}'` on 100 MB | 0.17 | 0.18 | 0.045 | 0.19 |
+
+What the numbers say:
+
+- **Faster in dialectsh-sh: `$(…)` and short pipelines.** They start threads, not processes: 3.0 times faster than
+  bash for the command substitutions and 2.5 times for the pipelines, and faster than dash too. dialectsh-bash is
+  faster than bash in both, but slightly slower than dash for the command substitutions (1.05 s against 0.99 s).
+- **Slower: startup.** One `dialectsh-sh -c true` costs about 8.6 ms, against 0.7 ms for dash and 0.9 ms for bash.
+  These figures include about 0.6 ms per start of the measuring driver itself, which was not subtracted. A
+  dialectsh script start costs about 27 ms.
+- **Slower: shell arithmetic loops.** The loop runs as Lua with full shell semantics: 2.5 times slower than bash and
+  7.7 times slower than dash in dialectsh-sh, 5.9 times slower than bash in dialectsh-bash. The same loop in
+  dialectsh script is the fastest of all.
+- **Slower: bulk text utilities.** On 100 MB, the bundled `grep` is about 11 times slower than GNU grep and the
+  bundled `awk` (onetrue-awk) about 4 times slower than gawk (remeasured, above); `sed` and `sort` are about 3 times
+  slower. When
+  throughput matters, call the GNU tool by its full path (`/usr/bin/awk`): it then runs as an ordinary process.
+- **`while read` on large files.** `read` takes a regular file in blocks in both frontends. In the remeasurement
+  dialectsh-sh read the 100 MB file in 0.77 s against bash's 0.91 s, and dialectsh-bash took 1.6 s. A pipe or
+  terminal is still read one byte at a time, as POSIX requires of `read`.
+- **Memory.** The peak resident memory of the largest process was higher than dash's and bash's in most
+  workloads, for example 8.4 MiB against 3.0 MiB for bash in the command substitutions, and 12.4 MiB against
+  3.1 MiB in the pipelines; in the `configure` run all were about 29.5 MiB. It is not the sum over processes.
+- The outputs and statuses of all completed runs matched the reference shells' and GNU tools'.
+
+How to repeat a row: each shell workload is a POSIX script run as `SHELL workload.sh NAME`, inside
+`nice -n 5 taskset -c 16-19 /usr/bin/time -v timeout -k 2 20 …` with `LC_ALL=C`, `PATH=/usr/bin:/bin` and limits of
+`ulimit -v 4000000; ulimit -u 2000`. The loops are:
+
+```sh
+i=0; while [ "$i" -lt 100000 ]; do i=$((i + 1)); done; printf '%s\n' "$i"              # arithmetic
+i=0; while [ "$i" -lt 10000 ]; do x=$(printf x); i=$((i + 1)); done                      # substitutions
+i=0; while [ "$i" -lt 2000 ]; do printf 'alpha\nbeta\n' | grep alpha | wc -l; i=$((i + 1)); done  # pipelines
+n=0; while IFS= read -r line; do n=$((n + 1)); done < log.txt; printf '%s\n' "$n"        # read loop
+```
+
+The 100 MB file has 100,000 lines of 1,000 bytes, every tenth containing `ERROR`. The startup row runs
+`timeout 20 SHELL -c true` 1,000 times in sequence from a Python driver (`-c 'run { true }'` for dialectsh script).
+Only dialectsh's own `grep`, `sed`, `awk`, `sort` and `uniq` ran under dialectsh; under dash and bash the same
+names were GNU's.
+
+The costs and limits of the design:
+
+- **One address space is one fate.** A crash in any applet or library ends the whole session. This is why utilities
+  run as threads only on evidence, and why parsers of complex file formats stay child processes.
+- **Speed of shell code.** Starting work is cheap; running it is Lua, and startup itself is slow (see above).
+- **Memory.** Each live strand holds its own Lua state with a copy of the shell state, so a script with many
+  subshells alive at once uses more memory than under a forking shell. How much per strand has not been measured
+  for 0.1.
+- **Process-wide state.** Resource limits (`ulimit`) are process-wide in Linux, so dialectsh applies them to child
+  processes only. Time zone and locale are process-wide in libc; the utilities carry their own time-zone reader.
+- **`$$` and `$PPID`**: `$$` is the one dialectsh process and `$PPID` its parent, in every subshell, because subshells are not processes.
+- **Descriptor and directory paths.** For shell redirections the runtime maps `/dev/fd/N`, `/proc/self/fd/N` and
+  `/proc/self/cwd` to the calling thread's entries under `/proc/thread-self`, including through symbolic links.
+  Directory changes, bundled `chmod` and `touch`, and canonical paths from `readlink -f` and `realpath` use the
+  same mapping. Bundled `mkdir`, `ln`, `mv`, `rm` and `sed -i` map the parent directories of entries they create,
+  rename or remove. A final symlink is itself the entry renamed or removed. For hard links, `ln` maps both
+  parents and links the source entry itself. `ln -s` stores the target as written unless given `-r`.
+  Opening a regular file this way gives it a separate offset and honours `>>`. A descriptor duplication such as
+  `>&3` shares the original offset.
+- **Without `unshare`.** Where `unshare` is refused (some seccomp profiles), strands fall back to processes of the
+  same binary, with weaker guarantees around timeouts and signals.
+- **Not built.** An embedding API (a session process talking to a host program over a socket, which could ask the
+  host about each policy decision) is design only.
+
+## Supported platforms
+
+0.1 supports **Linux on x86_64 with glibc**, built from source. Other systems, other architectures and musl are
+untested.
+
+- **Kernel: Linux 5.8 or newer.** The core needs `unshare(CLONE_FILES | CLONE_FS)`, `memfd_create` with file
+  seals, `getrandom` and `/proc/thread-self` (all in 3.17), and the file API's recursive delete checks mount ids with
+  `statx` (5.8). `clone3`, `close_range` (5.9), `copy_file_range`, `renameat2` and `O_TMPFILE` are used when the
+  kernel has them, with a fallback when it does not or when a seccomp filter refuses them. dialectsh uses no
+  Landlock, seccomp or pidfd calls of its own. Kernels before 6.12 have not been tested.
+- **C library: glibc 2.35 or newer.** Checked on 2026-12-11: the release build compiled and ran its smoke test with glibc
+  2.35 (Ubuntu 22.04), 2.36 (Debian 12) and 2.44; it does not compile with glibc 2.31 (Ubuntu 20.04), whose headers
+  lack `statx`'s mount id. 2.32 to 2.34 are untested. A binary needs at least the glibc version it was built
+  against: `objdump -T build/dialectsh | grep -o 'GLIBC_[0-9.]*' | sort -V | tail -1` names it.
+- **Compiler:** a C11 compiler, gcc or clang, and a POSIX sh. Nothing else is needed to build.

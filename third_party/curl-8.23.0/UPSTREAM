@@ -1,0 +1,2 @@
+curl 8.23.0 (libcurl), curl licence (MIT-style; see COPYING; two files ISC). https://curl.se/download/curl-8.23.0.tar.xz sha256 8dadd7d2536a314f982ad05a651b713f426bf7d02cc2c76cffb9796f2218e6c5; its signature curl-8.23.0.tar.xz.asc verified against Daniel Stenberg's release key 27EDEAF22F3ABCEB50DB9A125CC908FDB71E12C2.
+Kept: lib/ and include/ as released (generated files included). Dropped: src/ (the curl tool), docs, tests, build files outside lib/. Unmodified. Configured by proto/core/curl_config.h (made by proto/core/regen-curlcfg.sh); built by proto/build.sh.

@@ -1,0 +1,129 @@
+[{a: 1, b: {c: 2, d: 3}}, {a: 4, b: {c: 5, d: 6}}] | select a b.c | to nuon
+[{a: 1, b: {c: 2}}] | select b.c a | to nuon
+{a: 1, b: {c: 2}} | select b.c | to nuon
+[[a b]; [1 2] [3 4] [5 6]] | select 0 2 | to nuon
+[[a b]; [1 2]] | select -o x | to nuon
+[[a b]; [1 2]] | select x | to nuon
+[{a: 1, b: {c: 2, d: 3}}] | reject b.c | to nuon
+[[a b c]; [1 2 3]] | reject a c | to nuon
+[[a b]; [1 2] [3 4] [5 6]] | reject 1 | to nuon
+{a: 1, b: 2} | reject b | to nuon
+[[a b]; [1 2] [3 4]] | update b {|r| $r.a * 10} | to nuon
+[[a b]; [1 2] [3 4]] | update b 0 | to nuon
+[{a: {b: 1}}] | update a.b 7 | to nuon
+[{a: {b: 1}}] | upsert a.c 7 | to nuon
+[{a: 1}] | upsert x.y.z 7 | to nuon
+[[a b]; [1 2]] | insert c 3 | to nuon
+[[a b]; [1 2]] | insert a 3 | to nuon
+[[a]; [1] [2]] | insert 1 {a: 9} | to nuon
+[[a]; [1] [2]] | update 1 {a: 9} | to nuon
+[[a]; [1]] | update x 1 | to nuon
+{a: 1, b: 2} | update b {|r| $r.a + 1} | to nuon
+[[a b]; [1 [2 3]] [4 [5]]] | flatten b | to nuon
+[[a b]; [1 {x: 1, y: 2}]] | flatten b | to nuon
+[[a b]; [1 {x: 1, y: 2}] [2 {x: 3, y: 4}]] | flatten | to nuon
+[[a b]; [1 [[x]; [1] [2]]]] | flatten | to nuon
+[[a b]; [1 {a: 9, y: 2}]] | flatten | to nuon
+[[1 2] [3 [4]]] | flatten | to nuon
+[[1 2] [3 [4]]] | flatten --all | to nuon
+{a: 1, b: {c: 2}} | flatten | to nuon
+[[a b]; [1 []]] | flatten | to nuon
+[[a b c]; [1 [2 3] [4 5]]] | flatten | to nuon
+[[a b]; [1 2] [3 4]] | transpose | to nuon
+[[a b]; [1 2] [3 4]] | transpose k v w | to nuon
+{a: 1, b: 2} | transpose | to nuon
+[{a: 1} {b: 2}] | transpose | to nuon
+[[a b]; [x 1] [y 2] [x 3]] | group-by a | to nuon
+[{a: {b: 1}, c: 1} {a: {b: 2}, c: 2} {a: {b: 1}, c: 3}] | group-by a.b | to nuon
+[[a b]; [1 1] [2 2] [1 3]] | group-by a | to nuon
+[[id a]; [1 x] [2 y] [3 z]] | join [[id b a]; [1 p q] [3 r s] [4 t u]] id | to nuon
+[[id a]; [1 x] [1 y] [2 z]] | join [[id b]; [1 p] [1 q]] id | to nuon
+[[id a]; [1 x] [1 y]] | join --left [[id b]; [1 p] [1 q] [2 r]] id | to nuon
+[[id a]; [2 w] [1 x] [1 y]] | join --outer [[id b]; [1 p] [1 q] [3 r]] id | to nuon
+[[id a]; [2 w] [1 x] [1 y]] | join --right [[id b]; [3 r] [1 p] [1 q]] id | to nuon
+[[k a]; [1 x] [2 y]] | join [[j b]; [1 p] [3 r]] k j | to nuon
+[[id a]; ["1" x]] | join [[id b]; [1 p]] id | to nuon
+[[a b c]; [1 {c: 2} [1 2]] [3.5 [[x]; [1]] true]] | table
+[[name size]; [foo 10] [barbazquux 3]] | table
+[[a b]; [1 "héllo"] [22 null]] | table
+[[a]; [1]] | table -i false
+[] | table
+[{a: 1} {b: 2}] | table
+[1 2 x] | table
+{a: 1, b: [1 2]} | table
+[[a]; [1.0] [2.25] [3]] | table
+[[w]; ["日本語"] [x]] | table
+0..11 | each {|i| {a: $i}} | table
+{a: 1.5, bb: 22} | table
+[1 22 x] | table
+[[a]; [NaN] [5.0] [1.0] [NaN] [2.0]] | sort-by a | to nuon
+[[a]; [NaN] [5.0] [1.0] [NaN] [2.0]] | sort-by a -r | to nuon
+[NaN 5.0 1.0 NaN 2.0] | sort | to nuon
+[[a]; [NaN] [NaN] [1.0]] | uniq | to nuon
+[[a]; [NaN] [NaN] [1.0]] | group-by a | to nuon
+[[k a]; [NaN x]] | join [[k b]; [NaN y]] k | to nuon
+[[a]; [NaN] [1]] | where a > 0 | to nuon
+[[a]; [NaN] [1]] | where a == NaN | to nuon
+[[a]; [3] [1.5] [null] [x] [2]] | sort-by a | to nuon
+[[a]; [1] [1.0]] | uniq | to nuon
+[[a]; [NaN] [inf] [-inf] [1]] | sort-by a | to nuon
+[[a b]; [1 2] [1 2] [2 3]] | uniq | to nuon
+[[a b]; [2 x] [1 y] [2 a]] | sort-by a b | to nuon
+[[a]; [true] [1] [null] ["s"] [1.5] [false]] | sort-by a | to nuon
+[[a]; [NaN] [1] [0.5]] | sort-by a | to nuon
+[[a]; [1kb] [2] ] | sort-by a | to nuon
+[[a]; ["b"] ["B"] ["a"]] | sort-by a | to nuon
+[[a]; ["b"] ["B"] ["a"]] | sort-by -i a | to nuon
+[[a]; [null] [[1]] [{x: 1}] [0x[01]] ["s"] [2024-01-01] [1sec] [1kb] [1] [true]] | sort-by a | to nuon
+[[a]; [1sec] [5]] | sort-by a | to nuon
+[[a]; [[2]] [[1 2]] [[1]]] | sort-by a | to nuon
+[[a]; [{x: 2}] [{x: 1, y: 1}] [{x: 1}]] | sort-by a | to nuon
+[[a]; [2024-01-01T00:00:00+02:00] [2024-01-01T00:00:00+00:00]] | sort-by a | to nuon
+[[a]; [3] [1] [2]] | sort-by a -r | to nuon
+[[a b]; [1 x] [1 y] [0 z]] | sort-by a -r | to nuon
+[[a]; [1] [NaN] [null]] | sort-by a -r | to nuon
+[[a]; [1] [null] [2]] | uniq | to nuon
+[[a]; [1.0] [1]] | group-by a | to nuon
+[[a]; [true] [1] ["true"]] | group-by a | to nuon
+[[a]; [null] [1]] | group-by a | to nuon
+[[k a]; [1.0 x]] | join [[k b]; [1 y]] k | to nuon
+[[k a]; [null x]] | join [[k b]; [null y]] k | to nuon
+[[a b]; [1 [x y]] [2 []]] | flatten b | to nuon
+[[a b]; [{c: 1} 2] [{c: 2} 3]] | flatten a | to nuon
+[[a b c]; [{x: 1} [1] [[y]; [1] [2]]]] | table
+[[a]; [500b] [1500b] [2000000b] [1gib] [0b] [-1kb]] | table
+[[a]; [1500ms] [0sec] [90min] [3day] [-2sec] [1ns] [1us]] | table
+[[a]; [NaN] [inf] [-inf] [-0.0]] | table
+[[a]; [""] ["  x"]] | table
+[[a b]; [1 true] [2 false]] | table
+[[a b]; [1 x] [2.5 yy]] | table
+[[name size]; [a 1kb] [bb 1000000]] | table
+[[a]; [null] [true]] | table
+{a: 1, bc: "x"} | table
+[[a]; [{x: 1, y: 2}]] | table
+[[a]; [[1 2 3]]] | table
+[[a]; [[[x]; [1]]]] | table
+[1 2 3] | table
+[[a]; ["héllo"] ["日本"]] | table
+[[a]; ["x\ny"]] | table
+[[a]; [-1.5] [1e20] [0.1] [1e-5] [123456.789]] | table
+[[a]; [0x[0102]]] | table
+"a,b,c\n1,2.5,x\n-3,4,\"q,\"\"r\"\n" | from csv | to nuon
+"a\tb\n1\tx y\n" | from tsv | to nuon
+"a,b\n1\n" | from csv
+[[a b]; [1.0 2.5] [true null]] | to csv
+[[a b]; ["x,y" "q\"z"] ["" " s"]] | to csv
+[[a]; [""]] | to csv
+[[a]; [1kb]] | to csv
+[[a b]; [1.0 1kb]] | to tsv
+[[a]; [{x: 1}]] | to csv
+[[a b]; [1 x] [2 y] [1 z]] | group-by a | to nuon
+[[a]; [3] [1] [2]] | reverse | to nuon
+[[a b]; [1 x] [2 y] [3 z]] | first 2 | to nuon
+[[a b]; [1 x] [2 y] [3 z]] | skip 1 | to nuon
+[[a b]; [1 x] [2 y]] | rename c d | to nuon
+[[a b c]; [1 x 3] [2 y 4]] | select c a | to nuon
+[[a b]; [1 x] [2 y] [3 z]] | where a >= 2 | to nuon
+[[a b]; [1 [x y]] [2 z]] | flatten b | to nuon
+[[a]; [1kb] [1500b]] | table
+[[a]; [1500ms] [90min]] | table

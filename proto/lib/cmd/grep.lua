@@ -1,0 +1,265 @@
+-- grep: adds -P (PCRE2) to the toybox grep; without -P the toybox applet runs as before (same children count).
+-- With -P: -e -f -i -v -c -l -L -n -H -h -o -w -x -q -s -m -A -B -C -r -R -a -I -Z --include --exclude --exclude-dir --binary-files.
+-- Anything else with -P (several patterns, -z, -b, --color=always, ...) goes to the external grep. SPDX-License-Identifier: MIT
+local R,NAME=...
+local pcre=require "pcre"
+local dfs=require "dfs"
+local M={}
+local SHORT_FLAG="HhicLlnovwxqsaIPrRZEFGyUT" -- recognised no-arg letters; supported subset is checked below
+local SUPPORTED_FLAG={H=1,h=1,i=1,y=1,c=1,L=1,l=1,n=1,o=1,v=1,w=1,x=1,q=1,s=1,a=1,I=1,P=1,r=1,R=1,Z=1}
+local LONGF={["ignore-case"]="i",["no-ignore-case"]="noi",["invert-match"]="v",["count"]="c",["files-with-matches"]="l",["files-without-match"]="L",["line-number"]="n",["with-filename"]="H",["no-filename"]="h",["only-matching"]="o",["word-regexp"]="w",["line-regexp"]="x",["quiet"]="q",["silent"]="q",["no-messages"]="s",["recursive"]="r",["dereference-recursive"]="R",["perl-regexp"]="P",["text"]="a",["null"]="Z",["line-buffered"]="lb"}
+local LONGV={regexp="e",file="f",["max-count"]="m",["after-context"]="A",["before-context"]="B",context="C",include="inc",exclude="exc",["exclude-dir"]="excd",["binary-files"]="bf"}
+-- returns o | nil (not for us: no -P) | false (-P with something we cannot do)
+function M.parse(a)
+  local o={pos={},inc={},exc={},excd={},pats={},pf={}} local i=2 local sawP=false
+  local function val(k,v)
+    if k=="e" then o.pats[#o.pats+1]=v elseif k=="f" then o.pf[#o.pf+1]=v elseif k=="m" then o.max=tonumber(v) if not o.max then o.bad=true end
+    -- (a context length is a whole number: .5 or 1e3 is GNU's "invalid context length argument", which the real grep tells)
+    elseif k=="A" or k=="B" or k=="C" then local n=type(v)=="string" and v:match("^%s*%+?(%d+)$") o[k]=n and math.tointeger(tonumber(n)) if not o[k] then o.bad=true end
+    elseif k=="inc" then o.inc[#o.inc+1]=v elseif k=="exc" then o.exc[#o.exc+1]=v elseif k=="excd" then o.excd[#o.excd+1]=v
+    elseif k=="bf" then if v=="text" then o.a=true elseif v=="without-match" then o.I=true elseif v~="binary" then o.bad=true end end end
+  while a[i] do local x=a[i]
+    if x=="--" then for j=i+1,#a do o.pos[#o.pos+1]=a[j] end break
+    elseif x:sub(1,2)=="--" then local nm,eq,v=x:match("^%-%-([^=]+)(=?)(.*)$")
+      if LONGF[nm] then if eq~="" then return false end o[LONGF[nm]]=true if nm=="perl-regexp" then sawP=true end
+      elseif LONGV[nm] then if eq=="" then i=i+1 v=a[i] if v==nil then return false end end val(LONGV[nm],v)
+      elseif nm=="color" or nm=="colour" then if v~="never" and v~="auto" then return false end
+      else return false end
+    elseif x:match("^%-.") then local k=2
+      while k<=#x do local ch=x:sub(k,k)
+        if ch:match("[efmABC]") then local v=x:sub(k+1) if v=="" then i=i+1 v=a[i] if v==nil then return false end end val(ch,v) break
+        elseif ch:match("%d") then local d=x:match("^%d+",k) o.C=tonumber(d) k=k+#d-1
+        elseif SUPPORTED_FLAG[ch] then o[ch]=true if ch=="P" then sawP=true end
+        else if SHORT_FLAG:find(ch,1,true) or true then o.unsup=true end end
+        k=k+1 end
+    else o.pos[#o.pos+1]=x end
+    i=i+1 end
+  if not sawP then return nil end
+  if o.unsup or o.bad or o.E or o.F or o.G then return false end
+  if o.R then o.r=true end
+  if #o.pats+#o.pf>1 then return false end
+  if #o.pats==0 and #o.pf==0 and #o.pos==0 then return false end
+  return o end
+-- toybox grep's basic regular expressions lack GNU's \| \+ \? (they match nothing there): the real grep runs them
+local function gnubre(a)
+  local ere=false
+  for i=2,#a do local x=a[i] if x=="--" then break end
+    if x=="--extended-regexp" or x=="--fixed-strings" or x=="--perl-regexp" or (x:match("^%-[^-]") and x:match("^%-%a*[EFP]")) then ere=true end end
+  if ere then return false end
+  for i=2,#a do if a[i]:find("\\[|+?]") then return true end end
+  return false end
+M.gnubre=gnubre
+function M.accepts(a)
+  local o=M.parse(a)
+  if o==nil then if gnubre(a) then return false end local f=getmetatable(R.accepts).__index(R.accepts,"grep") return f(a) end -- toybox grep decides
+  if not o then return false end
+  if vp.isatty(1) then return false end
+  return true end
+-- Plain grep already dispatches to an applet. The Lua -P matcher also
+-- needs a foreground process when its input includes the terminal.
+function M.ttyreader(a)
+  local o=M.parse(a)
+  if not o then return false end
+  if not o.pats[1] and not o.pf[1] then table.remove(o.pos,1) end
+  if #o.pos==0 then return not o.r end
+  for _,file in ipairs(o.pos) do if file=="-" then return true end end
+  return false
+end
+local function utf8loc(S) for _,k in ipairs{"LC_ALL","LC_CTYPE","LANG"} do local v=R.get(S,k) if v and v~="" then return v:lower():find("utf%-?8")~=nil end end return false end
+local function readall(path) local fd,err=vp.open(path,"r") if not fd then return nil,err end local t={} while true do local d,e=vp.read(fd,1<<20) if not d then vp.close(fd) return nil,e end if d=="" then break end t[#t+1]=d end vp.close(fd) return table.concat(t) end
+-- a glob as PCRE: [!x] and [^x] are a negated set, as in fnmatch
+local function globre(g) local c=pcre.compile("^"..(g:gsub("[%.%+%(%)%^%$%{%}|]","\\%0"):gsub("%*","[^/]*"):gsub("%?","[^/]"):gsub("%[!","[^"):gsub("%[\\%^","[^")).."$","n") return c end
+function M.run(S,a)
+  local o=M.parse(a)
+  if o==nil then -- no -P: the toybox applet, in this strand's fd table
+    if gnubre(a) then local p=R.which(S,"grep",true) if p and R.nohost(S,"grep") then return 2 end if p then return R.exec(S,a,nil,"util",{"external",p,fallback=true}) end
+      vp.write(2,"grep: \\| \\+ \\? in a basic regular expression need GNU grep, which is not on PATH (use -E)\n") return 2 end
+    if not getmetatable(R.accepts).__index(R.accepts,"grep")(a) then local p=R.which(S,"grep",true) if p and R.nohost(S,"grep") then return 2 end if p then return R.exec(S,a,nil,"util",{"external",p,fallback=true}) end end
+    return R.exec(S,a,nil,"util",{"applet"}) end -- (authorized as the applet that runs)
+  local say=function(m) vp.write(2,"grep: "..m.."\n") end
+  if not o then say("unsupported option combination for -P and no external grep") return 2 end
+  local src
+  if o.pf[1] then
+    local t,e=readall(o.pf[1])
+    if not t then say(o.pf[1]..": "..tostring(e)) return 2 end
+    if t=="" and not o.v and not o.L then return 1 end
+    src=t=="" and "(?!)" or t:gsub("\n$","")
+  else src=o.pats[1] or table.remove(o.pos,1) end
+  if src:find("\n",1,true) then local p=R.which(S,"grep",true) if not p then say("needs the real grep, which is not on PATH") return 127 end if R.nohost(S,"grep") then return 2 end return R.exec(S,a,nil,"util",{"external",p,fallback=true}) end
+  if o.w then src="(?<!\\w)(?:"..src..")(?!\\w)" end if o.x then src="^(?:"..src..")$" end
+  local u=utf8loc(S)
+  local re,e=pcre.compile(src,(u and "u" or "")..((o.i or o.y) and not o.noi and "i" or ""))
+  if not re then say(tostring(e)) return 2 end
+  if o.max==0 and not o.L then return 1 end
+  local A=o.A or o.C or 0 local B=o.B or o.C or 0
+  local files=o.pos if #files==0 then files={o.r and "." or "-"} end
+  local withfn=o.H if o.h then withfn=false end if withfn==nil then withfn=(#files>1) or o.r and true or false end
+  if o.r and o.h==nil and o.H==nil and #files==1 then local st=files[1]~="-" and vp.stat(files[1]) withfn=st and st.type=="d" or false end
+  local ob,on,osz={},0,0
+  local function flush() if on>0 then local d=table.concat(ob,"",1,on) ob={} on=0 osz=0 local ok,er,en=vp.write(1,d) if not ok then if en==32 then error({k="exit",n=141},0) end say("write error: "..tostring(er)) error({k="exit",n=2},0) end end end
+  local function out(s)
+    on=on+1 ob[on]=s osz=osz+#s
+    if osz>65536 or (o.lb and s:sub(-1)=="\n") then flush() end
+  end
+  local sep=o.Z and "\0" or ":"
+  local ok,rc=pcall(function()
+    local anymatch,haserr=false,false local stop=false local printed_any=false
+    local incre,excre,excdre={},{},{} for _,g in ipairs(o.inc) do incre[#incre+1]=globre(g) end for _,g in ipairs(o.exc) do excre[#excre+1]=globre(g) end for _,g in ipairs(o.excd) do excdre[#excdre+1]=globre(g:gsub("/+$","")) end
+    local function allowed(path) local base=path:match("[^/]*$")
+      if #incre>0 then local m=false for _,c in ipairs(incre) do if c:find(base) then m=true end end if not m then return false end end
+      for _,c in ipairs(excre) do if c:find(base) then return false end end return true end
+    -- Each chunk ends at a record boundary except the last. Retained context
+    -- precedes the search offset so it can be printed but never matched twice.
+    local function doit(buf,disp,st,last)
+      -- Once -m is reached, count all further bytes as read-ahead, even
+      -- when they supply trailing context. Zero also marks a reached limit.
+      if st.unread then st.unread=st.unread+#buf end
+      local pos=#st.before
+      if pos>0 then buf=st.before..buf end
+      local binary=st.binary
+      if binary and o.I then st.done=true st.count=0 buf="" end
+      -- NUL ends a line in binary mode.
+      if binary then buf=buf:gsub("%z","\n") end
+      local n=#buf local count=st.count
+      local lcur,loff=st.lines+1,0 local function lineno(off) if off>loff then lcur=lcur+pcre.countnl(buf,loff,off) loff=off end return lcur end
+      local quiet=o.c or o.l or o.L or o.q
+      local printed_upto,after=0,st.after local ctx=(A>0 or B>0) and not quiet and not binary and not o.o
+      local function eol(p) local e=buf:find("\n",p+1,true) return e and e-1 or n end
+      local function prefix(ls,sc) local b={} if withfn then b[#b+1]=disp b[#b+1]=o.Z and "\0" or sc end if o.n then b[#b+1]=lineno(ls) b[#b+1]=sc end return table.concat(b) end
+      local function pctx(p,t,left)
+        while p<t and left>0 do
+          local le=eol(p) out(prefix(p,"-")) out(buf:sub(p+1,le)) out("\n")
+          p=math.min(n,le+1) left=left-1
+        end
+        return p,left
+      end
+      local filehas=st.has
+      while pos<n and not stop and not st.unread do
+        local batch=o.max and math.max(1,math.min(1024,math.ceil(o.max-count))) or 1024
+        local m,np=re:lines(buf,pos,o.v,batch) pos=np
+        for k=1,#m,2 do local ls,le=m[k],m[k+1] count=count+1
+          if o.q then stop=true anymatch=true st.done=true return end
+          if o.l then break end
+          if not quiet then
+            if binary then flush() vp.write(2,"grep: "..disp..": binary file matches\n") anymatch=true st.done=true return count end
+            if ctx then
+              printed_upto,after=pctx(printed_upto,ls,after)
+              local ws=math.max(pcre.back(buf,ls,B),printed_upto)
+              if printed_any and (not filehas or st.gap or ws>printed_upto) then out("--\n") end
+              st.gap=false
+              pctx(ws,ls,B)
+            end
+            if o.o then local line=buf:sub(ls+1,le) local init=1
+              while not o.v and init<=#line do local s,e2=re:find(line,init) if not s then break end if e2<s then init=s+1 else out(prefix(ls,":")) out(line:sub(s,e2)) out("\n") init=e2+1 end end
+            else out(prefix(ls,":")) out(buf:sub(ls+1,le)) out("\n") end
+            printed_any=true filehas=true
+            if ctx then printed_upto=math.min(n,le+1) after=A end end
+          if o.max and count>=o.max then
+            st.unread=math.max(0,n-le-1)
+            break
+          end
+        end
+        if o.l and count>0 then break end end
+      local keep=n
+      if ctx then
+        printed_upto,st.after=pctx(printed_upto,n,after)
+        if not last and not st.unread then
+          -- Dropping unprinted lines separates the next group, even if
+          -- its preceding context starts at the next buffer's first byte.
+          keep=math.max(printed_upto,pcre.back(buf,n,B))
+          st.gap=st.gap or keep>printed_upto
+        end
+        st.before=buf:sub(keep+1)
+      end
+      st.count=count st.lines=st.lines+pcre.countnl(buf,0,keep) st.has=filehas
+      if (o.l and count>0) or (st.unread and st.after==0) then st.done=true end
+      if not last and not st.done then return end
+      if count>0 then anymatch=true end
+      if o.c and not o.l and not o.L then out((withfn and (disp..(o.Z and "\0" or ":")) or "")..count.."\n") end
+      if o.l and count>0 then out(disp..(o.Z and "\0" or "\n")) end
+      if o.L and count==0 then out(disp..(o.Z and "\0" or "\n")) end
+    end
+    local dest
+    if not (o.q or o.c or o.l or o.L or o.max==1) then dest=dfs.fstat(1) end
+    local function stream(fd,disp)
+      if dest and dest.type=="f" then
+        local src=dfs.fstat(fd)
+        if src and src.dev==dest.dev and src.ino==dest.ino then
+          haserr=true
+          if not o.s then say(disp..": input file is also the output") end
+          return
+        end
+      end
+      local st={count=0,lines=0,has=false,before="",after=0}
+      local carry={}
+      while not st.done and not stop do
+        local d,e=vp.read(fd)
+        if not d then haserr=true if not o.s then say(disp..": "..tostring(e)) end end
+        if not d or d=="" then doit(table.concat(carry),disp,st,true) break end
+        if st.binary==nil then
+          local nul=d:find("\0",1,true)
+          st.binary=not o.a and nul~=nil and nul<=32768
+        end
+        local lastnl=pcre.lastnl(d)
+        if lastnl==0 then carry[#carry+1]=d
+        else
+          carry[#carry+1]=d:sub(1,lastnl)
+          doit(table.concat(carry),disp,st,false)
+          if st.done and st.unread then st.unread=st.unread+#d-lastnl end
+          carry={d:sub(lastnl+1)}
+        end
+      end
+      if fd==0 and st.unread and st.unread>0 then vp.seek(0,-st.unread,"cur") end
+    end
+    local function search(path,disp)
+      -- Only -L needs file names when the limit is zero.
+      if o.max==0 then out(disp..(o.Z and "\0" or "\n")) return end
+      if not path then return stream(0,disp) end
+      local fd,err=vp.open(path,"r")
+      if not fd then haserr=true if not o.s then say(disp..": "..tostring(err)) end return end
+      local ok,e=pcall(stream,fd,disp)
+      vp.close(fd)
+      if not ok then error(e,0) end
+    end
+    local function walk(dir,disp,parent,st)
+      if o.R then
+        local err
+        if not st then st,err=vp.stat(dir) end
+        if not st then haserr=true if not o.s then say(disp..": "..tostring(err)) end return end
+        local up=parent
+        while up do
+          if up.dev==st.dev and up.ino==st.ino then
+            if not o.s then say(disp..": warning: recursive directory loop") end
+            return
+          end
+          up=up.parent
+        end
+        st.parent=parent
+      end
+      local ents,er=dfs.readdir(dir) if not ents then if not o.s then say(disp..": "..tostring(er)) end haserr=true return end
+      table.sort(ents,function(x,y) return x[1]<y[1] end)
+      for _,e in ipairs(ents) do if stop then return end local nm,ty=e[1],e[2] local p=(dir=="." and disp=="") and nm or (disp:sub(-1)=="/" and disp or disp.."/")..nm
+        local real=dir.."/"..nm
+        local target
+        if ty=="l" then if o.R then target=vp.stat(real) ty=target and target.type or "?" else goto nxt end end
+        if ty=="d" then local skip=false for _,c in ipairs(excdre) do if c:find(nm) then skip=true end end if not skip then walk(real,p,st,target) end
+        elseif ty=="f" or ty=="p" or ty=="?" or ty=="c" then
+          if allowed(nm) then search(real,p) end end
+        ::nxt:: end end
+    for _,f in ipairs(files) do if stop then break end
+      if f=="-" then search(nil,"(standard input)")
+      else local st=vp.stat(f)
+        if not st then haserr=true if not o.s then say(f..": No such file or directory") end
+        elseif st.type=="d" then if o.r then
+          local base=f:match("[^/]+/*$") or f
+          local skip=false for _,c in ipairs(excdre) do if #o.pos>0 and c:find(base) then skip=true end end
+          if not skip then walk(f,f=="." and #o.pos==0 and "" or f,nil,st) end
+        else haserr=true if not o.s then say(f..": Is a directory") end end
+        -- (--include and --exclude hold for a file named on the command line too, GNU grep)
+        elseif allowed(f) then search(f,f) end end end
+    flush()
+    if haserr and not (o.q and anymatch) then return 2 end
+    return anymatch and 0 or 1 end)
+  if not ok then flush() if type(rc)=="table" then error(rc,0) end say(tostring(rc)) return 2 end
+  return rc end
+return M

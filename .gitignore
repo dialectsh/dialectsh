@@ -1,0 +1,2 @@
+# Build output: proto/build.sh writes build/ (V=-asan: build-asan/, and so on); examples/Makefile.dsh writes build-example/
+/proto/build*/

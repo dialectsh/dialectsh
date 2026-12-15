@@ -1,0 +1,43 @@
+#!/usr/bin/env dialectsh
+// SPDX-License-Identifier: MIT
+// A tour of dialectsh script v0: build/dialectsh examples/tour.dsh   (spec/10-dsh.md). Runs in a temporary directory.
+val dir = run { mktemp -d }
+fun say(title) = println("\n== " + title)
+
+say("values")
+val langs = ["kotlin", "groovy", "lua"]
+val ages = [kotlin: 2011, groovy: 2003, lua: 1993]
+println(langs.map { it.uppercase() }, ages.lua, langs.filter { ages[it] > 2000 })
+
+say("commands are blocks, values are never pasted as text")
+val name = "a file; echo oops"
+run { touch $dir/$name }.cwd(dir).run()
+println(run { ls $dir }.lines())
+for (line in run { printf 'one\ntwo\n' }) println("streamed: " + line)
+
+say("sh, awk, jq, re")
+println(sh(name) { printf '%s\n' "$1" | wc -c }.trim())
+println(awk([min: 2], "/dev/stdin") { $2 >= min { print $1 } }.input("a 1\nb 2\nc 3\n").lines())
+val data = json { "items": [{"n": 1}, {"n": 5}] }
+println(jq(data) { [.items[].n] | add }[0], re { (\d+)-(\d+) }.find("call 12-34")?.groups)
+
+say("sql: parameters bound, rows streamed")
+sql { create table t(name text, year int) }
+for ((k, v) in ages) sql { insert into t values ($k, $v) }
+for (row in sql { select name from t where year > ${2000} order by name }) println(row.name)
+
+say("when, named arguments")
+fun era(y) = when (y) { in 1990..1999 -> "90s"; in 2000..2009 -> "00s"; else -> "later" }
+fun label(text, prefix = "*", suffix = "") = "$prefix$text$suffix"
+println(langs.map { era(ages[it]) }, label("x", suffix = "!"))
+
+say("data classes, is, try")
+data class Point(val x, val y, var label = "")
+val p = Point(1, 2)
+println(p, p == Point(1, 2), p.copy(y = 5), [1, "a", p].map { if (it is Point) "point" else "other" })
+fun parse(s) { try { return s.toInt() } catch (e) { return -1 } }
+println(parse("42"), parse("x"), (10 downTo 0 step 5).toList())
+
+say("tasks (run: build/dialectsh examples/tour.dsh hello)")
+task("hello", desc = "say hello") { println("hello from a task") }
+run { rm -rf $dir }

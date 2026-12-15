@@ -1,0 +1,118 @@
+# SPDX-License-Identifier: MIT
+# CI for the public release repository: build as the README says, then run the curated checks (proto/t/check.sh).
+# The checks need no network, no reference tools and no Python. They use unshare(CLONE_FILES | CLONE_FS) on threads,
+# which GitHub's hosted Ubuntu runners allow (it creates no namespace). Where a seccomp filter refuses unshare (some
+# container runners), dialectsh runs its strands as processes instead, and the cases that need a thread strand
+# print "skip NAME (unshare refused: ...)" rather than fail (sh-pid in t/dsh/run.sh, the strand-nomem and stream-nomem cases
+# in t/dsh/untrusted.sh); checked under a docker-like seccomp filter (t/nosys.c): 14 of 14 suites pass.
+# The actions are pinned by full commit SHA (the comment names the release); both run on Node 24.
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: ${{ matrix.build }} build, ${{ matrix.cc }}, ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # ubuntu-latest is 26.04, whose coreutils are uutils; 24.04 has GNU coreutils
+        os: [ubuntu-24.04, ubuntu-latest]
+        build: [development, release]
+        cc: [gcc, clang]
+        exclude:
+          - { build: development, cc: clang }
+        include:
+          - { build: development, release: "" }
+          - { build: release, release: "1" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Toolchain
+        run: |
+          ${{ matrix.cc }} --version | head -n 1
+          ldd --version | head -n 1
+          uname -r
+      - name: Build
+        working-directory: proto
+        env:
+          CC: ${{ matrix.cc }}
+          DSH_RELEASE: ${{ matrix.release }}
+        run: |
+          ulimit -u 9000
+          ./build.sh
+          build/dialectsh --version
+      - name: Check
+        working-directory: proto
+        run: |
+          ulimit -u 9000
+          sh t/check.sh build/dialectsh
+      - name: Keep the check logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: check-logs-${{ matrix.os }}-${{ matrix.build }}-${{ matrix.cc }}
+          path: proto/build/check-logs/
+
+  # The compatibility suites (POSIX sh corpus, bash, zsh, make, just, ninja, task, jq, nu, awk and the utilities
+  # against recorded reference observations) live in the separate repository dialectsh/dialectsh-tests, which also
+  # holds the borrowed upstream test material. This job checks it out at a pinned commit next to this checkout,
+  # builds the release binary and runs ci/compat.sh from there: it verifies every imported file against its origin,
+  # runs the suites and fails on a regression against the tests repository's golden/BASELINE.json.
+  # Rehearsal without GitHub, with any local checkout of the tests repository (DIALECTSH_TESTS in this job): run
+  #   sudo sh /path/to/dialectsh-tests/ci/deps-debian.sh
+  # once on a Debian or Ubuntu host, build as in "Build" below, then from the top of this tree run
+  #   sh /path/to/dialectsh-tests/ci/compat.sh "$PWD/proto/build" "$PWD/compat-results"
+  # compat.sh fetches the pinned GNU make and ninja releases (checked by SHA256) for the live build suites.
+  compat:
+    name: compatibility suites (dialectsh-tests)
+    needs: check
+    # 24.04, where golden/BASELINE.json was recorded. Ubuntu 26.04's uutils coreutils change what toybox's ps.test
+    # and sleep under another argv[0] observe; a baseline for 26.04 follows in 0.2
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      DIALECTSH_TESTS_REPOSITORY: dialectsh/dialectsh-tests
+      # The full commit id of the tests repository this tree is tested against (64 hex digits: both repositories use
+      # SHA-256 objects); a change to the tests repository reaches this CI only when a commit here moves the pin.
+      DIALECTSH_TESTS_SHA: 19b060cda04a7ae618c2298dccd2efdcad42ec72a48525b615723988d26c7478
+      DIALECTSH_TESTS: ${{ github.workspace }}/dialectsh-tests
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Pinned tests commit
+        run: |
+          printf '%s\n' "$DIALECTSH_TESTS_SHA" | grep -Eqx '[0-9a-f]{64}' || {
+            echo "::error::DIALECTSH_TESTS_SHA must be a full commit SHA of $DIALECTSH_TESTS_REPOSITORY"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ env.DIALECTSH_TESTS_REPOSITORY }}
+          ref: ${{ env.DIALECTSH_TESTS_SHA }}
+          path: dialectsh-tests
+          persist-credentials: false
+      - name: Test dependencies
+        # the tools and locales the suites need, and unprivileged user namespaces for their bubblewrap sandboxes;
+        # the same script prepares a local rehearsal host (Debian or Ubuntu)
+        run: sudo sh "$DIALECTSH_TESTS/ci/deps-debian.sh"
+      - name: Build
+        working-directory: proto
+        env:
+          DSH_RELEASE: "1"
+        run: |
+          ulimit -u 9000
+          ./build.sh
+          build/dialectsh --version
+      - name: Compatibility suites
+        run: sh "$DIALECTSH_TESTS/ci/compat.sh" "$PWD/proto/build" "$PWD/compat-results"
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: compat-results
+          path: compat-results/

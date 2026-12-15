@@ -1,0 +1,494 @@
+== [{a: 1, b: {c: 2, d: 3}}, {a: 4, b: {c: 5, d: 6}}] | select a b.c | to nuon
+[[a, "b.c"]; [1, 2], [4, 5]]
+== [{a: 1, b: {c: 2}}] | select b.c a | to nuon
+[["b.c", a]; [2, 1]]
+== {a: 1, b: {c: 2}} | select b.c | to nuon
+{"b.c": 2}
+== [[a b]; [1 2] [3 4] [5 6]] | select 0 2 | to nuon
+[[a, b]; [1, 2], [5, 6]]
+== [[a b]; [1 2]] | select -o x | to nuon
+[[x]; [null]]
+== [[a b]; [1 2]] | select x | to nuon
+Error: nu::shell::column_not_found
+
+  x Cannot find column 'x'
+   ,-[source:1:1]
+ 1 | [[a b]; [1 2]] | select x | to nuon
+   : ^^^^^^^|^^^^^^          |
+   :        |                `-- column 'x' is missing in one or more values
+   :        `-- value originates here
+   `----
+  help: If some rows have this column, try using 'x?' for optional access, or
+        pre-fill using the `default` command
+
+== [{a: 1, b: {c: 2, d: 3}}] | reject b.c | to nuon
+[[a, b]; [1, {d: 3}]]
+== [[a b c]; [1 2 3]] | reject a c | to nuon
+[[b]; [2]]
+== [[a b]; [1 2] [3 4] [5 6]] | reject 1 | to nuon
+[[a, b]; [1, 2], [5, 6]]
+== {a: 1, b: 2} | reject b | to nuon
+{a: 1}
+== [[a b]; [1 2] [3 4]] | update b {|r| $r.a * 10} | to nuon
+[[a, b]; [1, 10], [3, 30]]
+== [[a b]; [1 2] [3 4]] | update b 0 | to nuon
+[[a, b]; [1, 0], [3, 0]]
+== [{a: {b: 1}}] | update a.b 7 | to nuon
+[[a]; [{b: 7}]]
+== [{a: {b: 1}}] | upsert a.c 7 | to nuon
+[[a]; [{b: 1, c: 7}]]
+== [{a: 1}] | upsert x.y.z 7 | to nuon
+[[a, x]; [1, {y: {z: 7}}]]
+== [[a b]; [1 2]] | insert c 3 | to nuon
+[[a, b, c]; [1, 2, 3]]
+== [[a b]; [1 2]] | insert a 3 | to nuon
+Error: nu::shell::column_already_exists
+
+  x Column already exists
+   ,-[source:1:1]
+ 1 | [[a b]; [1 2]] | insert a 3 | to nuon
+   : ^^^^^^^|^^^^^^          |
+   :        |                `-- column 'a' already exists
+   :        `-- value originates here
+   `----
+
+== [[a]; [1] [2]] | insert 1 {a: 9} | to nuon
+[[a]; [1], [9], [2]]
+== [[a]; [1] [2]] | update 1 {a: 9} | to nuon
+[[a]; [1], [9]]
+== [[a]; [1]] | update x 1 | to nuon
+Error: nu::shell::column_not_found
+
+  x Cannot find column 'x'
+   ,-[source:1:1]
+ 1 | [[a]; [1]] | update x 1 | to nuon
+   : ^^^^^|^^^^          |
+   :      |              `-- column 'x' is missing in one or more values
+   :      `-- value originates here
+   `----
+  help: If some rows have this column, try using 'x?' for optional access, or
+        pre-fill using the `default` command
+
+== {a: 1, b: 2} | update b {|r| $r.a + 1} | to nuon
+{a: 1, b: 2}
+== [[a b]; [1 [2 3]] [4 [5]]] | flatten b | to nuon
+[[a, b]; [1, 2], [1, 3], [4, 5]]
+== [[a b]; [1 {x: 1, y: 2}]] | flatten b | to nuon
+[[a, x, y]; [1, 1, 2]]
+== [[a b]; [1 {x: 1, y: 2}] [2 {x: 3, y: 4}]] | flatten | to nuon
+[[a, x, y]; [1, 1, 2], [2, 3, 4]]
+== [[a b]; [1 [[x]; [1] [2]]]] | flatten | to nuon
+[[a, b]; [1, {x: 1}], [1, {x: 2}]]
+== [[a b]; [1 {a: 9, y: 2}]] | flatten | to nuon
+[[a, b_a, y]; [1, 9, 2]]
+== [[1 2] [3 [4]]] | flatten | to nuon
+[1, 2, 3, [4]]
+== [[1 2] [3 [4]]] | flatten --all | to nuon
+[1, 2, 3, [4]]
+== {a: 1, b: {c: 2}} | flatten | to nuon
+[[a, c]; [1, 2]]
+== [[a b]; [1 []]] | flatten | to nuon
+[]
+== [[a b c]; [1 [2 3] [4 5]]] | flatten | to nuon
+Error: nu::shell::unsupported_input
+
+  x Unsupported input
+   ,-[source:1:1]
+ 1 | [[a b c]; [1 [2 3] [4 5]]] | flatten | to nuon
+   : ^^^^^^^^^^^^^|^^^^^^^^^^^^|
+   :              |            `-- value originates from here
+   :              `-- can only flatten one inner list at a time. tried flattening more than one column with inner lists... but is flattened already
+   `----
+
+== [[a b]; [1 2] [3 4]] | transpose | to nuon
+[["column0", "column1", "column2"]; [a, 1, 3], [b, 2, 4]]
+== [[a b]; [1 2] [3 4]] | transpose k v w | to nuon
+[[k, v, w]; [a, 1, 3], [b, 2, 4]]
+== {a: 1, b: 2} | transpose | to nuon
+[["column0", "column1"]; [a, 1], [b, 2]]
+== [{a: 1} {b: 2}] | transpose | to nuon
+[["column0", "column1", "column2"]; [a, 1, null], [b, null, 2]]
+== [[a b]; [x 1] [y 2] [x 3]] | group-by a | to nuon
+{x: [[a, b]; [x, 1], [x, 3]], y: [[a, b]; [y, 2]]}
+== [{a: {b: 1}, c: 1} {a: {b: 2}, c: 2} {a: {b: 1}, c: 3}] | group-by a.b | to nuon
+{"1": [[a, c]; [{b: 1}, 1], [{b: 1}, 3]], "2": [[a, c]; [{b: 2}, 2]]}
+== [[a b]; [1 1] [2 2] [1 3]] | group-by a | to nuon
+{"1": [[a, b]; [1, 1], [1, 3]], "2": [[a, b]; [2, 2]]}
+== [[id a]; [1 x] [2 y] [3 z]] | join [[id b a]; [1 p q] [3 r s] [4 t u]] id | to nuon
+[[id, a, b, a_]; [1, x, p, q], [3, z, r, s]]
+== [[id a]; [1 x] [1 y] [2 z]] | join [[id b]; [1 p] [1 q]] id | to nuon
+[[id, a, b]; [1, x, p], [1, y, p], [1, x, q], [1, y, q]]
+== [[id a]; [1 x] [1 y]] | join --left [[id b]; [1 p] [1 q] [2 r]] id | to nuon
+[[id, a, b]; [1, x, p], [1, x, q], [1, y, p], [1, y, q]]
+== [[id a]; [2 w] [1 x] [1 y]] | join --outer [[id b]; [1 p] [1 q] [3 r]] id | to nuon
+[[id, a, b]; [2, w, null], [1, x, p], [1, x, q], [1, y, p], [1, y, q], [3, null, r]]
+== [[id a]; [2 w] [1 x] [1 y]] | join --right [[id b]; [3 r] [1 p] [1 q]] id | to nuon
+[[id, a, b]; [3, null, r], [1, x, p], [1, y, p], [1, x, q], [1, y, q]]
+== [[k a]; [1 x] [2 y]] | join [[j b]; [1 p] [3 r]] k j | to nuon
+[[k, a, j, b]; [1, x, 1, p]]
+== [[id a]; ["1" x]] | join [[id b]; [1 p]] id | to nuon
+[[id, a, b]; ["1", x, p]]
+== [[a b c]; [1 {c: 2} [1 2]] [3.5 [[x]; [1]] true]] | table
+╭───┬──────┬──────────────────┬────────────────╮
+│ # │  a   │        b         │       c        │
+├───┼──────┼──────────────────┼────────────────┤
+│ 0 │    1 │ {record 1 field} │ [list 2 items] │
+│ 1 │ 3.50 │ [table 1 row]    │ true           │
+╰───┴──────┴──────────────────┴────────────────╯
+== [[name size]; [foo 10] [barbazquux 3]] | table
+╭───┬────────────┬──────╮
+│ # │    name    │ size │
+├───┼────────────┼──────┤
+│ 0 │ foo        │   10 │
+│ 1 │ barbazquux │    3 │
+╰───┴────────────┴──────╯
+== [[a b]; [1 "héllo"] [22 null]] | table
+╭───┬────┬───────╮
+│ # │ a  │   b   │
+├───┼────┼───────┤
+│ 0 │  1 │ héllo │
+│ 1 │ 22 │       │
+╰───┴────┴───────╯
+== [[a]; [1]] | table -i false
+╭───╮
+│ a │
+├───┤
+│ 1 │
+╰───╯
+== [] | table
+╭────────────╮
+│ empty list │
+╰────────────╯
+== [{a: 1} {b: 2}] | table
+╭───┬────┬────╮
+│ # │ a  │ b  │
+├───┼────┼────┤
+│ 0 │  1 │ ❎ │
+│ 1 │ ❎ │  2 │
+╰───┴────┴────╯
+== [1 2 x] | table
+╭───┬───╮
+│ 0 │ 1 │
+│ 1 │ 2 │
+│ 2 │ x │
+╰───┴───╯
+== {a: 1, b: [1 2]} | table
+╭───┬────────────────╮
+│ a │ 1              │
+│ b │ [list 2 items] │
+╰───┴────────────────╯
+== [[a]; [1.0] [2.25] [3]] | table
+╭───┬──────╮
+│ # │  a   │
+├───┼──────┤
+│ 0 │ 1.00 │
+│ 1 │ 2.25 │
+│ 2 │    3 │
+╰───┴──────╯
+== [[w]; ["日本語"] [x]] | table
+╭───┬────────╮
+│ # │   w    │
+├───┼────────┤
+│ 0 │ 日本語 │
+│ 1 │ x      │
+╰───┴────────╯
+== 0..11 | each {|i| {a: $i}} | table
+╭────┬────╮
+│  # │ a  │
+├────┼────┤
+│  0 │  0 │
+│  1 │  1 │
+│  2 │  2 │
+│  3 │  3 │
+│  4 │  4 │
+│  5 │  5 │
+│  6 │  6 │
+│  7 │  7 │
+│  8 │  8 │
+│  9 │  9 │
+│ 10 │ 10 │
+│ 11 │ 11 │
+╰────┴────╯
+== {a: 1.5, bb: 22} | table
+╭────┬──────╮
+│ a  │ 1.50 │
+│ bb │ 22   │
+╰────┴──────╯
+== [1 22 x] | table
+╭───┬────╮
+│ 0 │  1 │
+│ 1 │ 22 │
+│ 2 │ x  │
+╰───┴────╯
+== [[a]; [NaN] [5.0] [1.0] [NaN] [2.0]] | sort-by a | to nuon
+[[a]; [1.0], [2.0], [5.0], [NaN], [NaN]]
+== [[a]; [NaN] [5.0] [1.0] [NaN] [2.0]] | sort-by a -r | to nuon
+[[a]; [NaN], [NaN], [5.0], [2.0], [1.0]]
+== [NaN 5.0 1.0 NaN 2.0] | sort | to nuon
+[1.0, 2.0, 5.0, NaN, NaN]
+== [[a]; [NaN] [NaN] [1.0]] | uniq | to nuon
+[[a]; [NaN], [1.0]]
+== [[a]; [NaN] [NaN] [1.0]] | group-by a | to nuon
+{"NaN": [[a]; [NaN], [NaN]], "1.0": [[a]; [1.0]]}
+== [[k a]; [NaN x]] | join [[k b]; [NaN y]] k | to nuon
+[[k, a, b]; [NaN, x, y]]
+== [[a]; [NaN] [1]] | where a > 0 | to nuon
+[[a]; [1]]
+== [[a]; [NaN] [1]] | where a == NaN | to nuon
+[]
+== [[a]; [3] [1.5] [null] [x] [2]] | sort-by a | to nuon
+[[a]; [1.5], [2], [3], [x], [null]]
+== [[a]; [1] [1.0]] | uniq | to nuon
+[[a]; [1], [1.0]]
+== [[a]; [NaN] [inf] [-inf] [1]] | sort-by a | to nuon
+[[a]; [-inf], [1], [inf], [NaN]]
+== [[a b]; [1 2] [1 2] [2 3]] | uniq | to nuon
+[[a, b]; [1, 2], [2, 3]]
+== [[a b]; [2 x] [1 y] [2 a]] | sort-by a b | to nuon
+[[a, b]; [1, y], [2, a], [2, x]]
+== [[a]; [true] [1] [null] ["s"] [1.5] [false]] | sort-by a | to nuon
+[[a]; [false], [true], [1], [1.5], [s], [null]]
+== [[a]; [NaN] [1] [0.5]] | sort-by a | to nuon
+[[a]; [0.5], [1], [NaN]]
+== [[a]; [1kb] [2] ] | sort-by a | to nuon
+[[a]; [2], [1000b]]
+== [[a]; ["b"] ["B"] ["a"]] | sort-by a | to nuon
+[[a]; [B], [a], [b]]
+== [[a]; ["b"] ["B"] ["a"]] | sort-by -i a | to nuon
+[[a]; [a], [b], [B]]
+== [[a]; [null] [[1]] [{x: 1}] [0x[01]] ["s"] [2024-01-01] [1sec] [1kb] [1] [true]] | sort-by a | to nuon
+[[a]; [true], [1], [s], [1000b], [1000000000ns], [2024-01-01T00:00:00+00:00], [{x: 1}], [[1]], [0x[01]], [null]]
+== [[a]; [1sec] [5]] | sort-by a | to nuon
+[[a]; [5], [1000000000ns]]
+== [[a]; [[2]] [[1 2]] [[1]]] | sort-by a | to nuon
+[[a]; [[1]], [[1, 2]], [[2]]]
+== [[a]; [{x: 2}] [{x: 1, y: 1}] [{x: 1}]] | sort-by a | to nuon
+[[a]; [{x: 1}], [{x: 1, y: 1}], [{x: 2}]]
+== [[a]; [2024-01-01T00:00:00+02:00] [2024-01-01T00:00:00+00:00]] | sort-by a | to nuon
+[[a]; [2024-01-01T00:00:00+02:00], [2024-01-01T00:00:00+00:00]]
+== [[a]; [3] [1] [2]] | sort-by a -r | to nuon
+[[a]; [3], [2], [1]]
+== [[a b]; [1 x] [1 y] [0 z]] | sort-by a -r | to nuon
+[[a, b]; [1, y], [1, x], [0, z]]
+== [[a]; [1] [NaN] [null]] | sort-by a -r | to nuon
+[[a]; [null], [NaN], [1]]
+== [[a]; [1] [null] [2]] | uniq | to nuon
+[[a]; [1], [null], [2]]
+== [[a]; [1.0] [1]] | group-by a | to nuon
+{"1.0": [[a]; [1.0]], "1": [[a]; [1]]}
+== [[a]; [true] [1] ["true"]] | group-by a | to nuon
+{"true": [[a]; [true], ["true"]], "1": [[a]; [1]]}
+== [[a]; [null] [1]] | group-by a | to nuon
+{"1": [[a]; [1]]}
+== [[k a]; [1.0 x]] | join [[k b]; [1 y]] k | to nuon
+[]
+== [[k a]; [null x]] | join [[k b]; [null y]] k | to nuon
+[[k, a, b]; [null, x, y]]
+== [[a b]; [1 [x y]] [2 []]] | flatten b | to nuon
+[[a, b]; [1, x], [1, y]]
+== [[a b]; [{c: 1} 2] [{c: 2} 3]] | flatten a | to nuon
+[[c, b]; [1, 2], [2, 3]]
+== [[a b c]; [{x: 1} [1] [[y]; [1] [2]]]] | table
+╭───┬──────────────────┬───────────────┬────────────────╮
+│ # │        a         │       b       │       c        │
+├───┼──────────────────┼───────────────┼────────────────┤
+│ 0 │ {record 1 field} │ [list 1 item] │ [table 2 rows] │
+╰───┴──────────────────┴───────────────┴────────────────╯
+== [[a]; [500b] [1500b] [2000000b] [1gib] [0b] [-1kb]] | table
+╭───┬─────────╮
+│ # │    a    │
+├───┼─────────┤
+│ 0 │   500 B │
+│ 1 │  1.5 kB │
+│ 2 │  2.0 MB │
+│ 3 │  1.0 GB │
+│ 4 │     0 B │
+│ 5 │ -1.0 kB │
+╰───┴─────────╯
+== [[a]; [1500ms] [0sec] [90min] [3day] [-2sec] [1ns] [1us]] | table
+╭───┬────────────╮
+│ # │     a      │
+├───┼────────────┤
+│ 0 │ 1sec 500ms │
+│ 1 │       0sec │
+│ 2 │  1hr 30min │
+│ 3 │       3day │
+│ 4 │      -2sec │
+│ 5 │        1ns │
+│ 6 │        1µs │
+╰───┴────────────╯
+== [[a]; [NaN] [inf] [-inf] [-0.0]] | table
+╭───┬───────╮
+│ # │   a   │
+├───┼───────┤
+│ 0 │   NaN │
+│ 1 │   inf │
+│ 2 │  -inf │
+│ 3 │ -0.00 │
+╰───┴───────╯
+== [[a]; [""] ["  x"]] | table
+╭───┬─────╮
+│ # │  a  │
+├───┼─────┤
+│ 0 │     │
+│ 1 │   x │
+╰───┴─────╯
+== [[a b]; [1 true] [2 false]] | table
+╭───┬───┬───────╮
+│ # │ a │   b   │
+├───┼───┼───────┤
+│ 0 │ 1 │ true  │
+│ 1 │ 2 │ false │
+╰───┴───┴───────╯
+== [[a b]; [1 x] [2.5 yy]] | table
+╭───┬──────┬────╮
+│ # │  a   │ b  │
+├───┼──────┼────┤
+│ 0 │    1 │ x  │
+│ 1 │ 2.50 │ yy │
+╰───┴──────┴────╯
+== [[name size]; [a 1kb] [bb 1000000]] | table
+╭───┬──────┬─────────╮
+│ # │ name │  size   │
+├───┼──────┼─────────┤
+│ 0 │ a    │  1.0 kB │
+│ 1 │ bb   │ 1000000 │
+╰───┴──────┴─────────╯
+== [[a]; [null] [true]] | table
+╭───┬──────╮
+│ # │  a   │
+├───┼──────┤
+│ 0 │      │
+│ 1 │ true │
+╰───┴──────╯
+== {a: 1, bc: "x"} | table
+╭────┬───╮
+│ a  │ 1 │
+│ bc │ x │
+╰────┴───╯
+== [[a]; [{x: 1, y: 2}]] | table
+╭───┬───────────────────╮
+│ # │         a         │
+├───┼───────────────────┤
+│ 0 │ {record 2 fields} │
+╰───┴───────────────────╯
+== [[a]; [[1 2 3]]] | table
+╭───┬────────────────╮
+│ # │       a        │
+├───┼────────────────┤
+│ 0 │ [list 3 items] │
+╰───┴────────────────╯
+== [[a]; [[[x]; [1]]]] | table
+╭───┬───────────────╮
+│ # │       a       │
+├───┼───────────────┤
+│ 0 │ [table 1 row] │
+╰───┴───────────────╯
+== [1 2 3] | table
+╭───┬───╮
+│ 0 │ 1 │
+│ 1 │ 2 │
+│ 2 │ 3 │
+╰───┴───╯
+== [[a]; ["héllo"] ["日本"]] | table
+╭───┬───────╮
+│ # │   a   │
+├───┼───────┤
+│ 0 │ héllo │
+│ 1 │ 日本  │
+╰───┴───────╯
+== [[a]; ["x\ny"]] | table
+╭───┬───╮
+│ # │ a │
+├───┼───┤
+│ 0 │ x │
+│   │ y │
+╰───┴───╯
+== [[a]; [-1.5] [1e20] [0.1] [1e-5] [123456.789]] | table
+╭───┬──────────────────────────╮
+│ # │            a             │
+├───┼──────────────────────────┤
+│ 0 │                    -1.50 │
+│ 1 │ 100000000000000000000.00 │
+│ 2 │                     0.10 │
+│ 3 │                     0.00 │
+│ 4 │                123456.79 │
+╰───┴──────────────────────────╯
+== [[a]; [0x[0102]]] | table
+╭───┬────────╮
+│ # │   a    │
+├───┼────────┤
+│ 0 │ [1, 2] │
+╰───┴────────╯
+== "a,b,c\n1,2.5,x\n-3,4,\"q,\"\"r\"\n" | from csv | to nuon
+[[a, b, c]; [1, 2.5, x], [-3, 4, "q,\"r"]]
+== "a\tb\n1\tx y\n" | from tsv | to nuon
+[[a, b]; [1, "x y"]]
+== "a,b\n1\n" | from csv
+Error: nu::shell::delimiter_error
+
+  x Delimiter error
+   ,-[source:1:14]
+ 1 | "a,b\n1\n" | from csv
+   :              ^^^^|^^^
+   :                  `-- CSV error: record 1 (line: 2, byte: 4): found record with 1 fields, but the previous record has 2 fields
+   `----
+
+== [[a b]; [1.0 2.5] [true null]] | to csv
+a,b
+1.0,2.5
+true,
+== [[a b]; ["x,y" "q\"z"] ["" " s"]] | to csv
+a,b
+"x,y","q""z"
+, s
+== [[a]; [""]] | to csv
+a
+""
+== [[a]; [1kb]] | to csv
+a
+1.0 kB
+== [[a b]; [1.0 1kb]] | to tsv
+a	b
+1.0	1.0 kB
+== [[a]; [{x: 1}]] | to csv
+Error: nu::shell::cant_convert
+
+  x Can't convert to string.
+   ,-[source:1:8]
+ 1 | [[a]; [{x: 1}]] | to csv
+   :        ^^^|^^
+   :           `-- can't convert record<x: int> to string
+   `----
+  help: only simple values are supported for CSV output
+
+== [[a b]; [1 x] [2 y] [1 z]] | group-by a | to nuon
+{"1": [[a, b]; [1, x], [1, z]], "2": [[a, b]; [2, y]]}
+== [[a]; [3] [1] [2]] | reverse | to nuon
+[[a]; [2], [1], [3]]
+== [[a b]; [1 x] [2 y] [3 z]] | first 2 | to nuon
+[[a, b]; [1, x], [2, y]]
+== [[a b]; [1 x] [2 y] [3 z]] | skip 1 | to nuon
+[[a, b]; [2, y], [3, z]]
+== [[a b]; [1 x] [2 y]] | rename c d | to nuon
+[[c, d]; [1, x], [2, y]]
+== [[a b c]; [1 x 3] [2 y 4]] | select c a | to nuon
+[[c, a]; [3, 1], [4, 2]]
+== [[a b]; [1 x] [2 y] [3 z]] | where a >= 2 | to nuon
+[[a, b]; [2, y], [3, z]]
+== [[a b]; [1 [x y]] [2 z]] | flatten b | to nuon
+[[a, b]; [1, x], [1, y], [2, z]]
+== [[a]; [1kb] [1500b]] | table
+╭───┬────────╮
+│ # │   a    │
+├───┼────────┤
+│ 0 │ 1.0 kB │
+│ 1 │ 1.5 kB │
+╰───┴────────╯
+== [[a]; [1500ms] [90min]] | table
+╭───┬────────────╮
+│ # │     a      │
+├───┼────────────┤
+│ 0 │ 1sec 500ms │
+│ 1 │  1hr 30min │
+╰───┴────────────╯

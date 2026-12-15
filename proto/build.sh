@@ -1,0 +1,100 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# build.sh [extra cflags]; V=-asan for a variant; output build$V/dsh (build$V/dialectsh with DSH_RELEASE=1). CC=tcc (or another C11 compiler), HOSTCC (default CC) for the build's own tools, OPT="-O2 -g" (optimisation and debug flags): bootstrap/compilers.md
+# Needs only a POSIX sh (its builtins) and a C compiler: no python, bison, binutils or other tools. Every step is a $CC call or a
+# script run by hostlua (stage 0): generators core/mk*.lua, file steps core/files.lua (mkdir, cp, rm, ln, mv, version), the symbol gates core/gate.lua
+set -eu; case $0 in */*) cd "${0%/*}/";; esac; T=../third_party; O=build${V:-}
+# byte order in globs and sort, so every locale and shell gives the same object order and the same binary
+LC_ALL=C; export LC_ALL
+CC=${CC:-gcc}; HOSTCC=${HOSTCC:-$CC}; OPT=${OPT--O2 -g}; CF="$OPT -D_GNU_SOURCE $*"
+# XF: the extra flags that instrument or target the code (-fsanitize=..., -m..., -g...), given to every object, the
+# third-party libraries too, so a sanitizer build covers PCRE2, zlib, zstd, SQLite, curl and mbedTLS. Defines and include
+# paths (-D, -U, -I) stay with dialectsh's own objects (CF); optimisation is OPT (HOPT for curl and mbedTLS)
+XF=; for a in "$@"; do case $a in -D*|-U*|-I*) ;; *) XF="$XF $a";; esac; done
+# DSH_ZSTD=0, DSH_SQLITE=0, DSH_HTTP=0 leave that library out (MIN=1: all three); zstd, sql { } and http then say so. PCRE2 stays: grep needs it
+[ "${MIN:-0}" = 0 ] || { DSH_ZSTD=${DSH_ZSTD:-0}; DSH_SQLITE=${DSH_SQLITE:-0}; DSH_HTTP=${DSH_HTTP:-0}; }
+ZS=${DSH_ZSTD:-1} SQ=${DSH_SQLITE:-1} HT=${DSH_HTTP:-1}; LIBS="z zs pcre mb"; [ $SQ = 0 ] || LIBS="$LIBS sq"; [ $HT = 0 ] || LIBS="$LIBS cu"
+# DSH_RELEASE=1: a release build, its Lua library (core/embed.lst) inside the binary, read only from there (DSH_LIB is ignored).
+# The library is zstd with a dictionary, so a release build needs zstd (MIN=1 DSH_ZSTD=1 DSH_RELEASE=1 is a small release)
+REL=${DSH_RELEASE:-0}; [ $REL = 0 ] || [ $ZS = 1 ] || { echo "build: DSH_RELEASE=1 needs zstd (the embedded library is zstd-compressed): drop DSH_ZSTD=0, or with MIN=1 set DSH_ZSTD=1" >&2; exit 1; }
+# Fault-test applets are never part of a release binary.
+[ "$REL" = 0 ] || [ "${DSH_TESTAPPLETS:-0}" = 0 ] || { echo "build: DSH_TESTAPPLETS is only supported in development builds" >&2; exit 1; }
+# the size gates (spec/16 §5.1, spec/01): native code and read-only data; the embedded library of a release build,
+# each file zstd -19 against one dictionary (DSH_EMBEDZ=0 stores them as they are, for debugging: the larger gate)
+TEXTMAX=6000000 LIBMAX=2500000; [ "${DSH_EMBEDZ:-1}" != 0 ] || LIBMAX=8000000
+[ "${DSH_CHILD:-1}${DSH_EMBED:-1}" != 00 ] || { echo "build: DSH_EMBED=0 and DSH_CHILD=0 together leave no way to run utilities" >&2; exit 1; }
+# stage 0: a plain Lua from the vendored sources (HOSTCC) with a small fs library, zlib, and zstd with its dictionary builder
+# (core/hostlua.c; zstd's compressor and dictBuilder for core/mkembed.lua), in one compile; it makes $O
+LS=$T/lua-5.4.9/src; HL=$O/hostlua
+if [ ! -x $HL ] || [ core/hostlua.c -nt $HL ]; then L=; for f in $LS/l*.c; do case $f in */lua.c|*/luac.c) ;; *) L="$L $f";; esac; done
+  t=$HL.tmp; [ -d $O ] || t=./$O.hostlua.tmp; ZD=$T/zstd-1.5.7/lib
+  $HOSTCC -w -DLUA_USE_POSIX -DHAVE_UNISTD_H -DHAVE_STDARG_H -DZSTD_DISABLE_ASM -I$LS -I$T/zlib-1.3.1 -I$ZD -I$ZD/common -o $t $L $T/zlib-1.3.1/*.c $ZD/common/*.c $ZD/compress/*.c $ZD/decompress/*.c $ZD/dictBuilder/*.c core/hostlua.c -lm
+  $t core/files.lua mkdir $O; $t core/files.lua mv $t $HL; fi
+F="$HL core/files.lua"
+# onetrue-awk: its parser (awkgram.tab.[ch]) is committed Bison output (core/regen-awkgram.sh); maketab makes proctab.c
+$F rm $O/awk; $F cp $T/onetrue-awk $O/awk; $HOSTCC -w -o $O/awk/maketab $O/awk/maketab.c; (cd $O/awk && ./maketab awkgram.tab.h > proctab.c)
+$HL core/mkawk.lua $O/awk
+$F rm $O/failed
+for f in math b lex lib main parse run tran awkgram.tab proctab; do $CC $CF -w -std=gnu11 -include vpshim.h -Icore -I$O/awk -c $O/awk/$f.c -o $O/awk_$f.o || : > $O/failed & done
+$F rm $O/toybox $O/tb; $F cp $T/toybox $O/toybox; $F mkdir $O/tb
+$HL core/mktoybox.lua $O/toybox $(cd $O/toybox && echo toys/*/*.c lib/*.c)
+# every compiled-in applet has a row in the applet registry, lib/applets.lua: its stage (thread runs it in-process,
+# anything else as a child) and its evidence (spec/03 "Applets in-process"; t/applets.py checks the rest)
+$HL core/appcheck.lua $O/toybox ${DSH_TESTAPPLETS:-0}
+# toybox's globals are renamed at compile time (tbshim.h includes tbsyms.h); 16 compiles at a time
+# the applets' own --version (sed) names dialectsh's version, whose one source is R.VERSION in lib/runtime.lua
+DV=$($F version lib/runtime.lua) && [ -n "$DV" ] || { echo "build.sh: no R.VERSION in lib/runtime.lua" >&2; exit 1; }
+TB="$CC $CF -w -std=gnu11 -funsigned-char -fno-strict-aliasing -ffunction-sections -include tbshim.h -Icore -I$O/toybox -DTOYBOX_VERSION=\"0.8.15\" -DDSH_VERSION=\"$DV\""
+# object names: toys/posix/cat.c -> toys_posix_cat.c.o
+n=0; while read -r f; do o=$f; while :; do case $o in */*) o=${o%%/*}_${o#*/};; *) break;; esac; done
+  $TB -c $O/toybox/$f -o $O/tb/$o.o || : > $O/failed & n=$((n + 1)); [ $((n % 16)) != 0 ] || wait; done < $O/toybox/SOURCES
+$CC $CF -w -funsigned-char -fno-strict-aliasing -include tbshim.h -Icore -I$O/toybox -c core/tb_glue.c -o $O/tb/glue.o
+$HL core/mklstrlib.lua $LS/lstrlib.c $O/lstrlib.c
+# io.open and io.tmpfile: close-on-exec (core/lioshim.h)
+for f in $LS/l*.c; do b=${f##*/}; b=${b%.c}; X=; case $b in lua|luac) continue;; lstrlib) f=$O/lstrlib.c;; liolib) X="-include core/lioshim.h";; esac; $CC $CF -DLUA_USE_POSIX -DLUAI_MAXCCALLS=4000 $X -I$LS -c $f -o $O/L_$b.o || : > $O/failed & done
+for f in vp applets tz pmatch compat; do $CC $CF -DDSH_RELEASE=$REL -DDSH_TESTAPPLETS=${DSH_TESTAPPLETS:-0} -DDSH_CHILD=${DSH_CHILD:-1} -DDSH_EMBED=${DSH_EMBED:-1} -Wall -Wextra -Wno-misleading-indentation -Icore -I$LS -I$T/zlib-1.3.1 -I$T/zstd-1.5.7/lib -c core/$f.c -o $O/$f.o || : > $O/failed & done
+# the embedded library (core/mkembed.lua: trains the dictionary and compresses, some seconds) beside the other compiles
+$F rm $O/libembed.c $O/libembed.o; if [ $REL != 0 ]; then { $HL core/mkembed.lua core/embed.lst $O/libembed.c && $CC $CF -w -c $O/libembed.c -o $O/libembed.o; } || : > $O/failed & fi
+# CLI libraries (PCRE2 BSD, zlib, zstd BSD): no shim; their malloc family is renamed to libc wrappers kept in core/mods.c
+LIBF="$OPT -w -std=gnu11 -fvisibility=hidden -Dmalloc=dsh_xmalloc -Dfree=dsh_xfree -Dcalloc=dsh_xcalloc -Drealloc=dsh_xrealloc$XF"
+$F mkdir $O/lib; $F rm $O/lib/*.o $O/lib_*.lo $O/mod_*.o $O/toybox_all.o; for f in $T/pcre2-10.45/src/pcre2_*.c; do b=${f##*/}; b=${b%.c}; case $b in pcre2_ucptables|pcre2_chartables) continue;; esac; $CC $LIBF -DHAVE_CONFIG_H -DPCRE2_CODE_UNIT_WIDTH=8 -I$T/pcre2-10.45/src -c $f -o $O/lib/pcre_$b.o || : > $O/failed & done
+$CC $LIBF -DHAVE_CONFIG_H -DPCRE2_CODE_UNIT_WIDTH=8 -I$T/pcre2-10.45/src -c $T/pcre2-10.45/src/pcre2_chartables.c -o $O/lib/pcre_chartables.o || : > $O/failed &
+for f in $T/zlib-1.3.1/*.c; do b=${f##*/}; $CC $LIBF -DHAVE_UNISTD_H -DHAVE_STDARG_H -I$T/zlib-1.3.1 -c $f -o $O/lib/z_${b%.c}.o || : > $O/failed & done
+# SQLite (public domain) for dsh sql { }: one object; it keeps its own process-wide state (config, open files by inode), guarded by its mutexes
+[ $SQ = 0 ] || $CC $LIBF -DSQLITE_THREADSAFE=1 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_DQS=0 -DSQLITE_DEFAULT_MEMSTATUS=0 -DSQLITE_OMIT_DEPRECATED -DSQLITE_OMIT_SHARED_CACHE -DSQLITE_USE_URI=0 -DSQLITE_TEMP_STORE=3 -c $T/sqlite-3.54.1/sqlite3.c -o $O/lib/sq_sqlite3.o || : > $O/failed &
+# zstd in the binary: its common, compress and decompress parts (lib/dictBuilder serves only stage 0, the release build's dictionary)
+ZD=$T/zstd-1.5.7/lib; ZSRC="$ZD/common/*.c $ZD/compress/*.c $ZD/decompress/*.c"; [ $ZS = 1 ] || ZSRC=$ZD/common/xxhash.c # vp.xxh64 uses zstd's XXH64
+for f in $ZSRC; do b=${f##*/}; $CC $LIBF -DZSTD_DISABLE_ASM -DXXH_NAMESPACE=ZSTD_ -I$T/zstd-1.5.7/lib -I$T/zstd-1.5.7/lib/common -c $f -o $O/lib/zs_${b%.c}.o || : > $O/failed & done
+# HTTP (spec/16 §5.1): curl 8.23.0 (curl licence) and mbedTLS 3.6.8 (Apache-2.0), configured by the committed core/curl_config.h and
+# core/mbedtls_config.h, compiled for size (HOPT). DSH_HTTP=0 keeps only mbedTLS's hash files (digest, hmac, sha256(): always built).
+# Without GNU's mode(TI) mbedTLS's bignum needs MBEDTLS_NO_UDBL_DIVISION; the probe is one compile
+MT=$T/mbedtls-3.6.8; CU=$T/curl-8.23.0; HOPT=${HOPT-$OPT -Os}; MBF="$HOPT -w -std=gnu11 -fvisibility=hidden -D_GNU_SOURCE -Dmalloc=dsh_xmalloc -Dfree=dsh_xfree -Dcalloc=dsh_xcalloc -Drealloc=dsh_xrealloc -Dstrdup=dsh_xstrdup -DMBEDTLS_CONFIG_FILE=<mbedtls_config.h> -DDSH_TLS=$HT -Icore -I$MT/include -I$MT/library$XF"
+echo 'typedef unsigned int u128 __attribute__((mode(TI))); u128 f(u128 a, u128 b) { return a / b; }' > $O/ti.c
+$CC -c $O/ti.c -o $O/ti.o 2>/dev/null || MBF="$MBF -DMBEDTLS_NO_UDBL_DIVISION"; $F rm $O/ti.c $O/ti.o
+MSRC="md md5 sha1 sha256 sha512 sha3 platform_util"; [ $HT = 0 ] || MSRC=$(cd $MT/library && for f in *.c; do echo ${f%.c}; done)
+for b in $MSRC; do $CC $MBF -c $MT/library/$b.c -o $O/lib/mb_$b.o || : > $O/failed & done
+CUF="$HOPT -w -std=gnu11 -fvisibility=hidden -D_GNU_SOURCE -Dmalloc=dsh_xmalloc -Dfree=dsh_xfree -Dcalloc=dsh_xcalloc -Drealloc=dsh_xrealloc -Dstrdup=dsh_xstrdup -DHAVE_CONFIG_H -DBUILDING_LIBCURL -DCURL_STATICLIB -DMBEDTLS_CONFIG_FILE=<mbedtls_config.h> -Icore -I$CU/include -I$CU/lib -I$MT/include -I$T/zlib-1.3.1 -I$T/zstd-1.5.7/lib$XF"
+if [ $HT = 1 ]; then n=0; for f in $CU/lib/*.c $CU/lib/*/*.c; do o=${f#$CU/lib/}; case $o in */*) o=${o%%/*}_${o#*/};; esac
+  $CC $CUF -c $f -o $O/lib/cu_${o%.c}.o || : > $O/failed & n=$((n + 1)); [ $((n % 32)) != 0 ] || wait; done; fi
+for f in mods acct mod_pcre mod_jqm mod_fs mod_tty mod_gz mod_gzc mod_zstd mod_usand mod_sqlite mod_sort mod_hash mod_http; do case $f$ZS$SQ$HT in mod_zstd0??|mod_sqlite?0?|mod_http??0) continue;; esac; [ ! -f core/$f.c ] || $CC $CF -Wall -Wno-misleading-indentation -Wno-unused-result -DDSH_ZSTD=$ZS -DDSH_SQLITE=$SQ -DDSH_HTTP=$HT '-DMBEDTLS_CONFIG_FILE=<mbedtls_config.h>' -DDSH_TLS=$HT -DCURL_STATICLIB -DDSH_CHILD=${DSH_CHILD:-1} -DDSH_EMBED=${DSH_EMBED:-1} -DHAVE_UNISTD_H -DHAVE_STDARG_H -Icore -I$LS -I$T/pcre2-10.45/src -I$T/zlib-1.3.1 -I$T/zstd-1.5.7/lib -I$T/sqlite-3.54.1 -I$MT/include -I$CU/include -c core/$f.c -o $O/$f.o || : > $O/failed & done
+wait
+[ ! -e $O/failed ] || { echo "build: a compile step failed" >&2; exit 1; }
+# the symbol gates (core/gate.lua reads the objects itself): no writable process-global data and no imports that act on
+# process-wide state in third-party code, and toybox's globals renamed. GATE=0 skips the writable-data gate (kefir)
+[ "${GATE:-1}" != 0 ] || echo "build: GATE=0: writable-data gate skipped" >&2
+GATE=${GATE:-1} $HL core/gate.lua $O "$LIBS"
+# the binary: build/dialectsh in a release build, build/dsh (its old name, which the tests use) in a development build
+B=dsh; [ $REL = 0 ] || B=dialectsh
+$CC $CF -o $O/$B $O/*.o $O/tb/*.o $O/lib/*.o -lm -lpthread
+# the size gates (TEXTMAX, LIBMAX above). spec/16 §5.1: native text (code and read-only data) at most 0.9 MB over 3.21 MB, the size before HTTP, for
+# the default build (gcc or clang, default OPT and HOPT, no extra flags, no variant); SIZE=0 skips it
+if [ "${SIZE:-1}" != 0 ] && [ -z "$*${V:-}" ] && [ "$OPT" = "-O2 -g" ] && [ "$HOPT" = "$OPT -Os" ]; then $HL core/gate.lua --text $O/$B $TEXTMAX $LIBMAX || exit 1; fi
+# the names (spec/00-naming.md), hard links to the one binary: dialectsh (dialectsh script) and dialectsh-NAME (the
+# frontend NAME). A development build also keeps the old names the tests use (dsh: sh by default; dsh-sh and dsh-dsh:
+# one language each); a release build has none of them (t/check.sh reaches a release binary as dsh by a link of its own).
+# The compatibility names (bash, make ...) are made only on request: dialectsh --install-links DIR (build/bash: the test
+# scripts make it)
+NEW="$O/dialectsh-sh $O/dialectsh-bash $O/dialectsh-make $O/dialectsh-just $O/dialectsh-ninja $O/dialectsh-jq $O/dialectsh-task $O/dialectsh-nu $O/dialectsh-zsh"
+OLD="$O/dsh-sh $O/dsh-dsh $O/dsh-make $O/dsh-just"
+$F rm $O/dsh-lsh
+if [ $REL = 0 ]; then $F ln $O/dsh $O/dialectsh $NEW $OLD; else $F rm $O/dsh $OLD; $F ln $O/dialectsh $NEW; fi

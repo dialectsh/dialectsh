@@ -1,0 +1,303 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# the values of spec/16 (Bytes, Sequence, error records), at level 2 and again at level 3: t/dsh/values.sh [dsh]. MIT
+H=$(realpath "$(dirname "$0")/../.."); D=${1:-$H/build/dsh}; case $D in /*) ;; *) D=$PWD/$D;; esac; T=$(mktemp -d); bad=0
+cd "$T" || exit 1
+embedded=$("$D" --dialect lua -c 'io.write(tostring(vp.libembedded()))') || exit 1
+# t NAME WANT: the script on stdin runs at each level; WANT is output (both streams, file name cut, lines joined)/status
+t() { tn=$1 tw=$2; shift 2; cat > s.dsh
+  case $embedded:$tn in true:seq-owned-*) echo "skip $tn (DSH_OWNED is a development diagnostic)"; return;; esac
+  for lv in 2 3; do if [ $lv = 3 ]; then F=--untrusted=3; else F=--untrusted; fi
+    got=$(timeout 15 "$D" $F s.dsh "$@" </dev/null 2>&1; echo "/$?"); got=$(printf %s "$got" | sed "s,[^ ]*s\.dsh:,s:,g" | tr '\n\t' '  ' | sed 's, */\([0-9]*\) *$,/\1,')
+    if [ "$got" = "$tw" ]; then echo "ok $tn/$lv"; else echo "BAD $tn/$lv: want '$tw' got '$got'"; bad=1; fi; done; }
+
+# Bytes (L2)
+t bytes-make "Bytes(size=6) 6 104 195 68c3a96c6c6f aMOpbGxv héllo/0" <<'E'
+val b = "héllo".toBytes()
+println(b, b.size, b[0], b[1], b.toHex(), b.toBase64(), b.toText())
+E
+t bytes-ops "[0, 255, 16] true false 9 c3a9 3 true -1/0" <<'E'
+val b = "héllo".toBytes()
+val c = "00ff10".fromHex()
+println(c.toList(), c == Bytes.of(0, 255, 16), c == Bytes.of(0), (b + c).size, b.slice(1..2).toHex(), b.indexOf("l".toBytes()), b.startsWith("h".toBytes()), b.indexOf("z".toBytes()))
+E
+t bytes-magic "true true false Bytes Bytes(size=0)/0" <<'E'
+println(Bytes.of(0x28, 0xb5, 0x2f, 0xfd).isZstd(), Bytes.of(0x1f, 0x8b, 8).isGzip(), Bytes.of(1).isGzip(), Bytes, "".toBytes())
+E
+t bytes-base64-pad "YQ== YWI= YWJj/0" <<'E'
+println("a".toBytes().toBase64(), "ab".toBytes().toBase64(), "abc".toBytes().toBase64())
+E
+t bytes-in-list "true 2/0" <<'E'
+val l = ["a".toBytes(), "b".toBytes()]
+println(l.contains("b".toBytes()), l.size)
+E
+t bytes-cmd-word "s:2: Bytes is not a command argument; write b.toText() for its text, or give it to the command's input: run { … }.input(b)/1" <<'E'
+val b = "x".toBytes()
+run { echo $b }
+E
+t bytes-json "s:1: toJson: s:1: a Bytes cannot be JSON; write b.toBase64() for its text/1" <<'E'
+println(["x".toBytes()].toJson())
+E
+t bytes-map-key "s:2: a map key is a string, number or Boolean, not a Bytes/1" <<'E'
+val m = [:]
+m["x".toBytes()] = 1
+E
+t bytes-input "abc/0" <<'E'
+println(run { cat }.input("abc".toBytes()).text())
+E
+t bytes-hex-bad "s:1: fromHex: 'g' at offset 1 is not a hex digit/1" <<'E'
+println("0g".fromHex())
+E
+t bytes-hex-odd "s:1: fromHex: an odd number of hex digits (3)/1" <<'E'
+println("abc".fromHex())
+E
+t bytes-of-bad "s:1: Bytes.of takes integers from 0 to 255, not 256/1" <<'E'
+println(Bytes.of(1, 256))
+E
+t bytes-index-bad "s:1: index 3 is out of range (size 3)/1" <<'E'
+println("abc".toBytes()[3])
+E
+t bytes-plus-string "s:1: '+' joins Bytes with Bytes, not a string; write s.toBytes(), or b.toText() + s for text/1" <<'E'
+println("a".toBytes() + "b")
+E
+
+# Sequence (L3): lazy, single pass
+t seq-lazy "0 [20, 30] 3/0" <<'E'
+var n = 0
+val s = [1, 2, 3, 4, 5].asSequence().map { n += 1; it * 10 }.filter { it > 10 }
+println(n)
+println(s.take(2).toList(), n)
+E
+t seq-twice "[1, 2] s:3: a Sequence is read once, and this one was read already (by toList); keep its elements with toList() to read them again/1" <<'E'
+val s = [1, 2].asSequence()
+println(s.toList())
+println(s.toList())
+E
+t seq-for "1 2 3/0" <<'E'
+for (x in (1..10).asSequence()) { if (x > 3) break; println(x) }
+E
+t seq-ops "2 <3+1+2 [[1, 2, 3], [4, 5, 6], [7]] 6 2 true false [3, 4] [1, 2] null Sequence/0" <<'E'
+println((1..1000000000).asSequence().map { it * 2 }.first(), [3, 1, 2].asSequence().joinToString(separator = "+", prefix = "<"))
+println((1..7).asSequence().chunked(3).toList(), [1, 2, 3].asSequence().sumOf { it }, [1, 2, 3].asSequence().count { it > 1 }, [1, 2].asSequence().any { it > 1 }, [1, 2].asSequence().none(), (1..5).asSequence().dropWhile { it < 3 }.takeWhile { it < 5 }.toList())
+println([1, null, 2].asSequence().mapNotNull { it }.toList(), [1, 2].asSequence().firstOrNull { it > 5 }, [1, 2].asSequence())
+E
+# owned sources: an early for exit and a terminal operation close theirs; a dropped val's is closed at the end
+export DSH_OWNED=1
+t seq-owned-closed "1 2 3 dialectsh: owned objects open at the end: 0/0" <<'E'
+for (x in (1..10).asSequence()) { if (x > 1) break; println(x) }
+println([2, 3].asSequence().map { it }.first(), [3].asSequence().toList()[0])
+E
+# a list or range source is memory only: not owned; the count is still told on every way out
+t seq-owned-dropped "dialectsh: owned objects open at the end: 0/0" <<'E'
+val s = [1, 2].asSequence().map { it }
+val q = (1..5).asSequence()
+E
+t seq-owned-exit "dialectsh: owned objects open at the end: 0/3" <<'E'
+val s = [1].asSequence()
+exit(3)
+E
+t seq-owned-error "s:2: boom dialectsh: owned objects open at the end: 0/1" <<'E'
+val s = [1].asSequence()
+throw "boom"
+E
+t seq-owned-after-task "[1] dialectsh: owned objects open at the end: 0/0" a <<'E'
+task("a") { println([1].asSequence().toList()) }
+E
+unset DSH_OWNED
+t seq-many-unread "200000/0" <<'E'
+var n = 0
+for (i in 1..200000) { val s = [i, i, i, i, i, i, i, i].asSequence().map { it }; n += 1 }
+println(n)
+E
+t seq-list-shrinks "[3, 4] 1 s:6: the list changed size while a Sequence over it was read, so an element would be skipped or seen twice; read a copy: l.toList().asSequence()/1" <<'E'
+val l = [1, 2, 3]
+val s = l.asSequence()
+l.add(4); l.removeAt(0); l.removeAt(0)
+println(s.toList())
+val l2 = [1, 2, 3]
+for (x in l2.asSequence()) { if (x == 1) l2.removeAt(2); println(x) }
+E
+t seq-bad-arg-keeps "bad [1, 2, 3]/0" <<'E'
+val s = [1, 2, 3].asSequence()
+try { s.map(5) } catch (e) { println("bad") }
+println(s.toList())
+E
+t seq-per-element "4 1, 3/0" <<'E'
+var n = 0
+println([1, 2].asSequence().onEach { n += it }.sumOf { n })
+var k = 0
+println([1, 2].asSequence().onEach { k += it }.joinToString { "$k" })
+E
+t seq-optional-fn "s:1: first needs a function { … }/1" <<'E'
+println([1].asSequence().first(5))
+E
+t seq-second-use-name "1 s:3: a Sequence is read once, and this one was read already (by sumOf); keep its elements with toList() to read them again/1" <<'E'
+val s = [1].asSequence()
+println(s.sumOf { it })
+s.toList()
+E
+t seq-list-way "s:1: a Sequence has no method 'sorted'; it needs every element at once: s.toList().sorted(…) (toList() reads the whole Sequence into memory)/1" <<'E'
+val x = [1].asSequence().sorted()
+E
+t seq-destructuring-for "3/0" <<'E'
+for ((a, b) in [[1, 2], [3, 4]].asSequence()) { println(a + b); break }
+E
+t is-bytes-sequence "true true false false/0" <<'E'
+println("a".toBytes() is Bytes, [1].asSequence() is Sequence, 1 is Bytes, [1] is Sequence)
+E
+t bytes-slice-steps "ace fed 0/0" <<'E'
+val b = "abcdef".toBytes()
+println(b.slice(0..5 step 2).toText(), b.slice(5 downTo 3).toText(), b.slice(3 until 3).size)
+E
+t seq-first-empty "s:1: first: the Sequence is empty; firstOrNull() gives null/1" <<'E'
+println([].asSequence().first())
+E
+t seq-cmd-word "s:2: a Sequence is not a command argument; write s.toList()/1" <<'E'
+val s = [1].asSequence()
+run { echo $s }
+E
+
+# error records: parseJson and parseCsv raise ParseFailure
+t parse-json-caught "parse json 1 true true/0" <<'E'
+try { "{".parseJson() } catch (e: ParseFailure) { println(e.kind, e.format, e.line, e is Error, e.message.startsWith("parseJson: line 1")) }
+E
+t parse-csv-caught "parse csv true/0" <<'E'
+try { "a,b\n1".parseCsv() } catch (e) { println(e.kind, e.format, e is ParseFailure) }
+E
+t parse-uncaught "s:1: parseJson: line 1, column 4: unexpected end/1" <<'E'
+"[1,".parseJson()
+E
+t parse-not-command "ok/0" <<'E'
+try { run { false } } catch (e: ParseFailure) { println("wrong") } catch (e: CommandFailure) { println("ok") }
+E
+
+# the L5 names are built now (WP4): withTimeout is a function and returns its body's value
+t built-withTimeout "1/0" <<'E'
+println(withTimeout(1) { 1 })
+E
+
+# Option values and pipeline failures at both trust levels.
+# after an option, a value that looks like an option itself (-k2,2) needs ${x!}; text and numbers pass
+t dash-after-option "-m|-5 degrees|-m|-k2,2|-n|-5| s:6: argument 2 of sort starts with '-' and looks like an option, after -r: if it is -r's value write \${x!} (it may start with '-'), or join them: -r=\$x or -r\$x/1" <<'E'
+val key = "-k2,2"
+val m = "-5 degrees"
+val n = "-5"
+run { printf "%s|" -m $m -m ${key!} -n $n }
+println()
+run { sort -r $key }
+E
+# ${x!} at level 3 too, a list as well
+t opts-pass "-n|x|-v|/0" <<'E'
+val a = ["-n", "x"]
+val v = "-v"
+run { printf "%s|" ${a!} ${v!} }
+E
+# a signal in an earlier stage raises, even when the last stage failed with a status; an upstream SIGPIPE does not
+t ok-upstream-signal "raised: sh: killed by signal 15 raised: sh: killed by signal 15 y false true/0" <<'E'
+try { println(run { /bin/sh -c 'kill -TERM $$' | false }.ok()) } catch (e) { println("raised:", e.message) }
+try { println(run { /bin/sh -c 'kill -TERM $$' | false }.status()) } catch (e) { println("raised:", e.message) }
+println(run { yes | head -c 2 | grep -q x }.ok(), run { yes | head -c 2 }.ok())
+E
+# x ?: return takes the null first, then the type is checked, in a val and in an assignment
+t elvis-type-order "n 3 val n is declared Int, but its value is a string 0 5 var m is declared Int, but its value is a string 5/0" <<'E'
+fun f(x) { val n: Int = x ?: return; println("n", n) }
+f(null)
+f(3)
+try { f("s") } catch (e) { println(e.message) }
+var m: Int = 0
+fun g(x) { m = x ?: return }
+g(null)
+println(m)
+g(5)
+println(m)
+try { g("bad") } catch (e) { println(e.message) }
+println(m)
+E
+# a data class keeps its property types: a var's assignment and copy() check them
+t data-prop-types "property n of P is declared Int, but its value is a string property n of P is declared Int, but its value is a string P(n=2, s=t, any=x) property s of P is declared String?, but its value is an integer (3)/0" <<'E'
+data class P(var n: Int, val s: String? = null, var any = 1)
+val p = P(1)
+try { p.n = "bad" } catch (e) { println(e.message) }
+try { println(p.copy(n = "bad")) } catch (e) { println(e.message) }
+p.n = 2
+p.any = "x"
+println(p.copy(s = "t"))
+try { println(p.copy(s = 3)) } catch (e) { println(e.message) }
+E
+# a decimal that needs a boxed rational is a REAL parameter, as a short one is
+t sql-long-decimal "[[n: 0.12345678901234568]]/0" <<'E'
+val x = 0.123456789012345678
+println(sql { select $x as n })
+E
+# Unit is no value: a body without a value is fine, a value is refused (at compile time for a literal)
+t unit-return "hello h the value of g is declared Unit, but its value is an integer (42) null/0" <<'E'
+fun f(): Unit { println("hello") }
+f()
+fun h(): Unit { println("h"); return }
+h()
+fun g(x): Unit = x
+try { println(g(42)) } catch (e) { println(e.message) }
+println(g(null))
+E
+t unit-literal "s:1: the value of g is declared Unit, which is no value, but it gives an integer; drop ': Unit' to give a value [D33]/2" <<'E'
+fun g(): Unit = 42
+E
+# json { } objects are data maps, nested and long ones too, and jq's results keep it across level 3
+t json-block-data "size size size 52 size/0" <<'E'
+fun w(f: () -> Any) { try { println(f()) } catch (e) { println(e.message.substringAfter("'").substringBefore("'")) } }
+w { json { "x": 1 }.size }
+val j = json { "a": { "b": 2 }, "l": [{}] }
+w { j["a"].size }
+w { j["l"][0].size }
+val big = json { "k0": 0, "k1": 1, "k2": 2, "k3": 3, "k4": 4, "k5": 5, "k6": 6, "k7": 7, "k8": 8, "k9": 9, "k10": 10, "k11": 11, "k12": 12, "k13": 13, "k14": 14, "k15": 15, "k16": 16, "k17": 17, "k18": 18, "k19": 19, "k20": 20, "k21": 21, "k22": 22, "k23": 23, "k24": 24, "k25": 25, "k26": 26, "k27": 27, "k28": 28, "k29": 29, "k30": 30, "k31": 31, "k32": 32, "k33": 33, "k34": 34, "k35": 35, "k36": 36, "k37": 37, "k38": 38, "k39": 39, "k40": 40, "k41": 41, "k42": 42, "k43": 43, "k44": 44, "k45": 45, "k46": 46, "k47": 47, "k48": 48, "k49": 49, "k50": 50, "k51": 51 }
+w { big.count() }
+w { jq(json { "a": { "b": 1 } }) { .a }[0].size }
+E
+# $n in awk is awk's variable n, so the script's n is refused there as anywhere in the program
+t awk-field-var "s:2: n in awk { } is awk's own variable (empty unless the program sets it), not the script's n; give it to awk: awk(n = n) { … } [A2]/2" <<'E'
+val n = 2
+println(awk { { print $n } }.input("a b\n").text())
+E
+t awk-field-ok "b b/0" <<'E'
+println(awk { { print $NF } }.input("a b\n").text(), awk([n: 2]) { { print $n } }.input("a b\n").text())
+E
+# a '|' inside a quoted jq key does not end the pattern
+t jq-pipe-key "[7] [8]/0" <<'E'
+val n = 2
+println(jq(["a|b": 7]) { . as {"a|b": $n} | $n }, jq(["a\"|b": 8]) { . as {"a\"|b": $m} | $m })
+E
+# /*/… is a glob; a comment has a blank before its */
+t glob-root "true/0" <<'E'
+println(run { printf '%s\n' /*/*/bin }.lines().all { it.startsWith("/") })
+E
+t block-comment "s:1: a comment needs its own line in a command block; here /* and the words after it would be arguments of the command; for the text quote it: '/*' [E7]/2" <<'E'
+run { echo a /* note */ }
+E
+
+# joinToString and zip check their arguments before they take the Sequence; sums are exact over
+# the whole Sequence (no parts of 1024), and with a Double they add in order
+t seq-join-bad-arg-keeps "joinToString takes a separator, a prefix and a postfix (and a function { }) [1]/0" <<'E'
+val s = [1].asSequence()
+try { s.joinToString(1, 2, 3, 4) } catch (e) { println(e.message) }
+println(s.toList())
+E
+t seq-zip-used-receiver-keeps-arg "[2]/0" <<'E'
+val s = [1].asSequence()
+s.toList()
+val t = [2].asSequence()
+try { s.zip(t) } catch (e) { }
+println(t.toList())
+E
+t seq-sum-wide "2305843009213693952 2305843009213693952 1000/0" <<'E'
+println((0..1024).asSequence().sumOf { if (it < 2) 2305843009213693952 else if (it == 1024) -2305843009213693952 else 0 })
+println((0..1024).asSequence().map { if (it < 2) 2305843009213693952 else if (it == 1024) -2305843009213693952 else 0 }.sum())
+println((1..3000).asSequence().sumOf { 1/3 })
+E
+t seq-sum-double-order "1.0 1.0 3.5/0" <<'E'
+println((0..1025).asSequence().sumOf { when (it) { 0 -> 10000000000000000.toDouble(); 1024 -> -10000000000000000.toDouble(); 1025 -> 1; else -> 0 } })
+println((0..1025).map { when (it) { 0 -> 10000000000000000.toDouble(); 1024 -> -10000000000000000.toDouble(); 1025 -> 1; else -> 0 } }.sum())
+println([1, 2.5].asSequence().sum())
+E
+
+rm -rf "$T"
+exit $bad

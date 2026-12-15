@@ -1,0 +1,80 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Curated first-party checks; no reference programs, Python, network or VMs. MIT
+# Usage from proto/: t/check.sh [build/dialectsh] (a dev or release build); add --selftest to test the gate.
+# The suites run the binary under its old name dsh (sh by default, dialectsh script for a .dsh file):
+# a binary under another name is reached through a symbolic link dsh in the temporary directory.
+# Logs stay beside the binary in check-logs/ (CHECK_LOGS overrides it).
+set -u
+case $0 in */*) cd "${0%/*}/.." || exit 2;; esac
+P=$PWD
+D=${1:-build/dialectsh}
+export DSH_TEST_LUA=1 # the runtime's own dialect, which a release build refuses without it
+case $D in /*) ;; *) D=$PWD/$D;; esac
+[ -x "$D" ] || { echo "check: no executable $D" >&2; exit 2; }
+ulimit -v 4000000
+if (ulimit -u 9000) 2>/dev/null; then ulimit -u 9000; fi
+# Linux's base shell/utilities do fixture work, never serve as reference oracles.
+T=$(mktemp -d /tmp/dc.XXXXXX) || exit 2
+trap 'rm -rf "$T"' 0
+trap 'exit 130' INT
+trap 'exit 143' TERM
+mkdir -p "$T/home" "$T/cache" || exit 2
+TMPDIR=$T HOME=$T/home XDG_CACHE_HOME=$T/cache LC_ALL=C TZ=UTC
+export TMPDIR HOME XDG_CACHE_HOME LC_ALL TZ
+unset DSH_POLICY DSH_LIB DSH_UNTRUSTED DSH_OWNED DSH_STATS DSH_NOCACHE DSH_TESTNOMEM DSH_BLOCK_PATH
+LOGS=${CHECK_LOGS:-${D%/*}/check-logs}
+case ${D##*/} in dsh) ;; *) mkdir -p "$T/bin" && ln -s "$D" "$T/bin/dsh" || exit 2; D=$T/bin/dsh;; esac
+mkdir -p "$LOGS" || exit 2
+ok=0 bad=0 skip=0 total=0
+suite_timeout=${CHECK_TIMEOUT:-300}  # per suite; a loaded host can triple the measured 25-50 s
+suite() {
+  name=$1; shift
+  total=$((total + 1))
+  log=$LOGS/$name.log
+  start=$(date +%s)
+  mkdir -p "$T/$name" || exit 2
+  (cd "$T/$name" && timeout -k 2 "$suite_timeout" "$@") > "$log" 2>&1; status=$?
+  counts=$(awk '/^ok([[:space:]:]|$)/{o++} /^(BAD|bad|FAIL|not ok)([[:space:]:]|$)/{b++} /^skip([[:space:]:]|$)/{s++} END{printf "ok=%d bad=%d skip=%d", o,b,s}' "$log")
+  seconds=$(( $(date +%s) - start ))
+  if [ "$status" = 0 ] && grep -Eq '^skip([[:space:]:]|$)' "$log" &&
+    ! grep -Eq '^(ok|BAD|bad|FAIL|not ok)([[:space:]:]|$)' "$log"; then
+    echo "$name: $counts (${seconds}s)"
+    skip=$((skip + 1))
+  elif [ "$status" != 0 ] || grep -Eq '^(BAD|bad|FAIL|not ok)([[:space:]:]|$)' "$log" || ! grep -Eq '^ok([[:space:]:]|$)' "$log"; then
+    echo "$name: $counts (${seconds}s) FAILED (status=$status; $log)"
+    bad=$((bad + 1))
+  else
+    echo "$name: $counts (${seconds}s)"
+    ok=$((ok + 1))
+  fi
+}
+if [ "${2:-}" = --selftest ]; then
+  suite_timeout=1
+  suite pass sh -c 'echo ok fixture'
+  suite assertion sh -c 'printf "ok fixture\nBAD\tfixture\n"'
+  suite status sh -c 'echo ok fixture; exit 3'
+  suite empty sh -c ':'
+  suite crash sh -c 'exit 2'
+  suite timedout sh -c 'sleep 3'
+  suite skipped sh -c 'echo skip fixture'
+  [ "$ok/$bad/$skip/$total" = 1/5/1/7 ] || exit 1
+  echo "ok check selftest (pass, assertion, status, empty, crash, timeout, skip)"
+  exit 0
+fi
+suite dsh sh "$P"/t/dsh/run.sh "$D"
+suite untrusted sh "$P"/t/dsh/untrusted.sh "$D"
+suite untrusted3 sh "$P"/t/dsh/untrusted3.sh "$D"
+suite values sh "$P"/t/dsh/values.sh "$D"
+suite membudget sh "$P"/t/membudget.sh "$D"
+suite release sh "$P"/t/release.sh "$D"
+suite usand sh "$P"/t/usand.sh
+suite blocks "$D" --dialect lua "$P"/t/dsh/blocks.lua
+suite sanitize "$D" --dialect lua "$P"/t/dsh/sanitize.lua
+suite prompt env PROTO="$PWD" "$D" --dialect lua "$P"/t/dsh/prompt.lua
+suite table-store "$D" --dialect lua "$P"/t/table/store.lua
+suite table-own "$D" --dialect lua "$P"/t/table/own.lua
+suite table-cross "$D" --dialect lua "$P"/t/table/xcross.lua
+suite table-dsh-cross "$D" --dialect lua "$P"/t/table/xdsh.lua
+printf 'check: %d suites, ok=%d bad=%d skip=%d\n' "$total" "$ok" "$bad" "$skip"
+[ "$bad" = 0 ]
