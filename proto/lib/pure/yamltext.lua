@@ -44,10 +44,10 @@ local function resolve(s, B, iskey)
   if s == "true" or s == "True" or s == "TRUE" then return true end
   if s == "false" or s == "False" or s == "FALSE" then return false end
   if B.lead0 and not iskey and find(s, "^[-+]?0%d") and tonumber(s) and curbad then local ok, v = B.lead0(s) if not ok then curbad(v) end return v end
-  if find(s, "^[-+]?%d+$") then local n = math.tointeger(tonumber(s)) if n then return B.num(s, n) end return B.num(s, tonumber(s), true) end
+  if find(s, "^[-+]?%d+$") then local n = tonumber(s) if math.type(n) == "integer" then return B.num(s, n) end return B.num(s, n + 0.0, true) end
   if find(s, "^0x%x+$") or find(s, "^0o[0-7]+$") then local b = sub(s, 2, 2) == "x" and 16 or 8 local n = radix(sub(s, 3), b)
-    -- past Lua's integers: maxinteger, which is past dsh's too, so B.num refuses it naming the text (the third
-    -- argument says the integer did not fit, for a binder that refuses it then)
+    -- past 64 bits: maxinteger, with the third argument saying the integer did not fit (B.num refuses it, naming
+    -- the text)
     return B.num(s, n or math.maxinteger, n == nil) end
   if find(s, "^[-+]?%.%d+$") or find(s, "^[-+]?%d+%.%d*$") or find(s, "^[-+]?%.?%d+%.?%d*[eE][-+]?%d+$") then
     local x = tonumber(s) if x then return B.num(s, x + 0.0) end end

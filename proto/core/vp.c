@@ -874,6 +874,11 @@ static int xtset(lua_State*B,const char*n){ if(!xtget(B,n)){ const char*e=strchr
   if(lua_getmetatable(B,-1)){ lua_pushliteral(B,"__xrebuild"); if(lua_rawget(B,-2)==LUA_TFUNCTION){ lua_pushvalue(B,-3);
       if(lua_pcall(B,1,0,0)){ const char*m=lua_tostring(B,-1); if(!m&&lua_istable(B,-1)){ lua_getfield(B,-1,"msg"); m=lua_tostring(B,-1); if(m) xrefuse(m); lua_pop(B,1); } else xrefuse(m?m:"a value could not be rebuilt"); lua_pop(B,2); return 1; }
       lua_pop(B,1); } else lua_pop(B,2); }
+  // the type's own value for the copy, which takes its place: mt.__xintern(copy) (protected). A value interned per
+  // state (a Rational, lib/rt/dshcore.lua) is looked up again here, so raw == and table keys see one form per value
+  if(lua_getmetatable(B,-1)){ lua_pushliteral(B,"__xintern"); if(lua_rawget(B,-2)==LUA_TFUNCTION){ lua_remove(B,-2); lua_pushvalue(B,-2);
+      if(lua_pcall(B,1,1,0)){ const char*m=lua_tostring(B,-1); xrefuse(m?m:"a value could not be rebuilt"); lua_pop(B,1); return 1; }
+      lua_remove(B,-2); } else lua_pop(B,2); }
   return 0; }
 // vp.xtype(mt, name): tables with metatable mt cross strands, rebuilt with the metatable registered as name there (and
 // its __xrebuild run on the copy);
@@ -891,7 +896,8 @@ static void xcopyr(lua_State*A,int i,lua_State*B,int d){ i=lua_absindex(A,i);
      { int xt=d<60&&lua_checkstack(A,24)?xtof(A,i):0; if(xt==2){ xbad=1; lua_pushnil(B); break; }
      lua_newtable(B); lua_pushlightuserdata(B,(void*)lua_topointer(A,i)); lua_pushvalue(B,-2); lua_rawset(B,xseen);
      if(d>=60||!lua_checkstack(A,20)||!lua_checkstack(B,20)) xbad=1; else { lua_pushnil(A); while(lua_next(A,i)){ xcopyr(A,-2,B,d+1); xcopyr(A,-1,B,d+1); lua_rawset(B,-3); lua_pop(A,1);} }
-     if(xt==1){ if(xtset(B,lua_tostring(A,-1))) xbad=1; lua_pop(A,1); } } break;
+     // (xseen: a value xtset put in the copy's place is what the other paths to it get)
+     if(xt==1){ if(xtset(B,lua_tostring(A,-1))) xbad=1; lua_pop(A,1); lua_pushlightuserdata(B,(void*)lua_topointer(A,i)); lua_pushvalue(B,-2); lua_rawset(B,xseen); } } break;
    default: xbad=1; lua_pushnil(B);} }
 // B must be in a protected call: a failed allocation raises there
 static void xcopy(lua_State*A,int i,lua_State*B,int d){ int o=xseen; i=lua_absindex(A,i); lua_newtable(B); xseen=lua_gettop(B); xcopyr(A,i,B,d); lua_remove(B,xseen); xseen=o; }
@@ -1118,7 +1124,8 @@ static int rvalr(Rd*r,lua_State*L){ const char*t=rget(r,1); if(!t||!lua_checksta
    case 102: if(lua_getglobal(L,"__NULL")==LUA_TNIL){ lua_pop(L,1); lua_newtable(L); lua_pushliteral(L,"null"); lua_setfield(L,-2,"t"); } break;
    case 104: lua_pushlightuserdata(L,&vp_missing); break;
    case 105:{ size_t n=rlen(r); q=rget(r,n); const char*u=rget(r,1); if(!q||!u||*u!=LUA_TTABLE||n>255){ r->bad=1; lua_pushnil(L); break; } char nm[256]; memcpy(nm,q,n); nm[n]=0;
-     lua_newtable(L); lua_pushvalue(L,-1); lua_rawseti(L,rseen,++rnext); while(!r->bad&&rvalr(r,L)){ if(!rvalr(r,L)){ r->bad=1; lua_pop(L,1); break; } if(lua_isnil(L,-2)) lua_pop(L,2); else lua_rawset(L,-3); } if(!r->bad&&xtset(L,nm)) r->bad=1; break; }
+     int id=++rnext; lua_newtable(L); lua_pushvalue(L,-1); lua_rawseti(L,rseen,id); while(!r->bad&&rvalr(r,L)){ if(!rvalr(r,L)){ r->bad=1; lua_pop(L,1); break; } if(lua_isnil(L,-2)) lua_pop(L,2); else lua_rawset(L,-3); } if(!r->bad&&xtset(L,nm)) r->bad=1;
+     lua_pushvalue(L,-1); lua_rawseti(L,rseen,id); break; }
    case 103:{ int id=0; if((q=rget(r,sizeof id))) memcpy(&id,q,sizeof id); if(id<1||id>rnext){ r->bad=1; lua_pushnil(L); } else lua_rawgeti(L,rseen,id); break; }
    case LUA_TTABLE: lua_newtable(L); lua_pushvalue(L,-1); lua_rawseti(L,rseen,++rnext); while(!r->bad&&rvalr(r,L)){ if(!rvalr(r,L)){ r->bad=1; lua_pop(L,1); break; } if(lua_isnil(L,-2)) lua_pop(L,2); else lua_rawset(L,-3); } break;
    default: lua_pushnil(L); } return 1; }
@@ -1755,10 +1762,30 @@ size_t vp_stackleft(void){ if(!stktop) return (size_t)-1; size_t u=(size_t)(stkt
 // libc's compiled expressions and iconv descriptors are not in the strand's heap: a utility that ends without regfree or iconv_close
 // (toybox's free is off) would leave them in the shell for good. Its strand owns each one it compiles or opens and releases it at the end.
 // The record is a copy of the regex_t: regfree through it is the same, and toybox may move or free what it compiled in.
+// It is found again by what the C library keeps in the regex_t (a pointer to the compiled form, unique while it lives).
 static void dropre(void*p,int x){ (void)x; regfree(p); free(p); }
-static void reown(regex_t*re){ if(!vp_cur||vp_cur->kind!=K_APPLET) return; regex_t*c=malloc(sizeof*c); if(!c) return; *c=*re; if(own(c,dropre,0)) free(c); }
-void vp_regfree(regex_t*re){ if(re->buffer&&vp_cur&&vp_cur->kind==K_APPLET) for(Own**q=&vp_cur->own;*q;q=&(*q)->n) if((*q)->fn==dropre&&((regex_t*)(*q)->p)->buffer==re->buffer){ Own*o=*q; *q=o->n; free(o->p); free(o); break; }
+static void reown(regex_t*re){ if(!vp_cur||vp_cur->kind!=K_APPLET) return; regex_t*c=malloc(sizeof*c); if(!c) return; memcpy(c,re,sizeof*c); if(own(c,dropre,0)) free(c); }
+// glibc: by its buffer field, which a copy keeps whatever happens to the padding; another C library: by all the bytes
+#ifdef __GLIBC__
+#define SAMERE(a,b) ((a)->buffer&&(a)->buffer==(b)->buffer)
+#else
+#define SAMERE(a,b) (!memcmp((a),(b),sizeof*(a)))
+#endif
+void vp_regfree(regex_t*re){ if(vp_cur&&vp_cur->kind==K_APPLET) for(Own**q=&vp_cur->own;*q;q=&(*q)->n) if((*q)->fn==dropre&&SAMERE((regex_t*)(*q)->p,re)){ Own*o=*q; *q=o->n; free(o->p); free(o); break; }
   regfree(re); }
+#ifndef REG_STARTEND
+// REG_STARTEND where the C library has none (musl): the part pmatch[0] bounds is matched alone (a copy when the string
+// goes on past its end), offsets come back from the string's start, and ^ matches only at the string's start, as with
+// glibc. What glibc does that this cannot: \b, \< and \B at the first character do not see the one before it
+int vp_regexec(const regex_t*re,const char*s,size_t n,void*mv,int fl){ regmatch_t*m=mv;
+  if(!(fl&DSH_REG_STARTEND)||!m) return regexec(re,s,n,m,fl&~DSH_REG_STARTEND);
+  regoff_t so=m[0].rm_so,eo=m[0].rm_eo; if(so<0||eo<so) return REG_NOMATCH; fl&=~DSH_REG_STARTEND; if(so>0) fl|=REG_NOTBOL;
+  const char*p=s+so; char*c=0; if(s[eo]){ c=malloc((size_t)(eo-so)+1); if(!c) return REG_ESPACE; memcpy(c,p,(size_t)(eo-so)); c[eo-so]=0; p=c; }
+  if(n) m[0].rm_so=-1; int r=regexec(re,p,n,m,fl); free(c);
+  if(!r&&n&&m[0].rm_so==-1){ m[0].rm_so=so; m[0].rm_eo=eo; } /* REG_NOSUB: pmatch untouched, as glibc leaves it */
+  else if(!r) for(size_t i=0;i<n;i++) if(m[i].rm_so>=0){ m[i].rm_so+=so; m[i].rm_eo+=so; }
+  return r; }
+#endif
 static void dropic(void*p,int x){ (void)x; iconv_close(p); }
 iconv_t vp_iconv_open(const char*to,const char*from){ iconv_t c=iconv_open(to,from); if(c!=(iconv_t)-1&&vp_cur&&vp_cur->kind==K_APPLET&&own(c,dropic,0)){ iconv_close(c); errno=ENOMEM; return (iconv_t)-1; } return c; }
 int vp_iconv_close(iconv_t c){ if(vp_cur&&vp_cur->kind==K_APPLET) disown(c,0); return iconv_close(c); }

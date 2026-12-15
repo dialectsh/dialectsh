@@ -8,8 +8,8 @@ local sub, find, match = string.sub, string.find, string.match
 local M = {}
 local TYPES = {int = true, number = true, string = true, file = true, choice = true, count = true, list = true, bool = true}
 -- the field of a long option or a positional: --dry-run -> dryRun, SRC_DIR -> srcDir
--- an integer literal in dsh's integers (-2^62 to 2^62 - 1), or nil
-local function int63(v) local n = find(v, "^%-?%d+$") and math.tointeger(tonumber(v)) if n and n >= -(1 << 62) and n < 1 << 62 then return n end end
+-- an integer literal in dsh's integers (-2^63 to 2^63 - 1; Lua reads one past them as a Double), or nil
+local function int64(v) local n = find(v, "^%-?%d+$") and tonumber(v) if math.type(n) == "integer" then return n end end
 local function camel(s) s = s:lower() return (s:gsub("[-_](%w)", function(c) return c:upper() end)) end
 M.camel = camel
 -- the text of a "…" literal: \" \\ \n \t; no templates
@@ -82,7 +82,7 @@ M.block = {args = true, soft = true, what = "option parser",
             local inner = match(src, "^%(([^)\n]*)%)", p) if not inner then fail(p, "C4", "cli: an unfinished '('") end
             if t == "int" then local lo, hi = match(inner, "^%s*(%-?%d+)%s*%.%.%s*(%-?%d+)%s*$")
               if not lo then fail(p, "C4", "cli: int(a..b) takes a range of integers: int(1..19)") end
-              d.lo, d.hi = int63(lo), int63(hi) if not d.lo or not d.hi then fail(p, "C4", "cli: int(" .. inner .. ") is past dialectsh's integers (63 bits, up to 4611686018427387903)") end
+              d.lo, d.hi = int64(lo), int64(hi) if not d.lo or not d.hi then fail(p, "C4", "cli: int(" .. inner .. ") is past dialectsh's integers (64 bits, -9223372036854775808 to 9223372036854775807)") end
               if d.lo > d.hi then fail(p, "C4", "cli: int(" .. inner .. ") is an empty range") end
             elseif t == "choice" then d.ch = {} for x in inner:gmatch("[^|]+") do x = x:match("^%s*(.-)%s*$") if not find(x, "^[%w][%w._-]*$") then fail(p, "C4", "cli: a choice is a word: choice(tar|zip)") end d.ch[#d.ch + 1] = x end
               if #d.ch < 2 then fail(p, "C4", "cli: choice(a|b) needs two or more words") end
@@ -112,7 +112,7 @@ M.block = {args = true, soft = true, what = "option parser",
           local v = d.dlit
           if v ~= nil then
             if d.t == "bool" then if v ~= "true" and v ~= "false" then fail(at, "C4", "cli: a bool's default is true or false") end d.dlit = v == "true"
-            elseif d.t == "int" then local n = int63(v) if not n then fail(at, "C4", "cli: the default '" .. v .. "' is not an integer" .. (find(v, "^%-?%d+$") and " in dialectsh's 63 bits (up to 4611686018427387903)" or "")) end
+            elseif d.t == "int" then local n = int64(v) if not n then fail(at, "C4", "cli: the default '" .. v .. "' is not an integer" .. (find(v, "^%-?%d+$") and " in dialectsh's 64 bits (-9223372036854775808 to 9223372036854775807)" or "")) end
               if d.lo and (n < d.lo or n > d.hi) then fail(at, "C4", "cli: the default " .. v .. " is outside " .. d.lo .. ".." .. d.hi) end d.dlit = n
             elseif d.t == "number" then if not find(v, "^%-?%d+%.?%d*$") then fail(at, "C4", "cli: the default '" .. v .. "' is not a number") end d.dnum = v
             elseif d.t == "choice" then local ok = false for _, x in ipairs(d.ch) do if x == v then ok = true end end if not ok then fail(at, "C4", "cli: the default '" .. v .. "' is not one of " .. table.concat(d.ch, ", ")) end end end
@@ -129,7 +129,8 @@ M.block = {args = true, soft = true, what = "option parser",
     return spec, p + 1 end,
   lower = function(C, b, spec)
     local q, F, J = C.q, C.F, C.J
-    local function lit(v) if v == nil then return "nil" end if type(v) == "string" then return q(v) end return tostring(v) end
+    -- (-2^63 has no Lua literal of its own)
+    local function lit(v) if v == nil then return "nil" end if type(v) == "string" then return q(v) end if v == math.mininteger then return "(-9223372036854775807 - 1)" end return tostring(v) end
     local function item(d)
       local o = F(0, "{f = " .. q(d.f) .. ", t = " .. q(d.t) .. ", s = " .. lit(d.s) .. ", l = " .. lit(d.l) .. ", meta = " .. lit(d.meta) .. ", help = " .. lit(d.help) ..
         ", neg = " .. lit(d.neg) .. ", many = " .. lit(d.many) .. ", opt = " .. lit(d.opt) .. ", lo = " .. lit(d.lo) .. ", hi = " .. lit(d.hi) ..

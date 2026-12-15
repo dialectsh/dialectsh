@@ -49,7 +49,7 @@ $ dialectsh -c 'println(7 / 2, 7 div 2, 0.1 + 0.2 == 0.3)'
 3.5 3 true
 ```
 
-Integers have 63 bits; an overflow is an error that names `x.toDouble()`. A fraction is not quietly made into a
+Integers have 64 bits (−2^63 to 2^63 − 1); an overflow is an error that names `x.toDouble()`. A fraction is not quietly made into a
 command argument: `seq 1 ${n / 4}` with `n = 10` stops with "2.5 has a fraction part, so it is not a command
 argument". A JSON integer too large to hold is refused, by `parseJson()` and by `Table.fromJsonLines`.
 

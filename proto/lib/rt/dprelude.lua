@@ -80,7 +80,7 @@ function enc(x, depth, n)
   -- named options: the names given as null (core.NNULL) go as Z, since a null value is no entry
   if m == core.NBOX then local o = {N = true, K = {}, V = {}} for k, v in next, x do o.K[#o.K + 1] = k o.V[#o.K] = enc(v, depth, n) end
     local z = core.NNULL[x] if z then o.Z = {} for k in next, z do o.Z[#o.Z + 1] = k end end return o end
-  if m == core.BOX then return {Q = true, n = x[1], p = x[2], q = x[3]} end   -- a wide fraction: rebuilt on the other side
+  if m == core.BOX then return {Q = true, n = x[1], p = x[2], q = x[3]} end   -- a Rational: rebuilt (interned) on the other side
   core.fail(core.kind(x) .. " cannot cross to the runtime") end
 -- a thrown value that crosses as an error and comes back (a task body's, out of finish) is the same value again, so it
 -- keeps the call trace taken where it was raised (core.pendtr): it crosses with a number (I) that names it here

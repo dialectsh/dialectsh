@@ -14,6 +14,9 @@ case $D in /*) ;; *) D=$PWD/$D;; esac
 [ -x "$D" ] || { echo "check: no executable $D" >&2; exit 2; }
 ulimit -v 4000000
 if (ulimit -u 9000) 2>/dev/null; then ulimit -u 9000; fi
+# the fixture deeper than PATH_MAX (t/dsh/untrusted.sh) is removed by the bundled rm, which holds a descriptor per
+# level: 1024 open files (pam_limits' default soft limit, as after su on Debian and Ubuntu) is too few
+if [ "$(ulimit -n)" != unlimited ] && [ "$(ulimit -n)" -lt 4096 ] && (ulimit -n 4096) 2>/dev/null; then ulimit -n 4096; fi
 # Linux's base shell/utilities do fixture work, never serve as reference oracles.
 T=$(mktemp -d /tmp/dc.XXXXXX) || exit 2
 trap 'rm -rf "$T"' 0

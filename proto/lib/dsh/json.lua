@@ -64,8 +64,9 @@ M.block = {
         if not n or not tonumber(n) then fail(p, "J2", c == "" and "unfinished JSON" or c == "$" and "a JSON value expected; a dialectsh script value goes in as ${name}" or "a JSON value expected", c == "") end
         if span then span("num", p, p + #n - 1) end
         p = p + #n
-        if not find(n, "[.eE]") then local i = math.tointeger(tonumber(n)) if i and i >= -(1 << 62) and i < 1 << 62 then return F(l, n) end   -- past dsh's integers: an error, as parseJson
-          fail(p, "J2", "the integer " .. n .. " does not fit in dialectsh's integers (63 bits, the largest is 4611686018427387903); for an approximate value write a Double: " .. n .. ".0") end
+        -- past dsh's integers (Lua reads them as a Double): an error, as parseJson; -2^63 has no Lua literal of its own
+        if not find(n, "[.eE]") then if math.type(tonumber(n)) == "integer" then return F(l, n == "-9223372036854775808" and "(-9223372036854775807 - 1)" or n) end
+          fail(p, "J2", "the integer " .. n .. " does not fit in dialectsh's integers (64 bits, -9223372036854775808 to 9223372036854775807); for an approximate value write a Double: " .. n .. ".0") end
         if math.abs(tonumber(n)) == math.huge then fail(p, "J2", "the number " .. n .. " is past the range of a Double (about 1.8e308)") end
         -- the exact number of its decimal text, as parseJson reads it (a Double when that does not fit)
         local f = F(l, "__d.jn(" .. q(n) .. ")") f.call = true return f end

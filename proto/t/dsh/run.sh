@@ -11,6 +11,9 @@ NT=1
 tt() { NT=; t "$@"; NT=1; }
 t() { tn=$1 tw=$2; shift 2; cat > s.dsh; got=$( { (DSH_NOTRACE=$NT; export DSH_NOTRACE; exec timeout 15 "$D" s.dsh "$@" </dev/null 2>&1); echo "/$?"; } 2>/dev/null); got=$(printf %s "$got" | sed "s,[^ ]*s\.dsh:,s:,g" | tr '\n\t' '  ' | sed 's, */\([0-9]*\) *$,/\1,')
   want=$(printf %s "$tw"); if [ "$got" = "$want" ]; then echo "ok $tn"; else echo "BAD $tn: want '$want' got '$got'"; bad=1; fi; }
+# zt ZONE NAME WANT [ARGS]: t in the named zone, skipped where the system has no zone database for it (a C library falls
+# back to UTC: Alpine and slim images come without tzdata)
+zt() { tz=$1; shift; if [ -f "/usr/share/zoneinfo/$tz" ]; then TZ=$tz t "$@"; else cat > /dev/null; echo "skip $1 (no /usr/share/zoneinfo/$tz: install tzdata)"; fi; }
 # ck NAME WANT [OPTIONS]: dialectsh --check on the script from stdin; WANT as for t (the report is on stdout)
 ck() { tn=$1 tw=$2; shift 2; cat > s.dsh; got=$(timeout 15 "$D" "$@" --check s.dsh </dev/null 2>&1; echo "/$?"); got=$(printf %s "$got" | sed "s,[^ ]*s\.dsh:,s:,g" | tr '\n\t' '  ' | sed 's, */\([0-9]*\) *$,/\1,')
   want=$(printf %s "$tw"); if [ "$got" = "$want" ]; then echo "ok $tn"; else echo "BAD $tn: want '$want' got '$got'"; bad=1; fi; }
@@ -50,12 +53,12 @@ t u-surrogate-sel "s:1: sel: \\uD83D is half of a UTF-16 surrogate pair, not a c
 println(sel { ."\uD83D" })
 E
 # x++ takes the literal path of x += 1 (same results); the generic-function hint is current
-t incdec-literal "integer overflow: the result of '+' does not fit in 63 bits (up to 4611686018427387903); for an approximate value convert first: x.toDouble() 1 2.5 [a: 2] true/0" <<'E'
+t incdec-literal "integer overflow: the result of '+' does not fit in 64 bits (-9223372036854775808 to 9223372036854775807); for an approximate value convert first: x.toDouble() 1 2.5 [a: 2] true/0" <<'E'
 var i = 0
 i++
 i++
 i--
-var j = 4611686018427387903
+var j = 9223372036854775807
 try { j++ } catch (e) { println(e.message) }
 var d = 1.5
 d++
@@ -365,6 +368,15 @@ E
 t run-ok "yes no/0" <<'E'
 if (run { true }.ok()) print("yes ")
 if (!run { grep -q x /dev/null }.ok()) println("no")
+E
+# grep -o, grep -w and sed s///N search on along a line from an offset (REG_STARTEND; where the C library has none, as
+# musl, core/vp.c's vp_regexec: without it grep -o looped for good)
+t grep-sed-along "ab ab ab foo foo 1 a.X.a baa/0" <<'E'
+println(run { printf 'ab ab ab\n--\n' | grep -o 'a.' }.text())
+println(run { printf 'foo\n--\nfoofoo foo\n' | grep -ow foo }.text())
+println(run { printf 'foo\n--\n' | grep -c '\w' }.text())
+println(run { printf 'a.a.a\n' | sed 's/a/X/2' }.text())
+println(run { printf 'aaa\n' | sed 's/^a/b/g' }.text())
 E
 t run-status "3/0" <<'E'
 println(run { sh -c 'exit 3' }.status())
@@ -1410,24 +1422,24 @@ E
 
 # integer overflow is an error
 OV="integer overflow: the result of"
-OVT="does not fit in 63 bits (up to 4611686018427387903); for an approximate value convert first: x.toDouble()"
+OVT="does not fit in 64 bits (-9223372036854775808 to 9223372036854775807); for an approximate value convert first: x.toDouble()"
 t ov-add "s:2: $OV '+' $OVT/1" <<'E'
-val a = 4611686018427387903
+val a = 9223372036854775807
 println(a + 1)
 E
 t ov-literals "s:1: $OV '+' $OVT/1" <<'E'
-println(4611686018427387903 + 1)
+println(9223372036854775807 + 1)
 E
 t ov-sub "s:2: $OV '-' $OVT/1" <<'E'
-val m = -4611686018427387903 - 1
+val m = -9223372036854775807 - 1
 println(m - 1)
 E
 t ov-neg "s:2: $OV '-' $OVT/1" <<'E'
-val m = -4611686018427387903 - 1
+val m = -9223372036854775807 - 1
 println(-m)
 E
 t ov-div "s:2: $OV '/' $OVT/1" <<'E'
-val m = -4611686018427387903 - 1
+val m = -9223372036854775807 - 1
 println(m / -1)
 E
 t ov-mul "2432902008176640000 s:1: $OV '*' $OVT/1" <<'E'
@@ -1436,11 +1448,11 @@ println(fact(20))
 println(fact(21))
 E
 t ov-inc "s:2: $OV '+' $OVT/1" <<'E'
-val l = [4611686018427387903]
+val l = [9223372036854775807]
 l[0]++
 E
-t ov-sum "s:1: integer overflow: the exact sum does not fit (dialectsh keeps an integer up to 4611686018427387903, a numerator and a denominator of up to 63 bits each); for an approximate value convert the terms first: map { it.toDouble() }/1" <<'E'
-println([4611686018427387903, 1].sum())
+t ov-sum "s:1: integer overflow: the exact sum does not fit (dialectsh keeps an integer in 64 bits, a numerator and a denominator of 64 bits each); for an approximate value convert the terms first: map { it.toDouble() }/1" <<'E'
+println([9223372036854775807, 1].sum())
 E
 # a Double against an exact
 # number compares exact values (==, keys, distinct, sorting agree); exact text reads back; NaN sorts last and min/max
@@ -1476,28 +1488,44 @@ println("%d".format(y), "%,d".format(y))
 println(probe { (0..67108864).toList() })
 E
 # sum, sumOf and average add in wide numbers: only the result must fit
-t sum-wide "3000000000000000000 3000000000000000000 4611686018427387903 0.5 3000000000000000000 1.3333333333333333 s:6: number overflow: the exact average does not fit (dialectsh keeps an integer up to 4611686018427387903, a numerator and a denominator of up to 63 bits each); for an approximate value convert the terms first: map { it.toDouble() }/1" <<'E'
+t sum-wide "3000000000000000000 3000000000000000000 9223372036854775807 0.5 3000000000000000000 1.3333333333333333 s:6: number overflow: the exact average does not fit (dialectsh keeps an integer in 64 bits, a numerator and a denominator of 64 bits each); for an approximate value convert the terms first: map { it.toDouble() }/1" <<'E'
 val n = 3000000000000000000
-println([n, n].average(), [n, n, -n].sum(), [4611686018427387903, 4611686018427387903, -4611686018427387903].sum())
-println([1 / 4611686018427387903, 1 / 2, -1 / 4611686018427387903].sum())
+println([n, n].average(), [n, n, -n].sum(), [9223372036854775807, 9223372036854775807, -9223372036854775807].sum())
+println([1 / 9223372036854775807, 1 / 2, -1 / 9223372036854775807].sum())
 println([n, n, -n].sumOf { it })
 println([1, 1.toDouble(), 2].average())
-println([1 / 4611686018427387903, 1 / 4611686018427387902].average())
+println([1 / 9223372036854775807, 1 / 9223372036854775806].average())
 E
-t ov-toint "s:1: toInt: 1e+30 does not fit in dialectsh's integers (63 bits, up to 4611686018427387903); keep it as text, or x.toDouble()/1" <<'E'
+t ov-toint "s:1: toInt: 1e+30 does not fit in dialectsh's integers (64 bits, -9223372036854775808 to 9223372036854775807); keep it as text, or x.toDouble()/1" <<'E'
 println(1.0e30.toDouble().toInt())
 E
-t ov-literal "s:1: the integer 4611686018427387904 does not fit in dialectsh's integers (63 bits, the largest is 4611686018427387903); for an approximate value write a Double: 4611686018427387904.0.toDouble() [D2]/2" <<'E'
-println(4611686018427387904)
+t ov-literal "s:1: the integer 9223372036854775808 does not fit in dialectsh's integers (64 bits, the largest is 9223372036854775807); for an approximate value write a Double: 9223372036854775808.0.toDouble() [D2]/2" <<'E'
+println(9223372036854775808)
 E
 t ov-literal-exact "s:1: the number 1e300 has no exact value that fits in 64 bits; for an approximate value write 1e300.toDouble() [D2]/2" <<'E'
 println(1e300)
 E
-t ov-edges "4611686018427387903 -4611686018427387903 -4611686018427387904 4611686018427387903 -2305843009213693952 -7/3 0 5 1e+20 1/1537228672809129301 number overflow: the exact result of 1/1537228672809129301 * 1/7 is too large to keep exactly (dialectsh keeps a numerator and a denominator of up to 63 bits each); convert one operand first: x.toDouble() (approximate), or round: x.decimal(n)/0" <<'E'
-println(2147483647 * 2147483649, -2147483647 * 2147483649, -4611686018427387903 - 1, 0x3fffffffffffffff, (-4611686018427387903 - 1) / 2, (7 / -3).toString(), 3 + -3, 2.5 * 2, 1.0e20.toDouble() + -1)
+t ov-edges "4611686018427387903 -4611686018427387903 -9223372036854775808 9223372036854775807 -4611686018427387904 -7/3 0 5 1e+20 1/1537228672809129301 -9223372036854775808 4611686018427387904 -9223372036854775808 -4611686018427387904/3 number overflow: the exact result of 1/1537228672809129301 * 1/7 is too large to keep exactly (dialectsh keeps a numerator and a denominator of 64 bits each); convert one operand first: x.toDouble() (approximate), or round: x.decimal(n)/0" <<'E'
+println(2147483647 * 2147483649, -2147483647 * 2147483649, -9223372036854775807 - 1, 0x7fffffffffffffff, (-9223372036854775807 - 1) / 2, (7 / -3).toString(), 3 + -3, 2.5 * 2, 1.0e20.toDouble() + -1)
 val tiny = 3 / 4611686018427387903
-println(tiny.toString())
+println(tiny.toString(), -9223372036854775808, 4611686018427387903 + 1, -(4611686018427387903 + 1) * 2, ((-9223372036854775807 - 1) / 6).toString())
 try { println(tiny * (1 / 7)) } catch (e) { println(e.message) }
+E
+# the Int edges (-2^63, 2^62, 2^63 - 1) through SQL, JSON, map keys, distinct, sorting, command words and ranges; a
+# wide Rational is one value as a key
+t int64-edges "true true 4611686018427387904 9223372036854775807 9223372036854775807 [-9223372036854775808, 4611686018427387904, 9223372036854775807] true w t m 2 [-9223372036854775808, -0.5, 1/3, 9223372036854775807/9223372036854775806, 4611686018427387904, 9223372036854775807] [9223372036854775807, 1/3, -0.5, -9223372036854775808] 2 x-9223372036854775808 4611686018427387904 [-9223372036854775808, -9223372036854775807, -9223372036854775806] [9223372036854775805, 9223372036854775806, 9223372036854775807] a b 2 true false/0" <<'E'
+val m = -9223372036854775807 - 1
+val r = sql { select ${m} as a, 4611686018427387904 as b, 9223372036854775807 as c, ${9223372036854775807} as d }[0]
+println(r.a == m, r.a is Int, r.b, r.c, r.d)
+println([m, 4611686018427387904, 9223372036854775807].toJson().parseJson(), "[-9223372036854775808]".parseJson()[0] == m)
+val w = 9223372036854775807 / 9223372036854775806
+val k = [(w): "w", (1 / 3): "t", (m): "m"]
+println(k[9223372036854775807 / 9223372036854775806], k[2 / 6], k[m], [w, 1 / 3, 2 / 6, w].distinct().size)
+println([1 / 3, m, 9223372036854775807, -1 / 2, 4611686018427387904, w].sorted().map { it.toString() })
+println([1 / 3, m, 9223372036854775807, -1 / 2].sortedDescending().map { it.toString() }, [9.2233720368547758e18.toDouble(), 9223372036854775807].distinct().size)
+println(run { echo x${m} ${4611686018427387904} }.text(), (m..m + 2).toList(), (9223372036854775805..9223372036854775807).toList())
+val dk = [(4611686018427387904.toDouble()): "a", (m.toDouble()): "b"]
+println(dk[4611686018427387904], dk[m], [m.toDouble(), m, 4611686018427387904, 4611686018427387904.toDouble()].distinct().size, m.toDouble() == m, 9223372036854775807.toDouble() == 9223372036854775807)
 E
 
 # float text: the shortest that reads back
@@ -2021,12 +2049,12 @@ fun tr(n) { try { return if (n > 0) "p" else "n" } catch (e) { return "e" } }
 val r = if (true) run { echo hi } else "no"
 println(a, b, l, m, f(1), f(-1), f(0), g(1), g(9), g(2), h(), lam(1), lam(3), tr(1), tr(-1), r)
 E
-t fast-path-errors "4611686018427387903 $OV '+' $OVT $OV '-' $OVT a1 3.5 3.5 -1 '-' needs numbers, not a string '<' compares two numbers or two strings, not null and an integer true false true '<' compares two numbers or two strings, not a string and an integer/0" <<'E'
-var x = 4611686018427387902
+t fast-path-errors "9223372036854775807 $OV '+' $OVT $OV '-' $OVT a1 3.5 3.5 -1 '-' needs numbers, not a string '<' compares two numbers or two strings, not null and an integer true false true '<' compares two numbers or two strings, not a string and an integer/0" <<'E'
+var x = 9223372036854775806
 x += 1
 println(x)
 try { x += 1 } catch (e) { println(e.message) }
-var y = -4611686018427387903
+var y = -9223372036854775807
 try { y = y - 2 } catch (e) { println(e.message) }
 var s = "a"
 println(s + 1, 2.5 + 1, 7.5.toDouble() % 4, -7 % 3)
@@ -2112,10 +2140,10 @@ try { println(3 step 1) } catch (e) { println(e.message) }
 fun f() = 4 downTo 1 step 2
 println(f())
 E
-t prelude-gaps-m2 "2 2.5 1 5 1.5 1024 1.4142135623730951 -1 1/3 pow(2, 64) is too large to keep exactly; for an approximate value: pow(2.toDouble(), 64) $OV '-' $OVT pow of an exact number needs an integer exponent, not 0.5; for a root write pow(x.toDouble(), 0.5) 3 1 bb 6 4 100 max of an empty list; check isEmpty() first true null an env cannot be indexed min takes two numbers; for a list write xs.min()/0" <<'E'
-println(abs(-2), abs(2.5), min(1, 5), max(1, 5), max(1.5, 1), pow(2, 10), pow(2.toDouble(), 0.5), pow(-1, 4611686018427387903), pow(3, -1).toString())
+t prelude-gaps-m2 "2 2.5 1 5 1.5 1024 1.4142135623730951 -1 1/3 pow(2, 64) is too large to keep exactly; for an approximate value: pow(2.toDouble(), 64) $OV 'abs' $OVT pow of an exact number needs an integer exponent, not 0.5; for a root write pow(x.toDouble(), 0.5) 3 1 bb 6 4 100 max of an empty list; check isEmpty() first true null an env cannot be indexed min takes two numbers; for a list write xs.min()/0" <<'E'
+println(abs(-2), abs(2.5), min(1, 5), max(1, 5), max(1.5, 1), pow(2, 10), pow(2.toDouble(), 0.5), pow(-1, 9223372036854775807), pow(3, -1).toString())
 try { println(pow(2, 64)) } catch (e) { println(e.message) }
-try { println(abs(-4611686018427387903 - 1)) } catch (e) { println(e.message) }
+try { println(abs(-9223372036854775807 - 1)) } catch (e) { println(e.message) }
 try { println(pow(2, 0.5)) } catch (e) { println(e.message) }
 println([3, 1, 2].max(), [3, 1, 2].min(), ["bb", "a"].maxBy { it.length }, [1, 2].sumOf { it * 2 }, (1..4).count(), (1..100).size)
 try { println([].max()) } catch (e) { println(e.message) }
@@ -2749,7 +2777,7 @@ println(l*.toString())
 E
 
 # exact numbers at the integer-only places and the boundaries (spec/10-dsh.md "Numbers")
-t exact-bounds "take needs a count (an integer, 0 or more), not 0.5; '/' is exact: for integer division write a div b (a.floorDiv(b) rounds down), or round: x.roundToInt() an index is an integer, not a rational (0.5); '/' is exact: for integer division write a div b (a.floorDiv(b) rounds down), or round: x.roundToInt() a range needs two integers, not a rational; '/' is exact: for integer division write a div b (a.floorDiv(b) rounds down), or round: x.roundToInt() '%' takes integers (it is Kotlin's rem), not 0.5; '/' is exact in dialectsh script: if that came from a division, write a.floorDiv(b) there; for the floored remainder of a fraction, a.mod(b) step needs a positive integer, not 0.5; '/' is exact: for integer division write a div b (a.floorDiv(b) rounds down), or round: x.roundToInt() find: the start is a character index 7 0.33 0.33 1.5 5/6 sql: the fraction 1/3 has no decimal form, so it cannot be a parameter (SQLite has integers and REAL); write x.decimal(n), x.toDouble(), or x.toString() for TEXT true s:12: sql: column x: 9223372036854775807 does not fit in dialectsh's integers (63 bits, up to 4611686018427387903); keep it as text, or x.toDouble()/1" <<'E'
+t exact-bounds "take needs a count (an integer, 0 or more), not 0.5; '/' is exact: for integer division write a div b (a.floorDiv(b) rounds down), or round: x.roundToInt() an index is an integer, not a rational (0.5); '/' is exact: for integer division write a div b (a.floorDiv(b) rounds down), or round: x.roundToInt() a range needs two integers, not a rational; '/' is exact: for integer division write a div b (a.floorDiv(b) rounds down), or round: x.roundToInt() '%' takes integers (it is Kotlin's rem), not 0.5; '/' is exact in dialectsh script: if that came from a division, write a.floorDiv(b) there; for the floored remainder of a fraction, a.mod(b) step needs a positive integer, not 0.5; '/' is exact: for integer division write a div b (a.floorDiv(b) rounds down), or round: x.roundToInt() find: the start is a character index 7 0.33 0.33 1.5 5/6 sql: the fraction 1/3 has no decimal form, so it cannot be a parameter (SQLite has integers and REAL); write x.decimal(n), x.toDouble(), or x.toString() for TEXT true [[x: 9223372036854775807, y: 4611686018427387904, z: -9223372036854775808, w: -4611686018427387905]] [[x: 9223372036854775806, y: -9223372036854775808]]/0" <<'E'
 val h = 1 / 2
 try { "abc".take(h) } catch (e) { println(e.message) }
 try { [1, 2][h] } catch (e) { println(e.message) }
@@ -2761,7 +2789,8 @@ println("3.50".toRational() * 2, "%.2f".format(1 / 3), (1 / 3).decimal(2), [1, 2
 val db = sqlite.open(":memory:")
 try { sql(db) { select ${1 / 3} } } catch (e) { println(e.message) }
 println(sql(db) { select ${h.toDouble()} as x }[0].x is Rational)
-println(sql(db) { select 9223372036854775807 as x })
+println(sql(db) { select 9223372036854775807 as x, 4611686018427387904 as y, -9223372036854775808 as z, -4611686018427387905 as w })
+println(sql(db) { select ${9223372036854775807} - 1 as x, ${-9223372036854775807 - 1} as y })
 E
 t exact-ops "3.5 -3 -4 2 0.5 1/3 0.25 1 true false [-0.5, 1/3, 0.5, 1] 3 -3 3 -2 2.68 -2.68 0.1 1e-3 0.001 false true 0.3 [0.1, 0.2] 0.3/0" <<'E'
 println(7 / 2, (-7 / 2).toInt(), (-7).floorDiv(2), (-7).mod(3), (7 / 2).mod(1), (1 / 3).toString(), 0.25, 3 * (1 / 3))
@@ -2782,10 +2811,10 @@ println(o[0].decimal(2) == 0.1)
 E
 
 # ranges past 2^62, decimal and %f with wide arithmetic, numbers as text for the sh library
-t exact-sweep "the range has more elements than fit in 63 bits, so no size; loop over it with for -4611686018427387904 0 10000000000.000000 0.3333333333333333 33555456.03 33555456 [   -0.13|2.50    |-0002.68|+7.3| 0.5|3] 3 3 {\"0.5\":1,\"2\":2} null true false true s:12: exit needs a status from 0 to 255, not 256/1" <<'E'
-try { println((0..4611686018427387903).size) } catch (e) { println(e.message) }
-for (i in (-4611686018427387903 - 1)..4611686018427387903) { println(i); break }
-println((4611686018427387903 downTo 0).last)
+t exact-sweep "the range has more elements than fit in 64 bits, so no size; loop over it with for -9223372036854775808 0 -9223372036854775808 [9223372036854775800, 9223372036854775803, 9223372036854775806] [-9223372036854775808, -9223372036854775807] 10000000000.000000 0.3333333333333333 33555456.03 33555456 [   -0.13|2.50    |-0002.68|+7.3| 0.5|3] 3 3 {\"0.5\":1,\"2\":2} null true false true s:12: exit needs a status from 0 to 255, not 256/1" <<'E'
+try { println((0..9223372036854775807).size) } catch (e) { println(e.message) }
+for (i in (-9223372036854775807 - 1)..9223372036854775807) { println(i); break }
+println((9223372036854775807 downTo 0).last, (9223372036854775807 downTo -9223372036854775807 - 1).last, (9223372036854775800..9223372036854775807 step 3).toList(), (-9223372036854775807 - 1 until -9223372036854775806).toList())
 println("%f".format(10000000000), "%.16f".format(1 / 3), "%.2f".format(1099511627776 / 32767), (1099511627776 / 32767).roundToInt())
 println("[%8.2f|%-8.2f|%08.2f|%+.1f|% .1f|%.0f]".format(-1 / 8, 2.5, -2.675, 7.25, 1 / 2, 2.5))
 env.N = 3
@@ -2797,8 +2826,8 @@ println(x < 9007199254740993)
 exit(256)
 E
 
-# a fraction too wide to pack is boxed: numerator and denominator up to 63 bits each
-t exact-wide "100.017117585 true false 100 100.02 100.017 0.45359237123456 -0.45359237123456 true [1, 100, 100.017117585] [0.45359237123456: 2] true {\"0.45359237123456\":2} 1.9799315994393973883056640625 number overflow: the exact result of 1.9799315994393973883056640625 * 1.05 is too large to keep exactly (dialectsh keeps a numerator and a denominator of up to 63 bits each); convert one operand first: x.toDouble() (approximate), or round: x.decimal(n) true s:15: 100.017117585 has a fraction part, so it is not a command argument (an exact number, as '/' gives, is not turned into a decimal quietly): for a decimal write x.toDouble() (sleep \${d.toDouble()}) or \"%.2f\".format(x); for an integer a.floorDiv(b) or x.roundToInt()/1" <<'E'
+# a fraction is a box: a numerator and a denominator of 64 bits each
+t exact-wide "100.017117585 true false 100 100.02 100.017 0.45359237123456 -0.45359237123456 true [1, 100, 100.017117585] [0.45359237123456: 2] true {\"0.45359237123456\":2} 1.9799315994393973883056640625 number overflow: the exact result of 1.9799315994393973883056640625 * 1.05 is too large to keep exactly (dialectsh keeps a numerator and a denominator of 64 bits each); convert one operand first: x.toDouble() (approximate), or round: x.decimal(n) true s:15: 100.017117585 has a fraction part, so it is not a command argument (an exact number, as '/' gives, is not turned into a decimal quietly): for a decimal write x.toDouble() (sleep \${d.toDouble()}) or \"%.2f\".format(x); for an integer a.floorDiv(b) or x.roundToInt()/1" <<'E'
 val kg = 220.5 * 0.45359237
 println(kg, kg is Rational, kg is Int, kg.roundToInt(), kg.decimal(2), "%.3f".format(kg))
 val lit = 0.45359237123456
@@ -2817,8 +2846,9 @@ run { echo $kg }
 E
 
 # a rounding at the edge, a wide floorDiv/mod, toDouble is the nearest Double, .input's text
-t exact-wide-edges "integer overflow: the result of 'roundToInt' does not fit in 63 bits (up to 4611686018427387903); for an approximate value convert first: x.toDouble() 6 0.999999999999999997397914786034789358382113277912139892578125 false 1/3 has a fraction part, so it is not a command argument (an exact number, as '/' gives, is not turned into a decimal quietly): for a decimal write x.toDouble() (sleep \${d.toDouble()}) or \"%.2f\".format(x); for an integer a.floorDiv(b) or x.roundToInt() 0.5/0" <<'E'
+t exact-wide-edges "4611686018427387904 roundToInt: 9.3e+18 does not fit in dialectsh's integers (64 bits, -9223372036854775808 to 9223372036854775807); keep it as text, or x.toDouble() 6 0.999999999999999997397914786034789358382113277912139892578125 false 1/3 has a fraction part, so it is not a command argument (an exact number, as '/' gives, is not turned into a decimal quietly): for a decimal write x.toDouble() (sleep \${d.toDouble()}) or \"%.2f\".format(x); for an integer a.floorDiv(b) or x.roundToInt() 0.5/0" <<'E'
 try { println((4611686018427387903 + 0.5).roundToInt()) } catch (e) { println(e.message) }
+try { println(9.3e18.toDouble().roundToInt()) } catch (e) { println(e.message) }
 val b = 1 + 1 / 2305843009213693952
 println(7.floorDiv(b), 7.mod(b), 0.830388368595748906 == "0.830388368595748906".toDouble())
 try { println(run { cat }.input(1 / 3).text()) } catch (e) { println(e.message) }
@@ -2942,9 +2972,10 @@ run { jobs }
 E
 
 # edges of exact numbers, ',' with %d, JSON names, map lambdas via ?.
-t exact-number-edges "integer overflow: the result of 'floorDiv' does not fit in 63 bits (up to 4611686018427387903); for an approximate value convert first: x.toDouble() toJson: two keys become the JSON name \"1\" (an integer and a string); a JSON object's names are text 4503599627370497 0 true 100000000000000000.1 0.0000000000000000002 0.00000000000000000021684043449710088680149056017398834228515625 -0.00|-0.00|0.00|0.13 1,000 format: %d takes no precision (.5) with ',' [[key: a, value: 7]] true 0 1/4611686018427387903 has a fraction part, so it is not a command argument (an exact number, as '/' gives, is not turned into a decimal quietly): for a decimal write x.toDouble() (sleep \${d.toDouble()}) or \"%.2f\".format(x); for an integer a.floorDiv(b) or x.roundToInt() false false false true/0" <<'E'
+t exact-number-edges "4611686018427387904 integer overflow: the result of 'floorDiv' does not fit in 64 bits (-9223372036854775808 to 9223372036854775807); for an approximate value convert first: x.toDouble() toJson: two keys become the JSON name \"1\" (an integer and a string); a JSON object's names are text 4503599627370497 0 true 100000000000000000.1 0.0000000000000000002 0.00000000000000000021684043449710088680149056017398834228515625 -0.00|-0.00|0.00|0.13 1,000 format: %d takes no precision (.5) with ',' [[key: a, value: 7]] true 0 1/4611686018427387903 has a fraction part, so it is not a command argument (an exact number, as '/' gives, is not turned into a decimal quietly): for a decimal write x.toDouble() (sleep \${d.toDouble()}) or \"%.2f\".format(x); for an integer a.floorDiv(b) or x.roundToInt() false false false true/0" <<'E'
 fun t(f) { try { f() } catch (e) { println(e.message) } }
 t { println((4611686018427387903 + 0.5).floorDiv(1.toDouble())) }
+t { println(9.3e18.toDouble().floorDiv(1)) }
 t { println([1: 1, "1": 2].toJson()) }
 println(4503599627370497.toDouble().roundToInt(), 0.49999999999999994.toDouble().roundToInt())
 val x = 220.5 * 0.45359237
@@ -3119,7 +3150,7 @@ println(now() > 1764000000)
 t { (-62135596801).utcText() }
 println((-62135596800).utcText(), 253402300799.utcText())
 E
-TZ=America/New_York t dates-local "2026-07-01T08:00:00-04:00 2026-01-15 07:00:00 -0500/0" <<'E'
+zt America/New_York dates-local "2026-07-01T08:00:00-04:00 2026-01-15 07:00:00 -0500/0" <<'E'
 println("2026-07-01T12:00:00Z".toEpoch().localText(), "2026-01-15T12:00:00Z".toEpoch().localText("%F %T %z"))
 E
 # digits after the seconds without a point, offsets, the range at both ends, huge Doubles, NaN;
@@ -3134,7 +3165,7 @@ t { "2026-11-29T10:15:00+00:60".toEpoch() }
 t { "9999-12-31T23:59:59-01:00".toEpoch() }
 t { "1930-06-01T11:15:30-00:44:30".toEpoch().utcText() }
 E
-TZ=Africa/Monrovia t dates-lmt "1930-06-01T11:15:30-00:44:30 0 -004430/0" <<'E'
+zt Africa/Monrovia dates-lmt "1930-06-01T11:15:30-00:44:30 0 -004430/0" <<'E'
 val t = "1930-06-01T12:00:00Z".toEpoch()
 println(t.localText(), t.localText().toEpoch() - t, t.localText("%z"))
 E
@@ -3341,7 +3372,7 @@ println("auto" == 4, "x" != 1)
 println("3" != 3)
 E
 # localText refuses while the script's env.TZ differs from the zone dsh started in; milliseconds are named
-TZ=Asia/Tokyo t localtext-envtz "09 local time (localText, toEpochLocal) is in the zone dialectsh started in (TZ=Asia/Tokyo), but the script set env.TZ = \"UTC\", which its commands see; for that zone ask a command (run { date … }), or work in UTC (utcText, toEpoch with a zone); set env.TZ back for the local zone 09 utcText: 1764411300123 is outside the years 1 to 9999; for milliseconds write (t / 1000).utcText()/0" <<'E'
+zt Asia/Tokyo localtext-envtz "09 local time (localText, toEpochLocal) is in the zone dialectsh started in (TZ=Asia/Tokyo), but the script set env.TZ = \"UTC\", which its commands see; for that zone ask a command (run { date … }), or work in UTC (utcText, toEpoch with a zone); set env.TZ back for the local zone 09 utcText: 1764411300123 is outside the years 1 to 9999; for milliseconds write (t / 1000).utcText()/0" <<'E'
 fun t(f) { try { println(f()) } catch (e) { println(e.message) } }
 t { 0.localText("%H") }
 env.TZ = "UTC"
@@ -3352,7 +3383,7 @@ t { 1764411300123.utcText() }
 E
 
 # design note item 6: local text without a zone (DST gap and repeated hour), strftime patterns, a fixed offset
-TZ=Europe/Berlin t dates-local-parse "2026-03-29T00:30:00Z gap twice 2026-10-25T00:30:00Z 2026-10-25T01:30:00.5Z zone 2026-03-29T00:30:00Z 2026-03-29T00:30:00Z 2026-03-01T09:00:00Z 2026-03-01T10:00:00.25Z 1970-01-01T01:00:00+01:00 1970-01-01 00:00:00 UTC +00:00 +0000 31 Dec 1969 18:30 -05:30 2026-03-29 01:30:00 CET +01:00/0" <<'E'
+zt Europe/Berlin dates-local-parse "2026-03-29T00:30:00Z gap twice 2026-10-25T00:30:00Z 2026-10-25T01:30:00.5Z zone 2026-03-29T00:30:00Z 2026-03-29T00:30:00Z 2026-03-01T09:00:00Z 2026-03-01T10:00:00.25Z 1970-01-01T01:00:00+01:00 1970-01-01 00:00:00 UTC +00:00 +0000 31 Dec 1969 18:30 -05:30 2026-03-29 01:30:00 CET +01:00/0" <<'E'
 fun t(tag, f) { try { println(f()) } catch (e) { println(if (e.message.contains("does not exist")) "gap" else if (e.message.contains("twice")) "twice" else if (e.message.contains("has a zone")) "zone" else e.message) } }
 t("") { "2026-03-29 01:30:00".toEpochLocal().utcText() }
 t("") { "2026-03-29 02:30:00".toEpochLocal() }
@@ -3385,7 +3416,7 @@ t { "1/3/2026 10:00".toEpochLocal("%d/%m/%Y %H:%M") }
 t { "2026-03-01 10:00 +0100".toEpochLocal("%Y-%m-%d %H:%M %z") }
 E
 # a choice goes after a pattern, the repeated hour names the pattern, the first and last days, %%F, fields given twice, the pattern checked before the text
-TZ=Europe/Berlin t dates-local-review "toEpochLocal: \"earlier\" is the choice for a repeated hour, so it comes after the pattern: toEpochLocal(pattern, \"earlier\") toEpochLocal: \"25/Oct/2026 02:30\" happened twice in the local zone (at +02:00, then at +01:00); say which: toEpochLocal(\"%d/%b/%Y %H:%M\", \"earlier\") or (\"%d/%b/%Y %H:%M\", \"later\") 2026-10-25T01:30:00Z 9999-12-31T11:00:00Z 0001-01-01T11:06:32Z 2026-03-01T09:00:00Z toEpochLocal: the pattern \"%F %b %H:%M\" gives the month twice: %F (%m) and %b toEpochLocal: '%Z' (a zone's abbreviation) is not read: abbreviations are ambiguous (CST); the text needs an offset (%z, %:z) offsetText: \"+01:00:30\" has seconds; an offset here is Z or ±hh:mm 2026-05-01T08:00:00Z 2026-05-01T08:00:00Z/0" <<'E'
+zt Europe/Berlin dates-local-review "toEpochLocal: \"earlier\" is the choice for a repeated hour, so it comes after the pattern: toEpochLocal(pattern, \"earlier\") toEpochLocal: \"25/Oct/2026 02:30\" happened twice in the local zone (at +02:00, then at +01:00); say which: toEpochLocal(\"%d/%b/%Y %H:%M\", \"earlier\") or (\"%d/%b/%Y %H:%M\", \"later\") 2026-10-25T01:30:00Z 9999-12-31T11:00:00Z 0001-01-01T11:06:32Z 2026-03-01T09:00:00Z toEpochLocal: the pattern \"%F %b %H:%M\" gives the month twice: %F (%m) and %b toEpochLocal: '%Z' (a zone's abbreviation) is not read: abbreviations are ambiguous (CST); the text needs an offset (%z, %:z) offsetText: \"+01:00:30\" has seconds; an offset here is Z or ±hh:mm 2026-05-01T08:00:00Z 2026-05-01T08:00:00Z/0" <<'E'
 fun t(f) { try { println(f()) } catch (e) { println(e.message) } }
 t { "2026-10-25 02:30:00".toEpochLocal("earlier", "later") }
 t { "25/Oct/2026 02:30".toEpochLocal("%d/%b/%Y %H:%M") }
@@ -3538,10 +3569,10 @@ printf 'println(stdin.text() + "|")\n' > si.dsh
 got=$(printf 'x\ny\n\n' | timeout 15 "$D" si.dsh 2>&1 | tr '\n' ' ')
 if [ "$got" = "x y| " ]; then echo "ok stdin-text"; else echo "BAD stdin-text: got '$got'"; bad=1; fi
 
-# a JSON integer past 63 bits is an error (it was a rounded Double); parse errors name line and column
-t json-bigint "parseJson: line 1, column 8: the integer 5000000000000000001 does not fit in dialectsh's integers (63 bits, up to 4611686018427387903); as a Double it would be rounded. Best quote the id where the JSON is made; or quote it first: s.replace(re { ([:\\[,]\\s*)(-?\\d{19,})(?=\\s*[,\\]}]) }) { it.groups[1] + \"\\\"\" + it.groups[2] + \"\\\"\" } [x: 4611686018427387903, y: -4611686018427387904, z: 1e+19] parseJson: line 3, column 8: unexpected '}' {\"id\": \"5000000000000000001\", \"n\": [ \"-9300000000000000000\", 1, 1000000000000000000.5 ]}/0" <<'E'
-try { """{"id": 5000000000000000001}""".parseJson() } catch (e) { println(e.message) }
-println("""{"x": 4611686018427387903, "y": -4611686018427387904, "z": 1e19}""".parseJson())
+# a JSON integer past 64 bits is an error (it was a rounded Double); parse errors name line and column
+t json-bigint "parseJson: line 1, column 8: the integer 9300000000000000001 does not fit in dialectsh's integers (64 bits, -9223372036854775808 to 9223372036854775807); as a Double it would be rounded. Best quote the id where the JSON is made; or quote it first: s.replace(re { ([:\\[,]\\s*)(-?\\d{19,})(?=\\s*[,\\]}]) }) { it.groups[1] + \"\\\"\" + it.groups[2] + \"\\\"\" } [x: 9223372036854775807, y: -9223372036854775808, w: 4611686018427387904, z: 1e+19] parseJson: line 3, column 8: unexpected '}' {\"id\": \"5000000000000000001\", \"n\": [ \"-9300000000000000000\", 1, 1000000000000000000.5 ]}/0" <<'E'
+try { """{"id": 9300000000000000001}""".parseJson() } catch (e) { println(e.message) }
+println("""{"x": 9223372036854775807, "y": -9223372036854775808, "w": 4611686018427387904, "z": 1e19}""".parseJson())
 try { "{\n  \"a\": 1,\n  \"b\": }".parseJson() } catch (e) { println(e.message) }
 val s = """{"id": 5000000000000000001, "n": [ -9300000000000000000, 1, 1000000000000000000.5 ]}"""
 println(s.replace(re { ([:\[,]\s*)(-?\d{19,})(?=\s*[,\]}]) }) { it.groups[1] + "\"" + it.groups[2] + "\"" })
@@ -3558,7 +3589,7 @@ E
 t json-block-exponent "s:1: a JSON number needs a digit in its exponent [J2]/2" <<'E'
 println(json { [1e, 2] })
 E
-t json-block-bigint "s:1: the integer -12345678901234567890 does not fit in dialectsh's integers (63 bits, the largest is 4611686018427387903); for an approximate value write a Double: -12345678901234567890.0 [J2]/2" <<'E'
+t json-block-bigint "s:1: the integer -12345678901234567890 does not fit in dialectsh's integers (64 bits, -9223372036854775808 to 9223372036854775807); for an approximate value write a Double: -12345678901234567890.0 [J2]/2" <<'E'
 println(json { [1, -12345678901234567890] })
 E
 t null-plus-hint "'+' cannot join null and an integer; a missing map key reads null: m[k] = (m[k] ?: 0) + 1, or m.getOrDefault(k, 0) s:4: a list has no method 'indexOfFirst'; dialectsh script says indices.firstOrNull { pred(xs[it]) } ?: -1/1" <<'E'
@@ -5202,5 +5233,16 @@ t sql-any-kinds '[{"x":0.5,"ty":"real"},{"x":9007199254740993,"ty":"integer"}] [
 println(sql(a = Table.of([[x: 0.5], [x: 9007199254740993]])) { select x, typeof(x) as ty from a }.toList().toJson())
 println(sql(a = Table.of([[x: 1], [x: "1"]])) { select x, typeof(x) as ty from a }.toList().toJson())
 E
+# name resolution without a network: localhost from /etc/hosts through the C library (a static musl build has musl's
+# own resolver), by http (curl's resolver thread) and bash's /dev/tcp. Port 1 is closed or answers: either way the
+# name resolved; a name that does not resolve is "Could not resolve host" and "/dev/tcp/...: Invalid argument"
+if grep -Eq '^[[:space:]]*(127\.0\.0\.1|::1)[[:space:]](.*[[:space:]])?localhost([[:space:]]|$)' /etc/hosts 2>/dev/null; then
+t resolve-localhost-http "resolved/0" <<'E'
+val m = try { http.get("http://localhost:1/", timeout = 10, expectSuccess = false); "answered" } catch (e) { e.message }
+println(if (m.contains("resolve")) "not resolved: ${m}" else "resolved")
+E
+got=$(timeout 15 "$D" --dialect bash -c 'exec 3<>/dev/tcp/localhost/1' </dev/null 2>&1)
+case $got in *"Invalid argument"*) echo "BAD resolve-localhost-tcp: $got" | tr '\n' ' '; echo; bad=1;; *) echo "ok resolve-localhost-tcp";; esac
+else echo "skip resolve-localhost (no localhost line in /etc/hosts)"; fi
 rm -rf "$T"
 exit $bad

@@ -21,6 +21,9 @@ local function where()
 local CORESRC = assert(vp.libread(DSH_LIB .. "/rt/dshcore.lua"))
 local M = assert(load(CORESRC, "@" .. DSH_LIB .. "/rt/dshcore.lua", "t"))({where = where, untrusted = untrusted, json = function() return R.pure("jsontext") end, lib = function(n) return R.pure(n) end, numtext = function() return R.pure("numtext") end, ucase = function() return R.pure("ucase") end, source = CORESRC, trace = function(e, ...) local fr = R.need("sh").capture(e, ...) return fr end,
   iter = function(_, m) if m == CURSOR then return cursoriter end end})
+-- a Rational crosses to a strand as its contents and is interned again there (lib/pure/dshnum.lua loads this file in a
+-- state that has not yet)
+if vp.xtype then vp.xtype(M.BOX, "dshnum.Rational") end
 -- sh.main runs dsh under a policy in this state, or in a state of its own (level 3): spec/10-dsh.md "Untrusted dialectsh"
 M.untrusted = "level 2"
 local D, kind, str, fail, failat, newlist, newmap, put, tolist, PBOX, MAXSTR, STREAMCLOSE = M.D, M.kind, M.str, M.fail, M.failat, M.newlist, M.newmap, M.put, M.tolist, M.PBOX, M.MAXSTR, M.STREAMCLOSE
@@ -128,11 +131,11 @@ local function sqltext(db, line, ...)
 local function sqlfail(sql, line, msg, off)
   local l = line if mtype(off) == "integer" and off >= 0 then off = sql:match("^%s*()", off + 1) - 1 local _, c = sql:sub(1, off):gsub("\n", "") l = line + c end
   failat(l, "sql: " .. tostring(msg)) end
--- an INTEGER past dsh's 63 bits is an error, not a wrong number; a REAL is the exact number of its shortest decimal
+-- an INTEGER is an Int (both have 64 bits); a REAL is the exact number of its shortest decimal
 -- text (0.1 is the literal 0.1), a Double when that does not fit
 local function real(v) if v ~= v or v == math.huge or v == -math.huge then return v end return M.parse(M.numstr(v)) or v end
 -- a row: r.name of a missing column is an error
-local function rowmap(names, row) local m = newmap() for c = 1, names.n do local v = row[c] if mtype(v) == "integer" then v = M.int63(v, "sql: column " .. names[c]) elseif mtype(v) == "float" then v = real(v) end put(m, names[c], v) end m.cols = true return m end
+local function rowmap(names, row) local m = newmap() for c = 1, names.n do local v = row[c] if mtype(v) == "float" then v = real(v) end put(m, names[c], v) end m.cols = true return m end
 local function dupname(names) local seen = {} for c = 1, names.n do local k = names[c] if seen[k] then return k end seen[k] = true end end
 local function sqlrun(db, line, ...)
   local sql, params, np = sqltext(db, line, ...)

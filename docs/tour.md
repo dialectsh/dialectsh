@@ -118,17 +118,17 @@ it stops and names the ways to say what you want.
 A fraction is refused where an integer must be: an index, a count, a range end, a command argument. So a forgotten
 `div` stops the script instead of passing on some inputs and failing on others.
 
-Integers have 63 bits: the largest is 4611686018427387903. There is one integer type, `Int`. A result outside the range is an error, not a wrapped value as in Kotlin and not a silent Double:
+Integers have 64 bits: the largest is 9223372036854775807, the least −9223372036854775808. There is one integer type, `Int`. A result outside the range is an error, not a wrapped value as in Kotlin and not a silent Double:
 
 ```kotlin
-val max = 4611686018427387903
+val max = 9223372036854775807
 println(max, max is Int)
 println(max + 1)
 ```
 
 ```text
-4611686018427387903 true
-big.dsh:3: integer overflow: the result of '+' does not fit in 63 bits (up to 4611686018427387903); for an approximate value convert first: x.toDouble()
+9223372036854775807 true
+big.dsh:3: integer overflow: the result of '+' does not fit in 64 bits (-9223372036854775808 to 9223372036854775807); for an approximate value convert first: x.toDouble()
 ```
 
 ## Strings
@@ -594,7 +594,7 @@ Recipe lines start with a tab, as in any Makefile.
 | --- | --- |
 | `listOf(1, 2)`, `mapOf("a" to 1)` | `[1, 2]`, `[a: 1]`; `listOf` and `to` are errors that say so |
 | `7 / 2` is `3`; `0.1 + 0.2` is `0.30000000000000004` | `3.5` and `0.3`, exact; `7 div 2` is `3` |
-| `Int` has 32 bits and wraps on overflow | one `Int` of 63 bits; overflow is an error |
+| `Int` has 32 bits and wraps on overflow | one `Int` of 64 bits; overflow is an error |
 | `Pair`, `Set`, `Char` | none: two-element lists, `distinct()`, one-character strings |
 | classes, interfaces, generics | data classes only |
 | `throw Exception("x")` | `throw "x"` or any other value, including `null` |

@@ -17,7 +17,8 @@ M.LIST, M.MAP, M.RANGE, M.PBOX, M.THROWN = LIST, MAP, RANGE, PBOX, THROWN
 -- the options box of a call (spec/16 L1): name = value pairs, made only by the compiler (__d.N), never seen by a script
 M.NBOX = {__name = "options"}
 -- a range {a, b, incl, s}: s the step (1 when absent; negative for downTo, which includes b). rb: first, last bound, step
-local function rb(r) local s = r.s or 1 if s > 0 then return r.a, r.incl and r.b or r.b - 1, s end return r.a, r.b, s end
+-- (a until -2^63 is empty: 1, 0 stands for it)
+local function rb(r) local s = r.s or 1 if s > 0 then if r.incl then return r.a, r.b, s end if r.b == math.mininteger then return 1, 0, s end return r.a, r.b - 1, s end return r.a, r.b, s end
 M.rb = rb
 local STREAMCLOSE = setmetatable({}, {__mode = "k"})   -- stream function -> its closer, never seen by scripts
 M.STREAMCLOSE = STREAMCLOSE
@@ -50,52 +51,62 @@ M.control = control
 -- messages raised here carry the script's line
 local function fail(m) local s, l = where() error((s and s .. ":" .. l .. ": " or "") .. m, 0) end
 local function failat(line, m) local s = where() error((s and s .. ":" .. line .. ": " or "") .. m, 0) end
--- (z - a) // s stays within 64 bits (both ends are dsh integers); the size may not fit 63
-local function rsize(r) local a, z, s = rb(r) if (s > 0 and z < a) or (s < 0 and z > a) then return 0 end local n = (z - a) // s + 1
-  if n + (1 << 62) < 0 then fail("the range has more elements than fit in 63 bits, so no size; loop over it with for") end return n end
+-- the steps from a to z of a range that is not empty, and the remainder: z - a, read unsigned, by |s| (z - a of two
+-- Ints passes 63 bits but never 64); nil, nil for an empty one
+local function rsteps(a, z, s)
+  if (s > 0 and z < a) or (s < 0 and z > a) then return nil end
+  local d if s > 0 then d = z - a else d, s = a - z, -s end
+  if d >= 0 then return d // s, d % s end
+  local q = ((d >> 1) // s) << 1 local r = d - q * s
+  if not math.ult(r, s) then q, r = q + 1, r - s end return q, r end
+M.rsteps = rsteps
+local function rsize(r) local q = rsteps(rb(r)) if not q then return 0 end
+  if not math.ult(q, math.maxinteger) then fail("the range has more elements than fit in 64 bits, so no size; loop over it with for") end return q + 1 end
 local function room(n, what) if n > MAXSTR then fail(what .. ": the result would be longer than " .. MAXSTR .. " bytes") end end
 M.room = room
 
--- numbers (spec/10 "Numbers"): exact by default. An integer is a Lua integer in
--- [-2^62, 2^62). A rational p/q (reduced, q >= 2) is packed into one Lua integer from the other half of the 64-bit space:
--- bits 63..62 are 01 (positive) or 10 (negative), bits 61..56 hold d = bitlen(q) (2..55), bits 55..0 hold |p| << d | q,
--- so bitlen(|p|) + bitlen(q) <= 56. One bit pattern per value: raw == and map keys work, an integer never equals a
--- rational, and the sign is the raw sign. A fraction too wide for that, with |p| and q up to 2^63 - 1 each, is a box
--- {neg, p, q}, interned per state so raw == and map keys still see one form per value;
--- every constructor goes through pack, which picks the packed form whenever it fits. A Double (a Lua float) comes only by
--- request (toDouble()). A result that does not fit is an error, never a rounding.
-local HALF, PAY, POS, NEG, MAXI = 1 << 62, (1 << 56) - 1, 1 << 62, math.mininteger, math.maxinteger
+-- numbers (spec/10 "Numbers"): exact by default. An Int is a Lua integer, the full signed 64 bits (-2^63 to 2^63 - 1).
+-- A Rational p/q is a box {neg, |p|, q}: reduced, 1 <= |p| <= 2^63 - 1 (so negation never fails), 2 <= q <= 2^63 - 1.
+-- Boxes are interned per state (INTERN[signed p][q]), so raw == and map keys see one form per value, and an Int never
+-- equals a Rational. Every constructor goes through pack, which gives an Int for a whole value. -2^63 is the one Int
+-- with no fraction form (its magnitude does not fit): where it would need one the result is past the range anyway,
+-- except a product or quotient, which halves it first (mulx). A Double (a Lua float) comes only by request
+-- (toDouble()). A result that does not fit is an error, never a rounding.
+local MAXI, MININT = math.maxinteger, math.mininteger
 local BOX = {__name = "rational"}                -- private: only pack makes one
 BOX.__metatable = BOX                            -- getmetatable still answers BOX; setmetatable on a box fails
-local INTERN = setmetatable({}, {__mode = "v"})  -- "-p/q" -> its box while some value holds it
-local function isint(x) return mtype(x) == "integer" and x + HALF >= 0 end
-local function israt(x) if mtype(x) == "integer" then return x + HALF < 0 end return getmetatable(x) == BOX end
+-- signed p -> a row {q -> its box}, both weak in their values; BOX.rows[box] (weak keys: an ephemeron) holds its row,
+-- so the row lives while one of its boxes does and goes with the last. The box itself is only {neg, |p|, q}: it crosses
+-- to a strand as that (vp.xtype "dshnum.Rational", lib/rt/dsh.lua) and is interned again there (__xintern)
+local INTERN = setmetatable({}, {__mode = "v"})
+BOX.rows = setmetatable({}, {__mode = "k"})
+local function isint(x) return mtype(x) == "integer" end
+local function israt(x) return getmetatable(x) == BOX end
 local function isexact(x) return mtype(x) == "integer" or getmetatable(x) == BOX end   -- an Int or a Rational
 local function isnum(x) return type(x) == "number" or getmetatable(x) == BOX end
 local function bitlen(x) local n = 0 if x >= 1 << 32 then x = x >> 32 n = 32 end if x >= 1 << 16 then x = x >> 16 n = n + 16 end
   while x > 0 do x = x >> 1 n = n + 1 end return n end
 local function gcd(a, b) while b ~= 0 do a, b = b, a % b end return a end
-local function umul(x, y) if y ~= 0 and x > MAXI // y then return nil end return x * y end   -- x, y >= 0; nil past 2^63
--- an exact value -> neg, |p|, q
+local function umul(x, y) if y ~= 0 and x > MAXI // y then return nil end return x * y end   -- x, y >= 0; nil past 2^63 - 1
+local numover                                    -- the overflow error (below)
+-- an exact value -> neg, |p|, q; -2^63 has no |p|: an overflow
 local function parts(x)
   if type(x) == "table" then return x[1], x[2], x[3] end
-  if x + HALF >= 0 then if x < 0 then return true, -x, 1 end return false, x, 1 end
-  local d = (x >> 56) & 63 local pay = x & PAY
-  local q = pay & ((1 << d) - 1)
-  -- a word from outside that is no packed fraction (a 64-bit integer that reached dsh unconverted): an error, not a
-  -- zero denominator that loops later (spec/16 §15.4)
-  if q == 0 then fail("a number from outside dialectsh's numbers reached a script unconverted (" .. tostring(x) .. "); this is a bug of the runtime") end
-  return x < 0, pay >> d, q end
--- neg, |p|, q (reduced, 0 <= p, 1 <= q, both below 2^63) -> the exact value: an integer, a packed fraction, or a box;
--- nil for an integer past 63 bits
+  if x < 0 then if x == MININT then numover(nil, x) end return true, -x, 1 end return false, x, 1 end
+-- neg, |p|, q (reduced, 0 <= p, 1 <= q, both at most 2^63 - 1) -> the exact value: an Int or a box
 local function pack(neg, p, q)
+  if q == 1 then return neg and -p or p end
   if p == 0 then return 0 end
-  if q == 1 then if neg then if p > HALF then return nil end return -p end if p >= HALF then return nil end return p end
-  local d = bitlen(q) if d > 55 or bitlen(p) > 56 - d then
-    local k = (neg and "-" or "") .. p .. "/" .. q local b = INTERN[k]
-    if not b then b = setmetatable({neg, p, q}, BOX) INTERN[k] = b end return b end
-  return (neg and NEG or POS) | (d << 56) | (p << d) | q end
+  local s = neg and -p or p local row = INTERN[s]
+  if not row then row = setmetatable({}, {__mode = "v"}) INTERN[s] = row end
+  local b = row[q] if not b then b = setmetatable({neg, p, q}, BOX) row[q] = b BOX.rows[b] = row end return b end
 local function ratio(neg, p, q) if p == 0 then return 0 end local g = gcd(p, q) return pack(neg, p // g, q // g) end   -- p, q >= 0, q > 0
+-- a copy of a box from another state (core/vp.c xtset): this state's own box of that value, or an error for a copy
+-- that is no Rational
+function BOX.__xintern(c)
+  local neg, p, q = rawget(c, 1), rawget(c, 2), rawget(c, 3)
+  if type(neg) ~= "boolean" or mtype(p) ~= "integer" or mtype(q) ~= "integer" or p < 1 or q < 2 or gcd(p, q) ~= 1 then error("a value from another strand has a bad form", 0) end
+  return pack(neg, p, q) end
 M.isint, M.israt, M.parts, M.pack, M.ratio, M.isexact, M.isnum, M.BOX = isint, israt, parts, pack, ratio, isexact, isnum, BOX
 -- NUMM: members of numbers; dectext: the text of a number with n places (below); NT: helpers of numbers (shortest,
 -- sci, glayout, widesum, wholeidx, textdouble, reader), one table because this chunk is at Lua's limit of 200 locals
@@ -143,8 +154,12 @@ local function addp(na, pa, qa, nb, pb, qb)
 local function mulp(na, pa, qa, nb, pb, qb)   -- the result is reduced, so pack sees it whole
   if pa == 0 or pb == 0 then return 0 end
   local g1, g2 = gcd(pa, qb), gcd(pb, qa)                          -- cancelled first, so the result is reduced
-  local p, q = umul(pa // g1, pb // g2), umul(qa // g2, qb // g1)
-  if not p or not q then return nil end return pack(na ~= nb, p, q) end
+  local x, y = pa // g1, pb // g2
+  local p, q = umul(x, y), umul(qa // g2, qb // g1)
+  if not q then return nil end
+  -- a whole negative product of 2^63 is -2^63, the one Int whose magnitude does not fit
+  if not p then if q == 1 and na ~= nb and x & (x - 1) == 0 and y & (y - 1) == 0 and bitlen(x) + bitlen(y) == 65 then return MININT end return nil end
+  return pack(na ~= nb, p, q) end
 -- sign(a/b - c/d) for a, c >= 0 and b, d > 0, by continued fractions: never past 64 bits
 local function cmpfrac(a, b, c, d)
   while true do local i, j = a // b, c // d
@@ -166,7 +181,7 @@ local function ratdouble(p, q)
   local s = bitlen(v) - 53 local low, half = v & ((1 << s) - 1), 1 << (s - 1)
   v = v >> s if low > half or (low == half and (r ~= 0 or v & 1 == 1)) then v = v + 1 end
   return v * 2.0 ^ (s - k) end
-local function todouble(x) if mtype(x) == "float" then return x end if mtype(x) == "integer" and x + HALF >= 0 then return x + 0.0 end
+local function todouble(x) if mtype(x) == "float" then return x end if mtype(x) == "integer" then return x + 0.0 end
   local neg, p, q = parts(x) local f = ratdouble(p, q) return neg and -f or f end
 M.todouble = todouble
 -- an exact number against a finite Double, by exact values: a finite Double is a binary fraction
@@ -197,7 +212,8 @@ function ncmp(a, b)
     if f == math.huge or f == -math.huge then local c = f > 0 and -1 or 1 return fa and -c or c end
     if fa then return -xfcmp(b, a) end return xfcmp(a, b) end
   if a == b then return 0 end
-  if mtype(a) == "integer" and mtype(b) == "integer" and a + HALF >= 0 and b + HALF >= 0 then return a < b and -1 or 1 end
+  if mtype(a) == "integer" then if mtype(b) == "integer" then return a < b and -1 or 1 end if a == MININT then return -1 end
+  elseif b == MININT then return 1 end           -- -2^63 is below every Rational
   local na, pa, qa = parts(a) local nb, pb, qb = parts(b) return pcmp(na, pa, qa, nb, pb, qb) end
 end
 M.ncmp = ncmp
@@ -228,11 +244,11 @@ function NT.shortest(x)
 -- the text of a number: an integer as itself; a rational with a finite decimal form as that (1/2 is 0.5), else p/q
 local function numstr(x)
   if mtype(x) == "integer" or getmetatable(x) == BOX then
-    if mtype(x) == "integer" and x + HALF >= 0 then return tostring(x) end
+    if mtype(x) == "integer" then return tostring(x) end
     local neg, p, q = parts(x) local s = neg and "-" or ""
     local q2, k2, k5 = q, 0, 0 while q2 % 2 == 0 do q2 = q2 // 2 k2 = k2 + 1 end while q2 % 5 == 0 do q2 = q2 // 5 k5 = k5 + 1 end
     if q2 ~= 1 then return s .. p .. "/" .. q end
-    if type(x) == "table" then return dectext(x, math.max(k2, k5)) end   -- exactly that many places; r * 10 below would pass 64 bits
+    if q > MAXI // 10 then return dectext(x, math.max(k2, k5)) end   -- exactly that many places; r * 10 below would pass 64 bits
     local o, r = {s, tostring(p // q), "."}, p % q
     while r ~= 0 do r = r * 10 o[#o + 1] = tostring(r // q) r = r % q end
     return concat(o) end
@@ -245,14 +261,16 @@ local function fracway(x) if israt(x) then return "; '/' is exact: for integer d
 function M.finite(x) if not israt(x) then return true end local _, _, q = parts(x)
   while q % 2 == 0 do q = q // 2 end while q % 5 == 0 do q = q // 5 end return q == 1 end
 -- an integer from outside (text, JSON, SQL, a Double): within dsh's integers, or an error that says so
-local function int63(n, what)
-  if mtype(n) == "float" then local i = n == math.floor(n) and n >= -2.0^62 and n < 2.0^62 and math.tointeger(n) if i then return i end
-  elseif mtype(n) == "integer" and n + HALF >= 0 then return n end
-  fail((what and what .. ": " or "") .. (mtype(n) == "integer" and tostring(n) or numstr(n)) .. " does not fit in dialectsh's integers (63 bits, up to 4611686018427387903); keep it as text, or x.toDouble()") end
-M.int63 = int63
+local function int64(n, what)
+  if mtype(n) == "float" then local i = n == math.floor(n) and n >= -2.0^63 and n < 2.0^63 and math.tointeger(n) if i then return i end
+  elseif mtype(n) == "integer" then return n end
+  fail((what and what .. ": " or "") .. numstr(n) .. " does not fit in dialectsh's integers (64 bits, -9223372036854775808 to 9223372036854775807); keep it as text, or x.toDouble()") end
+M.int64 = int64
 -- text -> the exact number: the compiler's reader for literals (lib/pure/numtext.lua, from the host), so a literal and its
 -- text read alike; the bounds are on the reduced value
 function M.parse(t)
+  -- an Int as Lua reads it (-2^63 too, whose magnitude no fraction holds); one past 64 bits Lua reads as a Double
+  local w = t:match("^%s*([+-]?%d+)%s*$") if w then local n = tonumber(w) if mtype(n) == "integer" then return n end end
   local X = NT.reader or host.numtext() NT.reader = X   -- asked for on first use
   local sg, a, b = t:match("^%s*([+-]?)(%d+)/(%d+)%s*$")
   if sg then local p, q = X.fraction(a, b) if not p then return nil end return ratio(sg == "-", p, q) end
@@ -261,11 +279,13 @@ function M.parse(t)
   if ex == "+" or ex == "-" then return nil end
   local p, q = X.decimal(ip, fr, ex) if not p then return nil end
   return ratio(sign == "-", p, q) end
-local function numover(op, a, b, rat)
+-- (op nil: -2^63 where an exact result needs its fraction form)
+function numover(op, a, b, rat)
+  if op == nil then fail("number overflow: " .. tostring(a) .. " (-2^63) has no fraction form (a numerator is at most 2^63 - 1), so this exact result does not fit; for an approximate value convert first: x.toDouble()") end
   if not rat and isint(a) and (b == nil or isint(b)) then
-    fail("integer overflow: the result of '" .. op .. "' does not fit in 63 bits (up to 4611686018427387903); for an approximate value convert first: x.toDouble()") end
+    fail("integer overflow: the result of '" .. op .. "' does not fit in 64 bits (-9223372036854775808 to 9223372036854775807); for an approximate value convert first: x.toDouble()") end
   fail("number overflow: the exact result of " .. (b == nil and op .. numstr(a) or numstr(a) .. " " .. op .. " " .. numstr(b)) ..
-    " is too large to keep exactly (dialectsh keeps a numerator and a denominator of up to 63 bits each); convert one operand first: x.toDouble() (approximate), or round: x.decimal(n)") end
+    " is too large to keep exactly (dialectsh keeps a numerator and a denominator of 64 bits each); convert one operand first: x.toDouble() (approximate), or round: x.decimal(n)") end
 M.overflow = function(op) numover(op, 0) end
 -- an operand beside a Double: the nearest Double (Kotlin's 1 + 0.5 is a Double too)
 local function asdouble(x) return todouble(x) end
@@ -297,9 +317,9 @@ local function keyof(k, lookup)
     fail("a map key is a string, number or Boolean, not " .. kind(k) .. (entry and "; for (e in m) gives entries: e.key and e.value, or for ((k, v) in m)"
       or getmetatable(k) == LIST and "; for a list, a joined string can be the key: k.joinToString(\",\")" or "")) end
   if mtype(k) == "float" and k == math.floor(k) then
-    if k >= -2.0^62 and k < 2.0^62 then return math.tointeger(k) end
+    if k >= -2.0^63 and k < 2.0^63 then return math.tointeger(k) end
     if lookup then return NOKEY end
-    if k == k and k ~= math.huge and k ~= -math.huge then fail("a map key cannot be the Double " .. numstr(k) .. " (a whole number past 2^62); use a string key") end end
+    if k == k and k ~= math.huge and k ~= -math.huge then fail("a map key cannot be the Double " .. numstr(k) .. " (a whole number past the Ints, 2^63 or more); use a string key") end end
   if mtype(k) == "float" then   -- 0.5 from JSON and the literal 0.5 (exact) are equal but would be two keys
     fail("a map key cannot be the Double " .. numstr(k) .. ": it has a fraction part, and an equal exact number (the literal " .. numstr(k) .. ") would be another key; make it exact: x.decimal(n), or a string key: x.toString()") end
   return k end
@@ -665,9 +685,21 @@ function D.same(a, b) return rawequal(a, b) and mtype(a) == mtype(b) end   -- 1 
 function D.b(x) if x == true or x == false then return x end
   if x == nil then fail("a condition needs a Boolean, not null; write x == true, x ?: false, or x != null") end
   fail("a condition needs a Boolean, not " .. kind(x) .. (isnum(x) and "; compare it: x != 0" or type(x) == "string" and "; test it: s.isEmpty()" or ismap(x) and x.cls and "; test it: x != null" or (islist(x) or ismap(x)) and "; test it: x.isEmpty()" or "")) end
--- arithmetic: integers in 63 bits on the fast path; rationals exact; an overflow an error (numover); a Double only beside a Double or an integer
-local MININT = math.mininteger
+-- arithmetic: Ints in 64 bits on the fast path; rationals exact; an overflow an error (numover); a Double only beside a Double or an integer
 local exact = isexact
+-- a * b, or a / b when inv, of two exact numbers, one of them a Rational: nil when the result does not fit. -2^63 has no
+-- fraction form, so it goes in halved (-2^62) and the result is doubled (or halved, as the divisor): a result that fits
+-- comes through the halved step too (its denominator is even where -2^63 cancels, so the step's fits)
+local function mulx(a, b, inv)
+  if not inv and mtype(a) == "integer" and mtype(b) == "integer" then local r = a * b
+    if a == 0 or (r // a == b and (a ~= -1 or b ~= MININT)) then return r end return nil end
+  if a == MININT then local r = mulx(-(1 << 62), b, inv) return r and mulx(r, 2) end
+  if b == MININT then local r = mulx(a, -(1 << 62), inv) return r and (inv and mulx(r, 2, true) or mulx(r, 2)) end
+  local na, pa, qa = parts(a) local nb, pb, qb = parts(b)
+  if inv then pb, qb = qb, pb end
+  return mulp(na, pa, qa, nb, pb, qb) end
+-- parts for the wide paths: -2^63's magnitude as the word itself, which big() reads unsigned
+local function uparts(x) if x == MININT then return true, MININT, 1 end return parts(x) end
 -- text + a value: the text, then the value's text
 function NT.join(a, b) if b == nil then fail("'+' with null; write \"${x}\" to show null") end
   local sa, sb = str(a), str(b) if memory and #sa + #sb > 1048576 then memory(#sa + #sb) end return sa .. sb end
@@ -676,8 +708,7 @@ function NT.join(a, b) if b == nil then fail("'+' with null; write \"${x}\" to s
 function D.addl(a, b) if type(a) == "string" then return NT.join(a, b) end return D.add(a, b) end
 function D.add(a, b)
   if mtype(a) == "integer" and mtype(b) == "integer" then local r = a + b
-    if (a + HALF) | (b + HALF) | (r + HALF) >= 0 then return r end
-    local na, pa, qa = parts(a) local nb, pb, qb = parts(b) return addp(na, pa, qa, nb, pb, qb) or numover("+", a, b) end
+    if (a ~ r) & (b ~ r) >= 0 then return r end return numover("+", a, b) end
   -- two strings join (NT.join without its checks, which pass)
   if type(a) == "string" and type(b) == "string" then if memory and #a + #b > 1048576 then memory(#a + #b) end return a .. b end
   if isnum(a) and isnum(b) then
@@ -699,20 +730,18 @@ function D.add(a, b)
   fail("'+' cannot join " .. kind(a) .. " and " .. kind(b) .. ((a == nil or b == nil) and "; a missing map key reads null: m[k] = (m[k] ?: 0) + 1, or m.getOrDefault(k, 0)" or "")) end
 function D.sub(a, b)
   if mtype(a) == "integer" and mtype(b) == "integer" then local r = a - b
-    if (a + HALF) | (b + HALF) | (r + HALF) >= 0 then return r end
-    local na, pa, qa = parts(a) local nb, pb, qb = parts(b) return addp(na, pa, qa, not nb, pb, qb) or numover("-", a, b) end
+    if (a ~ b) & (a ~ r) >= 0 then return r end return numover("-", a, b) end
   -- a registered type's own '-' (a DateTime: dt - seconds, dt - dt2)
   if type(a) == "table" then local s = OBJ[getmetatable(a)] if s and s.sub then return s.sub(a, b) end end
   num(a, "-") num(b, "-")
   if exact(a) and exact(b) then local na, pa, qa = parts(a) local nb, pb, qb = parts(b) return addp(na, pa, qa, not nb, pb, qb) or numover("-", a, b) end
   return asdouble(a, "-") - asdouble(b, "-") end
 function D.mul(a, b)
-  if mtype(a) == "integer" and mtype(b) == "integer" then
-    if (a + HALF) | (b + HALF) >= 0 then local r = a * b
-      if a == 0 or (r // a == b and r + HALF >= 0) then return r end return numover("*", a, b) end
-    local na, pa, qa = parts(a) local nb, pb, qb = parts(b) return mulp(na, pa, qa, nb, pb, qb) or numover("*", a, b) end
+  if mtype(a) == "integer" and mtype(b) == "integer" then local r = a * b
+    -- r // a is exact when nothing wrapped; -1 * -2^63 wraps to itself, and so does that test
+    if a == 0 or (r // a == b and (a ~= -1 or b ~= MININT)) then return r end return numover("*", a, b) end
   num(a, "*") num(b, "*")
-  if exact(a) and exact(b) then local na, pa, qa = parts(a) local nb, pb, qb = parts(b) return mulp(na, pa, qa, nb, pb, qb) or numover("*", a, b) end
+  if exact(a) and exact(b) then return mulx(a, b) or numover("*", a, b) end
   return asdouble(a, "*") * asdouble(b, "*") end
 -- '/' is exact: 7 / 2 is 7/2, 6 / 3 is 2 (floorDiv for Kotlin's integer division)
 -- a / n * n and when (a / b) over whole numbers (D30): Kotlin's integer division habit; on two
@@ -729,51 +758,57 @@ function D.div(a, b)
   num(a, "/") num(b, "/")
   if exact(a) and exact(b) then
     if b == 0 then fail("division by zero") end
-    if mtype(a) == "integer" and mtype(b) == "integer" and (a + HALF) | (b + HALF) >= 0 then
-      if a % b == 0 then local r = a // b if r + HALF >= 0 then return r end return numover("/", a, b) end
-      return ratio((a < 0) ~= (b < 0), a < 0 and -a or a, b < 0 and -b or b) or numover("/", a, b, true) end
-    local na, pa, qa = parts(a) local nb, pb, qb = parts(b) return mulp(na, pa, qa, nb, qb, pb) or numover("/", a, b) end
+    if mtype(a) == "integer" and mtype(b) == "integer" then
+      if a % b == 0 then if b == -1 and a == MININT then return numover("/", a, b) end return a // b end
+      -- -2^63 has no magnitude: halved with the other while both are even; an odd partner leaves 2^63 in the result
+      while a == MININT or b == MININT do if (a | b) & 1 == 1 then return numover("/", a, b, true) end a, b = a // 2, b // 2 end
+      return ratio((a < 0) ~= (b < 0), a < 0 and -a or a, b < 0 and -b or b) end
+    return mulx(a, b, true) or numover("/", a, b) end
   return asdouble(a, "/") / asdouble(b, "/") end
 -- '%' is Kotlin's rem, on integers (and Doubles); x.mod(y) and x.floorDiv(y) are floored and take rationals too
 -- a fraction is an error also beside a Double: the rule for '%' comes before the Double's (1.5 % 1.0 as 1.5 % 1)
 function D.mod(a, b)
   -- two Ints, b not 0: the integer case first, as D.modk
-  if mtype(a) == "integer" and mtype(b) == "integer" and (a + HALF) | (b + HALF) >= 0 and b ~= 0 then return math.fmod(a, b) end
+  if mtype(a) == "integer" and mtype(b) == "integer" and b ~= 0 then return math.fmod(a, b) end
   num(a, "%") num(b, "%")
   if exact(a) and exact(b) or israt(a) or israt(b) then
     if not (isint(a) and isint(b)) then fail("'%' takes integers (it is Kotlin's rem), not " .. numstr(israt(a) and a or b) .. "; '/' is exact in dialectsh script: if that came from a division, write a.floorDiv(b) there; for the floored remainder of a fraction, a.mod(b)") end
     if b == 0 then fail("division by zero") end return math.fmod(a, b) end
   return math.fmod(asdouble(a, "%"), asdouble(b, "%")) end
-local function floorof(x) if mtype(x) == "float" then return math.floor(x) end if mtype(x) == "integer" and x + HALF >= 0 then return x end
+local function floorof(x) if mtype(x) == "float" then return math.floor(x) end if mtype(x) == "integer" then return x end
   local neg, p, q = parts(x) if neg then return -((p - 1) // q + 1) end return p // q end
 function D.floordiv(a, b) num(a, "floorDiv") num(b, "floorDiv")
-  if isint(a) and isint(b) then if b == 0 then fail("division by zero") end local r = a // b if r + HALF < 0 then numover("floorDiv", a, b) end return r end
+  if isint(a) and isint(b) then if b == 0 then fail("division by zero") end if b == -1 and a == MININT then numover("floorDiv", a, b) end return a // b end
   if not (exact(a) and exact(b)) then local r = math.floor(asdouble(a) / asdouble(b))   -- beside a Double: still an Int, in range
-    if mtype(r) ~= "integer" or r >= HALF or r < -HALF then numover("floorDiv", 0) end return r end
-  local na, pa, qa = parts(a) local nb, pb, qb = parts(b)
-  if pb == 0 then fail("division by zero") end
-  local r = mulp(na, pa, qa, nb, qb, pb) if r then return floorof(r) end
-  -- a / b does not fit, its floor may: (pa qb) // (qa pb) in wide numbers
+    if mtype(r) ~= "integer" then numover("floorDiv", 0) end return r end
+  if b == 0 then fail("division by zero") end
+  local r = a ~= MININT and b ~= MININT and mulx(a, b, true) if r then return floorof(r) end
+  -- a / b does not fit, its floor may: (pa qb) // (qa pb) in wide numbers (-2^63 as its magnitude: big() reads the
+  -- word unsigned)
+  local na, pa, qa = uparts(a) local nb, pb, qb = uparts(b)
   local Q, Rm = bdivw(bmul(big(pa), big(qb)), bmul(big(qa), big(pb)))
   local v = bint(Q)
-  if v and na ~= nb then if not (#Rm == 1 and Rm[1] == 0) then v = v + 1 end v = -v end
-  if not v or v + HALF < 0 or v >= HALF then numover("floorDiv", 0) end return v end
+  if na ~= nb then if not v then if bcmp(Q, big(MININT)) == 0 and #btrim(Rm) == 1 and Rm[1] == 0 then return MININT end numover("floorDiv", 0) end
+    -- -(2^63 - 1) - 1 is -2^63 (the wrap of the last step is that value)
+    if not (#Rm == 1 and Rm[1] == 0) then v = v + 1 end return -v end
+  if not v then numover("floorDiv", 0) end return v end
 -- a div b: integer division toward zero, as Kotlin's Int / Int, Groovy's intdiv and sh's $(( ))
 function D.idiv(a, b) num(a, "div") num(b, "div")
   if not (isint(a) and isint(b)) then fail("div takes integers, not " .. numstr(isint(a) and b or a) .. "; for the exact quotient write a / b, rounded down a.floorDiv(b), or round first: x.roundToInt()") end
   if b == 0 then fail("division by zero") end
-  local r = a // b if r < 0 and r * b ~= a then r = r + 1 end
-  if r >= HALF then numover("div", a, b) end return r end
+  if b == -1 and a == MININT then numover("div", a, b) end
+  local r = a // b if r < 0 and r * b ~= a then r = r + 1 end return r end
 function D.fmod(a, b) num(a, "mod") num(b, "mod")
   if isint(a) and isint(b) then if b == 0 then fail("division by zero") end return a % b end
   if not (exact(a) and exact(b)) then return asdouble(a, "mod") % asdouble(b, "mod") end
-  local na, pa, qa = parts(a) local nb, pb, qb = parts(b)
-  if pb == 0 then fail("division by zero") end
-  if pa == 0 then return 0 end
+  if b == 0 then fail("division by zero") end
+  if a == 0 then return 0 end
+  local na, pa, qa = uparts(a) local nb, pb, qb = uparts(b)
   -- over the denominator ua*qb: x = pa*ub, y = pb*ua; Kotlin's mod has the sign of b. The remainder is prime to ua
   -- (it is -pa*ub mod ua), so gcd(R, ua*qb) = gcd(R, qb), which fits 64 bits
   local g = gcd(qa, qb) local ua, ub = qa // g, qb // g
-  local x, y, h, R = umul(pa, ub), umul(pb, ua)
+  local x, y, h, R
+  if a ~= MININT and b ~= MININT then x, y = umul(pa, ub), umul(pb, ua) end
   if x and y then R = x % y if R ~= 0 and na ~= nb then R = y - R end
     if R == 0 then return 0 end h = gcd(R, qb) R = R // h
   else local X, Y = bmul(big(pa), big(ub)), bmul(big(pb), big(ua))
@@ -784,18 +819,18 @@ function D.fmod(a, b) num(a, "mod") num(b, "mod")
   local v = R and q and R <= MAXI and ratio(nb, R, q)
   if not v then numover("mod", a, b) end return v end
 -- with a positive integer literal k (the compiler's fast path): the integer case first
-function D.addk(a, k) if mtype(a) == "integer" then local r = a + k if (a + HALF) | (r + HALF) >= 0 then return r end end return D.add(a, k) end
-function D.subk(a, k) if mtype(a) == "integer" then local r = a - k if (a + HALF) | (r + HALF) >= 0 then return r end end return D.sub(a, k) end
-function D.modk(a, k) if mtype(a) == "integer" and a + HALF >= 0 then return math.fmod(a, k) end return D.mod(a, k) end
+function D.addk(a, k) if mtype(a) == "integer" then local r = a + k if r > a then return r end end return D.add(a, k) end
+function D.subk(a, k) if mtype(a) == "integer" then local r = a - k if r < a then return r end end return D.sub(a, k) end
+function D.modk(a, k) if mtype(a) == "integer" then return math.fmod(a, k) end return D.mod(a, k) end
 D.mtype = mtype
-function D.Q(p, q) return ratio(false, p, q) end   -- a literal too wide to pack (the compiler's exactnum)
+function D.Q(p, q, neg) return ratio(neg == true, p, q) end   -- a fraction literal, made once per chunk (the compiler's exactnum)
 function D.neg(a) num(a, "-")
-  if mtype(a) == "integer" then if a + HALF >= 0 then if a == -HALF then numover("-", a) end return -a end return a ~ (POS | NEG) end
+  if mtype(a) == "integer" then if a == MININT then numover("-", a) end return -a end
   if type(a) == "table" then return pack(not a[1], a[2], a[3]) end
   return -a end
 function D.cmp(op, a, b)
   -- two Ints: Lua's comparison, as ncmp
-  if mtype(a) == "integer" and mtype(b) == "integer" and (a + HALF) | (b + HALF) >= 0 then
+  if mtype(a) == "integer" and mtype(b) == "integer" then
     if op == "<" then return a < b elseif op == ">" then return a > b elseif op == "<=" then return a <= b else return a >= b end end
   local ta, tb = type(a), type(b)
   if (ta == "number" or getmetatable(a) == BOX) and (tb == "number" or getmetatable(b) == BOX) then local c = ncmp(a, b) if c == nil then return false end
@@ -806,7 +841,7 @@ function D.cmp(op, a, b)
   if not (ta == "string" and tb == "string") then fail("'" .. op .. "' compares two numbers or two strings, not " .. kind(a) .. " and " .. kind(b)) end
   if op == "<" then return a < b elseif op == ">" then return a > b elseif op == "<=" then return a <= b else return a >= b end end
 local function eq(a, b)
-  if rawequal(a, b) and mtype(a) == mtype(b) then return true end   -- Lua's 2^62+k == float: a packed word against a Double
+  if rawequal(a, b) and mtype(a) == mtype(b) then return true end   -- (Lua's raw == takes 1 and 1.0 as equal)
   local ta, tb = type(a), type(b)
   if ta ~= tb then if (mtype(a) == "float" and getmetatable(b) == BOX) or (mtype(b) == "float" and getmetatable(a) == BOX) then return ncmp(a, b) == 0 end return false end
   if ta == "number" and (mtype(a) == "float" or mtype(b) == "float") then return ncmp(a, b) == 0 end
@@ -864,7 +899,7 @@ function D.has(c, x, what)                      -- what: the name for a mixed-ki
     local w = x if mtype(x) == "float" and x == math.floor(x) then x = math.tointeger(x) or x end
     if not isint(x) then fail("'in' a range: " .. str(w) .. " is not an integer, and a range holds integers only; compare the bounds (x >= a && x <= b), or round first: x.roundToInt()") end
     local a, z, s = rb(c)
-    if s > 0 then return x >= a and x <= z and (x - a) % s == 0 end return x <= a and x >= z and (a - x) % -s == 0 end
+    if (s > 0 and (x < a or x > z)) or (s < 0 and (x > a or x < z)) then return false end return select(2, rsteps(a, x, s)) == 0 end
   if type(c) == "string" then if type(x) ~= "string" then fail("'in' on a string needs a string") end return cfind(c, x) >= 0 end
   local so = getmetatable(c) ~= nil and spec(c, getmetatable(c)) if so and so.has then return so.has(c, x) end
   fail("'in' needs a list, map, range or string, not " .. kind(c)) end
@@ -886,7 +921,7 @@ do
     if x == nil then return "p", NILK end
     if mtype(x) ~= "float" then return "p", x end
     if x ~= x then return nil end
-    if x == floor(x) then if x >= -2.0^62 and x < 2.0^62 then return "p", tointeger(x) end return "d", x end
+    if x == floor(x) then if x >= -2.0^63 and x < 2.0^63 then return "p", tointeger(x) end return "d", x end
     if x == math.huge or x == -math.huge then return "d", x end
     local e = exactof(x) if e ~= nil then return "p", e end return "d", x end
   local function isprim(x) local t = type(x) return (t ~= "table" and t ~= "userdata") or getmetatable(x) == BOX end
@@ -934,6 +969,8 @@ function D.step(r, k)
   if r.s and r.s ~= 1 and r.s ~= -1 then local hi = incl and b or (r.s > 0 and b - 1 or b + 1) local n = (hi - r.a) // r.s if n >= 0 then b, incl = r.a + n * r.s, true end end
   return setmetatable({a = r.a, b = b, incl = incl, s = (r.s or 1) < 0 and -k or k}, RANGE) end
 function D.ri(x) if not isint(x) then fail("a range needs two integers, not " .. kind(x) .. fracway(x)) end return x end   -- an end of a loop's inline range
+-- the end of a loop's inline a until b: b - 1, or below every Int for b = -2^63 (Lua's for takes a Double limit as it is)
+function D.ru(x) D.ri(x) if x == MININT then return -math.huge end return x - 1 end
 -- a value in glob("$d/*"): its own characters, literally; null stays null for the template's check
 function D.globq(x) if x == nil then return nil end return (D.cat(x):gsub("[%*%?%[%]\\]", "\\%0")) end
 function D.elv(a, f) if a == nil then return f() end return a end
@@ -950,7 +987,7 @@ function D.tcat(names, ...) local n = select("#", ...) local o = {...}
   for i = 1, n do local x = o[i]
     -- text as it is, an Int as its digits (numstr's first case); the rest through shown
     if type(x) == "string" then
-    elseif mtype(x) == "integer" and x + HALF >= 0 then o[i] = tostring(x)
+    elseif mtype(x) == "integer" then o[i] = tostring(x)
     elseif x == nil then local k = 0 local nm
       for s in (names .. "\1"):gmatch("([^\1]*)\1") do k = k + 1 if k == i then nm = s break end end
       nm = (nm and nm ~= "") and nm or "a value"
@@ -1121,7 +1158,7 @@ function D.throw(x)
   local s, l = where()
   error(setmetatable({value = x, where = s and s .. ":" .. l}, THROWN), 0) end
 -- abs, min, max, pow: integers stay integers, and overflow is an error as in '+'
-function D.abs(x) num(x, "abs") if ncmp(x, 0) == -1 then return D.neg(x) end return x end
+function D.abs(x) num(x, "abs") if x == MININT then numover("abs", x) end if ncmp(x, 0) == -1 then return D.neg(x) end return x end
 -- min and max with NaN are NaN, as Kotlin's (a failed calculation is not hidden)
 function D.min(a, b, ...) num(a, "min") num(b, "min") if select("#", ...) > 0 then fail("min takes two numbers; for a list write xs.min()") end
   if a ~= a then return a elseif b ~= b then return b end if D.cmp("<", b, a) then return b end return a end
@@ -1184,7 +1221,7 @@ function D.get(o, n)
     fail("a list has no property '" .. n .. "'" .. (LM[n] and "; it is a method: write ." .. n .. "()" or n == "length" and "; its length is .size" or "")) end
   if m == MAP then return mapget(o, n) end
   if m == RANGE then if n == "first" then return o.a elseif n == "size" then return rsize(o)
-    elseif n == "last" then local a, z, s = rb(o) if (s > 0 and z < a) or (s < 0 and z > a) then fail("the range " .. str(o) .. " is empty: it has no last") end return a + (z - a) // s * s end fail("a range has no property '" .. n .. "'") end
+    elseif n == "last" then local a, z, s = rb(o) local q = rsteps(a, z, s) if not q then fail("the range " .. str(o) .. " is empty: it has no last") end return a + q * s end fail("a range has no property '" .. n .. "'") end
   if m == THROWN then if n == "message" then return str(o.value) end return D.get(o.value, n) end
   local s = spec(o, m)
   if s then local g = s.get and s.get[n] if g then return g(o) end if s.any then return s.any(o, n) end fail(kind(o) .. " has no property '" .. n .. "'") end
@@ -1295,7 +1332,7 @@ do local function bgcd(a, b)                        -- a, b > 0 (wide): binary g
 -- result must fit; from the first Double on, '+' in order (the exact sum so far, then each term)
 function NT.sumacc(what)
   local s0, wide, neg, N, Q, flt = 0, false
-  local function over(q) fail((q == 1 and "integer" or "number") .. " overflow: the exact " .. what .. " does not fit (dialectsh keeps an integer up to 4611686018427387903, a numerator and a denominator of up to 63 bits each); for an approximate value convert the terms first: map { it.toDouble() }") end
+  local function over(q) fail((q == 1 and "integer" or "number") .. " overflow: the exact " .. what .. " does not fit (dialectsh keeps an integer in 64 bits, a numerator and a denominator of 64 bits each); for an approximate value convert the terms first: map { it.toDouble() }") end
   local function exact(div)
     if not wide then if div then return D.div(s0, div) end return s0 end
     local n1, q1 = N, Q
@@ -1310,9 +1347,10 @@ function NT.sumacc(what)
     if flt ~= nil then flt = D.add(flt, x) return end
     if mtype(x) == "float" then flt = D.add(exact(), x) return end
     if not wide then
-      if isint(x) then local r = s0 + x if r + HALF >= 0 then s0 = r return end end
+      if isint(x) then local r = s0 + x if (s0 ~ r) & (x ~ r) >= 0 then s0 = r return end end
+      -- (-(-2^63) is the word itself, which big() reads unsigned: 2^63)
       wide, neg, N, Q = true, s0 < 0, big(s0 < 0 and -s0 or s0), {1} end
-    local nt, pt, qt = parts(x)
+    local nt, pt, qt = uparts(x)
     if pt ~= 0 then
       local Qg, u = Q, 1
       if qt ~= 1 then local _, r = bdiv(Q, qt) local g = gcd(r, qt) u = qt // g if g ~= 1 then Qg = bdiv(Q, g) end end
@@ -1739,29 +1777,32 @@ function SM.substringAfterLast(s, sep) plain(sep, "substringAfterLast") local _,
 function SM.toRegex(s) if not M.regex then fail("toRegex is not available here") end return M.regex(s) end
 -- as in Kotlin: digits with an optional sign, nothing around them (no blanks, 0x, 1e3 or 3.0); toDouble takes blanks (Java's
 -- parseDouble), decimals and exponents, not hex
-local function intof(s) if not s:find("^[+-]?%d+$") then return nil end local n = math.tointeger(tonumber(s)) if n and n + HALF >= 0 then return n end return nil end
+local function intof(s) if not s:find("^[+-]?%d+$") then return nil end local n = tonumber(s) if mtype(n) == "integer" then return n end return nil end   -- Lua reads one past 64 bits as a Double
 -- s.toInt(radix), s.toIntOrNull(radix), n.toString(radix) (spec/16 §6.2): Kotlin's, radix 2 to 36, digits and letters
 -- in either case after an optional sign; no prefix (0x)
 function NT.radixint(s, radix, what)
   if not isint(radix) or radix < 2 or radix > 36 then fail(what .. "(radix): the radix is 2 to 36, not " .. str(radix)) end
   local sign, digits = s:match("^([+-]?)(%w+)$")
   if not digits then return nil end
-  -- the magnitude goes up to 2^62 - 1, or 2^62 after a minus (the least integer)
-  local n, top = 0, sign == "-" and HALF or HALF - 1
+  -- kept negative, which reaches -2^63, the least integer; a wrap of n * radix or of the step after shows
+  local n = 0
   for i = 1, #digits do local c = digits:byte(i) local d = c <= 57 and c - 48 or (c | 32) - 87
     if d < 0 or d >= radix then return nil end
-    if n > (top - d) // radix then return nil, true end n = n * radix + d end
-  if sign == "-" then n = -n end return n end
+    local m = n * radix if m // radix ~= n then return nil, true end
+    n = m - d if n > m then return nil, true end end
+  if sign == "-" then return n end if n == MININT then return nil, true end return -n end
 function NT.radixstr(n, radix)
   if not isint(radix) or radix < 2 or radix > 36 then fail("toString(radix): the radix is 2 to 36, not " .. str(radix)) end
   if not isint(n) then fail("toString(radix) takes an Int, not " .. kind(n) .. (isnum(n) and " (" .. numstr(n) .. ")" or "")) end
   if n == 0 then return "0" end
-  local neg, o = n < 0, {} if neg then n = -n end
+  local neg, o = n < 0, {}
+  -- a negative one gives its last digit first (fmod has the sign of n), so -2^63 needs no magnitude
+  if neg then local d = -math.fmod(n, radix) o[1] = ("0123456789abcdefghijklmnopqrstuvwxyz"):sub(d + 1, d + 1) n = -((n + d) // radix) end
   while n > 0 do local d = n % radix o[#o + 1] = ("0123456789abcdefghijklmnopqrstuvwxyz"):sub(d + 1, d + 1) n = n // radix end
   return (neg and "-" or "") .. concat(o):reverse() end
 function SM.toInt(s, radix) if radix ~= nil then local n, big = NT.radixint(s, radix, "toInt") if n then return n end
-    fail("'" .. s .. "' is not " .. (big and "an integer in dialectsh's 63 bits" or "an integer in base " .. radix)) end
-  local n = intof(s) if not n then fail("'" .. s .. "' is not an integer" .. (s:find("^[+-]?%d+$") and " in dialectsh's 63 bits (up to 4611686018427387903); for an approximate value s.toDouble()" or s:find("^%s*[+-]?%d+%s*$") and "; trim() it first" or s:find("^[+-]?%d+%.0*$") and "; toDouble().toInt() takes a decimal" or "")) end return n end
+    fail("'" .. s .. "' is not " .. (big and "an integer in dialectsh's 64 bits" or "an integer in base " .. radix)) end
+  local n = intof(s) if not n then fail("'" .. s .. "' is not an integer" .. (s:find("^[+-]?%d+$") and " in dialectsh's 64 bits (-9223372036854775808 to 9223372036854775807); for an approximate value s.toDouble()" or s:find("^%s*[+-]?%d+%s*$") and "; trim() it first" or s:find("^[+-]?%d+%.0*$") and "; toDouble().toInt() takes a decimal" or "")) end return n end
 function SM.toIntOrNull(s, radix) if radix ~= nil then return (NT.radixint(s, radix, "toIntOrNull")) end return intof(s) end
 -- the exact number a text writes: 12, -0.5, 1e-3, 2/3 (spec/10 "Numbers"); an error when it is none, or does not fit
 function SM.toRational(s) local n = M.parse(s) if n then return n end
@@ -1879,7 +1920,7 @@ local function tojson(v, indent) JT = JT or host.json()
   if indent ~= nil and (not isint(indent) or indent < 0 or indent > 8) then fail("toJson: indent is 0 to 8 spaces, not " .. str(indent)) end
   local ok, s if indent ~= nil then ok, s = pcall(JT.encodei, v, jkind, indent, MAXSTR) else ok, s = pcall(JT.encode, v, jkind, MAXSTR) end
   if not ok then fail("toJson: " .. tostring(type(s) == "table" and s.m or s)) end return s end
--- an integer past dsh's 63 bits is an
+-- an integer past dsh's 64 bits is an
 -- error (as a literal is): as a Double it would be rounded, and two ids would be equal
 -- a JSON number with a point or an exponent is the exact number its decimal text says, as a literal is (0.1 from JSON
 -- equals the literal 0.1); one whose exact value does not fit is a Double only when the Double says the same digits
@@ -1889,14 +1930,14 @@ function M.dnorm(s) local ip, fr, ex = s:match("^[+-]?(%d*)%.?(%d*)[eE]?([+-]?%d
 local function jnum(n) if n:find("[.eE]") then local x = M.parse(n) if x and not (x == 0 and n:byte() == 45) then return x end local d = tonumber(n)
     if d == math.huge or d == -math.huge then return nil, "the number " .. n .. " is past the range of a Double (about 1.8e308); it would be Infinity" end
     local a, b = M.dnorm(n) if #a <= 17 and (d ~= 0 or a == "0") then return d end local c, e = M.dnorm(NT.shortest(d))
-    if a ~= c or b ~= e then local f, g = M.dnorm(string.format("%.0f", d)) if a == f and b == g then return d end return nil, "the number " .. n .. " cannot be kept exactly (dialectsh's numbers keep up to 63 bits of numerator and denominator, a Double about 17 digits); as a Double it would be rounded to " .. numstr(d) .. "; quote it in the document to keep it as a string, or round it where the document is made" end
+    if a ~= c or b ~= e then local f, g = M.dnorm(string.format("%.0f", d)) if a == f and b == g then return d end return nil, "the number " .. n .. " cannot be kept exactly (dialectsh's numbers keep a numerator and a denominator of 64 bits each, a Double about 17 digits); as a Double it would be rounded to " .. numstr(d) .. "; quote it in the document to keep it as a string, or round it where the document is made" end
     return d end
-  local i = math.tointeger(tonumber(n)) if i and i + HALF >= 0 then return i end
+  local i = tonumber(n) if mtype(i) == "integer" then return i end
   return nil, M.bigint(n, "json") end
--- one wording for an integer of a document (JSON, YAML, TOML) past dsh's 63 bits; only the advice at the end is the
+-- one wording for an integer of a document (JSON, YAML, TOML) past dsh's 64 bits; only the advice at the end is the
 -- format's own (parked codec bug 5: the YAML error carried the JSON hint, TOML said only "integer out of range")
 function M.bigint(n, fmt)
-  local s = "the integer " .. n .. " does not fit in dialectsh's integers (63 bits, up to " .. math.tointeger(HALF - 1) .. "); as a Double it would be rounded"
+  local s = "the integer " .. n .. " does not fit in dialectsh's integers (64 bits, -9223372036854775808 to 9223372036854775807); as a Double it would be rounded"
   if fmt == "json" then return s .. [[. Best quote the id where the JSON is made; or quote it first: s.replace(re { ([:\[,]\s*)(-?\d{19,})(?=\s*[,\]}]) }) { it.groups[1] + "\"" + it.groups[2] + "\"" }]] end
   return s .. "; quote it in the " .. (fmt == "toml" and "TOML" or "YAML") .. " text to keep it as a string" end
 M.jnum = jnum
@@ -2036,18 +2077,18 @@ function LM.toCsv(l, sep) sep = csvsep(sep, "toCsv")
 -- members of numbers: exact stays exact; toDouble() is the one way to a Double
 local function nfail(n, x, want) fail(n .. " needs " .. want .. ", not " .. kind(x) .. (isnum(x) and " (" .. numstr(x) .. ")" or "")) end
 function NUMM.toInt(x)                          -- toward zero, as Kotlin's toInt()
-  if mtype(x) == "float" then if x ~= x then fail("NaN has no integer value") end return int63(x >= 0 and math.floor(x) or math.ceil(x), "toInt") end
-  if mtype(x) == "integer" and x + HALF >= 0 then return x end local neg, p, q = parts(x) return neg and -(p // q) or p // q end
+  if mtype(x) == "float" then if x ~= x then fail("NaN has no integer value") end return int64(x >= 0 and math.floor(x) or math.ceil(x), "toInt") end
+  if mtype(x) == "integer" then return x end local neg, p, q = parts(x) return neg and -(p // q) or p // q end
 NUMM.toLong = NUMM.toInt
 function NUMM.toDouble(x) return todouble(x) end
 -- roundToInt(): half up, as Kotlin's roundToInt(): 2.5 is 3, -2.5 is -2. With a mode (spec/16 §6.2) as decimal(0, mode)
 function NUMM.roundToInt(x, mode)
   if mode ~= nil then NT.mode(mode, "roundToInt") return NT.roundmode(x, mode) end
-  if mtype(x) == "float" then if x ~= x then fail("NaN has no integer value") end local f = math.floor(x) return int63(x - f >= 0.5 and f + 1 or f, "roundToInt") end   -- x - f is exact: no double rounding (2^52 + 1)
-  if mtype(x) == "integer" and x + HALF >= 0 then return x end
+  if mtype(x) == "float" then if x ~= x then fail("NaN has no integer value") end local f = math.floor(x) return int64(x - f >= 0.5 and f + 1 or f, "roundToInt") end   -- x - f is exact: no double rounding (2^52 + 1)
+  if mtype(x) == "integer" then return x end
   local neg, p, q = parts(x)                    -- floor(x + 1/2), in wide numbers: p and q may have 63 bits
   if not neg then local r = bint(bdiv(bdiv(badd(bmul(big(p), {2}), big(q)), 2), q))
-    if not r or r >= HALF then numover("roundToInt", 0) end return r end   -- (2^63 - 1)/2 rounds to 2^62
+    if not r then numover("roundToInt", 0) end return r end   -- (2^63 - 1)/2 rounds to 2^62: no overflow in fact
   if p <= q // 2 then return 0 end              -- -1/2 <= x < 0
   local A = bsub(bmul(big(p), {2}), big(q))     -- -ceil((2p - q) / 2q), with 2p > q
   return -bint((bdiv((bdiv(badd(A, bsub(bmul(big(q), {2}), {1})), 2)), q))) end
@@ -2062,11 +2103,11 @@ function NT.roundmode(x, mode)
       -- the half modes look at the magnitude, whose fraction is exact (x - floor(x) of a negative x may round to 0.5)
       local a = math.abs(x) local fa = math.floor(a) local ra = a - fa
       local m = (ra > 0.5 or (ra == 0.5 and (mode == "half-up" or fa % 2 == 1))) and fa + 1 or fa
-      return int63(x < 0 and -m or m, "roundToInt") end
-    return int63(up and f + 1 or f, "roundToInt") end
+      return int64(x < 0 and -m or m, "roundToInt") end
+    return int64(up and f + 1 or f, "roundToInt") end
   if isint(x) then return x end
   local neg, W = NT.decround(x, 0, mode) local w = bint(W)
-  if not w or w > HALF or (w == HALF and not neg) then numover("roundToInt", 0) end
+  if not w then numover("roundToInt", 0) end
   return neg and -w or w end
 function NUMM.floorDiv(x, y) return D.floordiv(x, y) end
 function NUMM.mod(x, y) return D.fmod(x, y) end
@@ -2382,7 +2423,7 @@ function D.m(o, n, ...)
   local k = select("#", ...)
   if k > 0 and n ~= "toJson" then local b = select(k, ...) if k > 1 and type(b) == "function" then b = select(k - 1, ...) end
     if type(b) == "table" and getmetatable(b) == M.NBOX then M.checkopts(o, n, b) end end
-  if n == "toString" then local k = select("#", ...) if k == 0 and mtype(o) == "integer" and o + HALF >= 0 then return tostring(o) end if k == 1 and isnum(o) then return NT.radixstr(o, ...) end if k > 0 then arity(0, n, k) end return str(o) end
+  if n == "toString" then local k = select("#", ...) if k == 0 and mtype(o) == "integer" then return tostring(o) end if k == 1 and isnum(o) then return NT.radixstr(o, ...) end if k > 0 then arity(0, n, k) end return str(o) end
   if n == "let" then local f = ... if select("#", ...) > 1 then arity(1, n, select("#", ...)) end fn(f, "let") return f(o) end   -- x.let { … }, x?.let { … } (Kotlin): any value
   if n == "also" then local f = ... if select("#", ...) > 1 then arity(1, n, select("#", ...)) end fn(f, "also") f(o) return o end   -- x.also { … }: x after the lambda saw it
   if n == "toJson" then local k = select("#", ...) local b = ...
@@ -2481,8 +2522,8 @@ function D.each(x, ...)
   if type(x) == "function" then local close = select(3, ...) or STREAMCLOSE[x]   -- an iterator and its closing value (run { }.stream()): break ends the command
     return function() local v = x() if v ~= nil then return true, v end end, nil, nil, close end
   if m == LIST then local i, n, removals = 0, x.n, x.removals if x.dup ~= nil then fail(M.dupcol(x.dup, "a for loop over the rows")) end return function() if x.removals ~= removals or x.n ~= n then fail(("the %s changed size inside a loop over it, so an element would be skipped or seen twice (Kotlin throws); loop over a copy: %s"):format("list", "for (x in l.toList())")) end i = i + 1 if i <= x.n then return i, x[i] end end end
-  if m == RANGE then local a, z, s = rb(x) local i, k = nil, 0   -- i + s stays within 64 bits: |i| and |s| are below 2^62
-    return function() if i == nil then i = a else i = i + s end if (s > 0 and i > z) or (s < 0 and i < z) then return nil end k = k + 1 return k, i end end
+  if m == RANGE then local a, z, s = rb(x) local q = rsteps(a, z, s) local i, k, e = nil, 0, q and a + q * s   -- e: the last (i + s past it could wrap)
+    return function() if not q or i == e then return nil end if i == nil then i = a else i = i + s end k = k + 1 return k, i end end
   if m == MAP then local i, n, removals = 0, #x.k, x.removals return function() if x.removals ~= removals or #x.k ~= n then fail(("the %s changed size inside a loop over it, so an element would be skipped or seen twice (Kotlin throws); loop over a copy: %s"):format("map", "for (k in m.keys)")) end i = i + 1 local k = x.k[i] if i <= #x.k then return i, M.entry(k, x.v[k]) end end end
   if type(x) == "string" then local i, p, z = 0, 1, #x return function() if p > z then return nil end i = i + 1 local e = cend(x, p) local c = x:sub(p, e) p = e + 1 return i, c end end
   if type(x) == "function" then local i = 0 return function() local v = x() if v == nil then return nil end i = i + 1 return i, v end end

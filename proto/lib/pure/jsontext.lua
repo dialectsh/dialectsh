@@ -76,7 +76,7 @@ function M.decode(s, mk)
     else
       if c ~= 45 and not (c and c >= 48 and c <= 57) then fail(c == nil and "unexpected end" or "unexpected '" .. sub(s, p, p) .. "'") end
       local n, why = M.number(s, p) if not n then fail(why) end
-      local v, why if num then v, why = num(n) if not v then fail(why or "bad number") end else v = (find(n, "[.eE]") and tonumber(n)) or math.tointeger(tonumber(n)) or tonumber(n) end
+      local v, why if num then v, why = num(n) if not v then fail(why or "bad number") end else v = (find(n, "[.eE]") and tonumber(n)) or tonumber(n) end
       if not v then fail("bad number") end p = p + #n return v end
   end
   -- span mode (jsonSet, lib/pure/ddoc.lua): mk.span(v, first, last, c) wraps each scalar with its bytes

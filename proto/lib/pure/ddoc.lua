@@ -141,7 +141,7 @@ return function(M)
     sub = function(a, b) if isdt(b) then return diff(a, b) end return shift(a, -nanos(b, "'-'"), "'-'") end,
     cross = function(o) return {Dt = o.t} end})
 
-  -- numbers as dsh reads them: an integer in 63 bits, a decimal exact (as parseJson and a literal), else an error
+  -- numbers as dsh reads them: an integer in 64 bits, a decimal exact (as parseJson and a literal), else an error
   local function number(fmt, what, text, x)
     if mtype(x) == "integer" then
       if not M.isint(x) then M.pfail(fmt, what .. ": " .. M.bigint(text, fmt)) end return x end
@@ -171,7 +171,8 @@ return function(M)
       ismap = ismap, islist = islist}
     B.bad = function(m, l) M.pfail("yaml", what .. ": line " .. l .. ": " .. m) end
     B.unsup = function(w, l) M.pfail("yaml", what .. ": line " .. l .. ": YAML " .. w .. " are not read; write plain YAML") end
-    B.num = spans and numtok or function(t, x)
+    B.num = spans and numtok or function(t, x, big)
+      if big then M.pfail("yaml", what .. ": " .. M.bigint(t, "yaml")) end
       if x == math.huge or x == -math.huge then M.pfail("yaml", what .. ": the number " .. t .. " is past a Double's range; quote it to keep it as text, or write .inf") end
       return number("yaml", what, t, x) end
     -- 0644, 01234, 012.5: YAML 1.2 reads 644, YAML 1.1 the octal 420, a ZIP code wants the text; dialectsh refuses to

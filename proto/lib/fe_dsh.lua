@@ -6,18 +6,17 @@
 -- top-level functions known everywhere, what they use for hoisting); then fragments are emitted, lists of {line, text},
 -- and the writer puts each piece on its source line.
 local sub, find, match, rep, concat = string.sub, string.find, string.match, string.rep, table.concat
--- a literal with a point or an exponent as dsh's exact number (lib/rt/dshcore.lua packs a rational the same way): an
--- integer, a packed rational, {p, q} for one too wide to pack (a box, made at run time), or nil when it does not fit
+-- a literal with a point or an exponent as dsh's exact number: an integer, {p, q} for a fraction (reduced; a Rational
+-- box of lib/rt/dshcore.lua, made once per chunk: __Q), or nil when it does not fit
 local NT = require("numtext")                  -- the reader s.toRational() uses too (lib/pure/numtext.lua)
 local function exactnum(t)
   local ip, fr, ex = t:match("^(%d*)%.?(%d*)[eE]?([+-]?%d*)$") if not ip then return nil end
   local p, q = NT.decimal(ip, fr, ex) if not p then return nil end
   if p == 0 then return 0 end
-  if q == 1 then if p >= 1 << 62 then return nil end return p end
-  local d, x = 0, q while x > 0 do x = x >> 1 d = d + 1 end
-  local pb, y = 0, p while y > 0 do y = y >> 1 pb = pb + 1 end
-  if d > 55 or pb > 56 - d then return {p, q} end
-  return (1 << 62) | (d << 56) | (p << d) | q end
+  if q == 1 then return p end
+  return {p, q} end
+-- the text of an integer literal in Lua: -2^63 has no magnitude Lua's reader takes (it would read a Double)
+local function luaint(v) if v == "-9223372036854775808" then return "(-9223372036854775807 - 1)" end return v:find("^%-") and "(" .. v .. ")" or v end
 local CHUNK = 50                                -- values per literal call (even: maps are key, value)
 local function set(s) local t = {} for w in s:gmatch("%S+") do t[w] = true end return t end
 local ANSWER = set"text lines stream status ok result"   -- the methods of a command block that give its answer
@@ -169,7 +168,7 @@ for n in ("LocalDate LocalDateTime LocalTime Instant Duration ZonedDateTime Date
 KOTLINNAME.Optional = "a value that may be missing is null in dialectsh script: x ?: default, x?.let { … }"
 KOTLINNAME.Files = "files are Files: File(p).readText(), File(p).lineSequence(), File(p).writeText(s), File(p).copyTo(q)"
 KOTLINNAME.Path, KOTLINNAME.Paths = "dialectsh script has no Path: File(p) is the path and its IO, File(\"a\") / \"b\" joins", "dialectsh script has no Path: File(p) is the path and its IO, File(\"a\") / \"b\" joins"
-KOTLINNAME.Integer = "s.toInt() reads an integer (toIntOrNull() gives null for bad text); the largest integer is 4611686018427387903"
+KOTLINNAME.Integer = "s.toInt() reads an integer (toIntOrNull() gives null for bad text); the largest integer is 9223372036854775807"
 KOTLINNAME.switch = "dialectsh script's switch is when (x) { 1 -> … ; in 2..3 -> … ; else -> … }"
 -- $HOME, $PATH: an upper-case name that is not declared is most likely the environment
 local STMT0 = set"val var fun if else for while do try catch finally return throw when in is as"
@@ -216,7 +215,7 @@ local KTORHINT = "if this is Ktor's request builder: the block of http.get(u) { 
 KOTLINNAME.System = "System.out.println(x) is println(x); env[\"NAME\"] reads the environment, exit(n) ends the script, now() gives the time (seconds since 1970, exact)"
 KOTLINNAME.String = "for String.format write \"%d\".format(x); for String.valueOf, x.toString()"
 KOTLINNAME.StringBuilder = "build a list and joinToString(\"\"), or add to a var string with +="
-KOTLINNAME.Int = "a type name stands only after ':' and 'is'; integers are 63-bit (the largest is 4611686018427387903), and numbers are exact (1 / 3 is a fraction)"
+KOTLINNAME.Int = "a type name stands only after ':' and 'is'; integers are 64-bit (the largest is 9223372036854775807), and numbers are exact (1 / 3 is a fraction)"
 KOTLINNAME.Long = KOTLINNAME.Int
 for n in ("Exception RuntimeException IllegalStateException IllegalArgumentException Error Throwable"):gmatch("%S+") do KOTLINNAME[n] = "write throw \"message\" (any value can be thrown; catch (e) gets it as e.message)" end
 for n in ("readText readLines writeText appendText readBytes"):gmatch("%S+") do KOTLINNAME[n] = "a file's methods are on a File: File(path)." .. n .. "(…)" end
@@ -392,11 +391,11 @@ local function compile(src, opts)
           or (w and find(w, "^[bBoO]") and sub(src, e - 1, e - 1) == "0") and "; dialectsh script has no binary or octal literals (hex is 0x1F)" or ""
         fail(e, "D2", "a number cannot be followed by a letter" .. hint) end
       local clean = s:gsub("_", "")
-      -- 2^62 itself is the magnitude of the least integer: the parser takes it after a unary minus only (edge)
+      -- 2^63 itself is the magnitude of the least integer: the parser takes it after a unary minus only (edge)
       local edge = false
       if not float then local v = tonumber(clean)       -- Lua would make a big one a float (decimal) or wrap it (hex): a quiet guess
-        if not h and v == 1 << 62 then edge = true
-        elseif math.type(v) ~= "integer" or v < 0 or v >= 1 << 62 or (h and #clean:gsub("^0[xX]0*", "") > 16) then fail(p, "D2", "the integer " .. s .. " does not fit in dialectsh's integers (63 bits, the largest is 4611686018427387903); for an approximate value write a Double: " .. (h and "1.0e19" or clean .. ".0") .. ".toDouble()") end end
+        if not h and clean:gsub("^0+(%d)", "%1") == "9223372036854775808" then edge = true clean = "9223372036854775808"
+        elseif math.type(v) ~= "integer" or v < 0 or (h and #clean:gsub("^0[xX]0*", "") > 16) then fail(p, "D2", "the integer " .. s .. " does not fit in dialectsh's integers (64 bits, the largest is 9223372036854775807); for an approximate value write a Double: " .. (h and "1.0e19" or clean .. ".0") .. ".toDouble()") end end
       return {t = "num", v = clean, float = float, a = p, z = e - 1, nl = nl, edge = edge}
     end
     local ips                                     -- positions of the ${ } of a string
@@ -629,7 +628,7 @@ local function compile(src, opts)
 
   local function primary()
     local t, l = T, line()
-    if t.t == "num" then if t.edge then fail(t.a, "D2", "the integer " .. t.v .. " does not fit in dialectsh's integers (63 bits, the largest is 4611686018427387903); for an approximate value write a Double: " .. t.v .. ".0.toDouble()") end
+    if t.t == "num" then if t.edge then fail(t.a, "D2", "the integer " .. t.v .. " does not fit in dialectsh's integers (64 bits, the largest is 9223372036854775807); for an approximate value write a Double: " .. t.v .. ".0.toDouble()") end
       advance() return {k = "num", v = t.v, l = l, at = t.a} end
     if t.t == "str" then advance() return {k = "str", parts = strparts(t), l = l, char1 = t.kind == "sq" and utf8.len(sub(src, t.a + 1, t.z - 1)) == 1 and sub(src, t.a + 1, t.a + 1) ~= "\\" and sub(src, t.a + 1, t.z - 1) or nil, at = t.a} end
     if is"true" or is"false" then advance() return {k = "bool", v = t.v, l = l} end
@@ -703,7 +702,7 @@ local function compile(src, opts)
   local function unary()
     local l = line()
     if is"-" then advance()
-      -- -4611686018427387904, the least integer: its magnitude alone does not fit, so the minus and the digits are one literal
+      -- -9223372036854775808, the least integer: its magnitude alone does not fit, so the minus and the digits are one literal
       if T.t == "num" and T.edge then local t = T advance() return postfix({k = "num", v = "-" .. t.v, l = l, at = t.a}) end
       return {k = "neg", x = unary(), l = l} end
     if is"+" then advance() return unary() end
@@ -957,6 +956,12 @@ local function compile(src, opts)
   C.name = function(n, p) return hole({k = "name", n = n, at = p}) end
   local prologue = {}
   C.prologue = function(s) prologue[#prologue + 1] = s end
+  -- fraction literals: made once when the chunk loads (__Q[i]), not at each evaluation; one per value
+  -- (fields of C, their state in a block: this function is at Lua's limit of 200 locals)
+  do local l, at = {}, {}
+    function C.ratref(p, q, neg) local k = (neg and "-" or "") .. p .. "/" .. q local i = at[k]
+      if not i then i = #l + 1 l[i] = "__d.Q(" .. p .. ", " .. q .. (neg and ", true)" or ")") at[k] = i end return "__Q[" .. i .. "]" end
+    function C.ratflush() if #l > 0 then table.insert(prologue, 1, "local __Q = {" .. concat(l, ", ") .. "}") l, at = {}, {} end end end
   -- pre: the name and arguments a soft block's call form read already (cli(…) {)
   function blockexpr(pre)
     local n, p0, l0 = T.v, T.a, line() if pre then n, p0, l0 = pre.n, pre.p0, pre.l0 end
@@ -1419,7 +1424,7 @@ local function compile(src, opts)
   function TY.lit(e) while e.k == "paren" do e = e.e end
     if e.k == "neg" then return TY.lit(e.x) end
     if e.k == "num" then if e.v:find("^%-?0[xX]") or not e.v:find("[.eE]") then return "Int" end
-      local v = exactnum((e.v:gsub("^%-", ""))) return math.type(v) == "integer" and v + (1 << 62) >= 0 and "Int" or "Rational" end
+      local v = exactnum((e.v:gsub("^%-", ""))) return math.type(v) == "integer" and "Int" or "Rational" end
     if e.k == "str" then return "String" elseif e.k == "bool" then return "Boolean" elseif e.k == "null" then return "null"
     elseif e.k == "list" then return "List" elseif e.k == "map" or e.k == "emptymap" then return "Map" elseif e.k == "lambda" then return "Function" end end
   local LITOK = {Rational = {Int = true}, Number = {Int = true, Rational = true}}
@@ -1597,12 +1602,11 @@ local function compile(src, opts)
   local function fill(x, f) x.hole.f = f local t = x.frag t[1] = nil for i, p in ipairs(f) do t[i] = p end for k, v in pairs(f) do if type(k) ~= "number" then t[k] = v end end end
 
   EX.num = function(e)
-    if not e.v:find("[.eE]") or e.v:find("^0[xX]") then local f = F(e.l, e.v:find("^%-") and "(" .. e.v .. ")" or e.v) f.num = true f.lit = true f.max = math.abs(tonumber(e.v) * 1.0) return f end
+    if not e.v:find("[.eE]") or e.v:find("^0[xX]") then local f = F(e.l, luaint(e.v)) f.num = true f.lit = true f.max = math.abs(tonumber(e.v) * 1.0) return f end
     local v = exactnum(e.v)          -- a number with a point or an exponent is exact: 0.1 is 1/10 (spec/10 "Numbers")
     if not v then fail(e.at, "D2", "the number " .. e.v .. " has no exact value that fits in 64 bits; for an approximate value write " .. e.v .. ".toDouble()") end
-    if type(v) == "table" then local f = F(e.l, "__d.Q(" .. v[1] .. ", " .. v[2] .. ")") f.call = true return f end
-    if v + (1 << 62) >= 0 then local f = F(e.l, tostring(v)) f.num = true f.lit = true f.max = math.abs(v * 1.0) return f end
-    local f = F(e.l, string.format("0x%X", v)) f.rat = v return f end
+    if type(v) == "table" then local f = F(e.l, C.ratref(v[1], v[2])) f.rat = v return f end
+    local f = F(e.l, tostring(v)) f.num = true f.lit = true f.max = math.abs(v * 1.0) return f end
   EX.raw = function(e) return F(e.l, e.lua) end
   EX.tyck = function(e) local x = E(e.e) local f = J(F(lead(x) > 0 and lead(x) or e.l or 0, "__d.ty("), x, ", " .. q(e.spec) .. ", " .. q(e.what) .. ")") f.call = true return f end
   local function tyline(v, spec, what) return " " .. v .. " = __d.ty(" .. v .. ", " .. q(spec) .. ", " .. q(what) .. ")" end
@@ -1880,11 +1884,12 @@ local function compile(src, opts)
     else f = J(F(lead(fe), "__d.call("), fe, #fa > 0 and ", " or "", joinargs(fa), ")") end
     if vals then f = J(F(lead(fe), "(function(" .. concat(ps, ", ") .. ") return ("), f, ") end)(", joinargs(vals), ")") end
     f.call = true return f end
-  EX.neg = function(e) local x = E(e.x) if x.rat then local v = x.rat ~ math.mininteger ~ (1 << 62) local f = F(e.l, string.format("0x%X", v)) f.rat = v return f end
-    if x.num and x.max < 2^62 then local f = J(F(e.l, "(-"), x, ")") f.num = true f.max = x.max return f end local f = J(F(e.l, "__d.neg("), x, ")") f.call = true return f end
+  EX.neg = function(e) local x = E(e.x) if x.rat then local v = {x.rat[1], x.rat[2], not x.rat[3]} local f = F(e.l, C.ratref(v[1], v[2], v[3])) f.rat = v return f end
+    -- (literals whose magnitude is at most 2^63 - 1: f.max is a Double, so a margin past its rounding)
+    if x.num and x.max < 2^63 - 4096 then local f = J(F(e.l, "(-"), x, ")") f.num = true f.max = x.max return f end local f = J(F(e.l, "__d.neg("), x, ")") f.call = true return f end
   EX["not"] = function(e) local f = J(F(e.l, "(not "), cb(E(e.x)), ")") f.bool = true return f end
   EX.arith = function(e) local a, b, v = E(e.a), E(e.b), e.op
-    if (v == "+" or v == "-") and a.num and b.num and a.max and b.max and a.max + b.max < 2^62 then   -- literals whose sum stays in 64 bits
+    if (v == "+" or v == "-") and a.num and b.num and a.max and b.max and a.max + b.max < 2^63 - 4096 then   -- literals whose sum stays in 64 bits (a margin past the rounding of max)
       local f = J(F(lead(a), "("), a, " " .. v .. " ", b, ")") f.num = true f.max = a.max + b.max return f end
     if v == "+" and a.lit and a.str then local f = J(F(lead(a), "__d.addl("), a, ", ", b, ")") f.call = true return f end   -- "10" + 5 joins as written
     -- a positive integer literal on the right: a shorter runtime path, overflow still checked
@@ -1905,9 +1910,9 @@ local function compile(src, opts)
     -- a name against a number literal: Lua's own comparison when the name holds a number; the
     -- name is read more than once, which a name allows
     local nm = e.a.k == "name" and e.a.v and b.num and b.lit and b.max < 2^53 and a or e.b.k == "name" and e.b.v and a.num and a.lit and a.max < 2^53 and b
-    -- a plain number: a Double, or an integer (x + 2^62 >= 0: a packed rational wraps below 0, NaN fails, see dshcore)
+    -- a plain number: a Double or an Int (a Rational is a box, which math.type does not take; NaN compares false either way)
     if nm then if not mtalias then mtalias = true prologue[#prologue + 1] = "local __mt = __d.mtype" end
-      local function pl() return J(F(0, "(__mt("), nm, ") and ", nm, " + 0x4000000000000000 >= 0)") end
+      local function pl() return J(F(0, "__mt("), nm, ")") end
       local f = J(F(lead(a), "("), pl(), " and ", a, " " .. e.op .. " ", b, " or not ", pl(), " and __d.cmp(" .. q(e.op) .. ", ", a, ", ", b, "))") f.bool = true return f end
     local f = J(F(lead(a), "__d.cmp(" .. q(e.op) .. ", "), a, ", ", b, ")") f.bool = true return f end
   EX.eq = function(e) local a, b, v = E(e.a), E(e.b), e.op
@@ -2002,7 +2007,8 @@ local function compile(src, opts)
     local header
     if #lua == 1 and x.range then local ia, ib = x.range.a, x.range.b         -- integer literals need no check
       local function chk(e) local t = #e == 1 and e[1][2] if type(t) == "string" and t:find("^%-?%d+$") then return e end return J("__d.ri(", e, ")") end
-      header = J(F(s.l, "for " .. lua[1] .. " = "), chk(ia), ", ", chk(ib), x.range.incl and "" or " - 1", " do")
+      local lit = #ib == 1 and type(ib[1][2]) == "string" and ib[1][2]:find("^%-?%d+$")
+      header = J(F(s.l, "for " .. lua[1] .. " = "), chk(ia), ", ", (x.range.incl or lit) and chk(ib) or J("__d.ru(", ib, ")"), (x.range.incl or not lit) and "" or " - 1", " do")
     elseif #lua == 1 then header = J(F(s.l, "for __i, " .. lua[1] .. " in __d.each("), x, ") do")
     else header = J(F(s.l, "for __i, " .. concat(lua, ", ") .. " in __d.eachn(" .. #lua .. ", "), x, ") do") end
     if s.tyspec then header = J(header, tyline(lua[1], s.tyspec, "loop variable " .. s.names[1].n)) end
@@ -2173,6 +2179,7 @@ local function compile(src, opts)
     local o = {} for i, k in ipairs(FN.order) do o[i] = k .. "." .. FN.at[k] end return " --dsh:fns:" .. concat(o, ",") end
   local out
   if spilled then table.insert(prologue, 1, "local __g = {}") end
+  C.ratflush()
   if value then local x = E(value) out = J(F(lead(x) > 0 and lead(x) or 1, probe and "__d.probe((" or "__d.println(("), x, probe and "), " .. q(probe) .. ")" or "))")
   elseif hoist then
     -- a top-level statement; under --check its error is kept and the next one is made
@@ -2197,6 +2204,7 @@ local function compile(src, opts)
   else out = emitstmts(tree, false) end
   -- a script's tasks run when its body ends
   if not ses then local z = #src if sub(src, z, z) == "\n" then z = z - 1 end out = J(out, F(lineof(z > 0 and z or 1), "; __d.finish()" .. fnmark() .. (onexitat and " --dsh:onExit:" .. onexitat or ""))) end
+  C.ratflush()
   if #prologue > 0 then out = J(F(1, concat(prologue, "; ") .. "; "), out) end
   return write(out)
 end

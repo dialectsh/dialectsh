@@ -18,6 +18,12 @@
 #include <regex.h>
 #define regcomp vp_regcomp
 #define regfree vp_regfree
+// REG_STARTEND (glibc, the BSDs): a match bounded by pmatch[0], from an offset, as toybox's grep and sed search on
+// along a line. A C library without it (musl) gets vp_regexec, which matches the bounded part on its own (core/vp.c)
+#ifndef REG_STARTEND
+#define REG_STARTEND DSH_REG_STARTEND
+#define regexec vp_regexec
+#endif
 #include <iconv.h>
 #define iconv_open(t,f) ((iconv_t)vp_iconv_open(t,f))
 #define iconv_close(c) vp_iconv_close(c)

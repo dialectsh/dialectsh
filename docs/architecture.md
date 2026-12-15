@@ -501,8 +501,8 @@ The costs and limits of the design:
 
 ## Supported platforms
 
-0.1 supports **Linux on x86_64 with glibc**, built from source. Other systems, other architectures and musl are
-untested.
+dialectsh supports **Linux on x86_64 with glibc or musl**, built from source. Other systems and other architectures
+are untested.
 
 - **Kernel: Linux 5.8 or newer.** The core needs `unshare(CLONE_FILES | CLONE_FS)`, `memfd_create` with file
   seals, `getrandom` and `/proc/thread-self` (all in 3.17), and the file API's recursive delete checks mount ids with
@@ -513,4 +513,22 @@ untested.
   2.35 (Ubuntu 22.04), 2.36 (Debian 12) and 2.44; it does not compile with glibc 2.31 (Ubuntu 20.04), whose headers
   lack `statx`'s mount id. 2.32 to 2.34 are untested. A binary needs at least the glibc version it was built
   against: `objdump -T build/dialectsh | grep -o 'GLIBC_[0-9.]*' | sort -V | tail -1` names it.
+- **C library: musl.** The development, release and static release builds pass the checks (`t/check.sh`) on
+  Alpine 3.21 and 3.22 (musl 1.2.5) with gcc and clang. `./build.sh -static` there gives one static executable
+  that also runs on glibc systems. What differs with musl:
+  - musl has no locale data: collation is in byte order in every locale, `printf "%'d"` does not group digits,
+    and `strerror` texts are musl's own (such as "I/O error" for EIO).
+  - iconv substitutes `*` for a character the target encoding cannot hold.
+  - grep and sed use the C library's regex today; on musl, back-references in extended regular expressions and
+    lines that are not valid UTF-8 match differently than with glibc.
+  - Slim images such as Alpine's come without tzdata: named time zones then fall back to UTC until `tzdata` is
+    installed.
+  - Host names are resolved by musl's own resolver from `/etc/hosts` and `/etc/resolv.conf`, without NSS modules
+    (systemd-resolved's `nss-resolve`, mDNS, LDAP, NIS). This matters most for the static build on a glibc system.
+    musl queries all listed name servers at once and falls back to TCP for a large answer (musl 1.2.4 and later);
+    with search domains, a name with fewer dots than `ndots` stops at a search domain that answers "no address"
+    instead of trying the name as written, as glibc does.
 - **Compiler:** a C11 compiler, gcc or clang, and a POSIX sh. Nothing else is needed to build.
+- **Continuous integration** (`.github/workflows/ci.yml`) builds and checks on GitHub's Ubuntu 24.04 and 26.04
+  runners, and in containers on Alpine 3.22 (musl: development, release and static builds), Ubuntu 22.04
+  (glibc 2.35, the minimum) and openSUSE Tumbleweed (the newest glibc, gcc and clang).

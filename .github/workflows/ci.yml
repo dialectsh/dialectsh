@@ -5,6 +5,10 @@
 # container runners), dialectsh runs its strands as processes instead, and the cases that need a thread strand
 # print "skip NAME (unshare refused: ...)" rather than fail (sh-pid in t/dsh/run.sh, the strand-nomem and stream-nomem cases
 # in t/dsh/untrusted.sh); checked under a docker-like seccomp filter (t/nosys.c): 14 of 14 suites pass.
+# The container jobs (Alpine with musl, Ubuntu 22.04 with glibc 2.35, the documented minimum, and openSUSE Tumbleweed)
+# run under Docker's default seccomp profile, which refuses unshare to a container without CAP_SYS_ADMIN: there the
+# strands are processes. A container job runs as root; the build and the checks run as the unprivileged user ci, as on
+# the hosted runners (they pass as root too). They do not gate the compatibility suites, which need only "check".
 # The actions are pinned by full commit SHA (the comment names the release); both run on Node 24.
 name: ci
 
@@ -59,6 +63,136 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: check-logs-${{ matrix.os }}-${{ matrix.build }}-${{ matrix.cc }}
+          path: proto/build/check-logs/
+
+  # musl: development, release and static release builds; the static binary also resolves a few names through
+  # musl's own resolver (needs the network, so it only warns)
+  alpine:
+    name: ${{ matrix.build }} build, gcc, Alpine 3.22 (musl)
+    runs-on: ubuntu-24.04
+    container: alpine:3.22
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { build: development, release: "", static: "" }
+          - { build: release, release: "1", static: "" }
+          - { build: static release, release: "1", static: "-static" }
+    steps:
+      - name: Toolchain
+        # before the checkout: actions/checkout needs git for this repository's SHA-256 objects
+        run: |
+          apk add --no-cache build-base linux-headers tzdata git
+          cat /etc/alpine-release
+          gcc --version | head -n 1
+          ldd 2>&1 | sed -n 2p
+          uname -r
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build and check
+        working-directory: proto
+        env:
+          CC: gcc
+          DSH_RELEASE: ${{ matrix.release }}
+        run: |
+          adduser -D ci && chown -R ci "$GITHUB_WORKSPACE"
+          su ci -c 'ulimit -u 9000; ./build.sh ${{ matrix.static }} && build/dialectsh --version && sh t/check.sh build/dialectsh'
+      - name: Name resolution (network)
+        if: matrix.static != ''
+        continue-on-error: true
+        working-directory: proto
+        run: sh t/resolve.sh build/dialectsh
+      - name: Keep the check logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: check-logs-alpine-${{ matrix.build }}
+          path: proto/build/check-logs/
+
+  # glibc 2.35, the oldest glibc dialectsh supports (README), in a container: the hosted ubuntu-22.04 image is on
+  # its way out
+  ubuntu-2204:
+    name: ${{ matrix.build }} build, ${{ matrix.cc }}, Ubuntu 22.04 (glibc 2.35)
+    runs-on: ubuntu-24.04
+    container: ubuntu:22.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        build: [development, release]
+        cc: [gcc, clang]
+        exclude:
+          - { build: development, cc: clang }
+        include:
+          - { build: development, release: "" }
+          - { build: release, release: "1" }
+    steps:
+      - name: Toolchain
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update -q
+          apt-get install -y -q --no-install-recommends gcc clang libc6-dev git ca-certificates tzdata procps
+          grep -E '^PRETTY_NAME=' /etc/os-release
+          ${{ matrix.cc }} --version | head -n 1
+          ldd --version | head -n 1
+          uname -r
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build and check
+        working-directory: proto
+        env:
+          CC: ${{ matrix.cc }}
+          DSH_RELEASE: ${{ matrix.release }}
+        run: |
+          # bash: Ubuntu's default login shell for a new user is dash, which has no ulimit -u
+          useradd -m -s /bin/bash ci && chown -R ci "$GITHUB_WORKSPACE"
+          su ci -c 'ulimit -u 9000; ./build.sh && build/dialectsh --version && sh t/check.sh build/dialectsh'
+      - name: Keep the check logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: check-logs-ubuntu-22.04-${{ matrix.build }}-${{ matrix.cc }}
+          path: proto/build/check-logs/
+
+  # a rolling distribution: the newest glibc, gcc and clang
+  tumbleweed:
+    name: ${{ matrix.build }} build, ${{ matrix.cc }}, openSUSE Tumbleweed
+    runs-on: ubuntu-24.04
+    container: registry.opensuse.org/opensuse/tumbleweed:latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        build: [development, release]
+        cc: [gcc, clang]
+        exclude:
+          - { build: development, cc: clang }
+        include:
+          - { build: development, release: "" }
+          - { build: release, release: "1" }
+    steps:
+      - name: Toolchain
+        run: |
+          zypper -n --gpg-auto-import-keys ref
+          zypper -n in -y git-core gcc clang make tar gzip findutils which util-linux procps coreutils diffutils glibc-locale shadow
+          grep -E '^(VERSION_ID|PRETTY_NAME)=' /etc/os-release
+          ${{ matrix.cc }} --version | head -n 1
+          ldd --version | head -n 1
+          uname -r
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build and check
+        working-directory: proto
+        env:
+          CC: ${{ matrix.cc }}
+          DSH_RELEASE: ${{ matrix.release }}
+        run: |
+          useradd -m ci && chown -R ci "$GITHUB_WORKSPACE"
+          su ci -c 'ulimit -u 9000; ./build.sh && build/dialectsh --version && sh t/check.sh build/dialectsh'
+      - name: Keep the check logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: check-logs-tumbleweed-${{ matrix.build }}-${{ matrix.cc }}
           path: proto/build/check-logs/
 
   # The compatibility suites (POSIX sh corpus, bash, zsh, make, just, ninja, task, jq, nu, awk and the utilities

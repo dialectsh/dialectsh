@@ -154,7 +154,7 @@ function T.parse(s, B)
       -- digit by digit, so a long number is out of range instead of wrapping around
       local n = 0 for c in u:sub(3):gmatch(".") do local v = tonumber(c, rb) if n > (math.maxinteger - v) // rb then big() end n = n * rb + v end
       return B.num(u, n), "bare" end
-    if isint then local v = math.tointeger(tonumber(u)) if v then return B.num(u, v), "bare" end big() end
+    if isint then local v = tonumber(u) if math.type(v) == "integer" then return B.num(u, v), "bare" end big() end
     if isfrac then local f = tonumber(u) + 0.0
       -- past a Double's range: refused as JSON and YAML refuse it (TOML writes infinity as inf)
       if f == math.huge or f == -math.huge then bad("the number " .. tok .. " is past the range of a Double (about 1.8e308); it would be " .. (f > 0 and "Infinity" or "-Infinity") .. " (TOML writes infinity as inf)") end

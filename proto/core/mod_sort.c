@@ -34,7 +34,6 @@ static void msort(const Keys *k, int *ix, int *tmp, int n) {
       while (a < mid) tmp[o++] = ix[a++];
       while (b < hi) tmp[o++] = ix[b++]; }
     int *t = ix; memcpy(t, tmp, n * sizeof *ix); } }
-#define HALF (1LL << 62)
 // dsort.perm(keys, desc, n): keys[1..n] are read raw (no metamethods); a missing key (nil) or a mixed kind gives nil.
 // The working buffers are one userdatum and the result table is made first, so a Lua error (out of memory) leaks nothing
 static int l_perm(lua_State *L) {
@@ -56,7 +55,7 @@ static int l_perm(lua_State *L) {
   // the strings stay referenced by the table (the caller keeps it) while their pointers are used
   for (lua_Integer i = 1; i <= n; i++) {
     int ty = lua_rawgeti(L, 1, i), ok = 1;
-    if (k.kind == 0) { if (ty != LUA_TNUMBER || !lua_isinteger(L, -1)) ok = 0; else { lua_Integer v = lua_tointeger(L, -1); if (v < -HALF || v >= HALF) ok = 0; else k.i[i - 1] = v; } }
+    if (k.kind == 0) { if (ty != LUA_TNUMBER || !lua_isinteger(L, -1)) ok = 0; else { k.i[i - 1] = lua_tointeger(L, -1); } }
     else if (k.kind == 1) { if (ty != LUA_TNUMBER || lua_isinteger(L, -1)) ok = 0; else { double v = lua_tonumber(L, -1); if (v != v || v - v != 0) ok = 0; else k.d[i - 1] = v == 0 ? 0.0 : v; } }
     else { if (ty != LUA_TSTRING) ok = 0; else { size_t len; k.s[i - 1].s = lua_tolstring(L, -1, &len); k.s[i - 1].n = len; } }
     lua_pop(L, 1);

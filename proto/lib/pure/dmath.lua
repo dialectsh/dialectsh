@@ -31,16 +31,22 @@ return function(M)
     if mtype(x) == "float" then return lm.floor(x) + 0.0 end return D.floordiv(x, 1) end
   function m.ceil(_, x) if not isnum(x) then fail("math.ceil needs a number, not " .. kind(x)) end
     if mtype(x) == "float" then return lm.ceil(x) + 0.0 end
-    -- an Int is its own ceiling: -(-2^62) would not fit; a fraction's negation always fits
+    -- an Int is its own ceiling: -(-2^63) would not fit; a fraction's negation always fits
     if isint(x) then return x end return D.neg(D.floordiv(D.neg(x), 1)) end
+  -- the magnitudes; -2^63 has none (2^63 is past the Ints): its own word, which the callers take apart
+  local MININT = lm.mininteger
   local function ints(what, a, b) if not isint(a) or not isint(b) then fail("math." .. what .. " needs two Ints, not " .. kind(a) .. " and " .. kind(b)) end
     return a < 0 and -a or a, b < 0 and -b or b end
   local function gcd(a, b) while b ~= 0 do a, b = b, a % b end return a end
-  -- gcd(-2^62, 0) is 2^62, one past the largest Int
-  function m.gcd(_, x, y) local a, b = ints("gcd", x, y) local r = gcd(a, b) if r >= 1 << 62 then fail("math.gcd(" .. numstr(x) .. ", " .. numstr(y) .. ") is past dialectsh's integers") end return r end
+  local function past(what, x, y) fail("math." .. what .. "(" .. numstr(x) .. ", " .. numstr(y) .. ") is past dialectsh's integers") end
+  -- gcd(2^63, b) is b's lowest bit (2^63 itself for 0 or -2^63: one past the largest Int)
+  function m.gcd(_, x, y) local a, b = ints("gcd", x, y)
+    if a == MININT or b == MININT then local o = a == MININT and b or a if o == 0 or o == MININT then past("gcd", x, y) end return o & -o end
+    return gcd(a, b) end
+  -- a multiple of 2^63 is 0 or past the Ints
   function m.lcm(_, x, y) local a, b = ints("lcm", x, y) if a == 0 or b == 0 then return 0 end
-    local q = a // gcd(a, b) if q > (1 << 62) // b then fail("math.lcm(" .. numstr(x) .. ", " .. numstr(y) .. ") is past dialectsh's integers") end
-    local r = q * b if r >= 1 << 62 then fail("math.lcm(" .. numstr(x) .. ", " .. numstr(y) .. ") is past dialectsh's integers") end return r end
+    if a == MININT or b == MININT then past("lcm", x, y) end
+    local q = a // gcd(a, b) if q > lm.maxinteger // b then past("lcm", x, y) end return q * b end
   local arity = {} for k in pairs(m) do arity[k] = 1 end arity.atan2, arity.hypot, arity.gcd, arity.lcm = 2, 2, 2, 2
   local HINT = {abs = "abs(x)", min = "min(a, b)", max = "max(a, b)", pow = "pow(x, n)", ln = "ln(x)", log = "ln(x), math.log10(x) or math.log2(x)",
     round = "x.roundToInt(), x.roundToInt(\"half-even\") or x.decimal(n, mode)", random = "Random.nextDouble() or Random.nextInt(a, b)", truncate = "x.toInt() (toward zero)"}

@@ -21,7 +21,7 @@ return function(M)
   local D = M.D
   local S = M.purelib("tstore")
   local T = S.all(M.purelib)
-  -- a JSON integer in a row is read as parseJson reads it: past 63 bits it is refused, not rounded to a Double
+  -- a JSON integer in a row is read as parseJson reads it: past 64 bits it is refused, not rounded to a Double
   do local mk = T.codec.JSONMK local num0 = mk.num
     mk.num = function(t) if t:find("[.eE]") then return num0(t) end local v, why = M.jnum(t) if v == nil then return nil, why end return v end end
   local P, O = T.stream, T.ops
@@ -61,11 +61,11 @@ return function(M)
   -- the number boundary: cells into dsh values (spec/16 §15.4) ---------------------------------------------------
   -- a float: the exact number of its shortest decimal, as a SQLite REAL in sql { } (lib/rt/dsh.lua real)
   local function real(v) if v ~= v or v == huge or v == -huge then return v end return M.parse(M.numstr(v)) or v end
-  -- integer nanoseconds as seconds, exact (a raw Lua integer past dsh's 63 bits is split first)
+  -- integer nanoseconds as seconds, exact
   local function secs(n)
     local s, r = n // 1000000000, n % 1000000000
-    if r == 0 then return M.int63(s, "a duration") end
-    return D.add(M.int63(s, "a duration"), D.div(r, 1000000000)) end
+    if r == 0 then return s end
+    return D.add(s, D.div(r, 1000000000)) end
   local anyval
   -- a list or record of a cell: a list or map read from data (no member properties, as parseJson's)
   local function nested(v, col, d)
@@ -75,18 +75,18 @@ return function(M)
   function anyval(v, col, d)
     local t = type(v)
     if t == "string" or t == "boolean" or v == nil then return v end
-    if t == "number" then if mtype(v) == "integer" then return M.int63(v, "column " .. col) end return real(v) end
+    if t == "number" then if mtype(v) == "integer" then return v end return real(v) end
     if v == MISSING then return nil end
     local k = v.t
     if k == "bin" then return dbytes().new(v.s) end
-    if k == "fs" then return M.int63(v.n, "column " .. col) end
+    if k == "fs" then return M.int64(v.n, "column " .. col) end
     if k == "dur" then return secs(v.n) end
     if k == "date" then return ddoc().dtfromcell(v) end
     if k == "rec" or k == "list" then return nested(v, col, d or 0) end
     fail("column " .. col .. ": a cell of an unknown kind")
   end
   local FROM = {
-    int = function(v, col) if mtype(v) == "integer" then return M.int63(v, "column " .. col) end return anyval(v, col) end,
+    int = function(v, col) if mtype(v) == "integer" then return v end return anyval(v, col) end,
     float = function(v, col) if mtype(v) == "float" then return real(v) end return anyval(v, col) end,
     bool = function(v) return v end, string = function(v) return v end,
     bytes = function(v) if type(v) == "string" then return dbytes().new(v) end return anyval(v) end,
@@ -165,7 +165,7 @@ return function(M)
     n = n * 1000000000 + math.tointeger(tonumber((fp .. "000000000"):sub(1, 9)))
     return sg == "-" and -n or n end
   local FROMTEXT = {
-    int = function(s) local i = s:match("^[+-]?%d+$") and math.tointeger(tonumber(s)) return i end,
+    int = function(s) local i = s:match("^[+-]?%d+$") and tonumber(s) if math.type(i) == "integer" then return i end end,
     float = function(s) local x = s:match("^%s*[+-]?[%d.]+[eE]?[+-]?%d*%s*$") and tonumber(s) or (s == "NaN" and 0 / 0) or ((s == "inf" or s == "Infinity") and huge) or ((s == "-inf" or s == "-Infinity") and -huge) or nil if x then return x + 0.0 end end,
     bool = function(s) if s == "true" then return true elseif s == "false" then return false end end,
     string = function(s) return s end, bytes = function(s) return s end, any = function(s) return s end,

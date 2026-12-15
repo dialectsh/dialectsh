@@ -90,7 +90,7 @@ function M.run(X, S, code, chunk, args, sh)
       if x.Z ~= nil then local Z, z = x.Z, {} if type(Z) ~= "table" or #Z > 64 then error("a value from the script has a bad form", 0) end
         for _, k in ipairs(Z) do if type(k) ~= "string" or o[k] ~= nil then error("a value from the script has a bad form", 0) end z[k] = true end DM.NNULL[o] = z end
       return o end
-    if x.Q then   -- a wide fraction, rebuilt through this state's constructor: reduced, interned, packed when it fits
+    if x.Q then   -- a Rational, rebuilt through this state's constructor: reduced and interned
       if type(x.n) ~= "boolean" or mtype(x.p) ~= "integer" or mtype(x.q) ~= "integer" or x.p < 1 or x.q < 2 then error("a value from the script has a bad form", 0) end
       local v = DM.ratio(x.n, x.p, x.q) if v == nil then error("a value from the script has a bad form", 0) end return v end
     if x.Y then if type(x.Y) ~= "string" then error("a value from the script has a bad form", 0) end return DM.ext("dbytes").new(x.Y) end

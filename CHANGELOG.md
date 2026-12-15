@@ -9,6 +9,23 @@ Before 1.0 there is no compatibility promise between minor versions: 0.2 will ch
 script language. In this repository 0.2 will land as a new commit on top of 0.1. History is never rewritten and
 never force-pushed, so the `v0.1.0` tag and every commit under it stay as they are, and existing clones can pull.
 
+## Unreleased
+
+- **Numbers.** A Rational is now always a numerator and a denominator of 64 bits each (the packed small form, left
+  in 0.1.0 by accident, is gone). Int widens from 63 to 64 bits (−2^63 to 2^63 − 1): results between 2^62 and 2^63
+  that raised an overflow now succeed, and JSON, YAML, TOML, SQL and command-line integers in that range are read.
+  Overflow is still an error, never a wrap or a Double; −2^63 has no fraction form, so an exact result that needs
+  it as a numerator raises an overflow. Fraction-heavy arithmetic is somewhat slower.
+- **Platforms.** dialectsh builds and passes its checks with musl libc (Alpine 3.21 and 3.22, gcc and clang);
+  `./build.sh -static` there gives a static binary that also runs on glibc systems. The static binary resolves host
+  names with musl's resolver (`/etc/hosts` and `/etc/resolv.conf`), not the system's NSS modules, so names known only
+  to systemd-resolved's `nss-resolve`, mDNS, LDAP or NIS do not resolve. What else differs on musl is listed under
+  [supported platforms](docs/architecture.md#supported-platforms).
+- **Fixed:** on a C library without `REG_STARTEND` (musl), `grep -o`, `grep -w` and a second match on a line no
+  longer loop forever.
+- **CI** also builds and checks in containers: Alpine 3.22 (musl; development, release and static builds, and name
+  resolution by the static build), Ubuntu 22.04 (glibc 2.35, the documented minimum) and openSUSE Tumbleweed.
+
 ## 0.1.0 - 2026-12-14
 
 The first public release: an experiment in a shell that does its own work in one process, on threads. Everything in it is **experimental**. It is a

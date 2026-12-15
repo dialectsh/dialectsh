@@ -16,6 +16,8 @@ uu() { NT=; u "$@"; NT=1; }
 # a release build has no lua dialect to refuse as trusted code: the name is unknown there (the session's own env is scrubbed, so DSH_TEST_LUA does not reach it)
 LW='*trusted code*'; [ "$(env -u DSH_LIB "$D" --dialect lua -c 'io.write(tostring(vp.libembedded()))' 2>/dev/null)" = true ] && LW="*unknown dialect 'lua'*"
 u() { n=$1 want=$2; shift 2; cat > s.dsh; got=$(DSH_NOTRACE=$NT timeout 20 "$D" $DF s.dsh "$@" 2>&1 </dev/null); st=$?; got=$(printf %s "$got" | sed 's,[^ ]*s\.dsh:,s:,g' | tr '\n\t' '  ')/$st; case $got in $want) echo "ok $n";; *) echo "BAD $n: want '$want' got '$got'"; bad=1;; esac; }
+# zu ZONE NAME WANT: u in the named zone, skipped where the system has no zone database for it (no tzdata)
+zu() { tz=$1; shift; if [ -f "/usr/share/zoneinfo/$tz" ]; then TZ=$tz u "$@"; else cat > /dev/null; echo "skip $1 (no /usr/share/zoneinfo/$tz: install tzdata)"; fi; }
 # k NAME MS [SIG STATUS]: the script on stdin is ended by one signal (TERM) within MS milliseconds
 k() { n=$1 want=$2 sig=${3:-TERM} wst=${4:-143}; cat > s.dsh; [ "$sig" = INT ] && { set -m; } 2>/dev/null; "$D" $DF s.dsh </dev/null >o 2>&1 & p=$!; set +m; sleep 0.6; t0=$(date +%s%N); kill -$sig $p; ( sleep 6; kill -KILL $p 2>/dev/null ) & w=$!; wait $p 2>/dev/null; st=$?; ms=$(( ($(date +%s%N)-t0)/1000000 )); kill $w 2>/dev/null; if [ $st = $wst ] && [ $ms -lt $want ]; then echo "ok $n"; else echo "BAD $n: status $st after $ms ms: $(head -c 200 o)"; bad=1; fi; }
 # which level ran: a cycle cannot cross the bridge (level 3); level 2 finds it in toJson
@@ -278,6 +280,22 @@ sleep(1 / 4611686018427387903)
 println(kg, sql { select 1 as one }[0].one == 1, [kg].toJson().parseJson()[0] is Rational, m, m.keys[0] === kg, run { echo ${kg.roundToInt()} }.text())
 E
 
+# the Int edges and wide Rationals cross the bridge by value: SQL rows, JSON, keys, sorting (rebuilt canonical)
+u int64-bridge 'true true 4611686018427387904 9223372036854775807 9223372036854775807 \[-9223372036854775808, 4611686018427387904, 9223372036854775807\] true w t m 2 \[-9223372036854775808, -0.5, 1/3, 9223372036854775807/9223372036854775806, 4611686018427387904, 9223372036854775807\] \[9223372036854775807, 1/3, -0.5, -9223372036854775808\] 2 x-9223372036854775808 4611686018427387904 \[-9223372036854775808, -9223372036854775807, -9223372036854775806\] \[9223372036854775805, 9223372036854775806, 9223372036854775807\] a b 2 true false/0' <<'E'
+val m = -9223372036854775807 - 1
+val r = sql { select ${m} as a, 4611686018427387904 as b, 9223372036854775807 as c, ${9223372036854775807} as d }[0]
+println(r.a == m, r.a is Int, r.b, r.c, r.d)
+println([m, 4611686018427387904, 9223372036854775807].toJson().parseJson(), "[-9223372036854775808]".parseJson()[0] == m)
+val w = 9223372036854775807 / 9223372036854775806
+val k = [(w): "w", (1 / 3): "t", (m): "m"]
+println(k[9223372036854775807 / 9223372036854775806], k[2 / 6], k[m], [w, 1 / 3, 2 / 6, w].distinct().size)
+println([1 / 3, m, 9223372036854775807, -1 / 2, 4611686018427387904, w].sorted().map { it.toString() })
+println([1 / 3, m, 9223372036854775807, -1 / 2].sortedDescending().map { it.toString() }, [9.2233720368547758e18.toDouble(), 9223372036854775807].distinct().size)
+println(run { echo x${m} ${4611686018427387904} }.text(), (m..m + 2).toList(), (9223372036854775805..9223372036854775807).toList())
+val dk = [(4611686018427387904.toDouble()): "a", (m.toDouble()): "b"]
+println(dk[4611686018427387904], dk[m], [m.toDouble(), m, 4611686018427387904, 4611686018427387904.toDouble()].distinct().size, m.toDouble() == m, 9223372036854775807.toDouble() == 9223372036854775807)
+E
+
 # a SQL row keeps knowing its columns after the bridge
 u row-cols-bridge "5 the row has no column 'totl' (it has total); r\\[\"totl\"\\] gives null for a column that may be missing/0" <<'E'
 val db = sqlite.memory()
@@ -312,7 +330,7 @@ u text-eq-number-l3 "'==' compares the text \"0\" with the number 0*/0" <<'E'
 val rows = "qty\n0\n".parseCsv()
 try { rows.filter { it.qty == 0 } } catch (e) { println(e.message) }
 E
-TZ=Europe/Berlin u dates-local-l3 "2026-10-25T00:30:00Z 2026-03-29T00:30:00Z 1970-01-01T01:00:00+01:00 CET/0" <<'E'
+zu Europe/Berlin dates-local-l3 "2026-10-25T00:30:00Z 2026-03-29T00:30:00Z 1970-01-01T01:00:00+01:00 CET/0" <<'E'
 println("2026-10-25 02:30:00".toEpochLocal("earlier").utcText(), "29/Mar/2026:01:30:00 +0100".toEpoch("%d/%b/%Y:%H:%M:%S %z").utcText(), 0.offsetText("+01:00"), 0.localText("%Z"))
 E
 u dash-maybe-l3 "<a><b><--v>/0" <<'E'

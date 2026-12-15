@@ -188,7 +188,7 @@ return function(M)
     if type(v) == "table" and getmetatable(v) ~= M.THROWN and M.control(v) then error(v, 0) end
     local pr = type(v) == "table" and getmetatable(v) == M.THROWN and M.ismap(v.value) and v.value
     local ct = r.headers.v["content-type"]
-    -- JSON that dsh does not read (an integer past 63 bits, 1e400) is not "not JSON": the reader's own reason (codec bug 5)
+    -- JSON that dsh does not read (an integer past 64 bits, 1e400) is not "not JSON": the reader's own reason (codec bug 5)
     local why = pr and pr.v.message
     if type(why) == "string" and (why:find("does not fit in dialectsh's integers", 1, true) or why:find("past the range of a Double", 1, true)) then
       why = why:gsub("^parseJson: ", "")

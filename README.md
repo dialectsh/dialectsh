@@ -60,6 +60,7 @@ headers. No make, no bison and no other interpreter. The build's own tools are w
 | --- | --- |
 | Debian 13, Ubuntu 24.04 | `apt install gcc libc6-dev` |
 | Fedora 43 | `dnf install gcc` (brings `glibc-devel`) |
+| Alpine 3.21, 3.22 | `apk add build-base linux-headers` |
 
 At run time, local times need the system's time zone data (`tzdata`, which slim container images leave out).
 Without it, or for a `TZ` it does not know, dialectsh uses UTC without a message, as GNU `date` does. The `strace`
@@ -71,8 +72,8 @@ cd proto
 export PATH=$PWD/build:$PATH
 ```
 
-Both kinds of build were checked in fresh Debian 13, Ubuntu 24.04 and Fedora 43 containers with only these
-packages added. Build time depends on the machine and the compiler.
+Both kinds of build were checked in fresh Debian 13, Ubuntu 24.04, Fedora 43 and Alpine 3.22 containers with only
+these packages added. Build time depends on the machine and the compiler.
 
 **dialectsh script.** Numbers are exact, and commands go inside `run { }`:
 
@@ -160,6 +161,13 @@ without a rebuild. The release build carries the runtime inside the executable, 
 single file. It runs on another Linux x86_64 system whose glibc is at least as new as the build machine's; it still
 uses that system's C library, time zone data and CA certificates.
 
+On a musl system such as Alpine, `DSH_RELEASE=1 ./build.sh -static` makes a statically linked release build. It
+needs no C library at run time and runs on any Linux x86_64 system with Linux 5.8 or newer, glibc or musl; it still
+reads that system's time zone data and CA certificates. It resolves host names with musl's own resolver, which reads
+`/etc/hosts` and the name servers in `/etc/resolv.conf` but not the system's NSS modules: names that only
+systemd-resolved's `nss-resolve`, mDNS (`.local`), LDAP or NIS know do not resolve. (A system whose
+`/etc/resolv.conf` points at systemd-resolved's local server, as Ubuntu's does, still resolves through it.)
+
 `./build.sh` makes `build/dialectsh` and hard links to it, one per frontend: `dialectsh-sh`, `dialectsh-bash`,
 `dialectsh-zsh`, `dialectsh-nu`, `dialectsh-make`, `dialectsh-just`, `dialectsh-ninja`, `dialectsh-task` and
 `dialectsh-jq`. The name picks the language; plain `dialectsh` runs dialectsh script, and so does any name that is
@@ -210,9 +218,9 @@ Each frontend has a page that says what works, what is refused and what is known
 
 ## Limitations
 
-- **Linux x86_64 with glibc only: it needs Linux 5.8 or newer and glibc 2.35 or newer.** It was tested on kernel 6.12 and newer, and with glibc 2.35, 2.36 and 2.44 (see
-  [supported platforms](docs/architecture.md#supported-platforms)). musl (Alpine) is not supported: dialectsh builds
-  there, but the test suite has known failures.
+- **Linux x86_64 with glibc 2.35 or newer or with musl, on Linux 5.8 or newer.** It was tested on kernel 6.12 and
+  newer, with glibc 2.35, 2.36 and 2.44, and with musl on Alpine 3.21 and 3.22, including a static build (see
+  [supported platforms](docs/architecture.md#supported-platforms), which also lists what differs on musl).
 - **Not a sandbox, and no security claims.** The policy hooks and the restricted modes for untrusted scripts are
   experimental aids for audit and for cooperative control of well-behaved code. The in-process work shares one
   address space. dialectsh's own child processes inherit the policy, but what an external program does inside

@@ -86,7 +86,7 @@ return function(M)
   -- a value of a type from its text, or nil and why
   local function convert(d, v)
     local t = d.t
-    if t == "int" then local n = find(v, "^[+-]?%d+$") and math.tointeger(tonumber(v)) if not n or not M.isint(n) then return nil, "'" .. v .. "' is not an integer" end
+    if t == "int" then local n = find(v, "^[+-]?%d+$") and tonumber(v) if not M.isint(n) then return nil, "'" .. v .. "' is not an integer" .. (n and " in dialectsh's 64 bits" or "") end
       if d.lo and (n < d.lo or n > d.hi) then return nil, v .. " is outside " .. d.lo .. " to " .. d.hi end return n
     elseif t == "number" then local n = M.parse(v) if not n then return nil, "'" .. v .. "' is not a number" end return n
     elseif t == "choice" then for _, x in ipairs(d.ch) do if x == v then return v end end return nil, "'" .. v .. "' is not one of " .. concat(d.ch, ", ")

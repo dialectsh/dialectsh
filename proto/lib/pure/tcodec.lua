@@ -34,7 +34,7 @@ return function(T)
   end
 
   -- typed cells from text ------------------------------------------------------------------------------------------
-  local function toint(s) if find(s, "^[-+]?%d+$") then return math.tointeger(tonumber(s)) end return nil end
+  local function toint(s) if find(s, "^[-+]?%d+$") then local n = tonumber(s) if math.type(n) == "integer" then return n end end return nil end
   local function tofloat(s)
     if find(s, "^[-+]?%d*%.?%d+[eE][-+]?%d+$") or find(s, "^[-+]?%d+%.?%d*[eE][-+]?%d+$") or find(s, "^[-+]?%d*%.%d+$") or find(s, "^[-+]?%d+%.%d*$") then return tonumber(s) + 0.0 end
     return nil
@@ -282,7 +282,7 @@ return function(T)
     map = function() return {t = "rec", k = {}, v = {}} end,
     put = function(m, k, v) if m.v[k] == nil then local had = false for _, x in ipairs(m.k) do if x == k then had = true break end end if not had then m.k[#m.k + 1] = k end end m.v[k] = v end,
     null = nil,
-    num = function(t) local i = math.tointeger(tonumber(t)) if i and not find(t, "[.eE]") then return i end return tonumber(t) + 0.0 end,
+    num = function(t) local i = tonumber(t) if math.type(i) == "integer" then return i end return i + 0.0 end,
     -- a row is an object (level 1), so a cell's own levels start at 2; the store's cap (S.DEPTH levels) holds as it is read
     maxdepth = S.DEPTH + 1, deepmsg = "a cell nests deeper than " .. S.DEPTH .. " levels",
   }
