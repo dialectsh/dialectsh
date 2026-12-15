@@ -218,7 +218,7 @@ c signals <<'E'
 kill -l | tr '\n' ' '; echo; kill -l 11 15 2 34 64 65 2>&1 | tr '\n' ' '; echo; trap -l 2>&1 | head -3; sh -c 'kill -SEGV $$'; echo "st=$?"; sh -c 'kill -TERM $$'; echo "st=$?"; sh -c 'kill -USR1 $$'; echo "st=$?"; sh -c 'kill -RTMIN+3 $$'; echo "st=$?"; sh -c 'kill -ABRT $$'; echo "st=$?"
 E
 c signals-bash <<'E'
-"$0" --dialect bash -c 'kill -l | head -3; kill -l 34 64 65; bash -c "kill -SEGV \$\$"; echo st=$?; (kill -USR2 $BASHPID); echo st=$?; (kill -RTMAX $BASHPID); echo st=$?; x=$(kill -l RTMIN); echo $x' 2>&1 | sed -E 's/(line 1: )[0-9]+ /\1PID /'
+"$0" --dialect bash -c 'kill -l | head -3; kill -l 34 64 65; bash -c "kill -SEGV \$\$"; echo st=$?; (kill -USR2 $BASHPID); echo st=$?; (kill -RTMAX $BASHPID); echo st=$?; x=$(kill -l RTMIN); echo $x' 2>&1 | sed -E 's/(line 1: ) *[0-9]+ /\1PID /'
 E
 c getconf <<'E'
 getconf PATH; getconf LONG_BIT; getconf PAGESIZE; getconf CHAR_BIT; getconf NAME_MAX /; getconf PATH_MAX /; getconf _POSIX_VERSION; getconf GNU_LIBC_VERSION 2>&1; getconf GNU_LIBPTHREAD_VERSION 2>&1; getconf INT_MAX; getconf NZERO; getconf CLK_TCK; getconf LINE_MAX; getconf _NPROCESSORS_CONF >/dev/null; echo $?
