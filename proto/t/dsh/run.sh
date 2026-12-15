@@ -4461,7 +4461,9 @@ cat > p.dsh <<'E'
 try { run { seq 1 100000 } } finally { eprintln("fin") }
 println("after")
 E
-( timeout 15 "$D" p.dsh 2>pe.txt; echo $? > ps.txt ) | head -c 2 > /dev/null
+# the status comes from sh, not from timeout: some timeout programs (uutils, which ignores SIGPIPE) report a
+# child killed by SIGPIPE as 13 instead of re-raising it
+timeout 15 sh -c '"$0" p.dsh 2>pe.txt; echo $? > ps.txt' "$D" | head -c 2 > /dev/null
 pw="$(cat ps.txt) $(tr '\n' ' ' < pe.txt)"
 if [ "$pw" = "141 fin " ]; then echo "ok r2-sigpipe-own"; else echo "BAD r2-sigpipe-own: got '$pw'"; bad=1; fi
 echo 'run { sh -c "kill -PIPE \$\$" }' > p.dsh
