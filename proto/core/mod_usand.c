@@ -253,6 +253,9 @@ static void pushtrace(lua_State*T,Us*u){ lua_createtable(T,u->trn,0);
     if(u->trp[i][0]){ lua_pushstring(T,u->trp[i]); lua_rawseti(T,-2,6); } lua_rawseti(T,-2,i+1); } }
 // isstop(e): e is the runtime's stop (a signal, the run's end) that unwinds the script; nothing else is, vp.MISSING included
 static int u_isstop(lua_State*L){ lua_pushboolean(L,lua_islightuserdata(L,1)&&lua_touserdata(L,1)==&H); return 1; }
+// arity(f): a Lua function's fixed parameters, less the compiler's hidden ones (__tr...); nil for C or vararg ones
+static int u_arity(lua_State*L){ lua_Debug d; if(!lua_isfunction(L,1)||lua_iscfunction(L,1)) return 0; lua_pushvalue(L,1); lua_getinfo(L,">u",&d); if(d.isvararg) return 0;
+  int n=0; for(int i=1;i<=d.nparams;i++){ lua_pushvalue(L,1); const char*s=lua_getlocal(L,NULL,i); lua_pop(L,1); if(s&&strncmp(s,"__tr",4)) n++; } lua_pushinteger(L,n); return 1; }
 static int u_left(lua_State*L){ Us*u=us; lua_pushinteger(L,u&&u->cap>u->mem?(lua_Integer)(u->cap-u->mem):0); return 1; }
 // where the script is now (called by the runtime while it works for the script); where(true): the short name, as in Lua's messages
 static int l_where(lua_State*T){ Us*u=us; if(!u||!u->cur) return 0; int sh=lua_toboolean(T,1); lua_Debug d; for(int l=0;l<60&&lua_getstack(u->cur,l,&d);l++){ lua_getinfo(u->cur,"Sl",&d); if(!strcmp(d.source,u->chunk)&&d.currentline>0){ lua_pushfstring(T,"%s:%d",sh?d.short_src:d.source+1,d.currentline); return 1; } } return 0; }
@@ -265,7 +268,7 @@ static int setup(lua_State*U){ // (prelude, code): protected
   Us*u=us; size_t n; const char*s=lua_tolstring(u->T,7,&n); if(luaL_loadbufferx(U,s,n,"=sh","t")) return lua_error(U);
   lua_pushcfunction(U,bridge); lua_pushcfunction(U,u_stopping); lua_pushcfunction(U,u_release); lua_rawgetp(U,LUA_REGISTRYINDEX,&H); lua_rawgetp(U,LUA_REGISTRYINDEX,&EM);
   if(out(u,U,9,0)) return luaL_error(U,"arguments"); u->arg=lua_topointer(U,-1); lua_pushvalue(U,-1); lua_rawsetp(U,LUA_REGISTRYINDEX,(void*)&u->arg);
-  lua_pushcfunction(U,u_here); lua_pushcfunction(U,u_mark); lua_pushcfunction(U,u_left); lua_pushcfunction(U,u_trace); lua_pushcfunction(U,u_isstop); lua_pushlightuserdata(U,&vp_missing); lua_call(U,12,1); // -> environment
+  lua_pushcfunction(U,u_here); lua_pushcfunction(U,u_mark); lua_pushcfunction(U,u_left); lua_pushcfunction(U,u_trace); lua_pushcfunction(U,u_isstop); lua_pushlightuserdata(U,&vp_missing); lua_pushcfunction(U,u_arity); lua_call(U,13,1); // -> environment
   u->nodes=0; s=lua_tolstring(u->T,8,&n); if(luaL_loadbufferx(U,s,n,u->chunk,"t")) return lua_error(U);
   lua_insert(U,-2); if(!lua_setupvalue(U,-2,1)) lua_pop(U,1);
   lua_rawgetp(U,LUA_REGISTRYINDEX,(void*)&u->arg); int a=lua_gettop(U),k=(int)lua_rawlen(U,a); luaL_checkstack(U,k+5,0); for(int i=1;i<=k;i++) lua_rawgeti(U,a,i); lua_remove(U,a);

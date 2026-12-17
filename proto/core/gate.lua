@@ -193,4 +193,9 @@ for L in LIBS:gmatch('%S+') do
     check('lib ' .. L .. ' imports ', l, only(undef, function(n) return lib_imp[n] and not ok[n] end))
   end
 end
+-- one regex engine on every C library: nothing calls the C library's regcomp, regexec, regerror or regfree (build.sh puts
+-- the vendored regex.h first, whose functions are dsh_regcomp ...)
+local libc_re = set 'regcomp regexec regerror regfree'
+local every = objs(O, ''); for _, d in ipairs {'/tb', '/lib'} do for _, f in ipairs(objs(O .. d, '')) do every[#every + 1] = f end end
+check("imports the C library's regex (an object compiled without the vendored regex.h): ", every, only(undef, function(n) return libc_re[n] end))
 if failed then os.exit(1) end

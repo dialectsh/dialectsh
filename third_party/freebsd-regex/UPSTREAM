@@ -1,0 +1,54 @@
+FreeBSD libc regex (Henry Spencer's regex, with FreeBSD's multibyte support and the libregex GNU extensions), BSD-3-Clause and Spencer-94, see COPYRIGHT and the file headers.
+https://github.com/freebsd/freebsd-src, commit 031e711647c3edc3021c1029496d6798a632697e (the last change to lib/libc/regex), files lib/libc/regex/{COPYRIGHT,cname.h,engine.c,regcomp.c,regerror.c,regex2.h,regexec.c,regfree.c,utils.h} and include/regex.h (here include/regex.h).
+sha256: cname.h bd2f508916de47339f60554e022cbcb0105904bd009db29482dcf4ba21c572f6, engine.c 6cd2c7c62d351a686187c54665c42ac223110c695361d974ef6607ed8ef77751, regcomp.c c3f78d17a924c898069bbb64656c467a9a9a6c72005f6ed7993b12776fc08b54, regerror.c b2bcac9cbd55fc55d4f1b7248a22c2e1fc8e305a4168ae2153978c26d6f12851, regex2.h b13dff412c1b0443a8ed3bf6b6285e0cfbe8557b7710daec0746a4bf9acae4d0, regexec.c 6703e7d0d3140b4bcafe4de3f8a37f61bcdd96cc954754f46b27ea30ada24649, regfree.c 206670158480ff82af6c5e6acaec763885e32f5ddb1a50734acc008d8ff92cb5, utils.h 46573de48614eb178ffc339cae52ef72c780a3967e6ab35bd391e23980898659, COPYRIGHT a76fe75b2d5e3a3c9beff2f797cc44fcb80597151f355d1a50d9ea49353a10ab, include/regex.h 3c45f08752dbc6a509cf8afe62301589f83f38b91363169769332912e40430a9.
+Dropped: Makefile.inc, Symbol.map, WHATSNEW, grot/ (tests), the manual pages. Compiled with -DLIBREGEX (FreeBSD's libregex: GNU extensions on unless REG_POSIX).
+
+Local changes (dialectsh; each is marked "dialectsh:" in the code, and git log has the details):
+- built through proto/core/rxport.h (MIT, ours), force-included: strict UTF-8 decoding of its own instead of the C
+  library's mbrtowc, a byte that starts no valid sequence is a character of its own (RX_BADB) that only the same byte
+  matches; classes and case from isw*/tow* for Unicode characters only; wint_t an int. So it matches the same on glibc,
+  musl and bionic
+- include/regex.h: regcomp, regexec, regerror and regfree are dsh_regcomp ... (the C library's are never linked in);
+  regex_t is struct re_pattern_buffer, regoff_t a long; the include guard is the C library's (_REGEX_H), so one regex.h
+- glibc's behaviour where scripts see it: REG_STARTEND keeps the string as its start (^ only there, \< \b see the
+  character before the offset); the string's ends are non-word characters; ranges in code-point order (no collation
+  in FreeBSD's sense); any escape is accepted (\d is d); RE_DUP_MAX 0x7fff; GNU tolerances under the GNU extensions:
+  ) alone is ordinary, a** and a+? stack, {,N}, empty alternatives (|a) and a||b, BRE \? ; . and [^...] from . do not
+  match NUL; \b\b, \>$ and \<^ match (line ends and word boundaries stepped together until nothing changes)
+- data made const (cnames, nuls, nope, rerrs): dialectsh's libraries have no writable data
+- speed: word boundaries looked at only when the pattern has one (USEWORD); a step cache for patterns of up to 64
+  states (a lazily built DFA, kept in re_guts until regfree, one regexec at a time); dissect() finds a sub-match's
+  longest end that the rest can follow in one walk instead of a walk per byte (dlongest); the multibyte matchers serve
+  single-byte locales too (smatcher and lmatcher are not built)
+- dissect's OPLUS_: the last iteration is the last one that matched (it reported an empty one after it); backref()'s
+  O_PLUS likewise (a later pass that matches null is no pass), and lastpos is put back when a path fails (it recursed
+  without end on (.*)(aab|a?.?)+\1)
+- backref()'s OCH_ matches the branch and then the rest (to stopst): (a|b)\1 never matched; its recursion stops at the
+  stack rx_stackleft() allows, with REG_ESPACE
+- stepback() backs over one UTF-8 character as rxport.h reads it (it stepped into the middle of é, so .su missed résumé)
+- regerror's messages and a few error codes as glibc's (scripts and tests compare grep's and sed's messages): a [ that
+  ends the pattern is REG_BADPAT, an ERE { that starts no count after an atom REG_EBRACE
+- after an independent review and fuzz (proto/t/fuzz/fuzz_regex.c keeps its reproducers):
+  - matcher(): the "finding start" and "false alarm" asserts are checks (NDEBUG had them off; past the end walk()
+    decoded with a negative length); a start, REG_STARTEND's rm_so or one the prescreen found, goes on to a character
+    boundary (rxport.h's rx_align), so \b \B \< \> see the characters the walk does; a byte that is no UTF-8 is
+    never part of the must string (\xa9 matched inside é)
+  - a back-reference names only a group closed before its alternation or earlier in its own branch, else
+    REG_ESUBREG, as glibc (()x|\1 read before the string); one to a group {0} dropped compiles and never matches
+    (dupl() copied an overlapping, dropped range)
+  - backref() stops after RX_BACKREF_BUDGET calls (10^8, some tenths of a second) with REG_ESPACE ((.*)+\1 on 27
+    bytes took 4.5 s, ten times longer each 4 bytes more); without a strand's stack size the stack bound is a quarter
+    of RLIMIT_STACK, at most 2 MB; at most RX_MAXSTATES (2^20) states, else REG_ESPACE
+  - backref() compares case-insensitively under REG_ICASE (memcmp before: \(a\)\1 missed aA)
+  - BRE \? and \+ after a repetition repeat it (x*\? is (x*)?), as glibc
+  - the small matchers' state words are unsigned long (a shift into the sign bit)
+  - dissect() decodes up to stop (it passed stop - start as the length left); dupl() asks for slen + len and
+    enlarge() grows by half (every copy of a count reallocated the strip); doinsert() stops once enlarge() refused
+  - dissect()'s OCH_ takes the first branch after which the rest matches, at that branch's longest (dlongest_in), as
+    glibc: (http|https)(.*) on https://e gave \1 https (the longest alternative), GNU sed and bash give http
+  - under REG_ICASE a negated set holds a character only when none of its cases is in the set ([^[:upper:]] held É
+    because é is not upper); [:upper:] and [:lower:] are [:alpha:] as in glibc; backref() also compares the upper
+    cases (Σ and ς)
+  Unchanged: \` and \' obey REG_NOTBOL and REG_NOTEOL as ^ and $ do (glibc's do not); {m,n} copies of a group that
+  matches null may report the empty last copy ((a*){1,2} on aaa: \1 is 3,3; glibc's own answers differ between
+  {1,2}, {1,3} and {0,2})

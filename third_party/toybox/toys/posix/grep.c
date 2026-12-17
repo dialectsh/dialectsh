@@ -188,10 +188,13 @@ static int matchw(char *line, char *start, long so, long eo, long ulen)
 
 // (dialectsh: search from start in the original record. With -w, when
 // the leftmost longest match is not a whole word, a shorter match at
-// the same start is tried, then the search goes on one character later.)
+// the same start is tried, then the search goes on one character later.
+// Only a start after a non-word character and an end before one can
+// give a whole word, so others are not tried: once per character, a
+// long run of word characters was cubic.)
 static int regw(regex_t *r, char *line, char *start, long ulen, regmatch_t *m)
 {
-  long pos = start-line, so, eo;
+  long pos = start-line, so, eo, e;
   regmatch_t mm;
 
   while (pos<=ulen) {
@@ -207,15 +210,19 @@ static int regw(regex_t *r, char *line, char *start, long ulen, regmatch_t *m)
 
         return 0;
       }
-      if (eo<=so) break;
+      if (eo<=so || grep_wordb(line, so)) break;
+      for (e = eo-1; e>so; e--)
+        if (!(MB_CUR_MAX>1 && (line[e]&0xc0)==0x80) && !grep_wordc(line+e, ulen-e))
+          break;
       mm.rm_so = so;
-      mm.rm_eo = eo-1;
+      mm.rm_eo = e;
       if (regexec(r, line, 1, &mm, REG_STARTEND|REG_NOTEOL) || mm.rm_so!=so)
         break;
       eo = mm.rm_eo;
     }
     if (so>=ulen) break;
     pos = so+grep_clen(line+so, ulen-so);
+    while (pos<ulen && grep_wordb(line, pos)) pos += grep_clen(line+pos, ulen-pos);
   }
 
   return 1;
@@ -408,9 +415,13 @@ got:
 
       if (!rc && FLAG(x) && (start!=line || mm->rm_so || ulen!=mm->rm_eo)) rc = 1;
 
-      // (dialectsh: an empty match is not printed, but its line is selected)
-      if (!rc && FLAG(o) && !FLAG(v) && !mm->rm_eo && ulen>start-line) {
-        empty = move = 1;
+      // (dialectsh: an empty match is not printed, but its line is selected;
+      // the search goes on a byte after it, the regex engine on to the next
+      // character, so the empty match need not be where the search started)
+      if (!rc && FLAG(o) && !FLAG(v) && mm->rm_so==mm->rm_eo
+          && ulen>start-line+mm->rm_eo) {
+        empty = 1;
+        move = mm->rm_eo+1;
         continue;
       }
 
@@ -617,6 +628,8 @@ static void parse_regex(void)
       if (*s=='\\') {
         if (!s[1] || !strchr(special, *++s)) break;
         if (!FLAG(E) && *s=='(') break;
+        // dialectsh: \| \+ \? in a basic regex are GNU's operators, not literals
+        if (!FLAG(E) && strchr("|+?{", *s)) break;
       } else if (*s>127 || strchr(special+4, *s)) break;
       // dialectsh: in a multibyte locale . is one character, not one byte
       else if (*s=='.' && MB_CUR_MAX>1) break;

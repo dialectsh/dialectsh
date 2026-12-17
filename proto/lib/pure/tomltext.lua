@@ -210,21 +210,21 @@ function T.parse(s, B)
       i = i + 2
       local k = key()
       if s:sub(i, i + 1) ~= "]]" then bad("expected ']]'") end
-      i = i + 2 eol()
+      i = i + 2
       local parent = walk(k, #k - 1)
       local l = B.get(parent, k[#k])
       if l == nil then l = B.list() aot[l] = true B.put(parent, k[#k], l) end
       if B.islist(l) and not aot[l] then bad("key "..k[#k].." is a static array (= [ … ]); [["..k[#k].."]] extends only an array of tables") end
       if not B.islist(l) then bad("key "..k[#k].." is not an array of tables") end
-      cur = B.map() B.push(l, cur)
+      cur = B.map() B.push(l, cur) eol()
     elseif s:sub(i, i) == "[" then
       i = i + 1
       local k = key()
       if s:sub(i, i) ~= "]" then bad("expected ']'") end
-      i = i + 1 eol()
+      i = i + 1
       cur = walk(k, #k)
       if defined[cur] then bad("table "..concat(k, ".").." defined twice") end
-      defined[cur] = true
+      defined[cur] = true eol()
     else
       local k = key()
       if s:sub(i, i) ~= "=" then bad("expected '=' after a key") end

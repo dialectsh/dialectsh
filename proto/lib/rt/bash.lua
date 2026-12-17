@@ -2923,8 +2923,9 @@ function X.needwalk(S, pat)
   if sh.nocaseglob then return true end
   if sh.extglob and find(pat, "[%?%*%+@!]%(") then return true end
   if sh.globstar and find(pat, "**", 1, true) then return true end
-  -- (glob(3) with leading dots matching finds nothing for a pattern with a slash: */ under dotglob)
-  if sh.dotglob and find(pat, "/", 1, true) then return true end
+  -- (glob(3) with leading dots matching finds nothing for a pattern with a slash: */ under dotglob; Bionic's glob
+  -- cannot match leading dots at all: vp.GLOBDOT)
+  if sh.dotglob and (find(pat, "/", 1, true) or not vp.GLOBDOT) then return true end
   if find(pat, "[%?%[]") and X.ismb(S) then return true end -- (? and [...] take characters: glob(3) is not to be trusted with them)
   -- (bash's own classes, and a quoted dot (dir/"."), glob(3) does not take as bash does)
   if find(pat, "[:word:]", 1, true) or find(pat, "[:ascii:]", 1, true) or find(pat, "\\.") then return true end

@@ -68,7 +68,9 @@ function M.complete(S, buf, cur, xo)
     local lead = ctx.raw:match("^(.*/)") local items, more = C.filter(l, want, 300) local o = {}
     local q = ctx.quote == '"' and '"' or "" local eat = q ~= "" and buf:sub(cur, cur) == q
     -- a finished name closes the quote that is open (the one after the cursor is taken over), then a space
-    for i, it in ipairs(items) do local t = lead .. (T.quote(it.show, q):gsub('^"', "")) if q ~= "" and (not it.nospace or eat) then t = t .. q end
+    -- (a name T.quote cannot write inside double quotes, one with a newline, is single-quoted: the open double quote
+    -- is closed before it, as the single quotes would be literal inside it, and is not closed again after it)
+    for i, it in ipairs(items) do local qt, closed = T.quote(it.show, q) local t = closed and q ~= "" and lead .. q .. qt or lead .. (qt:gsub('^"', "")) if q ~= "" and not closed and (not it.nospace or eat) then t = t .. q end
       o[i] = {text = t, show = it.show, space = not it.nospace and (ctx.quote == "" or q ~= "")} end
     return {items = o, first = ctx.first, last = eat and ctx.last + 1 or ctx.last, more = more} end
   local prefix, items, want, more = ctx.prefix, nil, ctx.prefix, nil

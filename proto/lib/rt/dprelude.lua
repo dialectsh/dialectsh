@@ -2,7 +2,7 @@
 -- runs inside the state of an untrusted dsh script (level 3): loads the pure runtime and builds __d and __sh on the bridge. MIT
 -- Only text and plain data come in; the runtime's objects are handles {id, class}. Trusted side and value forms: lib/rt/dsh3.lua.
 -- isstop(e): the runtime's stop that unwinds the script (never another userdata: vp.MISSING crosses too, as MISSING)
-local bridge, _, release, H, _, _, here, mark, left, trace, isstop, MISSING = ...
+local bridge, _, release, H, _, _, here, mark, left, trace, isstop, MISSING, arity = ...
 local setmetatable, getmetatable, rawget, rawset, rawequal, type, tostring, error, pcall, select, next, load, collectgarbage = setmetatable, getmetatable, rawget, rawset, rawequal, type, tostring, error, pcall, select, next, load, collectgarbage
 local pack, unpack, concat, xpcall = table.pack, table.unpack, table.concat, xpcall
 local G = {} for k, v in next, _G do G[k] = v end
@@ -50,7 +50,7 @@ local denv, dsqlite, dargs, MEM, NAME = call("init")
 local NOMEM = "not enough memory: the script is over its limit of " .. (MEM >> 20) .. " MiB"
 local function memory(n) if n > left() then collectgarbage() if n > left() then core.fail(NOMEM) end end end   -- a large string: the line that makes it
 local coresrc = call("lib", "dshcore")
-core = load(coresrc, "=dshcore", "t", env())({where = here, untrusted = function() return true end, json = function() return JT end, lib = function(n) return load(call("lib", n), "=" .. n, "t", env())() end, numtext = function() return load(call("lib", "numtext"), "=numtext", "t", env())() end, ucase = function() return load(call("lib", "ucase"), "=ucase", "t", env())() end, memory = memory, source = coresrc, trace = function(_, ...) local s = trace(...) return s end,
+core = load(coresrc, "=dshcore", "t", env())({where = here, untrusted = function() return true end, arity = arity, json = function() return JT end, lib = function(n) return load(call("lib", n), "=" .. n, "t", env())() end, numtext = function() return load(call("lib", "numtext"), "=numtext", "t", env())() end, ucase = function() return load(call("lib", "ucase"), "=ucase", "t", env())() end, memory = memory, source = coresrc, trace = function(_, ...) local s = trace(...) return s end,
   spec = hspec, iter = function(x, m) if m == "handle" and rawget(x, 2) == "sql cursor" then return rows end end, control = isstop})
 local D, LIST, MAP, RANGE, THROWN, PBOX = core.D, core.LIST, core.MAP, core.RANGE, core.THROWN, core.PBOX
 STREAMCLOSE = core.STREAMCLOSE

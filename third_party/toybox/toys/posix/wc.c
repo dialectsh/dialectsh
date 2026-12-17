@@ -114,7 +114,7 @@ static void do_wc(int fd, char *name)
           lengths[2]++;
           if (FLAG(L)) line += maxof(wcwidth(wchar), 0);
           if (wchar=='\t') line += 8-(line&7);
-          else if (wchar=='\n' || wchar=='\r') {
+          else if (wchar=='\n' || wchar=='\r' || wchar=='\f') { // (dialectsh: \f too, as coreutils)
             if (line>lengths[4]) lengths[4] = line;
             line = 0;
           }

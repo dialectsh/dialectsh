@@ -13,7 +13,7 @@ CC=${CC:-gcc}; HOSTCC=${HOSTCC:-$CC}; OPT=${OPT--O2 -g}; CF="$OPT -D_GNU_SOURCE 
 XF=; for a in "$@"; do case $a in -D*|-U*|-I*) ;; *) XF="$XF $a";; esac; done
 # DSH_ZSTD=0, DSH_SQLITE=0, DSH_HTTP=0 leave that library out (MIN=1: all three); zstd, sql { } and http then say so. PCRE2 stays: grep needs it
 [ "${MIN:-0}" = 0 ] || { DSH_ZSTD=${DSH_ZSTD:-0}; DSH_SQLITE=${DSH_SQLITE:-0}; DSH_HTTP=${DSH_HTTP:-0}; }
-ZS=${DSH_ZSTD:-1} SQ=${DSH_SQLITE:-1} HT=${DSH_HTTP:-1}; LIBS="z zs pcre mb"; [ $SQ = 0 ] || LIBS="$LIBS sq"; [ $HT = 0 ] || LIBS="$LIBS cu"
+ZS=${DSH_ZSTD:-1} SQ=${DSH_SQLITE:-1} HT=${DSH_HTTP:-1}; LIBS="z zs pcre mb rx"; [ $SQ = 0 ] || LIBS="$LIBS sq"; [ $HT = 0 ] || LIBS="$LIBS cu"
 # DSH_RELEASE=1: a release build, its Lua library (core/embed.lst) inside the binary, read only from there (DSH_LIB is ignored).
 # The library is zstd with a dictionary, so a release build needs zstd (MIN=1 DSH_ZSTD=1 DSH_RELEASE=1 is a small release)
 REL=${DSH_RELEASE:-0}; [ $REL = 0 ] || [ $ZS = 1 ] || { echo "build: DSH_RELEASE=1 needs zstd (the embedded library is zstd-compressed): drop DSH_ZSTD=0, or with MIN=1 set DSH_ZSTD=1" >&2; exit 1; }
@@ -35,7 +35,14 @@ F="$HL core/files.lua"
 $F rm $O/awk; $F cp $T/onetrue-awk $O/awk; $HOSTCC -w -o $O/awk/maketab $O/awk/maketab.c; (cd $O/awk && ./maketab awkgram.tab.h > proctab.c)
 $HL core/mkawk.lua $O/awk
 $F rm $O/failed
-for f in math b lex lib main parse run tran awkgram.tab proctab; do $CC $CF -w -std=gnu11 -include vpshim.h -Icore -I$O/awk -c $O/awk/$f.c -o $O/awk_$f.o || : > $O/failed & done
+# CORE-MATH (third_party/core-math, MIT): correctly rounded exp log log2 log10 sin cos tan asin acos atan atan2 pow cbrt
+# for Lua (every frontend, dialectsh script) and awk, so their digits are the same on every C library (core/crmath.h).
+# It needs __int128 and __builtin_fma (a C library call without hardware FMA: exact either way); a compiler without them
+# (tcc), or DSH_CRMATH=0, keeps the C library's functions
+CR=${DSH_CRMATH:-1}; if [ $CR = 1 ]; then printf 'unsigned __int128 f(unsigned __int128 a) { return a * a; }\ndouble g(double a, double b, double c) { return __builtin_fma(a, b, c); }\n' > $O/cr.c
+  $CC $XF -c $O/cr.c -o $O/cr.o 2>/dev/null || { CR=0; echo "build: $CC lacks __int128 or __builtin_fma: maths from the C library, not CORE-MATH" >&2; }; $F rm $O/cr.c $O/cr.o; fi
+[ $CR = 0 ] || LIBS="$LIBS cm"
+for f in math b lex lib main parse run tran awkgram.tab proctab; do $CC $CF -w -std=gnu11 -include vpshim.h -include crmath.h -DDSH_CRMATH=$CR -Icore -I$O/awk -c $O/awk/$f.c -o $O/awk_$f.o || : > $O/failed & done
 $F rm $O/toybox $O/tb; $F cp $T/toybox $O/toybox; $F mkdir $O/tb
 $HL core/mktoybox.lua $O/toybox $(cd $O/toybox && echo toys/*/*.c lib/*.c)
 # every compiled-in applet has a row in the applet registry, lib/applets.lua: its stage (thread runs it in-process,
@@ -43,21 +50,30 @@ $HL core/mktoybox.lua $O/toybox $(cd $O/toybox && echo toys/*/*.c lib/*.c)
 $HL core/appcheck.lua $O/toybox ${DSH_TESTAPPLETS:-0}
 # toybox's globals are renamed at compile time (tbshim.h includes tbsyms.h); 16 compiles at a time
 # the applets' own --version (sed) names dialectsh's version, whose one source is R.VERSION in lib/runtime.lua
+# one regex engine on every C library: FreeBSD's (third_party/freebsd-regex, adapted by core/rxport.h), functions dsh_regcomp ...;
+# its include/regex.h comes before the C library's for toybox and dialectsh's own code, and the gate refuses the C library's regcomp
+RXI=$T/freebsd-regex/include
 DV=$($F version lib/runtime.lua) && [ -n "$DV" ] || { echo "build.sh: no R.VERSION in lib/runtime.lua" >&2; exit 1; }
-TB="$CC $CF -w -std=gnu11 -funsigned-char -fno-strict-aliasing -ffunction-sections -include tbshim.h -Icore -I$O/toybox -DTOYBOX_VERSION=\"0.8.15\" -DDSH_VERSION=\"$DV\""
+TB="$CC $CF -w -std=gnu11 -funsigned-char -fno-strict-aliasing -ffunction-sections -include tbshim.h -Icore -I$RXI -I$O/toybox -DTOYBOX_VERSION=\"0.8.15\" -DDSH_VERSION=\"$DV\""
 # object names: toys/posix/cat.c -> toys_posix_cat.c.o
 n=0; while read -r f; do o=$f; while :; do case $o in */*) o=${o%%/*}_${o#*/};; *) break;; esac; done
   $TB -c $O/toybox/$f -o $O/tb/$o.o || : > $O/failed & n=$((n + 1)); [ $((n % 16)) != 0 ] || wait; done < $O/toybox/SOURCES
-$CC $CF -w -funsigned-char -fno-strict-aliasing -include tbshim.h -Icore -I$O/toybox -c core/tb_glue.c -o $O/tb/glue.o
+$CC $CF -w -funsigned-char -fno-strict-aliasing -include tbshim.h -Icore -I$RXI -I$O/toybox -c core/tb_glue.c -o $O/tb/glue.o
 $HL core/mklstrlib.lua $LS/lstrlib.c $O/lstrlib.c
 # io.open and io.tmpfile: close-on-exec (core/lioshim.h)
-for f in $LS/l*.c; do b=${f##*/}; b=${b%.c}; X=; case $b in lua|luac) continue;; lstrlib) f=$O/lstrlib.c;; liolib) X="-include core/lioshim.h";; esac; $CC $CF -DLUA_USE_POSIX -DLUAI_MAXCCALLS=4000 $X -I$LS -c $f -o $O/L_$b.o || : > $O/failed & done
-for f in vp applets tz pmatch compat; do $CC $CF -DDSH_RELEASE=$REL -DDSH_TESTAPPLETS=${DSH_TESTAPPLETS:-0} -DDSH_CHILD=${DSH_CHILD:-1} -DDSH_EMBED=${DSH_EMBED:-1} -Wall -Wextra -Wno-misleading-indentation -Icore -I$LS -I$T/zlib-1.3.1 -I$T/zstd-1.5.7/lib -c core/$f.c -o $O/$f.o || : > $O/failed & done
+# libm: core/crmath.h (CORE-MATH, above); lmathlib's luaopen_math is wrapped by core/mods.c's, which adds math.cbrt
+for f in $LS/l*.c; do b=${f##*/}; b=${b%.c}; X="-include core/crmath.h -DDSH_CRMATH=$CR"; case $b in lua|luac) continue;; lstrlib) f=$O/lstrlib.c;; liolib) X="$X -include core/lioshim.h";; lmathlib) X="$X -DDSH_LMATHLIB";; esac; $CC $CF -DLUA_USE_POSIX -DLUAI_MAXCCALLS=4000 $X -I$LS -c $f -o $O/L_$b.o || : > $O/failed & done
+for f in vp applets tz pmatch compat; do $CC $CF -DDSH_RELEASE=$REL -DDSH_TESTAPPLETS=${DSH_TESTAPPLETS:-0} -DDSH_CHILD=${DSH_CHILD:-1} -DDSH_EMBED=${DSH_EMBED:-1} -Wall -Wextra -Wno-misleading-indentation -Icore -I$RXI -I$LS -I$T/zlib-1.3.1 -I$T/zstd-1.5.7/lib -c core/$f.c -o $O/$f.o || : > $O/failed & done
 # the embedded library (core/mkembed.lua: trains the dictionary and compresses, some seconds) beside the other compiles
 $F rm $O/libembed.c $O/libembed.o; if [ $REL != 0 ]; then { $HL core/mkembed.lua core/embed.lst $O/libembed.c && $CC $CF -w -c $O/libembed.c -o $O/libembed.o; } || : > $O/failed & fi
 # CLI libraries (PCRE2 BSD, zlib, zstd BSD): no shim; their malloc family is renamed to libc wrappers kept in core/mods.c
 LIBF="$OPT -w -std=gnu11 -fvisibility=hidden -Dmalloc=dsh_xmalloc -Dfree=dsh_xfree -Dcalloc=dsh_xcalloc -Drealloc=dsh_xrealloc$XF"
 $F mkdir $O/lib; $F rm $O/lib/*.o $O/lib_*.lo $O/mod_*.o $O/toybox_all.o; for f in $T/pcre2-10.45/src/pcre2_*.c; do b=${f##*/}; b=${b%.c}; case $b in pcre2_ucptables|pcre2_chartables) continue;; esac; $CC $LIBF -DHAVE_CONFIG_H -DPCRE2_CODE_UNIT_WIDTH=8 -I$T/pcre2-10.45/src -c $f -o $O/lib/pcre_$b.o || : > $O/failed & done
+for f in regcomp regexec regerror regfree; do $CC $LIBF -DLIBREGEX -include core/rxport.h -I$RXI -c $T/freebsd-regex/$f.c -o $O/lib/rx_$f.o || : > $O/failed & done
+# CORE-MATH with upstream's flags for gcc (-frounding-math -fsignaling-nans, errno set as the C library's), without
+# -march=native or -ffast-math, and no contraction: its fma calls are explicit, and the rest rounds the same with or without
+# hardware FMA. core/crshim.h: no report on stdout or exit(1), and an exact roundeven (musl has none)
+CM=$T/core-math/src/binary64; [ $CR = 0 ] || for b in exp log log2 log10 sin cos tan asin acos atan atan2 pow cbrt; do $CC $OPT -w -std=gnu11 -fvisibility=hidden -frounding-math -fsignaling-nans -ffp-contract=off -DCORE_MATH_SUPPORT_ERRNO -include core/crshim.h$XF -c $CM/$b/$b.c -o $O/lib/cm_$b.o || : > $O/failed & done
 $CC $LIBF -DHAVE_CONFIG_H -DPCRE2_CODE_UNIT_WIDTH=8 -I$T/pcre2-10.45/src -c $T/pcre2-10.45/src/pcre2_chartables.c -o $O/lib/pcre_chartables.o || : > $O/failed &
 for f in $T/zlib-1.3.1/*.c; do b=${f##*/}; $CC $LIBF -DHAVE_UNISTD_H -DHAVE_STDARG_H -I$T/zlib-1.3.1 -c $f -o $O/lib/z_${b%.c}.o || : > $O/failed & done
 # SQLite (public domain) for dsh sql { }: one object; it keeps its own process-wide state (config, open files by inode), guarded by its mutexes
@@ -76,7 +92,7 @@ for b in $MSRC; do $CC $MBF -c $MT/library/$b.c -o $O/lib/mb_$b.o || : > $O/fail
 CUF="$HOPT -w -std=gnu11 -fvisibility=hidden -D_GNU_SOURCE -Dmalloc=dsh_xmalloc -Dfree=dsh_xfree -Dcalloc=dsh_xcalloc -Drealloc=dsh_xrealloc -Dstrdup=dsh_xstrdup -DHAVE_CONFIG_H -DBUILDING_LIBCURL -DCURL_STATICLIB -DMBEDTLS_CONFIG_FILE=<mbedtls_config.h> -Icore -I$CU/include -I$CU/lib -I$MT/include -I$T/zlib-1.3.1 -I$T/zstd-1.5.7/lib$XF"
 if [ $HT = 1 ]; then n=0; for f in $CU/lib/*.c $CU/lib/*/*.c; do o=${f#$CU/lib/}; case $o in */*) o=${o%%/*}_${o#*/};; esac
   $CC $CUF -c $f -o $O/lib/cu_${o%.c}.o || : > $O/failed & n=$((n + 1)); [ $((n % 32)) != 0 ] || wait; done; fi
-for f in mods acct mod_pcre mod_jqm mod_fs mod_tty mod_gz mod_gzc mod_zstd mod_usand mod_sqlite mod_sort mod_hash mod_http; do case $f$ZS$SQ$HT in mod_zstd0??|mod_sqlite?0?|mod_http??0) continue;; esac; [ ! -f core/$f.c ] || $CC $CF -Wall -Wno-misleading-indentation -Wno-unused-result -DDSH_ZSTD=$ZS -DDSH_SQLITE=$SQ -DDSH_HTTP=$HT '-DMBEDTLS_CONFIG_FILE=<mbedtls_config.h>' -DDSH_TLS=$HT -DCURL_STATICLIB -DDSH_CHILD=${DSH_CHILD:-1} -DDSH_EMBED=${DSH_EMBED:-1} -DHAVE_UNISTD_H -DHAVE_STDARG_H -Icore -I$LS -I$T/pcre2-10.45/src -I$T/zlib-1.3.1 -I$T/zstd-1.5.7/lib -I$T/sqlite-3.54.1 -I$MT/include -I$CU/include -c core/$f.c -o $O/$f.o || : > $O/failed & done
+for f in mods acct mod_pcre mod_jqm mod_fs mod_tty mod_gz mod_gzc mod_zstd mod_usand mod_sqlite mod_sort mod_hash mod_http; do case $f$ZS$SQ$HT in mod_zstd0??|mod_sqlite?0?|mod_http??0) continue;; esac; [ ! -f core/$f.c ] || $CC $CF -Wall -Wno-misleading-indentation -Wno-unused-result -DDSH_ZSTD=$ZS -DDSH_SQLITE=$SQ -DDSH_HTTP=$HT -DDSH_CRMATH=$CR '-DMBEDTLS_CONFIG_FILE=<mbedtls_config.h>' -DDSH_TLS=$HT -DCURL_STATICLIB -DDSH_CHILD=${DSH_CHILD:-1} -DDSH_EMBED=${DSH_EMBED:-1} -DHAVE_UNISTD_H -DHAVE_STDARG_H -Icore -I$LS -I$T/pcre2-10.45/src -I$T/zlib-1.3.1 -I$T/zstd-1.5.7/lib -I$T/sqlite-3.54.1 -I$MT/include -I$CU/include -c core/$f.c -o $O/$f.o || : > $O/failed & done
 wait
 [ ! -e $O/failed ] || { echo "build: a compile step failed" >&2; exit 1; }
 # the symbol gates (core/gate.lua reads the objects itself): no writable process-global data and no imports that act on
@@ -85,7 +101,11 @@ wait
 GATE=${GATE:-1} $HL core/gate.lua $O "$LIBS"
 # the binary: build/dialectsh in a release build, build/dsh (its old name, which the tests use) in a development build
 B=dsh; [ $REL = 0 ] || B=dialectsh
-$CC $CF -o $O/$B $O/*.o $O/tb/*.o $O/lib/*.o -lm -lpthread
+# -lpthread where the C library has one (glibc before 2.34 needs it; Bionic has none, its threads are in libc)
+LP=-lpthread; echo 'int main(void) { return 0; }' > $O/lp.c; $CC $CF -o $O/lp $O/lp.c -lpthread 2>/dev/null || LP=; $F rm $O/lp.c $O/lp
+# strerror and its variants (every caller, curl and Lua's io too) take glibc's texts from core/compat.c
+WRAP=-Wl,--wrap=strerror,--wrap=strerror_r,--wrap=__xpg_strerror_r,--wrap=strerror_l
+$CC $CF -o $O/$B $O/*.o $O/tb/*.o $O/lib/*.o $WRAP -lm $LP
 # the size gates (TEXTMAX, LIBMAX above). spec/16 §5.1: native text (code and read-only data) at most 0.9 MB over 3.21 MB, the size before HTTP, for
 # the default build (gcc or clang, default OPT and HOPT, no extra flags, no variant); SIZE=0 skips it
 if [ "${SIZE:-1}" != 0 ] && [ -z "$*${V:-}" ] && [ "$OPT" = "-O2 -g" ] && [ "$HOPT" = "$OPT -Os" ]; then $HL core/gate.lua --text $O/$B $TEXTMAX $LIBMAX || exit 1; fi

@@ -88,7 +88,8 @@ function Q.parse(text)
     if find(text, "^null%f[^%w_]", p) then p = p + 4 return {t = "lit", null = true} end
     local nm = match(text, "^%-?%d+%.?%d*[eE]?[-+]?%d*", p)
     if nm and nm ~= "" and nm ~= "-" then
-      if not find(nm, "^%-?%d+$") and not find(nm, "^%-?%d+%.%d+$") and not find(nm, "^%-?%d+%.?%d*[eE][-+]?%d+$") then fail("a JSON number expected") end
+      local m, ex = match(nm, "^(%-?[%d.]*)(.*)$")
+      if not ((ex == "" and not find(m, "%.$")) or find(ex, "^[eE][-+]?%d+$")) then fail("a JSON number expected") end
       p = p + #nm return {t = "num", s = nm} end
     local w = match(text, "^[%a_][%w_]*", p)
     if w then fail("'" .. w .. "' in a filter: an operand is it.path, a literal (\"text\", a number, true, false, null) or ${…}; the candidate is 'it'") end

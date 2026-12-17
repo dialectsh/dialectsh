@@ -2828,9 +2828,9 @@ local function contains_in(a, b)
   elseif ka == "string" then return a:find(b, 1, true) ~= nil end
   return equal(a, b)
 end
--- f_contains: only the top-level kinds must agree
+-- f_contains: only the top-level kinds must agree (true and false are two kinds there, jq's)
 local function contains(a, b)
-  if kind(a) ~= kind(b) then err(tdesc(a) .. " and " .. tdesc(b) .. " cannot have their containment checked") end
+  if kind(a) ~= kind(b) or (type(a) == "boolean" and a ~= b) then err(tdesc(a) .. " and " .. tdesc(b) .. " cannot have their containment checked") end
   return contains_in(a, b)
 end
 defv("contains/1", contains)

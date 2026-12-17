@@ -542,7 +542,11 @@ function C:status()
 local TROUBLE = {grep = true, egrep = true, fgrep = true, zgrep = true, test = true, ["["] = true, diff = true, cmp = true}
 function C:ok()
   local P0, o = execute(self, {}) local k = signalled(o.stages) if k then fail(P0, o, k, true) end local b = failure(self, o.stages)
-  if b then local x = o.stages[b] if not x.signal and (x.status == 1 or not TROUBLE[x.name]) then return false end
+  if b then local x = o.stages[b]
+    -- a "no" at the right does not hide trouble to its left (grep "[" | grep x): the first such stage raises
+    if not x.signal and (x.status == 1 or not TROUBLE[x.name]) then local t = nil
+      for i = 1, #o.stages do local y = o.stages[i] if not y.signal and y.status > 1 and TROUBLE[y.name] and not allowed(self, i, y.status) then t = i break end end
+      if not t then return false end b, x = t, o.stages[t] end
     if not x.signal then P0.note = (P0.note and P0.note .. "\n" or "") .. "for " .. x.name .. " a status above 1 is trouble, not 'no', so .ok() raises; for any failure as false write .status() == 0, or take the status as an answer: .allow([" .. x.name .. ": " .. x.status .. "])" end
     fail(P0, o, b) end
   return o.stages[#o.stages].status == 0 end

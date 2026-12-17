@@ -43,7 +43,9 @@ return function(M)
     return function() while true do local ok, v = pull() if not ok then return nil end if not dropping then return true, v end
       if not M.D.b(f(v)) then dropping = false return true, v end end end end end)
   lazy("chunked", function(n) if not isint(n) or n < 1 then fail("chunked needs a size of 1 or more, not " .. str(n)) end
-    return function(pull) return function() local o = M.newlist() for _ = 1, n do local ok, v = pull() if not ok then break end o.n = o.n + 1 o[o.n] = v end if o.n > 0 then return true, o end end end end)
+    -- done: the source ended inside the last chunk, and is not pulled again (a zip would read on past its end)
+    return function(pull) local done = false return function() if done then return nil end local o = M.newlist()
+      for _ = 1, n do local ok, v = pull() if not ok then done = true break end o.n = o.n + 1 o[o.n] = v end if o.n > 0 then return true, o end end end end)
   lazy("mapIndexed", function(f) fn(f, "mapIndexed") return function(pull) local i = -1 return function() local ok, v = pull() if ok then i = i + 1 return true, f(i, v) end end end end)
   lazy("filterIndexed", function(f) fn(f, "filterIndexed") return function(pull) local i = -1
     return function() while true do local ok, v = pull() if not ok then return nil end i = i + 1 if M.D.b(f(i, v)) then return true, v end end end end end)
@@ -138,7 +140,8 @@ return function(M)
       if n == nil then n = l.n elseif l.n ~= n then fail("the list changed size while a Sequence over it was read, so an element would be skipped or seen twice; read a copy: l.toList().asSequence()") end
       if i >= n then return nil end i = i + 1 return true, l[i] end)) end
   local function ofrange(r)
-    local a, z, st = M.rb(r) local x
-    return seq(source(function() if x == nil then x = a else x = x + st end if (st > 0 and x > z) or (st < 0 and x < z) then return nil end return true, x end)) end
+    -- e: the last element, so x + st past it is never taken (it could wrap at the Int bounds)
+    local a, z, st = M.rb(r) local q = M.rsteps(a, z, st) local e, x = q and a + q * st, nil
+    return seq(source(function() if not q or x == e then return nil end if x == nil then x = a else x = x + st end return true, x end)) end
   return {SEQ = SEQ, oflist = oflist, ofrange = ofrange, source = source, seq = seq, each = each}
 end

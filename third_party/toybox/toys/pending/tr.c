@@ -51,7 +51,7 @@ static void map_translation(char *set1 , char *set2)
   i = k = 0;
   while (!FLAG(d) && set2 && TT.len1--) { //ignore set2 if -d present
     TT.map[set1[i]] = ((TT.map[set1[i]] & 0xFF00) | set2[k]);
-    if (set2[k + 1]) k++;
+    if (k + 1 < TT.len2) k++; // (dialectsh: a NUL in SET2 is a character, not its end)
     i++;
   }
 }

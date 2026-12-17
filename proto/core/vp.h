@@ -34,9 +34,6 @@ size_t vp_stackleft(void);
 struct re_pattern_buffer; int vp_regcomp(struct re_pattern_buffer *re, const char *p, int fl);
 // a utility's compiled expressions and iconv descriptors are released when it ends, if it has not (core/vp.c)
 void vp_regfree(struct re_pattern_buffer *re);
-// regexec with REG_STARTEND for a C library that has none (tbshim.h): the flag is this bit, above the library's own
-#define DSH_REG_STARTEND (1 << 16)
-struct re_pattern_buffer; int vp_regexec(const struct re_pattern_buffer *re, const char *s, size_t n, void *m, int fl);
 void *vp_iconv_open(const char *to, const char *from); int vp_iconv_close(void *cd);
 typedef int (*AppletFn)(int, char **);
 typedef struct { const char *name; AppletFn fn; } Applet;

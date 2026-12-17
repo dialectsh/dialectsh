@@ -594,6 +594,8 @@ Recipe lines start with a tab, as in any Makefile.
 | --- | --- |
 | `listOf(1, 2)`, `mapOf("a" to 1)` | `[1, 2]`, `[a: 1]`; `listOf` and `to` are errors that say so |
 | `7 / 2` is `3`; `0.1 + 0.2` is `0.30000000000000004` | `3.5` and `0.3`, exact; `7 div 2` is `3` |
+| `a / n * n == a` tests that `n` divides `a` | `a % n == 0`: `/` is exact, so for Ints and fractions `a / n * n` is `a` whenever `n` is not 0 and the quotient fits (a Double rounds: `1.toDouble() / 49 * 49` is `0.9999999999999999`) |
+| `when (a / b) { 3 -> … }` on the truncated quotient | `when (a div b) { 3 -> … }`: `when (7 / 2)` meets `3.5` and takes `else` |
 | `Int` has 32 bits and wraps on overflow | one `Int` of 64 bits; overflow is an error |
 | `Pair`, `Set`, `Char` | none: two-element lists, `distinct()`, one-character strings |
 | classes, interfaces, generics | data classes only |
@@ -609,7 +611,7 @@ searching and for reporting. The others happen at run time and can be caught.
 
 | Script | Message |
 | --- | --- |
-| `val y = 1 + "x"` | `'+' cannot join an integer and a string; start with the string or write a template: "${x}…"` |
+| `val y = 1 + "x"` | `'+' cannot join an integer and a string; to join in this order write x.toString() + s or "$x$s"` |
 | `val m = [size: 3]; m.size` | `'size' is both a key of this map and its count: write m["size"] for the key, m.entries.size for the count` |
 | `[1].size()` | `a list has no method 'size'; it is a property: write .size [D22]` |
 | `run { rm $files }` with `files` empty | `argument 1 of rm is an empty list; for 'maybe nothing' write ${x?}` |

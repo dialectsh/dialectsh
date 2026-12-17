@@ -268,16 +268,24 @@ local function int64(n, what)
 M.int64 = int64
 -- text -> the exact number: the compiler's reader for literals (lib/pure/numtext.lua, from the host), so a literal and its
 -- text read alike; the bounds are on the reduced value
+-- text shaped as a decimal, s:find("^%s*[+-]?[%d.]+[eE]?[+-]?%d*%s*$") without the backtracking over a long run of digits
+function M.numshape(t) local i = #t:match("^%s*[+-]?[%d.]*") + 1 if i == #t:match("^%s*[+-]?") + 1 then return false end
+  if t:find("^[eE]", i) then i = i + 1 end i = i + #t:match("^[+-]?%d*", i) return t:find("^%s*$", i) ~= nil end
 function M.parse(t)
   -- an Int as Lua reads it (-2^63 too, whose magnitude no fraction holds); one past 64 bits Lua reads as a Double
   local w = t:match("^%s*([+-]?%d+)%s*$") if w then local n = tonumber(w) if mtype(n) == "integer" then return n end end
   local X = NT.reader or host.numtext() NT.reader = X   -- asked for on first use
   local sg, a, b = t:match("^%s*([+-]?)(%d+)/(%d+)%s*$")
-  if sg then local p, q = X.fraction(a, b) if not p then return nil end return ratio(sg == "-", p, q) end
-  local sign, ip, fr, ex = t:match("^%s*([+-]?)(%d*)%.?(%d*)[eE]?([+-]?%d*)%s*$")
-  if not sign or ip .. fr == "" or (ex == "" and t:find("[eE]%s*$")) or (ex ~= "" and not t:find("[eE]")) then return nil end
-  if ex == "+" or ex == "-" then return nil end
-  local p, q = X.decimal(ip, fr, ex) if not p then return nil end
+  if sg then local p, q = X.fraction(a, b, sg == "-") if not p then return nil end return ratio(sg == "-", p, q) end
+  -- the mantissa, then the exponent, each part read once: one pattern with three optional digit runs would try every
+  -- way to share a long run of digits among them (cubic time on "000…0X")
+  local sign = t:match("^%s*([+-]?)") local i = #t:match("^%s*[+-]?") + 1
+  local ip = t:match("^%d*", i) i = i + #ip
+  local fr = "" if t:byte(i) == 46 then fr = t:match("^%d*", i + 1) i = i + 1 + #fr end
+  local ex = "" if t:find("^[eE]", i) then ex = t:match("^[+-]?%d*", i + 1) i = i + 1 + #ex
+    if ex == "" or ex == "+" or ex == "-" then return nil end end
+  if ip .. fr == "" or not t:find("^%s*$", i) then return nil end
+  local p, q = X.decimal(ip, fr, ex, sign == "-") if not p then return nil end
   return ratio(sign == "-", p, q) end
 -- (op nil: -2^63 where an exact result needs its fraction form)
 function numover(op, a, b, rat)
@@ -700,12 +708,15 @@ local function mulx(a, b, inv)
   return mulp(na, pa, qa, nb, pb, qb) end
 -- parts for the wide paths: -2^63's magnitude as the word itself, which big() reads unsigned
 local function uparts(x) if x == MININT then return true, MININT, 1 end return parts(x) end
--- text + a value: the text, then the value's text
-function NT.join(a, b) if b == nil then fail("'+' with null; write \"${x}\" to show null") end
-  local sa, sb = str(a), str(b) if memory and #sa + #sb > 1048576 then memory(#sa + #sb) end return sa .. sb end
--- a string literal on the left ("10" + 5) joins as written, without D.add's check of text that reads as a number (no
--- flag around a pcall)
-function D.addl(a, b) if type(a) == "string" then return NT.join(a, b) end return D.add(a, b) end
+-- text + a value: the text, then the value's text, as a template shows it (a fraction with no decimal form is refused)
+function NT.join(a, b) if b == nil then fail("'+' joins text with null; to show the word null write s + x.toString(), if nothing is meant s + (x ?: \"\")") end
+  local sa, sb = str(a), M.shown(b) if memory and #sa + #sb > 1048576 then memory(#sa + #sb) end return sa .. sb end
+-- the advice of D.add for text that reads as a number: the conversion that takes this text, and a join that shows
+-- this number (a template refuses a fraction with no decimal form)
+-- (the conversion of text s that reads as the number v)
+function NT.textnum(s, v) return not isint(v) and "s.toRational()" or s:find("^[+-]?%d+$") and "s.toInt()" or s:find("^%s*[+-]?%d+%s*$") and "s.trim().toInt()" or "s.toRational()" end
+function NT.plusway(a, b, v)
+  return "for the sum, if it fits, write " .. NT.textnum(a, v) .. " + n; to join write " .. (M.finite(b) and "\"$s$n\" or " or "") .. "s + n.toString()" end
 function D.add(a, b)
   if mtype(a) == "integer" and mtype(b) == "integer" then local r = a + b
     if (a ~ r) & (b ~ r) >= 0 then return r end return numover("+", a, b) end
@@ -717,12 +728,14 @@ function D.add(a, b)
   local ta, tb = type(a), type(b)
   if ta == "table" then local s = OBJ[getmetatable(a)] if s and s.add then return s.add(a, b) end end
   if tb == "string" and ta ~= "string" and not islist(a) then   -- Kotlin's rule (a list on the left appends it): text joins only with a string on the left
-    fail("'+' cannot join " .. kind(a) .. " and a string; start with the string or write a template: \"${x}…\"") end
+    fail("'+' cannot join " .. kind(a) .. " and a string; " .. (a == nil and "to show the word null write x.toString() + s, if nothing is meant (x ?: \"\") + s"
+      or "to join in this order write x.toString() + s" .. (M.finite(a) and " or \"$x$s\"" or "") .. (function() local v = isnum(a) and M.parse(b)
+        if v ~= nil and v ~= false then return "; for the sum, if it fits, write x + " .. NT.textnum(b, v) end return "" end)())) end
   if ta == "string" then
-    -- text that reads as a number, plus a number: a command's "8" + 1 would be "81" quietly;
-    -- a string literal on the left ("10" + 5) joins: the emitter calls D.addl, which skips this
-    if isnum(b) and M.parse(a) ~= nil then local t = #a > 40 and a:sub(1, 37) .. "..." or a
-      fail("'+' joins the text \"" .. t .. "\" with " .. str(b) .. ", giving \"" .. t .. str(b) .. "\"; for the sum write s.toInt() + n (or toRational()); to join write \"$s$n\" or s + n.toString()") end
+    -- text that reads as a number, plus a number: a command's "8" + 1 would be "81" quietly; a string literal too
+    -- ("10" + 5), so that naming the text changes nothing
+    local v = isnum(b) and M.parse(a) if v ~= nil and v ~= false then local t = #a > 40 and a:sub(1, 37) .. "..." or a
+      fail("'+' joins the text \"" .. t .. "\" with " .. str(b) .. ", giving \"" .. t .. str(b) .. "\"; " .. NT.plusway(a, b, v)) end
     return NT.join(a, b) end
   if islist(a) then local o = newlist(a.n) for i = 1, a.n do o[i] = a[i] end
     if islist(b) then for i = 1, b.n do o[o.n + i] = b[i] end o.n = o.n + b.n else o.n = o.n + 1 o[o.n] = b end return o end
@@ -744,14 +757,6 @@ function D.mul(a, b)
   if exact(a) and exact(b) then return mulx(a, b) or numover("*", a, b) end
   return asdouble(a, "*") * asdouble(b, "*") end
 -- '/' is exact: 7 / 2 is 7/2, 6 / 3 is 2 (floorDiv for Kotlin's integer division)
--- a / n * n and when (a / b) over whole numbers (D30): Kotlin's integer division habit; on two
--- integers that do not divide the exact quotient would pass quietly (75 again, the else branch), so it is an error there
-function D.divh(a, b, how)
-  if isint(a) and isint(b) and b ~= 0 and a % b ~= 0 then local t = numstr(a) .. " / " .. numstr(b)
-    fail((how == "mul" and t .. " * " .. numstr(b) .. " is " .. numstr(a) .. " again" or "when (" .. t .. ") matches whole numbers, but " .. t .. " is " .. numstr(D.div(a, b))) ..
-      ": / is exact in dialectsh script; for Kotlin's integer division (toward zero) write (a / b).toInt()" .. (how == "mul" and " * b" or "") ..
-      ", to round down a.floorDiv(b)" .. (how == "mul" and " * b" or "") .. "; for the exact value give it a name first: val r = a / b") end
-  return D.div(a, b) end
 function D.div(a, b)
   if type(a) == "table" then local s = OBJ[getmetatable(a)] if s and s.div then return s.div(a, b) end end
   if type(a) == "string" and type(b) == "string" then fail("'/' on two strings; paths join as File(\"" .. a .. "\") / \"" .. b .. "\"") end
@@ -966,7 +971,8 @@ function D.step(r, k)
   if not isint(k) or k <= 0 then fail("step needs a positive integer, not " .. str(k) .. fracway(k)) end
   -- a progression stepped again keeps its own last element, as Kotlin's (0..1 step 2 step 1 is [0])
   local b, incl = r.b, r.incl
-  if r.s and r.s ~= 1 and r.s ~= -1 then local hi = incl and b or (r.s > 0 and b - 1 or b + 1) local n = (hi - r.a) // r.s if n >= 0 then b, incl = r.a + n * r.s, true end end
+  -- (its last by rsteps: hi - a can pass 63 bits; an empty one stays as it is)
+  if r.s and r.s ~= 1 and r.s ~= -1 then local a, z, s = rb(r) local n = rsteps(a, z, s) if n then b, incl = a + n * s, true end end
   return setmetatable({a = r.a, b = b, incl = incl, s = (r.s or 1) < 0 and -k or k}, RANGE) end
 function D.ri(x) if not isint(x) then fail("a range needs two integers, not " .. kind(x) .. fracway(x)) end return x end   -- an end of a loop's inline range
 -- the end of a loop's inline a until b: b - 1, or below every Int for b = -2^63 (Lua's for takes a Double limit as it is)
@@ -1158,7 +1164,7 @@ function D.throw(x)
   local s, l = where()
   error(setmetatable({value = x, where = s and s .. ":" .. l}, THROWN), 0) end
 -- abs, min, max, pow: integers stay integers, and overflow is an error as in '+'
-function D.abs(x) num(x, "abs") if x == MININT then numover("abs", x) end if ncmp(x, 0) == -1 then return D.neg(x) end return x end
+function D.abs(x) num(x, "abs") if mtype(x) == "integer" and x == MININT then numover("abs", x) end if ncmp(x, 0) == -1 then return D.neg(x) end return x end
 -- min and max with NaN are NaN, as Kotlin's (a failed calculation is not hidden)
 function D.min(a, b, ...) num(a, "min") num(b, "min") if select("#", ...) > 0 then fail("min takes two numbers; for a list write xs.min()") end
   if a ~= a then return a elseif b ~= b then return b end if D.cmp("<", b, a) then return b end return a end
@@ -1168,13 +1174,15 @@ function D.max(a, b, ...) num(a, "max") num(b, "max") if select("#", ...) > 0 th
 function D.ln(x) num(x, "ln") local d = todouble(x)
   if not (d > 0) then fail("ln(" .. numstr(x) .. ") has no value: ln takes a number above 0") end return math.log(d) end
 function D.pow(a, b) num(a, "pow") num(b, "pow")
-  if mtype(a) == "float" then return a ^ todouble(b) end
+  -- a negative Double to an Int power: the sign from the Int's parity, which its Double (past 2^53) may have lost
+  if mtype(a) == "float" then if mtype(b) == "integer" and (a < 0 or 1 / a < 0) then local r = (-a) ^ todouble(b) if b & 1 == 1 then return -r end return r end
+    return a ^ todouble(b) end
   if mtype(b) == "float" then return asdouble(a, "pow") ^ b end
   if not isint(b) then fail("pow of an exact number needs an integer exponent, not " .. numstr(b) .. "; for a root write pow(x.toDouble(), " .. numstr(b) .. ")") end
   if b < 0 and a == 0 then fail("division by zero") end
-  local r, x, e = 1, b < 0 and D.div(1, a) or a, b < 0 and -b or b   -- by squaring, at most 63 steps; a negative power of
-  -- the reciprocal, so pow(2, -62) is 1/2^62 although 2^62 is past the integers
-  local ok, er = pcall(function() while e > 0 do if e % 2 == 1 then r = D.mul(r, x) end e = e // 2 if e > 0 then x = D.mul(x, x) end end end)
+  local r, x, e = 1, b < 0 and D.div(1, a) or a, b < 0 and -b or b   -- by squaring, at most 64 steps; a negative power of
+  -- the reciprocal, so pow(2, -62) is 1/2^62 although 2^62 is past the integers; e is read unsigned (-(-2^63) is 2^63)
+  local ok, er = pcall(function() while e ~= 0 do if e & 1 == 1 then r = D.mul(r, x) end e = e >> 1 if e ~= 0 then x = D.mul(x, x) end end end)
   if not ok then if control(er) then error(er, 0) end fail("pow(" .. numstr(a) .. ", " .. numstr(b) .. ") is too large to keep exactly; for an approximate value: pow(" .. (isint(a) and numstr(a) or "x") .. ".toDouble(), " .. numstr(b) .. ")") end
   return r end
 function D.assert(c, msg) if c ~= true then if type(msg) == "function" then msg = msg() end fail("assertion failed" .. (msg ~= nil and ": " .. str(msg) or (c == false and "" or " (" .. kind(c) .. ", not true)"))) end end
@@ -1283,16 +1291,18 @@ function LM.add(l, ...)
   if select("#", ...) >= 2 then local i, x = ... local p = at0(l, i, "add") for j = l.n, p, -1 do l[j + 1] = l[j] end l[p] = x l.n = l.n + 1 return nil end
   local x = ... l.n = l.n + 1 l[l.n] = x return true end
 function LM.addAll(l, ...)
-  local i, x if select("#", ...) >= 2 then i, x = ... else x = ... end
+  local two, i, x = select("#", ...) >= 2, nil, nil if two then i, x = ... else x = ... end
   x = tolist(x) if x == l then x = LM.toList(l) end
-  if i == nil then for k = 1, x.n do l[l.n + k] = x[k] end l.n = l.n + x.n return x.n > 0 end
+  if not two then for k = 1, x.n do l[l.n + k] = x[k] end l.n = l.n + x.n return x.n > 0 end
   local p = at0(l, i, "addAll") for j = l.n, p, -1 do l[j + x.n] = l[j] end for k = 1, x.n do l[p + k - 1] = x[k] end l.n = l.n + x.n return x.n > 0 end
 -- remove(x): the first x, true when there was one; removeAll / retainAll / removeIf: by a predicate or the elements of a list
 function LM.remove(l, x) local i = LM.indexOf(l, x) if i < 0 then return false end LM.removeAt(l, i) return true end
 local function keepif(l, f, keep, what)
   local test if type(f) == "function" then test = function(x) return D.b(f(x)) end
   else local m = tolist(f) if not islist(m) then fail(what .. " needs a function { } or a list, not " .. kind(f)) end local S = M.newset() for i = 1, m.n do M.setadd(S, m[i]) end test = function(x) return M.sethas(S, x) end end
-  local j, n0 = 0, l.n for i = 1, l.n do local x = l[i] if test(x) == keep then j = j + 1 l[j] = x end end
+  -- every decision first, so a predicate that throws leaves the list as it was; d: one bit an element (kept)
+  local n0 = l.n local d = {} for i = 1, n0 do local w = (i - 1) >> 6 if test(l[i]) == keep then d[w] = (d[w] or 0) | (1 << ((i - 1) & 63)) end end
+  local j = 0 for i = 1, n0 do if (d[(i - 1) >> 6] or 0) & (1 << ((i - 1) & 63)) ~= 0 then j = j + 1 l[j] = l[i] end end
   for i = j + 1, l.n do l[i] = nil end if j < l.n then M.removed(l) end l.n = j return j ~= n0 end
 function LM.removeAll(l, f) return keepif(l, f, false, "removeAll") end
 function LM.removeIf(l, f) fn(f, "removeIf") return keepif(l, f, false, "removeIf") end
@@ -1340,6 +1350,7 @@ function NT.sumacc(what)
     if #n1 == 1 and n1[1] == 0 then return 0 end
     local g = bgcd(n1, q1) if not (#g == 1 and g[1] == 1) then n1, q1 = bdivw(n1, g), bdivw(q1, g) end
     local p, q = bint(n1), bint(q1)
+    if not p and neg and q == 1 and bcmp(n1, big(MININT)) == 0 then return MININT end   -- -2^63: an Int, no |p|
     local r = p and q and pack(neg, p, q)
     if not r then over(q) end
     return r end
@@ -1495,7 +1506,7 @@ function LM.filterNotNull(l) local o = newlist() for i = 1, l.n do local v = l[i
 function LM.filterNot(l, f) fn(f, "filterNot") local o = newlist() for i = 1, l.n do if not D.b(f(l[i])) then o.n = o.n + 1 o[o.n] = l[i] end end return o end
 function LM.sortedBy(l, f) return sortcopy(l, fn(f, "sortedBy"), false, nil, "sortedBy") end
 function LM.take(l, n) count(n, "take") local o = newlist() for i = 1, math.min(n, l.n) do o.n = i o[i] = l[i] end return o end
-function LM.drop(l, n) count(n, "drop") local o = newlist() for i = n + 1, l.n do o.n = o.n + 1 o[o.n] = l[i] end return o end
+function LM.drop(l, n) count(n, "drop") local o = newlist() for i = math.min(n, l.n) + 1, l.n do o.n = o.n + 1 o[o.n] = l[i] end return o end
 function LM.withIndex(l) local o = newlist(l.n) for i = 1, l.n do o[i] = L(i - 1, l[i]) end return o end
 function LM.toList(l) return LM.take(l, l.n) end
 LM.toMutableList = LM.toList                     -- every list can be changed; Kotlin code says it anyway
@@ -1506,7 +1517,7 @@ function LM.subList(l, a, b) a, b = NT.wholeidx(a), NT.wholeidx(b) if not isint(
   local o = newlist() for i = a + 1, b do o.n = o.n + 1 o[o.n] = l[i] end return o end
 function LM.windowed(l, k, step, partial) count(k, "windowed") step = step == nil and 1 or step count(step, "windowed") if k == 0 or step == 0 then fail("windowed needs a size and a step of 1 or more") end
   if partial ~= nil and type(partial) ~= "boolean" then fail("windowed: the third argument (partial windows) is true or false, not " .. kind(partial)) end
-  local o = newlist() for i = 1, partial and l.n or l.n - k + 1, step do local w = newlist() for j = i, math.min(i + k - 1, l.n) do w.n = w.n + 1 w[w.n] = l[j] end o.n = o.n + 1 o[o.n] = w end return o end
+  local o = newlist() for i = 1, partial and l.n or l.n - k + 1, step do local w = newlist() for j = i, k > l.n - i and l.n or i + k - 1 do w.n = w.n + 1 w[w.n] = l[j] end o.n = o.n + 1 o[o.n] = w end return o end
 -- associate { [k, v] } (Kotlin's associate { k to v }: dsh has no pairs, so the lambda gives a list of two)
 function LM.associate(l, f) fn(f, "associate") local o = newmap()
   for i = 1, l.n do local p = f(l[i]) if not islist(p) or p.n ~= 2 then fail("associate { } gives a list of two, [key, value], not " .. kind(p)) end put(o, p[1], p[2]) end return o end
@@ -1529,6 +1540,12 @@ function MPROP.keys(m) local o = newlist(#m.k) for i, k in ipairs(m.k) do o[i] =
 -- an entry the runtime makes (entries, for (e in m), a map's one-parameter lambda): marked, so that `e in m` names the
 -- mistake while a JSON object with the fields key and value stays a plain map
 local function entry(k, v) local e = newmap() put(e, "key", k) put(e, "value", v) e.entry = true return e end
+-- a lambda kept in a value (val f = { e -> ... }; m.map(f)) has no mark from the compiler (D.m1): one with one named
+-- parameter gets the entry too, as Kotlin's does; host.arity(f) gives a Lua function's fixed number of parameters.
+-- One that uses it takes ... (D.itarg), so the compiler registers it (D.itl): it has one parameter too
+do local ITL = setmetatable({}, {__mode = "k"})
+  function D.itl(f) ITL[f] = true return f end
+  function NT.kvf(f) if ITL[f] or (host.arity and host.arity(f) == 1) then return function(k, v) return f(entry(k, v)) end end return f end end
 M.entry = entry
 function MPROP.entries(m) local o = newlist(#m.k) for i, k in ipairs(m.k) do o[i] = entry(k, m.v[k]) end return o end   -- [key: k, value: v] each
 function MPROP.values(m) local o = newlist(#m.k) for i, k in ipairs(m.k) do o[i] = m.v[k] end return o end
@@ -1573,13 +1590,13 @@ function MMETH.copy(m, ch)
   return o end
 function MMETH.isEmpty(m) return #m.k == 0 end
 -- m.count() (Kotlin's): the number of keys, or of the entries a predicate takes { k, v -> … }
-function MMETH.count(m, f) if f == nil then return #m.k end fn(f, "count") local c = 0 for _, k in ipairs(m.k) do if D.b(f(k, m.v[k])) then c = c + 1 end end return c end
+function MMETH.count(m, f) if f == nil then return #m.k end fn(f, "count") f = NT.kvf(f) local c = 0 for _, k in ipairs(m.k) do if D.b(f(k, m.v[k])) then c = c + 1 end end return c end
 function MMETH.isNotEmpty(m) return #m.k > 0 end
 function MMETH.containsKey(m, k) if type(k) ~= "string" and mtype(k) ~= "integer" then k = keyof(k, "has") elseif m.fold and type(k) == "string" then k = k:lower() end return twin(m, k) ~= nil and m.i[k] ~= nil end
 function MMETH.get(m, k) return uget(m, k) end
 function MMETH.getOrPut(m, k, f) fn(f, "getOrPut") local v = uget(m, k) if v ~= nil then return v end v = f() put(m, k, v) return v end
 function MMETH.getOrElse(m, k, f) fn(f, "getOrElse") local v = uget(m, k) if v ~= nil then return v end return f() end   -- a stored null too (Kotlin)
-function MMETH.mapValues(m, f) fn(f, "mapValues") local o = newmap() for _, k in ipairs(m.k) do put(o, k, f(k, m.v[k])) end return o end
+function MMETH.mapValues(m, f) fn(f, "mapValues") f = NT.kvf(f) local o = newmap() for _, k in ipairs(m.k) do put(o, k, f(k, m.v[k])) end return o end
 function MMETH.getOrDefault(m, k, d) if type(k) ~= "string" and mtype(k) ~= "integer" then k = keyof(k, true) elseif m.fold and type(k) == "string" then k = k:lower() end twin(m, k) if m.i[k] ~= nil then return m.v[k] end return d end
 function MMETH.put(m, k, v) local old = mget(m, k) put(m, k, v) return old end
 function MMETH.remove(m, k) return mdel(m, k) end
@@ -1588,13 +1605,13 @@ function MMETH.toSortedMap(m) local ks = {} for i, k in ipairs(m.k) do ks[i] = k
 -- the compiler's call for one of these with a one-parameter lambda: Kotlin's it would be an entry, dsh passes k, v
 local MAPKV = {forEach = true, map = true, filter = true, mapValues = true, count = true}
 -- the lambda gets the entry [key: k, value: v],
--- as for (e in m) does; a stored lambda (m.map(f)) is not marked and gets k, v
+-- as for (e in m) does; a stored lambda (m.map(f)) is not marked: kvf reads its parameters
 function D.m1(o, n, f) if getmetatable(o) == MAP and not o.cls and MAPKV[n] then fn(f, n)
     return D.m(o, n, function(k, v) return f(entry(k, v)) end) end
   return D.m(o, n, f) end
-function MMETH.forEach(m, f) fn(f, "forEach") local n, removals = #m.k, m.removals for i = 1, n do grew(m, n, removals, "map") local k = m.k[i] f(k, m.v[k]) end grew(m, n, removals, "map") end
-function MMETH.map(m, f) fn(f, "map") local o = newlist(#m.k) for i, k in ipairs(m.k) do o[i] = f(k, m.v[k]) end return o end
-function MMETH.filter(m, f) fn(f, "filter") local o = newmap() for _, k in ipairs(m.k) do if D.b(f(k, m.v[k])) then put(o, k, m.v[k]) end end return o end
+function MMETH.forEach(m, f) fn(f, "forEach") f = NT.kvf(f) local n, removals = #m.k, m.removals for i = 1, n do grew(m, n, removals, "map") local k = m.k[i] f(k, m.v[k]) end grew(m, n, removals, "map") end
+function MMETH.map(m, f) fn(f, "map") f = NT.kvf(f) local o = newlist(#m.k) for i, k in ipairs(m.k) do o[i] = f(k, m.v[k]) end return o end
+function MMETH.filter(m, f) fn(f, "filter") f = NT.kvf(f) local o = newmap() for _, k in ipairs(m.k) do if D.b(f(k, m.v[k])) then put(o, k, m.v[k]) end end return o end
 local function plain(s, what) if type(s) ~= "string" then fail(what .. " needs a string, not " .. kind(s)) end return s end
 -- whitespace as Kotlin's isWhitespace: ASCII blanks, \28-\31, and the Unicode space and line separators (NBSP too)
 local wsspan do
@@ -1806,7 +1823,7 @@ function SM.toInt(s, radix) if radix ~= nil then local n, big = NT.radixint(s, r
 function SM.toIntOrNull(s, radix) if radix ~= nil then return (NT.radixint(s, radix, "toIntOrNull")) end return intof(s) end
 -- the exact number a text writes: 12, -0.5, 1e-3, 2/3 (spec/10 "Numbers"); an error when it is none, or does not fit
 function SM.toRational(s) local n = M.parse(s) if n then return n end
-  fail("'" .. s .. "' is not " .. (M.parse((s:gsub("_", ""))) and "a number (no _ in text)" or s:find("^%s*[+-]?[%d.]+[eE]?[+-]?%d*%s*$") and "a number that fits exactly in 64 bits; for an approximate value s.toDouble()" or "a number (12, -0.5, 1e-3 or 2/3)")) end
+  fail("'" .. s .. "' is not " .. (M.parse((s:gsub("_", ""))) and "a number (no _ in text)" or M.numshape(s) and "a number that fits exactly in 64 bits; for an approximate value s.toDouble()" or "a number (12, -0.5, 1e-3 or 2/3)")) end
 SM.toLong = SM.toInt
 -- an integer's text becomes a float; a float keeps its sign (-0.0 + 0.0 would be 0.0), and "-0" is -0.0 as Java's
 function NT.textdouble(t) local n = not t:find("^[+-]?0[xX]") and t:find("%d") and tonumber(t) if not n then return nil end
@@ -1869,7 +1886,7 @@ function SM.format(s, ...) local t, raw = table.pack(...), table.pack(...)   -- 
           if gap > 0 then ch = flags:find("-", 1, true) and ch .. (" "):rep(gap) or (" "):rep(gap) .. ch end t[k] = ch return "%s"
         elseif c == "d" and flags:find(",", 1, true) then
           if p ~= "" then fail("format: %d takes no precision (" .. p .. ") with ','") end
-          if mtype(x) == "float" and x == math.floor(x) and x >= -2.0 ^ 62 and x < 2.0 ^ 62 then x = math.tointeger(x) end   -- as %d takes a whole Double
+          if mtype(x) == "float" and x == math.floor(x) and x >= -2.0 ^ 63 and x < 2.0 ^ 63 then x = math.tointeger(x) end   -- as %d takes a whole Double
           if not isint(x) then fail("format: value " .. k .. " is not a whole number, and its directive needs one: x.roundToInt(), or %.0f to round") end
           t[k] = signpad(string.format("%d", x), flags, w) return "%s"
         elseif isexact(x) and c:find("[eEgG]") then   -- the exact value, half up as %f (not the nearest Double's digits)
@@ -2341,11 +2358,16 @@ local function floattext(x, n)
 -- |x| * 10^n rounded to a whole number W (wide), and the sign. mode (spec/16 §6.2, Java's RoundingMode): nil or
 -- "half-up" (half away from zero), "half-even", "floor", "ceiling", "down" (toward zero), "up" (away from zero).
 -- A Double is taken by its shortest decimal text (2.675 is 2.675, as people wrote it)
+-- (other modes: its digits past position n + 1 kept only as a sticky 1 at n + 2, which rounds the same way and fits
+-- where the whole text, 0.0003333333333333333, would not)
 local function decround(x, n, mode)
   if mtype(x) == "float" then
-    if mode == nil or mode == "half-up" then x = M.parse(floattext(x, n)) else x = M.parse(NT.shortest(x)) end
+    if mode == nil or mode == "half-up" then x = M.parse(floattext(x, n))
+    else local t = NT.shortest(x) local a, b = M.dnorm(t)
+      if -b > n + 1 then local k = #a + b + n + 1 t = (t:sub(1, 1) == "-" and "-" or "") .. (k > 0 and a:sub(1, k) or "") .. "1e-" .. (n + 2) end
+      x = M.parse(t) end
     if not x then return nil end end
-  local neg, p, q = parts(x)
+  local neg, p, q = uparts(x)                    -- p unsigned: -2^63 is 2^63 here
   local N = big(p) for _ = 1, n do N = bmul(N, {10}) end
   local W, R = bdiv(N, q)
   local up = false
@@ -2374,13 +2396,13 @@ function dectext(x, n)
 -- its last digit); the layout is C's (and Lua's), as for a Double. c: "e" or "g"; keep: the '#' flag
 function NT.sci(x, c, P, keep)
   local sig = c == "e" and P + 1 or math.max(P, 1)
-  local neg, p, q = parts(x)
+  local neg, p, q = uparts(x)                    -- p unsigned: -2^63 is 2^63 here
   local D, X
   if p == 0 then D, X = ("0"):rep(sig), 0
   else
     local function pow10(n) local N = {1} for _ = 1, n do N = bmul(N, {10}) end return N end
     local function ge(e) if e >= 0 then return bcmp(big(p), bmul(big(q), pow10(e))) >= 0 end return bcmp(bmul(big(p), pow10(-e)), big(q)) >= 0 end
-    X = (bitlen(p) - bitlen(q)) * 30103 // 100000
+    X = ((p == MININT and 64 or bitlen(p)) - bitlen(q)) * 30103 // 100000
     while ge(X + 1) do X = X + 1 end while not ge(X) do X = X - 1 end   -- 10^X <= p/q < 10^(X+1)
     local s = sig - 1 - X
     local N, Q = big(p), big(q) if s >= 0 then N = bmul(N, pow10(s)) else Q = bmul(Q, pow10(-s)) end
@@ -2392,6 +2414,7 @@ function NT.sci(x, c, P, keep)
 function NUMM.decimal(x, n, mode)
   if not isint(n) or n < 0 or n > 18 then nfail("decimal", n, "a number of places (0 to 18)") end
   mode = NT.mode(mode, "decimal")
+  if isint(x) then return x end                  -- whole already (-2^63 too, which has no fraction form)
   if mtype(x) == "float" and (x ~= x or x == math.huge or x == -math.huge) then fail("decimal: " .. numstr(x) .. " has no decimal value") end
   local neg, W = decround(x, n, mode)
   if not W then fail("decimal: " .. numstr(x) .. " has too many digits to round exactly; round x.toDouble() text with \"%." .. n .. "f\".format(x)") end
@@ -2599,7 +2622,8 @@ function D.shfront(k, ...)
   return table.unpack(o, 1, n) end
 function D.collect(it) local o = newlist() for v in it do o.n = o.n + 1 o[o.n] = v end return o end
 -- a json { } number with a point or an exponent: the exact number, as parseJson reads it
-function D.jn(t) return (M.jnum(t)) end
+-- a number of a json { } block: exact, or the error parseJson gives (it was null)
+function D.jn(t) local v, why = M.jnum(t) if v == nil then fail(why) end return v end
 
 -- Lua's own runtime errors in dsh words: a name called that holds no function, a stack overflow.
 -- file: the script, for a message whose place is in the runtime. Text that is not Lua's comes back as it is.

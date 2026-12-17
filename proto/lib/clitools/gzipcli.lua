@@ -15,12 +15,11 @@ local function beside(p, n)
   local d = p:match("^(.*)/[^/]*$")
   return d and (d .. "/" .. n) or n
 end
-local errors = {
-  [5]="Input/output error", [11]="Resource temporarily unavailable", [12]="Cannot allocate memory",
-  [18]="Invalid cross-device link", [39]="Directory not empty", [40]="Too many levels of symbolic links",
-  [95]="Operation not supported", [110]="Connection timed out", [122]="Disk quota exceeded",
-}
-local function syserr(msg, eno) return errors[eno] or (msg and msg ~= "" and msg) or "Unknown error" end
+-- glibc's text for an errno on every C library (vp.strerror, core/compat.c)
+local function syserr(msg, eno)
+  if math.type(eno) == "integer" and vp and vp.strerror then return vp.strerror(eno) end
+  return (msg and msg ~= "" and msg) or "Unknown error"
+end
 local function mark(s, n)
   if n == 1 or s.status == 0 then s.status = n end
 end

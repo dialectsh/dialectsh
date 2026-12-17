@@ -160,6 +160,16 @@ edit('run.c', 'struct files {', '_Thread_local struct files {', 1)
 local k = '\tstatic const Cell newcopycell = { OCELL, CCOPY, 0, EMPTY, 0.0, NUM|STR|DONTFREE, NULL, NULL };\n'
 edit('run.c', k, k .. '\tif (vp_stackleft() < (512u<<10)) FATAL("function call nesting too deep");\n', 1)
 edit('proctab.c', 'static char buf', 'static _Thread_local char buf')
+-- rand() and srand(): libc's random() state is the process's, which every awk of a pipeline (a thread each) shares, so a
+-- seeded awk did not repeat its sequence; dsh_random has one state per thread and glibc's numbers on every C library
+edit('run.c', 'u = (Awkfloat) random();', 'u = (Awkfloat) dsh_random();', 1)
+edit('run.c', 'srandom((unsigned long) u);', 'dsh_srandom((unsigned long) u);', 1)
+edit('main.c', 'srandom((unsigned long) srand_seed);', 'dsh_srandom((unsigned long) srand_seed);', 1)
+-- printf %a: dialectsh's formatter, glibc's form on every C library (a subnormal is 0x0.0000000000001p-1022, not 0x1p-1074)
+edit('run.c', "\t\tcase 'a':\n\t\tcase 'A':\n\t\tcase 'f':\tsnprintf(p, BUFSZ(p), fmt, getfval(x)); break;",
+  "\t\tcase 'a':\n\t\tcase 'A':\tdsh_fmt_a(p, BUFSZ(p), fmt, getfval(x)); break;\n\t\tcase 'f':\tsnprintf(p, BUFSZ(p), fmt, getfval(x)); break;", 1)
+-- OFMT and CONVFMT take %a through it too (dsh_fmt_a hands every other conversion to snprintf)
+edit('tran.c', 'snprintf(s, sizeof (s), one_double_fmt(*fmt) ? *fmt : "%.6g", vp->fval);', 'dsh_fmt_a(s, sizeof (s), one_double_fmt(*fmt) ? *fmt : "%.6g", vp->fval);', 1)
 -- a NUL byte in a record: awk's strings end at it, and the rest of the record was lost without a word (gawk keeps it);
 -- the record is refused instead
 edit('lib.c', '\t\t\t\t*rr++ = c;\n\t\t\t}\n\t\t\tif (*rs == sep || c == EOF)',

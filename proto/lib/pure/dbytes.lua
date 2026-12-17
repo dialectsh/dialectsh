@@ -14,8 +14,9 @@ return function(M)
   -- slice(r): the bytes at the range's indexes in its order, as a list's slice takes them (a step, downTo too)
   function m.slice(b, r)
     if getmetatable(r) ~= M.RANGE then fail("slice takes a range: b.slice(0 until 4)") end
+    -- z: the last index the range reaches (0..10 step 3 ends at 9), by rsteps as a loop over the range finds it
     local a, z, s = M.rb(r) local n = #b.s
-    if (s > 0 and z < a) or (s < 0 and z > a) then return new("") end
+    local q = M.rsteps(a, z, s) if not q then return new("") end z = a + q * s
     local lo, hi = a, z if s < 0 then lo, hi = z, a end
     if lo < 0 or hi >= n then fail("slice " .. str(r) .. " is out of range (size " .. n .. ")") end
     if s == 1 then return new(b.s:sub(a + 1, z + 1)) end

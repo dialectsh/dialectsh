@@ -98,9 +98,29 @@ static void do_head(int fd, char *name)
   TT.file_no++;
 }
 
+// (dialectsh: the value given to -n/--lines (c 'n') or -c/--bytes, last one wins,
+// is -0 or -00...: GNU's "all but the last 0", which is everything)
+static int head_negzero(char c, char *lng)
+{
+  char **a, *v = 0, *s;
+  int ll = strlen(lng);
+
+  for (a = toys.argv+1; *a && strcmp(*a, "--"); a++) {
+    s = 0;
+    if (**a=='-' && (*a)[1]==c) s = (*a)[2] ? *a+2 : a[1];
+    else if (!strncmp(*a, "--", 2) && !strncmp(*a+2, lng, ll))
+      s = (*a)[2+ll]=='=' ? *a+3+ll : (*a)[2+ll] ? 0 : a[1];
+    if (s) v = s;
+  }
+  return v && *v=='-' && v[1] && strspn(v+1, "0")==strlen(v+1);
+}
+
 void head_main(void)
 {
   char *arg = *toys.optargs;
+
+  if (FLAG(n) && !TT.n && head_negzero('n', "lines")) TT.n = LONG_MAX;
+  if (FLAG(c) && !TT.c && head_negzero('c', "bytes")) TT.c = LONG_MAX;
 
   // handle old "-42" style arguments
   if (arg && *arg == '-' && arg[1]) {

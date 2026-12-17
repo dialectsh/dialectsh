@@ -164,38 +164,43 @@ fail:
   deflateEnd(&z); free(ib); free(ob); if (en == EINTR) vp_checkint(L); lua_pushnil(L); lua_pushstring(L, where);
   if (en) { lua_pushstring(L, strerror(en)); lua_pushinteger(L, en); return 4; } lua_pushstring(L, mwhy()); return 3; }
 
+// a buffer the Lua state frees when the call that made it is ended by an error (out of memory in lua_pushlstring)
+#define BOX "dsh.dgz.box"
+static int box_gc(lua_State *L) { void **b = lua_touserdata(L, 1); if (*b) { free(*b); *b = NULL; } return 0; }
+static void **newbox(lua_State *L) { void **b = lua_newuserdatauv(L, sizeof *b, 0); *b = NULL; luaL_setmetatable(L, BOX); return b; }
 // deflate_str(s, level) -> raw deflate data, crc32 | nil, msg
 static int l_deflate_str(lua_State *L) {
-  size_t n; const char *src = luaL_checklstring(L, 1, &n); int lvl = (int)luaL_optinteger(L, 2, 6);
+  size_t n; const char *src = luaL_checklstring(L, 1, &n); int lvl = (int)luaL_optinteger(L, 2, 6); void **bx = newbox(L);
   z_stream z; memset(&z, 0, sizeof z); zacct(&z); if (deflateInit2(&z, lvl, Z_DEFLATED, -15, 8, Z_DEFAULT_STRATEGY) != Z_OK) { lua_pushnil(L); lua_pushstring(L, mwhy()); return 2; }
-  uLong cap = deflateBound(&z, n) + 16; unsigned char *o = malloc(cap); if (!o) { deflateEnd(&z); lua_pushnil(L); lua_pushstring(L, mwhy()); return 2; }
+  uLong cap = deflateBound(&z, n) + 16; unsigned char *o = malloc(cap); if (!o) { deflateEnd(&z); lua_pushnil(L); lua_pushstring(L, mwhy()); return 2; } *bx = o;
   z.next_in = (Bytef *)src; z.avail_in = n; z.next_out = o; z.avail_out = cap; int r = deflate(&z, Z_FINISH);
-  if (r != Z_STREAM_END) { deflateEnd(&z); free(o); lua_pushnil(L); lua_pushliteral(L, "deflate failed"); return 2; }
-  lua_pushlstring(L, (char *)o, cap - z.avail_out); lua_pushinteger(L, (lua_Integer)crc32(crc32(0, NULL, 0), (const Bytef *)src, n)); deflateEnd(&z); free(o); return 2; }
+  if (r != Z_STREAM_END) { deflateEnd(&z); free(o); *bx = NULL; lua_pushnil(L); lua_pushliteral(L, "deflate failed"); return 2; }
+  size_t have = cap - z.avail_out; deflateEnd(&z);
+  lua_pushlstring(L, (char *)o, have); free(o); *bx = NULL; lua_pushinteger(L, (lua_Integer)crc32(crc32(0, NULL, 0), (const Bytef *)src, n)); return 2; }
 // inflate_str(data [, usize]) -> data, crc32 | nil, msg   (raw deflate; usize is the expected size, used to size the buffer)
 // inflate_str(data[, declared]): the raw deflate text expanded; with a declared size, output beyond it is an error and no
 // more than that is ever held (a member that says 10 bytes cannot become 300 MB). zlib is fed in pieces of at most 1 GiB,
 // as its counters are 32 bits.
 #define ZPIECE ((size_t)1 << 30)
 static int l_inflate_str(lua_State *L) {
-  size_t n; const char *src = luaL_checklstring(L, 1, &n); lua_Integer dl = luaL_optinteger(L, 2, -1);
+  size_t n; const char *src = luaL_checklstring(L, 1, &n); lua_Integer dl = luaL_optinteger(L, 2, -1); void **bx = newbox(L);
   size_t lim = dl >= 0 ? (size_t)dl : (size_t)-1, cap = n * 4 + 64; if (cap > lim) cap = lim + 1; if (cap < 64) cap = 64;
   z_stream z; memset(&z, 0, sizeof z); zacct(&z); if (inflateInit2(&z, -15) != Z_OK) { lua_pushnil(L); lua_pushstring(L, mwhy()); return 2; }
-  unsigned char *o = malloc(cap); if (!o) { inflateEnd(&z); lua_pushnil(L); lua_pushstring(L, mwhy()); return 2; }
+  unsigned char *o = malloc(cap); if (!o) { inflateEnd(&z); lua_pushnil(L); lua_pushstring(L, mwhy()); return 2; } *bx = o;
   size_t used = 0, have = 0; int r; const char *why = 0;
   for (;;) {
-    if (have == cap) { if (have > lim) { why = "more data than declared"; break; } size_t nc = cap * 2; if (nc > lim) nc = lim + 1; unsigned char *t = realloc(o, nc); if (!t) { why = mwhy(); break; } o = t; cap = nc; }
+    if (have == cap) { if (have > lim) { why = "more data than declared"; break; } size_t nc = cap * 2; if (nc > lim) nc = lim + 1; unsigned char *t = realloc(o, nc); if (!t) { why = mwhy(); break; } o = t; *bx = o; cap = nc; }
     size_t ia = n - used < ZPIECE ? n - used : ZPIECE, oa = cap - have < ZPIECE ? cap - have : ZPIECE;
     z.next_in = (Bytef *)src + used; z.avail_in = (uInt)ia; z.next_out = o + have; z.avail_out = (uInt)oa;
     r = inflate(&z, Z_NO_FLUSH); used += ia - z.avail_in; have += oa - z.avail_out;
     if (r == Z_STREAM_END) { if (have > lim) why = "more data than declared"; break; }
     if (r == Z_MEM_ERROR) { why = mwhy(); break; }
     if (r != Z_OK && r != Z_BUF_ERROR) { why = "invalid compressed data"; break; }
-    if (vp_pending_sig()) { inflateEnd(&z); free(o); vp_checkint(L); }
+    if (vp_pending_sig()) { inflateEnd(&z); free(o); *bx = NULL; vp_checkint(L); }
     if (r == Z_BUF_ERROR && used == n && have < cap) { why = "unexpected end of data"; break; } }
-  if (why) { inflateEnd(&z); free(o); lua_pushnil(L); lua_pushstring(L, why); return 2; }
-  lua_pushlstring(L, (char *)o, have); uLong c = crc32(0, NULL, 0); for (size_t k = 0; k < have; k += ZPIECE) c = crc32(c, o + k, (uInt)(have - k < ZPIECE ? have - k : ZPIECE));
-  lua_pushinteger(L, (lua_Integer)c); inflateEnd(&z); free(o); return 2; }
+  if (why) { inflateEnd(&z); free(o); *bx = NULL; lua_pushnil(L); lua_pushstring(L, why); return 2; }
+  inflateEnd(&z); uLong c = crc32(0, NULL, 0); for (size_t k = 0; k < have; k += ZPIECE) c = crc32(c, o + k, (uInt)(have - k < ZPIECE ? have - k : ZPIECE));
+  lua_pushlstring(L, (char *)o, have); free(o); *bx = NULL; lua_pushinteger(L, (lua_Integer)c); return 2; }
 // ---- reader
 typedef struct { int fd; unsigned char *buf; size_t pos, len; uint64_t total; int eof; } Rd;
 static Rd *rd(lua_State *L) { Rd *r = luaL_checkudata(L, 1, READER); if (!r->buf) luaL_error(L, "reader closed"); return r; }
@@ -290,5 +295,6 @@ int luaopen_dgz(lua_State *L) {
     {"opendirfd", l_opendirfd}, {"lstatat", l_lstatat}, {"createat", l_createat}, {"tempat", l_tempat},
     {"renameat", l_renameat}, {"unlinkat_same", l_unlinkat_same}, {"fsyncdirfd", l_fsyncdirfd}, {"unlink", l_unlink}, {"fsync", l_fsync}, {"close", l_close}, {"fsyncdir", l_fsyncdir}, {"isatty", l_isatty}, {"foreground", l_fg}, {"readdir", l_readdir},
     {"crc32", l_crc32}, {"zlib_version", l_ver}, {"write", l_write}, {"copystat", l_copystat}, {"deflate", l_deflate}, {"deflate_str", l_deflate_str}, {"inflate_str", l_inflate_str}, {"reader", l_reader}, {0, 0} };
+  luaL_newmetatable(L, BOX); lua_pushcfunction(L, box_gc); lua_setfield(L, -2, "__gc"); lua_pop(L, 1);
   luaL_newmetatable(L, READER); lua_pushcfunction(L, rd_gc); lua_setfield(L, -2, "__gc"); luaL_newlib(L, RM); lua_setfield(L, -2, "__index"); lua_pop(L, 1);
   luaL_newlib(L, F); return 1; }

@@ -1146,19 +1146,125 @@ static int parse_rel(char *p, struct relitems *r)
 }
 
 
+// (dialectsh: a zone in a date string, read here the same with every C library:
+// strptime's %Z skips any word on glibc and fails on musl. Read: UTC, GMT, UT
+// and Z; +HH[:MM[:SS]] or +HHMM; a name the zone in TZ gives that date and time,
+// standard or summer, which also picks that side of a repeated hour and then
+// holds as a fixed offset (as GNU date: "12:00 EST +1 month" stays -0500); the
+// US names of RFC 5322 4.3 (EST EDT CST CDT MST MDT PST PDT), which are fixed
+// offsets. A name of the zone that its clock does not show then (EST or EDT in
+// the gap of the change to summer time) is no zone there, as in GNU date.
+// *pp moves past it. 0: no zone there, -1: not a zone that fits, 1: the offset
+// *off in seconds east of UTC. nametz, when not 0, is
+// a second zone whose names are read too, as the offset they give that date:
+// the user's zone for date -u, which reads times without a zone as UTC.)
+static int zone_read(char **pp, struct tm *tm, char *str, long *off,
+  char *nametz)
+{
+  static const char rfc[] = "ESTEDTCSTCDTMSTMDTPSTPDT";
+  unsigned uu[3] = {0}, n = 0, nn = 0;
+  char *p = *pp, sign;
+  int k, i;
+
+  for (k = 0; isalpha(p[k]); k++);
+  if (k) {
+    *off = 0;
+    *pp = p+k;
+    if ((k == 1 && toupper(*p) == 'Z') || (k == 2 && !strncasecmp(p, "UT", 2))
+        || (k == 3 && (!strncasecmp(p, "UTC", 3) || !strncasecmp(p, "GMT", 3))))
+      return 1;
+    for (i = 0; i<2; i++) {
+      struct tm c = *tm;
+
+      c.tm_isdst = i;
+      if (mktime(&c) != -1 && c.tm_zone && strlen(c.tm_zone) == k
+          && !strncasecmp(c.tm_zone, p, k)) {
+        if (c.tm_hour != tm->tm_hour || c.tm_min != tm->tm_min) return -1;
+        *off = c.tm_gmtoff;
+        return 1;
+      }
+    }
+    // a name the zone has a day before or after, but not at this time
+    for (i = -1; i<2; i += 2) {
+      struct tm c = *tm;
+
+      c.tm_isdst = -1;
+      c.tm_mday += i;
+      if (mktime(&c) != -1 && c.tm_zone && strlen(c.tm_zone) == k
+          && !strncasecmp(c.tm_zone, p, k)) return -1;
+    }
+    for (i = 0; nametz && i<2; i++) {
+      struct tm c = *tm;
+
+      c.tm_isdst = i;
+      if (tz_mktime(nametz, &c) != -1 && c.tm_zone && strlen(c.tm_zone) == k
+          && !strncasecmp(c.tm_zone, p, k) && c.tm_hour == tm->tm_hour
+          && c.tm_min == tm->tm_min) {
+        *off = c.tm_gmtoff;
+        return 1;
+      }
+    }
+    for (i = 0; k == 3 && i<8; i++) if (!strncasecmp(p, rfc+3*i, 3)) {
+      *off = 3600L*((i&1)-5-i/2);
+      return 1;
+    }
+    *pp = p;
+    return 0;
+  }
+  if (*p != '+' && *p != '-') return 0;
+  sign = *p++;
+  p += strspn(p, " ");
+  if (!isdigit(*p)) return -1;
+  sscanf(p, "%9u%n : %9u%n : %9u%n", uu,&n,uu+1,&nn,uu+2,&nn);
+  if (n>2) {
+    uu[1] += uu[0]%100;
+    uu[0] /= 100;
+  }
+  if (n>nn) nn = n;
+  // Reject an invalid offset before a shorter date format can
+  // reinterpret the clock and signed number as relative items.
+  if (isdigit(p[nn]) || uu[2]>=60 || 3600ULL*uu[0]+60ULL*uu[1]+uu[2]>24*3600)
+    xvali_date(0, str);
+  *off = (sign == '-' ? -1 : 1)*(3600L*uu[0]+60L*uu[1]+uu[2]);
+  *pp = p+nn;
+
+  return 1;
+}
+
+// Where zone_read would stop: a word, or a sign and digits.
+static char *zone_end(char *p)
+{
+  if (isalpha(*p)) while (isalpha(*p)) p++;
+  else if (*p == '+' || *p == '-') {
+    for (p++; *p == ' ';) p++;
+    while (isdigit(*p) || *p == ':') p++;
+  }
+
+  return p;
+}
+
 // Parse date string (relative to current *t). Sets time_t and nanoseconds.
 void xparsedate(char *str, time_t *t, unsigned *nano, int endian)
+{
+  xparsedate_tz(str, t, nano, endian, 0);
+}
+
+// (dialectsh: xparsedate that also reads the zone names of nametz, a TZ value
+// with ":" for the default zone; date -u passes the zone it replaced by UTC)
+void xparsedate_tz(char *str, time_t *t, unsigned *nano, int endian,
+  char *nametz)
 {
   struct tm tm;
   struct relitems rel;
   time_t now = *t;
-  int len = 0, i = 0, tzchanged = 0, found = 0, hasdate = 0;
+  int len = 0, i = 0, tzchanged = 0, found = 0, hasdate = 0, zr;
   long long ll;
+  long off;
   // Formats with seconds come first. Posix can't agree on whether 12 digits
   // has year before (touch -t) or year after (date), so support both.
   // (dialectsh: then the forms GNU date also reads: openssl's notAfter, RFC 2822,
   // "Mar 10 2026", "10 Mar", "2026/03/10", "20260310")
-  char *s = str, *p, *oldtz = 0, *formats[] = {"%Y-%m-%d %T", "%Y-%m-%dT%T",
+  char *s = str, *p, *oldtz = 0, *zp, *z, fb[32], *formats[] = {"%Y-%m-%d %T", "%Y-%m-%dT%T",
     "%a %b %e %H:%M:%S %Z %Y", // date(1) output format in POSIX/C locale.
     "%H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d", "%H:%M", "%m%d%H%M",
     endian ? "%m%d%H%M%y" : "%y%m%d%H%M",
@@ -1166,7 +1272,8 @@ void xparsedate(char *str, time_t *t, unsigned *nano, int endian)
     "%Y-%m-%dT%H:%M", "%b %e %H:%M:%S %Y", "%a, %d %b %Y %T",
     "%a %d %b %Y %T", "%d %b %Y %T", "%a, %d %b %Y %H:%M", "%d %b %Y %H:%M",
     "%b %d, %Y", "%b %d %Y", "%d %b %Y", "%b %d", "%d %b",
-    "%Y/%m/%d %T", "%Y/%m/%d %H:%M", "%Y/%m/%d", "%Y%m%d"};
+    "%Y/%m/%d %T", "%Y/%m/%d %H:%M", "%Y/%m/%d", "%Y%m%d",
+    "%a %b %e %H:%M:%S %Y"}; // (dialectsh: asctime, local time)
 
   *nano = 0;
 
@@ -1199,11 +1306,25 @@ void xparsedate(char *str, time_t *t, unsigned *nano, int endian)
     }
     localtime_r(&now, &tm);
     tm.tm_hour = tm.tm_min = tm.tm_sec = 0;
-    tm.tm_isdst = -endian;
+    // (dialectsh: no side of a repeated hour preferred, for touch too: its
+    // endian 0 asked for standard time, which GNU touch does not)
+    tm.tm_isdst = -1;
     *nano = 0;
     memset(&rel, 0, sizeof(rel));
 
-    if ((p = strptime(s, formats[i], &tm))) {
+    // (dialectsh: the zone in date(1)'s output is read by zone_read, after the
+    // year, not by strptime's %Z)
+    zp = 0;
+    if ((z = strstr(formats[i], " %Z"))) {
+      snprintf(fb, sizeof(fb), "%.*s", (int)(z-formats[i]), formats[i]);
+      if ((p = strptime(s, fb, &tm))) {
+        while (isspace(*p)) p++;
+        zp = p;
+        p = zone_end(p);
+        p = (p == zp || !isspace(*p)) ? 0 : strptime(p, z+3, &tm);
+      }
+    } else p = strptime(s, formats[i], &tm);
+    if (p) {
       // Handle optional fractional seconds.
       if (*p == '.') {
         p++;
@@ -1229,52 +1350,24 @@ void xparsedate(char *str, time_t *t, unsigned *nano, int endian)
       }
       memset(&rel, 0, sizeof(rel));
 
-      // Handle optional Z or +HH[[:]MM] timezone
+      // Handle optional Z or +HH[[:]MM] timezone (dialectsh: or a zone name,
+      // and the zone inside date(1)'s output; zone_read says which)
       while (isspace(*p)) p++;
-      // (dialectsh: the zone names UTC and GMT, as coreutils takes them)
-      if ((!strncmp(p, "UTC", 3) || !strncmp(p, "GMT", 3)) && (!p[3] || isspace(p[3]))) {
+      if (zp) {
+        z = zone_end(zp);
+        if ((zr = zone_read(&zp, &tm, str, &off, nametz)) < 1 || zp != z) continue;
+      } else if ((zr = zone_read(&p, &tm, str, &off, nametz)) < 0) continue;
+      if (zr) {
         if (!tzchanged) {
           oldtz = getenv("TZ");
           if (oldtz) oldtz = xstrdup(oldtz);
           tzchanged = 1;
         }
-        setenv("TZ", "UTC0", 1);
-        p += 3;
-      } else if (*p && strchr("Z+-", *p)) {
-        unsigned uu[3] = {0}, n = 0, nn = 0;
-        char *tz = 0, sign = *p++;
-
-        if (sign == 'Z') tz = "UTC0";
-        else {
-          p += strspn(p, " ");
-          if (!isdigit(*p)) continue;
-          sscanf(p, "%9u%n : %9u%n : %9u%n", uu,&n,uu+1,&nn,uu+2,&nn);
-          if (n>2) {
-            uu[1] += uu[0]%100;
-            uu[0] /= 100;
-          }
-          if (n>nn) nn = n;
-          // Reject an invalid offset before a shorter date format can
-          // reinterpret the clock and signed number as relative items.
-          if (isdigit(p[nn]) || uu[2]>=60 ||
-              3600ULL*uu[0]+60ULL*uu[1]+uu[2]>24*3600)
-            xvali_date(0, str);
-          // The TZ reader needs minutes below 60 even for offsets like +1260.
-          uu[0] += uu[1]/60;
-          uu[1] %= 60;
-
-          // flip sign because POSIX UTC offsets are backwards
-          sprintf(tz = libbuf, "UTC%c%02u:%02u:%02u", "+-"[sign=='+'],
-            uu[0], uu[1], uu[2]);
-          p += nn;
-        }
-
-        if (!tzchanged) {
-          oldtz = getenv("TZ");
-          if (oldtz) oldtz = xstrdup(oldtz);
-          tzchanged = 1;
-        }
-        if (tz) setenv("TZ", tz, 1);
+        // flip sign because POSIX UTC offsets are backwards
+        if (!off) strcpy(libbuf, "UTC0");
+        else sprintf(libbuf, "UTC%c%02ld:%02ld:%02ld", "+-"[off>0],
+          labs(off)/3600, labs(off)/60%60, labs(off)%60);
+        setenv("TZ", libbuf, 1);
       }
 
       if (parse_rel(p, &rel)) {

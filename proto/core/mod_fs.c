@@ -86,6 +86,11 @@ static int l_rename(lua_State *L) { return pk(L, rename(ckpath(L, 1), ckpath(L, 
 #include <pwd.h>
 #include <grp.h>
 #include "modio.h"
+// Bionic has copy_file_range from API level 34: a build for an older level reads and writes (dfs.copy). It is not
+// made by syscall(): an app's seccomp filter on an older Android may not allow it, and that filter kills the process
+#if defined(__ANDROID__) && __ANDROID_API__ < 34
+static ssize_t copy_file_range(int i, off64_t *io, int o, off64_t *oo, size_t n, unsigned f) { (void)i; (void)io; (void)o; (void)oo; (void)n; (void)f; errno = ENOSYS; return -1; }
+#endif
 #define HELD "dsh.dfs.held"
 #define FDLOW 512
 // fd AT_FDCWD: the plain form, name is the whole path. ref: the entry the name led to when it was held (O_PATH, not

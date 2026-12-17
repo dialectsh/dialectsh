@@ -36,7 +36,9 @@ return function(T)
   -- typed cells from text ------------------------------------------------------------------------------------------
   local function toint(s) if find(s, "^[-+]?%d+$") then local n = tonumber(s) if math.type(n) == "integer" then return n end end return nil end
   local function tofloat(s)
-    if find(s, "^[-+]?%d*%.?%d+[eE][-+]?%d+$") or find(s, "^[-+]?%d+%.?%d*[eE][-+]?%d+$") or find(s, "^[-+]?%d*%.%d+$") or find(s, "^[-+]?%d+%.%d*$") then return tonumber(s) + 0.0 end
+    -- (split at the digits and dots, each part matched alone: linear in the length)
+    local m, ex = s:match("^([-+]?[%d.]*)(.*)$")
+    if find(m, "%d") and not find(m, "%..*%.") and ((ex == "" and find(m, ".", 1, true)) or find(ex, "^[eE][-+]?%d+$")) then return tonumber(s) + 0.0 end
     return nil
   end
   -- the words a float column also takes

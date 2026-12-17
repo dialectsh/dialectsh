@@ -31,6 +31,35 @@ GLOBALS(
   void *ic;
 )
 
+#if !defined(__GLIBC__)
+// dialectsh: another C library (musl) writes '*' for a character the target
+// can't hold, counts it in iconv()'s positive return and goes on, so the data
+// is lost without an error. Without a //SUFFIX, convert one character at a
+// time (the input given a byte more until it holds a whole one) and report a
+// substituted character as glibc does: EILSEQ, input and output left before it
+static size_t strict_iconv(char **in, size_t *inlen, char **out, size_t *outlen)
+{
+  while (*inlen) {
+    char *i, *o;
+    size_t k = 0, il, ol, r;
+
+    do {
+      i = *in, o = *out, il = ++k, ol = *outlen;
+      errno = 0;
+      r = iconv(TT.ic, &i, &il, &o, &ol);
+    } while (r == (size_t)-1 && errno == EINVAL && k < *inlen);
+    if (r == (size_t)-1) return r;
+    if (r) {
+      errno = EILSEQ;
+      return -1;
+    }
+    *inlen -= i-*in;
+    *in = i, *out = o, *outlen = ol;
+  }
+  return 0;
+}
+#endif
+
 // dialectsh: as GNU iconv, input that can't be converted stops the
 // conversion with a diagnostic (status 1); -c drops it and goes on, but the
 // status is still 1; a sequence cut by the end of the input is an error
@@ -53,6 +82,10 @@ static void do_iconv(int fd, char *name)
 
     outlen = 2048;
     errno = 0;
+#if !defined(__GLIBC__)
+    if (!strstr(TT.t, "//")) r = strict_iconv(&in, &inlen, &out, &outlen);
+    else
+#endif
     r = iconv(TT.ic, &in, &inlen, &out, &outlen);
     e = errno;
     pos += in-toybuf;

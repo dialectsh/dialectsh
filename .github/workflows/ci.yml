@@ -195,6 +195,41 @@ jobs:
           name: check-logs-tumbleweed-${{ matrix.build }}-${{ matrix.cc }}
           path: proto/build/check-logs/
 
+  # Android (Bionic): COMPILE-ONLY. Cross builds with the runner's NDK (ANDROID_NDK_LATEST_HOME) for API level 30,
+  # x86_64 and aarch64, PIE and static; then the binary's ELF header and needed libraries are printed. No test runs:
+  # there is no emulator or device here, and the binaries have never been run on Android.
+  android:
+    name: ${{ matrix.build }} build, NDK clang, Android ${{ matrix.target }} API 30 (compile only)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [x86_64, aarch64]
+        build: [release, static release]
+        include:
+          - { build: release, static: "" }
+          - { build: static release, static: "-static" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Toolchain
+        run: |
+          echo "NDK: $ANDROID_NDK_LATEST_HOME"
+          grep Pkg.Revision "$ANDROID_NDK_LATEST_HOME/source.properties"
+          "$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" --version | head -n 1
+      - name: Build (compile and link only)
+        working-directory: proto
+        env:
+          DSH_RELEASE: "1"
+        run: |
+          ulimit -u 9000
+          N="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          # HOSTCC builds the build's own tools (stage-0 Lua, awk's maketab), which run here
+          HOSTCC=gcc CC="$N/${{ matrix.target }}-linux-android30-clang" ./build.sh ${{ matrix.static }}
+          "$N/llvm-readelf" -h build/dialectsh | grep -E 'Class|Machine|Type'
+          "$N/llvm-readelf" -d build/dialectsh | grep -E 'NEEDED|FLAGS' || echo "no dynamic section (static)"
+          ls -l build/dialectsh
+
   # The compatibility suites (POSIX sh corpus, bash, zsh, make, just, ninja, task, jq, nu, awk and the utilities
   # against recorded reference observations) live in the separate repository dialectsh/dialectsh-tests, which also
   # holds the borrowed upstream test material. This job checks it out at a pinned commit next to this checkout,

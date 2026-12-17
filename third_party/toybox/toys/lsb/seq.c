@@ -31,6 +31,21 @@ GLOBALS(
   int precision, buflen;
 )
 
+// dialectsh: %a and %A as glibc writes a long double on x86-64 (0x8p-3 for 1)
+// on every C library (dsh_fmt_La, core/compat.c): the conversion START..CONV
+// of N, allocated
+static char *hexld(char *start, char *conv, long double n)
+{
+  char *spec = xmprintf("%.*s", (int)(conv-start+1), start), *s;
+  int len = dsh_fmt_La(0, 0, spec, n);
+
+  if (len < 0) perror_exit("seq");
+  dsh_fmt_La(s = xmalloc(len+1), len+1, spec, n);
+  free(spec);
+
+  return s;
+}
+
 // Keep the full precision of first + index * step through printf. Rounding
 // each scaled term independently changes decimal ties in either direction.
 static void formatted_seq(char **args)
@@ -39,13 +54,17 @@ static void formatted_seq(char **args)
     last = strtold(args[2], 0), n = first, prev = first;
   char *start, *spec = next_printf(TT.f, &start), *conv, *fmt;
   unsigned long long i = 0;
+  int hex;
 
   if (!spec) error_exit("bad -f no %%f");
   conv = spec+(*spec=='L');
   if (stridx("aAeEfFgG", *conv)<0 || next_printf(conv+1, 0))
     error_exit("bad -f '%s'@%d", TT.f, (int)(conv-TT.f+1));
   if (step>0 ? first>last : first<last) return;
-  fmt = xmprintf("%.*sL%s", (int)(spec-TT.f), TT.f, conv);
+  hex = *conv=='a' || *conv=='A';
+  // dialectsh: with %a, the text around the conversion takes its string
+  if (hex) fmt = xmprintf("%.*s%%s%s", (int)(start-TT.f), TT.f, conv+1);
+  else fmt = xmprintf("%.*sL%s", (int)(spec-TT.f), TT.f, conv);
   for (;;) {
     int past = step>0 ? n>last : n<last;
 
@@ -53,7 +72,8 @@ static void formatted_seq(char **args)
     // endpoint and its printed value differs from the preceding one.
     if (past) {
       char *field = xmprintf("%.*sL%c", (int)(spec-start), start, *conv);
-      char *a = xmprintf(field, n), *b = xmprintf(field, prev), *end;
+      char *a = hex ? hexld(start, conv, n) : xmprintf(field, n),
+        *b = hex ? hexld(start, conv, prev) : xmprintf(field, prev), *end;
       int emit = strtold(a, &end)==last && !*end && strcmp(a, b);
 
       free(field);
@@ -62,7 +82,12 @@ static void formatted_seq(char **args)
       if (!emit) break;
     }
     if (i) xprintf("%s", TT.s);
-    xprintf(fmt, n);
+    if (hex) {
+      char *h = hexld(start, conv, n);
+
+      xprintf(fmt, h);
+      free(h);
+    } else xprintf(fmt, n);
     if (past) break;
     prev = n;
     i++;

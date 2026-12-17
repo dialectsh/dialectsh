@@ -2317,8 +2317,11 @@ end
 local function durlarge() fail("nu::shell::error", "duration too large", "duration too large") end
 local MICRO = {["\194\181s"]="us", ["\206\188s"]="us"}
 -- one duration term, 1.5sec or 1e3ms (no blank): nu's units are case-sensitive, µs and μs are us
+-- (a number text is split at its digits and dots and each part matched alone: no backtracking, linear in its length)
 local function durterm(term)
-  local num, unit = term:match("^([+-]?%d*%.?%d*[eE][+-]?%d+)(%a%S*)$")
+  local m, rest = term:match("^([+-]?[%d.]*)(.*)$")
+  local ex, unit = rest:match("^([eE][+-]?%d+)(%a%S*)$")
+  local num = ex and not m:find("%..*%.") and m .. ex or nil
   if not num then num, unit = term:match("^([+-]?[%d.]+)(%S+)$") end
   if not num or not tonumber(num) then return nil end
   local k = R.pure("units").UNITS[MICRO[unit] or unit]
@@ -2327,7 +2330,8 @@ local function durterm(term)
 end
 -- a duration text: a number alone (nanoseconds, float syntax, no blanks), or terms like 1sec separated by blanks, summed
 local function durtext(x)
-  if x:match("^[+-]?%d+%.?%d*$") or x:match("^[+-]?%d*%.?%d+$") or x:match("^[+-]?%d*%.?%d+[eE][+-]?%d+$") or x:match("^[+-]?%d+%.[eE][+-]?%d+$") then
+  local m, ex = x:match("^([+-]?[%d.]*)(.*)$")
+  if m:find("%d") and not m:find("%..*%.") and (ex == "" or ex:find("^[eE][+-]?%d+$")) then
     local n = tonumber(x) if n then return N.dur(trunc(n + 0.0)) end
   end
   local t = x:match("^%s*(.-)%s*$")
@@ -2502,7 +2506,8 @@ def("to csv", {ins="stream", flags={noheaders={short="n"}, separator={short="s",
 def("to tsv", {ins="stream", flags={noheaders={short="n"}}, out="value"}, function(S, inp, a, f) return tocsv2(inp, "\t", f.noheaders) end)
 local function infer(s)
   local n = s:match("^-?%d+$") and math.tointeger(tonumber(s)) if n then return n end
-  if s:match("^-?%d+%.%d+$") or s:match("^-?%d+%.?%d*[eE][+-]?%d+$") then return tonumber(s) + 0.0 end
+  local ip, fr, ex = s:match("^(-?%d+)(%.?%d*)(.*)$")
+  if ip and ((ex == "" and #fr > 1) or (ex:find("^[eE][+-]?%d+$"))) then return tonumber(s) + 0.0 end
   if s:match("^[-+]?%d+$") then return tonumber(s) + 0.0 end
   local l = s:lower():gsub("^%+", "")
   if l == "nan" or l == "-nan" then return 0.0 / 0.0 elseif l == "inf" or l == "infinity" then return math.huge elseif l == "-inf" or l == "-infinity" then return -math.huge end

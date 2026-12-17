@@ -179,6 +179,8 @@ void xsignal_flags(int signal, void *handler, int flags);
 void xsignal(int signal, void *handler);
 time_t xvali_date(struct tm *tm, char *str);
 void xparsedate(char *str, time_t *t, unsigned *nano, int endian);
+void xparsedate_tz(char *str, time_t *t, unsigned *nano, int endian,
+  char *nametz);
 char *xgetdelim(FILE *fp, int delim);
 char *xgetline(FILE *fp);
 time_t xmktime(struct tm *tm, int utc);

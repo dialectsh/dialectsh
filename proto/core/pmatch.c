@@ -14,7 +14,12 @@
 #include <ctype.h>
 #include "pmatch.h"
 
-typedef struct { int fl, mb; } Pm;
+// depth: the matcher's recursion (a group, a star's rest), bounded so that a pattern made of thousands of nested
+// groups or stars is no match rather than the end of the stack
+typedef struct { int fl, mb, depth; } Pm;
+#ifndef PMDEPTH
+#define PMDEPTH 10000
+#endif
 // one character at *s (before e): its code, and *s moves past it
 static int ch(const Pm *m, const char **s, const char *e) {
   const unsigned char *u = (const unsigned char *)*s;
@@ -83,20 +88,26 @@ static int bracket(const Pm *m, const char *p, const char *e, int c) {
 // a group is scanned as glibc scans it: a bracket runs to the first ']' (classes and backslashes are not looked
 // at), only a ( after one of ?*+@! nests, and | separates at the group's own level. bash.lua writes patterns so
 // (egesc). Returns the ')' that closes the group whose '(' is at p, or 0
+// (a count of the groups open inside it, not a recursion: any depth of nesting)
 static const char *grend(const char *p, const char *pe) {
+  size_t d = 0;
   for (const char *q = p + 1; q < pe; q++) {
     if (*q == '[') {
       q++; if (q < pe && (*q == '!' || *q == '^')) q++;
       if (q < pe && *q == ']') q++;
       while (q < pe && *q != ']') q++;
       if (q >= pe) return 0;
-    } else if (strchr("?*+@!", *q) && q + 1 < pe && q[1] == '(') {
-      q = grend(q + 1, pe); if (!q) return 0;
-    } else if (*q == ')') return q;
+    } else if (strchr("?*+@!", *q) && q + 1 < pe && q[1] == '(') { d++; q++; }
+    else if (*q == ')') { if (!d) return q; d--; }
   }
   return 0;
 }
-static int pm(Pm *m, const char *p, const char *pe, const char *s, const char *se, const char *s0);
+static int pm1(Pm *m, const char *p, const char *pe, const char *s, const char *se, const char *s0);
+// pm: does p..pe take s..se whole (pm1's "no, nor from any later start" is a no here)
+static int pm(Pm *m, const char *p, const char *pe, const char *s, const char *se, const char *s0) {
+  if (m->depth >= PMDEPTH) return 0;
+  m->depth++; int r = pm1(m, p, pe, s, se, s0); m->depth--; return r > 0;
+}
 // does one of the |-separated patterns in a..b (inside a group) take s..se whole?
 static int alts(Pm *m, const char *a, const char *b, const char *s, const char *se, const char *s0) {
   const char *x = a;
@@ -111,7 +122,12 @@ static int alts(Pm *m, const char *a, const char *b, const char *s, const char *
   return 0;
 }
 // the group op(a..b) followed by the pattern r..pe, against s..se
+static int group1(Pm *m, int op, const char *a, const char *b, const char *r, const char *pe, const char *s, const char *se, const char *s0);
 static int group(Pm *m, int op, const char *a, const char *b, const char *r, const char *pe, const char *s, const char *se, const char *s0) {
+  if (m->depth >= PMDEPTH) return 0;
+  m->depth++; int h = group1(m, op, a, b, r, pe, s, se, s0); m->depth--; return h;
+}
+static int group1(Pm *m, int op, const char *a, const char *b, const char *r, const char *pe, const char *s, const char *se, const char *s0) {
   if ((op == '?' || op == '*') && pm(m, r, pe, s, se, s0)) return 1;
   if (op == '!') {
     for (const char *k = s; k <= se; k++) {
@@ -147,7 +163,11 @@ static int group(Pm *m, int op, const char *a, const char *b, const char *r, con
   }
   return 0;
 }
-static int pm(Pm *m, const char *p, const char *pe, const char *s, const char *se, const char *s0) {
+// 1: p..pe takes s..se; 0: it does not; -1: it does not, nor would it from any later s. A star tries each start for
+// the rest; when the rest reaches a later star through characters of fixed width (no group) and that star has tried
+// every start to the end, an earlier start is no better: -1 ends the earlier star's loop too, so that *a*a*a…*b
+// costs a product of lengths, not a power (the plain loop below; a group's matches stay 0 or 1)
+static int pm1(Pm *m, const char *p, const char *pe, const char *s, const char *se, const char *s0) {
   while (p < pe) {
     if ((m->fl & DSH_FNM_EXTMATCH) && p + 1 < pe && p[1] == '(' && strchr("?*+@!", *p)) {
       const char *c = grend(p + 1, pe);
@@ -175,9 +195,13 @@ static int pm(Pm *m, const char *p, const char *pe, const char *s, const char *s
         for (const char *k = s; k < end; ch(m, &k, se)) if (pm(m, p, pe, k, se, s0)) return 1;
         return 0;
       }
+      if (m->depth >= PMDEPTH) return 0;
+      m->depth++;
       for (const char *k = s; ; ) {
-        if (pm(m, p, pe, k, se, s0)) return 1;
-        if (k >= se || ((m->fl & FNM_PATHNAME) && *k == '/')) return 0;
+        int r = pm1(m, p, pe, k, se, s0);
+        if (r) { m->depth--; return r; }
+        if (k >= se) { m->depth--; return -1; }
+        if ((m->fl & FNM_PATHNAME) && *k == '/') { m->depth--; return 0; }
         ch(m, &k, se);
       }
     }
@@ -202,7 +226,7 @@ static int pm(Pm *m, const char *p, const char *pe, const char *s, const char *s
   return s == se;
 }
 int dsh_fnmatch(const char *p, const char *s, int fl) {
-  Pm m = {fl, MB_CUR_MAX > 1};
+  Pm m = {fl, MB_CUR_MAX > 1, 0};
   if (m.mb && (mbstowcs(0, p, 0) == (size_t)-1 || mbstowcs(0, s, 0) == (size_t)-1)) m.mb = 0;
   return pm(&m, p, p + strlen(p), s, s + strlen(s), s) ? 0 : FNM_NOMATCH;
 }

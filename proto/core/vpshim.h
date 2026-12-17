@@ -37,3 +37,6 @@
 #define unsetenv vp_unsetenv
 #define sigaction(a,b,c) (0)
 #define abort() vp_exit(134)
+// rand() and srand() (dsh_random), printf's %a (dsh_fmt_a) and, with another C library than glibc, strftime:
+// dialectsh's own, with glibc's results (core/compat.c)
+#include "compat.h"

@@ -15,15 +15,14 @@
 #include <sys/stat.h>
 #include <locale.h>
 #include "vpshim.h"
+// the vendored regex (third_party/freebsd-regex/include/regex.h, first on the include path): the same matches on every
+// C library, REG_STARTEND included. A utility's compiled expressions are owned by its strand (core/vp.c)
 #include <regex.h>
 #define regcomp vp_regcomp
 #define regfree vp_regfree
-// REG_STARTEND (glibc, the BSDs): a match bounded by pmatch[0], from an offset, as toybox's grep and sed search on
-// along a line. A C library without it (musl) gets vp_regexec, which matches the bounded part on its own (core/vp.c)
-#ifndef REG_STARTEND
-#define REG_STARTEND DSH_REG_STARTEND
+// regexec, but a match the engine gave up (REG_ESPACE: a back-reference past its budget) ends the utility, status 2
+int vp_regexec(const regex_t *re, const char *s, size_t n, regmatch_t *m, int fl);
 #define regexec vp_regexec
-#endif
 #include <iconv.h>
 #define iconv_open(t,f) ((iconv_t)vp_iconv_open(t,f))
 #define iconv_close(c) vp_iconv_close(c)
@@ -96,9 +95,20 @@ struct iovec; ssize_t vp_writev(int, const struct iovec*, int);
 #define execvp(a,b) (errno=ENOSYS,-1)
 #define execve(a,b,c) (errno=ENOSYS,-1)
 #define execv(a,b) (errno=ENOSYS,-1)
+// Bionic has pwritev2 from API level 33 (dd's append to an inherited output); built for an older level, that write fails
+#if defined(__ANDROID__) && __ANDROID_API__ < 33
+#define pwritev2(f,v,n,o,fl) (errno=ENOSYS,(ssize_t)-1)
+#endif
 #define fork() (errno=ENOSYS,-1)
 #define vfork() (errno=ENOSYS,-1)
 #define basename tb_basename
+// Bionic's libgen.h maps basename to its own name (__posix_basename): it is read first, so the shim's name wins
+#if defined(__BIONIC__)
+#include <libgen.h>
+#undef basename
+#define basename tb_basename
+char *basename(char *);
+#endif
 // strftime with glibc's ^ flag where the C library lacks it (date +%^b)
 #include "compat.h"
 // local time in the applet's own zone (its TZ, core/tz.c): setenv("TZ") and tzset change only this applet's

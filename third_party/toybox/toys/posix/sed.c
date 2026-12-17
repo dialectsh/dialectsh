@@ -283,7 +283,7 @@ static regex_t nul_regex;
 // (dialectsh: match from offset start of line with the text before it in view,
 // so \b, \B, \< and \> after a first s///g match see the character before it;
 // offsets come back relative to line+start. Needs REG_STARTEND with an offset,
-// which glibc has; elsewhere the rest of the line alone, as toybox did)
+// which dialectsh's one regex engine has on every C library)
 static int sed_regexec_at(regex_t *reg, char *line, long start, long len,
   regmatch_t *match, int mflags)
 {
@@ -300,7 +300,6 @@ static int sed_regexec_at(regex_t *reg, char *line, long start, long len,
   }
   if (!match) return regexec0(reg, line, len, 0, 0, 0);
 
-#ifdef __GLIBC__
   int i, rc;
 
   match[0].rm_so = start;
@@ -311,9 +310,6 @@ static int sed_regexec_at(regex_t *reg, char *line, long start, long len,
     match[i].rm_eo -= start;
   }
   return 0;
-#else
-  return regexec0(reg, line+start, len-start, 10, match, mflags);
-#endif
 }
 
 // Extend allocation to include new string, with newline between if newlen<0

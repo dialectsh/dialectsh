@@ -780,7 +780,7 @@ BB.read = function(S, a)
       elseif c == "n" or c == "N" then -- (a count from 0 to INT_MAX)
         local v = arg() or "" nchars = (match(v, "^%s*%+?%d+%s*$") or match(v, "^%s*%-0+%s*$")) and tointeger(tonumber(v)) nchars = nchars and math.abs(nchars) exact = exact or c == "N"
         if not nchars or nchars > 2147483647 then say(S, "read: " .. v .. ": " .. (match(v, "^0x") and "invalid hex number" or "invalid number")) return 1 end
-      elseif c == "t" then local t = arg() local sg, ds = match(tostring(t), "^([+-]?)(%d*%.?%d*)$")
+      elseif c == "t" then local t = arg() local sg, ds = match(tostring(t), "^([+-]?)([%d.]*)$") if ds and find(ds, "%..*%.") then ds = nil end
         timeout = ds and (tonumber(ds) or (match(ds, "^%.?$") and 0)) or nil
         if timeout and sg == "-" and timeout > 0 then timeout = nil end
         if not timeout then say(S, "read: " .. tostring(t) .. ": invalid timeout specification") return 1 end
@@ -817,7 +817,7 @@ BB.read = function(S, a)
     if not ok then if type(e) == "table" and e.ro then return fail() end error(e, 0) end
   end
   -- (no -t: TMOUT, a number above 0, is the timeout)
-  if timeout == nil then local tm = R.get(S, "TMOUT") local v = tm and match(tm, "^%+?%d*%.?%d*$") and tonumber((gsub(tm, "^%+", "")))
+  if timeout == nil then local tm = R.get(S, "TMOUT") local v = tm and match(tm, "^%+?[%d.]*$") and not find(tm, "%..*%.") and tonumber((gsub(tm, "^%+", "")))
     if v then v = math.floor(v * 1e6 + 1e-6) / 1e6 end if v and v > 0 then timeout = v end end
   -- (-t 0: whether input is there, before any name is looked at)
   if timeout == 0 then
@@ -2741,7 +2741,8 @@ function X.histreplace(f, text)
 -- entries appended to a history file (made 0600 when it is not there, bash)
 function X.histappend(f, text)
   f = histreal(f)
-  local fd = R.open(R.cur, f, "a") if not fd then fd = R.open(R.cur, f, "p") end if not fd then return nil end
+  -- (a new file is made private, O_EXCL; one that is there is appended to)
+  local fd if not vp.stat(f) then fd = R.open(R.cur, f, "p") end if not fd then fd = R.open(R.cur, f, "a") end if not fd then return nil end
   local ok = vp.write(fd, text) ~= nil vp.close(fd) return ok end
 -- the file cut to its last n entries (a #<seconds> line goes with the entry after it), through X.histreplace
 function X.histcut(S, f, n)

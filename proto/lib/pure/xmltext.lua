@@ -115,8 +115,11 @@ function X.parse(s, B)
       elseif find(s, NAME, p + 1) then ks[#ks + 1] = element()
       else bad("'<' that starts no tag (write &lt;)") end end
     -- adjacent text (text, a reference, CDATA) is one string
-    local o = {}
-    for _, k in ipairs(ks) do if type(k) == "string" and type(o[#o]) == "string" then o[#o] = o[#o] .. k elseif k ~= "" then o[#o + 1] = k end end
+    -- (each run joined once: appending piece by piece copies the run so far each time)
+    local o, run = {}, nil
+    local function flush() if run then o[#o + 1] = #run == 1 and run[1] or table.concat(run) run = nil end end
+    for _, k in ipairs(ks) do if type(k) == "string" then if k ~= "" then run = run or {} run[#run + 1] = k end else flush() o[#o + 1] = k end end
+    flush()
     depth = depth - 1
     return B.elem(nm, attrs, o) end
   while true do

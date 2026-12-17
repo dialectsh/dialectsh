@@ -214,7 +214,7 @@ struct cut_data {
 };
 
 struct date_data {
-  char *s, *r, *I, *D, *d;
+  char *s, *r, *I, *D, *d, *utz;
 
   unsigned nano;
 };

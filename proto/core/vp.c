@@ -21,6 +21,11 @@
 #include <spawn.h>
 #include <glob.h>
 #include <fnmatch.h>
+// strftime as glibc's off glibc; realpath and ttyname through this thread's fd table on Bionic
+#include "compat.h"
+#if defined(__ANDROID__)
+#include <android/fdsan.h>
+#endif
 // extended patterns: glibc's fnmatch has them (FNM_EXTMATCH); with another C library, or -DDSH_OWN_FNMATCH=1, dsh's own matcher (pmatch.c)
 #if defined(FNM_EXTMATCH) && !DSH_OWN_FNMATCH
 #define FNM_EXT FNM_EXTMATCH
@@ -209,10 +214,22 @@ static ssize_t sf_badw(void*c,const char*b,size_t n){ (void)c; (void)b; (void)n;
 static FILE *sfb[3]; static int sfnomem; // sfnomem (DSH_TESTNOMEM=stream, tests only): a utility gets no stream
 static ssize_t sfb_w(void*c,const char*b,size_t n){ ssize_t r; do r=write((int)(intptr_t)c,b,n); while(r<0&&errno==EINTR); return r; }
 static ssize_t sfb_r(void*c,char*b,size_t n){ ssize_t r; do r=read((int)(intptr_t)c,b,n); while(r<0&&errno==EINTR); return r; }
-static void sfbinit(void){ for(int i=0;i<3;i++){ cookie_io_functions_t io={0}; if(i) io.write=sfb_w; else io.read=sfb_r; sfb[i]=fopencookie((void*)(intptr_t)i,i?"w":"r",io);
+// a stream of these calls: read (cookier) or write (cookiew; bad: writes fail, sf_badw)
+#if defined(__BIONIC__)
+// Bionic has no fopencookie; its funopen (BSD) takes the same calls with int counts
+static int sfb_ri(void*c,char*b,int n){ return (int)sfb_r(c,b,(size_t)n); }
+static int sfb_wi(void*c,const char*b,int n){ return (int)sfb_w(c,b,(size_t)n); }
+static int sf_badwi(void*c,const char*b,int n){ return (int)sf_badw(c,b,(size_t)n); }
+static FILE *cookier(void*c){ return funopen(c,sfb_ri,0,0,0); }
+static FILE *cookiew(void*c,int bad){ return funopen(c,0,bad?sf_badwi:sfb_wi,0,0); }
+#else
+static FILE *cookier(void*c){ cookie_io_functions_t io={0}; io.read=sfb_r; return fopencookie(c,"r",io); }
+static FILE *cookiew(void*c,int bad){ cookie_io_functions_t io={0}; io.write=bad?sf_badw:sfb_w; return fopencookie(c,"w",io); }
+#endif
+static void sfbinit(void){ for(int i=0;i<3;i++){ sfb[i]=i?cookiew((void*)(intptr_t)i,0):cookier((void*)(intptr_t)i);
     if(!sfb[i]){ static const char e[]="dialectsh: not enough memory\n"; ssize_t w=write(2,e,sizeof e-1); (void)w; _exit(2); } setvbuf(sfb[i],0,_IONBF,0); } }
 static FILE *sf(int i){ Vp*v=vp_cur; if(!v->f[i]&&!(sfnomem&&v->kind==K_APPLET)){ v->f[i]=fdopen(i,i?"w":"r");
-    if(!v->f[i]&&i){ cookie_io_functions_t io={0}; io.write=sf_badw; v->f[i]=fopencookie(0,"w",io); }
+    if(!v->f[i]&&i) v->f[i]=cookiew(0,1);
     if(!v->f[i]) v->f[i]=fopen("/dev/null","w"); /* unreadable standard input: reading must fail, not look empty */ if(v->f[i]&&i==2) setvbuf(v->f[i],0,_IONBF,0);}
   if(!v->f[i]){ if(v->kind==K_APPLET&&!v->closing&&v->argv&&v->argv[0]){ dprintf(2,"%s: not enough memory\n",v->argv[0]); vp_exit(errstat(v->argv[0])); } return sfb[i]; }
   return v->f[i]; }
@@ -374,13 +391,15 @@ static int popen_(int at,const char*shown,const char*p,int fl,int m){ char base[
 static int shown(int fl){ return policy&&vp_cur&&vp_cur->kind==K_APPLET&&!(fl&O_PATH); }
 int vp_isown(int fd); // a runtime-owned object (vp_ownobj): never opened for a script by a path
 static FILE*fown(FILE*f){ if(f&&vp_isown(fileno(f))){ fclose(f); errno=EACCES; return 0; } return f; }
-int vp_open(const char*p,int fl,...){ int m=0; if(fl&O_CREAT){ va_list a; va_start(a,fl); m=va_arg(a,int); va_end(a); } int c=vcmdline(p,fl); if(c>=0) return c; const char*p0=p; char vb[PATH_MAX]; p=openpath(AT_FDCWD,p,vb,fl); if(!p&&!shown(fl)) return -1; int d=endpoint(p);
+// a strand's /proc/PID/cmdline (vcmdline) is made, not opened: a utility's open of it is still asked about
+static int cmdlineask(int c,const char*p,int fl){ if(c>=0&&shown(fl)&&askopen(p,p,"<",0)){ close(c); errno=EACCES; return -1; } return c; }
+int vp_open(const char*p,int fl,...){ int m=0; if(fl&O_CREAT){ va_list a; va_start(a,fl); m=va_arg(a,int); va_end(a); } int c=vcmdline(p,fl); if(c>=0) return cmdlineask(c,p,fl); const char*p0=p; char vb[PATH_MAX]; p=openpath(AT_FDCWD,p,vb,fl); if(!p&&!shown(fl)) return -1; int d=endpoint(p);
   if(d>=0) return vp_ownobj(fcntl(d,F_DUPFD_CLOEXEC,3)); if(shown(fl)) return vp_ownobj(popen_(AT_FDCWD,p0,p,fl,m)); return vp_ownobj(open(p,fl|O_CLOEXEC,m)); }
 // an open the policy is asked about even for a directory read: sync -f DIR acts on what holds it
 int vp_openask(const char*p,int fl){ forceask=1; int fd=vp_open(p,fl); int e=errno; forceask=0; errno=e; return fd; }
 // for C modules of Lua utilities
 int vp_sopen(const char*p,int fl,int m){ const char*p0=p; char vb[PATH_MAX]; p=openpath(AT_FDCWD,p,vb,fl); if(!p&&!policy) return -1; if(policy&&!vp_cur){ errno=EACCES; return -1; } /* no strand to ask for: refused */ return vp_ownobj(policy?popen_(AT_FDCWD,p0,p,fl,m):open(p,fl|O_CLOEXEC,m)); }
-int vp_openat(int at,const char*p,int fl,...){ int m=0; if(fl&O_CREAT){ va_list a; va_start(a,fl); m=va_arg(a,int); va_end(a); } int c=vcmdline(p,fl); if(c>=0) return c; const char*p0=p; char vb[PATH_MAX]; p=openpath(at,p,vb,fl); if(!p&&!shown(fl)) return -1;
+int vp_openat(int at,const char*p,int fl,...){ int m=0; if(fl&O_CREAT){ va_list a; va_start(a,fl); m=va_arg(a,int); va_end(a); } int c=vcmdline(p,fl); if(c>=0) return cmdlineask(c,p,fl); const char*p0=p; char vb[PATH_MAX]; p=openpath(at,p,vb,fl); if(!p&&!shown(fl)) return -1;
   if(shown(fl)){ char f[PATH_MAX]; if(!p||*p=='/'||at==AT_FDCWD||fdpath(at,f)||strlen(f)+strlen(p)+2>PATH_MAX) return vp_ownobj(popen_(at,p0,p,fl,m)); strcat(f,"/"); strcat(f,p); return vp_ownobj(popen_(at,f,p,fl,m)); }
   return vp_ownobj(openat(at,p,fl,m)); }
 FILE *vp_fopen(const char*p,const char*m){ const char*p0=p; char vb[PATH_MAX]; p=openpath(AT_FDCWD,p,vb,strchr(m,'x')?O_CREAT|O_EXCL:0); if(!p&&!shown(0)) return 0; int d=endpoint(p); if(d>=0){ int n=vp_ownobj(fcntl(d,F_DUPFD_CLOEXEC,3)); return n<0?0:vp_track(fdopen(n,m));}
@@ -526,10 +545,17 @@ static int vtrows(PsRow**rp,int**own,int n,int*cap){ if(!vt||vtme<0) return n; u
 // our own memfds (the strand table, the policy copy, a strand's state for its process) are not the user's files: a
 // file size limit the shell was started under must not kill it over them. Around such a write SIGXFSZ is ignored and
 // the soft limit raised as far as the hard one goes; past the hard one the write fails (EFBIG) and the caller copes
-typedef struct { struct sigaction sa; struct rlimit rl; int on, raised; } Fsz;
-static void fszon(Fsz*g){ g->on=g->raised=0; if(getrlimit(RLIMIT_FSIZE,&g->rl)||g->rl.rlim_cur==RLIM_INFINITY) return; g->on=1;
-  struct sigaction ig={0}; ig.sa_handler=SIG_IGN; sigaction(SIGXFSZ,&ig,&g->sa); if(g->rl.rlim_cur!=g->rl.rlim_max){ struct rlimit r={g->rl.rlim_max,g->rl.rlim_max}; g->raised=!setrlimit(RLIMIT_FSIZE,&r); } }
-static void fszoff(Fsz*g){ if(!g->on) return; int e=errno; if(g->raised) setrlimit(RLIMIT_FSIZE,&g->rl); sigaction(SIGXFSZ,&g->sa,0); errno=e; }
+// The limit and the signal's action are the process's: strands that do this at once share one window (counted under
+// fszmu), the first saves what was there and the last puts it back, so that no strand restores another's raised limit
+typedef struct { int on; } Fsz;
+static pthread_mutex_t fszmu=PTHREAD_MUTEX_INITIALIZER; static int fszn, fszraised, fszsaved; static struct sigaction fszsa; static struct rlimit fszrl;
+static void fszon(Fsz*g){ int e=errno; pthread_mutex_lock(&fszmu); g->on=1;
+  if(!fszn++){ fszsaved=fszraised=0; if(!getrlimit(RLIMIT_FSIZE,&fszrl)&&fszrl.rlim_cur!=RLIM_INFINITY){ fszsaved=1;
+    struct sigaction ig={0}; ig.sa_handler=SIG_IGN; sigaction(SIGXFSZ,&ig,&fszsa); if(fszrl.rlim_cur!=fszrl.rlim_max){ struct rlimit r={fszrl.rlim_max,fszrl.rlim_max}; fszraised=!setrlimit(RLIMIT_FSIZE,&r); } } }
+  pthread_mutex_unlock(&fszmu); errno=e; }
+static void fszoff(Fsz*g){ if(!g->on) return; g->on=0; int e=errno; pthread_mutex_lock(&fszmu);
+  if(!--fszn&&fszsaved){ if(fszraised) setrlimit(RLIMIT_FSIZE,&fszrl); sigaction(SIGXFSZ,&fszsa,0); fszsaved=fszraised=0; }
+  pthread_mutex_unlock(&fszmu); errno=e; }
 static int vtinit(void){ const char*e=getenv("DSH_VPTAB"); int f=-1; int seals=F_SEAL_SHRINK|F_SEAL_GROW;
   if(e){ f=atoi(e); unsetenv("DSH_VPTAB"); struct stat st; VtTab*t=MAP_FAILED; int sl=f>=3?fcntl(f,F_GET_SEALS):-1;
     if(sl<0||(sl&seals)!=seals||fstat(f,&st)||st.st_size!=(off_t)sizeof(VtTab)||(t=mmap(0,sizeof(VtTab),PROT_READ|PROT_WRITE,MAP_SHARED,f,0))==MAP_FAILED||t->magic!=VT_MAGIC||t->size!=sizeof(VtTab)){
@@ -1134,7 +1160,7 @@ static int rval(Rd*r,lua_State*L){ int o=rseen,on=rnext; if(!lua_checkstack(L,8)
 // past a file size limit (bfile): a pipe made big enough holds it, its writer closed (the reader takes it to EOF)
 static int bpipe(const Buf*b){ int p[2]; if(pipe2(p,O_CLOEXEC)) return -1; if(fcntl(p[1],F_SETPIPE_SZ,(int)(b->n<4096?4096:b->n>INT_MAX/2?INT_MAX/2:b->n))<(long)b->n){ close(p[0]); close(p[1]); errno=EFBIG; return -1; }
   size_t o=0; while(o<b->n){ ssize_t k=write(p[1],b->p+o,b->n-o); if(k<=0){ close(p[0]); close(p[1]); errno=EFBIG; return -1; } o+=k; } close(p[1]); int h=dupfd(p[0]); close(p[0]); return h; }
-static int bfile(const Buf*b){ int fd=memfd_create("dsh",MFD_CLOEXEC); if(fd<0) return -1; int h=dupfd(fd); close(fd); if(h<0) return -1; size_t o=0; Fsz g; fszon(&g); while(o<b->n){ ssize_t k=write(h,b->p+o,b->n-o); if(k<=0){ fszoff(&g); if(!k) errno=EFBIG; close(h); return k<0&&errno==EFBIG?bpipe(b):-1; } o+=k; } fszoff(&g); lseek(h,0,SEEK_SET); return h; }
+static int bfile(const Buf*b){ int fd=memfd_create("dsh",MFD_CLOEXEC); if(fd<0) return -1; int h=dupfd(fd); close(fd); if(h<0) return -1; size_t o=0; Fsz g={0}; struct rlimit rl; /* the window only when the text is past the soft limit */ if(!getrlimit(RLIMIT_FSIZE,&rl)&&rl.rlim_cur!=RLIM_INFINITY&&b->n>rl.rlim_cur) fszon(&g); while(o<b->n){ ssize_t k=write(h,b->p+o,b->n-o); if(k<=0){ fszoff(&g); if(!k) errno=EFBIG; close(h); return k<0&&errno==EFBIG?bpipe(b):-1; } o+=k; } fszoff(&g); lseek(h,0,SEEK_SET); return h; }
 // a text as a descriptor to read from: a memfd written in full (our own write, not under the script's file size limit)
 static int l_textfd(lua_State*L){ size_t n; const char*s=luaL_checklstring(L,1,&n); Buf b={(char*)s,n,n,0}; int h=bfile(&b); if(h<0) return err(L); addint(h); return ok(L,h); }
 static char*rfile(int fd,size_t*n){ struct stat s; if(fstat(fd,&s)) return 0;
@@ -1759,46 +1785,38 @@ static int l_fnmatch(lua_State*L){ size_t n; const char*p=luaL_checklstring(L,1,
 // regex(pattern, string, icase, flags): flags "c" matches bytes (the script's locale is not a multibyte one)
 /* (5th: the shell's LC_CTYPE locale name, which its variables name and the process never set: one process) */
 size_t vp_stackleft(void){ if(!stktop) return (size_t)-1; size_t u=(size_t)(stktop-(char*)__builtin_frame_address(0)); return u<stacksz?stacksz-u:0; }
-// libc's compiled expressions and iconv descriptors are not in the strand's heap: a utility that ends without regfree or iconv_close
-// (toybox's free is off) would leave them in the shell for good. Its strand owns each one it compiles or opens and releases it at the end.
+// compiled expressions (the vendored regex, third_party/freebsd-regex: <regex.h> is its) and iconv descriptors are not in the
+// strand's heap: a utility that ends without regfree or iconv_close (toybox's free is off) would leave them in the shell for good.
+// Its strand owns each one it compiles or opens and releases it at the end.
 // The record is a copy of the regex_t: regfree through it is the same, and toybox may move or free what it compiled in.
-// It is found again by what the C library keeps in the regex_t (a pointer to the compiled form, unique while it lives).
+// It is found again by re_g, the pointer to the compiled form (unique while it lives).
 static void dropre(void*p,int x){ (void)x; regfree(p); free(p); }
 static void reown(regex_t*re){ if(!vp_cur||vp_cur->kind!=K_APPLET) return; regex_t*c=malloc(sizeof*c); if(!c) return; memcpy(c,re,sizeof*c); if(own(c,dropre,0)) free(c); }
-// glibc: by its buffer field, which a copy keeps whatever happens to the padding; another C library: by all the bytes
-#ifdef __GLIBC__
-#define SAMERE(a,b) ((a)->buffer&&(a)->buffer==(b)->buffer)
-#else
-#define SAMERE(a,b) (!memcmp((a),(b),sizeof*(a)))
-#endif
+#define SAMERE(a,b) ((a)->re_g&&(a)->re_g==(b)->re_g)
+// a match the engine gave up (REG_ESPACE: a back-reference that backtracked past its budget or the stack) ends a utility
+// with status 2 and "UTILITY: regular expression: Memory exhausted", as GNU grep's "memory exhausted": not a quiet no-match
+int vp_regexec(const regex_t*re,const char*s,size_t n,regmatch_t*m,int f){ int r=regexec(re,s,n,m,f);
+  if(r==REG_ESPACE&&vp_cur&&vp_cur->kind==K_APPLET){ char b[128]; regerror(r,re,b,sizeof b); const char*a=vp_cur->argv&&vp_cur->argv[0]?vp_cur->argv[0]:"regex"; const char*q=strrchr(a,'/');
+    vp_fflush(0); dprintf(2,"%s: regular expression: %s\n",q?q+1:a,b); vp_exit(2); }
+  return r; }
 void vp_regfree(regex_t*re){ if(vp_cur&&vp_cur->kind==K_APPLET) for(Own**q=&vp_cur->own;*q;q=&(*q)->n) if((*q)->fn==dropre&&SAMERE((regex_t*)(*q)->p,re)){ Own*o=*q; *q=o->n; free(o->p); free(o); break; }
   regfree(re); }
-#ifndef REG_STARTEND
-// REG_STARTEND where the C library has none (musl): the part pmatch[0] bounds is matched alone (a copy when the string
-// goes on past its end), offsets come back from the string's start, and ^ matches only at the string's start, as with
-// glibc. What glibc does that this cannot: \b, \< and \B at the first character do not see the one before it
-int vp_regexec(const regex_t*re,const char*s,size_t n,void*mv,int fl){ regmatch_t*m=mv;
-  if(!(fl&DSH_REG_STARTEND)||!m) return regexec(re,s,n,m,fl&~DSH_REG_STARTEND);
-  regoff_t so=m[0].rm_so,eo=m[0].rm_eo; if(so<0||eo<so) return REG_NOMATCH; fl&=~DSH_REG_STARTEND; if(so>0) fl|=REG_NOTBOL;
-  const char*p=s+so; char*c=0; if(s[eo]){ c=malloc((size_t)(eo-so)+1); if(!c) return REG_ESPACE; memcpy(c,p,(size_t)(eo-so)); c[eo-so]=0; p=c; }
-  if(n) m[0].rm_so=-1; int r=regexec(re,p,n,m,fl); free(c);
-  if(!r&&n&&m[0].rm_so==-1){ m[0].rm_so=so; m[0].rm_eo=eo; } /* REG_NOSUB: pmatch untouched, as glibc leaves it */
-  else if(!r) for(size_t i=0;i<n;i++) if(m[i].rm_so>=0){ m[i].rm_so+=so; m[i].rm_eo+=so; }
-  return r; }
-#endif
-static void dropic(void*p,int x){ (void)x; iconv_close(p); }
-iconv_t vp_iconv_open(const char*to,const char*from){ iconv_t c=iconv_open(to,from); if(c!=(iconv_t)-1&&vp_cur&&vp_cur->kind==K_APPLET&&own(c,dropic,0)){ iconv_close(c); errno=ENOMEM; return (iconv_t)-1; } return c; }
-int vp_iconv_close(iconv_t c){ if(vp_cur&&vp_cur->kind==K_APPLET) disown(c,0); return iconv_close(c); }
+// iconv_t as void * (vp.h): glibc's and musl's are, Bionic's is a pointer to a struct of its own
+static void dropic(void*p,int x){ (void)x; iconv_close((iconv_t)p); }
+void *vp_iconv_open(const char*to,const char*from){ iconv_t c=iconv_open(to,from); if(c!=(iconv_t)-1&&vp_cur&&vp_cur->kind==K_APPLET&&own((void*)c,dropic,0)){ iconv_close(c); errno=ENOMEM; return (void*)(iconv_t)-1; } return (void*)c; }
+int vp_iconv_close(void*c){ if(vp_cur&&vp_cur->kind==K_APPLET) disown(c,0); return iconv_close((iconv_t)c); }
 int vp_regcomp(regex_t*re,const char*p,int fl){ int d=0,m=0; for(const char*c=p;*c;c++){ if(*c=='('){ if(++d>m) m=d; } else if(*c==')'&&d>0) d--; } if(m>1000) return REG_ESPACE; int r=regcomp(re,p,fl); if(!r) reown(re); return r; }
 static int l_regex(lua_State*L){ size_t sl; const char*p=ckstr(L,1),*s=luaL_checklstring(L,2,&sl); locale_t old=bytes_on(luaL_optstring(L,4,"")); locale_t nl=0;
-  /* the script's locale for it: character classes from 5 (LC_CTYPE), ranges and equivalence classes from 6 (LC_COLLATE), the rest as the shell started */
+  /* the script's locale for it: characters and classes from 5 (LC_CTYPE); 6 (LC_COLLATE) is set up too, though the vendored regex
+     orders ranges by code point and takes an equivalence class as its one character, on every C library */
   if(!old&&(lua_isstring(L,5)||lua_isstring(L,6))){ locale_t b=duplocale(LC_GLOBAL_LOCALE);
     if(b&&lua_isstring(L,5)){ locale_t t=newlocale(LC_CTYPE_MASK,lua_tostring(L,5),b); if(t) b=t; }
     if(b&&lua_isstring(L,6)){ locale_t t=newlocale(LC_COLLATE_MASK,lua_tostring(L,6),b); if(t) b=t; }
     if(b){ nl=b; old=uselocale(nl); } } regex_t re; int r=vp_regcomp(&re,p,REG_EXTENDED|(lua_toboolean(L,3)?REG_ICASE:0));
   if(r){ char b[256]; regerror(r,&re,b,sizeof b); if(old) uselocale(old); if(nl) freelocale(nl); lua_pushnil(L); lua_pushstring(L,b); return 2; }
   regmatch_t m[100]; size_t n=re.re_nsub+1; if(n>100) n=100; r=regexec(&re,s,n,m,0); if(old) uselocale(old); if(nl) freelocale(nl);
-  if(r){ vp_regfree(&re); lua_pushboolean(L,0); return 1; }
+  if(r==REG_NOMATCH){ vp_regfree(&re); lua_pushboolean(L,0); return 1; }
+  if(r){ char b[256]; regerror(r,&re,b,sizeof b); vp_regfree(&re); lua_pushnil(L); lua_pushstring(L,b); return 2; } /* REG_ESPACE: a back-reference backtracked too long */
   lua_newtable(L); for(size_t i=0;i<n;i++){ if(m[i].rm_so<0) lua_pushboolean(L,0); else lua_pushlstring(L,s+m[i].rm_so,(size_t)(m[i].rm_eo-m[i].rm_so)); lua_rawseti(L,-2,(lua_Integer)i); }
   /* second result: where each group is, byte offsets start (from 1) and end, 2i+1 and 2i+2; -1 for a group not taking part (zsh's $MBEGIN, $mend) */
   lua_newtable(L); for(size_t i=0;i<n;i++){ lua_pushinteger(L,m[i].rm_so<0?-1:(lua_Integer)m[i].rm_so+1); lua_rawseti(L,-2,(lua_Integer)(2*i+1)); lua_pushinteger(L,m[i].rm_so<0?-1:(lua_Integer)m[i].rm_eo); lua_rawseti(L,-2,(lua_Integer)(2*i+2)); }
@@ -1807,6 +1825,14 @@ static int l_readdir(lua_State*L){ char vb[PATH_MAX]; DIR*d=opendir(vproc(ckstr(
 static int l_rusage(lua_State*L){ struct rusage a,b; getrusage(RUSAGE_SELF,&a); getrusage(RUSAGE_CHILDREN,&b);
   lua_pushnumber(L,a.ru_utime.tv_sec+a.ru_utime.tv_usec/1e6); lua_pushnumber(L,a.ru_stime.tv_sec+a.ru_stime.tv_usec/1e6);
   lua_pushnumber(L,b.ru_utime.tv_sec+b.ru_utime.tv_usec/1e6); lua_pushnumber(L,b.ru_stime.tv_sec+b.ru_stime.tv_usec/1e6); return 4; }
+// Bionic's glob (FreeBSD's) has no GLOB_PERIOD: a wildcard never matches a leading dot there, so dotglob patterns go
+// to the shell's own walk (vp.GLOBDOT false; needwalk in lib/rt/bash.lua)
+#ifdef GLOB_PERIOD
+#define GLOBDOT 1
+#else
+#define GLOBDOT 0
+#define GLOB_PERIOD 0
+#endif
 static int l_glob(lua_State*L){ glob_t g; const char*f=luaL_optstring(L,2,""),*p0=ckstr(L,1); char vb[PATH_MAX]; size_t k=0; const char*p=vproc(p0,vb,&k); size_t ok0=p!=p0?(p0[1]=='d'?7:strcspn(p0+6,"/")+6):0; // original /dev/fd or /proc prefix
   locale_t old=bytes_on(f); int r=glob(p,strchr(f,'.')?GLOB_PERIOD:0,0,&g); if(old) uselocale(old); lua_newtable(L); if(!r){ for(size_t i=0;i<g.gl_pathc;i++){ const char*x=g.gl_pathv[i]; if(ok0&&strlen(x)>=k){ lua_pushlstring(L,p0,ok0); lua_pushstring(L,x+k); lua_concat(L,2); } else lua_pushstring(L,x); lua_rawseti(L,-2,i+1);} globfree(&g);} return 1; }
 static Vp *mainvp; static const char*libdir;
@@ -1851,8 +1877,10 @@ static int l_realtrap(lua_State*L){ int s=ckint(L,1); if(s==SIGPIPE||s==SIGWAKE)
 // vp.wall() -> seconds, milliseconds since 1970 (CLOCK_REALTIME, for dsh's now()); vp.localoff(t) -> the local UTC offset in
 // seconds at time t (localtime_r's tm_gmtoff: the zone's rule for that date, DST included), the zone's abbreviation
 static int l_wall(lua_State*L){ struct timespec t; clock_gettime(CLOCK_REALTIME,&t); lua_pushinteger(L,(lua_Integer)t.tv_sec); lua_pushinteger(L,(lua_Integer)(t.tv_nsec/1000000)); lua_pushinteger(L,(lua_Integer)(t.tv_nsec/1000)); return 3; }
+// TZ='' is UTC, always named "UTC" (glibc names it "Universal" where tzdata-legacy is missing; core/tz.c does the same)
+static struct tm*localtm(const time_t*t,struct tm*tm){ if(!localtime_r(t,tm)) return 0; const char*z=getenv("TZ"); if(z&&!*z) tm->tm_zone="UTC"; return tm; }
 static int l_localoff(lua_State*L){ static int tzdone; if(!tzdone){ tzset(); tzdone=1; }
-  time_t t=(time_t)luaL_checkinteger(L,1); struct tm tm; if(!localtime_r(&t,&tm)) return luaL_error(L,"localoff: time out of range");
+  time_t t=(time_t)luaL_checkinteger(L,1); struct tm tm; if(!localtm(&t,&tm)) return luaL_error(L,"localoff: time out of range");
   lua_pushinteger(L,(lua_Integer)tm.tm_gmtoff); lua_pushstring(L,tm.tm_zone?tm.tm_zone:""); return 2; }
 static int l_now(lua_State*L){ struct timespec t; clock_gettime(CLOCK_MONOTONIC,&t); lua_pushnumber(L,t.tv_sec+t.tv_nsec/1e9); return 1; }
 static int l_sleep(lua_State*L){ double d=luaL_checknumber(L,1); struct timespec t={(time_t)d,(long)((d-(time_t)d)*1e9)}; while(nanosleep(&t,&t)&&errno==EINTR&&(vp_cur->mask||!atomic_load(&vp_cur->pend))); return 0; }
@@ -1926,7 +1954,12 @@ static int l_pending(lua_State*L){ int only=optint(L,1,0); lua_pushinteger(L,tak
 /* vp.ctype([name]): set LC_CTYPE only (from the environment when name is absent); returns the locale in force */
 // codeset(name): the character set of an installed locale (nil: no such locale)
 static int l_codeset(lua_State*L){ locale_t l=newlocale(LC_CTYPE_MASK,ckstr(L,1),(locale_t)0); if(!l){ lua_pushnil(L); return 1; } const char*c=nl_langinfo_l(CODESET,l); lua_pushstring(L,c?c:""); freelocale(l); return 1; }
-static int l_ctype(lua_State*L){ const char*r=setlocale(LC_CTYPE,luaL_optstring(L,1,"")); if(!r) r=setlocale(LC_CTYPE,NULL); lua_pushstring(L,r?r:"C"); return 1; }
+// (the process's locale: each strand's shell asks at its start, so the same name is set once, under ctmu, and only
+// asked about after; the name is copied before the lock goes, as another call may change what setlocale returned)
+static pthread_mutex_t ctmu=PTHREAD_MUTEX_INITIALIZER;
+static int l_ctype(lua_State*L){ const char*n=luaL_optstring(L,1,""); static char last[256]; static int done; char o[256];
+  pthread_mutex_lock(&ctmu); const char*r=0; if(!done||strcmp(last,n)){ r=setlocale(LC_CTYPE,n); if(r&&strlen(n)<sizeof last){ done=1; strcpy(last,n); } }
+  if(!r) r=setlocale(LC_CTYPE,NULL); snprintf(o,sizeof o,"%s",r?r:"C"); pthread_mutex_unlock(&ctmu); lua_pushstring(L,o); return 1; }
 /* vp.coll(a,b,locale): strcoll under the named collation (each thread keeps the last one it made); <0, 0, >0 */
 static _Thread_local locale_t collloc; static _Thread_local char collname[64];
 // a utility's name order: strcoll under the collating locale its environment names; byte order under C/POSIX
@@ -1949,31 +1982,23 @@ static int l_coll(lua_State*L){ const char*a=luaL_checkstring(L,1),*b=luaL_check
    itself (the C library's %s goes through mktime in the process's zone); names and %c/%x/%X in the LC_TIME of the
    locale named (each thread keeps the last one it made), else C */
 #include "tz.h"
-#include "compat.h"
-// %Z of a zone from tz.c: musl's strftime prints only zone names it made itself, so it is put in the format here
-#if defined(__GLIBC__)
-#define ZONESUB 0
-#else
-#define ZONESUB 1
-#endif
 static _Thread_local locale_t timeloc; static _Thread_local char timename[64];
 static int l_strftime(lua_State*L){ const char*ln=luaL_optstring(L,4,0); locale_t lx=0;
   if(ln&&*ln&&strlen(ln)<sizeof timename){ if(timeloc&&!strcmp(timename,ln)) lx=timeloc; else { locale_t x=newlocale(LC_TIME_MASK|LC_CTYPE_MASK,ln,(locale_t)0);
     /* a name no locale has: bash keeps the one it had (the last good one here, else the startup one) */
     if(!x&&timeloc) lx=timeloc; else if(!x) x=newlocale(LC_TIME_MASK|LC_CTYPE_MASK,"",(locale_t)0); if(x){ if(timeloc) freelocale(timeloc); timeloc=x; snprintf(timename,sizeof timename,"%s",ln); lx=x; } } } const char*f=luaL_checkstring(L,1); time_t t=(time_t)luaL_checkinteger(L,2); struct tm tm;
-  int zoned=!lua_isnoneornil(L,3); if(zoned?tz_local(lua_isstring(L,3)?lua_tostring(L,3):NULL,t,&tm):!localtime_r(&t,&tm)){ lua_pushstring(L,""); return 1; }
-  if(zoned&&(strstr(f,"%s")||(ZONESUB&&strstr(f,"%Z")))){ luaL_Buffer b; luaL_buffinit(L,&b); char ts[24]; snprintf(ts,sizeof ts,"%lld",(long long)t);
-    for(const char*p=f;*p;p++){ if(p[0]=='%'&&p[1]=='%'){ luaL_addstring(&b,"%%"); p++; } else if(p[0]=='%'&&p[1]=='s'){ luaL_addstring(&b,ts); p++; }
-      else if(ZONESUB&&p[0]=='%'&&p[1]=='Z'){ for(const char*z=tm.tm_zone?tm.tm_zone:"";*z;z++){ if(*z=='%') luaL_addchar(&b,'%'); luaL_addchar(&b,*z); } p++; } else luaL_addchar(&b,*p); }
-    luaL_pushresult(&b); f=lua_tostring(L,-1); }
-  if(!*f){ lua_pushstring(L,""); return 1; } size_t n=256; for(;;){ char*b=malloc(n+1); if(!b) return luaL_error(L,"out of memory"); b[0]='x'; b[1]=0; char f2[strlen(f)+2]; snprintf(f2,sizeof f2,"%s ",f); /* a trailing space tells an empty result from a short buffer */
+  int zoned=!lua_isnoneornil(L,3); if(zoned?tz_local(lua_isstring(L,3)?lua_tostring(L,3):NULL,t,&tm):!localtm(&t,&tm)){ lua_pushstring(L,""); return 1; }
+  /* %s (with any flags or width) is t itself in a job's zone: the C library's goes through mktime in the process's */
+  if(zoned&&strchr(f,'s')){ char*g=dsh_strftime_epoch(f,(long long)t); if(!g) return luaL_error(L,"out of memory"); lua_pushstring(L,g); free(g); f=lua_tostring(L,-1); }
+  if(!*f){ lua_pushstring(L,""); return 1; } const char*f2=lua_pushfstring(L,"%s ",f); size_t n=256; for(;;){ char*b=malloc(n+1); if(!b) return luaL_error(L,"out of memory"); b[0]='x'; b[1]=0; /* f2: a trailing space tells an empty result from a short buffer */
     size_t r=lx?strftime_l(b,n,f2,&tm,lx):strftime(b,n,f2,&tm); if(r){ lua_pushlstring(L,b,r-1); free(b); return 1; } free(b); if(n>=65536){ lua_pushstring(L,""); return 1; } n*=4; } }
 /* vp.cfmt(spec,v): one printf conversion through C snprintf (any width or precision); spec checked by the caller.
    An integer conversion takes a Lua integer, a floating one a number */
 /* ldfmt(spec, text): text read by strtold and formatted as a long double (printf's floating conversions, as bash
    does them); second result: the value was out of range (ERANGE) */
 /* the LC_NUMERIC locale a shell's printf formats in, by name (nil or "": the process's), kept once made */
-static locale_t numloc(lua_State*L,int i){ const char*nm=luaL_optstring(L,i,""); static char last[128]; static locale_t lc=(locale_t)0;
+/* (each thread keeps its own: another strand may still use the one this thread would free) */
+static locale_t numloc(lua_State*L,int i){ const char*nm=luaL_optstring(L,i,""); static _Thread_local char last[128]; static _Thread_local locale_t lc=(locale_t)0;
   if(!*nm) return (locale_t)0;
   if(!lc||strcmp(last,nm)){ locale_t n=newlocale(LC_NUMERIC_MASK,nm,(locale_t)0); if(!n) return (locale_t)0;
     if(lc) freelocale(lc); lc=n; snprintf(last,sizeof last,"%s",nm); }
@@ -1982,31 +2007,39 @@ static locale_t numloc(lua_State*L,int i){ const char*nm=luaL_optstring(L,i,"");
 static int l_radix(lua_State*L){ locale_t lc=numloc(L,1); lua_pushstring(L,lc?nl_langinfo_l(RADIXCHAR,lc):"."); return 1; }
 /* wprint(code, locale): whether the character prints in that LC_CTYPE (iswprint), the locale kept once made */
 static int l_wprint(lua_State*L){ lua_Integer c=luaL_checkinteger(L,1); const char*nm=luaL_checkstring(L,2);
-  static char last[128]; static locale_t lc=(locale_t)0;
+  static _Thread_local char last[128]; static _Thread_local locale_t lc=(locale_t)0;
   if(!lc||strcmp(last,nm)){ locale_t n=newlocale(LC_CTYPE_MASK,nm,(locale_t)0); if(!n){ lua_pushnil(L); return 1; }
     if(lc) freelocale(lc); lc=n; snprintf(last,sizeof last,"%s",nm); }
   lua_pushboolean(L,iswprint_l((wint_t)c,lc)); return 1; }
+/* ldfmt and cfmt: the format is made, and the result's room taken, as Lua strings (no stack array sized by the
+   spec, no allocation outside the state's accounting); the locale is switched only around the C calls, so that no
+   Lua error (out of memory) leaves it switched */
 static int l_ldfmt(lua_State*L){ const char*sp=luaL_checkstring(L,1); const char*t=luaL_checkstring(L,2); size_t k=strlen(sp);
   if(!k||!strchr("eEfFgGaA",sp[k-1])) return luaL_error(L,"ldfmt: bad conversion");
-  char f2[k+2]; memcpy(f2,sp,k-1); f2[k-1]='L'; f2[k]=sp[k-1]; f2[k+1]=0;
+  luaL_Buffer fb; luaL_buffinit(L,&fb); luaL_addlstring(&fb,sp,k-1); luaL_addchar(&fb,'L'); luaL_addchar(&fb,sp[k-1]); luaL_pushresult(&fb); const char*f2=lua_tostring(L,-1); if(!f2) return 0;
   locale_t lc=numloc(L,3), olc=lc?uselocale(lc):(locale_t)0;
   errno=0; long double v=strtold(t,0); int er=errno==ERANGE;
-  int n=snprintf(0,0,f2,v); char*b=n<0?0:malloc(n+1); if(b) snprintf(b,n+1,f2,v);
+  int n=snprintf(0,0,f2,v);
   if(lc) uselocale(olc);
-  if(n<0){ errno=EOVERFLOW; return err(L);} if(!b) return luaL_error(L,"out of memory");
-  lua_pushlstring(L,b,n); free(b); lua_pushboolean(L,er); return 2; }
-static int cfmt1(lua_State*L);
-static int l_cfmt(lua_State*L){
-  /* (the arguments checked before the locale is switched: an error raised in between would leave it switched) */
-  const char*sp0=luaL_checkstring(L,1); size_t k0=strlen(sp0); if(!k0||!strchr("diouxXceEfFgGaA",sp0[k0-1])) return luaL_error(L,"cfmt: bad conversion");
-  if(strchr("diouxXc",sp0[k0-1])) luaL_checkinteger(L,2); else luaL_checknumber(L,2);
-  locale_t lc=numloc(L,3), olc=lc?uselocale(lc):(locale_t)0; int r=cfmt1(L); if(lc) uselocale(olc); return r; }
-static int cfmt1(lua_State*L){ const char*sp=luaL_checkstring(L,1); size_t k=strlen(sp); char c=k?sp[k-1]:0; int n; char*b=0;
-  if(strchr("diouxXc",c)){ char f2[k+3]; memcpy(f2,sp,k-1); f2[k-1]='l'; f2[k]='l'; f2[k+1]=c; f2[k+2]=0; long long v=(long long)luaL_checkinteger(L,2);
-    n=snprintf(0,0,f2,v); if(n<0){ errno=EOVERFLOW; return err(L);} b=malloc(n+1); if(!b) return luaL_error(L,"out of memory"); snprintf(b,n+1,f2,v); }
-  else if(strchr("eEfFgGaA",c)){ double v=luaL_checknumber(L,2); n=snprintf(0,0,sp,v); if(n<0){ errno=EOVERFLOW; return err(L);} b=malloc(n+1); if(!b) return luaL_error(L,"out of memory"); snprintf(b,n+1,sp,v); }
-  else return luaL_error(L,"cfmt: bad conversion");
-  lua_pushlstring(L,b,n); free(b); return 1; }
+  if(n<0){ errno=EOVERFLOW; return err(L);}
+  luaL_Buffer b; char*o=luaL_buffinitsize(L,&b,(size_t)n+1);
+  if(lc) olc=uselocale(lc); snprintf(o,(size_t)n+1,f2,v); if(lc) uselocale(olc);
+  luaL_pushresultsize(&b,(size_t)n); lua_pushboolean(L,er); return 2; }
+/* vp.strerror(n): the text of an error number, glibc's on every C library (core/compat.c, linked over strerror) */
+static int l_strerror(lua_State*L){ lua_pushstring(L,strerror((int)luaL_checkinteger(L,1))); return 1; }
+/* (the arguments checked before the locale is switched: an error raised in between would leave it switched; %a and %A
+   through dialectsh's own formatter, glibc's form on every C library) */
+static int l_cfmt(lua_State*L){ const char*sp=luaL_checkstring(L,1); size_t k=strlen(sp); char c=k?sp[k-1]:0;
+  if(!k||!strchr("diouxXceEfFgGaA",c)) return luaL_error(L,"cfmt: bad conversion");
+  int in=strchr("diouxXc",c)!=0, ha=c=='a'||c=='A'; long long iv=0; double dv=0; if(in) iv=(long long)luaL_checkinteger(L,2); else dv=luaL_checknumber(L,2);
+  const char*f2=sp; if(in){ luaL_Buffer fb; luaL_buffinit(L,&fb); luaL_addlstring(&fb,sp,k-1); luaL_addstring(&fb,"ll"); luaL_addchar(&fb,c); luaL_pushresult(&fb); f2=lua_tostring(L,-1); if(!f2) return 0; }
+  locale_t lc=numloc(L,3), olc=lc?uselocale(lc):(locale_t)0;
+  int n=in?snprintf(0,0,f2,iv):ha?dsh_fmt_a(0,0,sp,dv):snprintf(0,0,f2,dv);
+  if(lc) uselocale(olc);
+  if(n<0){ errno=EOVERFLOW; return err(L);}
+  luaL_Buffer b; char*o=luaL_buffinitsize(L,&b,(size_t)n+1);
+  if(lc) olc=uselocale(lc); if(in) snprintf(o,(size_t)n+1,f2,iv); else if(ha) dsh_fmt_a(o,(size_t)n+1,sp,dv); else snprintf(o,(size_t)n+1,f2,dv); if(lc) uselocale(olc);
+  luaL_pushresultsize(&b,(size_t)n); return 1; }
 // the library (spec/01-architecture.md "The library"): every file of it is read here, and nowhere else. A development
 // build reads the files under libdir (DSH_LIB, else ../lib beside the binary), so an edit takes effect at once; a
 // release build (build.sh DSH_RELEASE=1) reads only the copy inside itself (core/embed.lst, core/mkembed.lua) under
@@ -2135,8 +2168,8 @@ static int l_libhas(lua_State*L){ lua_pushboolean(L,libhas(ckstr(L,1))); return 
 // vp.libembedded() -> whether the library is the copy inside the binary (a release build)
 static int l_libembedded(lua_State*L){ lua_pushboolean(L,DSH_RELEASE); return 1; }
 static int l_ccalls(lua_State*L);
-static const luaL_Reg F[]={{"settle",l_settle},{"ccalls",l_ccalls},{"strftime",l_strftime},{"cfmt",l_cfmt},{"ldfmt",l_ldfmt},{"radix",l_radix},{"wprint",l_wprint},{"coll",l_coll},{"ctype",l_ctype},{"codeset",l_codeset},{"wcase",l_wcase},{"pipe",l_pipe},{"utilproc",l_utilproc},{"save",l_save},{"hide",l_hide},{"dup2",l_dup2},{"close",l_close},{"intern",l_intern},{"code",l_code},{"tbopts",l_tbopts},{"dropstd",l_dropstd},{"open",l_openf},{"adopt",l_adopt},{"writesome",l_writesome},{"trapmask",l_trapmask},{"ignored",l_ignored},{"waitany",l_waitany},{"realpath",l_realpath},{"read",l_read},{"seek",l_seek},{"readline",l_readline},{"readdelim",l_readdelim},{"write",l_write},{"chdir",l_chdir},{"textfd",l_textfd},{"cwdfd",l_cwdfd},{"fchdir",l_fchdir},{"getcwd",l_getcwd},{"umask",l_umask},{"strand",l_strand},{"unreserve",l_unreserve},{"applet",l_applet},{"isapplet",l_isapplet},{"wait",l_wait},{"childenv",l_childenv},{"spawn",l_spawn},{"execve",l_execve},{"rlimit",l_rlimit},{"limited",l_limited},{"rlapply",l_rlapply},{"started",l_started},{"chunk",l_chunk},{"sha256",l_sha256},{"xxh64",l_xxh64},{"ccmem",l_ccmem},{"ccdir",l_ccdir},{"ccread",l_ccread},{"ccwrite",l_ccwrite},{"kill",l_kill},{"stat",l_stat},{"access",l_access},{"isatty",l_isatty},{"isnetconn",l_isnetconn},{"fnmatch",l_fnmatch},{"regex",l_regex},{"readdir",l_readdir},{"rusage",l_rusage},{"glob",l_glob},{"now",l_now},{"wall",l_wall},{"localoff",l_localoff},{"realtrap",l_realtrap},{"sleep",l_sleep},{"poll",l_poll},{"waitset",l_waitset},{"nonblock",l_nonblock},{"counts",l_counts},{"self",l_self},{"environ",l_environ},{"homedir",l_homedir},{"pending",l_pending},{"died",l_died},{"cancelkids",l_cancelkids},{"kids",l_kids},{"procs",l_procs},{"go",l_go},{"setname",l_setname},{"startign",l_startign},{"scope",l_scope},{"scopekill",l_scopekill},{"scopelive",l_scopelive},{"mask",l_mask},{"jobctl",l_jobctl},{"nounshare",l_nounshare},{"inttime",l_inttime},{"untrusted",l_untrusted},{"termfg",l_termfg},{"stopped",l_stopped},{"daemon",l_daemon},{"drain",l_drain},{"openrec",l_openrec},{"lexreal",l_lexreal},{"openat",l_openat},{"tmpopen",l_tmpopen},{"startonly",l_startonly},{"strandlimit",l_strandlimit},{"strandcount",l_strandcount},{"memlimit",l_memlimit},{"memforce",l_memforce},{"memwhy",l_memwhy},{"memout",l_memout},{"acct3",l_acct3},{"membudget",l_membudget},{"memheld",l_memheld},{"inet",l_inet},{"openheld",l_openheld},{"execrec",l_execrec},{"reopen",l_reopen},{"libread",l_libread},{"libload",l_libload},{"liblist",l_liblist},{"libhas",l_libhas},{"libembedded",l_libembedded},{"takeheld",l_takeheld},{"applets",l_applets},{0,0}};
-static int l_open(lua_State*L){ luaL_newlib(L,F); lua_pushlightuserdata(L,&vp_missing); lua_setfield(L,-2,"MISSING"); lua_pushcfunction(L,l_xtype); lua_setfield(L,-2,"xtype"); return 1; }
+static const luaL_Reg F[]={{"settle",l_settle},{"ccalls",l_ccalls},{"strftime",l_strftime},{"cfmt",l_cfmt},{"strerror",l_strerror},{"ldfmt",l_ldfmt},{"radix",l_radix},{"wprint",l_wprint},{"coll",l_coll},{"ctype",l_ctype},{"codeset",l_codeset},{"wcase",l_wcase},{"pipe",l_pipe},{"utilproc",l_utilproc},{"save",l_save},{"hide",l_hide},{"dup2",l_dup2},{"close",l_close},{"intern",l_intern},{"code",l_code},{"tbopts",l_tbopts},{"dropstd",l_dropstd},{"open",l_openf},{"adopt",l_adopt},{"writesome",l_writesome},{"trapmask",l_trapmask},{"ignored",l_ignored},{"waitany",l_waitany},{"realpath",l_realpath},{"read",l_read},{"seek",l_seek},{"readline",l_readline},{"readdelim",l_readdelim},{"write",l_write},{"chdir",l_chdir},{"textfd",l_textfd},{"cwdfd",l_cwdfd},{"fchdir",l_fchdir},{"getcwd",l_getcwd},{"umask",l_umask},{"strand",l_strand},{"unreserve",l_unreserve},{"applet",l_applet},{"isapplet",l_isapplet},{"wait",l_wait},{"childenv",l_childenv},{"spawn",l_spawn},{"execve",l_execve},{"rlimit",l_rlimit},{"limited",l_limited},{"rlapply",l_rlapply},{"started",l_started},{"chunk",l_chunk},{"sha256",l_sha256},{"xxh64",l_xxh64},{"ccmem",l_ccmem},{"ccdir",l_ccdir},{"ccread",l_ccread},{"ccwrite",l_ccwrite},{"kill",l_kill},{"stat",l_stat},{"access",l_access},{"isatty",l_isatty},{"isnetconn",l_isnetconn},{"fnmatch",l_fnmatch},{"regex",l_regex},{"readdir",l_readdir},{"rusage",l_rusage},{"glob",l_glob},{"now",l_now},{"wall",l_wall},{"localoff",l_localoff},{"realtrap",l_realtrap},{"sleep",l_sleep},{"poll",l_poll},{"waitset",l_waitset},{"nonblock",l_nonblock},{"counts",l_counts},{"self",l_self},{"environ",l_environ},{"homedir",l_homedir},{"pending",l_pending},{"died",l_died},{"cancelkids",l_cancelkids},{"kids",l_kids},{"procs",l_procs},{"go",l_go},{"setname",l_setname},{"startign",l_startign},{"scope",l_scope},{"scopekill",l_scopekill},{"scopelive",l_scopelive},{"mask",l_mask},{"jobctl",l_jobctl},{"nounshare",l_nounshare},{"inttime",l_inttime},{"untrusted",l_untrusted},{"termfg",l_termfg},{"stopped",l_stopped},{"daemon",l_daemon},{"drain",l_drain},{"openrec",l_openrec},{"lexreal",l_lexreal},{"openat",l_openat},{"tmpopen",l_tmpopen},{"startonly",l_startonly},{"strandlimit",l_strandlimit},{"strandcount",l_strandcount},{"memlimit",l_memlimit},{"memforce",l_memforce},{"memwhy",l_memwhy},{"memout",l_memout},{"acct3",l_acct3},{"membudget",l_membudget},{"memheld",l_memheld},{"inet",l_inet},{"openheld",l_openheld},{"execrec",l_execrec},{"reopen",l_reopen},{"libread",l_libread},{"libload",l_libload},{"liblist",l_liblist},{"libhas",l_libhas},{"libembedded",l_libembedded},{"takeheld",l_takeheld},{"applets",l_applets},{0,0}};
+static int l_open(lua_State*L){ luaL_newlib(L,F); lua_pushlightuserdata(L,&vp_missing); lua_setfield(L,-2,"MISSING"); lua_pushboolean(L,GLOBDOT); lua_setfield(L,-2,"GLOBDOT"); lua_pushcfunction(L,l_xtype); lua_setfield(L,-2,"xtype"); return 1; }
 // applet -> shell re-entry: awk system()/popen run a strand, not /bin/sh. State = env only (as sh -c would see).
 // what sub() and vp_spawnv() hand the strand, made protected: without memory for it the launch fails (-1, ENOMEM)
 typedef struct { const char*cmd; char**a; int fd,rep,in,out; } Sa;
@@ -2194,6 +2227,12 @@ static void precompile(void){ static const char*const g1[]={"rt/bash.lua",0},*co
     pthread_attr_destroy(&at); } }
 int main(int c,char**v){
   arenasfit();
+#if defined(__ANDROID__)
+  // Bionic's fdsan keeps one owner tag per descriptor number for the whole process, but a strand has a table of its
+  // own: the same number is another file there, and a close or fopen in one strand reads as misuse of another's
+  // (spec/03, experiments/01-android-probe). The process is ours, so its checks are off
+  android_fdsan_set_error_level(ANDROID_FDSAN_ERROR_LEVEL_DISABLED);
+#endif
   // started set-id (real and effective ids differ): give the extra rights up before reading any environment or
   // file, as bash does without -p. The shell's environment and its library path are the caller's to choose.
   if(getuid()!=geteuid()||getgid()!=getegid()){ if(geteuid()==0) (void)setgroups(0,0); if(setgid(getgid())||setuid(getuid())||geteuid()!=getuid()||getegid()!=getgid()){ fputs("dialectsh: cannot drop set-id rights\n",stderr); return 126; } }

@@ -23,7 +23,17 @@ licence in a source or HTML file.
 | Zstandard, including its bundled xxHash | 1.5.7 | https://github.com/facebook/zstd | BSD-3-Clause | `third_party/zstd-1.5.7/LICENSE`; xxHash's choice is stated in `lib/common/xxhash.h` in that directory |
 | SQLite | 3.54.1 | https://www.sqlite.org/2026/sqlite-amalgamation-3540100.zip | blessing (public-domain dedication) | `third_party/sqlite-3.54.1/sqlite3.c` (opening `sqliteInt.h` notice); also `sqlite3.h` |
 | Mbed TLS | 3.6.8 LTS | https://github.com/Mbed-TLS/mbedtls | Apache-2.0 (dual-licensed Apache-2.0 OR GPL-2.0-or-later upstream) | `third_party/mbedtls-3.6.8/LICENSE` (Apache option) |
+| CORE-MATH, 13 binary64 functions (exp, log, log2, log10, sin, cos, tan, asin, acos, atan, atan2, pow, cbrt) | upstream commit `a7efb970`, unmodified | https://core-math.gitlabpages.inria.fr/ | MIT | `third_party/core-math/LICENSE`; each source file repeats the notice with its authors' copyright (`third_party/core-math/ORIGIN.toml` lists the files) |
+| FreeBSD libc regex (Henry Spencer's), locally patched | FreeBSD `031e7116` | https://github.com/freebsd/freebsd-src (`lib/libc/regex`) | BSD-3-Clause AND Spencer-94 | `third_party/freebsd-regex/COPYRIGHT`; the BSD-3-Clause text in the file headers, e.g. `third_party/freebsd-regex/regcomp.c` |
 | libcurl | 8.23.0 | https://curl.se/ | curl AND ISC | `third_party/curl-8.23.0/COPYING`; ISC texts in `lib/curlx/inet_ntop.c` and `lib/curlx/inet_pton.c` in that directory |
+
+The FreeBSD regex is dialectsh's one regex engine (toybox's grep, sed, find
+-regex, expr and the other applets, and bash's `=~`), the same on every C
+library; its changes are listed in `third_party/freebsd-regex/UPSTREAM` and
+marked `dialectsh:` in the code, as the Spencer-94 notice asks. That notice's
+1994 Berkeley text in `COPYRIGHT` still has the advertising clause, which the
+University of California rescinded in 1999; the file headers carry the
+3-clause text.
 
 Local toybox changes include the copy and link checks in `toys/posix/cp.c`
 and `toys/posix/ln.c`. See `third_party/toybox/UPSTREAM` for details.

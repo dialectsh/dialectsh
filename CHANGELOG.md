@@ -21,6 +21,22 @@ never force-pushed, so the `v0.1.0` tag and every commit under it stay as they a
   names with musl's resolver (`/etc/hosts` and `/etc/resolv.conf`), not the system's NSS modules, so names known only
   to systemd-resolved's `nss-resolve`, mDNS, LDAP or NIS do not resolve. What else differs on musl is listed under
   [supported platforms](docs/architecture.md#supported-platforms).
+- **Android (Bionic):** dialectsh compiles and links with the Android NDK for x86_64 and aarch64 at API level 30
+  (PIE and static); it has not been run on Android. CI checks that it builds (compile only). See
+  [supported platforms](docs/architecture.md#supported-platforms).
+- **Maths.** `exp`, `ln`/`log`, `log2`, `log10`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `cbrt` and
+  `pow` (with a Double) are now correctly rounded (CORE-MATH, MIT) in dialectsh script's `math.*`, `ln` and `pow`, in
+  Lua's `math` and `^` in every frontend, and in awk's `exp`, `log`, `sin`, `cos`, `atan2` and `^` (but for a whole
+  exponent of 0 or more, which awk multiplies out), so they print the same digits on every C library: musl's results
+  had differed from glibc's in up to 18% of `atan2` results. `math.sqrt` is exact as before; `math.hypot` keeps its
+  own formula and is not correctly rounded (`math.hypot(1, 5)` is 5.099019513592785, one unit above √26). This is a
+  one-off change on glibc too: about 0.1% of results differ in the last digit from earlier glibc output, `log10` about
+  1.7%. `math.cbrt` was `pow(x, 1/3)` with a fix-up and now differs in the last digit for most inputs (exact cubes
+  stay whole). A NaN made by an invalid operation (`sin` of infinity, `asin(2)`, `log` of a negative number) may
+  change sign, now the same on every C library. awk's `2 ^ -1074` and other exact results below the normal range now
+  print the number instead of "pow result out of range"; an inexact one still reports it. jq's maths is unchanged: jq
+  follows the C library, as jq does. A build whose compiler lacks `__int128` (tcc) keeps the C library's maths and
+  says so.
 - **Fixed:** on a C library without `REG_STARTEND` (musl), `grep -o`, `grep -w` and a second match on a line no
   longer loop forever.
 - **CI** also builds and checks in containers: Alpine 3.22 (musl; development, release and static builds, and name

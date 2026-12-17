@@ -1,0 +1,170 @@
+# SPDX-License-Identifier: MIT
+name = "core-math"
+upstream_git = "https://gitlab.inria.fr/core-math/core-math.git"
+url = "https://core-math.gitlabpages.inria.fr/"
+ref = "master"
+commit = "a7efb970ffc10507f3b73b8a5352b19510ec8181"
+commit_date = "2026-12-15T18:21:04+01:00"
+license = "MIT"
+imported = "2026-12-15"
+license_files = ["LICENSE", "NOTICE"]
+excluded = ["Everything not listed in imports: the other formats and functions, the Makefiles, check scripts, MPFR reference code (*_mpfr.c, check_special.c), Sage and Sollya proofs, and the worst-case inputs (*.wc, 173 MB), which proto/t/crmath-wc.sh fetches by this commit and checks against test_inputs"]
+patches = []
+notes = "Correctly rounded binary64 exp, log, log2, log10, sin, cos, tan, asin, acos, atan, atan2, pow and cbrt for dialectsh script, every Lua frontend and awk (proto/core/crmath.h); jq stays on the C library. The files are unmodified; NOTICE is ours: each file's copyright line, for THIRD-PARTY-NOTICES.md; build.sh force-includes proto/core/crshim.h (no stdout report or exit(1) on an unexpected worst case, an exact roundeven where the C library has none)."
+
+[[imports]]
+upstream = "LICENSE"
+local = "LICENSE"
+sha256 = "81830875362f4d477637de58eecd6d458db108cc90c40904fca3694807b86de3"
+
+[[imports]]
+upstream = "README.md"
+local = "README.md"
+sha256 = "773679f2ab0d370dafdbbdc21f3f8d22cbb64e3a7c703ae15a7f1fe19d6cd895"
+
+[[imports]]
+upstream = "src/binary64/acos/acos.c"
+local = "src/binary64/acos/acos.c"
+sha256 = "ecd6173837214367f0140c038c615a4f37d27795c0cc74e16bdaa59f7df8cff1"
+
+[[imports]]
+upstream = "src/binary64/asin/asin.c"
+local = "src/binary64/asin/asin.c"
+sha256 = "d9cc7c44922ac3caef5a25d0eb3d9e1e2aa94a0fea761737416d68d6f3a2a8e9"
+
+[[imports]]
+upstream = "src/binary64/atan2/atan2.c"
+local = "src/binary64/atan2/atan2.c"
+sha256 = "ca8a0c9ed609adefa0c397fed2cf2c54662cee176f039132080388267b1af1f9"
+
+[[imports]]
+upstream = "src/binary64/atan2/tint.h"
+local = "src/binary64/atan2/tint.h"
+sha256 = "4be516865422d0722aef3eb8f1a31b5ae9dd8bb961879a59472bed9a234723b7"
+
+[[imports]]
+upstream = "src/binary64/atan/atan.c"
+local = "src/binary64/atan/atan.c"
+sha256 = "2d62a4d780f233fd0460b8e6076880fcb9d2f55280ead5799180983b6b77c863"
+
+[[imports]]
+upstream = "src/binary64/cbrt/cbrt.c"
+local = "src/binary64/cbrt/cbrt.c"
+sha256 = "22db8d53cf794d7a9696ae48ad0e50a726d8203b78a2521c9dd7c7e0b62a6f6b"
+
+[[imports]]
+upstream = "src/binary64/cos/cos.c"
+local = "src/binary64/cos/cos.c"
+sha256 = "6cb552fba3da12f522974e00cd8460bab06b28e3f9bda55906850950ec874243"
+
+[[imports]]
+upstream = "src/binary64/exp/exp.c"
+local = "src/binary64/exp/exp.c"
+sha256 = "6a1ff15029530a30bd2ba2b650be618fb025a2bf725f3d6907f5866751ca7391"
+
+[[imports]]
+upstream = "src/binary64/log10/dint.h"
+local = "src/binary64/log10/dint.h"
+sha256 = "880f8947d3c1c996e9ad37cb122e22a762d73c5e003bca1b7852f5bbec8d4d0c"
+
+[[imports]]
+upstream = "src/binary64/log10/log10.c"
+local = "src/binary64/log10/log10.c"
+sha256 = "32eae639bee4d0f77721c7abc9322a58eb05d6303be49386961b6399fe4de066"
+
+[[imports]]
+upstream = "src/binary64/log2/log2.c"
+local = "src/binary64/log2/log2.c"
+sha256 = "924216bc130978639a83d9128c25b928da1e25b75470f343889dc348ad0582e2"
+
+[[imports]]
+upstream = "src/binary64/log/dint.h"
+local = "src/binary64/log/dint.h"
+sha256 = "e9ac9a41e6277c23de6ea5a0dffc0b045f3adf180fe07a6b62197e711a4ad4c6"
+
+[[imports]]
+upstream = "src/binary64/log/log.c"
+local = "src/binary64/log/log.c"
+sha256 = "73f778e1ca7656fa473fc48e934ac5d359d4fd7d3c2d8ebcaa2edd5ff09b3eb5"
+
+[[imports]]
+upstream = "src/binary64/pow/dint.h"
+local = "src/binary64/pow/dint.h"
+sha256 = "c62a9788d872c314c743a821602d6819e5c13113b70f6d4a5d0076695dc413ef"
+
+[[imports]]
+upstream = "src/binary64/pow/pow.c"
+local = "src/binary64/pow/pow.c"
+sha256 = "373b3fe9bbebc521b84a27cdf106717d80beca15dc046c1cf720e4b0febfd752"
+
+[[imports]]
+upstream = "src/binary64/pow/pow.h"
+local = "src/binary64/pow/pow.h"
+sha256 = "d3f35685312f695089827353600ae632c5496b237ea65bd6bc0633e34c5348b2"
+
+[[imports]]
+upstream = "src/binary64/pow/qint.h"
+local = "src/binary64/pow/qint.h"
+sha256 = "32de9c10388056e2294339e3302c3695cdf4abc87ca790ad48917d9794bfb6e4"
+
+[[imports]]
+upstream = "src/binary64/sin/sin.c"
+local = "src/binary64/sin/sin.c"
+sha256 = "3d7047e80c38dbeb215c4726cfb1f3ba746236508a9c8b3a8001cd486fd1a76f"
+
+[[imports]]
+upstream = "src/binary64/tan/tan.c"
+local = "src/binary64/tan/tan.c"
+sha256 = "f577489e0df97ac89a92dda55a1e6ba9c71b1d68cdb1427c4d1bb51b39d2b87c"
+
+[[test_inputs]]
+upstream = "src/binary64/acos/acos.wc"
+sha256 = "644f8c4c1033a7e3108a1793e70279d32a8ed2bccf22de8c894f877c88e0c4ab"
+
+[[test_inputs]]
+upstream = "src/binary64/asin/asin.wc"
+sha256 = "c7869311e52f598490c4d67f57f1fd6b25737da7672cd3b266704426a9970830"
+
+[[test_inputs]]
+upstream = "src/binary64/atan2/atan2.wc"
+sha256 = "0b1ef5e3f529371c6f2d9c9073ece32fe55d35d9e6d9287082226d93e3e9321f"
+
+[[test_inputs]]
+upstream = "src/binary64/atan/atan.wc"
+sha256 = "0691178d15244a099e899e415f51b293af71bc0d69c9b32cdca08b63a1c3181a"
+
+[[test_inputs]]
+upstream = "src/binary64/cbrt/cbrt.wc"
+sha256 = "c0487c6527aafea0eb741a4464c745bd545c49fc2a00ff7dbb89ee882b16047a"
+
+[[test_inputs]]
+upstream = "src/binary64/cos/cos.wc"
+sha256 = "40660955c77576109f3f804f67a7ea099f96a4998b5dd1f9cd07ac9114944639"
+
+[[test_inputs]]
+upstream = "src/binary64/exp/exp.wc"
+sha256 = "8c62a01572eb5c66d0303f287ca528fffbb69f3d3935ca29f852f656553b128b"
+
+[[test_inputs]]
+upstream = "src/binary64/log10/log10.wc"
+sha256 = "335684ba7dca5a4d56fe6f2a057da9211f864331381d867c7c4f1fb6ea71fa01"
+
+[[test_inputs]]
+upstream = "src/binary64/log2/log2.wc"
+sha256 = "ed12a3826f645be9c79e5d4b215ae777988ded5e0c999e6237db9e2df6eed3a0"
+
+[[test_inputs]]
+upstream = "src/binary64/log/log.wc"
+sha256 = "7cca00b3d436735cad3c619945aff2be75971d9b3e098bb5cc0e22127115b6af"
+
+[[test_inputs]]
+upstream = "src/binary64/pow/pow.wc"
+sha256 = "2be4e3b95ba6b70e495d9b04c0f28eefe09864a43c9c57e6618ddb28ddfd818c"
+
+[[test_inputs]]
+upstream = "src/binary64/sin/sin.wc"
+sha256 = "cc82dcfde4d8863cdefefa442bcba6f459c00ccbd17ecab081dc85631f41e040"
+
+[[test_inputs]]
+upstream = "src/binary64/tan/tan.wc"
+sha256 = "08a5909b9db50907784e21eebe142a284bbbaa1b8bb58ba1456a0ced34472b46"

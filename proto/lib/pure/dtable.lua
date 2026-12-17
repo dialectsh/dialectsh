@@ -21,9 +21,16 @@ return function(M)
   local D = M.D
   local S = M.purelib("tstore")
   local T = S.all(M.purelib)
-  -- a JSON integer in a row is read as parseJson reads it: past 64 bits it is refused, not rounded to a Double
-  do local mk = T.codec.JSONMK local num0 = mk.num
-    mk.num = function(t) if t:find("[.eE]") then return num0(t) end local v, why = M.jnum(t) if v == nil then return nil, why end return v end end
+  -- a JSON integer in a row is read as parseJson reads it: past 64 bits it is refused, not rounded to a Double. A
+  -- number with a point or an exponent is a Double cell when the Double keeps it (its digits read back the same); a
+  -- whole one past 2^53 (9007199254740993.0) stays the Int parseJson gives; else it is refused as parseJson refuses it
+  do local mk = T.codec.JSONMK
+    mk.num = function(t) local v, why = M.jnum(t) if v == nil then return nil, why end
+      if not t:find("[.eE]") or math.type(v) == "float" then return v end
+      if math.type(v) == "integer" and (v > 9007199254740992 or v < -9007199254740992) then return v end
+      local d = tonumber(t) + 0.0 local a, b = M.dnorm(t) local c, e = M.dnorm(M.numstr(d))
+      if a == c and b == e then return d end
+      return nil, "the number " .. t .. " cannot be kept exactly in a table cell (a Double keeps about 17 digits; it would be " .. M.numstr(d) .. "); read it with parseJsonLines() to keep it exact, or quote it in the document" end end
   local P, O = T.stream, T.ops
   -- level 3: no vp, so no vp.MISSING; the script's state gets a value of its own for a cell a row does not have
   if S.MISSING == nil then S.setmissing(M.MISSING or setmetatable({}, {__name = "missing"})) end
@@ -164,9 +171,12 @@ return function(M)
     if not n or n > 9223372035 then return nil end
     n = n * 1000000000 + math.tointeger(tonumber((fp .. "000000000"):sub(1, 9)))
     return sg == "-" and -n or n end
+  -- s:find("^%s*[+-]?[%d.]+[eE]?[+-]?%d*%s*$") read part by part: one pattern would backtrack over a long run of digits
+  local function decshape(t) local i = #t:match("^%s*[+-]?[%d.]*") + 1 if i == #t:match("^%s*[+-]?") + 1 then return false end
+    if t:find("^[eE]", i) then i = i + 1 end i = i + #t:match("^[+-]?%d*", i) return t:find("^%s*$", i) ~= nil end
   local FROMTEXT = {
     int = function(s) local i = s:match("^[+-]?%d+$") and tonumber(s) if math.type(i) == "integer" then return i end end,
-    float = function(s) local x = s:match("^%s*[+-]?[%d.]+[eE]?[+-]?%d*%s*$") and tonumber(s) or (s == "NaN" and 0 / 0) or ((s == "inf" or s == "Infinity") and huge) or ((s == "-inf" or s == "-Infinity") and -huge) or nil if x then return x + 0.0 end end,
+    float = function(s) local x = decshape(s) and tonumber(s) or (s == "NaN" and 0 / 0) or ((s == "inf" or s == "Infinity") and huge) or ((s == "-inf" or s == "-Infinity") and -huge) or nil if x then return x + 0.0 end end,
     bool = function(s) if s == "true" then return true elseif s == "false" then return false end end,
     string = function(s) return s end, bytes = function(s) return s end, any = function(s) return s end,
     duration = decsecs,
@@ -769,7 +779,7 @@ return function(M)
     local o = opts(what, 0, ...)
     local ef = M.ext("dfile")
     if type(f) == "string" then f = ef.make(f) end
-    if not ef.isfile(f) then fail(what .. " takes a File or a path, not " .. kind(f)) end
+    if not ef.isfile(f) then fail(what .. " takes a File or a path, not " .. M.kind(f)) end
     local st = isstream(x) and x or nil
     local ok, e = pcall(D.m, f, "useWriter", function(w) writeall(x, kind, o, what, function(t) D.m(w, "print", t) end) end)
     if not ok then if st and not st.used then st.cl() end error(e, 0) end end

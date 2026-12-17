@@ -672,7 +672,7 @@ for n in l3 ln; do for c in 'File(f).readText()' 'File(f).writeText("x")' 'File(
   case $got in *"denied by policy"*/0) echo "ok link-dangling-denied $n $c" ;; *) echo "BAD link-dangling-denied $n $c: $got"; bad=1 ;; esac; done; done
 # a loop of links (or more than 40) inside the denied tree, or reached from outside it, reads as denied: where it would
 # lead stops being followed at the loop and is still asked about, never "Too many levels of symbolic links";
-# a loop outside the tree keeps its own error (ELOOP: glibc's text, or musl's "Symbolic link loop")
+# a loop outside the tree keeps its own error (ELOOP: glibc's text on every C library)
 ln -s loop lt/hide/loop; ln -s lb lt/hide/la; ln -s la lt/hide/lb; ln -s ../hide/loop lt/lk/toloop; : > lt/hide/h41
 i=0; while [ $i -le 40 ]; do ln -s h$((i+1)) lt/hide/h$i; i=$((i+1)); done; ln -s ../hide/h0 lt/lk/toh0; ln -s self lt/lk/self
 for n in hide/loop hide/la lk/toloop lk/toh0 hide/loop/x lk/toloop/x; do for c in 'File(f).readText()' 'File(f).writeText("x")' 'File(f).exists()' 'run { cat < $f }' 'run { echo x > $f }'; do
@@ -680,7 +680,7 @@ for n in hide/loop hide/la lk/toloop lk/toh0 hide/loop/x lk/toloop/x; do for c i
   case $got in *"denied by policy"*/0) echo "ok link-loop-denied $n $c" ;; *) echo "BAD link-loop-denied $n $c: $got"; bad=1 ;; esac; done; done
 for c in 'File(f).readText()' 'run { cat < $f }'; do
   got=$(DSH_POLICY=$T/plink.lua DSH_NOTRACE=1 timeout -k 2 20 "$D" --dialect dsh -c "val f = \"lt/lk/self\"; try { println($c) } catch (e) { println(e.message) }" 2>&1 </dev/null; echo "/$?")
-  case $got in *"Too many levels of symbolic links"*/0|*"Symbolic link loop"*/0) echo "ok link-loop-allowed $c" ;; *) echo "BAD link-loop-allowed $c: $got"; bad=1 ;; esac; done
+  case $got in *"Too many levels of symbolic links"*/0) echo "ok link-loop-allowed $c" ;; *) echo "BAD link-loop-allowed $c: $got"; bad=1 ;; esac; done
 # a link whose text leads past PATH_MAX (a/a/…/z, 2,044 levels that exist): its real path cannot be named, so inside
 # the denied tree (or reached into it) it reads as denied, outside it keeps "File name too long"
 # (cd -P: a logical cd past PATH_MAX fails in dash)
@@ -694,8 +694,8 @@ ln -s ../hide/long lt/lk/tolong
 lks="hide/long lk/tolong lk/long"; [ $ll = 1 ] || { lks=; echo "skip link-long: the file system here refuses a symbolic link of ${#lp} bytes"; }
 for n in $lks; do for c in 'File(f).readText()' 'File(f).writeText("x")' 'File(f).exists()' 'run { cat < $f }' 'run { echo x > $f }'; do
   got=$(DSH_POLICY=$T/plink.lua DSH_NOTRACE=1 timeout -k 2 20 "$D" --dialect dsh -c "val f = \"lt/$n\"; try { println($c) } catch (e) { println(e.message) }" 2>&1 </dev/null; echo "/$?")
-  # ENAMETOOLONG: glibc's "File name too long", musl's "Filename too long"
-  case $n in lk/long) w="*File name too long*/0" w2="*Filename too long*/0";; *) w="*denied by policy*/0" w2=$w;; esac
+  # ENAMETOOLONG: glibc's "File name too long" on every C library (core/compat.c)
+  case $n in lk/long) w="*File name too long*/0" w2=$w;; *) w="*denied by policy*/0" w2=$w;; esac
   case $got in $w|$w2) echo "ok link-long $n $c" ;; *) echo "BAD link-long $n $c: $got"; bad=1 ;; esac; done; done
 # the fixture is deeper than PATH_MAX: dialectsh's own rm removes it (a host rm may stop at the limit, busybox's does)
 env -u DSH_POLICY "$D" -c 'rm -rf lt' || { echo "BAD link-fixture-cleanup: rm -rf lt"; bad=1; }

@@ -10,13 +10,18 @@ local sub, find, match, rep, concat = string.sub, string.find, string.match, str
 -- box of lib/rt/dshcore.lua, made once per chunk: __Q), or nil when it does not fit
 local NT = require("numtext")                  -- the reader s.toRational() uses too (lib/pure/numtext.lua)
 local function exactnum(t)
+  -- "-" before the digits: -2^63 written with a point or an exponent (the parser joins the minus to that literal only)
+  local neg = t:sub(1, 1) == "-" if neg then t = t:sub(2) end
   local ip, fr, ex = t:match("^(%d*)%.?(%d*)[eE]?([+-]?%d*)$") if not ip then return nil end
-  local p, q = NT.decimal(ip, fr, ex) if not p then return nil end
+  local p, q = NT.decimal(ip, fr, ex, neg) if not p then return nil end
+  if neg then if p == math.mininteger and q == 1 then return p end return nil end
   if p == 0 then return 0 end
   if q == 1 then return p end
   return {p, q} end
 -- the text of an integer literal in Lua: -2^63 has no magnitude Lua's reader takes (it would read a Double)
 local function luaint(v) if v == "-9223372036854775808" then return "(-9223372036854775807 - 1)" end return v:find("^%-") and "(" .. v .. ")" or v end
+-- the magnitude of an integer literal, exact (an Int), for folding sums of literals; -2^63 or a Double: math.huge (no folding)
+local function litmax(n) if math.type(n) ~= "integer" or n == math.mininteger then return math.huge end return n < 0 and -n or n end
 local CHUNK = 50                                -- values per literal call (even: maps are key, value)
 local function set(s) local t = {} for w in s:gmatch("%S+") do t[w] = true end return t end
 local ANSWER = set"text lines stream status ok result"   -- the methods of a command block that give its answer
@@ -393,6 +398,7 @@ local function compile(src, opts)
       local clean = s:gsub("_", "")
       -- 2^63 itself is the magnitude of the least integer: the parser takes it after a unary minus only (edge)
       local edge = false
+      if float and not exactnum(clean) and exactnum("-" .. clean) then edge = true end
       if not float then local v = tonumber(clean)       -- Lua would make a big one a float (decimal) or wrap it (hex): a quiet guess
         if not h and clean:gsub("^0+(%d)", "%1") == "9223372036854775808" then edge = true clean = "9223372036854775808"
         elseif math.type(v) ~= "integer" or v < 0 or (h and #clean:gsub("^0[xX]0*", "") > 16) then fail(p, "D2", "the integer " .. s .. " does not fit in dialectsh's integers (64 bits, the largest is 9223372036854775807); for an approximate value write a Double: " .. (h and "1.0e19" or clean .. ".0") .. ".toDouble()") end end
@@ -628,7 +634,8 @@ local function compile(src, opts)
 
   local function primary()
     local t, l = T, line()
-    if t.t == "num" then if t.edge then fail(t.a, "D2", "the integer " .. t.v .. " does not fit in dialectsh's integers (64 bits, the largest is 9223372036854775807); for an approximate value write a Double: " .. t.v .. ".0.toDouble()") end
+    if t.t == "num" then if t.edge and t.float then fail(t.a, "D2", "the number " .. t.v .. " has no exact value that fits in 64 bits; for an approximate value write " .. t.v .. ".toDouble()") end
+      if t.edge then fail(t.a, "D2", "the integer " .. t.v .. " does not fit in dialectsh's integers (64 bits, the largest is 9223372036854775807); for an approximate value write a Double: " .. t.v .. ".0.toDouble()") end
       advance() return {k = "num", v = t.v, l = l, at = t.a} end
     if t.t == "str" then advance() return {k = "str", parts = strparts(t), l = l, char1 = t.kind == "sq" and utf8.len(sub(src, t.a + 1, t.z - 1)) == 1 and sub(src, t.a + 1, t.a + 1) ~= "\\" and sub(src, t.a + 1, t.z - 1) or nil, at = t.a} end
     if is"true" or is"false" then advance() return {k = "bool", v = t.v, l = l} end
@@ -711,8 +718,6 @@ local function compile(src, opts)
     return postfix(primary())
   end
   local function contline(v) return v == "?:" or v == "&&" or v == "||" end
-  local function intlit(x) if x.k == "neg" then x = x.x end return x.k == "num" and (x.v:match("^%d+$") or x.v:match("^0[xX]")) end
-  local function sameleaf(x, y) return x.k == y.k and ((x.k == "num" and intlit(x) and x.v == y.v) or (x.k == "name" and x.n == y.n) or (x.k == "neg" and sameleaf(x.x, y.x))) end
   local function binlevel(sub_, opsset, k)
     return function()
       local a = sub_()
@@ -733,8 +738,6 @@ local function compile(src, opts)
           fail(opat, "D2", "'/' on two strings; paths join as File(\"" .. lit(a.a) .. "\") / \"" .. lit(a.b) .. "\"") end
         if k == "arith" and (v == "+" or v == "-") then local c, o = a.a.char1 and a.a or a.b.char1 and a.b, a.a.char1 and a.b or a.a   -- 'a' + 1: Kotlin's Char arithmetic
           if c and (o.k == "num" or (o.k == "neg" and o.x.k == "num")) then fail(c.at, "D2", "'" .. c.char1 .. "' is a one-character string, not a Char: dialectsh script has no Char type, so '" .. c.char1 .. "' " .. v .. " n would " .. (v == "+" and "join the text" or "fail") .. "; for a shifted letter look it up: val abc = \"abcdefghijklmnopqrstuvwxyz\"; abc[(abc.indexOf(c) + n) % 26]") end end
-        if v == "*" then local q = a.a while q.k == "paren" do q = q.e end   -- a / n * n: Kotlin's integer division habit, but / is exact:
-          if q.k == "arith" and q.op == "/" and sameleaf(q.b, a.b) then q.habit = "mul" end end   -- the run time decides, on integers that do not divide
         ::next::
       end
       return a
@@ -931,13 +934,6 @@ local function compile(src, opts)
       if not (T.nl or is";" or is"}") then fail(T.a, "D12", "one branch per line; put ';' between branches") end
     end
     w.close = line()
-    local q = w.subj while q and q.k == "paren" do q = q.e end   -- when (a / b) { 7 -> }: an exact quotient against whole numbers only
-    if q and q.k == "arith" and q.op == "/" then local whole, any = true, false
-      for _, arm in ipairs(w.arms) do for _, c in ipairs(arm.conds) do any = true
-        local e = c.e if c.istype or not e then whole = false
-        elseif c.isin then if not (e.k == "range" and intlit(e.a) and intlit(e.b)) then whole = false end
-        elseif not intlit(e) then whole = false end end end
-      if any and whole then q.habit = "when" end end
     if valued and not w.haselse then fail(T.a, "D13", "a when used as a value needs an else") end
     advance() nest = s0
     return w end
@@ -1424,7 +1420,7 @@ local function compile(src, opts)
   function TY.lit(e) while e.k == "paren" do e = e.e end
     if e.k == "neg" then return TY.lit(e.x) end
     if e.k == "num" then if e.v:find("^%-?0[xX]") or not e.v:find("[.eE]") then return "Int" end
-      local v = exactnum((e.v:gsub("^%-", ""))) return math.type(v) == "integer" and "Int" or "Rational" end
+      local v = exactnum(e.v) or exactnum((e.v:gsub("^%-", ""))) return math.type(v) == "integer" and "Int" or "Rational" end
     if e.k == "str" then return "String" elseif e.k == "bool" then return "Boolean" elseif e.k == "null" then return "null"
     elseif e.k == "list" then return "List" elseif e.k == "map" or e.k == "emptymap" then return "Map" elseif e.k == "lambda" then return "Function" end end
   local LITOK = {Rational = {Int = true}, Number = {Int = true, Rational = true}}
@@ -1602,11 +1598,11 @@ local function compile(src, opts)
   local function fill(x, f) x.hole.f = f local t = x.frag t[1] = nil for i, p in ipairs(f) do t[i] = p end for k, v in pairs(f) do if type(k) ~= "number" then t[k] = v end end end
 
   EX.num = function(e)
-    if not e.v:find("[.eE]") or e.v:find("^0[xX]") then local f = F(e.l, luaint(e.v)) f.num = true f.lit = true f.max = math.abs(tonumber(e.v) * 1.0) return f end
+    if not e.v:find("[.eE]") or e.v:find("^0[xX]") then local f = F(e.l, luaint(e.v)) f.num = true f.lit = true f.max = litmax(tonumber(e.v)) return f end
     local v = exactnum(e.v)          -- a number with a point or an exponent is exact: 0.1 is 1/10 (spec/10 "Numbers")
     if not v then fail(e.at, "D2", "the number " .. e.v .. " has no exact value that fits in 64 bits; for an approximate value write " .. e.v .. ".toDouble()") end
     if type(v) == "table" then local f = F(e.l, C.ratref(v[1], v[2])) f.rat = v return f end
-    local f = F(e.l, tostring(v)) f.num = true f.lit = true f.max = math.abs(v * 1.0) return f end
+    local f = F(e.l, luaint(tostring(v))) f.num = true f.lit = true f.max = litmax(v) return f end
   EX.raw = function(e) return F(e.l, e.lua) end
   EX.tyck = function(e) local x = E(e.e) local f = J(F(lead(x) > 0 and lead(x) or e.l or 0, "__d.ty("), x, ", " .. q(e.spec) .. ", " .. q(e.what) .. ")") f.call = true return f end
   local function tyline(v, spec, what) return " " .. v .. " = __d.ty(" .. v .. ", " .. q(spec) .. ", " .. q(what) .. ")" end
@@ -1669,9 +1665,10 @@ local function compile(src, opts)
     if e.useit then fnat(e.l, "v", names[1], "") else names = FN.hide(e.l, names, "") end
     -- a lambda that uses it, called with no argument: Kotlin's it would be the outer lambda's (or not compile); dsh's would be
     -- null quietly, so it is an error
-    local head = e.useit and "function(...) local it = __d.itarg(...) " or "function(" .. concat(names, ", ") .. ") "
+    -- (registered, __d.itl, so that a map's method gives it the entry where it is stored in a value: NT.kvf)
+    local head = e.useit and "__d.itl(function(...) local it = __d.itarg(...) " or "function(" .. concat(names, ", ") .. ") "
     if e.params then for _, p in ipairs(e.params) do if p.tyspec then head = head .. tyline(p.v.lua, p.tyspec, "parameter " .. p[1]) .. " " end end end
-    local f = J(F(e.l, head), emitstmts(e.body, true), F(e.cl, "return nil end")) f.fn = true curlambda = saved return f end
+    local f = J(F(e.l, head), emitstmts(e.body, true), F(e.cl, e.useit and "return nil end)" or "return nil end")) f.fn = true curlambda = saved return f end
   EX.tryx = function(e) local f = J(F(e.l, "(function() local __r; "), ES.try(e.s, nil, true, e.lam).f, " return __r end)()") f.call = true f.iife = true return f end
   EX.ifx = function(e)
     local c = E(e.c)
@@ -1885,17 +1882,15 @@ local function compile(src, opts)
     if vals then f = J(F(lead(fe), "(function(" .. concat(ps, ", ") .. ") return ("), f, ") end)(", joinargs(vals), ")") end
     f.call = true return f end
   EX.neg = function(e) local x = E(e.x) if x.rat then local v = {x.rat[1], x.rat[2], not x.rat[3]} local f = F(e.l, C.ratref(v[1], v[2], v[3])) f.rat = v return f end
-    -- (literals whose magnitude is at most 2^63 - 1: f.max is a Double, so a margin past its rounding)
-    if x.num and x.max < 2^63 - 4096 then local f = J(F(e.l, "(-"), x, ")") f.num = true f.max = x.max return f end local f = J(F(e.l, "__d.neg("), x, ")") f.call = true return f end
+    -- (literals whose magnitude is at most 2^63 - 1: f.max is exact, math.huge where it is not known)
+    if x.num and x.max <= math.maxinteger then local f = J(F(e.l, "(-"), x, ")") f.num = true f.max = x.max return f end local f = J(F(e.l, "__d.neg("), x, ")") f.call = true return f end
   EX["not"] = function(e) local f = J(F(e.l, "(not "), cb(E(e.x)), ")") f.bool = true return f end
   EX.arith = function(e) local a, b, v = E(e.a), E(e.b), e.op
-    if (v == "+" or v == "-") and a.num and b.num and a.max and b.max and a.max + b.max < 2^63 - 4096 then   -- literals whose sum stays in 64 bits (a margin past the rounding of max)
+    if (v == "+" or v == "-") and a.num and b.num and a.max and b.max and a.max <= math.maxinteger - b.max then   -- literals whose sum stays in 64 bits (max: exact Ints)
       local f = J(F(lead(a), "("), a, " " .. v .. " ", b, ")") f.num = true f.max = a.max + b.max return f end
-    if v == "+" and a.lit and a.str then local f = J(F(lead(a), "__d.addl("), a, ", ", b, ")") f.call = true return f end   -- "10" + 5 joins as written
     -- a positive integer literal on the right: a shorter runtime path, overflow still checked
     local k = (v == "+" or v == "-" or v == "%") and #b == 1 and b.num and type(b[1][2]) == "string" and b[1][2]:find("^%d+$") and tonumber(b[1][2])
     if k and k > 0 and math.type(k) == "integer" then local f = J(F(lead(a), "__d." .. ARITH[v] .. "k("), a, ", ", b, ")") f.call = true return f end
-    if e.habit then local f = J(F(lead(a), "__d.divh("), a, ", ", b, ", " .. q(e.habit) .. ")") f.call = true return f end   -- D30, decided at run time
     local f = J(F(lead(a), "__d." .. ARITH[v] .. "("), a, ", ", b, ")") f.call = true return f end
   EX.range = function(e) local a, b, incl = E(e.a), E(e.b), e.op == ".."
     if e.op == "step" then local f = J(F(lead(a), "__d.step("), a, ", ", b, ")") f.call = true return f end

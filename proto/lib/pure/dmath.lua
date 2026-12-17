@@ -15,9 +15,8 @@ return function(M)
   one("asin", lm.asin) one("acos", lm.acos) one("atan", lm.atan)
   one("log10", function(x) return lm.log(x, 10) end)
   one("log2", function(x) return lm.log(x, 2) end)
-  -- the real cube root: negative numbers too, and exact cubes stay whole (27 gives 3.0)
-  one("cbrt", function(x) if x ~= x or x == 0 or x == lm.huge or x == -lm.huge then return x end
-    local r = (x < 0 and -1 or 1) * lm.abs(x) ^ (1 / 3) local k = lm.floor(r + 0.5) if k * k * k == x then return k + 0.0 end return r end)
+  -- the real cube root, correctly rounded (CORE-MATH's, core/mods.c): negative numbers too, and exact cubes stay whole
+  one("cbrt", lm.cbrt)
   function m.atan2(_, y, x) return lm.atan(d(y, "atan2"), d(x, "atan2")) end
   function m.hypot(_, x, y) x, y = lm.abs(d(x, "hypot")), lm.abs(d(y, "hypot"))
     if x == lm.huge or y == lm.huge then return lm.huge end if x ~= x or y ~= y then return 0 / 0 end

@@ -31,10 +31,17 @@ config DATE
     YYYY-MM-DD [hh:mm[:ss]]   ISO 8601
     hh:mm[:ss]                24-hour time today
     Mar 10 12:00:00 2026 GMT  openssl (dialectsh, as GNU date: also RFC 2822
-    01 Mar 2026 11:00:03 +0100, Mar 10 2026, 10 Mar 2026, 2026/03/10, YYYYMMDD)
+    01 Mar 2026 11:00:03 +0100, Mar 10 2026, 10 Mar 2026, 2026/03/10, YYYYMMDD,
+    date's own output Tue Mar 10 12:00:00 CET 2026, and the same without the
+    zone, asctime's Tue Mar 10 12:00:00 2026, as local time)
 
     All input formats can be followed by fractional seconds, and/or a UTC
-    offset such as -0800, and (dialectsh) by GNU date's relative items:
+    offset such as -0800. (dialectsh) A zone name may stand there instead, or
+    in date's own output: UTC, GMT, UT or Z; a name $TZ gives that date (CET or
+    CEST in Europe/Prague: it picks that side of a repeated hour), with -u also
+    one of the $TZ that -u replaced; or the US names of RFC 5322, EST EDT CST
+    CDT MST MDT PST PDT. Any other name is a bad date: give a numeric offset
+    instead. Relative items as GNU date reads them:
     [+-]N year|month|fortnight|week|day|hour|minute|second [ago], next/last/this
     UNIT or WEEKDAY, tomorrow, yesterday, today, now. Relative items alone count
     from now. After a clock time a signed number is a UTC offset of at
@@ -66,7 +73,7 @@ config DATE
 #include "toys.h"
 
 GLOBALS(
-  char *s, *r, *I, *D, *d;
+  char *s, *r, *I, *D, *d, *utz;
 
   unsigned nano;
 )
@@ -90,7 +97,7 @@ static void parse_date(char *str, time_t *t, int isd)
     tzset();
   }
   time(t);
-  xparsedate(str, t, &TT.nano, isd ? 2 : 1);
+  xparsedate_tz(str, t, &TT.nano, isd ? 2 : 1, TT.utz);
   if (new_tz) {
     if (old_tz) setenv("TZ", old_tz, 1);
     else unsetenv("TZ");
@@ -155,13 +162,16 @@ void date_main(void)
 
   if (FLAG(u)) {
     tz = getenv("TZ");
+    // (dialectsh: the names of the zone -u replaced are read too, so that
+    // date -u -d "$(date)" works; ":" is the default zone)
+    TT.utz = tz ? xstrdup(tz) : ":";
     setenv("TZ", "UTC", 1);
     tzset();
   }
 
   if (TT.d) {
     if (TT.D) {
-      struct tm tm = {};
+      struct tm tm = {.tm_isdst = -1};
       char *s = strptime(TT.d, TT.D+(*TT.D=='+'), &tm);
 
       t = (s && !*s) ? xvali_date(&tm, s) : xvali_date(0, TT.d);

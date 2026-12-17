@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Local time in a named zone without touching the process's TZ (MIT, our own code).
 // A strand whose exported TZ differs from the process's needs its own zone; setenv+tzset would change every
-// strand's local time at once. tz_local reads the zone the way glibc does: unset or ":" → /etc/localtime, "" → Universal,
+// strand's local time at once. tz_local reads the zone the way glibc does: unset or ":" → /etc/localtime, "" → UTC (named "UTC" always),
 // a leading ':' dropped, then a TZif file (absolute, or under /usr/share/zoneinfo) and else a POSIX TZ string
 // (std offset [dst [offset] [,start[/time],end[/time]]]); what neither reads is UTC named after its leading letters.
 // Zones are parsed once and kept (immutable, a small table shared by all strands). Leap seconds are not applied.
@@ -98,13 +98,14 @@ static int tzif(Zone*z,const char*path,int ask){ int fl=O_RDONLY|O_NONBLOCK|O_NO
 static void zfree(Zone*z){ if(!z) return; free(z->tt); free(z->ix); free(z->ty); free(z->ab); free(z); }
 static const Zone*load(const char*name){
   pthread_mutex_lock(&zmu); for(int i=0;i<nzones;i++) if(!strcmp(zones[i]->name,name)){ Zone*z=zones[i]; pthread_mutex_unlock(&zmu); return z; } pthread_mutex_unlock(&zmu);
-  Zone*z=calloc(1,sizeof*z); if(!z) return 0; snprintf(z->name,sizeof z->name,"%s",name);
-  // as glibc: "" is the zone file Universal (tzdata-legacy: without it, UTC named "Universal"); ":" the default zone
-  const char*p=!*name?"Universal":*name==':'?name+1:name; if(!*p) p="/etc/localtime"; int done=-1;
+  Zone*z=calloc(1,sizeof*z); if(!z) return 0; snprintf(z->name,sizeof z->name,"%s",name); int keep=strlen(name)<sizeof z->name; // (a longer name is never found by it: not kept in the table)
+  // "" is UTC named "UTC" (glibc reads the zone file Universal, and names it "Universal" where tzdata-legacy is
+  // missing); ":" the default zone
+  const char*p=*name==':'?name+1:name; int utc=!*name; if(!*p&&!utc) p="/etc/localtime"; int done=-1;
   if(*p&&!strstr(p,"..")){ char path[512]; if(*p=='/') snprintf(path,sizeof path,"%s",p); else snprintf(path,sizeof path,"/usr/share/zoneinfo/%s",p); done=tzif(z,path,*p=='/'&&strcmp(p,"/etc/localtime")); }
   if(done){ free(z->tt); free(z->ix); free(z->ty); free(z->ab); z->tt=0; z->ix=0; z->ty=0; z->ab=0; z->nt=0; z->ntype=0; int r=*p?posix(p,&z->ft):-1; if(r<0){ memset(&z->ft,0,sizeof z->ft); strcpy(z->ft.std,"UTC"); } z->hasft=1; }
   pthread_mutex_lock(&zmu); for(int i=0;i<nzones;i++) if(!strcmp(zones[i]->name,name)){ Zone*o=zones[i]; pthread_mutex_unlock(&zmu); return o; } // (another strand loaded it: a small leak once)
-  if(nzones<32){ zones[nzones++]=z; pthread_mutex_unlock(&zmu); return z; } pthread_mutex_unlock(&zmu);
+  if(keep&&nzones<32){ zones[nzones++]=z; pthread_mutex_unlock(&zmu); return z; } pthread_mutex_unlock(&zmu);
   // the table is full: the zone is this strand's spare, freed when the next one comes (a loop over TZ values kept
   // every zone before); a tm_zone from it lives until then
   static __thread Zone*spare; zfree(spare); spare=z; return z; }
@@ -124,9 +125,12 @@ static time_t tz_mk(const Zone*z,struct tm*tm){
   struct tm a,b; if(tz_at(z,(time_t)loc,&a)) return -1;
   time_t t=(time_t)(loc-a.tm_gmtoff); if(tz_at(z,t,&b)) return -1;
   if(b.tm_gmtoff!=a.tm_gmtoff){ time_t t2=(time_t)(loc-b.tm_gmtoff); struct tm c; if(!tz_at(z,t2,&c)&&c.tm_gmtoff==b.tm_gmtoff) t=t2; }
-  // a repeated hour: both readings are right, tm_isdst says which one
-  if(tm->tm_isdst>=0){ struct tm c; if(!tz_at(z,t,&c)&&c.tm_isdst!=(tm->tm_isdst>0)){ long offs[2]={a.tm_gmtoff,b.tm_gmtoff};
-      for(int i=0;i<2;i++){ struct tm d; time_t u=(time_t)(loc-offs[i]); if(u!=t&&!tz_at(z,u,&d)&&d.tm_gmtoff==offs[i]&&d.tm_isdst==(tm->tm_isdst>0)){ t=u; break; } } } }
+  // a repeated hour: both readings are right, tm_isdst says which one. The offsets a day before and after are tried
+  // too: when loc and t both fall after the change (Europe/Prague's 02:30 on its last Sunday of October), a and b are
+  // the same side and the other is found only there
+  if(tm->tm_isdst>=0){ struct tm c; if(!tz_at(z,t,&c)&&c.tm_isdst!=(tm->tm_isdst>0)){ long offs[4]={a.tm_gmtoff,b.tm_gmtoff,a.tm_gmtoff,b.tm_gmtoff};
+      if(!tz_at(z,(time_t)(loc-86400),&c)) offs[2]=c.tm_gmtoff; if(!tz_at(z,(time_t)(loc+86400),&c)) offs[3]=c.tm_gmtoff;
+      for(int i=0;i<4;i++){ struct tm d; time_t u=(time_t)(loc-offs[i]); if(u!=t&&!tz_at(z,u,&d)&&d.tm_gmtoff==offs[i]&&d.tm_isdst==(tm->tm_isdst>0)){ t=u; break; } } } }
   if(tz_at(z,t,tm)) return -1; return t; }
 
 time_t tz_mktime(const char*tz,struct tm*tm){ const Zone*z=load(tz?tz:"/etc/localtime"); return z?tz_mk(z,tm):-1; }
@@ -137,23 +141,11 @@ struct tm*vp_localtime(const time_t*t){ static __thread struct tm b; return vp_l
 time_t vp_mktime(struct tm*tm){ return tz_mktime(vp_getenv("TZ"),tm); }
 void vp_tzset(void){}
 // strftime for applets: %s from the broken-down time and its own offset (the C library's %s goes through mktime in the
-// process's zone, so date -u +%s was an hour off in Europe/Prague), and %Z from tm_zone where the library prints only
-// zone names it made itself (musl). A %s with flags or a width is left to the library.
+// process's zone, so date -u +%s was an hour off in Europe/Prague), with any flags or width (core/compat.c). With
+// another C library than glibc, strftime is dialectsh's own (core/compat.c), which takes %Z from tm_zone.
 #include "compat.h"
 size_t vp_tbstrftime(char*b,size_t n,const char*f,const struct tm*tm){
-  int zsub=0;
-#if !defined(__GLIBC__)
-  zsub=1;
-#endif
-  if(!strstr(f,"%s")&&!(zsub&&strstr(f,"%Z"))) return strftime(b,n,f,tm);
+  if(!strchr(f,'s')) return strftime(b,n,f,tm);
   int64_t t=(daysfrom(tm->tm_year+1900LL,tm->tm_mon+1,1)+tm->tm_mday-1)*86400+(int64_t)tm->tm_hour*3600+tm->tm_min*60+tm->tm_sec-tm->tm_gmtoff;
-  char ts[24]; snprintf(ts,sizeof ts,"%lld",(long long)t);
-  const char*zn=zsub&&tm->tm_zone?tm->tm_zone:"";
-  size_t cap=strlen(f)+1,o=0; for(const char*p=f;*p;p++) if(*p=='%') cap+=sizeof ts+2*strlen(zn);
-  char*g=malloc(cap); if(!g) return 0;
-  for(const char*p=f;*p;p++){
-    if(p[0]=='%'&&p[1]=='%'){ g[o++]='%'; g[o++]='%'; p++; }
-    else if(p[0]=='%'&&p[1]=='s'){ for(const char*a=ts;*a;a++) g[o++]=*a; p++; }
-    else if(zsub&&p[0]=='%'&&p[1]=='Z'){ for(const char*a=zn;*a;a++){ if(*a=='%') g[o++]='%'; g[o++]=*a; } p++; }
-    else g[o++]=*p; }
-  g[o]=0; size_t r=strftime(b,n,g,tm); free(g); return r; }
+  char*g=dsh_strftime_epoch(f,(long long)t); if(!g) return 0;
+  size_t r=strftime(b,n,g,tm); free(g); return r; }

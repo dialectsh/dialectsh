@@ -279,11 +279,11 @@ return function(M)
       local old = p.p[p.k]
       if iselem(old) and not isxml(v) then
         -- an element set to text: its children become that text
-        if v ~= nil and type(v) ~= "string" then if M.isnum(v) or type(v) == "boolean" then v = M.str(v) else fail("sel: an XML element is set to text or an XmlNode, not " .. M.kind(v)) end end
+        if v ~= nil and type(v) ~= "string" then if M.isnum(v) or type(v) == "boolean" then v = M.shown(v) else fail("sel: an XML element is set to text or an XmlNode, not " .. M.kind(v)) end end
         local c = newlist() if v ~= nil then push(c, v) end old.children = c return end
       p.p[p.k] = v end end
   local function attrok(p, v) if p.attr and type(v) ~= "string" then
-      if M.isnum(v) or type(v) == "boolean" then return M.str(v) end fail("sel: an XML attribute is text, not " .. M.kind(v)) end return v end
+      if M.isnum(v) or type(v) == "boolean" then return M.shown(v) end fail("sel: an XML attribute is text, not " .. M.kind(v)) end return v end
   -- a plain key path that matched nothing: create the last key (or every key, with create = true)
   local function plain(Q) for _, st in ipairs(Q.q) do if st.k ~= "key" and not (st.k == "sub" and (st.t == "str" or (st.t == "hole" and type(holeval(Q, st.n)) == "string"))) then return false end end return true end
   local function create(Q, doc, v, all)

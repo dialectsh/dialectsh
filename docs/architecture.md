@@ -517,10 +517,19 @@ are untested.
   Alpine 3.21 and 3.22 (musl 1.2.5) with gcc and clang. `./build.sh -static` there gives one static executable
   that also runs on glibc systems. What differs with musl:
   - musl has no locale data: collation is in byte order in every locale, `printf "%'d"` does not group digits,
-    and `strerror` texts are musl's own (such as "I/O error" for EIO).
-  - iconv substitutes `*` for a character the target encoding cannot hold.
-  - grep and sed use the C library's regex today; on musl, back-references in extended regular expressions and
-    lines that are not valid UTF-8 match differently than with glibc.
+    but `strerror` texts are glibc's on every C library (one table in `core/compat.c`, linked over `strerror` and
+    its variants, so curl and Lua's io use it too; "Input/output error" for EIO where musl says "I/O error").
+  - strftime (`date`, bash's `printf %(...)T`, `\D{}` in prompts, awk, jq) is dialectsh's own, with glibc's output in the C
+    locale: names are English in every locale.
+  - iconv: musl's converters lack `//TRANSLIT`, `//IGNORE` and UTF-7, and write UTF-16 big-endian without a byte order
+    mark. A character the target encoding cannot hold, which musl would write as `*`, is an error with status 1 as with
+    glibc (`iconv` converts one character at a time on musl to find it).
+  - jq's maths builtins use the C library's, as jq does, so some differ in the last digit from a glibc build.
+    dialectsh script's and awk's `exp`, `log`, `sin`, `cos`, `atan2`, `pow` and the rest of spec/16 §6.2's list are
+    correctly rounded and print the same digits on every C library (`hypot` keeps its own formula).
+  - grep, sed and the other utilities, and bash's `=~`, match with dialectsh's own regex engine
+    (`third_party/freebsd-regex`), not the C library's, so back-references and lines that are not valid UTF-8 match
+    the same as on glibc.
   - Slim images such as Alpine's come without tzdata: named time zones then fall back to UTC until `tzdata` is
     installed.
   - Host names are resolved by musl's own resolver from `/etc/hosts` and `/etc/resolv.conf`, without NSS modules
@@ -528,7 +537,16 @@ are untested.
     musl queries all listed name servers at once and falls back to TCP for a large answer (musl 1.2.4 and later);
     with search domains, a name with fewer dots than `ndots` stops at a search domain that answers "no address"
     instead of trying the name as written, as glibc does.
+- **Android (Bionic): compiles, not tested.** With the Android NDK (r30) dialectsh cross-compiles and links for
+  x86_64 and aarch64 at API level 30 (Android 11), as a PIE or a static executable:
+  `HOSTCC=gcc CC=$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android30-clang ./build.sh`. It has
+  not been run on Android, on a device or an emulator. API level 30 is the floor because the core needs
+  `memfd_create` and `statx`; below API level 34 `dfs.copy` reads and writes instead of `copy_file_range`, and below
+  33 `dd` cannot append to an inherited output. On Bionic the shell's `dotglob` patterns are matched by dialectsh's
+  own walk (Bionic's `glob` has no `GLOB_PERIOD`), `realpath` and `ttyname` read `/proc/thread-self`, and fdsan is
+  turned off for the process (a strand's descriptor table is its own).
 - **Compiler:** a C11 compiler, gcc or clang, and a POSIX sh. Nothing else is needed to build.
 - **Continuous integration** (`.github/workflows/ci.yml`) builds and checks on GitHub's Ubuntu 24.04 and 26.04
   runners, and in containers on Alpine 3.22 (musl: development, release and static builds), Ubuntu 22.04
-  (glibc 2.35, the minimum) and openSUSE Tumbleweed (the newest glibc, gcc and clang).
+  (glibc 2.35, the minimum) and openSUSE Tumbleweed (the newest glibc, gcc and clang). An Android job only compiles
+  and links (release and static release builds for x86_64 and aarch64, API level 30); it runs no tests.

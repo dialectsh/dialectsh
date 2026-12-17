@@ -3,8 +3,9 @@
 -- lib/rt/dshcore.lua), so a literal and its text read alike: decimal text and p/q as a reduced p/q with p, q < 2^63
 -- (spec/10-dsh.md "Numbers"). The bounds apply to the reduced value: 1/1073741824 printed as 30 decimal places reads back,
 -- as does 10000000000000000000/10000000000000000000. Pure Lua (no I/O). MIT
---   decimal(ip, fr, ex) -> p, q | nil   ip, fr: the digits before and after the point; ex: "" or the exponent text ([+-]digits)
---   fraction(a, b) -> p, q | nil        a, b: digit strings; nil when b is 0 or the reduced value does not fit
+--   decimal(ip, fr, ex, neg) -> p, q | nil   ip, fr: the digits before and after the point; ex: "" or the exponent text ([+-]digits)
+--   fraction(a, b, neg) -> p, q | nil        a, b: digit strings; nil when b is 0 or the reduced value does not fit
+--   neg: the text has a '-', so -2^63 fits as a whole number: math.mininteger, 1 (its magnitude as the word, unsigned)
 local M = {}
 local MAXI = math.maxinteger
 -- wide numbers: 24-bit limbs, little-endian
@@ -24,6 +25,7 @@ local function sub(a, b) local r, c = {}, 0          -- a >= b
 local function shr1(a) local r, c = {}, 0 for i = #a, 1, -1 do local v = a[i] r[i] = (v >> 1) | (c << 23) c = v & 1 end return trim(r) end
 local function shl(a, n) local r = {} for i = 1, #a do r[i] = a[i] end
   for _ = 1, n do local c = 0 for i = 1, #r do local v = (r[i] << 1) | c r[i] = v & BM c = v >> 24 end if c > 0 then r[#r + 1] = c end end return r end
+local TWO63 = {0, 0, 1 << 15}                   -- 2^63 in limbs: the magnitude of -2^63
 local function toint(a) if #a > 3 or (a[3] or 0) >= 1 << 15 then return nil end return ((a[3] or 0) << 48) | ((a[2] or 0) << 24) | a[1] end   -- nil past 2^63 - 1
 local function gcd(a, b)                         -- binary gcd (a, b > 0)
   local k = 0
@@ -39,7 +41,7 @@ local function div(a, d)                         -- a // d for wide d > 0, a bit
     if cmp(r, d) >= 0 then r = sub(r, d) q[1] = q[1] | 1 end end end
   return trim(q) end
 local LONG = 120                                 -- digits a component may have before the gcd: past it, a refusal (loud)
-function M.fraction(a, b)
+function M.fraction(a, b, neg)
   a, b = a:gsub("^0+", ""), b:gsub("^0+", "")
   if b == "" then return nil end if a == "" then return 0, 1 end
   if #a <= 18 and #b <= 18 then local x, y = math.tointeger(tonumber(a)), math.tointeger(tonumber(b))   -- both below 2^63
@@ -48,13 +50,15 @@ function M.fraction(a, b)
   local A, B = fromdec(a), fromdec(b)
   local g = gcd(A, B)
   if not (#g == 1 and g[1] == 1) then A, B = div(A, g), div(B, g) end
-  local p, q = toint(A), toint(B) if not p or not q then return nil end
+  local p, q = toint(A), toint(B)
+  if neg and not p and q == 1 and cmp(A, TWO63) == 0 then return math.mininteger, 1 end
+  if not p or not q then return nil end
   return p, q end
 -- digits × 10^e: trailing zeros go to e; a zero significand is 0 whatever the exponent ("0e1000000"); the exponent counts
 -- its significant digits only ("1e+000001" is 10). With e >= 0 the integer must fit; with e < 0 the reduced denominator
 -- 10^-e / gcd(d, 10^-e) is at least 2^-e (d is not a multiple of 10), so -e <= 62, and the numerator d / gcd is at most
 -- 2^63 with gcd up to 5^62, so d has at most 63 digits: both are checked before any wide work
-function M.decimal(ip, fr, ex)
+function M.decimal(ip, fr, ex, neg)
   local digits = (ip .. fr):gsub("^0+", "") if digits == "" then return 0, 1 end
   local e = 0
   if ex ~= "" then local sg, ed = ex:match("^([+-]?)(%d+)$") if not sg then return nil end
@@ -63,7 +67,8 @@ function M.decimal(ip, fr, ex)
   e = e - #fr
   local z = #digits:match("0*$") digits, e = digits:sub(1, #digits - z), e + z
   if e >= 0 then if #digits + e > 19 then return nil end
-    local p = math.tointeger(tonumber(digits .. ("0"):rep(e))) if not p then return nil end return p, 1 end
+    local t = digits .. ("0"):rep(e) local p = math.tointeger(tonumber(t))
+    if not p then if neg and t == "9223372036854775808" then return math.mininteger, 1 end return nil end return p, 1 end
   if -e > 62 or #digits > 63 then return nil end
   return M.fraction(digits, "1" .. ("0"):rep(-e)) end
 return M

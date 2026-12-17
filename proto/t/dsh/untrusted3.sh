@@ -343,10 +343,13 @@ u it-no-argument-l3 "s:2: this lambda uses it, but was called with no argument*/
 fun twice(f) { f(); f() }
 ["a"].forEach { twice { println("item $it") } }
 E
-u text-plus-number-l3 "'+' joins the text \"8\" with 1*81/0" <<'E'
+u text-plus-number-l3 "'+' joins the text \"8\" with 1*'+' joins the text \"8\" with 1*81 81 xnull x/0" <<'E'
 val n = run { echo 8 }
 try { println(n + 1) } catch (e) { println(e.message) }
-println("8" + 1)
+try { println("8" + 1) } catch (e) { println(e.message) }
+println("8" + 1.toString(), "$n${1}")
+val x = null
+println("x" + x.toString(), "x" + (x ?: ""))
 E
 u task-input-l3 "s:2: task build: the inputs nosuch9/*.cc match no file/1" build <<'E'
 run { touch out9.txt }

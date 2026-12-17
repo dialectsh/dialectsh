@@ -517,6 +517,10 @@ return function(T)
     local rs = right.schema
     local lj, rj = colof(ls, lk), colof(rs, rk)
     local dropk = lk == rk or opts.dropkey == true
+    -- a right or outer join fills the left key column from the right key of an unmatched right row: the two must have
+    -- one type, or that column would hold a cell of another type (an Int as a duration's nanoseconds, text in an Int column)
+    if opts.dropkey == true and (how == "right" or how == "outer") and ls.types[lj] ~= rs.types[rj] then
+      fail("jointype", "the key columns have different types (" .. ls.cols[lj] .. " is " .. ls.types[lj] .. ", " .. rs.cols[rj] .. " is " .. rs.types[rj] .. "); a " .. (how == "right" and "right" or "full") .. " join puts both in one column: convert one first, or read both with the same types") end
     local cols, types, rmap, taken = {}, {}, {}, {}
     for j = 1, ls.n do cols[j] = ls.cols[j] types[j] = ls.types[j] taken[ls.cols[j]] = true end
     for j = 1, rs.n do

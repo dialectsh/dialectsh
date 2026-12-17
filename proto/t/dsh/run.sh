@@ -17,8 +17,8 @@ zt() { tz=$1; shift; if [ -f "/usr/share/zoneinfo/$tz" ]; then TZ=$tz t "$@"; el
 # ck NAME WANT [OPTIONS]: dialectsh --check on the script from stdin; WANT as for t (the report is on stdout)
 ck() { tn=$1 tw=$2; shift 2; cat > s.dsh; got=$(timeout 15 "$D" "$@" --check s.dsh </dev/null 2>&1; echo "/$?"); got=$(printf %s "$got" | sed "s,[^ ]*s\.dsh:,s:,g" | tr '\n\t' '  ' | sed 's, */\([0-9]*\) *$,/\1,')
   want=$(printf %s "$tw"); if [ "$got" = "$want" ]; then echo "ok $tn"; else echo "BAD $tn: want '$want' got '$got'"; bad=1; fi; }
-# lines: the generated Lua never has more lines than the source
-lines() { cat > s.dsh; n=$(wc -l < s.dsh); m=$(timeout 15 "$D" --dialect dsh --dump "$(cat s.dsh)" </dev/null | wc -l); if [ "$m" -le $((n + 1)) ]; then echo "ok lines $1"; else echo "BAD lines $1: $n source, $m generated"; bad=1; fi; }
+# lines: the generated Lua never has more lines than the source (and the compiler succeeded with some)
+lines() { cat > s.dsh; n=$(wc -l < s.dsh); timeout 15 "$D" --dialect dsh --dump "$(cat s.dsh)" </dev/null > s.lua; st=$?; m=$(wc -l < s.lua); if [ $st = 0 ] && [ -s s.lua ] && [ "$m" -le $((n + 1)) ]; then echo "ok lines $1"; else echo "BAD lines $1: $n source, $m generated"; bad=1; fi; }
 
 # values and operators
 t values "1 2.5 true null x [1, 2] [a: 1, b c: 2] [:]/0" <<'E'
@@ -27,8 +27,21 @@ E
 t arith "3.5 3.5 -3.5 3 -1 7 x1 [1, 2, 3]/0" <<'E'
 println(7 / 2, 7.0 / 2, -7 / 2, 7.floorDiv(2), -7 % 2, 3 + 4, "x" + 1, [1, 2] + 3)
 E
-t plus-string-left "s:1: '+' cannot join an integer and a string; start with the string or write a template: \"\${x}…\"/1" <<'E'
+t plus-string-left "s:1: '+' cannot join an integer and a string; to join in this order write x.toString() + s or \"\$x\$s\"/1" <<'E'
 println(1 + "x")
+E
+# a number + text that reads as a number: the advice keeps the order (s + x would be the text rule's error) and names
+# the sum; each rewrite works when pasted
+t plus-string-left-num "s:4: '+' cannot join an integer and a string; to join in this order write x.toString() + s or \"\$x\$s\"; for the sum, if it fits, write x + s.toInt() 510 510 15 s:6: '+' cannot join a rational and a string; to join in this order write x.toString() + s; for the sum, if it fits, write x + s.trim().toInt() 1/3 10  31/3/0" <<'E'
+fun t(f) { try { f() } catch (e) { println(e) } }
+var x = 5
+var s = "10"
+t { println(x + s) }
+println(x.toString() + s, "$x$s", x + s.toInt())
+t { val x = 1 / 3; val s = " 10 "; println(x + s) }
+val q = 1 / 3
+val w = " 10 "
+println(q.toString() + w, (q + w.trim().toInt()).toString())
 E
 t divzero "s:1: division by zero/1" <<'E'
 println(1 / 0)
@@ -377,6 +390,96 @@ println(run { printf 'foo\n--\nfoofoo foo\n' | grep -ow foo }.text())
 println(run { printf 'foo\n--\n' | grep -c '\w' }.text())
 println(run { printf 'a.a.a\n' | sed 's/a/X/2' }.text())
 println(run { printf 'aaa\n' | sed 's/^a/b/g' }.text())
+E
+# one regex engine on every C library (third_party/freebsd-regex): the same answers on glibc and musl. sh NAME WANT
+# runs the script from stdin as sh (lines joined by spaces)
+sh_() { tn=$1 tw=$2; cat > s.sh; got=$(timeout 15 "$D" s.sh </dev/null 2>&1; echo "/$?"); got=$(printf %s "$got" | tr '\n' ' ' | sed 's, */\([0-9]*\) *$,/\1,')
+  if [ "$got" = "$tw" ]; then echo "ok $tn"; else echo "BAD $tn: want '$tw' got '$got'"; bad=1; fi; }
+# leftmost-longest, back-references in BRE and ERE, GNU \w \b \< \> \B \` after an offset (REG_STARTEND sees the
+# character before it), an empty match after a match, grep -o and -w
+sh_ regex-posix "abcd aa aa X |ab |cd |ab| |cd| ab| cd| a-b-c Xaa x_y_ xaxcxaxcx two one foo,foo, 1,22,333, abc/0" <<'E'
+printf 'abcd\n' | grep -oE 'ab|abcd'
+printf 'aa\nab\n' | grep -E '(a)\1'
+printf 'aa\nab\n' | grep '\(a\)\1'
+printf 'abab\n' | sed -E 's/(ab)\1/X/'
+printf 'ab cd\n' | sed 's/\</|/g'
+printf 'ab cd\n' | sed 's/\b/|/g'
+printf 'ab cd\n' | sed 's/\>/|/g'
+printf 'abc\n' | sed 's/\B/-/g'
+printf 'aaa\n' | sed 's/\`a/X/g'
+printf 'xay\n' | sed -E 's/a|$/_/g'
+printf 'abcabc\n' | sed 's/b*/x/g'
+printf 'one two\n' | sed -E 's/(\w+) (\w+)/\2 \1/'
+printf 'foo foobar barfoo foo\n' | grep -ow foo | tr '\n' ,; echo
+printf 'a1b22c333\n' | grep -oE '[0-9]+' | tr '\n' ,; echo
+expr abcabc : '\(abc\)\1'
+E
+# UTF-8: a byte that is no UTF-8 is matched by nothing but itself (the line still matches up to it, as glibc), . is
+# one character, case and \w know é; \>$ and \b\b (word boundary and line end at one place); . does not match NUL
+sh_ regex-utf8 "X370cd 0 1 |ab370cd| ÄB É,é, héllo,wörld, 1 1 1 x 0/0" <<'E'
+export LC_ALL=C.UTF-8
+printf 'ab\370cd\n' | sed 's/^a.*/X/' | od -An -c | tr -d ' \\n\n'; echo
+printf 'ab\370cd\n' | grep -c 'b.c'
+printf 'ab\370cd\n' | grep -c "$(printf 'b\370c')"
+printf 'ab\370cd\n' | sed 's/\b/|/g' | od -An -c | tr -d ' \\n\n'; echo
+printf '\303\204B\n' | grep -i "$(printf '\303\244b')"
+printf '\303\211t\303\251\n' | grep -io "$(printf '\303\251')" | tr '\n' ,; echo
+printf 'h\303\251llo w\303\266rld\n' | grep -o '\w*' | tr '\n' ,; echo
+printf 'x\303\251y\n' | grep -c '^x.y$'
+printf 'x\303\251y\n' | LC_ALL=C grep -c '^x..y$'
+printf 'ab x\n' | grep -c 'x\>$'
+printf 'ab x\n' | grep -o '\w\b\b$'
+printf 'a\000b\n' | grep -ac 'a.b'; true
+E
+# back-references to an alternation, + with an empty last pass, . before a literal after é (the engine's must-string
+# start), glibc's messages, a deep back-reference that fails instead of overflowing the stack
+sh_ regex-engine "aa bb ab 1 1 Invalid regular expression Unmatched ( or \( Unmatched \{ Invalid back reference 1 grep: regular expression: Memory exhausted 2/0" <<'E'
+printf 'aa\nab\nbb\n' | grep -E '(a|b)\1' 
+printf 'aabab\n' | sed -E 's/^()(aab|a?.?)+\1$/\2/'
+printf 'r\303\251sum\303\251\n' | LC_ALL=C.UTF-8 grep -cE 'r.sum.'
+printf 'r\303\251sum\303\251\n' | LC_ALL=C.UTF-8 grep -c '.su'
+grep '[' /dev/null 2>&1 | sed 's/.*: //'
+grep -E '(' /dev/null 2>&1 | sed 's/.*: //'
+printf 'a{b\n' | sed -E 's/a{b/X/' 2>&1 | sed 's/.*: //'
+grep '\1' /dev/null 2>&1 | sed 's/.*: //'
+awk 'BEGIN { s = "a"; for (i = 0; i < 12; i++) s = s s; print s s }' > big
+grep -c '^\(.*\)\1$' big
+awk 'BEGIN { s = "a"; for (i = 0; i < 17; i++) s = s s; print s s }' > big
+grep -c '^\(.*\)\1$' big; echo $?
+E
+# the regex review: a start inside a character (sed's s///g steps a byte after an empty match), a
+# back-reference to a group of another branch (it read before the string), a byte that is no UTF-8 inside é, a
+# back-reference that backtracks too long (REG_ESPACE ends the utility, status 2), a {0} group's back-reference,
+# case-insensitive back-references, BRE x*\? and x\{2\}\+ as glibc, grep -o past an empty match the engine found
+# after a character it skipped (the search began inside 😀)
+sh_ regex-review "[éa b|É|b|A Invalid back reference 2 0 grep: regular expression: Memory exhausted 2 0 1 1 Y Y emoji here/0" <<'E'
+export LC_ALL=C.UTF-8
+printf '\303\251a\n' | sed 's/\</[/g'
+printf 'b\303\211bA\n' | sed 's/\B/|/g'
+printf 'b\n' | grep -oE '()x|\1' 2>e; r=$?; sed 's/.*: //' e; echo $r
+printf 'caf\303\251\n' | grep -c "$(printf '\251')"
+printf 'ab%.0s' 1 2 3 4 5 6 7 8 9 10 11 12 13 > s; echo c >> s
+grep -cE '(.*)+\1' s; echo $?
+printf 'aa\n' | grep -cE '(a*){0}a\1'
+printf 'aA\n' | grep -ci '\(a\)\1'
+printf 'b\n' | grep -c 'x*\?'
+printf 'xxxx\n' | sed 's/x\{2\}\+/Y/'
+printf 'xxy\n' | sed 's/x*\?y/Y/'
+printf 'emoji \360\237\230\200 here\n' | grep -o '[[:alpha:]]*'
+E
+# a second review, against GNU grep, sed and bash: an alternation's group takes the first branch after which the
+# rest matches (glibc), a negated set ignoring case holds a character only when no case of it is in the set, [:upper:]
+# ignoring case is [:alpha:], back-references ignoring case compare either case (Σς), grep -w tries only word starts
+# (a long run of digits before a letter was cubic)
+sh_ regex-gnu "http s://example a|bb 1 Éé 中 1 22/0" <<'E'
+export LC_ALL=C.UTF-8
+printf 'https://example\n' | sed -E 's#^(http|https)(.*)#\1 \2#'
+printf 'abb\n' | sed -E 's/(a|ab)(b*)$/\1|\2/'
+printf '\303\211\303\251\n' | grep -Eio '[^[:upper:]]+'; echo $?
+printf '\303\211\303\251\n' | sed 's/[^[:upper:]]/X/Ig'
+printf '\344\270\255\n' | grep -iEo '[[:upper:]]+'
+printf '\316\243\317\202\n' | grep -ciE '(.)\1'
+awk 'BEGIN { while (i++ < 20000) printf "1"; print "x 22" }' | grep -Eow '[0-9]+'
 E
 t run-status "3/0" <<'E'
 println(run { sh -c 'exit 3' }.status())
@@ -991,6 +1094,25 @@ t default-explicit-null "guest guest guest Ada/0" <<'E'
 fun label(name: String? = "guest") = name ?: "anonymous"
 println(label(), label(null), label(name = null), label("Ada"))
 E
+# null selects the declared default for every kind of call and for library options; the default runs then as for an
+# omitted argument; copy() is a patch (a name given sets the field, null too); getOrDefault keeps a JSON null (spec/10)
+t default-null-forms "d d d d P(x=d, y=1) P(x=d, y=1) P(x=null, y=2) P(x=a, y=2) d 1 1, 2 d d null d a s:15: property x of Q is declared String, but its value is null; declare it String? if null is meant/0" <<'E'
+fun f(x = "d") = x
+val g = f
+data class P(val x = "d", val y = 1)
+val p = P("a", 2)
+println(f(), f(null), f(x = null), g(null), P(null), P(x = null), p.copy(x = null), p.copy())
+var calls = 0
+fun fb() { calls += 1; return "d" }
+fun h(x = fb()) = x
+data class Q(val x: String = "d")
+println(h(null), calls, [1, 2].joinToString(separator = null))
+val m = """{"x":null}""".parseJson()
+fun k(x) = x
+fun fw(y = null) = f(y)
+println(f(m.x), f(m.y), k(m.getOrDefault("x", "d")), k(m.getOrDefault("y", "d")), fw("a"))
+try { Q("a").copy(x = null) } catch (e) { println(e) }
+E
 t default-outer "7 P(x=7) 2 3/0" <<'E'
 val x = 7
 fun f(x = x) = x
@@ -1526,6 +1648,98 @@ println([1 / 3, m, 9223372036854775807, -1 / 2].sortedDescending().map { it.toSt
 println(run { echo x${m} ${4611686018427387904} }.text(), (m..m + 2).toList(), (9223372036854775805..9223372036854775807).toList())
 val dk = [(4611686018427387904.toDouble()): "a", (m.toDouble()): "b"]
 println(dk[4611686018427387904], dk[m], [m.toDouble(), m, 4611686018427387904, 4611686018427387904.toDouble()].distinct().size, m.toDouble() == m, 9223372036854775807.toDouble() == 9223372036854775807)
+E
+# literals summed at compile time: the bound is exact, so a chain of small ones cannot creep past 2^63 - 1
+t int64-literal-chain "s:1: integer overflow: the result of '+' does not fit in 64 bits (-9223372036854775808 to 9223372036854775807); for an approximate value convert first: x.toDouble()/1" <<'E'
+println(9223372036854767616 + 512 + 512 + 512 + 512 + 512 + 512 + 512 + 512 + 512 + 512 + 512 + 512 + 512 + 512 + 512 + 512)
+E
+# ranges at the Int bounds: a lazy one stops at its last (x + step would wrap), a progression stepped again keeps its last
+t int64-range-ends "[9223372036854775807] [-9223372036854775807, -9223372036854775808] [] 0 9223372036854775806 -2 -2 [10, 9, 8, 7, 6, 5, 4, 3, 2]/0" <<'E'
+val x = 9223372036854775807
+val m = -9223372036854775808
+println((x..x).asSequence().take(3).toList(), (-9223372036854775807 downTo m).asSequence().take(5).toList(), (1 until m).asSequence().toList())
+println(((1 until m step 2) step 1).size, ((m..x step 2) step 1).last, (m..0 step 3).last, ((m..0 step 3) step 2).last, ((10 downTo 1 step 4) step 1).toList())
+E
+# pow with the exponent -2^63: its magnitude read unsigned, so a power that does not fit is an overflow, not 1
+t int64-pow-min "pow(2, -9223372036854775808) is too large to keep exactly; for an approximate value: pow(2.toDouble(), -9223372036854775808) pow(0.5, -9223372036854775808) is too large to keep exactly; for an approximate value: pow(x.toDouble(), -9223372036854775808) 1 1 -1 -9223372036854775808/0" <<'E'
+val m = -9223372036854775808
+for (f in [{ pow(2, m) }, { pow(0.5, m) }]) { try { println(f()) } catch (e) { println(e.message) } }
+println(pow(1, m), pow(-1, m), pow(-1, m + 1), pow(-2, 63))
+E
+# a negative Double to an odd Int power past 2^53 keeps its sign (the exponent's Double is even)
+t pow-double-parity "-1.0 1.0 -8.0 -0.5/0" <<'E'
+val m = -9223372036854775808
+println(pow(-1.toDouble(), m + 1), pow(-1.toDouble(), m), pow(-2.toDouble(), 3), pow(-2.toDouble(), -1))
+E
+# abs of the Double -2^63 is the Double 2^63 (only the Int -2^63 has no abs)
+t int64-abs-double "9.223372036854776e+18 integer overflow: the result of 'abs' does not fit in 64 bits (-9223372036854775808 to 9223372036854775807); for an approximate value convert first: x.toDouble()/0" <<'E'
+val m = -9223372036854775808
+println(abs(m.toDouble()))
+try { println(abs(m)) } catch (e) { println(e.message) }
+E
+# -2^63 rounded and formatted: no fraction form is needed, so no overflow
+t int64-min-format "-9223372036854775808 -9223372036854775808 -9223372036854775808.00 -9.223372e+18 -9.22337e+18 -9.223E+18/0" <<'E'
+val m = -9223372036854775808
+println(m.decimal(2), m.decimal(0, "floor"), "%.2f".format(m), "%e".format(m), "%g".format(m), "%.3E".format(m))
+E
+# a sum or average past 64 bits on the way whose exact result is -2^63: the Int, not an overflow
+t int64-min-sum "-9223372036854775808 -9223372036854775808 -9223372036854775808 -9223372036854775808 integer overflow: the exact sum does not fit (dialectsh keeps an integer in 64 bits, a numerator and a denominator of 64 bits each); for an approximate value convert the terms first: map { it.toDouble() }/0" <<'E'
+val m = -9223372036854775808
+println([m, m].average(), [m, -1, 1].sum(), [-9223372036854775807, -1 / 2, -1 / 2].sum(), [m, -1, 1].asSequence().sum())
+try { println([m, -1].sum()) } catch (e) { println(e.message) }
+E
+# "%,d" takes a whole Double in the Int range, as "%d" does
+t int64-grouped-double "4,611,686,018,427,387,904 -9,223,372,036,854,775,808/0" <<'E'
+println("%,d".format(4611686018427387904.toDouble()), "%,d".format((-9223372036854775808).toDouble()))
+E
+# -2^63 written as a decimal or a whole fraction reads as the Int, as -2^63 written plainly does
+t int64-min-text "-9223372036854775808 true -9223372036854775808 true true '9223372036854775808.0' is not a number that fits exactly in 64 bits; for an approximate value s.toDouble()/0" <<'E'
+val a = "-9223372036854775808.0".toRational()
+val b = "-18446744073709551616/2".toRational()
+println(a, a is Int, b, b is Int, "-9223372036854775808.0".parseJson() is Int)
+try { println("9223372036854775808.0".toRational()) } catch (e) { println(e.message) }
+E
+# the literal -2^63 with a point or an exponent is the Int, as its text is; without the minus it does not fit
+t int64-min-literal-dec "-9223372036854775808 true -9223372036854775808 -9223372036854775808/0" <<'E'
+val x: Int = -9223372036854775808.0
+println(x, -9223372036854775808e0 is Int, -922337203685477580.8e1, x + 0)
+E
+t int64-min-literal-dec-pos "s:1: the number 9223372036854775808.0 has no exact value that fits in 64 bits; for an approximate value write 9223372036854775808.0.toDouble() [D2]/2" <<'E'
+println(-(9223372036854775808.0))
+E
+# removeIf / removeAll / retainAll whose predicate throws: the list is as it was (every decision is made before a change)
+t removeif-throws "[1, 2, 3] 3 [1, 2, 3, 4] [5, 6, 7] true [1, 3] 134 [1, 2, 4, 5, 7] 200 [64, 65, 128, 129]/0" <<'E'
+val xs = [1, 2, 3]
+try { xs.removeIf { if (it == 3) throw "stop"
+  it == 1 } } catch (e) { println(xs, xs.size) }
+val ys = [1, 2, 3, 4]
+try { ys.retainAll { if (it == 4) throw "stop"
+  it % 2 == 1 } } catch (e) { println(ys) }
+val ws = [5, 6, 7]
+try { ws.removeAll { if (it == 7) throw "stop"
+  it == 5 } } catch (e) { println(ws) }
+println(ys.removeIf { it % 2 == 0 }, ys)
+val zs = (1..200).toList()
+zs.removeIf { it % 3 == 0 }
+val vs = (1..130).toList()
+vs.retainAll { it == 64 || it == 65 || it == 128 || it == 129 }
+println(zs.size, zs.take(5), zs.last(), vs)
+E
+# counts up to 2^63 - 1 on lists: drop does not wrap its start (it hung), a window past the end is partial, not empty
+t int64-list-counts "[] [] [[1, 2, 3], [2, 3], [3]] [] [[1, 2]] [1, 2]/0" <<'E'
+val x = 9223372036854775807
+println([1, 2].drop(x), [1, 2].asSequence().drop(x).toList(), [1, 2, 3].windowed(x, 1, true), [1, 2, 3].windowed(x), [1, 2, 3].windowed(2, x, true), [1, 2].takeLast(x))
+E
+# a lazy chunked whose source ends inside the last chunk does not pull it again (a zip read on past its end)
+t seq-chunked-end "pulled 1 pulled 2 pulled 3 [[[1, 10], [2, 20]]] [[1, 2], [3, 4], [5]]/0" <<'E'
+val s = [1, 2, 3, 4, 5].asSequence().onEach { println("pulled " + it) }.zip([10, 20].asSequence())
+println(s.chunked(3).toList(), [1, 2, 3, 4, 5].asSequence().chunked(2).toList())
+E
+# a stepped byte slice ends at the last index its range reaches, as a list's slice does (0..10 step 3 is 0, 3, 6, 9)
+t bytes-slice-step "[97, 100, 103, 106] [97, 100, 103, 106] [106, 102, 98] [98] slice 0..12 step 4 is out of range (size 10)/0" <<'E'
+val b = "abcdefghij".toBytes()
+println(b.slice(0..10 step 3).toList(), [97, 98, 99, 100, 101, 102, 103, 104, 105, 106].slice(0..10 step 3), b.slice(9 downTo 0 step 4).toList(), b.slice(1..20 step 30).toList())
+try { println(b.slice(0..12 step 4)) } catch (e) { println(e.message) }
 E
 
 # float text: the shortest that reads back
@@ -2883,6 +3097,36 @@ t { println(m.filter { it.key == "a" }.map { "${it.key}=${it.value + 1}" }) }
 m.forEach { }
 println(m)
 E
+# a stored one-parameter lambda gets the entry as one written at the call does (a hidden trace parameter is not counted);
+# a two-parameter one gets k, v; level 3 too
+for u in "" 3; do DSH_UNTRUSTED=$u t "map-stored-lambda${u:+-$u}" "[1, 2] [b: 2] 1 [a: a, b: b] [a1, b2] a/0" <<'E'
+val m = [a: 1, b: 2]
+val f = { e -> e.value }
+val p = { e -> e.value > 1 }
+val g = { k, v -> k + v }
+println(m.map(f), m.filter(p), m.count(p), m.mapValues { e -> e.key }, m.map(g))
+m.forEach({ e -> if (e.value == 1) println(e.key) })
+E
+done
+# the same for a lambda that uses it, stored in a value or passed on by a function: forEach, map, filter, mapValues and
+# count give it the entry, inline or stored alike ({ it } used to give the key once stored); any and all are list
+# methods, on m.entries; level 3 too
+for u in "" 3; do DSH_UNTRUSTED=$u t "map-stored-it${u:+-$u}" "[[key: a, value: 1]] [[key: a, value: 1]] [a, b] [a, b] [b: 2] [b: 2] 1 1 [a: 10, b: 20] [a: 10, b: 20] a a [a, b] true false true false/0" <<'E'
+val m = [a: 1, b: 2]
+val f = { it }
+println([a: 1].map { it }, [a: 1].map(f))
+val k = { it.key }
+val p = { it.value > 1 }
+val t = { it.value * 10 }
+println(m.map { it.key }, m.map(k), m.filter { it.value > 1 }, m.filter(p), m.count { it.value > 1 }, m.count(p), m.mapValues { it.value * 10 }, m.mapValues(t))
+val pr = { if (it.value == 1) println(it.key) }
+m.forEach { if (it.value == 1) println(it.key) }
+m.forEach(pr)
+fun keysOf(m, g) = m.map(g)
+println(keysOf(m) { it.key })
+println(m.entries.any { it.value > 1 }, m.entries.all(p), m.entries.any(p), m.entries.all { it.value > 1 })
+E
+done
 
 
 # Groovy's regex operators and habits name dsh's forms; maxBy compares list keys as sortedBy does
@@ -3060,26 +3304,51 @@ val js = xs.map { run { true }.start() }
 js.forEach { it.wait() }
 println(js.size)
 E
-t tb-div "80 7.0 s:3: 75 / 10 * 10 is 75 again: / is exact in dialectsh script; for Kotlin's integer division (toward zero) write (a / b).toInt() * b, to round down a.floorDiv(b) * b; for the exact value give it a name first: val r = a / b/1" <<'E'
+# a / n * n is a again: '/' is exact, so the quotient composes (a divisibility test is a % n == 0, Kotlin's truncation
+# (a div n) * n); the same with a name for the quotient (spec/10 "/")
+t tb-div "80 7.0 75/0" <<'E'
 val s = 75
 println(80 / 10 * 10, 7.toDouble() / 2 * 2)
 println(s / 10 * 10)
 E
-# Kotlin truncates (-7 / 2 * 2 is -6 there): the hint names toInt() for that and floorDiv for rounding down; a signed
-# literal is the same literal
-t tb-div-neg "-6 -8 -8 s:3: 7 / -2 * -2 is 7 again: / is exact in dialectsh script; for Kotlin's integer division (toward zero) write (a / b).toInt() * b, to round down a.floorDiv(b) * b; for the exact value give it a name first: val r = a / b/1" <<'E'
+t tb-div-neg "-6 -8 -8 7/0" <<'E'
 println((-7 / 2).toInt() * 2, (-7).floorDiv(2) * 2)
 println(-8 / -2 * -2)
 println(7 / -2 * -2)
 E
-t tb-when-div "seven s:3: when (75 / 10) matches whole numbers, but 75 / 10 is 7.5: / is exact in dialectsh script; for Kotlin's integer division (toward zero) write (a / b).toInt(), to round down a.floorDiv(b); for the exact value give it a name first: val r = a / b/1" <<'E'
+t tb-when-div "seven other/0" <<'E'
 val s = 75
 when (70 / 10) { -1 -> println("neg"); 7 -> println("seven"); else -> println("other") }
 when (s / 10) {
   7 -> println("seven")
-  in 8..9 -> println("more")
+  8, 9 -> println("more")
   else -> println("other")
 }
+E
+# a range holds integers, so 'in' a range with 7.5 is an error: the same for the quotient inline and named
+t tb-when-div-range "s:3: 'in' a range: 7.5 is not an integer, and a range holds integers only; compare the bounds (x >= a && x <= b), or round first: x.roundToInt() s:5: 'in' a range: 7.5 is not an integer, and a range holds integers only; compare the bounds (x >= a && x <= b), or round first: x.roundToInt()/0" <<'E'
+fun t(f) { try { f() } catch (e) { println(e) } }
+val s = 75
+t { when (s / 10) { 7 -> println("seven"); in 8..9 -> println("more"); else -> println("other") } }
+val q = s / 10
+t { when (q) { 7 -> println("seven"); in 8..9 -> println("more"); else -> println("other") } }
+E
+# extracting the quotient into a name changes nothing: no rule keyed on how a / n * n is written; zero and overflow
+# still fail, inline and named alike
+t tb-div-extract "7 7 7 7 7 other other division by zero division by zero number overflow number overflow 7 7 true true/0" <<'E'
+fun t(f) { try { println(f()) } catch (e) { println(e.message.substringBefore(":")) } }
+val n = 2
+val q = 7 / n
+println(7 / n * n, q * n, 7 / n * (n), n * (7 / n), (7 / 2) * 2)
+when (7 / 2) { 3 -> println("three"); else -> println("other") }
+when (q) { 3 -> println("three"); else -> println("other") }
+t { 7 / 0 * 0 }
+val z = 0
+t { val r = 7 / z; r * z }
+t { -9223372036854775808 / 3 * 3 }
+t { val m = -9223372036854775808 / 3; m * 3 }
+println(7 / 0x2 * 0x2, 7 / 1_0 * 10)
+println(7 % 2 == 1 && (7 div 2) * 2 == 6, 8 % 2 == 0)
 E
 t tb-div-ok "37.5 75 75 seven and a half seven/0" <<'E'
 val s = 75
@@ -3109,6 +3378,21 @@ t tb-let-run "ok/0" <<'E'
 val d: String? = "/tmp"
 d?.let { run { true } }
 println([a: 1].getOrElse("b") { run { true } } ?: "ok")
+E
+# today's command results at a lambda's end, pinned so a 0.2 change shows (the simplify-dsh commands note, review
+# probes 14, 15, 24): parentheses capture; a try whose two bodies end in a command gives null (no D28, no D29); let gives null
+# as a value and streams as a statement; a stored lambda streams and gives null
+t lambda-run-now "[hi] hi [null] err [null] hi null hi hi null hi [null] [hi]/0" <<'E'
+println([1].map { (run { echo hi }) })
+println([1].map { try { run { echo hi } } catch (e) { run { echo err } } })
+println([1].map { try { run { false } } catch (e) { run { echo err } } })
+println(1.let { run { echo hi } })
+1.let { run { echo hi } }
+val v = 1.let { run { echo hi } }
+println(v)
+val f = { run { echo hi } }
+println([1].map(f))
+println([1].map { run { echo hi }.text() })
 E
 
 # design note items 5 and 4 (user's go): descending sort keys get a hint; named regex groups
@@ -3465,8 +3749,8 @@ run { printf '<%s>' --$v }
 println()
 E
 
-# text that reads as a number + a number is an error (a literal on the left joins); regex replacement text with $ or \; glob ** and braces; empty re
-t text-plus-number "'+' joins the text \"8\" with 1, giving \"81\"; for the sum write s.toInt() + n (or toRational()); to join write \"\$s\$n\" or s + n.toString() 81 v2 9 88 a8 81 34/0" <<'E'
+# text that reads as a number + a number is an error (a literal on the left too); regex replacement text with $ or \; glob ** and braces; empty re
+t text-plus-number "'+' joins the text \"8\" with 1, giving \"81\"; for the sum, if it fits, write s.toInt() + n; to join write \"\$s\$n\" or s + n.toString() '+' joins the text \"8\" with 1, giving \"81\"; for the sum, if it fits, write s.toInt() + n; to join write \"\$s\$n\" or s + n.toString() v2 9 88 a8 81 34/0" <<'E'
 fun t(f) { try { println(f()) } catch (e) { println(e.message) } }
 val n = run { echo 8 }
 t { n + 1 }
@@ -3478,6 +3762,53 @@ t { "a" + n }
 t { n + "1" }
 t { run { echo 3 } + run { echo 4 } }
 E
+# "10" + 5 and the same text named follow one rule (todo/simplify-dsh: no literal exception); each rewrite the
+# messages name works when pasted with s and n (or x) bound to the operands
+t plus-literal-named "same same 15 105 105 15 1005 10.5 3001/3 101/3 anull a nulla a 1/3a 0.5…a qty=5 x1/0" <<'E'
+fun m(f) = try { f(); "ok" } catch (e) { e.message }
+println(if (m { "10" + 5 } == m { val s = "10"; s + 5 }) "same" else "differs", if (m { " 10 " + 5 } == m { val s = " 10 "; s + 5 }) "same" else "differs")
+var s = "10"
+val n = 5
+println(s.toInt() + n, "$s$n", s + n.toString())
+s = " 10 "
+println(s.trim().toInt() + n)
+s = "1e3"
+println(s.toRational() + n, "10".toInt() + 0.5.toDouble())
+println(("1e3".toRational() + 1 / 3).toString(), "10" + (1 / 3).toString())
+val x = null
+println("a" + x.toString(), "a" + (x ?: ""), x.toString() + "a", (x ?: "") + "a")
+val q = 1 / 3
+println(q.toString() + "a", "${1 / 2}…" + "a", "qty=" + 5, "x" + 1)
+E
+t plus-advice "s:2: '+' joins the text \"10\" with 5, giving \"105\"; for the sum, if it fits, write s.toInt() + n; to join write \"\$s\$n\" or s + n.toString() s:4: '+' joins the text \" 10 \" with 5, giving \" 10 5\"; for the sum, if it fits, write s.trim().toInt() + n; to join write \"\$s\$n\" or s + n.toString() s:6: '+' joins the text \"1e3\" with 1/3, giving \"1e31/3\"; for the sum, if it fits, write s.toRational() + n; to join write s + n.toString() s:7: '+' joins text with null; to show the word null write s + x.toString(), if nothing is meant s + (x ?: \"\") s:8: '+' cannot join null and a string; to show the word null write x.toString() + s, if nothing is meant (x ?: \"\") + s s:9: '+' cannot join a rational and a string; to join in this order write x.toString() + s/0" <<'E'
+fun t(f) { try { f() } catch (e) { println(e) } }
+t { println("10" + 5) }
+val s = " 10 "
+t { println(s + 5) }
+val n = 1 / 3
+t { println("1e3" + n) }
+t { println("a" + null) }
+t { val x = null; println(x + "a") }
+t { println(n + "a") }
+E
+# text with a long run of digits is read once, not repartitioned (a pattern with three optional digit runs took cubic
+# time: 1600 digits and an X took 11 s): 100 KB of digits and an X, literal and named, plus 1, toRational and ==,
+# well inside 2 s
+z=$(printf '%0100000d' 0)
+printf 'println(("%sX" + 1).length)\nval s = "%sX"\nprintln((s + 1).length, s == 5, s in [1], try { s.toRational() } catch (e) { "no" })\nprintln("%s1".toRational() == 1)\n' "$z" "$z" "${z%0}" > big.dsh
+got=$(timeout 2 "$D" big.dsh </dev/null 2>&1; echo "/$?")
+if [ "$(printf %s "$got" | tr '\n' ' ')" = "100002 100002 false false no true /0" ]; then echo "ok digits-linear"; else echo "BAD digits-linear: $(printf %s "$got" | cut -c1-200)"; bad=1; fi
+# the same in the other readers of number text, each split once instead of by optional digit runs (20 KB of
+# digits and an X took 1-6 s each, 40 KB here): nu's into duration (a number, a term) and from csv (the store's
+# reader, and the list reader after a repeated header), bash's read -t and TMOUT, and a number in a sel query
+printf '%040000d' 0 > z.txt
+printf '%s\n' 'let z = (open --raw z.txt)' 'print (try { $"($z)X" | into duration } catch { "no" }) (try { $"($z).5.5sec" | into duration } catch { "no" })' \
+  'print ($"a\n($z)X\n" | from csv | get a.0 | str length) ($"a,a\nx,($z)X\n" | from csv | get a.0 | str length)' > big.nu
+printf 'println(sel { .[? it == 1%se] })\n' "$(cat z.txt)" > bigsel.dsh
+got=$(z=$(cat z.txt)X; timeout 2 "$D" --dialect nu big.nu </dev/null 2>&1; echo "/$?"
+  timeout 2 "$D" --dialect bash -c 'read -t "$1" x; echo $?; TMOUT=$1; read x <<< hi; echo $x' bash "$z" </dev/null 2>&1 | sed 's/^.*read: 0*X:/read: 0X:/'; echo "/$?"
+  timeout 2 "$D" bigsel.dsh </dev/null 2>&1; echo "/$?")
+if [ "$(printf %s "$got" | tr '\n' ' ')" = "no no 40001 40001 /0 read: 0X: invalid timeout specification 1 hi /0 bigsel.dsh:1: sel: a JSON number expected [D1] /2" ]; then echo "ok digits-linear-readers"; else echo "BAD digits-linear-readers: $(printf %s "$got" | cut -c1-300)"; bad=1; fi
 t regex-replace-text "a!b cost: \$5 replace(re, text) puts the text in as it is, but Kotlin (and sed) would read '\$1' in it as a group; for a group write a lambda: replace(re) { it.groups[1] }; for the text as it is, give it from a lambda: replace(re) { text } xb/0" <<'E'
 fun t(f) { try { println(f()) } catch (e) { println(e.message) } }
 t { "ab".replace(re { (a) }) { it.groups[1] + "!" } }
@@ -4273,6 +4604,13 @@ val v = "-v"
 run { printf -- '%s\n' $v }
 run { printf '%s' $v }
 E
+# trouble to the left of a "no" is not hidden by it: grep's 2 in the first stage raises though the last stage says 1
+t ok-trouble-left "false false 1 s:4: grep: exit status 2 note: for grep a status above 1 is trouble, not 'no', so .ok() raises; for any failure as false write .status() == 0, or take the status as an answer: .allow([grep: 2])/2" <<'E'
+println(run { grep a | grep x }.input("a").ok())
+println(run { grep "[" 2>/dev/null | grep x }.allow([grep: 2]).input("a").ok())
+println(run { grep "[" 2>/dev/null | grep x }.input("a").status())
+println(run { grep "[" 2>/dev/null | grep x }.input("a").ok())
+E
 t ux-ok-status "false false grep: /nonexistent-ux: No such file or directory s:2: grep: exit status 2 note: for grep a status above 1 is trouble, not 'no', so .ok() raises; for any failure as false write .status() == 0, or take the status as an answer: .allow([grep: 2])/2" <<'E'
 println(run { sh -c "exit 6" }.ok(), run { grep -q zzz /dev/null }.ok())
 println(run { grep -q root /nonexistent-ux }.ok())
@@ -5015,7 +5353,7 @@ println([1, 2, 3, 0, 4611686018427387903, "a", "b", null, true, false, nan, 0.5,
 println([t { "2" in [1, 2] }, t { 3 in ["1", "3"] }, t { 3 in ["1", "x"] }, t { 3 in ["3", 3] }, t { "1/2" in [0.5] }, t { [1, "2"].contains(2) }])
 println([t { 9007199254740993 in [9007199254740992.0] }, t { 9007199254740992 in [9007199254740992.0] }, t { 7 in [7.0] }, t { 0 in [-0.0] }, t { "x" in [nan, null] }, t { 1 in [] }])
 E
-t fast-ops "[1, -1, 0, E:division by zero, E:'%' takes integers (it is Kotlin's rem), E:'%' takes integers (it is Kotlin's rem), 1, 0, E:'%' needs numbers] [a7b-3c4611686018427387903, x0.5y2.5ztrue, E:1/3 is a fraction with no decimal form, E:\${nul} is null, [a: 1]] [false, true, true, true, true, E:'<' compares two numbers or two strings, E:'<' compares two numbers or two strings] [1010, E:'+' joins the text \"10\" with 7, ab7, E:'+' with null, 70.51/3, ff, E:toString takes no arguments]/0" <<'E'
+t fast-ops "[1, -1, 0, E:division by zero, E:'%' takes integers (it is Kotlin's rem), E:'%' takes integers (it is Kotlin's rem), 1, 0, E:'%' needs numbers] [a7b-3c4611686018427387903, x0.5y2.5ztrue, E:1/3 is a fraction with no decimal form, E:\${nul} is null, [a: 1]] [false, true, true, true, true, E:'<' compares two numbers or two strings, E:'<' compares two numbers or two strings] [1010, E:'+' joins the text \"10\" with 7, ab7, E:'+' joins text with null, 70.51/3, ff, E:toString takes no arguments]/0" <<'E'
 fun t(f) { try { return f().toString() } catch (e) { return "E:" + e.message.substringBefore(";").substringBefore(",") } }
 val a = 7
 val b = -3
@@ -5027,6 +5365,45 @@ println([t { "a${a}b${b}c${4611686018427387903}" }, t { "x${h}y${2.5}z${true}" }
 println([t { a < b }, t { b <= b }, t { a > 2.5 }, t { h < a }, t { "a" < "b" }, t { a < "b" }, t { nul < a }])
 val s = "10"
 println([t { s + s }, t { s + a }, t { "ab" + a }, t { s + nul }, t { a.toString() + h.toString() + (1 / 3).toString() }, t { 255.toString(16) }, t { a.toString(1, 2) }])
+E
+# '+' shows a number as a template does: a fraction with no decimal form is refused there too (tour "Numbers are exact")
+# addAll(i, xs) checks i as add(i, x) does, a null too; drop(n) past the end at the largest Int is empty at once
+t addall-null-drop-max "addAll: index null is out of range (0 to 2) [1, 2] [0, 1, 2, 4] [] [2, 3]/0" <<'E'
+val xs = [1, 2]
+val i = [a: 1]["b"]
+try { xs.addAll(i, [3]) } catch (e) { println(e.message) }
+println(xs)
+xs.addAll([4])
+xs.addAll(0, [0])
+println(xs, [1, 2].drop(9223372036854775807), [1, 2, 3].drop(1))
+E
+# YAML: a single-quoted scalar with text after its closing quote is an error (it was cut there: 'O'Brien' gave O);
+# a block scalar at the end of text without a line end gets none (clip and keep); |2 at the root counts from column 0
+t yaml-quote-eof-root "parseYaml: line 1: text after the closing quote of a single-quoted scalar O'Brien \"hello\" \"hello world\" \"hello\\n\" \"a\" \"a\\n\\n\" [\"  first\\n  second\",\"x\"]/0" <<'E'
+fun t(f) { try { return f() } catch (e) { return e.message.substringBefore(";") } }
+println(t { "name: 'O'Brien'".parseYaml() }, "name: 'O''Brien' # c".parseYaml()["name"])
+println("x: |\n  hello".parseYaml()["x"].toJson(), "x: >\n  hello\n  world".parseYaml()["x"].toJson(), "x: |\n  hello\n".parseYaml()["x"].toJson())
+println("x: |+\n  a".parseYaml()["x"].toJson(), "x: |+\n  a\n\n".parseYaml()["x"].toJson())
+println(["  first\n  second", "x"].toYamlAll().parseYamlAll().toJson())
+E
+# a json { } number that no dialectsh number keeps is the error parseJson gives, not null
+t json-block-inexact "the number 123456789012.123456789 cannot be kept exactly [x: 1.5, y: 9007199254740993]/0" <<'E'
+try { println(json { {"price": 123456789012.123456789} }) } catch (e) { println(e.message.substringBefore(" (")) }
+println(json { {"x": 1.5, "y": 9007199254740993.0} })
+E
+# decimal(n, mode) on a Double whose shortest text has many digits (it was "too many digits to round exactly")
+t decimal-mode-double "0 0 0.01 0.01 -0.01 0 2.68 2.67 0.12 0.13 123.456/0" <<'E'
+val x = (1 / 3000).toDouble()
+println(x.decimal(2), x.decimal(2, "half-even"), x.decimal(2, "up"), x.decimal(2, "ceiling"), (-x).decimal(2, "floor"), (-x).decimal(2, "down"))
+val y = 2.675.toDouble()
+println(y.decimal(2, "half-even"), y.decimal(2, "down"), 0.125.toDouble().decimal(2, "half-even"), 0.1250000000000001.toDouble().decimal(2, "half-even"), 123.456789012345.toDouble().decimal(3, "floor"))
+E
+t join-fraction "E:1/3 is a fraction with no decimal form E:2/3 is a fraction with no decimal form r: 0.25 2 1/3/0" <<'E'
+fun t(f) { try { return f().toString() } catch (e) { return "E:" + e.message.substringBefore(",") } }
+val x = 1 / 3
+val s = "a"
+var u = "q"
+println(t { "result: " + x }, t { u += 2 / 3; u }, "r: " + 1 / 4 + " " + 2 + " " + x.toString())
 E
 tt fast-in-trace "1 s:1: 'in' compares the text \"3\" with the number 3, which differ in dialectsh script (text is not read as a number); for the number write s.toInt() or s.toRational(), for the text s == \"3\"   at look s:1)   at walk s:3)   at s:5/1" <<'E'
 fun look(xs, i) { return i in xs }

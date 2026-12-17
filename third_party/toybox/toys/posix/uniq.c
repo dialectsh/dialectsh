@@ -78,7 +78,7 @@ static int linediff(char *a, long al, char *b, long bl)
   b = skip(b, be);
   al = ae-a;
   bl = be-b;
-  if (TT.w) {
+  if (FLAG(w)) { // (dialectsh: -w 0 compares nothing, as coreutils)
     al = uniq_chars(a, ae, TT.w)-a;
     bl = uniq_chars(b, be, TT.w)-b;
   }

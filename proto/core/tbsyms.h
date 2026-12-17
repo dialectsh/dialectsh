@@ -366,6 +366,7 @@
 #define xopen_stdio tb_xopen_stdio
 #define xopenro tb_xopenro
 #define xparsedate tb_xparsedate
+#define xparsedate_tz tb_xparsedate_tz
 #define xparsemillitime tb_xparsemillitime
 #define xparsetime tb_xparsetime
 #define xparsetimespec tb_xparsetimespec

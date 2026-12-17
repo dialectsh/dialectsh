@@ -32,6 +32,17 @@ local function colon(t, p)
 Y.colon = colon
 
 -- digits in base b: an integer, or nil past Lua's integers (tonumber(s, 16) would wrap around)
+-- a decimal read part by part (sign, digits, '.', digits, an exponent with digits): -> the integer digits, the fraction
+-- digits and the exponent (nil without one), or nil. One pattern with two optional digit runs would try every way to
+-- share a long run of digits between them (quadratic time on "000…0X")
+local function decparts(t)
+  local i = #match(t, "^[-+]?") + 1
+  local ip = match(t, "^%d*", i) i = i + #ip
+  if sub(t, i, i) == "." then i = i + 1 end
+  local fr = match(t, "^%d*", i) i = i + #fr
+  local ex if find(t, "^[eE]", i) then ex = match(t, "^[-+]?%d+", i + 1) if not ex then return nil end i = i + 1 + #ex end
+  if i ~= #t + 1 then return nil end
+  return ip, fr, ex end
 local function radix(d, b)
   local n = 0
   for c in d:gmatch(".") do local v = tonumber(c, b) if n > (math.maxinteger - v) // b then return nil end n = n * b + v end
@@ -49,7 +60,8 @@ local function resolve(s, B, iskey)
     -- past 64 bits: maxinteger, with the third argument saying the integer did not fit (B.num refuses it, naming
     -- the text)
     return B.num(s, n or math.maxinteger, n == nil) end
-  if find(s, "^[-+]?%.%d+$") or find(s, "^[-+]?%d+%.%d*$") or find(s, "^[-+]?%.?%d+%.?%d*[eE][-+]?%d+$") then
+  local dip, dfr, dex = decparts(s)
+  if find(s, "^[-+]?%.%d+$") or find(s, "^[-+]?%d+%.%d*$") or (dex and dip .. dfr ~= "") then
     local x = tonumber(s) if x then return B.num(s, x + 0.0) end end
   local sg, w = match(s, "^([-+]?)%.(%a+)$")
   if w == "inf" or w == "Inf" or w == "INF" then return sg == "-" and -math.huge or math.huge end
@@ -151,6 +163,8 @@ function Y.parseall(src, B)
       cur[#cur + 1] = {ind = ind, text = t, raw = raw, n = n, cm = rtrim(sub(raw, ind + 1)) ~= t} end
   end
   if cur and (cur.content or cur.started) then docs[#docs + 1] = cur end
+  -- the last line has no line end of its own (a block scalar that ends there gets none)
+  if sub(src, -1) ~= "\n" and cur and cur[#cur] and cur[#cur].n == n then cur[#cur].noeol = true end
 
   local function parsedoc(lines)
     local i = 1
@@ -206,7 +220,18 @@ function Y.parseall(src, B)
         done = scan(lines[i].text) end
       -- the lines stay separated by "\n" so the scalars can fold them (a break is a space, an empty line a newline)
       local s, p = concat(parts, "\n"), 1
-      local function fold(x) return (x:gsub("[ \t]*\n[ \t\n]*", function(r) local n = select(2, r:gsub("\n", "")) return n == 1 and " " or string.rep("\n", n - 1) end)) end
+      -- (a loop over the breaks, not one gsub: a pattern that starts with [ \t]* goes over a long run of blanks once
+      -- for each of them)
+      local function fold(x)
+        if not find(x, "\n", 1, true) then return x end
+        local o, p = {}, 1
+        while true do
+          local a = find(x, "\n", p, true)
+          if not a then o[#o + 1] = sub(x, p) break end
+          local e = a - 1 while e >= p and (byte(x, e) == 32 or byte(x, e) == 9) do e = e - 1 end
+          local q = match(x, "^[ \t\n]*()", a + 1) local n = select(2, sub(x, a, q - 1):gsub("\n", ""))
+          o[#o + 1] = sub(x, p, e) o[#o + 1] = n == 1 and " " or string.rep("\n", n - 1) p = q end
+        return concat(o) end
       -- a position in s -> its byte offset in the text given
       local function absof(x) local r = pmap[1] for _, m in ipairs(pmap) do if m[1] <= x then r = m end end return r[2] + x - r[1] end
       -- a scalar in a value position: with its span (s0..s1 in s), so yamlSet can rewrite it
@@ -297,7 +322,8 @@ function Y.parseall(src, B)
       local chomp, explicit = "clip", nil
       for c in rest:gmatch(".") do if c == "-" then chomp = "strip" elseif c == "+" then chomp = "keep" elseif find(c, "%d") then explicit = tonumber(c) else bad("bad block scalar header") end end
       i = i + 1
-      local bi = explicit and ind + explicit or nil
+      -- an indentation indicator counts from column 0 at the root (libyaml reads |2 there as two spaces)
+      local bi = explicit and math.max(ind, 0) + explicit or nil
       local out = {}
       while lines[i] do local raw = lines[i].raw
         if find(raw, "^ *$") then out[#out + 1] = (bi and #raw > bi) and sub(raw, bi + 1) or "" i = i + 1
@@ -321,8 +347,10 @@ function Y.parseall(src, B)
             o[#o + 1] = l prev = more empty = 0 end end
         text = concat(o) end
       if body == 0 then text = "" end
-      if chomp == "clip" and body > 0 then text = text .. "\n"
-      elseif chomp == "keep" then text = text .. string.rep("\n", #out - body + (body > 0 and 1 or 0)) end
+      -- the last line of the text with no line end: its text gets none (yaml-test-suite L24T/01: a line of blanks still does)
+      local eof = (lines[i - 1].noeol and lines[i - 1].text ~= "") and 1 or 0
+      if chomp == "clip" and body > 0 and not (eof == 1 and body == #out) then text = text .. "\n"
+      elseif chomp == "keep" then text = text .. string.rep("\n", #out - body + (body > 0 and 1 or 0) - eof) end
       return text end
 
     -- where the quoted scalar that opens s (quote q) closes, or nil
@@ -399,6 +427,7 @@ function Y.parseall(src, B)
         if c == "'" then local o = {} p = 2
           while true do local e = find(s, "'", p, true) if not e then unsup("multi-line quoted scalars") end o[#o + 1] = sub(s, p, e - 1) p = e + 1
             if sub(s, p, p) == "'" then o[#o + 1] = "'" p = p + 1 else break end end
+          if p <= #s then bad("text after the closing quote of a single-quoted scalar; a quote inside one is doubled: 'it''s'") end
           v = concat(o)
         else local saved = i v = flow(t) i = saved end
         i = i + 1
@@ -511,13 +540,13 @@ local function numeric(s, y11)
   if AMBIG[s] then return true end
   local t = s:gsub("_", "")
   if find(t, "^[-+]?%d+$") or find(t, "^0x%x+$") or find(t, "^0o[0-7]+$") then return true end
-  if find(t, "^[-+]?%d*%.?%d*$") and find(t, "%d") then return true end
-  if find(t, "^[-+]?%d*%.?%d*[eE][-+]?%d+$") and find(t, "%d.*[eE]") then return true end
+  local ip, fr, ex = decparts(t)
+  if ip and ip .. fr ~= "" then return true end
   if find(s, "^[-+]?%.[iI][nN][fF]$") or find(s, "^%.[nN][aA][nN]$") then return true end
   if y11 then
     if Y11[s] then return true end
     if find(t, "^[-+]?0b[01]+$") or find(t, "^[-+]?0x%x+$") or find(t, "^[-+]?%d[%d:]*$") or find(t, "^[-+]?%d[%d:]*%.%d*$") then return true end
-    if find(t, "^[-+]?%d*%.?%d*[eE][-+]?%d+$") or find(t, "^[-+]?%.") then return true end
+    if ex or find(t, "^[-+]?%.") then return true end
     -- a date or a date-time (timestamp) and a merge key
     if find(s, "^%d%d%d%d%-%d%d?%-%d%d?") or s == "<<" then return true end end
   return false end

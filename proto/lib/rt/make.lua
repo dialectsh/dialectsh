@@ -1190,7 +1190,9 @@ function M.bind(S, d, E, file, args, embedded)
     -- (a rule other than a match-anything one matched: the nonterminal match-anything ones are out, GNU)
     local specific = false for _, c in ipairs(cands) do if c.r.tp ~= "%" then specific = true break end end
     if specific then for k = #cands, 1, -1 do if cands[k].r.tp == "%" and not cands[k].r.terminal then table.remove(cands, k) end end end
-    table.sort(cands, function(a, b) if #a.stem ~= #b.stem then return #a.stem < #b.stem end return a.k < b.k end)
+    -- shortest stem first, a slashless pattern's stem with the directory it was matched without (GNU: build/%.o's foo
+    -- before %.o's build/foo)
+    table.sort(cands, function(a, b) local la, lb = #a.dir + #a.stem, #b.dir + #b.stem if la ~= lb then return la < lb end return a.k < b.k end)
     local function deps(c)
       if c.r.sx then return sxprereqs(c.r.sx, name, c.stem, c.dir) end
       return stemdeps(c.r.prereqs, c.r.order, c.r.waits, c.stem, c.dir) end
@@ -1382,6 +1384,14 @@ function M.bind(S, d, E, file, args, embedded)
   -- the recipe as one sh script, for a parallel run: each line echoed unless silent, and run by a shell of its own
   -- ($(SHELL) $(.SHELLFLAGS) 'line', as when run in turn), so that a syntax error or cd stays in its line
   local function sq(x) return "'" .. gsub(x, "'", "'\\''") .. "'" end
+  -- a parallel job's failure note (see script): a file of its own, made here first (O_EXCL, 0600), so that a name
+  -- someone put in a shared TMPDIR before (a link, a FIFO, a file) is never written through; it goes when the job
+  -- ends, and what is left when the jobs have ended
+  local marks = {}
+  local function newmark()
+    for _ = 1, 8 do local mk = (env0.TMPDIR or "/tmp") .. "/dsh-make-l" .. vp.self() .. "-" .. math.random(1 << 30)
+      local fd = R.open(S, mk, "p") if fd then vp.close(fd) marks[mk] = true return mk end end end
+  local function dropmark(mk) if mk and marks[mk] then marks[mk] = nil premove(S, mk) end end
   local function script(F, name, list, mark, ctx)
     local o = {}
     local argv = shellargv("\0", ctx)
@@ -1405,7 +1415,8 @@ function M.bind(S, d, E, file, args, embedded)
     for _, p in ipairs(ps) do local pp = pathof(p) full[#full + 1] = pp
       if not seen[pp] then seen[pp] = true uniq[#uniq + 1] = pp end
       local m2 = mtime(p)
-      if (not tm or made[p] or not m2 or m2 > tm) and not nseen[pp] then nseen[pp] = true newer[#newer + 1] = pp end end
+      -- (a prerequisite remade without changing its file is not newer, GNU; under -n a remade one counts, as it would be)
+      if (not tm or (made[p] and dry) or not m2 or m2 > tm) and not nseen[pp] then nseen[pp] = true newer[#newer + 1] = pp end end
     local ou, oseen = {}, {} for _, p in ipairs(ords) do local pp = pathof(p) if not oseen[pp] and not seen[pp] then oseen[pp] = true ou[#ou + 1] = pp end end
     if not stem then stem = "" for _, s in ipairs(suffixes) do if #name > #s and sub(name, -#s) == s then stem = sub(name, 1, -#s - 1) break end end end
     -- (GPATH: a target found by vpath in one of its directories is remade where it was found, GNU)
@@ -1574,7 +1585,7 @@ function M.bind(S, d, E, file, args, embedded)
         if not okr then if optrun then optfailed[tname] = true end error(er, 0) end
         peercheck()
         if intermediates[name] then intermediates[name].made = true end end,
-      done = function(t) if stdinowner == t then stdinowner = nil end peercheck() end,
+      done = function(t) if stdinowner == t then stdinowner = nil end dropmark(t.mark) peercheck() end,
       start = (function() if not (T.jobs and T.jobs > 1) or opt.q or opt.t then return nil end
         return function(t)
           if norule then t.body(t) end
@@ -1582,9 +1593,9 @@ function M.bind(S, d, E, file, args, embedded)
           madeall() tgtime = mtime(tg)
           local ctx = context(tg, F, autos(tg, F, ps, ords, stem, tgtime))
           local list = steps(rc, ctx, F) if list[1] then recipes = recipes + 1 lined[name] = true end
-          t.mark = (env0.TMPDIR or "/tmp") .. "/dsh-make-l" .. vp.self() .. "-" .. math.random(1 << 30)
+          t.mark = newmark()
           if intermediates[name] then intermediates[name].made = true end
-          local text = script(F, tg, list, t.mark, ctx) if text ~= "" then flushdir() end
+          local text = script(F, tg, list, t.mark or "/dev/null", ctx) if text ~= "" then flushdir() end
           local cmd = E.sh.cmd("sh", "-c", text):env(shellenv(ctx))
           local inherit = not stdinowner and text ~= ""
           if inherit then cmd:add(E.sh.redir(0, "<&", "0")) else cmd:input("") end
@@ -1596,8 +1607,8 @@ function M.bind(S, d, E, file, args, embedded)
           return j end end)(),
       failed = function(e, t, others)
         if stdinowner == t then stdinowner = nil end
-        local mk = t and t.mark and R.source(S, t.mark)
-        if t and t.mark then premove(S, t.mark) end
+        local mk = t and t.mark and R.source(S, t.mark) if mk == "" then mk = nil end
+        if t then dropmark(t.mark) end
         local st = type(e) == "table" and e.status or "?"
         if mk and not quietfail[tg] and not optrun then local l, how, f = match(mk, "^(%d+)\n([^\n]*)\n(.-)\n?$") note()
           errw(failmsg({file = f, line = l}, tg, math.tointeger(tonumber(how)) or how or st)) end
@@ -1719,6 +1730,7 @@ function M.bind(S, d, E, file, args, embedded)
     if jobs > 1 then
       T.jobs = jobs
       local ok, e = pcall(T.runpar, goals, jobs, M.gate)
+      for mk in pairs(marks) do dropmark(mk) end
       if not ok then if not failed_(e) then error(e, 0) end failed = true end
       for _, g in ipairs(goals) do if T.failed(g) then failed = true if keep and not opt.q and T.depfailed(g) then errw(who .. ": Target '" .. g .. "' not remade because of errors.\n") end end end
       -- a goal is reported when nothing under it ran a line
