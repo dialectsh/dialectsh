@@ -251,7 +251,7 @@ jobs:
       DIALECTSH_TESTS_REPOSITORY: dialectsh/dialectsh-tests
       # The full commit id of the tests repository this tree is tested against (64 hex digits: both repositories use
       # SHA-256 objects); a change to the tests repository reaches this CI only when a commit here moves the pin.
-      DIALECTSH_TESTS_SHA: ed857bf99acab9739a5736f165e7f78dc1f3590ca65631c76adf56f9925e4429
+      DIALECTSH_TESTS_SHA: d96cfa9bb74038577e99deebdca1a28638b1c2d53692c9ef23eb5b0a85ad475f
       DIALECTSH_TESTS: ${{ github.workspace }}/dialectsh-tests
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
