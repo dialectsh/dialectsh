@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: MIT
+# proto/t/shape.generated: the generator output that the code-shape gate (proto/t/shape.sh, CODE-SHAPE.md) skips.
+# A row is a path and the generator as the file's first 5 lines name it; the gate fails when they do not. Add a row
+# only for a file a program writes, in a reviewed commit; never for a file a person writes.
+proto/core/curl_config.h core/regen-curlcfg.sh
+proto/lib/cmd/_rgtypes.lua proto/t/cli/gen_types.sh
+proto/lib/nu/helpdata.lua t/nu/gen_help.py
+proto/lib/nu/sigdata.lua t/nu/gen_sigs.py
+proto/lib/pure/ucase.lua t/ucase/gen.py
+proto/lib/pure/width.lua generated from the Unicode Character Database

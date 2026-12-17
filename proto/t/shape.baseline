@@ -1,29 +1,23 @@
 # proto/t/shape.baseline: the files over a code-shape limit when the gate began (CODE-SHAPE.md), with their
-# numbers: lines, lines over 160 characters, longest line, dense C lines (0 for other files). A file may
-# shrink, never grow. Written only by sh proto/t/shape.sh --update, which lowers numbers and never raises one.
-proto/core/acct.c 92 0 135 9
-proto/core/crmath.h 31 0 124 3
+# numbers: lines, lines over 160 characters, longest line, dense C lines (0 for other files), and when one
+# is not 0: lines ending in a space or tab, tab-indented lines, 1 for a missing SPDX line. A file may shrink,
+# never grow. Written only by sh proto/t/shape.sh --update, which lowers numbers and never raises one.
+# format 2
 proto/core/gate.lua 201 7 388 0
-proto/core/hostlua.c 164 1 170 16
 proto/core/mktoybox.lua 132 3 276 0
-proto/core/mod_fs.c 1672 0 120 0
-proto/core/mod_jqm.c 65 1 182 5
-proto/core/mods.c 103 3 222 6
-proto/core/pmatch.c 232 1 206 11
-proto/core/rxport.h 92 0 157 7
-proto/core/tb_glue.c 53 2 208 8
-proto/core/vp.c 10922 1 163 0
+proto/core/vp.c 10921 0 139 0
 proto/lib/bash/deparse.lua 223 4 201 0
 proto/lib/bash/parse.lua 2037 43 315 0
 proto/lib/clitools/unicode.lua 22 3 873 0
-proto/lib/cmd/_zip.lua 41 5 269 0
 proto/lib/cmd/env.lua 67 8 252 0
 proto/lib/cmd/grep.lua 270 12 438 0
+proto/lib/cmd/jq.lua 515 0 159 0 0 2 0
 proto/lib/cmd/rg.lua 391 33 300 0
 proto/lib/cmd/timeout.lua 59 8 295 0
 proto/lib/cmd/unzip.lua 174 17 433 0
 proto/lib/cmd/xargs.lua 152 7 208 0
 proto/lib/cmd/zip.lua 134 11 303 0
+proto/lib/cmd/_zip.lua 41 5 269 0
 proto/lib/cmd/zstd.lua 151 10 301 0
 proto/lib/complete/common.lua 44 34 602 0
 proto/lib/dsh/awk.lua 78 5 347 0
@@ -42,7 +36,7 @@ proto/lib/edit/editor.lua 379 41 385 0
 proto/lib/edit/history.lua 51 5 286 0
 proto/lib/edit/session.lua 93 13 277 0
 proto/lib/fe_bash.lua 818 42 524 0
-proto/lib/fe_dsh.lua 2317 232 1046 0
+proto/lib/fe_dsh.lua 2293 224 759 0
 proto/lib/fe_sh.lua 299 60 419 0
 proto/lib/luacli.lua 21 8 437 0
 proto/lib/nu/errors.lua 246 6 204 0
@@ -60,8 +54,8 @@ proto/lib/pure/dsched.lua 323 6 223 0
 proto/lib/pure/dsel.lua 362 26 287 0
 proto/lib/pure/dseq.lua 148 22 433 0
 proto/lib/pure/dtable.lua 1180 67 430 0
-proto/lib/pure/gotmpl.lua 400 10 222 0
 proto/lib/pure/gotmplfn.lua 291 14 227 0
+proto/lib/pure/gotmpl.lua 400 10 222 0
 proto/lib/pure/jsontext.lua 155 7 198 0
 proto/lib/pure/selq.lua 186 6 188 0
 proto/lib/pure/tablefmt.lua 348 8 306 0
@@ -71,17 +65,17 @@ proto/lib/pure/tstore.lua 265 5 219 0
 proto/lib/pure/tstream.lua 256 4 184 0
 proto/lib/pure/xmltext.lua 212 9 272 0
 proto/lib/pure/yamltext.lua 624 7 203 0
+proto/lib/rt/bash_b.lua 4158 107 569 0 0 14 0
 proto/lib/rt/bash.lua 4141 95 281 0
-proto/lib/rt/bash_b.lua 4158 107 569 0
 proto/lib/rt/dprelude.lua 273 23 487 0
-proto/lib/rt/dsh.lua 552 40 622 0
 proto/lib/rt/dsh3.lua 315 21 270 0
 proto/lib/rt/dsh_awk.lua 36 2 390 0
+proto/lib/rt/dshcore.lua 2811 221 442 0
 proto/lib/rt/dsh_file.lua 614 28 346 0
 proto/lib/rt/dsh_http.lua 328 19 345 0
+proto/lib/rt/dsh.lua 552 40 622 0
 proto/lib/rt/dsh_re.lua 118 4 456 0
 proto/lib/rt/dsh_task.lua 250 17 211 0
-proto/lib/rt/dshcore.lua 2834 229 1046 0
 proto/lib/rt/jq.lua 3996 3 192 0
 proto/lib/rt/make.lua 1836 41 311 0
 proto/lib/rt/netpol.lua 188 10 258 0
@@ -92,7 +86,6 @@ proto/lib/rt/task.lua 1429 23 276 0
 proto/lib/rt/tsrc.lua 719 13 314 0
 proto/lib/rt/value.lua 1141 18 345 0
 proto/lib/rt/vcmds.lua 4076 59 361 0
-proto/lib/rt/vconfig.lua 64 1 6940 0
 proto/lib/rt/vhelp.lua 458 8 314 0
 proto/lib/rt/vops.lua 789 9 210 0
 proto/lib/rt/vproc.lua 312 5 221 0
@@ -107,8 +100,8 @@ proto/t/dsh/blocks.lua 87 10 299 0
 proto/t/dsh/prompt.lua 167 33 630 0
 proto/t/dsh/run.sh 5851 269 1431 0
 proto/t/dsh/sanitize.lua 137 3 221 0
-proto/t/dsh/untrusted.sh 733 42 382 0
 proto/t/dsh/untrusted3.sh 497 19 546 0
+proto/t/dsh/untrusted.sh 733 42 382 0
 proto/t/dsh/values.sh 307 11 569 0
 proto/t/membudget.sh 184 5 195 0
 proto/t/release.sh 192 20 354 0
@@ -116,4 +109,3 @@ proto/t/table/own.lua 350 9 189 0
 proto/t/table/store.lua 174 3 182 0
 proto/t/usand/driver.lua 268 5 192 0
 proto/t/usand/main.c 15 0 119 3
-proto/t/usand/stub.c 37 5 245 9

@@ -247,7 +247,7 @@ local argv0
 local function argv(ws)
   local h=ws[1] and #ws[1]==1 and ws[1][1].t=="lit" and not ws[1][1].q and ws[1][1].s
   if h=="command" and ws[2] and #ws[2]==1 and ws[2][1].t=="lit" and DECLS[ws[2][1].s] then h="export" end
-  if DECLS[h] then local o={} for _,w in ipairs(ws) do local f=w[1] local nm=f and f.t=="lit" and not f.q and f.s:match("^([%a_][%w_]*)=") 
+  if DECLS[h] then local o={} for _,w in ipairs(ws) do local f=w[1] local nm=f and f.t=="lit" and not f.q and f.s:match("^([%a_][%w_]*)=")
       if nm then local w2={} for i,p in ipairs(w) do w2[i]=p end local rest=f.s:sub(#nm+2) if rest=="" then table.remove(w2,1) else w2[1]={t="lit",s=rest} end o[#o+1]="a[#a+1]="..Q(nm.."=").."..("..fe.strx(w2)..")" else o[#o+1]=fe.wone(w) end end return concat(o," "),false end
   return argv0(ws) end
 argv0=function(ws,head) local simple=true for _,w in ipairs(ws) do for _,p in ipairs(w) do if p.t~="lit" or (not p.q and p.s:find("[%*%?%[~]") and not (p.s=="[" and #w==1)) then if not (p.t=="var" and p.q and not p.op and p.n~="@" and #w==1) then simple=false end end end end

@@ -152,7 +152,8 @@ The rule, for text that reads as a number (digits, a decimal, an exponent or a f
 or `2/3`):
 
 - `text + number` is an error that names the sum (`s.toInt() + n`, `s.toRational() + n`, or `s.toDouble() + n`
-  where the value is too large or small to keep exactly) and the join (`s + n.toString()`). A string literal is no
+  where the value is too large or small to keep exactly, except for a fraction: below) and the join
+  (`s + n.toString()`). A string literal is no
   exception: `"10" + 5` is the same error. Text that does not read as a number joins as usual: `"0x10" + 1` is
   `0x101`, `"v" + 2` is `v2`.
 - `==`, `!=` and a `when (s)` branch such as `0 ->` refuse text against a number, whatever the two values are
@@ -161,7 +162,8 @@ or `2/3`):
   meets (`"1" in [1, 2]`).
 - The rule holds for text whose number is too large or too small to keep exactly: `"1e20" + 1`,
   `"9223372036854775808" + 1` and `"1e-400" == 0` are errors too, and the message suggests `s.toDouble()`, the
-  approximate value.
+  approximate value. A fraction that large or small, such as `"99999999999999999999/7"`, is refused the same way,
+  but no conversion reads it, so the message names only the join (`+`) or the text (`==`).
 
 Convert once, where the text comes in: `val n = run { wc -l < f }.toInt()`.
 

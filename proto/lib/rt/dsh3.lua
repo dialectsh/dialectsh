@@ -16,7 +16,7 @@ local BLOCKS = {re = set"check get make from", sh = set"check name", awk = set"c
 local CMDM, SHF = set"pipe add cwd env input allow ignore timeout capture run text lines status ok result start stream", set"cmd block v w wd pat redir env home maybe opts"
 local LIBS = {dshcore = "rt/dshcore.lua", jsontext = "pure/jsontext.lua", numtext = "pure/numtext.lua", ucase = "pure/ucase.lua", dbytes = "pure/dbytes.lua", dseq = "pure/dseq.lua",
   codec = "pure/codec.lua", drandom = "pure/drandom.lua", dmath = "pure/dmath.lua", dcli = "pure/dcli.lua", dfile = "pure/dfile.lua", dnet = "pure/dnet.lua",
-  suggest = "pure/suggest.lua"}
+  suggest = "pure/suggest.lua", othername = "pure/othername.lua"}
 -- structured documents and sel (spec/16 §7)
 for _, n in ipairs({"yamltext", "tomltext", "xmltext", "selq", "ddoc", "dsel", "dsched", "dasync"}) do LIBS[n] = "pure/" .. n .. ".lua" end
 -- tables (spec/16 §15.9): the store, its operators and the dsh adapter run in the script's state

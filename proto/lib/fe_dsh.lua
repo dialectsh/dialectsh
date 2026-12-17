@@ -59,31 +59,9 @@ local HTTPOPTS = {} do
   local req = {"query", "headers", "body", "json", "form", "contentType", "accept", "bearer", "basic", "expectSuccess", "followRedirects", "timeout", "connectTimeout", "idleTimeout", "maxSize", "maxRedirects", "retries", "caFile", "insecure", "compressed"}
   for n in ("get post put patch delete head options request"):gmatch("%S+") do HTTPOPTS[n] = req end
   HTTPOPTS.client = {"baseUrl", "headers", "accept", "bearer", "basic", "expectSuccess", "followRedirects", "timeout", "connectTimeout", "idleTimeout", "maxSize", "maxRedirects", "retries", "caFile", "insecure", "compressed"} end
-local OTHERNAME = {list = {collect = "map { }", getOrElse = "getOrNull(i) ?: default", groupingBy = "groupBy { … } (then .mapValues { k, v -> v.size } for counts)", findAll = "filter { }", inject = "fold(start) { }", each = "forEach { }", eachWithIndex = "forEachIndexed { i, x -> }",
-    every = "all { }", append = "add(x)", extend = "addAll(l)", pop = "removeLast() or removeAt(i)", push = "add(x)", includes = "contains(x), or x in xs", some = "any { }", concat = "xs + other", findIndex = "indexOfFirst { }", unshift = "add(0, x)", shift = "removeAt(0)", slice = "subList(a, b), or drop(n) / take(n)", index = "indexOf(x)", thenBy = "sortedBy { [first key, second key] }; a descending text key: sort twice, the other key first (sorts are stable): sortedBy { it.name }.sortedByDescending { it.dept }; a descending number: sortedBy { [it.dept, -it.n] }", thenByDescending = "sortedBy { [first key, second key] }; a descending text key: sort twice, the other key first (sorts are stable): sortedBy { it.name }.sortedByDescending { it.dept }; a descending number: sortedBy { [it.dept, -it.n] }", unique = "distinct()", join = "joinToString(sep)", collectEntries = "associateWith { } or associateBy { }", maxOf = "map { … }.max(), or maxBy { … } for the element", minOf = "map { … }.min(), or minBy { … } for the element"},
-  string = {lineSequence = "lines() (a list; a File and stdin have lineSequence())", startswith = "startsWith(s)", endswith = "endsWith(s)", lower = "lowercase()", upper = "uppercase()", strip = "trim(), or removeSurrounding(s)", lstrip = "trimStart(), or removePrefix(s) for a given start", rstrip = "trimEnd(), or removeSuffix(s) for a given ending", replaceAll = "replace(re { … }, to); replace(text, to) takes text, as Java's replace", toInstant = "s.toEpoch() (ISO 8601 with a zone)", strptime = "s.toEpoch(\"%d/%b/%Y:%H:%M:%S %z\") with a zone field, s.toEpochLocal(pattern) for local time", toRationalOrNull = "try { s.toRational() } catch (e) { null }, or s.toDoubleOrNull() for a Double", toEpochSecond = "s.toEpoch()",
-    join = "xs.joinToString(sep), on the list", find = "indexOf(s)", tokenize = "split(sep)", padLeft = "padStart(n)", padRight = "padEnd(n)", execute = "run { … }", toUpperCase = "uppercase()", toLowerCase = "lowercase()", includes = "contains(s)", charAt = "s[i]", trimIndent = "a \"\"\"…\"\"\" string already drops the common indentation", localeCompare = "compareTo(s), or a < b (by code point)", slice = "substring(a, b)", toInteger = "toInt()"},
-  number = {pow = "pow(x, n)", toEpochSecond = "the number is the seconds already; text to seconds is s.toEpoch()", format = "\"%.2f\".format(x) for a number; for a time t.utcText(\"%Y-%m-%d\")", abs = "abs(x)", toInteger = "toInt()", toFixed = "\"%.2f\".format(x), or x.decimal(2)", toRational = "x.decimal(n): a Double rounded to n places, exact", toBigDecimal = "x.decimal(n): a Double rounded to n places, exact"},
-  map = {items = "for ((k, v) in m), or m.entries", toList = "entries (a list of [key: k, value: v])", keySet = "keys (a list)", entrySet = "entries", containsValue = "values.contains(v)", maxByOrNull = "m.entries.maxByOrNull { it.value }", minByOrNull = "m.entries.minByOrNull { it.value }", maxBy = "m.entries.maxBy { it.value }", minBy = "m.entries.minBy { it.value }", each = "forEach { k, v -> }", collect = "map { k, v -> }", findAll = "filter { k, v -> }", sort = "m.keys.sorted() (maps keep their order of insertion)"}}
-do -- the same as lib/rt/dshcore.lua: Char methods (dsh has no Char: a character is a one-character string), equals, missing collection names
-  local NOCHAR = "dialectsh script has no Char type: a character is a one-character string"
-  local S, L, N, Mp = OTHERNAME.string, OTHERNAME.list, OTHERNAME.number, OTHERNAME.map
-  S.toBigDecimal = "toRational() (exact), or toDouble()" S.isInteger = "toIntOrNull() != null" S.isNumber = "toDoubleOrNull() != null"
-  L.collectEntries = "associate { [key, value] } (a two-element list for each element)"
-  S.code = "c.bytes() for the UTF-8 bytes (an ASCII character's code: c.bytes()[0]), and \"%c\".format(n) for the character of a code (" .. NOCHAR .. ")"
-  S.isDigit = "c.matches(re { [0-9] })" S.isLetter = "c.matches(re { \\p{L} })" S.isLetterOrDigit = "c.matches(re { [\\p{L}\\p{N}] })"
-  S.isUpperCase = "c.matches(re { \\p{Lu} })" S.isLowerCase = "c.matches(re { \\p{Ll} })" S.isWhitespace = "c.isBlank()" S.digitToInt = "c.toInt()"
-  S.equals = "a == b (for ignoreCase: a.lowercase() == b.lowercase())" S.map = "toList().map { } (a list of one-character strings)"
-  S.filter = "toList().filter { }.joinToString(\"\")" S.count = "toList().count { }" S.all = "toList().all { }" S.any = "toList().any { }"
-  S.replaceFirstChar = "s.take(1).uppercase() + s.drop(1)" S.capitalize = S.replaceFirstChar S.toCharArray = "toList() (one-character strings)"
-  N.toChar = "\"%c\".format(n) (" .. NOCHAR .. ")" N.equals = "a == b"
-  L.equals = "a == b" L.zipWithNext = "windowed(2) (lists of two)" L.foldRight = "reversed().fold(start) { acc, x -> … }"
-  L.filterIndexed = "indices.filter { p(it, xs[it]) }.map { xs[it] }" L.single = "first(), after assert(xs.size == 1)"
-  L.takeWhile = "a loop that breaks: for (x in xs) { if (!p(x)) break; out.add(x) }" L.dropWhile = "drop(xs.indices.firstOrNull { !p(xs[it]) } ?: xs.size)"
-  Mp.equals = "a == b" Mp.any = "entries.any { }" Mp.all = "entries.all { }" Mp.none = "entries.none { }" Mp.filterKeys = "filter { k, v -> p(k) }" Mp.filterValues = "filter { k, v -> p(v) }"
-end
-OTHERNAME.number.intdiv = "a div b (integer division toward zero, as Groovy's intdiv); a.floorDiv(b) rounds down"
-OTHERNAME.number.div = "a div b (an operator, as until is), or a / b for the exact quotient"
+-- names from Groovy, Python, JavaScript and old Kotlin, with the dialectsh spelling: the hints of "has no method"
+-- (lib/pure/othername.lua; the runtime, lib/rt/dshcore.lua, reads the same table)
+local OTHERNAME = require("othername")
 -- "; did you mean 'x'?" for a name close to one in t (a set or a list), else nil
 local SUGGEST = require("suggest")
 local function nearhint(t, w) local n = SUGGEST.near(w, t) return n and "; did you mean '" .. n .. "'?" end
@@ -92,8 +70,6 @@ local ASHINT = "dialectsh script has no 'as': x.toInt(), x.toDouble() or x.toStr
 local NOSET = "; dialectsh script has no sets: distinct() drops repeats, and a map's keys are a set"
 local KINDNAME = setmetatable({string = "a string", list = "a list", regex = "a regex", integer = "an integer", Boolean = "a Boolean", query = "a Query"},
   {__index = function(_, k) return "a " .. tostring(k) end})
-OTHERNAME.query = {find = "getOrNull(doc) for one match, findAll(doc) for all", first = "findAll(doc).firstOrNull() (or get(doc) for exactly one)",
-  firstOrNull = "getOrNull(doc)", findall = "findAll(doc)", exists = "getOrNull(doc) != null", all = "findAll(doc)", select = "findAll(doc)", remove = "delete(doc)", put = "set(doc, v)"}
 -- `is`: the built-in kinds; a data class name is the other kind of right side
 local ISKINDS = set"String Int Rational Double Number Boolean List Map Range Function Error CommandFailure ParseFailure IOFailure HttpFailure Timeout Cancelled Deferred Response Bytes Sequence File Table TableStream Row Any"
 ISKINDS.XmlNode, ISKINDS.Query, ISKINDS.DateTime = true, true, true

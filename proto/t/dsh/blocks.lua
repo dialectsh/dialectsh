@@ -21,7 +21,7 @@ for name, list in pairs(CASES) do
     local ev, _, err = fe.tool(src)
     local z
     for _, x in ipairs(ev) do if x[1] == "blockend" and x[4] == name and not z then z = x[2] end end
-    if err and err.code ~= "D5" then BAD = BAD + 1 print("BAD", name, ("%q"):format(text), "error: " .. tostring(err.m)) 
+    if err and err.code ~= "D5" then BAD = BAD + 1 print("BAD", name, ("%q"):format(text), "error: " .. tostring(err.m))
     elseif z ~= want then BAD = BAD + 1 print("BAD", name, ("%q"):format(text), "ends at " .. tostring(z) .. ", want " .. want) end
   end
 end

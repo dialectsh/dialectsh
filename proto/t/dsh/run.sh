@@ -435,7 +435,7 @@ E
 # back-references to an alternation, + with an empty last pass, . before a literal after é (the engine's must-string
 # start), glibc's messages, a deep back-reference that fails instead of overflowing the stack
 sh_ regex-engine "aa bb ab 1 1 Invalid regular expression Unmatched ( or \( Unmatched \{ Invalid back reference 1 grep: regular expression: Memory exhausted 2/0" <<'E'
-printf 'aa\nab\nbb\n' | grep -E '(a|b)\1' 
+printf 'aa\nab\nbb\n' | grep -E '(a|b)\1'
 printf 'aabab\n' | sed -E 's/^()(aab|a?.?)+\1$/\2/'
 printf 'r\303\251sum\303\251\n' | LC_ALL=C.UTF-8 grep -cE 'r.sum.'
 printf 'r\303\251sum\303\251\n' | LC_ALL=C.UTF-8 grep -c '.su'

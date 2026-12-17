@@ -144,17 +144,17 @@ the input, suggestions and menus. History settings still apply.
 
 281 differential cases, written by this project. Each one runs under GNU bash 5.3.20 and under dialectsh-bash, and
 stdout, stderr, the exit status and the files left behind must all match. On the GitHub runner, in the
-compatibility repository's sandbox, 273 of the 281 match (measured with the cases synced on 2026-12-15). The 8
-others differ because of the sandbox, not dialectsh: six print process ids, whose width depends on how many
+compatibility repository's sandbox, 273 of the 281 match and 8 fail (measured with the cases synced on 2026-12-15).
+Those 8 fail because of the sandbox, not dialectsh: six print process ids, whose width depends on how many
 processes each shell has started in the sandbox's own PID namespace; one raises a process limit that the sandbox
 caps; one compares with a coreutils that counts bytes, not characters, in a UTF-8 locale.
 
 bash's own test suite runs too: the 83 `run-*` drivers of bash 5.2.37's `tests/` directory, each run with dialectsh
-as the shell under test and compared with the same driver under the reference bash. 46 of the 83 match on the GitHub
-runner (measured 2026-12-15). Many of the others use features dialectsh-bash does not implement.
+as the shell under test and compared with the same driver under the reference bash. 46 of the 83 match and 37 fail
+on the GitHub runner (measured 2026-12-15). The sandbox explanation above is not about these: many of the 37 use
+features dialectsh-bash does not implement.
 
-These numbers say that the cases no longer find a difference. They do not say that a bash script picked at random
-will run.
+Neither suite says that a bash script picked at random will run.
 
 Both suites are in the compatibility repository,
 [dialectsh/dialectsh-tests](https://github.com/dialectsh/dialectsh-tests) (`bash-cases` and `bash-upstream`), whose

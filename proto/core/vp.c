@@ -135,14 +135,12 @@ struct Vp {
   lua_State *rs;
   int counted;  /* among the live strands (the session's count, vc) */
   char nocount; /* a utility process's one utility: the process's slot (a job's, or none for a command) stands for it */
+  // own: what must be released when the strand ends
   struct Own *own;
+  // err: why it could not start; scope: what this belongs to; newscope: what its next children belong to
   int err, orphan, daemon, mask, scope, newscope;
+  // wce: group signals held until the foreground children are done (mask)
   unsigned long long wce, wcehit;
-      /* wce: group signals held until the foreground children are done (mask) */ // scope: what this belongs to;
-                                                                                  // newscope: what its next children
-                                                                                  // belong to // own: what must be
-                                                                                  // released when the strand ends; err:
-                                                                                  // why it could not start
   unsigned long long coproc; // hidden pipe ends (R.hifd, up to 63) available to command substitutions
   int *drop;
   int ndrop;
@@ -165,8 +163,8 @@ struct Vp {
                  stays a thread and its result comes back */
   int ccell;
   unsigned ctok; /* a process strand: its own cell in the session's count (index+1) and the cell's token */
-  long long
-      rsvch; /* a pipeline stage: its command's environment copy, charged to its account ahead (vp.strand's reserve) */
+  /* a pipeline stage: its command's environment copy, charged to its account ahead (vp.strand's reserve) */
+  long long rsvch;
   long long envch;   /* an applet: what its environment copy is charged to its account */
   long long prepaid; /* an applet: what is left of its start-up allowance (APPLET_START), charged with its launch */
 };
@@ -604,6 +602,7 @@ FILE *vp_stdout(void) {
 FILE *vp_stderr(void) {
   return sf(2);
 }
+// fflush(NULL) must never reach other strands
 int vp_fflush(FILE *f) {
   if (f)
     return fflush(f);
@@ -612,7 +611,7 @@ int vp_fflush(FILE *f) {
     if (vp_cur->f[i])
       r |= fflush(vp_cur->f[i]);
   return r;
-} // fflush(NULL) must never reach other strands
+}
 int vp_fclose(FILE *f) {
   if (f && (f == sfb[0] || f == sfb[1] || f == sfb[2]))
     return 0;
@@ -729,6 +728,7 @@ static int rdfail(int f, int e) {
 int vp_rderror(void) {
   return vp_cur ? vp_cur->rderr : 0;
 }
+// (a directory read as a file, sed '' . or sort .: a read error, not empty input)
 ssize_t vp_read(int f, void *b, size_t n) {
   for (;;) {
     vp_poll();
@@ -743,7 +743,7 @@ ssize_t vp_read(int f, void *b, size_t n) {
       return r;
     }
   }
-} // (a directory read as a file, sed '' . or sort .: a read error, not empty input)
+}
 ssize_t vp_write(int f, const void *b, size_t n) {
   for (;;) {
     vp_poll();
@@ -1332,6 +1332,7 @@ int vp_sopen(const char *p, int fl, int m) {
   } /* no strand to ask for: refused */
   return vp_ownobj(policy ? popen_(AT_FDCWD, p0, p, fl, m) : open(p, fl | O_CLOEXEC, m));
 }
+// (close-on-exec as vp_open: never passed to a program a strand of the utility runs)
 int vp_openat(int at, const char *p, int fl, ...) {
   int m = 0;
   if (fl & O_CREAT) {
@@ -1357,7 +1358,7 @@ int vp_openat(int at, const char *p, int fl, ...) {
     return vp_ownobj(popen_(at, f, p, fl, m));
   }
   return vp_ownobj(openat(at, p, fl | O_CLOEXEC, m));
-} // (close-on-exec as vp_open: never passed to a program a strand of the utility runs)
+}
 FILE *vp_fopen(const char *p, const char *m) {
   const char *p0 = p;
   char vb[PATH_MAX];
@@ -1678,11 +1679,12 @@ static VtSlot *vtmine(int k) {
   VtSlot *s = &vt->s[k];
   return (atomic_load(&s->st) & 3) == 1 && atomic_load(&s->memb) == vtme && atomic_load(&s->gen) == vtgen ? s : 0;
 }
+// its id is a process's now (or none): still shown, no longer reached by the old number
 static void vtunroute(Vp *v) {
   VtSlot *s = vt && v->vs ? vtmine(v->vs - 1) : 0;
   if (s)
     atomic_store(&s->vid, 0);
-} // its id is a process's now (or none): still shown, no longer reached by the old number
+}
 // a kill from another member: the bits wait in the slot, its owner is woken and delivers them to its own record
 static int vtkill(int id, int sig, int grp) {
   if (!vt || vtme < 0 || id < VPID0)
@@ -2453,6 +2455,7 @@ static void *vcholder(void *a) {
     pause();
   return 0;
 }
+// no table of its own (the host refuses unshare, strands are processes): kept in ours
 static int vchold(int f) {
   sem_init(&vchsem, 0, 0);
   sigset_t bl, o;
@@ -2477,7 +2480,7 @@ static int vchold(int f) {
   vcfd = f;
   vchtid = 0;
   return 1;
-} // no table of its own (the host refuses unshare, strands are processes): kept in ours
+}
 // DSH_VPCNT=FD (a process strand: its cell comes in its state, strandmain) or FD,CELL,TOKEN (our binary launched or
 // exec'd: the cell its launcher took for it, or its own): the cell must be held with that token
 static _Noreturn void vcbad(const char *m) {
@@ -2609,6 +2612,7 @@ static void uncount(Vp *v) {
     cntdown(1);
   }
 }
+// mu held: the one place a record dies
 static void reap_locked(Vp *v) {
   prepdrop(v);
   if (v->kind == K_PROC && (v->counted || v->ccell))
@@ -2632,7 +2636,7 @@ static void reap_locked(Vp *v) {
     lua_close(v->rs);
   free(v->code);
   free(v);
-} // mu held: the one place a record dies
+}
 static void cancel(Vp *v, int sig);
 static void kickmon(void);
 static void wcedone(Vp *w);
@@ -2705,6 +2709,7 @@ static void finish(Vp *v) {
 }
 static int l_open(lua_State *);
 static int strand_main(Vp *v);
+// launched with hold: wait for go() (a signal for it ends the wait: it is on its way out)
 static void ready(Vp *v) {
   pthread_mutex_lock(&mu);
   v->ready = 1;
@@ -2713,7 +2718,7 @@ static void ready(Vp *v) {
     pthread_cond_wait(&cv, &mu);
   v->hold = 0;
   pthread_mutex_unlock(&mu);
-}                    // launched with hold: wait for go() (a signal for it ends the wait: it is on its way out)
+}
 static int utilproc; // this process is one utility (--applet or by name)
 static void addint(int fd);
 static int coprocfd(Vp *v, int fd) {
@@ -2893,6 +2898,7 @@ static int l_started(lua_State *L) {
   }
   return 0;
 }
+// without it, our own children are refused (l_spawn): never the file again
 static void sealpolicy(void) {
   if (!policy || policyfd >= 0)
     return;
@@ -2916,7 +2922,7 @@ static void sealpolicy(void) {
   }
   if (f >= 0)
     close(f);
-} // without it, our own children are refused (l_spawn): never the file again
+}
 static Vp *mainvp;
 static char **margv; // our own argv: a strand run as a process shows it, as a forked shell would
 static int refused(int);
@@ -3108,10 +3114,11 @@ static int vcmdline(const char *p, int fl) {
   }
   return fd;
 }
+// only the launcher waits
 static Vp *mine(int id) {
   Vp *v = find(id);
   return v && v->parent == vp_cur->id ? v : 0;
-} // only the launcher waits
+}
 // cancellation: pending word + wakeup, resent by a monitor thread until the target has acted on it
 static pthread_cond_t mcv = PTHREAD_COND_INITIALIZER;
 static int mon;
@@ -3128,12 +3135,13 @@ static void helperalone(void) {
     }
   }
 }
+// reaper thread only
 static int ttyfd(void) {
   static int f = -2;
   if (f == -2)
     f = open("/dev/tty", O_RDWR | O_NOCTTY | O_CLOEXEC);
   return f;
-} // reaper thread only
+}
 static void poke(Vp *v) {
   if (!v->done && atomic_load(&v->live) && syscall(SYS_tgkill, getpid(), v->tid, SIGWAKE) < 0 && errno == EAGAIN)
     atomic_fetch_add(&n_pokefail, 1);
@@ -3426,6 +3434,7 @@ static int startreaper(void) {
 }
 static _Thread_local int gotsig, gotcore; // signal the strand or applet died from, 0 for an exit
 static _Thread_local lua_State *got;      // result state of the last successful vwait
+// mu held
 static void condwait(void) {
   struct timespec t;
   clock_gettime(CLOCK_REALTIME, &t);
@@ -3435,7 +3444,7 @@ static void condwait(void) {
     t.tv_nsec -= 1000000000;
   }
   pthread_cond_timedwait(&cv, &mu, &t);
-} // mu held
+}
 static lua_State *result(int fd);
 static void letgo(int id) {
   pthread_mutex_lock(&mu);
@@ -3808,15 +3817,17 @@ static lua_State *mkstate(void) {
 int vp_pending_sig(void) {
   return nextsig(vp_cur, ~0ull);
 }
+// for C Lua modules: cancellation point that raises the runtime's error
 void vp_checkint(lua_State *L) {
   if (atomic_load(&vp_cur->pend))
     hook(L, 0);
-} // for C Lua modules: cancellation point that raises the runtime's error
+}
 static lua_State *pool[16];
 static int npool;
 static int poolmax = 8;
 // a state for strand code, taken on for account a (all it holds is charged while it is used; force: a policy hook's,
 // charged but never refused). 0: no memory, or a cannot hold it (acct_hit says which)
+// cancellation hook only while strand code runs: never during boot or reset
 static lua_State *getstate(Acct *a, int force) {
   lua_State *L = 0;
   pthread_mutex_lock(&mu);
@@ -3841,7 +3852,7 @@ static lua_State *getstate(Acct *a, int force) {
   }
   lua_sethook(L, hook, LUA_MASKCOUNT, 1000);
   return L;
-} // cancellation hook only while strand code runs: never during boot or reset
+}
 // the reset runs charged and is never refused for memory; then the account is given back what the state holds
 static void putstate(lua_State *L) {
   AcctL *s = acct_lof(L);
@@ -4114,6 +4125,7 @@ static void delint(int fd) {
     }
 }
 // runtime descriptors live above user ones: at FDBASE, or lower when RLIMIT_NOFILE leaves no room there
+// (a very low limit: the runtime's above the first few, as many as fit)
 static int dupfd(int fd) {
   int n = fcntl(fd, F_DUPFD_CLOEXEC, FDBASE);
   if (n < 0 && (errno == EINVAL || errno == EMFILE)) {
@@ -4122,7 +4134,7 @@ static int dupfd(int fd) {
       n = fcntl(fd, F_DUPFD_CLOEXEC, (int)(r.rlim_cur / 2 > 10 ? r.rlim_cur / 2 : r.rlim_cur >= 14 ? 10 : 4));
   }
   return n;
-} // (a very low limit: the runtime's above the first few, as many as fit)
+}
 static int hi(int fd) {
   int n = dupfd(fd);
   {
@@ -4186,10 +4198,11 @@ static int l_close(lua_State *L) {
   delint(f);
   return ok(L, close(f));
 }
+// for C modules that close a runtime descriptor themselves
 void vp_fdgone(int fd) {
   if (vp_cur)
     delint(fd);
-} // for C modules that close a runtime descriptor themselves
+}
 static int l_adopt(lua_State *L) {
   int f = ckint(L, 1);
   delint(f);
@@ -5342,9 +5355,10 @@ static lua_State *result(int fd) {
   free(p);
   return L ? L : xerrstate("not enough memory to pass the strand's result");
 }
+// what children get: the level of untrusted code (spec/10-dsh.md)
 static const char *untenv(int l) {
   return l >= 3 ? "DSH_UNTRUSTED=3" : "DSH_UNTRUSTED=1";
-} // what children get: the level of untrusted code (spec/10-dsh.md)
+}
 // compiled library chunks of this process, by path (vp.chunk): a child strand gets them with its state, with the
 // runtime's own (boot), and so does not compile what its parent compiled. Only the runtime fills it, from files it
 // loaded as text; the child's copy comes over the authenticated channel, as its code does
@@ -6154,6 +6168,7 @@ static int countproc(Vp *v) {
   return 0;
 }
 // a strand as a process of its own: counted in this process (countproc), then started
+// failed before it became K_PROC too: its slot and cell go back
 static int procstrand(Vp *v) {
   if (v->rsvch) {
     acct_charge(v->acct, -v->rsvch);
@@ -6173,7 +6188,7 @@ static int procstrand(Vp *v) {
   }
   lasterr = e;
   return e;
-} // failed before it became K_PROC too: its slot and cell go back
+}
 // a job (also a process substitution or a coproc) is a process of its own: it outlives the shell, $! is its pid. It
 // holds its slot in R.limits.strands until it is reaped, as any process strand (spec/16 §1)
 // can a strand be a process here? Its channel is a socketpair and its state a memfd: a sandbox's seccomp filter may
@@ -6510,7 +6525,8 @@ static const char *clone3why(void) {
     errno = e;
   }
   if (atomic_load(&k) == 2)
-    return "clone3(2) is refused with EPERM by a sandbox's seccomp filter (it must fail with ENOSYS for glibc to fall back to clone), so no thread can be created";
+    return "clone3(2) is refused with EPERM by a sandbox's seccomp filter (it must fail with ENOSYS for glibc to fall "
+           "back to clone), so no thread can be created";
 #endif
   return 0;
 }
@@ -6819,11 +6835,12 @@ static struct {
   int up, recipe;
 } *scopes;
 static int nscope = 1, cscope;
+// mu held
 static int inscope(int s, int of) {
   while (s && s != of)
     s = scopes[s].up;
   return s != 0;
-} // mu held
+}
 // A recipe has a private group for each process launched from its strands. When a
 // leader exits, the subreaper inherits the remaining children. Keep their group
 // until the reaper has taken the last status, even if the shell already waited.
@@ -6888,8 +6905,8 @@ static void recipeadopt(Vp *v) { // mu held, immediately after waitpid
       }
     }
 }
-static int
-l_scope(lua_State *L) { // scope() -> id, former: children launched from now on belong to it; scope(id) sets it back
+// scope() -> id, former: children launched from now on belong to it; scope(id) sets it back
+static int l_scope(lua_State *L) {
   if (!lua_isnoneornil(L, 1)) {
     int s = ckint(L, 1);
     pthread_mutex_lock(&mu);
@@ -7096,9 +7113,10 @@ static int l_scopelive(lua_State *L) {
 // how many foreground children still run
 // procs() -> {{pid, ppid, kind, name}...}: the live strands, utilities and processes as ps shows them. A strand or
 // utility is its thread id (the main strand's is the process id), a process its pid; ppid is the parent's, as shown
+// a strand or utility by its virtual pid; the first strand is the process
 static int psid(Vp *v) {
   return v->kind == K_PROC || v->parent ? v->id : getpid();
-} // a strand or utility by its virtual pid; the first strand is the process
+}
 static int psrow(Vp *v, PsRow *r) {
   if (v->done || !v->ready || (v->kind != K_PROC && !v->tid && v->parent))
     return 0; // mu held
@@ -7170,6 +7188,7 @@ static int l_go(lua_State *L) {
   letgo(ckint(L, 1));
   return 0;
 }
+// vp.setname(name [, id of a child])
 static int l_setname(lua_State *L) {
   const char *n = ckstr(L, 1);
   int id = optint(L, 2, 0);
@@ -7179,7 +7198,7 @@ static int l_setname(lua_State *L) {
     snprintf(v->nm, sizeof v->nm, "%s", n);
   pthread_mutex_unlock(&mu);
   return 0;
-} // vp.setname(name [, id of a child])
+}
 static int l_kids(lua_State *L) {
   int n = 0;
   pthread_mutex_lock(&mu);
@@ -8196,9 +8215,10 @@ static int l_execve(lua_State *L) {
 static lua_Integer rlnum(rlim_t v) {
   return v == RLIM_INFINITY ? -1 : (lua_Integer)v;
 }
+// (other negatives: 2^63 and up)
 static rlim_t rlval(lua_Integer v) {
   return v == -1 ? RLIM_INFINITY : (rlim_t)(lua_Unsigned)v;
-} // (other negatives: 2^63 and up)
+}
 static int l_rlimit(lua_State *L) {
   int k = ckint(L, 1);
   if (k < 0 || k >= RLIM_NLIMITS)
@@ -8846,6 +8866,7 @@ static void *sigwake(void *a) {
   }
   return 0;
 }
+// not started (no thread): tried again on the next call
 static void startsigwake(void) {
   static int on;
   if (on)
@@ -8860,7 +8881,7 @@ static void startsigwake(void) {
     on = 1;
   }
   pthread_sigmask(SIG_SETMASK, &o, 0);
-} // not started (no thread): tried again on the next call
+}
 // vp.settle(): what the handler took from outside is posted (sigwake has done its rounds; at most 0.2 s)
 static int l_settle(lua_State *L) {
   (void)L;
@@ -9090,8 +9111,8 @@ static int l_waitset(lua_State *L) {
   in = old;
   sigdelset(&in, SIGWAKE);
   atomic_fetch_add(&n_wait, 1);
-  int why = 0, fdany = 0, safety = 0, polled = 0, e = 0; // why: 1 ready, 2 timeout, 3 signal, 4 error; polled: the last
-                                                         // ppoll timed out (the descriptors were looked at)
+  // why: 1 ready, 2 timeout, 3 signal, 4 error; polled: the last ppoll timed out (the descriptors were looked at)
+  int why = 0, fdany = 0, safety = 0, polled = 0, e = 0;
   // gen: the record each job had at the start; a later record with the same id (a pid used again) means it ended
   {
     int let = 0;
@@ -9237,6 +9258,7 @@ static int l_counts(lua_State *L) {
   lua_setfield(L, -2, "pokefail");
   return 1;
 }
+// id, process, thread, pid as shown (the first strand of a process is the process)
 static int l_self(lua_State *L) {
   lua_pushinteger(L, vp_cur->id);
   lua_pushinteger(L, getpid());
@@ -9249,8 +9271,9 @@ static int l_self(lua_State *L) {
   pthread_mutex_unlock(&mu);
   lua_pushinteger(L, pp);
   return 5;
-} // id, process, thread, pid as shown (the first strand of a process is the process)
+}
 #include <pwd.h>
+// no name: the user's own
 static int l_homedir(lua_State *L) {
   struct passwd p, *r = 0;
   char b[4096];
@@ -9260,7 +9283,7 @@ static int l_homedir(lua_State *L) {
     return 0;
   lua_pushstring(L, p.pw_dir);
   return 1;
-} // no name: the user's own
+}
 static int l_environ(lua_State *L) {
   lua_newtable(L);
   int i = 0;
@@ -10257,10 +10280,11 @@ static int shstrand(Sa *x) {
     errno = r;
   return id;
 }
+// run `cmd` in a fresh shell strand with fd `fd` at number rep
 static int sub(const char *cmd, int fd, int rep) {
   Sa x = {cmd, 0, fd, rep, 0, 1};
   return shstrand(&x);
-} // run `cmd` in a fresh shell strand with fd `fd` at number rep
+}
 int vp_waitid(int id) {
   int r;
   while ((r = vwait(id, 0)) == -3)
@@ -10354,7 +10378,8 @@ static void onpipe(int s, siginfo_t *si, void *u) {
     longjmp(v->jb, 1);
   }
 }
-static char *slurp(const char *p, size_t *n) { // a whole regular file, or nothing
+// a whole regular file, or nothing (no memory for it: ENOMEM, not EIO)
+static char *slurp(const char *p, size_t *n) {
   int fd = open(p, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
   struct stat s;
   if (fd < 0)
@@ -10380,7 +10405,7 @@ static char *slurp(const char *p, size_t *n) { // a whole regular file, or nothi
   }
   *n = k;
   return b;
-} // (no memory for it: ENOMEM, not EIO)
+}
 // no memory while the shell starts (the runtime compiled, the first state made): said plainly, status 2 (bash's
 // xmalloc failure), never a crash or an internal error (W7-43: ulimit -v about 20 MiB)
 static _Noreturn void startnomem(void) {
@@ -10894,8 +10919,8 @@ int main(int c, char **v) {
   pthread_mutex_unlock(&mu); // jobs still starting: until their code runs (bounded)
   {
     int sd = m->sigd;
-    if (sd > 0 && sd < 32 && sd != SIGKILL && sd != SIGCHLD) { // the shell died of a signal it caught (to run its EXIT
-                                                               // trap first): die of it, as a process would
+    // the shell died of a signal it caught (to run its EXIT trap first): die of it, as a process would
+    if (sd > 0 && sd < 32 && sd != SIGKILL && sd != SIGCHLD) {
       vcexit();
       struct sigaction a = {0};
       sigaction(sd, &a, 0);
@@ -10915,8 +10940,9 @@ int main(int c, char **v) {
 // deeper than its room ends as bash's FUNCNEST does, where the room runs out, not as Lua's "C stack overflow" at the
 // top
 #include "lstate.h"
+// (the limit Lua was built with)
 static int l_ccalls(lua_State *L) {
   lua_pushinteger(L, getCcalls(L));
   lua_pushinteger(L, lua_setcstacklimit(L, 0));
   return 2;
-} // (the limit Lua was built with)
+}

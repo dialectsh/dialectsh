@@ -453,33 +453,10 @@ M.str = str
 -- operators -------------------------------------------------------------------
 local function num(x, op) if type(x) ~= "number" and getmetatable(x) ~= BOX then fail("'" .. op .. "' needs numbers, not " .. kind(x) ..
   (type(x) == "string" and op == "*" and "; a repeated string is s.repeat(n)" or type(x) == "string" and op == "%" and "; to format write \"%s\".format(x)" or "")) end return x end
--- names from Groovy and old Kotlin, for "has no method" (the compiler has the same table)
-local OTHERNAME = {list = {indexOfFirst = "indices.firstOrNull { pred(xs[it]) } ?: -1", indexOfLast = "indices.reversed().firstOrNull { pred(xs[it]) } ?: -1", collect = "map { }", getOrElse = "getOrNull(i) ?: default", groupingBy = "groupBy { … } (then .mapValues { k, v -> v.size } for counts)", findAll = "filter { }", inject = "fold(start) { }", each = "forEach { }", eachWithIndex = "forEachIndexed { i, x -> }",
-    every = "all { }", append = "add(x)", extend = "addAll(l)", pop = "removeLast() or removeAt(i)", push = "add(x)", includes = "contains(x), or x in xs", some = "any { }", concat = "xs + other", findIndex = "indexOfFirst { }", unshift = "add(0, x)", shift = "removeAt(0)", slice = "subList(a, b), or drop(n) / take(n)", index = "indexOf(x)", thenBy = "sortedBy { [first key, second key] }; a descending text key: sort twice, the other key first (sorts are stable): sortedBy { it.name }.sortedByDescending { it.dept }; a descending number: sortedBy { [it.dept, -it.n] }", thenByDescending = "sortedBy { [first key, second key] }; a descending text key: sort twice, the other key first (sorts are stable): sortedBy { it.name }.sortedByDescending { it.dept }; a descending number: sortedBy { [it.dept, -it.n] }", unique = "distinct()", join = "joinToString(sep)", collectEntries = "associateWith { } or associateBy { }", maxOf = "map { … }.max(), or maxBy { … } for the element", minOf = "map { … }.min(), or minBy { … } for the element"},
-  string = {startswith = "startsWith(s)", endswith = "endsWith(s)", lower = "lowercase()", upper = "uppercase()", strip = "trim(), or removeSurrounding(s)", lstrip = "trimStart(), or removePrefix(s) for a given start", rstrip = "trimEnd(), or removeSuffix(s) for a given ending", replaceAll = "replace(re { … }, to); replace(text, to) takes text, as Java's replace", toInstant = "s.toEpoch() (ISO 8601 with a zone)", strptime = "s.toEpoch(\"%d/%b/%Y:%H:%M:%S %z\") with a zone field, s.toEpochLocal(pattern) for local time", toRationalOrNull = "try { s.toRational() } catch (e) { null }, or s.toDoubleOrNull() for a Double", toEpochSecond = "s.toEpoch()",
-    join = "xs.joinToString(sep), on the list", find = "indexOf(s)", tokenize = "split(sep)", padLeft = "padStart(n)", padRight = "padEnd(n)", execute = "run { … }", toUpperCase = "uppercase()", toLowerCase = "lowercase()", includes = "contains(s)", charAt = "s[i]", trimIndent = "a \"\"\"…\"\"\" string already drops the common indentation", localeCompare = "compareTo(s), or a < b (by code point)", slice = "substring(a, b)", toInteger = "toInt()"},
-  number = {pow = "pow(x, n)", toEpochSecond = "the number is the seconds already; text to seconds is s.toEpoch()", format = "\"%.2f\".format(x) for a number; for a time t.utcText(\"%Y-%m-%d\")", compareTo = "a < b, a == b", abs = "abs(x)", toInteger = "toInt()", toFixed = "\"%.2f\".format(x), or x.decimal(2)", toRational = "x.decimal(n): a Double rounded to n places, exact", toBigDecimal = "x.decimal(n): a Double rounded to n places, exact"},
-  map = {items = "for ((k, v) in m), or m.entries", toList = "entries (a list of [key: k, value: v])", keySet = "keys (a list)", entrySet = "entries", containsValue = "values.contains(v)", maxByOrNull = "m.entries.maxByOrNull { it.value }", minByOrNull = "m.entries.minByOrNull { it.value }", maxBy = "m.entries.maxBy { it.value }", minBy = "m.entries.minBy { it.value }", each = "forEach { k, v -> }", collect = "map { k, v -> }", findAll = "filter { k, v -> }", sort = "m.keys.sorted() (maps keep their order of insertion)"}}
-do -- Char methods (dsh has no Char: a character is a one-character string), equals, missing collection names
-  local NOCHAR = "dialectsh script has no Char type: a character is a one-character string"
-  local S, L, N, Mp = OTHERNAME.string, OTHERNAME.list, OTHERNAME.number, OTHERNAME.map
-  S.toBigDecimal = "toRational() (exact), or toDouble()" S.isInteger = "toIntOrNull() != null" S.isNumber = "toDoubleOrNull() != null"
-  L.collectEntries = "associate { [key, value] } (a two-element list for each element)"
-  S.code = "c.bytes() for the UTF-8 bytes (an ASCII character's code: c.bytes()[0]), and \"%c\".format(n) for the character of a code (" .. NOCHAR .. ")"
-  S.isDigit = "c.matches(re { [0-9] })" S.isLetter = "c.matches(re { \\p{L} })" S.isLetterOrDigit = "c.matches(re { [\\p{L}\\p{N}] })"
-  S.isUpperCase = "c.matches(re { \\p{Lu} })" S.isLowerCase = "c.matches(re { \\p{Ll} })" S.isWhitespace = "c.isBlank()" S.digitToInt = "c.toInt()"
-  S.equals = "a == b (for ignoreCase: a.lowercase() == b.lowercase())" S.map = "toList().map { } (a list of one-character strings)"
-  S.filter = "toList().filter { }.joinToString(\"\")" S.count = "toList().count { }" S.all = "toList().all { }" S.any = "toList().any { }"
-  S.replaceFirstChar = "s.take(1).uppercase() + s.drop(1)" S.capitalize = S.replaceFirstChar S.toCharArray = "toList() (one-character strings)"
-  N.toChar = "\"%c\".format(n) (" .. NOCHAR .. ")" N.equals = "a == b" N.intdiv = "a div b (integer division toward zero, as Groovy's intdiv); a.floorDiv(b) rounds down" N.div = "a div b (an operator, as until is), or a / b for the exact quotient"
-  L.equals = "a == b" L.zipWithNext = "windowed(2) (lists of two)" L.foldRight = "reversed().fold(start) { acc, x -> … }"
-  L.filterIndexed = "indices.filter { p(it, xs[it]) }.map { xs[it] }" L.single = "first(), after assert(xs.size == 1)"
-  L.takeWhile = "a loop that breaks: for (x in xs) { if (!p(x)) break; out.add(x) }" L.dropWhile = "drop(xs.indices.firstOrNull { !p(xs[it]) } ?: xs.size)"
-  Mp.equals = "a == b" Mp.any = "entries.any { }" Mp.all = "entries.all { }" Mp.none = "entries.none { }" Mp.filterKeys = "filter { k, v -> p(k) }" Mp.filterValues = "filter { k, v -> p(v) }"
-end
--- a Groovy or Kotlin name's dialectsh spelling, else the closest member name ("did you mean")
+-- a Groovy, Python, JavaScript or old Kotlin name's dialectsh spelling (lib/pure/othername.lua, which the compiler
+-- reads too), else the closest member name ("did you mean"), for "has no method"
 local function othername(n, k)
-  local h = OTHERNAME[k][n]
+  local h = M.purelib("othername")[k][n]
   if h then return "; dialectsh script says " .. h end
   local t = k == "string" and SM or k == "list" and LM or k == "map" and MMETH or k == "number" and NUMM
   local w = t and M.purelib("suggest").near(n, t)

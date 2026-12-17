@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: MIT
--- nu/glue.lua: helpers called by generated code (command dispatch with hooks, emit, patterns, try, loops control). MIT
+-- rt/vops.lua: helpers called by generated code (command dispatch with hooks, emit, patterns, try, loops control). MIT
 local N = R.need("value")
 local C = R.need("vcmds")
 local NULL, throw, fail, list, rec, rset = N.NULL, N.throw, N.fail, N.list, N.rec, N.rset

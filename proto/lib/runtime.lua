@@ -605,7 +605,7 @@ local function redir1(S,r,undo)
     else if rr then vp.close(rr) vp.close(ww) end h,e=vp.textfd(t) end
   else
     local m=op=="<" and "r" or op==">" and S.opts.noclobber and "C" or op==">>" and "a" or op=="<>" and "+" or "w"
-    
+
     -- (bash: /dev/tcp/HOST/PORT and /dev/udp/HOST/PORT are a connected socket; not under a policy)
     local net,nh,np=nil if S.bash then net,nh,np=t:match("^/dev/(%l%l%l)/([^/]+)/([^/]+)$") if net~="tcp" and net~="udp" then net=nil end end
     if net and #hooks>0 then return nil,t..": denied by policy" elseif net then local _,unres h,e,_,unres=vp.inet(nh,np,net=="udp")
