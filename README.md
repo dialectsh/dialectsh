@@ -144,7 +144,7 @@ cd proto
 t/check.sh                       # tests build/dialectsh; or t/check.sh path/to/dialectsh
 ```
 
-It runs 15 suites and prints one line for each, then `check: 15 suites, ok=15 bad=0 skip=0`. It takes a few
+It runs 16 suites and prints one line for each, then `check: 16 suites, ok=16 bad=0 skip=0`. It takes a few
 minutes, and a failed suite's log is in `check-logs/` beside the tested binary (`build/check-logs/` for the default `build/dialectsh`), or in the directory named by `CHECK_LOGS`. Besides the build packages, the tests need the usual
 base utilities of a distribution (`timeout`, `mktemp`, `awk`, `sed`), `git` for the interactive-prompt suite, and
 `tzdata` for the time zone cases. They were run on Debian 13 and Ubuntu 24.04 with `git` and `tzdata` added.
@@ -249,6 +249,10 @@ Each frontend has a page that says what works, what is refused and what is known
   what the design costs.
 - [docs/frontends/](docs/frontends/README.md): one page per frontend.
 - [docs/ENVIRONMENT.md](docs/ENVIRONMENT.md): the environment variables dialectsh reads.
+- [CODE-SHAPE.md](CODE-SHAPE.md): how the sources are laid out, and the gate that keeps them so
+  (`proto/t/shape.sh`).
+
+Comments in the source cite the language and design specs (`spec/`); they are not published yet.
 
 ## What comes next
 

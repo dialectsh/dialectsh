@@ -80,5 +80,6 @@ suite table-store "$D" --dialect lua "$P"/t/table/store.lua
 suite table-own "$D" --dialect lua "$P"/t/table/own.lua
 suite table-cross "$D" --dialect lua "$P"/t/table/xcross.lua
 suite table-dsh-cross "$D" --dialect lua "$P"/t/table/xdsh.lua
+suite shape sh "$P"/t/shape.sh  # the code-shape gate (CODE-SHAPE.md); needs no binary
 printf 'check: %d suites, ok=%d bad=%d skip=%d\n' "$total" "$ok" "$bad" "$skip"
 [ "$bad" = 0 ]

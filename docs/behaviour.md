@@ -40,7 +40,9 @@ code is a vulnerability: see [SECURITY.md](../SECURITY.md).
 Where input has several plausible meanings, dialectsh asks instead of picking one. A YAML `mode: 0644` is refused,
 and the message names `parseYaml(leadingZero = "text"), "octal" or "decimal"`. An empty list as a command argument
 is an error, where sh would run a bare `rm`; `${x?}` says "maybe nothing". `.scalar()` on a query with no rows
-fails and names `firstOrNull()`.
+fails and names `firstOrNull()`. Text that reads as a number is not added to or compared with a number:
+`"10" + 5` and `"10" == 10` stop and name `s.toInt()` and `n.toString()` (see
+[text is not a number](tour.md#text-is-not-a-number)).
 
 ## Numbers are exact, or the operation is an error
 

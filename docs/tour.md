@@ -131,6 +131,40 @@ println(max + 1)
 big.dsh:3: integer overflow: the result of '+' does not fit in 64 bits (-9223372036854775808 to 9223372036854775807); for an approximate value convert first: x.toDouble()
 ```
 
+### Text is not a number
+
+A command's output, a CSV cell and a value read from a file are text, even when they look like a number. dialectsh
+script never reads them as numbers on its own, and where an operator would quietly do the wrong thing with such text
+it stops instead:
+
+```kotlin
+val count = "10"
+println(count.toInt() + 5, count + 5.toString(), "0x10" + 1)
+println(count + 5)
+```
+
+```text
+15 105 0x101
+text.dsh:3: '+' joins the text "10" with 5, giving "105"; for the sum, if it fits, write s.toInt() + n; to join write "$s$n" or s + n.toString()
+```
+
+The rule, for text that reads as a number (digits, a decimal, an exponent or a fraction, such as `10`, `-0.5`, `1e3`
+or `2/3`):
+
+- `text + number` is an error that names the sum (`s.toInt() + n`, `s.toRational() + n`, or `s.toDouble() + n`
+  where the value is too large or small to keep exactly) and the join (`s + n.toString()`). A string literal is no
+  exception: `"10" + 5` is the same error. Text that does not read as a number joins as usual: `"0x10" + 1` is
+  `0x101`, `"v" + 2` is `v2`.
+- `==`, `!=` and a `when (s)` branch such as `0 ->` refuse text against a number, whatever the two values are
+  (`"1001" == 0` too), so a comparison that would be false on every run does not pass unnoticed. Text that does not
+  read as a number is simply unequal (`"abc" == 0` is false). `in` refuses only text that reads as the number it
+  meets (`"1" in [1, 2]`).
+- The rule holds for text whose number is too large or too small to keep exactly: `"1e20" + 1`,
+  `"9223372036854775808" + 1` and `"1e-400" == 0` are errors too, and the message suggests `s.toDouble()`, the
+  approximate value.
+
+Convert once, where the text comes in: `val n = run { wc -l < f }.toInt()`.
+
 ## Strings
 
 ```kotlin
@@ -612,6 +646,7 @@ searching and for reporting. The others happen at run time and can be caught.
 | Script | Message |
 | --- | --- |
 | `val y = 1 + "x"` | `'+' cannot join an integer and a string; to join in this order write x.toString() + s or "$x$s"` |
+| `val s = "10"; s + 5` | `'+' joins the text "10" with 5, giving "105"; for the sum, if it fits, write s.toInt() + n; to join write "$s$n" or s + n.toString()` |
 | `val m = [size: 3]; m.size` | `'size' is both a key of this map and its count: write m["size"] for the key, m.entries.size for the count` |
 | `[1].size()` | `a list has no method 'size'; it is a property: write .size [D22]` |
 | `run { rm $files }` with `files` empty | `argument 1 of rm is an empty list; for 'maybe nothing' write ${x?}` |

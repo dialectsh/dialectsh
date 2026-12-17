@@ -23,6 +23,11 @@ never force-pushed, so the `v0.1.0` tag and every commit under it stay as they a
   that raised an overflow now succeed, and JSON, YAML, TOML, SQL and command-line integers in that range are read.
   Overflow is still an error, never a wrap or a Double; −2^63 has no fraction form, so an exact result that needs
   it as a numerator raises an overflow. Fraction-heavy arithmetic is somewhat slower.
+- **Text and numbers.** In dialectsh script, text that reads as a number `+` a number is an error for a string
+  literal too: `"10" + 5` gave `105` and is now the error that `val s = "10"; s + 5` already was. Text whose number
+  is too large or small to keep exactly now counts as a number: `"1e20" + 1` gave `1e201` and `"1e-400" == 0` was
+  false; both are errors that name `s.toDouble()`. Whether text reads as a number is decided in time linear in its
+  length. See [text is not a number](docs/tour.md#text-is-not-a-number).
 - **Platforms.** dialectsh builds and passes its checks with musl libc (Alpine 3.21 and 3.22, gcc and clang);
   `./build.sh -static` there gives a static binary that also runs on glibc systems. The static binary resolves host
   names with musl's resolver (`/etc/hosts` and `/etc/resolv.conf`), not the system's NSS modules, so names known only

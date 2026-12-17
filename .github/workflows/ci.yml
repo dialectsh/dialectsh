@@ -4,7 +4,7 @@
 # which GitHub's hosted Ubuntu runners allow (it creates no namespace). Where a seccomp filter refuses unshare (some
 # container runners), dialectsh runs its strands as processes instead, and the cases that need a thread strand
 # print "skip NAME (unshare refused: ...)" rather than fail (sh-pid in t/dsh/run.sh, the strand-nomem and stream-nomem cases
-# in t/dsh/untrusted.sh); checked under a docker-like seccomp filter (t/nosys.c): 14 of 14 suites pass.
+# in t/dsh/untrusted.sh); checked under a docker-like seccomp filter (t/nosys.c): every check.sh suite passes.
 # The container jobs (Alpine with musl, Ubuntu 22.04 with glibc 2.35, the documented minimum, and openSUSE Tumbleweed)
 # run under Docker's default seccomp profile, which refuses unshare to a container without CAP_SYS_ADMIN: there the
 # strands are processes. A container job runs as root; the build and the checks run as the unprivileged user ci, as on
@@ -21,6 +21,32 @@ permissions:
   contents: read
 
 jobs:
+  # The code-shape gate (CODE-SHAPE.md, proto/t/shape.sh): needs no build. Against the push's previous head or the pull
+  # request's base, the baseline (proto/t/shape.baseline) may not gain a file or a higher number. A first push (its
+  # "before" is all zeros), a manual run, or a base this clone lacks (a force push) runs the plain check only.
+  shape:
+    name: code shape
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Code shape
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          case $BASE_SHA in
+            *[!0]*) ;;
+            *) BASE_SHA= ;;
+          esac
+          if [ -n "$BASE_SHA" ] && git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
+            sh proto/t/shape.sh --against "$BASE_SHA"
+          else
+            echo "::notice::no base commit to compare the baseline with (${BASE_SHA:-none}); plain check"
+            sh proto/t/shape.sh
+          fi
+
   check:
     name: ${{ matrix.build }} build, ${{ matrix.cc }}, ${{ matrix.os }}
     runs-on: ${{ matrix.os }}

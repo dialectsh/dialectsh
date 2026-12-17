@@ -3796,7 +3796,7 @@ t { "a" + n }
 t { n + "1" }
 t { run { echo 3 } + run { echo 4 } }
 E
-# "10" + 5 and the same text named follow one rule (todo/simplify-dsh: no literal exception); each rewrite the
+# "10" + 5 and the same text named follow one rule; each rewrite the
 # messages name works when pasted with s and n (or x) bound to the operands
 t plus-literal-named "same same 15 105 105 15 1005 10.5 3001/3 101/3 anull a nulla a 1/3a 0.5…a qty=5 x1/0" <<'E'
 fun m(f) = try { f(); "ok" } catch (e) { e.message }

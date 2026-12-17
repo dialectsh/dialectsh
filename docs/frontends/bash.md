@@ -142,15 +142,23 @@ the input, suggestions and menus. History settings still apply.
 
 ## Measured
 
-269 differential cases, written by this project. Each one runs under GNU bash 5.3.20 and under dialectsh-bash, and
-stdout, stderr, the exit status and the files left behind must all match. All 269 are identical (measured 2026-12-13,
-development build of the 0.1 code, openSUSE Tumbleweed host).
+281 differential cases, written by this project. Each one runs under GNU bash 5.3.20 and under dialectsh-bash, and
+stdout, stderr, the exit status and the files left behind must all match. On the GitHub runner, in the
+compatibility repository's sandbox, 273 of the 281 match (measured with the cases synced on 2026-12-15). The 8
+others differ because of the sandbox, not dialectsh: six print process ids, whose width depends on how many
+processes each shell has started in the sandbox's own PID namespace; one raises a process limit that the sandbox
+caps; one compares with a coreutils that counts bytes, not characters, in a UTF-8 locale.
 
-This says that the cases no longer find a difference. It does not say that a bash script picked at random will run,
-and bash's own test suite has not been run.
+bash's own test suite runs too: the 83 `run-*` drivers of bash 5.2.37's `tests/` directory, each run with dialectsh
+as the shell under test and compared with the same driver under the reference bash. 46 of the 83 match on the GitHub
+runner (measured 2026-12-15). Many of the others use features dialectsh-bash does not implement.
 
-The command, from the harness directory: `sh t/bash/run.sh` (it uses `/usr/bin/bash` as the reference). The
-harness is not in this repository; it is in the compatibility repository, [dialectsh/dialectsh-tests](https://github.com/dialectsh/dialectsh-tests).
+These numbers say that the cases no longer find a difference. They do not say that a bash script picked at random
+will run.
+
+Both suites are in the compatibility repository,
+[dialectsh/dialectsh-tests](https://github.com/dialectsh/dialectsh-tests) (`bash-cases` and `bash-upstream`), whose
+`KNOWN.md` explains each failure that is not a dialectsh gap. CI runs them on every push (`ci/compat.sh`).
 
 ## Refused
 

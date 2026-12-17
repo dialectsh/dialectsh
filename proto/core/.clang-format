@@ -1,0 +1,12 @@
+# clang-format for dialectsh's own C (proto/core); vendored code under third_party/ is never formatted.
+# Run: clang-format -i core/FILE.c (clang-format 21.1.8 formatted the files this config was introduced with)
+BasedOnStyle: LLVM
+ColumnLimit: 120
+IndentWidth: 2
+AllowShortFunctionsOnASingleLine: None
+AllowShortBlocksOnASingleLine: Never
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+SortIncludes: Never
+# keep string literals whole: a split literal is a token change, and messages stay greppable
+BreakStringLiterals: false
