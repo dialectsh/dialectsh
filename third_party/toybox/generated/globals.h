@@ -211,6 +211,7 @@ struct cut_data {
   unsigned line;
   int pairs;
   regex_t reg;
+  unsigned *pp;
 };
 
 struct date_data {

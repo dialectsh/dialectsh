@@ -20,6 +20,8 @@ local function join(r)
   return s
 end
 M.join = join
+-- r with its pending pieces joined into r.v: for code that copies a record field by field (pairs)
+function M.flat(r) if getmetatable(r) == VBUF then join(r) end return r end
 VBUF.__index = function(r, k) if k == "v" then return join(r) end return nil end
 VBUF.__newindex = function(r, k, x) if k == "v" or k == "vq" then setmetatable(r, nil) rawset(r, "vq", nil) end rawset(r, k, x) end
 VBUF.__xrebuild = join

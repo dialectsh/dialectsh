@@ -45,12 +45,13 @@ GLOBALS(
   unsigned line;
   int pairs;
   regex_t reg;
+  unsigned *pp;
 )
 
 // Apply selections to an input line, producing output
 static void cut_line(char **pline, long len)
 {
-  unsigned *pairs = (void *)toybuf, wc;
+  unsigned *pairs = TT.pp, wc;
   char *line;
   int i, j, k, printed = 0;
   size_t dlen = strlen(TT.d) ?: 1;
@@ -185,7 +186,11 @@ static void cut_line(char **pline, long len)
       if (!j) continue;
       count = ss-s;
     }
-    if (i && TT.O) fputs(TT.O, stdout);
+    // (an empty --output-delimiter is a NUL, as -f has it and GNU cut)
+    if (i && TT.O) {
+      if (*TT.O) fputs(TT.O, stdout);
+      else xputc(0);
+    }
     fwrite(s, count, 1, stdout);
   }
   xputc('\n');
@@ -205,11 +210,11 @@ static int compar(unsigned *a, unsigned *b)
 static char *get_range(void *data, char *str, int len)
 {
   char *end = str;
-  unsigned *pairs = (void *)toybuf, i;
+  unsigned *pairs, i;
 
-  // Using toybuf[] to store ranges means we can have 512 selections max.
-  if (TT.pairs == sizeof(toybuf)/sizeof(int)) perror_exit("select limit");
-  pairs += 2*TT.pairs++;
+  // dialectsh: the selections grow as needed (toybuf held 512, and the check let 1024 overrun it)
+  if (!(TT.pairs&255)) TT.pp = xrealloc(TT.pp, (TT.pairs+256)*2*sizeof(unsigned));
+  pairs = TT.pp + 2*TT.pairs++;
 
   pairs[1] = UINT_MAX;
   for (i = 0; ;i++) {
@@ -259,9 +264,9 @@ void cut_main(void)
   // Sort and collate selections
   if (!FLAG(D)) {
     int from, to;
-    unsigned *pairs = (void *)toybuf;
+    unsigned *pairs = TT.pp;
 
-    qsort(toybuf, TT.pairs, 8, (void *)compar);
+    qsort(pairs, TT.pairs, 8, (void *)compar);
     for (to = 0, from = 2; from/2 < TT.pairs; from += 2) {
       if (pairs[from] > pairs[to+1]) {
         to += 2;
@@ -273,4 +278,5 @@ void cut_main(void)
 
   // For each argument, loop through lines of file and call cut_line() on each
   loopfiles_lines(toys.optargs, cut_line);
+  free(TT.pp);
 }

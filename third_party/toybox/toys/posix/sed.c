@@ -534,7 +534,10 @@ static void sed_line(struct sed_input *in)
       command = (void *)TT.pattern;
       continue;
     } else if (c=='c' || c=='d' || c=='D') {
-      if (c=='c' && !command->hit) {
+      // (dialectsh: an empty c\ or i\ at the end of the script has no text,
+      // arg1 0, and writes nothing, as a\ and GNU sed; it wrote what the
+      // command's own record began with)
+      if (c=='c' && !command->hit && command->arg1) {
         str = command->arg1+(char *)command;
         emit(str, strlen(str), 1);
       }
@@ -564,8 +567,10 @@ static void sed_line(struct sed_input *in)
       TT.remember[TT.rememberlen += len] = 0;
       TT.hold_eol = eol;
     } else if (c=='i') {
-      str = command->arg1+(char *)command;
-      emit(str, strlen(str), 1);
+      if (command->arg1) {
+        str = command->arg1+(char *)command;
+        emit(str, strlen(str), 1);
+      }
     } else if (c=='l') {
       int i, x, off;
 

@@ -31,6 +31,9 @@ return function(M)
   local function S() return R.cur or R.newstate() end
   local multi, warned
   local function pool() if not multi then multi = dhttp.multi() end return multi end
+  -- the pool's connections are descriptors of this strand: closed when the state goes back to the pool, so a later
+  -- strand that gets the state makes its own (one made elsewhere is refused there)
+  R.onreset(function() if multi then multi:close() multi = nil end end)
   -- the system's CA certificates (the runtime's, read with no event, as capture()'s files are), once per process state
   local sysca
   local function startenv(n) return os.getenv(n) end

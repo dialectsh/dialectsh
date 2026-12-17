@@ -1461,6 +1461,16 @@ void tar_main(void)
 
         // if we can seek back we don't need to loop and copy data
         if (!lseek(TT.fd, -len, SEEK_CUR)) hdr = 0;
+        // (dialectsh: one that cannot be read again from its start, a pipe,
+        // would need a forked copy of tar to feed the decompressor, which a
+        // threaded utility cannot make: GNU tar's message and status 2, as
+        // GNU tar refuses it too)
+        else {
+          error_msg("Archive is compressed. Use %s option", FLAG(z) ? "-z"
+            : FLAG(j) ? "-j" : FLAG(J) ? "-J" : "--zstd");
+          toys.exitval = 2;
+          error_exit("Error is not recoverable: exiting now");
+        }
       }
     }
 

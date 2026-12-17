@@ -4824,6 +4824,10 @@ t r2-dropped-d22 "s:1: a list has no method 'trim' [D22]/2" <<'E'
 [].trim()
 E
 
+# SIGPIPE ignored when this script started (a container started so, `trap '' PIPE` above): commands inherit that, as
+# from bash, so a write to a closed pipe is an error, not a death by SIGPIPE; the checks that want the death skip
+pipeign=false; v=$(sed -n 's/^SigIgn:[[:space:]]*//p' /proc/$$/status 2>/dev/null); v=${v#????????????}; [ -n "$v" ] && [ $(( 0x$v & 0x1000 )) -ne 0 ] && pipeign=true
+if [ $pipeign = true ]; then echo "skip r2-sigpipe-own (SIGPIPE ignored on entry)"; echo "skip r2-sigpipe-file (SIGPIPE ignored on entry)"; else
 # a command that meets the script's own closed stdout ends the script
 # by SIGPIPE (status 141 to the shell), quietly, after finally; when stdout is not a pipe, it is reported
 cat > p.dsh <<'E'
@@ -4839,6 +4843,7 @@ echo 'run { sh -c "kill -PIPE \$\$" }' > p.dsh
 pw=$(timeout 15 "$D" p.dsh 2>&1 > /dev/null; echo "/$?")
 pw=$(printf %s "$pw" | sed "s,[^ ]*p\.dsh:,p:,g" | tr '\n' ' ')
 if [ "$pw" = "p:1: sh: killed by signal 13 /141" ]; then echo "ok r2-sigpipe-file"; else echo "BAD r2-sigpipe-file: got '$pw'"; bad=1; fi
+fi
 
 # .timeout over a block of several commands is the whole block's budget;
 # .input stays E23 and says what to write

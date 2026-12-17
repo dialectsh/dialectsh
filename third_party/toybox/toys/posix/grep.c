@@ -256,6 +256,7 @@ static void do_grep(int fd, char *name)
   char *bars = 0;
   FILE *file;
   int bin = 0, badenc = 0;
+  off_t pos;
 
   if (!FLAG(r)) TT.tried++;
   if (!fd) name = "(standard input)";
@@ -279,17 +280,17 @@ static void do_grep(int fd, char *name)
   }
 
   // Only run binary file check on lseekable files.
-  if (!FLAG(a) && !lseek(fd, 0, SEEK_CUR)) {
-    char buf[256];
-    int len;
+  // (dialectsh: from where the input stands, not only at offset 0, and over
+  // the first 96 KiB, as GNU grep's first buffer; it was 256 bytes)
+  if (!FLAG(a) && !FLAG(z) && (pos = lseek(fd, 0, SEEK_CUR)) >= 0) {
+    char *buf = xmalloc(98304);
+    ssize_t len;
 
     // (dialectsh: a NUL makes it binary, but not with -z where it ends a
     // line; bytes that are not UTF-8 in a UTF-8 locale only make a line
     // that matches binary, below, as in GNU grep)
-    if (0<(len = read(fd, buf, 256))) {
-      lseek(fd, -len, SEEK_CUR);
-      bin = !FLAG(z) && memchr(buf, 0, len);
-    }
+    if (0<(len = pread(fd, buf, 98304, pos))) bin = !!memchr(buf, 0, len);
+    free(buf);
     if (bin && FLAG(I)) {
       if (!FLAG(q)) {
         if (FLAG(L)) xprintf("%s%c", name, '\n'*!FLAG(Z));
@@ -496,7 +497,8 @@ got:
       }
 
       if (mm->rm_so == (move = mm->rm_eo)) break;
-    } while (*(start += move));
+    // (dialectsh: to the end of the line, past a NUL in it: grep -ao)
+    } while ((start += move) < line+ulen);
     offset += len;
 
     if (!matched && empty) {

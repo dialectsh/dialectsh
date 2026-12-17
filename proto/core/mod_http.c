@@ -23,6 +23,8 @@
 #include "lauxlib.h"
 #include <curl/curl.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <unistd.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdlib.h>
@@ -125,7 +127,10 @@ static curl_socket_t opensock(void *ud, curlsocktype purpose, struct curl_sockad
   if (purpose != CURLSOCKTYPE_IPCXN || !addrtext(&a->addr, ip, sizeof ip, &port)) { snprintf(x->denied, sizeof x->denied, "an address of an unknown kind"); return CURL_SOCKET_BAD; }
   if (!askpeer(x, ip, port)) return CURL_SOCKET_BAD;
   x->opened = 1;
-  return socket(a->family, a->socktype | SOCK_CLOEXEC, a->protocol); }
+  // above the script's descriptor numbers (0 to 511), as the File API's: a kept-alive connection never takes a number
+  // the script or a strand it starts then uses
+  int s = socket(a->family, a->socktype | SOCK_CLOEXEC, a->protocol); if (s < 0 || s >= 512) return s;
+  int n = fcntl(s, F_DUPFD_CLOEXEC, 512); if (n < 0) return s; close(s); return n; }
 // the connection is up (new or reused), the request not yet sent: a reused one was never asked for this request
 static int prereq(void *ud, char *rip, char *lip, int rport, int lport) {
   X *x = ud; (void)lip; (void)lport; char ip[INET6_ADDRSTRLEN + 8];
@@ -284,7 +289,7 @@ static int l_status(lua_State *L) { X *x = ckx(L, 1); long c = 0; if (x->e) curl
 static int l_headers(lua_State *L) { X *x = ckx(L, 1); lua_pushlstring(L, x->hb ? x->hb : "", x->hlen); return 1; }
 static int l_take(lua_State *L) {
   X *x = ckx(L, 1); lua_pushlstring(L, x->buf ? x->buf : "", x->len); x->len = 0;
-  if (x->paused && x->e) { x->paused = 0; if (x->lastms) x->lastms = nowms(); Multi *m = x->mu; m->L = L; curl_easy_pause(x->e, CURLPAUSE_CONT); m->L = 0; }
+  if (x->paused && x->e) { x->paused = 0; if (x->lastms) x->lastms = nowms(); Multi *m = x->mu; m->L = L; sigset_t all, old; sigfillset(&all); pthread_sigmask(SIG_SETMASK, &all, &old); curl_easy_pause(x->e, CURLPAUSE_CONT); pthread_sigmask(SIG_SETMASK, &old, 0); m->L = 0; }
   return 1; }
 static int l_info(lua_State *L) {
   X *x = ckx(L, 1); char *u = 0, *ip = 0; long port = 0;
@@ -299,7 +304,7 @@ static int l_abort(lua_State *L) { xfree(L, ckx(L, 1)); return 0; }
 
 int luaopen_dhttp(lua_State *L) {
   static const luaL_Reg um[] = {{"get", l_urlget}, {"__gc", l_urlgc}, {0, 0}};
-  static const luaL_Reg mm[] = {{"start", l_start}, {"perform", l_perform}, {"fds", l_fds}, {"__gc", l_multigc}, {0, 0}};
+  static const luaL_Reg mm[] = {{"start", l_start}, {"perform", l_perform}, {"fds", l_fds}, {"close", l_multigc}, {"__gc", l_multigc}, {0, 0}};
   static const luaL_Reg xm[] = {{"done", l_done}, {"status", l_status}, {"headers", l_headers}, {"take", l_take}, {"info", l_info},
     {"toobig", l_toobig}, {"pending", l_pending}, {"denied", l_denied}, {"hookerror", l_hookerror}, {"idle", l_idle}, {"abort", l_abort}, {"__gc", l_xgc}, {0, 0}};
   static const luaL_Reg f[] = {{"url", l_url}, {"multi", l_multi}, {0, 0}};

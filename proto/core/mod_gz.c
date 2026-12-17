@@ -71,10 +71,14 @@ static int l_close(lua_State *L) { return pok(L, close((int)luaL_checkinteger(L,
 static int l_fsyncdir(lua_State *L) { int fd = open(ckpath(L, 1), O_RDONLY | O_DIRECTORY | O_CLOEXEC); if (fd < 0) { lua_pushboolean(L, 1); return 1; } fsync(fd); close(fd); lua_pushboolean(L, 1); return 1; }
 static int l_isatty(lua_State *L) { lua_pushboolean(L, isatty((int)luaL_checkinteger(L, 1))); return 1; }
 static int l_fg(lua_State *L) { lua_pushboolean(L, 1); return 1; }
+// a directory being read into Lua tables: a Lua error there (out of memory) leaves it to this guard's __gc to close
+typedef struct { DIR *d; char **v; size_t n; } Dguard;
+static int dguard_gc(lua_State *L) { Dguard *g = lua_touserdata(L, 1); if (g->d) closedir(g->d); g->d = 0; for (size_t i = 0; i < g->n; i++) free(g->v[i] - 1); free(g->v); g->v = 0; g->n = 0; return 0; }
+static Dguard *dguard(lua_State *L, const char *mt) { Dguard *g = lua_newuserdatauv(L, sizeof *g, 0); g->d = 0; g->v = 0; g->n = 0; if (luaL_newmetatable(L, mt)) { lua_pushcfunction(L, dguard_gc); lua_setfield(L, -2, "__gc"); } lua_setmetatable(L, -2); return g; }
 static int l_readdir(lua_State *L) {
-  DIR *d = opendir(ckpath(L, 1)); if (!d) return pe(L, errno); lua_newtable(L); int k = 0; struct dirent *e;
+  const char *p = ckpath(L, 1); Dguard *g = dguard(L, "dgz.dirguard"); DIR *d = opendir(p); if (!d) return pe(L, errno); g->d = d; lua_newtable(L); int k = 0; struct dirent *e;
   while ((e = readdir(d))) { if (e->d_name[0] == '.' && (!e->d_name[1] || (e->d_name[1] == '.' && !e->d_name[2]))) continue; lua_pushstring(L, e->d_name); lua_rawseti(L, -2, ++k); }
-  closedir(d); return 1; }
+  closedir(d); g->d = 0; return 1; }
 static int l_crc32(lua_State *L) { size_t n; const char *s = luaL_checklstring(L, 1, &n); uLong c = (uLong)luaL_optinteger(L, 2, 0); lua_pushinteger(L, crc32(c, (const Bytef *)s, n)); return 1; }
 static int l_ver(lua_State *L) { lua_pushstring(L, zlibVersion()); return 1; }
 static int l_write(lua_State *L) { size_t n; int fd = (int)luaL_checkinteger(L, 1); const char *s = luaL_checklstring(L, 2, &n); return pok(L, wr(fd, s, n)); }

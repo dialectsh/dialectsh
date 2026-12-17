@@ -115,8 +115,14 @@ static void puts_time(char *fmt, struct tm *tm)
     // Find next %N/%:z or end of format string.
     if (*(snap = s)) {
       if (*s != '%') continue;
-      if (*++s == 'N') n = 9;
-      else if (isdigit(*s) && s[1] == 'N') n = *s++-'0';
+      // (dialectsh: a % that ends the format is left to strftime, not read
+      // past; %0N is the default 9 digits, as GNU date)
+      if (!*++s) {
+        s--;
+        continue;
+      }
+      if (*s == 'N') n = 9;
+      else if (isdigit(*s) && s[1] == 'N') n = (*s++-'0') ?: 9;
       else if (*s == ':' && s[1] == 'z') s++, n++;
       else continue;
     }

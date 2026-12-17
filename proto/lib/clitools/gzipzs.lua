@@ -48,7 +48,16 @@ ZEOF
 }
 zg_nosup() { printf '%s: %s: option not supported\n' "$0" "$1" >&2; exit 2; }
 zg_needarg() { printf '%s: %s option requires an argument\n' "$0" "$1" >&2; exit 2; }
-zq_list= zg_pat=
+# -f -: the patterns are zgrep's standard input, read once into a file of their own (grep's standard input is
+# the decompressed data)
+zg_stdpat() {
+  if [ -z "${zg_ptmp-}" ]; then
+    zg_ptmp=$(mktemp) || exit 2
+    trap 'rm -f "$zg_ptmp"' EXIT; trap 'exit 2' HUP INT TERM
+    cat > "$zg_ptmp" || exit 2
+  fi
+}
+zq_list= zg_pat= zg_ptmp=
 while [ $# -gt 0 ]; do
   case $1 in
     --) shift; break ;;
@@ -56,7 +65,12 @@ while [ $# -gt 0 ]; do
     --version) zversion zgrep; exit 0 ;;
     --recursive|--dereference-recursive|--directories|--directories=*|--exclude|--exclude=*|--exclude-from|--exclude-from=*|--exclude-dir|--exclude-dir=*|--include|--include=*|--null|--null-data)
       zg_nosup "$1" ;;
-    --regexp|--file)
+    --file)
+      [ $# -ge 2 ] || zg_needarg "$1"
+      zg_v=$2; [ "x$zg_v" = x- ] && { zg_stdpat; zg_v=$zg_ptmp; }
+      zq_add "$1"; zq_add "$zg_v"; zg_pat=1; shift ;;
+    --file=-) zg_stdpat; zq_add "--file=$zg_ptmp"; zg_pat=1 ;;
+    --regexp)
       [ $# -ge 2 ] || zg_needarg "$1"
       zq_add "$1"; zq_add "$2"; zg_pat=1; shift ;;
     --regexp=*|--file=*) zq_add "$1"; zg_pat=1 ;;
@@ -74,6 +88,7 @@ while [ $# -gt 0 ]; do
               [ $# -ge 2 ] || zg_needarg "-$zg_c"
               zg_rest=$2; shift
             fi
+            [ "$zg_c$zg_rest" = f- ] && { zg_stdpat; zg_rest=$zg_ptmp; }
             zq_add "-$zg_c"; zq_add "$zg_rest"; zg_rest=
             case $zg_c in [ef]) zg_pat=1 ;; esac ;;
           d) zg_nosup -d ;;

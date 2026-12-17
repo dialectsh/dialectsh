@@ -66,9 +66,10 @@ function M.ttyreader(a)
   return false
 end
 local function utf8loc(S) for _,k in ipairs{"LC_ALL","LC_CTYPE","LANG"} do local v=R.get(S,k) if v and v~="" then return v:lower():find("utf%-?8")~=nil end end return false end
-local function readall(path) local fd,err=vp.open(path,"r") if not fd then return nil,err end local t={} while true do local d,e=vp.read(fd,1<<20) if not d then vp.close(fd) return nil,e end if d=="" then break end t[#t+1]=d end vp.close(fd) return table.concat(t) end
--- a glob as PCRE: [!x] and [^x] are a negated set, as in fnmatch
-local function globre(g) local c=pcre.compile("^"..(g:gsub("[%.%+%(%)%^%$%{%}|]","\\%0"):gsub("%*","[^/]*"):gsub("%?","[^/]"):gsub("%[!","[^"):gsub("%[\\%^","[^")).."$","n") return c end
+-- (path "-": standard input, left open)
+local function readall(path) local fd,err if path=="-" then fd=0 else fd,err=vp.open(path,"r") end if not fd then return nil,err end
+  local function done() if fd~=0 then vp.close(fd) end end
+  local t={} while true do local d,e=vp.read(fd,1<<20) if not d then done() return nil,e end if d=="" then break end t[#t+1]=d end done() return table.concat(t) end
 function M.run(S,a)
   local o=M.parse(a)
   if o==nil then -- no -P: the toybox applet, in this strand's fd table
@@ -104,10 +105,12 @@ function M.run(S,a)
   local sep=o.Z and "\0" or ":"
   local ok,rc=pcall(function()
     local anymatch,haserr=false,false local stop=false local printed_any=false
-    local incre,excre,excdre={},{},{} for _,g in ipairs(o.inc) do incre[#incre+1]=globre(g) end for _,g in ipairs(o.exc) do excre[#excre+1]=globre(g) end for _,g in ipairs(o.excd) do excdre[#excdre+1]=globre(g:gsub("/+$","")) end
+    -- --include, --exclude and --exclude-dir globs match as fnmatch does (a [ that closes nothing is itself)
+    local excd={} for _,g in ipairs(o.excd) do excd[#excd+1]=g:gsub("/+$","") end
+    local function glob(gs,nm) for _,g in ipairs(gs) do if vp.fnmatch(g,nm) then return true end end return false end
     local function allowed(path) local base=path:match("[^/]*$")
-      if #incre>0 then local m=false for _,c in ipairs(incre) do if c:find(base) then m=true end end if not m then return false end end
-      for _,c in ipairs(excre) do if c:find(base) then return false end end return true end
+      if #o.inc>0 and not glob(o.inc,base) then return false end
+      return not glob(o.exc,base) end
     -- Each chunk ends at a record boundary except the last. Retained context
     -- precedes the search offset so it can be printed but never matched twice.
     local function doit(buf,disp,st,last)
@@ -117,7 +120,8 @@ function M.run(S,a)
       local pos=#st.before
       if pos>0 then buf=st.before..buf end
       local binary=st.binary
-      if binary and o.I then st.done=true st.count=0 buf="" end
+      -- (-I: a file binary from its first read matches nothing; one found binary later ends there, as GNU grep)
+      if binary and o.I then st.done=true if not st.late then st.count=0 end buf="" end
       -- NUL ends a line in binary mode.
       if binary then buf=buf:gsub("%z","\n") end
       local n=#buf local count=st.count
@@ -193,13 +197,14 @@ function M.run(S,a)
       local st={count=0,lines=0,has=false,before="",after=0}
       local carry={}
       while not st.done and not stop do
-        local d,e=vp.read(fd)
+        -- (the first read is 96 KiB, as GNU grep's first buffer, which decides whether the whole file is binary)
+        local d,e=vp.read(fd,st.binary==nil and 98304 or nil)
         if not d then haserr=true if not o.s then say(disp..": "..tostring(e)) end end
         if not d or d=="" then doit(table.concat(carry),disp,st,true) break end
-        if st.binary==nil then
-          local nul=d:find("\0",1,true)
-          st.binary=not o.a and nul~=nil and nul<=32768
-        end
+        -- (a NUL makes the file binary from the read it is in on, the first or a later one, as GNU grep: the lines
+        -- before it are shown, a later match only told)
+        if not o.a and not st.binary and d:find("\0",1,true) then st.late=st.binary==false st.binary=true
+        elseif st.binary==nil then st.binary=false end
         local lastnl=pcre.lastnl(d)
         if lastnl==0 then carry[#carry+1]=d
         else
@@ -242,7 +247,7 @@ function M.run(S,a)
         local real=dir.."/"..nm
         local target
         if ty=="l" then if o.R then target=vp.stat(real) ty=target and target.type or "?" else goto nxt end end
-        if ty=="d" then local skip=false for _,c in ipairs(excdre) do if c:find(nm) then skip=true end end if not skip then walk(real,p,st,target) end
+        if ty=="d" then if not glob(excd,nm) then walk(real,p,st,target) end
         elseif ty=="f" or ty=="p" or ty=="?" or ty=="c" then
           if allowed(nm) then search(real,p) end end
         ::nxt:: end end
@@ -252,7 +257,7 @@ function M.run(S,a)
         if not st then haserr=true if not o.s then say(f..": No such file or directory") end
         elseif st.type=="d" then if o.r then
           local base=f:match("[^/]+/*$") or f
-          local skip=false for _,c in ipairs(excdre) do if #o.pos>0 and c:find(base) then skip=true end end
+          local skip=#o.pos>0 and glob(excd,base)
           if not skip then walk(f,f=="." and #o.pos==0 and "" or f,nil,st) end
         else haserr=true if not o.s then say(f..": Is a directory") end end
         -- (--include and --exclude hold for a file named on the command line too, GNU grep)

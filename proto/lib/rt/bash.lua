@@ -1206,6 +1206,18 @@ function X.dqkey(k) return (k == "" or k == "@" or X.needc(k) or find(k, "[%s\"'
 function X.akey(r, k) local K = r.K
   if not r.H then r.H = {nb = r.Hnb or 1024, n = 0, seq = 0, pos = {}, h = {}} for i = 1, #K do X.ains(r, K[i]) end end
   if r.H.pos[k] then return end K[#K + 1] = k X.ains(r, k) end
+-- a copy of a variable's record (local -I, a {var} redirection's undo): its appended pieces joined (lib/pure/vbuf.lua),
+-- its tables copied, and an associative array's key index (r.H) copied too, so that a key added to one is not
+-- taken to be in the other
+function X.reccopy(r)
+  local c = {}
+  for k, v in pairs(VB.flat(r)) do
+    if type(v) == "table" then local t = {} for k1, v1 in pairs(v) do t[k1] = v1 end v = t end
+    c[k] = v end
+  local H = c.H
+  if H then local pos, h = {}, {} for k, x in pairs(H.pos) do pos[k] = x end for k, x in pairs(H.h) do h[k] = x end H.pos, H.h, H.ord = pos, h, nil end
+  return c
+end
 -- n=( elements ) and n+=( elements ); elems: function(S) -> {value | {key,value,append}}
 -- the elements of name=( ), expanded as for an associative array when name is one (or is made one)
 local function arrelems(S, n, f, kind)
@@ -2578,7 +2590,7 @@ local function fdvars0(S, rd)
           local fd = alloc
           local b, sb = match(n, "^([%a_][%w_]*)%[(.*)%]$")
           local l = S.fdvtmp
-          if l then local c = S.vars[b or n] local cp if c then cp = {} for k, v in pairs(c) do if type(v) == "table" then local t = {} for k1, v1 in pairs(v) do t[k1] = v1 end v = t end cp[k] = v end end
+          if l then local c = S.vars[b or n] local cp if c then cp = X.reccopy(c) end
             l[#l + 1] = {fd = fd, n = b or n, c = c, cp = cp} end
           -- (a variable it cannot be assigned to: the descriptor is closed again and the redirection fails, bash)
           -- (an associative array's key that expands to nothing is a bad subscript, bash)
@@ -2612,7 +2624,7 @@ function X.fdvtemp(S, keepvar, f, ...)
   local r = table.pack(pcall(f, ...))
   S.fdvtmp = o
   for i = #l, 1, -1 do local x = l[i] vp.close(x.fd)
-    if not keepvar then local c = x.c if c then for k in pairs(c) do c[k] = nil end for k, v in pairs(x.cp) do c[k] = v end end S.vars[x.n] = c end end
+    if not keepvar then local c = x.c if c then for k in pairs(VB.flat(c)) do c[k] = nil end for k, v in pairs(x.cp) do c[k] = v end end S.vars[x.n] = c end end
   if not r[1] then error(r[2], 0) end
   return table.unpack(r, 2, r.n)
 end
@@ -3201,8 +3213,11 @@ function X.fsub(S, f, rep)
   local w, r, e0
   if rep then local fr = S.frames[#S.frames] fr.REPLY = S.vars.REPLY or false S.vars.REPLY = {decl = true, x = S.vars.REPLY and S.vars.REPLY.x or nil}
   else
-    -- (a file without a name in the process's TMPDIR, read through its own descriptor: no other process can fill it)
-    w, r = R.tmpfds(os.getenv("TMPDIR") or "/tmp") if not w then e0 = r end
+    -- (a file without a name in TMPDIR, read through its own descriptor: no other process can fill it. An empty or
+    -- unusable TMPDIR falls back to /tmp, as bash's)
+    local dir = R.get(S, "TMPDIR") if not dir or dir == "" then dir = "/tmp" end
+    w, r = R.tmpfds(dir) if not w and dir ~= "/tmp" then w, r = R.tmpfds("/tmp") end
+    if not w then e0 = r end
     if not w then S.fsubdepth = S.fsubdepth - 1 table.remove(S.frames) abort(S, "cannot make a temporary file: " .. tostring(e0), 1) end
   end
   local ok, e

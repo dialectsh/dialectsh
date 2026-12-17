@@ -1309,10 +1309,8 @@ local function declare(S, a, kind)
         if made and not prev and (on.a or on.A) then local r = S.vars[n] if r and r.v ~= nil and not r.a and not r.A then r.v = nil r.decl = true end end
         if made and prev then
           local r = S.vars[n]
-          for k, x in pairs(prev) do
-            if k ~= "n" and k ~= "tmp" and k ~= "decl" then
-              if type(x) == "table" then local c = {} for kk, xx in pairs(x) do c[kk] = xx end x = c end
-              r[k] = x end end
+          for k, x in pairs(X.reccopy(prev)) do
+            if k ~= "n" and k ~= "tmp" and k ~= "decl" then r[k] = x end end
           r.decl = prev.decl or nil if r.v == nil and not r.a and not r.A then r.decl = true end -- (one declared and never set stays so)
         end
       elseif not global and inf then mklocal(S, n) -- (local again: under a temporary assignment it is made over)
@@ -2152,9 +2150,6 @@ BB.getopts = function(S, a)
   if a[2] == "--" then a = {a[1], table.unpack(a, 3)}
   elseif a[2] and match(a[2], "^%-.") and a[2] ~= "--help" then
     say(S, "getopts: " .. sub(a[2], 1, 2) .. ": invalid option") vp.write(2, "getopts: usage: getopts optstring name [arg ...]\n") return 2 end
-  -- OPTIND below 1 or no number: the parse starts again
-  local oi = R.get(S, "OPTIND")
-  if oi ~= nil then local v = tointeger(tonumber(oi)) if not v or v < 1 then S.vars.OPTIND = {v = "1"} end end
   local n = a[3]
   if n and not isname(n) then
     local b = {"getopts", a[2], "_dsh_getopts_"} for k = 4, #a do b[#b + 1] = a[k] end

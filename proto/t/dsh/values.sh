@@ -5,8 +5,12 @@ H=$(realpath "$(dirname "$0")/../.."); D=${1:-$H/build/dsh}; case $D in /*) ;; *
 cd "$T" || exit 1
 embedded=$("$D" --dialect lua -c 'io.write(tostring(vp.libembedded()))') || exit 1
 # t NAME WANT: the script on stdin runs at each level; WANT is output (both streams, file name cut, lines joined)/status
+# SIGPIPE ignored when this script started (a container started so, `trap '' PIPE` above): commands inherit that, as
+# from bash, so a write to a closed pipe is an error, not a death by SIGPIPE; the checks that want the death skip
+pipeign=false; v=$(sed -n 's/^SigIgn:[[:space:]]*//p' /proc/$$/status 2>/dev/null); v=${v#????????????}; [ -n "$v" ] && [ $(( 0x$v & 0x1000 )) -ne 0 ] && pipeign=true
 t() { tn=$1 tw=$2; shift 2; cat > s.dsh
   case $embedded:$tn in true:seq-owned-*) echo "skip $tn (DSH_OWNED is a development diagnostic)"; return;; esac
+  case $pipeign:$tn in true:ok-upstream-signal) echo "skip $tn (SIGPIPE ignored on entry)"; return;; esac
   for lv in 2 3; do if [ $lv = 3 ]; then F=--untrusted=3; else F=--untrusted; fi
     got=$(timeout 15 "$D" $F s.dsh "$@" </dev/null 2>&1; echo "/$?"); got=$(printf %s "$got" | sed "s,[^ ]*s\.dsh:,s:,g" | tr '\n\t' '  ' | sed 's, */\([0-9]*\) *$,/\1,')
     if [ "$got" = "$tw" ]; then echo "ok $tn/$lv"; else echo "BAD $tn/$lv: want '$tw' got '$got'"; bad=1; fi; done; }

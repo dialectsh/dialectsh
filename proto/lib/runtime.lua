@@ -600,9 +600,9 @@ local function redir1(S,r,undo)
   elseif op=="<<" then local rr,ww=vp.pipe()
     -- (a pipe when the text fits it, as bash makes: up to its capacity, 64 KiB; one that takes less, never waited on,
     -- gives way to a file)
-    local put=#t<=65536 and vp.nonblock(ww) and (#t==0 or vp.writesome(ww,t)==#t)
+    local put=rr and #t<=65536 and vp.nonblock(ww) and (#t==0 or vp.writesome(ww,t)==#t)
     if put then vp.close(ww) h=rr
-    else vp.close(rr) vp.close(ww) h,e=vp.textfd(t) end
+    else if rr then vp.close(rr) vp.close(ww) end h,e=vp.textfd(t) end
   else
     local m=op=="<" and "r" or op==">" and S.opts.noclobber and "C" or op==">>" and "a" or op=="<>" and "+" or "w"
     
@@ -932,9 +932,10 @@ local SRC="local S,a=... R.eval(S,a.src,a.dialect)"
 local ERRMAX=64<<20
 function R.proc(S,sp)
   local r1,w1,r2,w2,r3,w3 local fds={}
-  if sp.input then r1,w1=vp.pipe() vp.nonblock(w1) fds[0]=r1 end
-  if sp.out then r2,w2=vp.pipe() fds[sp.pipeerr and 2 or 1]=w2 end
-  if sp.err then r3,w3=vp.pipe() fds[sp.pipeerr and 1 or 2]=w3 end
+  local function pipe() local r,w=vp.pipe() if not r then for _,f in pairs({r1,w1,r2,w2,r3,w3}) do vp.close(f) end error("pipe: "..tostring(w),0) end return r,w end
+  if sp.input then r1,w1=pipe() vp.nonblock(w1) fds[0]=r1 end
+  if sp.out then r2,w2=pipe() fds[sp.pipeerr and 2 or 1]=w2 end
+  if sp.err then r3,w3=pipe() fds[sp.pipeerr and 1 or 2]=w3 end
   local code=sp.code or R.worker(sp.argv and ARGV or SRC)
   local okl,id=pcall(R.launchfds,sp.state or S,code,fds,sp.args or {argv=sp.argv,rd=sp.rd,src=sp.src,dialect=sp.dialect})
   if not okl then for _,f in ipairs{r1 or -1,w1 or -1,r2 or -1,w2 or -1,r3 or -1,w3 or -1} do if f>=0 then vp.close(f) end end error(id,0) end
@@ -1244,8 +1245,11 @@ function R.stdin(S) -- feed stdin unit by unit without over-reading; program dia
   -- a parse of all of it per line): inside a compound command only a line with its closer can, inside a quote only
   -- one with a quote. Otherwise (after && or |, inside $( ), a here-document, a line continued, an alias that may
   -- stand for a closer) every line can
-  local t,size,line,n,need={},0,1,1
-  while true do local l,ok=vp.readline(0) if ok then n=n+1 end size=size+#l+1 if cap and size>=cap then srcbig(S,"stdin") end t[#t+1]=l..(ok and "\n" or "")
+  -- a trapped signal while waiting for a line (EINTR): its trap runs now and the line is read on, as bash
+  local t,size,line,n,need,pre={},0,1,1,nil,""
+  while true do local l,ok,_,en=vp.readline(0)
+    if ok==nil and en==4 then pre=pre..l R.checksig(S) goto more end
+    l=pre..l pre="" if ok then n=n+1 end size=size+#l+1 if cap and size>=cap then srcbig(S,"stdin") end t[#t+1]=l..(ok and "\n" or "")
     if not ok then local buf=concat(t) if buf~="" then R.eval(S,buf,nil,"stdin",line) end return end
     if not need or need(l) then local buf=concat(t)
       local good,e=pcall(function() for _ in fe.units((buf:gsub("%z","")),feopts(S,fe,line,true)) do end end)
@@ -1255,6 +1259,7 @@ function R.stdin(S) -- feed stdin unit by unit without over-reading; program dia
         elseif e.outer then need=STDCLOSE[e.outer]
         elseif m:find("Unterminated quoted string",1,true) then need=stdquote
         elseif m:find("backquote",1,true) then need=stdbq else need=nil end end end
+    ::more::
   end
 end
 -- expand a string as one double-quoted word of the sh dialect (PS4)
@@ -2507,6 +2512,9 @@ B.hash=function(S,a) S.owncache=nil local st=0 for i=2,#a do local n=a[i] if n~=
 local function mins(t) return string.format("%dm%.6fs",t//60,t%60) end
 B.times=function() local u,s,cu,cs=vp.rusage() R.out(mins(u).." "..mins(s).."\n"..mins(cu).." "..mins(cs).."\n") return 0 end
 B.getopts=function(S,a) local spec,name=a[2],a[3] if not name then if S.bash then vp.write(2,"getopts: usage: getopts optstring name [arg ...]\n") else say(S,"getopts: usage") end return 2 end if not S.bash and not name:match("^[%a_][%w_]*$") then say(S,"getopts: "..name..": bad variable name") return 2 end local args=a[4] and table.move(a,4,#a,1,{}) or S.pos local ind=tonumber(R.get(S,"OPTIND") or "1") or 1 local orec=S.vars.OPTIND local go=orec and orec.go
+  -- (bash: OPTIND below 1 or no whole number starts the parse again; OPTIND keeps its attributes and is set as any
+  -- assignment sets it, so a readonly one is told and stays)
+  if S.bash and (math.tointeger(ind)==nil or ind<1) then ind=1 go=nil end
   -- (new arguments: the place in a word starts again; bash keeps it while OPTIND is not assigned, whatever the words)
   local src=a[4] and table.concat(args,"\0") or S.pos
   local off=(go and go.ind==ind and (go.src==src or S.bash)) and go.off or 1
@@ -2582,8 +2590,9 @@ R.luacmd.sh=function(S,a) local aslast=S.aslast S.aslast=nil local N=R.envstate(
   -- bash reports a shell child that a signal killed, as it reports any other command
   local function waited(id) local st=R.waitfor(S,id)
     -- this process is the utility that ran it, or sh is the last command of a strand (a recipe's sh -c running sh -c):
-    -- it dies so, as the shell it would have exec'd
-    if (R.utilproc or aslast) and S.wsig and st==128+S.wsig then error({k="sig",n=S.wsig},0) end
+    -- it dies so, as the shell it would have exec'd. Not when xargs ran it (S.quietsig): xargs takes its status, a
+    -- signal's too (125), in a utility process as in a strand
+    if (R.utilproc and not S.quietsig or aslast) and S.wsig and st==128+S.wsig then error({k="sig",n=S.wsig},0) end
     -- make's job script (rt/make.lua, -j) runs each recipe line so: how the line ended, for make's message
     if S.mkline then R.set(S,"dsh_make_sig",S.wsig and st==128+S.wsig and R.sigdesc(S.wsig) or "") end
     if S.bash and S.wsig then R.bx.sigreport(S,id,S.wsig,S.wcore,S.bashcmd or concat(a," ")) end return st end

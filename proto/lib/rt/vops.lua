@@ -514,7 +514,7 @@ function N.rdcall(S, fn, rd, pipe, cmpl, job)
     if not writer then throw("Could not buffer stderr: "..tostring(reader)) end
     capture[1] = {w=writer, r=reader}
     list = {{2, ">&", tostring(writer)}}
-  elseif pipe then r, w = vp.pipe() list = {{2, ">&", tostring(w)}} end
+  elseif pipe then r, w = vp.pipe() if not r then error("pipe: " .. tostring(w), 0) end list = {{2, ">&", tostring(w)}} end
   if not list then
     local v = fn()
     if ofile then N.redir_write(S, ofile.path, totext(v), ofile.app) return NULL end

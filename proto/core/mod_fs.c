@@ -5,6 +5,7 @@
 #endif
 #include <dirent.h>
 #include <errno.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -18,9 +19,13 @@ int vp_ownobj(int fd); // core/vp.c
 static const char *ckpath(lua_State *L, int i) { size_t n; const char *s = luaL_checklstring(L, i, &n); if (strlen(s) != n) luaL_error(L, "a name holds a NUL byte"); return s; }
 static int err(lua_State *L) { int e = errno; lua_pushnil(L); lua_pushstring(L, strerror(e)); lua_pushinteger(L, e); return 3; }
 static const char *tname(mode_t m) { return S_ISREG(m)?"f":S_ISDIR(m)?"d":S_ISLNK(m)?"l":S_ISFIFO(m)?"p":S_ISCHR(m)?"c":S_ISBLK(m)?"b":"s"; }
+// a directory being read into Lua tables: a Lua error there (out of memory) leaves it to this guard's __gc to close
+typedef struct { DIR *d; char **v; size_t n; } Dguard;
+static int dguard_gc(lua_State *L) { Dguard *g = lua_touserdata(L, 1); if (g->d) closedir(g->d); g->d = 0; for (size_t i = 0; i < g->n; i++) free(g->v[i] - 1); free(g->v); g->v = 0; g->n = 0; return 0; }
+static Dguard *dguard(lua_State *L, const char *mt) { Dguard *g = lua_newuserdatauv(L, sizeof *g, 0); g->d = 0; g->v = 0; g->n = 0; if (luaL_newmetatable(L, mt)) { lua_pushcfunction(L, dguard_gc); lua_setfield(L, -2, "__gc"); } lua_setmetatable(L, -2); return g; }
 // dfs.readdir(path) -> { {name, type}, ... } | nil, msg, errno ; type "f" "d" "l" or "?" (DT_UNKNOWN resolved by lstat)
 static int l_readdir(lua_State *L) {
-  const char *p = ckpath(L, 1); DIR *d = opendir(p); if (!d) return err(L);
+  const char *p = ckpath(L, 1); Dguard *g = dguard(L, "dfs.dirguard"); DIR *d = opendir(p); if (!d) return err(L); g->d = d;
   int dfd = dirfd(d); lua_newtable(L); lua_Integer k = 0; struct dirent *e;
   while ((e = readdir(d))) {
     if (e->d_name[0] == '.' && (!e->d_name[1] || (e->d_name[1] == '.' && !e->d_name[2]))) continue;
@@ -30,7 +35,7 @@ static int l_readdir(lua_State *L) {
       default: t = "o"; }
     lua_createtable(L, 2, 0); lua_pushstring(L, e->d_name); lua_rawseti(L, -2, 1); lua_pushstring(L, t); lua_rawseti(L, -2, 2); lua_rawseti(L, -2, ++k);
   }
-  closedir(d); return 1;
+  closedir(d); g->d = 0; return 1;
 }
 static int pst(lua_State *L, struct stat *s) {
   lua_createtable(L, 0, 8); lua_pushstring(L, tname(s->st_mode)); lua_setfield(L, -2, "type");
@@ -326,23 +331,23 @@ static int h_temp(lua_State *L) {
 static int bycmp(const void *a, const void *b) { const char *x = *(char *const *)a, *y = *(char *const *)b; return strcmp(x, y); }
 // h:list() -> sorted names (byte order) with their types: { {name, type}, … } ; type f d l p c b s, "?" when unknown
 static int h_list(lua_State *L) {
-  Held *h = ckheld(L, 1); int fd = h->ref >= 0 ? openat(h->ref, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC) : openat(h->fd, h->name, O_RDONLY | O_DIRECTORY | O_CLOEXEC); if (fd < 0) return fderr(L, errno);
+  Held *h = ckheld(L, 1); Dguard *g = dguard(L, "dfs.dirguard"); int fd = h->ref >= 0 ? openat(h->ref, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC) : openat(h->fd, h->name, O_RDONLY | O_DIRECTORY | O_CLOEXEC); if (fd < 0) return fderr(L, errno);
   DIR *d = fdopendir(fd); if (!d) { int e = errno; close(fd); return fderr(L, e); }
-  size_t n = 0, cap = 64; char **v = malloc(cap * sizeof *v); if (!v) { closedir(d); return fderr(L, ENOMEM); }
+  size_t n = 0, cap = 64; char **v = malloc(cap * sizeof *v); if (!v) { closedir(d); return fderr(L, ENOMEM); } g->v = v; g->d = d;
   struct dirent *e; int en = 0;
   while ((errno = 0, e = readdir(d))) {
     if (e->d_name[0] == '.' && (!e->d_name[1] || (e->d_name[1] == '.' && !e->d_name[2]))) continue;
     char t = 0; switch (e->d_type) { case DT_REG: t = 'f'; break; case DT_DIR: t = 'd'; break; case DT_LNK: t = 'l'; break; case DT_FIFO: t = 'p'; break; case DT_CHR: t = 'c'; break; case DT_BLK: t = 'b'; break; case DT_SOCK: t = 's'; break;
       default: { struct stat s; t = !fstatat(dirfd(d), e->d_name, &s, AT_SYMLINK_NOFOLLOW) ? *tname(s.st_mode) : '?'; } }
-    if (n == cap) { char **nv = realloc(v, (cap *= 2) * sizeof *v); if (!nv) { en = ENOMEM; break; } v = nv; }
-    size_t l = strlen(e->d_name); char *c = malloc(l + 2); if (!c) { en = ENOMEM; break; } c[0] = t; memcpy(c + 1, e->d_name, l + 1); v[n++] = c + 1;
+    if (n == cap) { char **nv = realloc(v, (cap *= 2) * sizeof *v); if (!nv) { en = ENOMEM; break; } v = g->v = nv; }
+    size_t l = strlen(e->d_name); char *c = malloc(l + 2); if (!c) { en = ENOMEM; break; } c[0] = t; memcpy(c + 1, e->d_name, l + 1); v[n++] = c + 1; g->n = n;
     if (vp_pending_sig()) { en = EINTR; break; } }
   if (!en && errno) en = errno;
-  closedir(d);
+  closedir(d); g->d = 0;
   if (!en) qsort(v, n, sizeof *v, bycmp);
   if (!en) { lua_createtable(L, (int)n, 0); for (size_t i = 0; i < n; i++) { lua_createtable(L, 2, 0); lua_pushstring(L, v[i]); lua_rawseti(L, -2, 1); lua_pushlstring(L, v[i] - 1, 1); lua_rawseti(L, -2, 2); lua_rawseti(L, -2, (lua_Integer)i + 1); } }
   for (size_t i = 0; i < n; i++) free(v[i] - 1);
-  free(v);
+  free(v); g->v = 0; g->n = 0;
   if (en) return fderr(L, en);
   return 1; }
 // h:rmtree() -> count | nil, msg, errno, where : everything below and the name itself; symlinks are removed, not
@@ -418,9 +423,11 @@ static int l_copy(lua_State *L) {
   for (;;) {
     if (vp_pending_sig()) { free(buf); return fderr(L, EINTR); }
     ssize_t k = -1;
-    if (cfr) { k = copy_file_range(in, NULL, out, NULL, 1 << 20, 0); if (k < 0) { if (errno == EXDEV || errno == EINVAL || errno == ENOSYS || errno == EOPNOTSUPP || errno == EBADF) cfr = 0; else { int e = errno; free(buf); return fderr(L, e); } } }
+    // (at most one byte past max: tooLarge is told without writing a whole chunk beyond it)
+    size_t chunk = max - tot < (1 << 20) ? (size_t)(max - tot) + 1 : (size_t)1 << 20;
+    if (cfr) { k = copy_file_range(in, NULL, out, NULL, chunk, 0); if (k < 0 && errno == EINTR) continue; if (k < 0) { if (errno == EXDEV || errno == EINVAL || errno == ENOSYS || errno == EOPNOTSUPP || errno == EBADF) cfr = 0; else { int e = errno; free(buf); return fderr(L, e); } } }
     if (!cfr) { if (!buf && !(buf = malloc(1 << 17))) return fderr(L, ENOMEM);
-      k = mio_read(in, buf, 1 << 17); if (k < 0) { int e = errno; free(buf); return fderr(L, e); }
+      k = mio_read(in, buf, chunk < (1 << 17) ? chunk : 1 << 17); if (k < 0) { int e = errno; free(buf); return fderr(L, e); }
       for (ssize_t o = 0; o < k; ) { ssize_t w = mio_write(out, buf + o, (size_t)(k - o)); if (w < 0) { int e = errno; free(buf); return fderr(L, e); } o += w; } }
     if (k == 0) break;
     tot += k; if (tot > max) { free(buf); lua_pushnil(L); lua_pushliteral(L, "tooLarge"); return 2; } }
