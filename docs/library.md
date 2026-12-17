@@ -68,8 +68,10 @@ random source.
 The [tour](tour.md#collections) covers lists and maps. Main list methods: `size`, `map filter forEach any all count
 find sum sumOf max min maxBy minBy sorted sortedBy sortedDescending reversed distinct groupBy associateBy chunked
 windowed zip flatMap fold reduce joinToString take drop first last firstOrNull getOrNull add addAll remove removeAt
-contains indexOf`. Maps have `keys`, `values`, `entries`, `m[k]`, `getOrDefault`, `containsKey`, `remove`,
-`filter { k, v -> }` and `mapValues { k, v -> }`. There are no sets: use `distinct()` or a map's keys.
+contains indexOf`. Maps have `size`, `keys`, `values`, `entries`, `m[k]`, `get`, `getOrDefault`, `getOrElse`, `getOrPut`, `containsKey`,
+`put`, `remove`, `isEmpty`, `toSortedMap`, `copy`, and `forEach`, `map`, `filter`, `mapValues` and `count` with
+`{ k, v -> }`; with one parameter (or `it`) these get the entry `[key: k, value: v]`, also for a stored lambda. For
+`any`, `all` and `none` use `m.entries`. There are no sets: use `distinct()` or a map's keys.
 
 `add(x)` and `addAll(xs)` append. `add(i, x)` and `addAll(i, xs)` insert at index `i`. Both methods reject extra arguments.
 For a data class, pass changes to `copy` as named fields or a single map.

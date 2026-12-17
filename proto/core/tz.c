@@ -141,11 +141,12 @@ struct tm*vp_localtime(const time_t*t){ static __thread struct tm b; return vp_l
 time_t vp_mktime(struct tm*tm){ return tz_mktime(vp_getenv("TZ"),tm); }
 void vp_tzset(void){}
 // strftime for applets: %s from the broken-down time and its own offset (the C library's %s goes through mktime in the
-// process's zone, so date -u +%s was an hour off in Europe/Prague), with any flags or width (core/compat.c). With
+// process's zone, so date -u +%s was an hour off in Europe/Prague), with any flags or width, padded as the GNU tools
+// pad it (zeros by default: date +%10s; core/compat.c). With
 // another C library than glibc, strftime is dialectsh's own (core/compat.c), which takes %Z from tm_zone.
 #include "compat.h"
 size_t vp_tbstrftime(char*b,size_t n,const char*f,const struct tm*tm){
   if(!strchr(f,'s')) return strftime(b,n,f,tm);
   int64_t t=(daysfrom(tm->tm_year+1900LL,tm->tm_mon+1,1)+tm->tm_mday-1)*86400+(int64_t)tm->tm_hour*3600+tm->tm_min*60+tm->tm_sec-tm->tm_gmtoff;
-  char*g=dsh_strftime_epoch(f,(long long)t); if(!g) return 0;
+  char*g=dsh_strftime_epoch(f,(long long)t,1); if(!g) return 0;
   size_t r=strftime(b,n,g,tm); free(g); return r; }

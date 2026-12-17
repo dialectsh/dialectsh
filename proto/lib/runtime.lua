@@ -2511,7 +2511,14 @@ B.ulimit=function(S,a)
 B.hash=function(S,a) S.owncache=nil local st=0 for i=2,#a do local n=a[i] if n~="-r" and not n:find("/",1,true) and not R.resolve(S,n) then say(S,"hash: "..n..": not found") st=1 end end return st end
 local function mins(t) return string.format("%dm%.6fs",t//60,t%60) end
 B.times=function() local u,s,cu,cs=vp.rusage() R.out(mins(u).." "..mins(s).."\n"..mins(cu).." "..mins(cs).."\n") return 0 end
-B.getopts=function(S,a) local spec,name=a[2],a[3] if not name then if S.bash then vp.write(2,"getopts: usage: getopts optstring name [arg ...]\n") else say(S,"getopts: usage") end return 2 end if not S.bash and not name:match("^[%a_][%w_]*$") then say(S,"getopts: "..name..": bad variable name") return 2 end local args=a[4] and table.move(a,4,#a,1,{}) or S.pos local ind=tonumber(R.get(S,"OPTIND") or "1") or 1 local orec=S.vars.OPTIND local go=orec and orec.go
+B.getopts=function(S,a) local spec,name=a[2],a[3] if not name then if S.bash then vp.write(2,"getopts: usage: getopts optstring name [arg ...]\n") else say(S,"getopts: usage") end return 2 end if not S.bash and not name:match("^[%a_][%w_]*$") then say(S,"getopts: "..name..": bad variable name") return 2 end local args=a[4] and table.move(a,4,#a,1,{}) or S.pos local ov=R.get(S,"OPTIND") local ind=tonumber(ov or "1") or 1 local orec=S.vars.OPTIND local go=orec and orec.go
+  -- (bash: the index is read as atoi reads it, into a C int: its leading whole number, 0 for none, strtol's bound past
+  -- 64 bits, then its low 32 bits; OPTIND that could not be set, readonly, leaves getopts at the place it reached, which
+  -- it keeps for itself: go.failed, as the value it was left with may be none)
+  if S.bash then local w=ov and (ov:match("^%s*([-+]?%d+)") or "0") or "1"
+    ind=math.tointeger(tonumber(w)) or (w:sub(1,1)=="-" and math.mininteger or math.maxinteger)
+    ind=((ind+0x80000000)&0xffffffff)-0x80000000
+    if go and go.failed and go.stuck==ov then ind=go.ind end end
   -- (bash: OPTIND below 1 or no whole number starts the parse again; OPTIND keeps its attributes and is set as any
   -- assignment sets it, so a readonly one is told and stays)
   if S.bash and (math.tointeger(ind)==nil or ind<1) then ind=1 go=nil end
@@ -2531,7 +2538,7 @@ B.getopts=function(S,a) local spec,name=a[2],a[3] if not name then if S.bash the
   -- (bash: a readonly OPTARG is told, getopts goes on)
   local function optarg(v) local ok,e=pcall(R.set,S,"OPTARG",v) if not ok and not (S.bash and type(e)=="table" and e.k=="abort") then error(e,0) end end
   -- bash: getopt(3)'s wording under $0, silenced by OPTERR=0
-  local function gomsg(sh,bm) if S.bash then local oe=R.get(S,"OPTERR") if not (oe and oe~="" and (tonumber(oe:match("^%s*([-+]?%d*)")) or 0)==0) then vp.write(2,(S.arg0 or "bash")..": "..bm.."\n") end else say(S,sh) end end local function fin(c,st) local ok,e=pcall(R.set,S,name,c) local ok2,e2=pcall(R.set,S,"OPTIND",tostring(ind)) local rr=S.vars.OPTIND if rr then rr.go={ind=ind,off=off,src=src,word=off>1 and arg or nil} end
+  local function gomsg(sh,bm) if S.bash then local oe=R.get(S,"OPTERR") if not (oe and oe~="" and (tonumber(oe:match("^%s*([-+]?%d*)")) or 0)==0) then vp.write(2,(S.arg0 or "bash")..": "..bm.."\n") end else say(S,sh) end end local function fin(c,st) local ok,e=pcall(R.set,S,name,c) local ok2,e2=pcall(R.set,S,"OPTIND",tostring(ind)) local rr=S.vars.OPTIND if rr then rr.go={ind=ind,off=off,src=src,word=off>1 and arg or nil,failed=not ok2 or nil,stuck=not ok2 and R.get(S,"OPTIND") or nil} end
     -- bash: a readonly name fails getopts (1 at the end of the options, else 2); a readonly OPTIND is only told
     if not ok2 and not (S.bash and type(e2)=="table" and e2.k=="abort") then error(e2,0) end
     if not ok then if S.bash and type(e)=="table" and e.k=="abort" then return st==1 and 1 or 2 end error(e,0) end return st end
@@ -2615,7 +2622,7 @@ local function shprofiles(S) if S.dialect~="sh" then return end
 function R.main(S) if S.bash then return R.bx.main(S) end shprofiles(S) local src if S.dialect=="dsh" and not S.prompt then vp.acct3() end if S.script then src=S.script elseif S.file then if S.dshauto and S.file:find("%.dsh$") and S.dialect=="sh" then S.dialect="dsh" end if S.dialect=="dsh" then vp.acct3() end local re,rd src,re,rd=R.source(S,S.file) if not src then vp.write(2,(S.self0 or "sh")..": "..S.file..": "..(rd and tostring(re) or "cannot open"..(re and ": "..tostring(re) or "")).."\n") error({k="exit",n=2,err=true},0) end elseif S.prompt then return R.need(S.dialect=="dsh" and "../dsh/prompt" or "../sh/prompt").run(S) else return R.stdin(S) end R.eval(S,src,nil,S.file) end
 -- the version (spec/00-naming.md): dialectsh first, then what it is compatible with. DIALECTSH_VERSION holds it in every
 -- dialect; BASH_VERSION, BASH_VERSINFO and MAKE_VERSION keep the values scripts test
-R.VERSION="0.1"
+R.VERSION="0.1.0"
 -- each name this binary answers to that is another name of a frontend (the old dsh-NAME ones are kept as aliases)
 local NAMES={["dialectsh-sh"]="dsh-sh",["dialectsh-bash"]="bash",["dialectsh-make"]="make",["dsh-make"]="make",["dialectsh-just"]="just",["dsh-just"]="just",
   ["dialectsh-ninja"]="ninja",["dialectsh-task"]="task",["dialectsh-zsh"]="zsh",["dialectsh-nu"]="nu"}
@@ -2676,18 +2683,22 @@ function __main(argv)
   -- a name that is neither a frontend nor a utility (a renamed copy: dialectsh-0.1, mytool) is the main binary, plain
   -- dialectsh, never sh (spec/00-naming.md)
   if not FRONTS[base] and not (R.luacmd[base] or vp.isapplet(base) or util[base]) then base="dialectsh" end
+  -- --untrusted[=2|3] may come first on dialectsh: the level is set as DSH_UNTRUSTED sets it, and a --dialect after
+  -- it still selects the frontend (it refuses what cannot run untrusted)
+  local lead=1 if base=="dialectsh" then while argv[lead]=="--untrusted" or argv[lead]=="--untrusted=2" or argv[lead]=="--untrusted=3" do lead=lead+1 end end
   -- --dialect=NAME is --dialect NAME
-  if argv[1] and argv[1]:match("^%-%-dialect=") then argv=table.move(argv,2,#argv,3,{[0]=argv[0],"--dialect",argv[1]:sub(11)}) end
+  if argv[lead] and argv[lead]:match("^%-%-dialect=") then local d=argv[lead]:sub(11) table.insert(argv,lead+1,d) argv[lead]="--dialect" end
   -- A leading --dialect on dialectsh selects the named frontend before it parses its options.
   -- The old dsh keeps its file-first form for build tools.
-  if argv[1]=="--dialect" and argv[2] and (base=="dialectsh" or base=="dsh" and argv[2]=="zsh") then
-    local name="dialectsh-"..argv[2]
+  if argv[lead]=="--dialect" and argv[lead+1] and (base=="dialectsh" or base=="dsh" and argv[lead+1]=="zsh") then
+    local name="dialectsh-"..argv[lead+1]
     local front=NAMES[name]
-    if argv[2]=="dsh" then name,front="dialectsh","dialectsh" end
+    if argv[lead+1]=="dsh" then name,front="dialectsh","dialectsh" end
     -- Keep --dump TEXT with the compiler option parser. Zsh has its own entry.
-    if front and (argv[3]~="--dump" or front=="zsh") then
+    if front and (argv[lead+2]~="--dump" or front=="zsh") then
+      for k=1,lead-1 do vp.untrusted(argv[k]=="--untrusted=3" and 3 or true) end
       own,base=name,front
-      argv=table.move(argv,3,#argv,1,{[0]=argv[0]})
+      argv=table.move(argv,lead+2,#argv,1,{[0]=argv[0]})
       -- make and ninja restart with argv[0] after rebuilding their input.
       if base=="ninja" then argv[0]=name end
       if base=="make" then
@@ -2736,8 +2747,16 @@ function __main(argv)
   if base=="nu" then S.dialect="nu" elseif base=="dialectsh" then S.dialect="dsh" end
   if nucli then elseif base=="bash" then local r=R.bx.args(S,argv) if r then return r end else local i,dashc=1,false
   -- an option set refuses (told by set): the shell does not start, status 2
-  local clibad local function cliset(t) if clibad then return end local ok,r=pcall(B.set,S,t) if not ok then if type(r)=="table" and r.k=="exit" then clibad=2 return end error(r,0) end if r and r~=0 then clibad=2 end end
-  while argv[i] do local x=argv[i] if dashc and not x:match("^[-+][%a]") and x~="--" and x~="--dialect" then break end if x=="--untrusted" or x=="--untrusted=2" then vp.untrusted(true) i=i+1 elseif x=="--check" then S.check=true i=i+1 elseif x=="--untrusted=3" then vp.untrusted(3) i=i+1 elseif x=="--dialect" then S.dialect=argv[i+1] i=i+2 elseif x:match("^%-%-dialect=") then S.dialect=x:sub(11) i=i+1 elseif x=="--dump" then break elseif x=="--" or x=="-" then i=i+1 break elseif not x:match("^[-+].") then break
+  local d0=S.dialect local clibad local function cliset(t) if clibad then return end local ok,r=pcall(B.set,S,t) if not ok then if type(r)=="table" and r.k=="exit" then clibad=2 return end error(r,0) end if r and r~=0 then clibad=2 end end
+  while argv[i] do local x=argv[i] if dashc and not x:match("^[-+][%a]") and x~="--" and x~="--dialect" and not x:match("^%-%-dialect=") then break end if x=="--untrusted" or x=="--untrusted=2" then vp.untrusted(true) i=i+1 elseif x=="--check" then S.check=true i=i+1 elseif x=="--untrusted=3" then vp.untrusted(3) i=i+1 elseif x=="--dialect" then S.dialect=argv[i+1] i=i+2 elseif x:match("^%-%-dialect=") then S.dialect=x:sub(11) i=i+1 elseif x=="--dump" then break elseif x=="--" or x=="-" then i=i+1 break elseif not x:match("^[-+].") then break
+    elseif x=="--version" or x=="--help" then
+      -- an option refused before it fails the start, as bash -Z --version does
+      if clibad then return clibad end
+      -- --dialect NAME before it: NAME's frontend answers, as dialectsh --dialect NAME --version does
+      local d=S.dialect local front=d~=d0 and (d=="dsh" and "dialectsh" or d and NAMES["dialectsh-"..d])
+      if front and front~=base and base~="dsh-sh" and base~="dsh-dsh" then __as="dialectsh" return __main({[0]=argv[0],"--dialect",d,x}) end
+      vp.write(1,x=="--help" and R.usage(own,base) or (R.version(base) or R.version("dialectsh")).."\n") return 0
+    elseif x:match("^%-%-") then vp.write(2,own..": "..x..": invalid option\n"..R.usage(own,base)) return 2
     else local on=x:sub(1,1)=="-" local skip=false for c in x:sub(2):gmatch(".") do if c=="c" then dashc=true elseif c=="o" then cliset({"set",x:sub(1,1).."o",argv[i+1]}) i=i+1 elseif c=="s" then S.forcestdin=true elseif c=="l" then if on then S.shlogin=true end elseif c=="i" then else cliset({"set",x:sub(1,1)..c}) end end i=i+(skip and 2 or 1) end end
   if clibad then return clibad end
   if not DIALECTS[S.dialect] or S.dialect=="lua" and vp.libembedded() and not os.getenv("DSH_TEST_LUA") then -- lua is the runtime's own, for tests: a release build refuses it unless DSH_TEST_LUA is set (t/check.sh, t/release.sh)

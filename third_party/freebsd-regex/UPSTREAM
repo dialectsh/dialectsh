@@ -13,8 +13,8 @@ Local changes (dialectsh; each is marked "dialectsh:" in the code, and git log h
 - glibc's behaviour where scripts see it: REG_STARTEND keeps the string as its start (^ only there, \< \b see the
   character before the offset); the string's ends are non-word characters; ranges in code-point order (no collation
   in FreeBSD's sense); any escape is accepted (\d is d); RE_DUP_MAX 0x7fff; GNU tolerances under the GNU extensions:
-  ) alone is ordinary, a** and a+? stack, {,N}, empty alternatives (|a) and a||b, BRE \? ; . and [^...] from . do not
-  match NUL; \b\b, \>$ and \<^ match (line ends and word boundaries stepped together until nothing changes)
+  ) alone is ordinary, a** and a+? stack, {,N}, empty alternatives (|a) and a||b, BRE \? ; . matches NUL (with
+  REG_STARTEND), as in GNU sed and grep (glibc's own regexec: not); \b\b, \>$ and \<^ match (line ends and word boundaries stepped together until nothing changes)
 - data made const (cnames, nuls, nope, rerrs): dialectsh's libraries have no writable data
 - speed: word boundaries looked at only when the pattern has one (USEWORD); a step cache for patterns of up to 64
   states (a lazily built DFA, kept in re_guts until regfree, one regexec at a time); dissect() finds a sub-match's
@@ -49,6 +49,26 @@ Local changes (dialectsh; each is marked "dialectsh:" in the code, and git log h
   - under REG_ICASE a negated set holds a character only when none of its cases is in the set ([^[:upper:]] held É
     because é is not upper); [:upper:] and [:lower:] are [:alpha:] as in glibc; backref() also compares the upper
     cases (Σ and ς)
+  - which subexpression matched what is decided as glibc's regexec does it (GNU sed, grep, bash's =~), by
+    dissect_gnu(): the match is still the leftmost longest; inside it the pattern is read from the left, each choice
+    (an alternation's branch, a ? or * taking its group, a loop's next pass) taking its first option after which the
+    rest can still match up to the match's end. (a|ab)?(.*), (a|ab)*(.*) and (http|https)?(.*) give \1 a and http (the
+    optional group took its longest before); an empty first branch is tried after the second, as glibc's: (|\+49)(.*)
+    on +49123 gives \1 +49; a pass that matches nothing ends its loop and, after the first, does not count. Each choice
+    is a walk from the option (walk()'s inits; step() holds the O_PLUS of a pass that began there and is still empty),
+    read a stretch at a time until it fails or reaches all the states the other options reach, so a long line is not
+    read once per choice; past a budget dissect() answers as before.
+    regcomp's x{1,n} is xx{0,n-1} (was x?x{1,n-1}), so its first copy takes the most, as glibc's; x{0,n} is unchanged
+  - dissect_gnu()'s budget counts all its work: every walk (bytes times the states stepped),
+    dchoose(), pfits() and plong() check it, and it is twice the work of the match itself plus 1024 per state, so it
+    costs at most about three times dissect() alone (a 40-word alternation, nested stars and a 200-branch
+    alternation measured within 1.6x); plong() marks ends in one buffer for the whole call and clears only what it
+    marked (a memset of the line's length per piece before); an alternation's branches that die within 16 bytes alone
+    are left out before the choice. In a loop's pass over an alternation glibc's ways are kept: at a later pass's
+    start a branch that can match nothing only through a * is not taken to match nothing ((a*|b)*(.*) on ab: \1 b),
+    and after a branch that can match nothing but cannot be taken the rest are tried last first ((a{0,2}|b|ba)*$ on
+    ba: \1 ba)
+  - REG_NONUL (cflags, a dialectsh extension): . does not match NUL (grep without -a, on a binary file, as GNU grep)
   Unchanged: \` and \' obey REG_NOTBOL and REG_NOTEOL as ^ and $ do (glibc's do not); {m,n} copies of a group that
   matches null may report the empty last copy ((a*){1,2} on aaa: \1 is 3,3; glibc's own answers differ between
   {1,2}, {1,3} and {0,2})

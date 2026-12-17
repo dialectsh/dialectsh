@@ -6,7 +6,21 @@
 --   decimal(ip, fr, ex, neg) -> p, q | nil   ip, fr: the digits before and after the point; ex: "" or the exponent text ([+-]digits)
 --   fraction(a, b, neg) -> p, q | nil        a, b: digit strings; nil when b is 0 or the reduced value does not fit
 --   neg: the text has a '-', so -2^63 fits as a whole number: math.mininteger, 1 (its magnitude as the word, unsigned)
+--   shape(t) -> "decimal", sign, ip, fr, ex | "fraction", sign, a, b | nil   the grammar of number text, whatever its size
 local M = {}
+-- the one grammar of a number in text (the runtime's M.parse and M.numshape, the compiler's hints): spaces around; a
+-- sign; digits, one optional .digits, at least one digit in these, an exponent with a digit; or a fraction a/b. Each
+-- part is read once: one pattern with three optional digit runs would try every way to share a long run of digits
+-- among them (cubic time on "000…0X")
+function M.shape(t)
+  local sg, a, b = t:match("^%s*([+-]?)(%d+)/(%d+)%s*$") if sg then return "fraction", sg, a, b end
+  local sign = t:match("^%s*([+-]?)") local i = #t:match("^%s*[+-]?") + 1
+  local ip = t:match("^%d*", i) i = i + #ip
+  local fr = "" if t:byte(i) == 46 then fr = t:match("^%d*", i + 1) i = i + 1 + #fr end
+  local ex = "" if t:find("^[eE]", i) then ex = t:match("^[+-]?%d*", i + 1) i = i + 1 + #ex
+    if not ex:find("%d") then return nil end end
+  if ip .. fr == "" or not t:find("^%s*$", i) then return nil end
+  return "decimal", sign, ip, fr, ex end
 local MAXI = math.maxinteger
 -- wide numbers: 24-bit limbs, little-endian
 local BM = (1 << 24) - 1
@@ -65,7 +79,8 @@ function M.decimal(ip, fr, ex, neg)
     ed = ed:gsub("^0+", "") if #ed > 9 then return nil end
     e = (math.tointeger(tonumber(ed ~= "" and ed or "0"))) * (sg == "-" and -1 or 1) end
   e = e - #fr
-  local z = #digits:match("0*$") digits, e = digits:sub(1, #digits - z), e + z
+  -- (the trailing zeros counted from the end once: an unanchored "0*$" retries each run of zeros inside the digits)
+  local z = 0 while digits:byte(#digits - z) == 48 do z = z + 1 end digits, e = digits:sub(1, #digits - z), e + z
   if e >= 0 then if #digits + e > 19 then return nil end
     local t = digits .. ("0"):rep(e) local p = math.tointeger(tonumber(t))
     if not p then if neg and t == "9223372036854775808" then return math.mininteger, 1 end return nil end return p, 1 end

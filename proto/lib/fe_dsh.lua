@@ -80,7 +80,7 @@ do -- the same as lib/rt/dshcore.lua: Char methods (dsh has no Char: a character
   L.equals = "a == b" L.zipWithNext = "windowed(2) (lists of two)" L.foldRight = "reversed().fold(start) { acc, x -> … }"
   L.filterIndexed = "indices.filter { p(it, xs[it]) }.map { xs[it] }" L.single = "first(), after assert(xs.size == 1)"
   L.takeWhile = "a loop that breaks: for (x in xs) { if (!p(x)) break; out.add(x) }" L.dropWhile = "drop(xs.indices.firstOrNull { !p(xs[it]) } ?: xs.size)"
-  Mp.equals = "a == b" Mp.any = "entries.any { }" Mp.all = "entries.all { }" Mp.filterKeys = "filter { k, v -> p(k) }" Mp.filterValues = "filter { k, v -> p(v) }"
+  Mp.equals = "a == b" Mp.any = "entries.any { }" Mp.all = "entries.all { }" Mp.none = "entries.none { }" Mp.filterKeys = "filter { k, v -> p(k) }" Mp.filterValues = "filter { k, v -> p(v) }"
 end
 OTHERNAME.number.intdiv = "a div b (integer division toward zero, as Groovy's intdiv); a.floorDiv(b) rounds down"
 OTHERNAME.number.div = "a div b (an operator, as until is), or a / b for the exact quotient"
@@ -634,8 +634,8 @@ local function compile(src, opts)
 
   local function primary()
     local t, l = T, line()
-    if t.t == "num" then if t.edge and t.float then fail(t.a, "D2", "the number " .. t.v .. " has no exact value that fits in 64 bits; for an approximate value write " .. t.v .. ".toDouble()") end
-      if t.edge then fail(t.a, "D2", "the integer " .. t.v .. " does not fit in dialectsh's integers (64 bits, the largest is 9223372036854775807); for an approximate value write a Double: " .. t.v .. ".0.toDouble()") end
+    -- (a decimal one, 9223372036854775808.0: EX.num refuses it as any other with no exact value, and .toDouble() takes it)
+    if t.t == "num" then if t.edge and not t.float then fail(t.a, "D2", "the integer " .. t.v .. " does not fit in dialectsh's integers (64 bits, the largest is 9223372036854775807); for an approximate value write a Double: " .. t.v .. ".0.toDouble()") end
       advance() return {k = "num", v = t.v, l = l, at = t.a} end
     if t.t == "str" then advance() return {k = "str", parts = strparts(t), l = l, char1 = t.kind == "sq" and utf8.len(sub(src, t.a + 1, t.z - 1)) == 1 and sub(src, t.a + 1, t.a + 1) ~= "\\" and sub(src, t.a + 1, t.z - 1) or nil, at = t.a} end
     if is"true" or is"false" then advance() return {k = "bool", v = t.v, l = l} end
@@ -1657,9 +1657,12 @@ local function compile(src, opts)
     if #h == 0 then h[1] = "__tr" end
     while FN.at[FN.key(l, #h, h[1])] ~= nil do h[#h + 1] = "__tr" .. #h end
     fnat(l, #h, h[1], name) return h end
+  -- (below: a table map { } lambda's static shape, and its Lua text)
+  local lamshape, shapelit
   EX.lambda = function(e)
     local saved = curlambda curlambda = e
-    local names = {} if e.params then for i, p in ipairs(e.params) do names[i] = p.v.lua end else names[1] = "it" end
+    -- (one with no parameter that does not use it has none: { 5 } is a () -> Int as well, M.needs)
+    local names = {} if e.params then for i, p in ipairs(e.params) do names[i] = p.v.lua end elseif e.useit then names[1] = "it" end
     -- one with parameters gets hidden ones as a named function does; one that uses it
     -- takes ... and its key ("v") is a lambda's alone
     if e.useit then fnat(e.l, "v", names[1], "") else names = FN.hide(e.l, names, "") end
@@ -1668,7 +1671,12 @@ local function compile(src, opts)
     -- (registered, __d.itl, so that a map's method gives it the entry where it is stored in a value: NT.kvf)
     local head = e.useit and "__d.itl(function(...) local it = __d.itarg(...) " or "function(" .. concat(names, ", ") .. ") "
     if e.params then for _, p in ipairs(e.params) do if p.tyspec then head = head .. tyline(p.v.lua, p.tyspec, "parameter " .. p[1]) .. " " end end end
-    local f = J(F(e.l, head), emitstmts(e.body, true), F(e.cl, e.useit and "return nil end)" or "return nil end")) f.fn = true curlambda = saved return f end
+    local f = J(F(e.l, head), emitstmts(e.body, true), F(e.cl, e.useit and "return nil end)" or "return nil end")) f.fn = true curlambda = saved
+    -- a lambda whose shape is seen, stored or passed (val f = { [b: it.a] }; t.map(f)): its value carries the shape, so
+    -- naming it gives the same columns as writing it inline (spec/16 §15.1); the inline map's call has it already
+    local sh = not e.inmap and lamshape(e)
+    if sh then f = J(F(e.l, "__d.lshape("), f, F(e.cl, ", " .. shapelit(sh) .. ")")) f.fn = true end
+    return f end
   EX.tryx = function(e) local f = J(F(e.l, "(function() local __r; "), ES.try(e.s, nil, true, e.lam).f, " return __r end)()") f.call = true f.iife = true return f end
   EX.ifx = function(e)
     local c = E(e.c)
@@ -1729,7 +1737,7 @@ local function compile(src, opts)
   -- the static shape of a table map { } lambda (spec/16 §15.1): "same" (its
   -- parameter, or the parameter's copy(…)), a list of names (a map literal with literal keys, none twice), an if or
   -- when whose branches all give one shape; nil for anything else (the first result decides at run time)
-  local function lamshape(lam)
+  function lamshape(lam)
     local pv = lam.pv
     local function keysof(m)
       if m.k == "emptymap" then return {} end
@@ -1769,7 +1777,7 @@ local function compile(src, opts)
         return r end
       return nil end
     return ofstmts(lam.body) end
-  local function shapelit(sh) if sh == "same" then return '"same"' end local t = {} for i, n in ipairs(sh) do t[i] = q(n) end return "{" .. concat(t, ", ") .. "}" end
+  function shapelit(sh) if sh == "same" then return '"same"' end local t = {} for i, n in ipairs(sh) do t[i] = q(n) end return "{" .. concat(t, ", ") .. "}" end
   EX.mcall = function(e)
     if e.o.k == "num" and e.m == "toDouble" and #e.args == 0 and not e.trailonly and not e.args.copy and not e.args.named then
       local d = tonumber(e.o.v) * 1.0
@@ -1781,6 +1789,7 @@ local function compile(src, opts)
     -- a server is left out (spec/16 §11): D5 when the script compiles, as an unknown name
     if (m == "serve" or m == "socket") and e.o.k == "name" and e.o.n == "http" and e.o.pre then fail(e.at, "D5", "http has no method '" .. m .. "'; dialectsh scripts have no " .. (m == "serve" and "server" or "raw sockets")) end
     local tsh = m == "map" and not e.safe and not a.copy and a[#a] and a[#a].k == "lambda" and lamshape(a[#a]) or nil
+    if tsh then a[#a].inmap = true end
     if not e.trailonly and o.kind and KINDM[o.kind] and not KINDM[o.kind][m] then fail(e.at, "D22", KINDNAME[o.kind] .. " has no method '" .. m .. "'" .. (KINDPROP[o.kind] and KINDPROP[o.kind][m] and "; it is a property: write ." .. m or (m == "toSet" or m == "toMutableSet") and NOSET or otherhint(o.kind, m) or m == "input" and o.kind == "list" and "; .input(…) feeds commands: jq takes its input as jq(value) { … }, awk as awk(files) { … } or a command's .input" or o.kind == "string" and m == "size" and "; its length is .length" or nearhint(KINDM[o.kind], m) or "")) end
     local fa = {}
     if a.copy then local kv = {} for _, x in ipairs(a.named) do kv[#kv + 1] = F(lineof(x.at), q(x.n)) kv[#kv + 1] = E(x.e) end fa[1] = J(F(0, "__d.M("), joinargs(kv), ")")
@@ -1920,8 +1929,17 @@ local function compile(src, opts)
       local function numtext(t) return t and t:find("%d") and not t:find("[^%s%d+%-./eE]") end   -- could read as a number (the runtime decides)
       local numstr = numtext(L.str) or numtext(O.str)
       -- known when compiled: a number literal against text that reads as a number, or against a command's output
-      if (L.num and (numtext(O.str) or O.capture)) or (O.num and O.lit and numtext(L.str)) then
-        fail(e.at, "D2", "'" .. v .. "' compares text with a number, which are never equal in dialectsh script (text is not read as a number): for the number write s.toInt(), for the text n.toString()") end
+      -- (the conversion named is one that reads this text: "1e20" is no Int, nor a Rational that fits)
+      local function readas(t) if not t then return "s.toInt()" end
+        local k, sg, a, b, ex = NT.shape(t)
+        if k == "fraction" then return NT.fraction(a, b, sg == "-") and "s.toRational()" end
+        local w = t:match("^%s*([+-]?%d+)%s*$")
+        if w and math.tointeger(tonumber(w)) then return t:find("^[+-]?%d+$") and "s.toInt()" or "s.trim().toInt()" end
+        if NT.decimal(a, b, ex, sg == "-") then return "s.toRational()" end return "s.toDouble() (approximate)" end
+      local tx = L.num and O.str or L.str
+      local function isnum(t) local k, _, _, b = NT.shape(t or "") return k == "decimal" or k == "fraction" and b:find("[1-9]") ~= nil end
+      if (L.num and (isnum(O.str) or O.capture)) or (O.num and O.lit and isnum(L.str)) then local way = readas(tx)
+        fail(e.at, "D2", "'" .. v .. "' compares text with a number, which are never equal in dialectsh script (text is not read as a number): " .. (way and "for the number write " .. way .. ", " or "") .. "for the text n.toString()") end
       if L.num and not O.lit and (O.var and #O == 1) then
         if not tyalias then tyalias = true prologue[#prologue + 1] = "local __ty = __d.ltype" end
         f = J(F(lead(a), "("), a, " == ", b, " or __ty(", O, ') == "string" and __d.eqs(', a, ", ", b, v == "==" and "))" or ", \"'!='\"))")
@@ -1946,6 +1964,9 @@ local function compile(src, opts)
       if p.default then pre[#pre + 1] = J(" if " .. p.v.lua .. " == nil then " .. p.v.lua .. " = ", E(p.default), " end") end end
     for _, p in ipairs(s.params) do if p.tyspec then pre[#pre + 1] = F(0, tyline(p.v.lua, p.tyspec, (s.k == "data" and "property " or "parameter ") .. p.n .. " of " .. s.n)) end end
     return names, pre end
+  -- a fun with defaults: the arguments a call must give, for a declared function type (val g: (A) -> R = f)
+  local function needs(s) local n = 0 for i, p in ipairs(s.params) do if not p.default then n = i end end
+    if n == #s.params then return "" end return " __d.need(" .. s.v.lua .. ", " .. n .. ")" end
   local function head(s)                          -- a top-level one is a name of the file (or of the session); a ready-check wraps it
     local v = s.v
     if v.fwd and (not s.top or not ses.names[s.n]) then return v.lua .. " = __d.define(" .. v.lua .. ", function(", ")" end   -- fills the stub
@@ -1959,7 +1980,7 @@ local function compile(src, opts)
     if s.e and isvalueif(s.e) then bodyf = J(valuestmt(s.e, {ret = false}), " return nil") cl = 0
     elseif s.e then local x = E(s.e) bodyf = J(F(lead(x), "return ("), x, ") ") cl = 0 else bodyf = J(emitstmts(s.body, false), s.rtyspec and "return __d.ty(nil, " .. q(s.rtyspec) .. ", " .. q("the value of " .. s.n) .. ")" or "return nil") cl = s.cl end
     local h, tail = head(s)
-    return {f = J(F(s.l, h .. concat(names, ", ") .. ") "), J(table.unpack(pre)), " ", bodyf, F(cl, " end" .. tail))} end
+    return {f = J(F(s.l, h .. concat(names, ", ") .. ") "), J(table.unpack(pre)), " ", bodyf, F(cl, " end" .. tail .. needs(s)))} end
   ES.data = function(s)                           -- data class P(val x, val y = 0): a constructor; the value is a map that knows its class
     local names, pre = emitparams(s)
     local hnames = FN.hide(s.l, names, s.n)
@@ -1970,7 +1991,7 @@ local function compile(src, opts)
     if ses and s.top and not s.v.fwd then h, tail = s.v.lua .. " = __d.ctor(" .. q(s.v.params.cid) .. ", function(", ")" end   -- is P on a later line asks the class P is then
     local o = J(F(s.l, h .. concat(hnames, ", ") .. ")"))
     for _, x in ipairs(pre) do o = J(o, x) end
-    return {f = J(o, " return __d.rec(" .. q(s.n) .. ", " .. q(s.v.params.cid) .. ", " .. q(concat(vars, " ")) .. ", {" .. concat(keys, ", ") .. "}" .. (#names > 0 and ", " .. concat(names, ", ") or "") .. ") end" .. tail)} end
+    return {f = J(o, " return __d.rec(" .. q(s.n) .. ", " .. q(s.v.params.cid) .. ", " .. q(concat(vars, " ")) .. ", {" .. concat(keys, ", ") .. "}" .. (#names > 0 and ", " .. concat(names, ", ") or "") .. ") end" .. tail .. needs(s))} end
   local function withjump(s, f, target) if not s.jump then return f end
     return {f = J(f.f, F(s.jump.l, " if " .. target .. " == nil then "), ES[s.jump.k](s.jump).f, " end")} end
   EX.throwx = function(e) local f = J(F(e.l, "__d.throw("), E(e.e), ")") f.call = true return f end
@@ -2135,11 +2156,16 @@ local function compile(src, opts)
       failline(last and last.l or no.l or s.l, "D28", "this lambda ends in a try where " .. yes.w .. " gives a value and " .. no.w ..
         " gives none, so the lambda's value would be a quiet null " .. (no.w == "the catch" and "when it fails" or "when it works") ..
         "; end " .. no.w .. " with a value (null if that is meant)") end end
+  -- a fun's stub before its definition: the arguments a call must give and its parameters, for a declared function
+  -- type and a map's method (as the function itself tells them once defined)
+  local function stubneed(s) if s.k ~= "fun" or not s.params then return "" end
+    local n = 0 for i, p in ipairs(s.params) do if not p.default then n = i end end
+    return ", " .. n .. ", " .. #s.params end
   -- valued: the last statement is the value (an expression; a statement if or when gives the value of its branches)
   function emitstmts(l, valued)
     local o = {}
     for _, s in ipairs(l) do if (s.k == "fun" or s.k == "data") and s.v and s.v.fwd and not (s.top and ses.names[s.n]) then   -- named by a function above its definition (a prompt line keeps an earlier line's)
-      o[#o + 1] = {0, {f = F(l[1].l, loc(s.v) .. s.v.lua .. " = __d.notyet(" .. q(s.n) .. ", " .. (ses and s.top and "nil" or s.l) .. ") ")}} end end
+      o[#o + 1] = {0, {f = F(l[1].l, loc(s.v) .. s.v.lua .. " = __d.notyet(" .. q(s.n) .. ", " .. (ses and s.top and "nil" or s.l) .. stubneed(s) .. ") ")}} end end
     for i, s in ipairs(l) do
       local cl, it = curlambda, intry
       local ok, e = true, nil

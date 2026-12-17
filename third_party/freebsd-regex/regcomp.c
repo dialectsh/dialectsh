@@ -141,7 +141,7 @@ static wint_t othercase(wint_t ch);
 static void bothcases(struct parse *p, wint_t ch);
 static void ordinary(struct parse *p, wint_t ch);
 static void nonnewline(struct parse *p);
-static void repeat(struct parse *p, sopno start, int from, int to);
+static void repeat(struct parse *p, sopno start, int from, int to, int inner);
 static int seterr(struct parse *p, int e);
 static cset *allocset(struct parse *p);
 static void freeset(struct parse *p, cset *cs);
@@ -623,7 +623,7 @@ again:
 				count2 = INFINITY;
 		} else		/* just a single number */
 			count2 = count;
-		repeat(p, pos, count, count2);
+		repeat(p, pos, count, count2, 0);
 		if (!EAT('}')) {	/* error heuristics */
 			while (MORE() && PEEK() != '}')
 				NEXT();
@@ -1020,7 +1020,7 @@ again:
 				count2 = INFINITY;
 		} else		/* just a single number */
 			count2 = count;
-		repeat(p, pos, count, count2);
+		repeat(p, pos, count, count2, 0);
 		if (!EATTWO('\\', '}')) {	/* error heuristics */
 			while (MORE() && !SEETWO('\\', '}'))
 				NEXT();
@@ -1502,13 +1502,14 @@ nonnewline(struct parse *p)
 
 /*
  - repeat - generate code for a bounded repetition, recursively if needed
- == static void repeat(struct parse *p, sopno start, int from, int to);
+ == static void repeat(struct parse *p, sopno start, int from, int to, int inner);
  */
 static void
 repeat(struct parse *p,
 	sopno start,		/* operand from here to end of strip */
 	int from,		/* repeated from this number */
-	int to)			/* to this number of times (maybe INFINITY) */
+	int to,			/* to this number of times (maybe INFINITY) */
+	int inner)		/* dialectsh: x{1,n} inside x{0,n} */
 {
 	sopno finish = HERE();
 #	define	N	2
@@ -1539,7 +1540,7 @@ repeat(struct parse *p,
 	case REP(0, INF):		/* as x{1,}? */
 		/* KLUDGE: emit y? as (y|) until subtle bug gets fixed */
 		INSERT(OCH_, start);		/* offset is wrong... */
-		repeat(p, start+1, 1, to);
+		repeat(p, start+1, 1, to, 1);
 		ASTERN(OOR1, start);
 		AHEAD(start);			/* ... fix it */
 		EMIT(OOR2, 0);
@@ -1549,7 +1550,17 @@ repeat(struct parse *p,
 	case REP(1, 1):			/* trivial case */
 		/* done */
 		break;
-	case REP(1, N):			/* as x?x{1,n-1} */
+	case REP(1, N):			/* dialectsh: as xx{0,n-1}; in x{0,n} x?x{1,n-1} */
+		/*
+		 * dialectsh: x{1,n} as xx{0,n-1}, the optional copies last, as glibc's: read from the left (engine.c's
+		 * dissect_gnu) the first copy takes what it can, (a*a){1,2} on aaaa gives \1 aaaa (was the last a).
+		 * x{0,n} is still (x?x{1,n-1})?, as glibc's too: (a*a){0,2} gives the last a
+		 */
+		if (!inner) {
+			copy = dupl(p, start, finish);
+			repeat(p, copy, 0, to-1, 0);
+			break;
+		}
 		/* KLUDGE: emit y? as (y|) until subtle bug gets fixed */
 		INSERT(OCH_, start);
 		ASTERN(OOR1, start);
@@ -1559,7 +1570,7 @@ repeat(struct parse *p,
 		ASTERN(O_CH, THERETHERE());
 		copy = dupl(p, start+1, finish+1);
 		assert(copy == finish+4);
-		repeat(p, copy, 1, to-1);
+		repeat(p, copy, 1, to-1, 1);
 		break;
 	case REP(1, INF):		/* as x+ */
 		INSERT(OPLUS_, start);
@@ -1567,11 +1578,11 @@ repeat(struct parse *p,
 		break;
 	case REP(N, N):			/* as xx{m-1,n-1} */
 		copy = dupl(p, start, finish);
-		repeat(p, copy, from-1, to-1);
+		repeat(p, copy, from-1, to-1, 0);
 		break;
 	case REP(N, INF):		/* as xx{n-1,INF} */
 		copy = dupl(p, start, finish);
-		repeat(p, copy, from-1, to);
+		repeat(p, copy, from-1, to, 0);
 		break;
 	default:			/* "can't happen" */
 		SETERROR(REG_ASSERT);	/* just in case */

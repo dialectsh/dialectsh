@@ -113,7 +113,7 @@ var n = 0
 for (i in 1..200000) { val s = [i, i, i, i, i, i, i, i].asSequence().map { it }; n += 1 }
 println(n)
 E
-t seq-list-shrinks "[3, 4] 1 s:6: the list changed size while a Sequence over it was read, so an element would be skipped or seen twice; read a copy: l.toList().asSequence()/1" <<'E'
+t seq-list-shrinks "[3, 4] 1 s:6: the list changed while a Sequence over it was read (an element added or removed), so an element would be skipped or seen twice; read a copy: l.toList().asSequence()/1" <<'E'
 val l = [1, 2, 3]
 val s = l.asSequence()
 l.add(4); l.removeAt(0); l.removeAt(0)

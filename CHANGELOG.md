@@ -2,8 +2,8 @@
 
 ## Versions and tags
 
-Releases are tagged `vMAJOR.MINOR.PATCH`; the first one is `v0.1.0`. `dialectsh --version` prints the short form
-(`dialectsh 0.1`).
+Releases are tagged `vMAJOR.MINOR.PATCH`; the first one is `v0.1.0`. `dialectsh --version` prints the whole version
+(`dialectsh 0.1.0`; 0.1.0 itself printed the short form, `dialectsh 0.1`).
 
 Before 1.0 there is no compatibility promise between minor versions: 0.2 will change names, interfaces and the
 script language. In this repository 0.2 will land as a new commit on top of 0.1. History is never rewritten and
@@ -11,6 +11,13 @@ never force-pushed, so the `v0.1.0` tag and every commit under it stay as they a
 
 ## Unreleased
 
+- **Command line.** `--version` and `DIALECTSH_VERSION` give the whole version, `0.1.0`, not `0.1`. An unknown long
+  option (`dialectsh --nonsense`) is refused as `--nonsense: invalid option` with the usage, status 2, as bash does;
+  it was read as a string of short options (`set: Illegal option -d`). An option refused before `--version` or
+  `--help` fails the start with status 2 (`dialectsh -Z --version`), as bash does. `--version` and `--help` after
+  `--dialect NAME` answer for NAME under the old name `dsh` too. `--untrusted` before `--dialect NAME` selects the
+  frontend as a leading `--dialect` does (`dialectsh --untrusted --dialect just --list` was refused as an unknown
+  option; just now refuses to run untrusted). `-c --dialect=NAME` is read as `-c --dialect NAME`.
 - **Numbers.** A Rational is now always a numerator and a denominator of 64 bits each (the packed small form, left
   in 0.1.0 by accident, is gone). Int widens from 63 to 64 bits (−2^63 to 2^63 − 1): results between 2^62 and 2^63
   that raised an overflow now succeed, and JSON, YAML, TOML, SQL and command-line integers in that range are read.

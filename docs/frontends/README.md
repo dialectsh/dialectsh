@@ -6,8 +6,9 @@ Each language dialectsh runs is a frontend: a compiler from that language to Lua
 (`sh bash make just ninja jq task nu`) as links in `DIR`; `zsh`, which is early, is made only when named
 (`dialectsh --install-links DIR zsh`). It never replaces a file that is not already such a link. Under a name it does not know (a copy called `dialectsh-0.1`), the binary runs as plain `dialectsh`, dialectsh script. `dialectsh --dialect NAME` picks a frontend by name
 instead: `sh`, `dsh` (dialectsh script), `bash`, `zsh`, `nu`, `make`, `just`, `ninja` or `task`; any other name is
-refused with that list. Put `--dialect NAME` or `--dialect=NAME` first. The selected frontend parses the remaining
-arguments as it does under its own name. For `make`, `task`, `nu`, `just` and `ninja`, the explicit form
+refused with that list. Put `--dialect NAME` or `--dialect=NAME` first; only `--untrusted[=2|3]` may come before it
+(the level is set as `DSH_UNTRUSTED` sets it, and a frontend that cannot run untrusted refuses). The selected frontend
+parses the remaining arguments as it does under its own name. For `make`, `task`, `nu`, `just` and `ninja`, the explicit form
 `dialectsh --dialect NAME --dump TEXT` prints the compiled Lua without running the input. Omitting `TEXT`
 is a usage error (status 2). An empty string counts as supplied text.
 

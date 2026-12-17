@@ -697,8 +697,10 @@ for n in $lks; do for c in 'File(f).readText()' 'File(f).writeText("x")' 'File(f
   # ENAMETOOLONG: glibc's "File name too long" on every C library (core/compat.c)
   case $n in lk/long) w="*File name too long*/0" w2=$w;; *) w="*denied by policy*/0" w2=$w;; esac
   case $got in $w|$w2) echo "ok link-long $n $c" ;; *) echo "BAD link-long $n $c: $got"; bad=1 ;; esac; done; done
-# the fixture is deeper than PATH_MAX: dialectsh's own rm removes it (a host rm may stop at the limit, busybox's does)
-env -u DSH_POLICY "$D" -c 'rm -rf lt' || { echo "BAD link-fixture-cleanup: rm -rf lt"; bad=1; }
+# the fixture is deeper than PATH_MAX: dialectsh's own rm removes it (a host rm may stop at the limit, busybox's does).
+# rm -rf holds descriptors for every level it is in (about two each), so one rm of 2,044 levels needs more than the usual 1,024:
+# it goes in stages from the bottom, 64 levels each (the first removes entries whose whole path is longer than PATH_MAX)
+env -u DSH_POLICY "$D" -c 'for top in lt/hide lt/lk; do n=2044; while [ $n -gt 0 ]; do k=$((n>64?n-64:0)); (cd "$top" && i=0 && while [ $i -lt $k ]; do cd -P a || exit 1; i=$((i+1)); done && rm -rf a) || exit 1; n=$k; done; done; rm -rf lt && ! [ -e lt ]' || { echo "BAD link-fixture-cleanup: rm -rf lt"; bad=1; }
 # Fault injection is available only in the development build.
 if [ "$devbuild" = 0 ]; then
   echo "skip allocation fault injection (release build)"

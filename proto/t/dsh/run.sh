@@ -416,7 +416,7 @@ expr abcabc : '\(abc\)\1'
 E
 # UTF-8: a byte that is no UTF-8 is matched by nothing but itself (the line still matches up to it, as glibc), . is
 # one character, case and \w know é; \>$ and \b\b (word boundary and line end at one place); . does not match NUL
-sh_ regex-utf8 "X370cd 0 1 |ab370cd| ÄB É,é, héllo,wörld, 1 1 1 x 0/0" <<'E'
+sh_ regex-utf8 "X370cd 0 1 |ab370cd| ÄB É,é, héllo,wörld, 1 1 1 x 1/0" <<'E'
 export LC_ALL=C.UTF-8
 printf 'ab\370cd\n' | sed 's/^a.*/X/' | od -An -c | tr -d ' \\n\n'; echo
 printf 'ab\370cd\n' | grep -c 'b.c'
@@ -429,6 +429,7 @@ printf 'x\303\251y\n' | grep -c '^x.y$'
 printf 'x\303\251y\n' | LC_ALL=C grep -c '^x..y$'
 printf 'ab x\n' | grep -c 'x\>$'
 printf 'ab x\n' | grep -o '\w\b\b$'
+# . matches NUL, as in GNU grep -a (glibc's regexec would not)
 printf 'a\000b\n' | grep -ac 'a.b'; true
 E
 # back-references to an alternation, + with an empty last pass, . before a literal after é (the engine's must-string
@@ -480,6 +481,39 @@ printf '\303\211\303\251\n' | sed 's/[^[:upper:]]/X/Ig'
 printf '\344\270\255\n' | grep -iEo '[[:upper:]]+'
 printf '\316\243\317\202\n' | grep -ciE '(.)\1'
 awk 'BEGIN { while (i++ < 20000) printf "1"; print "x 22" }' | grep -Eow '[0-9]+'
+E
+# an optional or repeated alternation reads its branches in order too ((http|https)?, (a|ab)*), an
+# empty first branch is tried after the second, x{1,n}'s first copy takes the most, . matches NUL; a long line is
+# still read in linear time (each choice reads on only until the options differ)
+sh_ regex-gnu2 "[http][s://e] [a][b] [a][b] [ab][] [+49][123] [aaaa] [a]  78 78 78 78 78 0a  58 0a [b][5]/0" <<'E'
+export LC_ALL=C.UTF-8
+echo https://e | sed -E 's/^(http|https)?(.*)$/[\1][\2]/'
+echo ab | sed -E 's/^(a|ab)?(.*)$/[\1][\2]/'
+echo aab | sed -E 's/^(a|ab)*(.*)$/[\1][\2]/'
+echo ab | sed -E 's/^(ab|a)?(.*)$/[\1][\2]/'
+echo +49123 | sed -E 's/^(|\+49)(.*)$/[\1][\2]/'
+echo aaaa | sed -E 's/^(a*a){1,2}$/[\1]/'
+echo aaaa | sed -E 's/^(a*a){0,2}(a)$/[\1]/'
+printf 'ab\0cd\n' | sed 's/./x/g' | od -An -tx1
+printf 'a\0b\n' | sed -E 's/a.b/X/' | od -An -tx1
+awk 'BEGIN { while (i++ < 100000) printf "ab"; print "" }' | sed -E 's/^(a|b)*(.*)$/[\1][\2]/' | awk '{ print substr($0, 1, 3) "[" length($0) "]" }'
+E
+# the GNU submatch reading is bounded by the work of the match itself (then the old reading): long lines, a
+# 40-word alternation, nested stars, 200 alternatives; each well under the 15 s limit (about 3 s in all)
+sh_ regex-gnu-time "z ab 1 word02 [x] [] x/0" <<'E'
+export LC_ALL=C.UTF-8
+awk 'BEGIN { while (i++ < 250000) printf "x=1,"; print "z" }' | sed -E 's/^([^,]*,)*(.*)$/\2/'
+awk 'BEGIN { while (i++ < 200000) printf "ab"; print "" }' | sed -E 's/^(a*b)*$/\1/'
+w=$(awk 'BEGIN { for (i = 1; i <= 40; i++) printf "%sword%02d", (i > 1 ? "|" : ""), i }')
+awk 'BEGIN { for (i = 1; i <= 5000; i++) printf "word%02d word%02d word%02d tail\n", i % 40 + 1, i * 7 % 40 + 1, i * 3 % 40 + 1 }' > wl
+sed -E "s/^(($w) )+(.*)\$/\\3/" wl | sort -u | wc -l | tr -d ' '
+sed -E "s/($w) ($w)/\\2 \\1/g" wl | awk 'NR == 1 { print $2 }'
+awk 'BEGIN { printf "x"; while (i++ < 20000) printf "a"; print "" }' | sed -E 's/^.*(a*d|x)a*$/[\1]/'
+p=$(awk 'BEGIN { for (i = 1; i <= 200; i++) printf "%sa*x", (i > 1 ? "|" : "") }')
+awk 'BEGIN { while (i++ < 50000) printf "a"; print "" }' | sed -E "s/^($p|a*)(.*)\$/[\\2]/"
+n=$(awk 'BEGIN { for (i = 0; i < 300; i++) printf "("; printf "a"; for (i = 0; i < 300; i++) printf ")*" }')
+echo aaa | sed -E "s/^$n\$/x/"
+rm -f wl
 E
 t run-status "3/0" <<'E'
 println(run { sh -c 'exit 3' }.status())
@@ -3780,7 +3814,7 @@ println("a" + x.toString(), "a" + (x ?: ""), x.toString() + "a", (x ?: "") + "a"
 val q = 1 / 3
 println(q.toString() + "a", "${1 / 2}…" + "a", "qty=" + 5, "x" + 1)
 E
-t plus-advice "s:2: '+' joins the text \"10\" with 5, giving \"105\"; for the sum, if it fits, write s.toInt() + n; to join write \"\$s\$n\" or s + n.toString() s:4: '+' joins the text \" 10 \" with 5, giving \" 10 5\"; for the sum, if it fits, write s.trim().toInt() + n; to join write \"\$s\$n\" or s + n.toString() s:6: '+' joins the text \"1e3\" with 1/3, giving \"1e31/3\"; for the sum, if it fits, write s.toRational() + n; to join write s + n.toString() s:7: '+' joins text with null; to show the word null write s + x.toString(), if nothing is meant s + (x ?: \"\") s:8: '+' cannot join null and a string; to show the word null write x.toString() + s, if nothing is meant (x ?: \"\") + s s:9: '+' cannot join a rational and a string; to join in this order write x.toString() + s/0" <<'E'
+t plus-advice "s:2: '+' joins the text \"10\" with 5, giving \"105\"; for the sum, if it fits, write s.toInt() + n; to join write \"\$s\$n\" or s + n.toString() s:4: '+' joins the text \" 10 \" with 5, giving \" 10 5\"; for the sum, if it fits, write s.trim().toInt() + n; to join write \"\$s\$n\" or s + n.toString() s:6: '+' between the text \"1e3\" and 1/3, a fraction with no decimal form: for the sum, if it fits, write s.toRational() + n; to join write s + n.toString() s:7: '+' joins text with null; to show the word null write s + x.toString(), if nothing is meant s + (x ?: \"\") s:8: '+' cannot join null and a string; to show the word null write x.toString() + s, if nothing is meant (x ?: \"\") + s s:9: '+' cannot join a rational and a string; to join in this order write x.toString() + s/0" <<'E'
 fun t(f) { try { f() } catch (e) { println(e) } }
 t { println("10" + 5) }
 val s = " 10 "
@@ -3791,6 +3825,193 @@ t { println("a" + null) }
 t { val x = null; println(x + "a") }
 t { println(n + "a") }
 E
+# text that reads as a number too large or small to keep exactly is still a number to '+' and '=='
+# ("1e20" + 1 gave "1e201" while "1e18" + 1 was the error), and the advice is a Double's; text that
+# toRational and toDouble refuse joins (0x10, 1_000, 1/0, ., 1e)
+t plus-big-text "s:3: '+' joins the text \"1e20\" with 1, giving \"1e201\"; for an approximate sum write s.toDouble() + n; to join write \"\$s\$n\" or s + n.toString() s:4: '+' joins the text \"9223372036854775808\" with 1, giving \"92233720368547758081\"; for an approximate sum write s.toDouble() + n; to join write \"\$s\$n\" or s + n.toString() s:5: '+' joins the text \"1e400\" with 1, giving \"1e4001\"; for an approximate sum write s.toDouble() + n; to join write \"\$s\$n\" or s + n.toString() s:6: '+' joins the text \"99999999999999999999/3\" with 1, giving \"99999999999999999999/31\"; to join write \"\$s\$n\" or s + n.toString() s:7: '+' cannot join an integer and a string; to join in this order write x.toString() + s or \"\$x\$s\"; for an approximate sum write x + s.toDouble() s:8: '==' compares the text \"1e-400\" with the number 0, which are never equal in dialectsh script (text is not read as a number): for the number write s.toDouble() (approximate), for the text n.toString() 0x101 1_0001 1/01 .1 1e1 1e+20 9.223372036854776e+18/0" <<'E'
+fun t(f) { try { f() } catch (e) { println(e) } }
+fun big(s) = s
+t { println(big("1e20") + 1) }
+t { println(big("9223372036854775808") + 1) }
+t { println("1e400" + 1) }
+t { println(big("99999999999999999999/3") + 1) }
+t { println(1 + big("1e20")) }
+t { println(big("1e-400") == 0) }
+println(big("0x10") + 1, big("1_000") + 1, big("1/0") + 1, big(".") + 1, big("1e") + 1)
+println(big("1e20").toDouble() + 1, big("9223372036854775808").toDouble() + 1)
+E
+# a run of zeros inside the digits is skipped once from the end, not retried at each start (40000 zeros took 3.3 s)
+printf 'val s = "1" + "0".repeat(200000) + "1"\nprintln(try { s + 1 } catch (e) { "E" }, try { s == 1 } catch (e) { "E" }, try { s.toRational() } catch (e) { "no" })\n' > zeros.dsh
+got=$(timeout 2 "$D" zeros.dsh </dev/null 2>&1; echo "/$?")
+if [ "$(printf %s "$got" | tr '\n' ' ')" = "E E no /0" ]; then echo "ok zeros-linear"; else echo "BAD zeros-linear: $(printf %s "$got" | cut -c1-200)"; bad=1; fi
+# a stored lambda carries the shape map { } sees inline (an empty table keeps its CSV
+# header); -0.0 keeps its sign in a table cell as parseJson keeps it; a JSON number past the exact range is the same
+# Double from parseJson and the table reader; abs(-0.0) is 0.0; removeIf whose predicate changes the size is an
+# error, not a lost element; the advice literal 9223372036854775808.0.toDouble() compiles; decimal(17, "up") of 1.25e-17
+t lua-shapes-numbers "\"b\\n\" \"b\\n\" [a] [[b: 1], [b: 2]] [b: 3] {\"x\":-0.0} {\"x\":-0.0} [{\"x\":-0.0}] true 1.0000000000000002e+20 1.0000000000000002e+20 -0.0 -0.0 true 0.1 [1.0000000000000002e+20, 1.2345678901234567e-30, 1e+300] 0.0 Infinity 2.5 removeIf: the lambda added or removed elements of the list while removeIf went through it; change a copy, or collect the changes and apply them after [1, 2, 3, 4] 9.223372036854776e+18 0.00000000000000002 0.00000000000000001/0" <<'E'
+fun t(f) { try { println(f()) } catch (e) { println(e.message) } }
+fun empty() { return ["{\"a\":1}"].asSequence().jsonLinesStream().filter { false } }
+val f = { [b: it.a] }
+val g = { r -> r }
+println(empty().map { [b: it.a] }.toTable().toCsv().toJson(), empty().map(f).toTable().toCsv().toJson(), empty().map(g).toTable().columns(), [1, 2].map { [b: it] }, f([a: 3]))
+val z = "{\"x\":-0.0}"
+println(z.parseJson().toJson(), [z].asSequence().jsonLinesStream().toTable().toJsonLines().trim(), [z].asSequence().jsonLinesStream().toList().toJson())
+val w = "{\"id\":1.0000000000000001e20,\"z\":-0.0,\"r\":0.1}"
+val pj = w.parseJson()
+val tr = [w].asSequence().jsonLinesStream().toTable()[0]
+println(pj.id == tr.id, pj.id, tr.id, pj.z, tr.z, pj.r == tr.r, tr.r)
+println("[1.0000000000000002e20, 1.2345678901234567e-30, 1e300]".parseJson())
+println(abs(-0.0.toDouble()), pow(abs(-0.0.toDouble()), -1), abs(-2.5.toDouble()))
+val xs = [1, 2, 3]
+t { xs.removeIf { if (it == 2) xs.add(4); false } }
+println(xs)
+println(9223372036854775808.0.toDouble(), 1.25e-17.toDouble().decimal(17, "up"), 1.25e-17.toDouble().decimal(17, "down"))
+E
+# tb NAME WANT: t, then t again at level 3 (--untrusted=3), the same WANT
+printf '#!/bin/sh\nexec "%s" --untrusted=3 "$@"\n' "$D" > d3; chmod +x d3
+tb() { tbn=$1 tbw=$2; shift 2; cat > tb.dsh; t "$tbn" "$tbw" "$@" < tb.dsh; tbd=$D; D=$T/d3; t "$tbn/3" "$tbw" "$@" < tb.dsh; D=$tbd; }
+# a one-parameter function behind a declared type, a hoisted stub or a forward
+# definition gets a map's entry as written inline (a two-parameter function is the control), and keeps a table
+# map's shape; a function with more parameters than its declared type is refused where it is bound; defaults count as given
+tb typed-fn-entry "[a, b] [a, b] [b: 2] 1 [a, b] [p:a, p:b] [a, b] [true, true] [true, true] [true, true] [true, true] [a: 1, b: 2] 2 [a: true, b: true] [key: a, value: 1] [key: b, value: 2] [1, 2] [a, b] [[key: a, value: 1], [key: b, value: 2]] [a, b] [a, b] [a, b] [a!, b!] k! 5 val bad is declared (Any) -> Any, but its value is a function of 2 parameters, and the type gives one; declare the type with 2, or give the function one: { x -> … } val one is declared (Any) -> Any, but its value is a function of 2 parameters, and the type gives one; declare the type with 2, or give the function one: { x -> … } val none is declared () -> Any, but its value is a function of one parameter, and the type gives none; declare the type with one, or give the function none: { … } \"b\\n\" [[b: 1]]/0" <<'E'
+fun t(f) { try { println(f()) } catch (e) { println(e.message) } }
+val m = [a: 1, b: 2]
+val f1: (Map) -> String = { it.key }
+val f2: (Map) -> String = { e -> e.key }
+val f3: (Map) -> Boolean = { it.value > 1 }
+println(m.map(f1), m.map(f2), m.filter(f3), m.count(f3))
+data class Box(val f: (Map) -> String)
+println(m.map(Box({ it.key }).f))
+val prefix = "p:"
+fun keyOf(e) = prefix + e.key
+println(m.map(keyOf))
+fun go() { fun a(e) = b(e); fun b(e) = e.key; return m.map(b) }
+println(go())
+val f = { it is Map }
+val g: (Any) -> Boolean = f
+println(m.map(f), m.map(g), m.map { g(it) }, m.entries.map(g))
+println(m.filter(g), m.count(g), m.mapValues(g))
+val p: (Any) -> Boolean = { println(it); it is Map }
+m.forEach(p)
+val g2: (Any, Any) -> Any = { k, v -> v }
+println(m.map(g2))
+fun app(h: (Map) -> String) = m.map(h)
+println(app { it.key })
+val id: (Any) -> Any = { it }
+println(m.map(id))
+fun mk(): (Map) -> String = { it.key }
+println(m.map(mk()))
+val fs: List<(Map) -> String> = [{ it.key }]
+println(m.map(fs[0]))
+val n: ((Map) -> String)? = { it.key }
+println(m.map(n!!))
+fun dflt(e, s = "!") = e.key + s
+val d: (Map) -> String = dflt
+println(m.map(d), d([key: "k"]))
+val five: () -> Int = { 5 }
+println(five())
+t { val bad: (Any) -> Any = { a, b -> b }; bad }
+t { val two: (Any, Any) -> Any = { a, b -> b }; val one: (Any) -> Any = two; one }
+t { val none: () -> Any = { a -> a }; none }
+fun empty() { return ["{\"a\":1}"].asSequence().jsonLinesStream().filter { false } }
+val shp: (Any) -> Any = { [b: it.a] }
+println(empty().map(shp).toTable().toCsv().toJson(), [[a: 1]].map(shp))
+E
+# a lambda that adds or removes elements of the list or map a method goes through is an error at once (L1-L5;
+# a removal and an insertion together too); L3, a predicate that throws, leaves the list as it was
+tb list-callback-changes "removeIf: the lambda added or removed elements of the list while removeIf went through it; change a copy, or collect the changes and apply them after removeIf: the lambda added or removed elements of the list while removeIf went through it; change a copy, or collect the changes and apply them after [1, 2, 3] removeAll: the lambda added or removed elements of the list while removeAll went through it; change a copy, or collect the changes and apply them after retainAll: the lambda added or removed elements of the list while retainAll went through it; change a copy, or collect the changes and apply them after sortBy: the lambda added or removed elements of the list while it was being sorted; sort a copy (sortedBy, sortedWith) map: the lambda added or removed elements of the list while map went through it; change a copy, or collect the changes and apply them after filter: the lambda added or removed elements of the list while filter went through it; change a copy, or collect the changes and apply them after count: the lambda added or removed elements of the list while count went through it; change a copy, or collect the changes and apply them after map: the lambda added or removed elements of the map while map went through it; change a copy, or collect the changes and apply them after [2, 4, 6] [2, 3] 2 true true true 2 [[2, 3], [1]] 3 6 true [1, 3] [1, 2, 3]/0" <<'E'
+fun t(f) { try { println(f()) } catch (e) { println(e.message) } }
+val l1 = [1, 2, 3]
+t { l1.removeIf { if (it == 1) l1.clear(); false } }
+val l2 = [1, 2, 3]
+t { l2.removeIf { if (it == 2) { l2.removeAt(0); l2.add(4) }; it == 2 } }
+val l3 = [1, 2, 3]
+try { l3.removeIf { if (it == 3) throw "stop"; it == 1 } } catch (e) { println(l3) }
+val l4 = [1, 2, 3]
+t { l4.removeAll { if (it == 1) l4.clear(); false } }
+val l5 = [1, 2, 3]
+t { l5.retainAll { if (it == 1) l5.clear(); true } }
+val s = [3, 1, 2]
+t { s.sortBy { if (it == 1) { s.removeAt(0); s.add(9) }; it } }
+val a = [1, 2, 3]
+t { a.map { if (it == 1) a.clear(); it } }
+val b = [1, 2, 3]
+t { b.filter { if (it == 1) b.clear(); true } }
+val c = [1, 2, 3]
+t { c.count { if (it == 2) { c.removeAt(0); c.add(7) }; true } }
+val m = [a: 1, b: 2]
+t { m.map { k, v -> m.remove("b"); k } }
+val x = [1, 2, 3]
+val o = []
+x.forEach { o.add(it) }
+println(x.map { it * 2 }, x.filter { it > 1 }, x.count { it > 1 }, x.any { it > 2 }, x.all { it > 0 }, x.none { it > 5 }, x.find { it == 2 }, x.partition { it > 1 }, x.maxBy { it }, x.fold(0) { p, q -> p + q }, x.removeIf { it == 2 }, x, o)
+E
+# joinToString's transform and a Sequence over a list may not add or remove elements of the
+# list (a removal and an insertion together too); a local fun named before its definition has its parameters for a
+# declared function type and a map's method already; a float cell "-0.0" or "-0" keeps its sign; a quoted number in
+# an XML selector's order is read by the number grammar ("2e0" as "2")
+tb lua-list-changes "joinToString: the lambda added or removed elements of the list while joinToString went through it; change a copy, or collect the changes and apply them after joinToString: the lambda added or removed elements of the list while joinToString went through it; change a copy, or collect the changes and apply them after joinToString: the lambda added or removed elements of the list while joinToString went through it; change a copy, or collect the changes and apply them after the list changed while a Sequence over it was read (an element added or removed), so an element would be skipped or seen twice; read a copy: l.toList().asSequence() the list changed while a Sequence over it was read (an element added or removed), so an element would be skipped or seen twice; read a copy: l.toList().asSequence() the value of getb is declared (Any) -> Any, but its value is a function of 2 parameters, and the type gives one; declare the type with 2, or give the function one: { x -> … } [k=1] [[[key: k, value: 1], 2]] 1, 2 1, 2 -0.0 -0.0 0 {\"x\":-0.0} sel ..t[? it.@v < \"2e0\"]: '<' between XML text and the string \"2e0\" compares text (\"10.0\" < \"2\"); compare with a number: write 2e0 without quotes sel ..t[? it.@v < \"2.5E+0\"]: '<' between XML text and the string \"2.5E+0\" compares text (\"10.0\" < \"2\"); compare with a number: write 2.5E+0 without quotes 0 1/0" <<'E'
+fun t(f) { try { println(f()) } catch (e) { println(e.message) } }
+val a = [1, 2, 3]
+t { a.joinToString(",") { if (it == 1) a.removeAt(0); it.toString() } }
+val b = [1, 2, 3]
+t { b.joinToString { if (it == 1) b.clear(); it.toString() } }
+val c = [1, 2, 3]
+t { c.joinToString { if (it == 3) c.add(4); it.toString() } }
+val d = [1, 2, 3]
+t { d.asSequence().map { if (it == 1) { d.removeAt(2); d.add(9) }; it }.toList() }
+val e = [1, 2, 3]
+t { e.asSequence().joinToString { if (it == 3) { e.removeAt(0); e.add(9) }; it.toString() } }
+fun go() { fun getb(): (Any) -> Any = b; val g = getb(); fun b(x, y) = [x, y]; return [k: 1].map(g) }
+t { go() }
+fun go1() { fun getb() = b; val g = getb(); fun b(x) = x.key + "=" + x.value; return [k: 1].map(g) }
+fun go2() { fun getb(): (Any) -> Any = b; val g = getb(); fun b(x, y = 2) = [x, y]; return [k: 1].map(g) }
+println(go1(), go2(), [1, 2].joinToString { it.toString() }, [1, 2].asSequence().joinToString())
+val v = Table.fromCsv("x\n-0.0\n-0\n0\n", types = [x: "float"])
+println(v[0].x, v[1].x, v[2].x, [x: v[0].x].toJson())
+val doc = "<r><t v=\"10\"/></r>".parseXml()
+t { sel { ..t[? it.@v < "2e0"] }.findAll(doc).size }
+t { sel { ..t[? it.@v < "2.5E+0"] }.findAll(doc).size }
+println(sel { ..t[? it.@v < 2e0] }.findAll(doc).size, sel { ..t[? it.@v < "x2"] }.findAll(doc).size)
+E
+# decimal(n, mode) rounds the shortest digits of a Double for every mode, so only the result must fit
+tb decimal-modes "0.000333333333333333 0.000333333333333333 0.000333333333333333 0.00033333333333333 0.000333333333333334 0.000000000000000001 0 0 -0.000000000000000001 0 0.12 0.13 -0.12 0.14 0.13 1 -1 10 0 2 4 decimal: 1e+300 rounded to 2 places is too large to keep exactly; for text write \"%.2f\".format(x)/0" <<'E'
+val x = 1.toDouble() / 3000
+println(x.decimal(18), x.decimal(18, "half-up"), x.decimal(18, "floor"), x.decimal(17, "half-even"), x.decimal(18, "up"))
+val y = 1e-25.toDouble()
+println(y.decimal(18, "up"), y.decimal(18, "down"), y.decimal(18, "half-up"), (-y).decimal(18, "floor"), (-y).decimal(18, "ceiling"))
+val h = 0.125.toDouble()
+println(h.decimal(2, "half-even"), h.decimal(2, "half-up"), (-h).decimal(2, "half-even"), 0.135.toDouble().decimal(2, "half-even"), 0.1251.toDouble().decimal(2, "half-even"))
+println(0.999.toDouble().decimal(2, "up"), (-0.999).toDouble().decimal(2, "floor"), 9.995.toDouble().decimal(2, "ceiling"), (-0.001).toDouble().decimal(2, "ceiling"), 2.5.toDouble().decimal(0, "half-even"), 3.5.toDouble().decimal(0, "half-even"))
+println(try { 1e300.toDouble().decimal(2, "floor") } catch (e) { e.message })
+E
+# items 8, 9: one number grammar for text (sign, digits, one .digits, an exponent with a digit, a/b); the advice names
+# a conversion that reads the text; a fraction with no decimal form is not "joined"
+tb number-text-messages "'1+2' is not a number (12, -0.5, 1e-3 or 2/3) '1.2.3' is not a number (12, -0.5, 1e-3 or 2/3) '1e' is not a number (12, -0.5, 1e-3 or 2/3) '1/0' is not a number: its denominator is 0 '99999999999999999999/3' is too large for an exact fraction (dialectsh's numbers keep a numerator and a denominator of 64 bits each) '1e20' is not a number that fits exactly in 64 bits; for an approximate value s.toDouble() '1_000' is not a number (no _ in text) 1.5 1 '+' between the text \"10\" and 1/3, a fraction with no decimal form: for the sum, if it fits, write s.toInt() + n; to join write s + n.toString() '+' joins the text \"10\" with 0.25, giving \"100.25\"; for the sum, if it fits, write s.toInt() + n; to join write \"\$s\$n\" or s + n.toString() a map has no method 'none'; dialectsh script says entries.none { }/0" <<'E'
+for (s in ["1+2", "1.2.3", "1e", "1/0", "99999999999999999999/3", "1e20", "1_000", " 1.5 ", "1."]) println(try { s.toRational() } catch (e) { e.message })
+println(try { "10" + (1 / 3) } catch (e) { e.message })
+println(try { "10" + (1 / 4) } catch (e) { e.message })
+println(try { [a: 1].none { true } } catch (e) { e.message })
+E
+tb eq-text-hint-double "s:1: '==' compares text with a number, which are never equal in dialectsh script (text is not read as a number): for the number write s.toDouble() (approximate), for the text n.toString() [D2]/2" <<'E'
+println("1e20" == 1)
+E
+tb eq-text-hint-trim "s:1: '==' compares text with a number, which are never equal in dialectsh script (text is not read as a number): for the number write s.trim().toInt(), for the text n.toString() [D2]/2" <<'E'
+println(" 10 " == 1)
+E
+tb eq-text-not-number "false false/0" <<'E'
+println("1/0" == 1, "1+2" == 1)
+E
+# items 5, 9: a long run of zeros inside a number (M.dnorm) and a long zone-like tail (toEpoch) are read once: each took
+# seconds at 50000 digits, 50 s together; both levels, well inside 5 s
+cat > lin.dsh <<'E'
+val n = "1." + "0".repeat(50000) + "1"
+fun t(f) = try { f(); "value" } catch (e) { "E" }
+println(t { "[$n]".parseJson() }, t { "x: $n".parseYaml() }, t { "{\"x\":$n}".parseJsonLines() }, t { Table.fromJsonLines("{\"x\":$n}") }, t { n.toRational() })
+println(t { ("2020-01-01 01+" + "1".repeat(50000) + "X").toEpoch() })
+E
+for lv in "" --untrusted=3; do got=$(timeout 5 "$D" $lv lin.dsh </dev/null 2>&1; echo "/$?")
+if [ "$(printf %s "$got" | tr '\n' ' ')" = "E E E E E E /0" ]; then echo "ok zeros-inside-linear$lv"; else echo "BAD zeros-inside-linear$lv: $(printf %s "$got" | cut -c1-200)"; bad=1; fi; done
 # text with a long run of digits is read once, not repartitioned (a pattern with three optional digit runs took cubic
 # time: 1600 digits and an X took 11 s): 100 KB of digits and an X, literal and named, plus 1, toRational and ==,
 # well inside 2 s

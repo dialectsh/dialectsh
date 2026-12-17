@@ -1441,7 +1441,10 @@ void tar_main(void)
 
     // autodetect compression type when not specified
     if (!(FLAG(j)||FLAG(z)||FLAG(I)||FLAG(J)||FLAG(Z))) {
-      len = xread(TT.fd, hdr = toybuf+sizeof(toybuf)-512, 512);
+      // dialectsh: the whole first block (or all there is before EOF), as a
+      // pipe can hand it over in several reads
+      len = readall(TT.fd, hdr = toybuf+sizeof(toybuf)-512, 512);
+      if (len<0) perror_exit("xread");
       // dialectsh: a first block of zeroes is an archive with no member (as
       // tar -c writes when it leaves everything out), as GNU tar reads it
       for (ii = 0; len==512 && ii<512 && !hdr[ii]; ii++);

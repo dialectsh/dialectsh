@@ -74,6 +74,7 @@ typedef struct {
 #define	REG_NEWLINE	0010
 #define	REG_NOSPEC	0020
 #define	REG_PEND	0040
+#define	REG_NONUL	0100	/* dialectsh: . does not match NUL (grep without -a) */
 #define	REG_DUMP	0200
 #define	REG_POSIX	0400	/* only POSIX-compliant regex (libregex) */
 

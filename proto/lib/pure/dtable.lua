@@ -66,8 +66,9 @@ return function(M)
   local NINE = "int float bool string bytes filesize duration datetime any"
 
   -- the number boundary: cells into dsh values (spec/16 §15.4) ---------------------------------------------------
-  -- a float: the exact number of its shortest decimal, as a SQLite REAL in sql { } (lib/rt/dsh.lua real)
-  local function real(v) if v ~= v or v == huge or v == -huge then return v end return M.parse(M.numstr(v)) or v end
+  -- a float: the exact number of its shortest decimal, as a SQLite REAL in sql { } (lib/rt/dsh.lua real); -0.0 stays
+  -- the Double, for its sign, as parseJson keeps it
+  local function real(v) if v ~= v or v == huge or v == -huge or (v == 0 and 1 / v < 0) then return v end return M.parse(M.numstr(v)) or v end
   -- integer nanoseconds as seconds, exact
   local function secs(n)
     local s, r = n // 1000000000, n % 1000000000
@@ -171,12 +172,9 @@ return function(M)
     if not n or n > 9223372035 then return nil end
     n = n * 1000000000 + math.tointeger(tonumber((fp .. "000000000"):sub(1, 9)))
     return sg == "-" and -n or n end
-  -- s:find("^%s*[+-]?[%d.]+[eE]?[+-]?%d*%s*$") read part by part: one pattern would backtrack over a long run of digits
-  local function decshape(t) local i = #t:match("^%s*[+-]?[%d.]*") + 1 if i == #t:match("^%s*[+-]?") + 1 then return false end
-    if t:find("^[eE]", i) then i = i + 1 end i = i + #t:match("^[+-]?%d*", i) return t:find("^%s*$", i) ~= nil end
   local FROMTEXT = {
     int = function(s) local i = s:match("^[+-]?%d+$") and tonumber(s) if math.type(i) == "integer" then return i end end,
-    float = function(s) local x = decshape(s) and tonumber(s) or (s == "NaN" and 0 / 0) or ((s == "inf" or s == "Infinity") and huge) or ((s == "-inf" or s == "-Infinity") and -huge) or nil if x then return x + 0.0 end end,
+    float = function(s) local x = M.numshape(s) and tonumber(s) or (s == "NaN" and 0 / 0) or ((s == "inf" or s == "Infinity") and huge) or ((s == "-inf" or s == "-Infinity") and -huge) or nil if x then return math.type(x) == "integer" and (x == 0 and s:find("^%s*%-") and -0.0 or x * 1.0) or x end end,
     bool = function(s) if s == "true" then return true elseif s == "false" then return false end end,
     string = function(s) return s end, bytes = function(s) return s end, any = function(s) return s end,
     duration = decsecs,
@@ -403,7 +401,9 @@ return function(M)
       return lazyop(x, "map", function(st) local l = {} for j, c in ipairs(st.schema.cols) do l[j] = c end return O.map(st, g, l) end, true) end
     local st = take(x, "map")
     return result(x, O.map(st, g, shape), true) end
-  function M2.map(x, ...) return tmap(x, nil, ...) end
+  -- (a stored lambda: the shape the compiler saw on it, M.lshape)
+  function M2.map(x, ...) local k = select("#", ...) local f = k > 0 and select(k, ...)
+    return tmap(x, type(f) == "function" and M.lshape and M.lshape(f) or nil, ...) end
   function M2.select(x, ...) local ns = names("select", ...)
     return lazyop(x, "select", function(st) for i = 1, ns.n do colof(st.schema, ns[i], "select") end return O.select(st, ns) end) end
   function M2.dropColumns(x, ...) local ns = names("dropColumns", ...)

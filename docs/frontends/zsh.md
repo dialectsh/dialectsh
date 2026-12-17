@@ -10,7 +10,7 @@ $ dialectsh-zsh -c 'files=(a.txt b.log c.txt); print -l ${(o)files:#*.log}'
 a.txt
 c.txt
 $ dialectsh-zsh --version | head -n 1
-dialectsh 0.1 (zsh 5.9 compatible script mode, non-interactive)
+dialectsh 0.1.0 (zsh 5.9 compatible script mode, non-interactive)
 ```
 
 A link named `zsh` runs the same mode.

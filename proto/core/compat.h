@@ -8,7 +8,7 @@ void dsh_srandom(unsigned seed);
 #include <stddef.h>
 int dsh_fmt_a(char *b, size_t n, const char *spec, double x);
 int dsh_fmt_La(char *b, size_t n, const char *spec, long double x);
-char *dsh_strftime_epoch(const char *f, long long t);
+char *dsh_strftime_epoch(const char *f, long long t, int gnu);
 #if !defined(__GLIBC__)
 #include <time.h>
 #include <locale.h>

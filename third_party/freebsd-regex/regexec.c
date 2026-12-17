@@ -101,6 +101,16 @@ xmbrtowc_dummy(wint_t *wi,
 	return (1);
 }
 
+/* dialectsh: every state of a is in b (large states) */
+static inline int
+rx_subset(const char *a, const char *b, sopno n)
+{
+	for (sopno i = 0; i < n; i++)
+		if (a[i] && !b[i])
+			return (0);
+	return (1);
+}
+
 /* macros for manipulating states, small version */
 #define	states1	unsigned long		/* for later use in regexec() decision */
 #define	states	states1
@@ -110,6 +120,7 @@ xmbrtowc_dummy(wint_t *wi,
 #define	ISSET(v, n)	(((v) & ((unsigned long)1 << (n))) != 0)
 #define	ASSIGN(d, s)	((d) = (s))
 #define	EQ(a, b)	((a) == (b))
+#define	SUBSET(a, b)	(((a) & ~(b)) == 0)	/* dialectsh */
 #define	STATEVARS	long dummy	/* dummy version */
 #define	STATESETUP(m, n)	/* nothing */
 #define	STATETEARDOWN(m)	/* nothing */
@@ -142,6 +153,7 @@ xmbrtowc_dummy(wint_t *wi,
 #undef	ISSET
 #undef	ASSIGN
 #undef	EQ
+#undef	SUBSET
 #undef	STATEVARS
 #undef	STATESETUP
 #undef	STATETEARDOWN
@@ -165,6 +177,7 @@ xmbrtowc_dummy(wint_t *wi,
 #define	ISSET(v, n)	((v)[n])
 #define	ASSIGN(d, s)	memcpy(d, s, m->g->nstates)
 #define	EQ(a, b)	(memcmp(a, b, m->g->nstates) == 0)
+#define	SUBSET(a, b)	rx_subset(a, b, m->g->nstates)	/* dialectsh */
 #define	STATEVARS	long vn; char *space
 #define	STATESETUP(m, nv)	{ (m)->space = malloc((nv)*(m)->g->nstates); \
 				if ((m)->space == NULL) return(REG_ESPACE); \
@@ -210,6 +223,7 @@ xmbrtowc_dummy(wint_t *wi,
 #undef	ISSET
 #undef	ASSIGN
 #undef	EQ
+#undef	SUBSET
 #undef	STATEVARS
 #undef	STATESETUP
 #undef	STATETEARDOWN
@@ -228,6 +242,7 @@ xmbrtowc_dummy(wint_t *wi,
 #define	ISSET(v, n)	(((v) & ((unsigned long)1 << (n))) != 0)
 #define	ASSIGN(d, s)	((d) = (s))
 #define	EQ(a, b)	((a) == (b))
+#define	SUBSET(a, b)	(((a) & ~(b)) == 0)
 #define	STATEVARS	long dummy
 #define	STATESETUP(m, n)
 #define	STATETEARDOWN(m)

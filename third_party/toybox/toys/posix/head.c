@@ -99,20 +99,34 @@ static void do_head(int fd, char *name)
 }
 
 // (dialectsh: the value given to -n/--lines (c 'n') or -c/--bytes, last one wins,
-// is -0 or -00...: GNU's "all but the last 0", which is everything)
+// is -0, -00 or -0 with a multiplier GNU knows (-0K, -0b): GNU's "all but the
+// last 0", which is everything; the letter may follow others in one word, as -qn -0.
+// The value is already read as 0, so its digits are zeros)
 static int head_negzero(char c, char *lng)
 {
-  char **a, *v = 0, *s;
+  char **a, *v = 0, *s, *f;
   int ll = strlen(lng);
 
   for (a = toys.argv+1; *a && strcmp(*a, "--"); a++) {
     s = 0;
-    if (**a=='-' && (*a)[1]==c) s = (*a)[2] ? *a+2 : a[1];
-    else if (!strncmp(*a, "--", 2) && !strncmp(*a+2, lng, ll))
+    if (**a=='-' && (*a)[1]!='-') {
+      // the first letter that takes a value: its value is the rest of the
+      // word or the next argument
+      for (f = *a+1; *f && *f!='n' && *f!='c'; f++);
+      if (*f) {
+        s = f[1] ? f+1 : a[1];
+        if (*f!=c) s = 0;
+        if (!f[1] && a[1]) a++;
+      }
+    } else if (!strncmp(*a, "--", 2) && !strncmp(*a+2, lng, ll)) {
       s = (*a)[2+ll]=='=' ? *a+3+ll : (*a)[2+ll] ? 0 : a[1];
+      if (s && s==a[1]) a++;
+    }
     if (s) v = s;
   }
-  return v && *v=='-' && v[1] && strspn(v+1, "0")==strlen(v+1);
+  if (!v || *v!='-' || v[1]!='0') return 0;
+  v += 1+strspn(v+1, "0");
+  return !*v || (!v[1] && strchr("bkKmMGTPE", *v));
 }
 
 void head_main(void)

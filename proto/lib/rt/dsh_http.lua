@@ -147,7 +147,7 @@ return function(M)
     local first = true
     for line in raw:gmatch("([^\r\n]*)\r?\n") do
       if first then reason = line:match("^HTTP/%S+%s+%d+%s*(.*)$") or "" first = false
-      elseif line ~= "" then local n, v = line:match("^([^:]+):%s*(.-)%s*$") if n then local p = newlist() p.n = 2 p[1] = n:lower() p[2] = v l.n = l.n + 1 l[l.n] = p end end end
+      elseif line ~= "" then local n, v = line:match("^([^:]+):%s*(.*)$") if n then v = v:sub(1, (v:find("%S%s*$")) or 0) local p = newlist() p.n = 2 p[1] = n:lower() p[2] = v l.n = l.n + 1 l[l.n] = p end end end
     return l, reason end
   local function header(l, name) for i = 1, l.n do if l[i][1] == name then return l[i][2] end end end
   -- the headers of the final response are in (streamed transfers stop there)

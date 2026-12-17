@@ -268,24 +268,21 @@ local function int64(n, what)
 M.int64 = int64
 -- text -> the exact number: the compiler's reader for literals (lib/pure/numtext.lua, from the host), so a literal and its
 -- text read alike; the bounds are on the reduced value
--- text shaped as a decimal, s:find("^%s*[+-]?[%d.]+[eE]?[+-]?%d*%s*$") without the backtracking over a long run of digits
-function M.numshape(t) local i = #t:match("^%s*[+-]?[%d.]*") + 1 if i == #t:match("^%s*[+-]?") + 1 then return false end
-  if t:find("^[eE]", i) then i = i + 1 end i = i + #t:match("^[+-]?%d*", i) return t:find("^%s*$", i) ~= nil end
+-- text shaped as a number, whatever its size (and a/0 too): the grammar of lib/pure/numtext.lua's shape, which M.parse
+-- and the compiler's hints read too
+-- (the reader, asked for on first use)
+function NT.text() local X = NT.reader or host.numtext() NT.reader = X return X end
+function M.numshape(t) return NT.text().shape(t) ~= nil end
+-- -> the value, or nil and whether the text reads as a number all the same, one too large or too small to keep exactly
+-- ("1e20", "1e400", 99999999999999999999/3): such text is still a number to '+' and '==' (spec/10); a/0 is none
 function M.parse(t)
   -- an Int as Lua reads it (-2^63 too, whose magnitude no fraction holds); one past 64 bits Lua reads as a Double
   local w = t:match("^%s*([+-]?%d+)%s*$") if w then local n = tonumber(w) if mtype(n) == "integer" then return n end end
-  local X = NT.reader or host.numtext() NT.reader = X   -- asked for on first use
-  local sg, a, b = t:match("^%s*([+-]?)(%d+)/(%d+)%s*$")
-  if sg then local p, q = X.fraction(a, b, sg == "-") if not p then return nil end return ratio(sg == "-", p, q) end
-  -- the mantissa, then the exponent, each part read once: one pattern with three optional digit runs would try every
-  -- way to share a long run of digits among them (cubic time on "000…0X")
-  local sign = t:match("^%s*([+-]?)") local i = #t:match("^%s*[+-]?") + 1
-  local ip = t:match("^%d*", i) i = i + #ip
-  local fr = "" if t:byte(i) == 46 then fr = t:match("^%d*", i + 1) i = i + 1 + #fr end
-  local ex = "" if t:find("^[eE]", i) then ex = t:match("^[+-]?%d*", i + 1) i = i + 1 + #ex
-    if ex == "" or ex == "+" or ex == "-" then return nil end end
-  if ip .. fr == "" or not t:find("^%s*$", i) then return nil end
-  local p, q = X.decimal(ip, fr, ex, sign == "-") if not p then return nil end
+  local X = NT.text()
+  local k, sign, a, b, ex = X.shape(t)
+  if k == "fraction" then local p, q = X.fraction(a, b, sign == "-") if not p then return nil, b:find("[1-9]") ~= nil end return ratio(sign == "-", p, q) end
+  if not k then return nil end
+  local p, q = X.decimal(a, b, ex, sign == "-") if not p then return nil, true end
   return ratio(sign == "-", p, q) end
 -- (op nil: -2^63 where an exact result needs its fraction form)
 function numover(op, a, b, rat)
@@ -478,7 +475,7 @@ do -- Char methods (dsh has no Char: a character is a one-character string), equ
   L.equals = "a == b" L.zipWithNext = "windowed(2) (lists of two)" L.foldRight = "reversed().fold(start) { acc, x -> … }"
   L.filterIndexed = "indices.filter { p(it, xs[it]) }.map { xs[it] }" L.single = "first(), after assert(xs.size == 1)"
   L.takeWhile = "a loop that breaks: for (x in xs) { if (!p(x)) break; out.add(x) }" L.dropWhile = "drop(xs.indices.firstOrNull { !p(xs[it]) } ?: xs.size)"
-  Mp.equals = "a == b" Mp.any = "entries.any { }" Mp.all = "entries.all { }" Mp.filterKeys = "filter { k, v -> p(k) }" Mp.filterValues = "filter { k, v -> p(v) }"
+  Mp.equals = "a == b" Mp.any = "entries.any { }" Mp.all = "entries.all { }" Mp.none = "entries.none { }" Mp.filterKeys = "filter { k, v -> p(k) }" Mp.filterValues = "filter { k, v -> p(v) }"
 end
 -- a Groovy or Kotlin name's dialectsh spelling, else the closest member name ("did you mean")
 local function othername(n, k)
@@ -677,16 +674,22 @@ function M.classvars(cid) local c = CLS[cid] return c and c.vars or "" end
 function D.rec(cls, cid, vars, keys, ...) regclass(cid, vars, keys.ty) local m = newmap() for i, k in ipairs(keys) do put(m, k, (select(i, ...))) end m.cls, m.cid = cls, cid return m end
 -- a hoisted function that uses top-level vals: a stub until the line that gives the last of them its value has run
 local EARLY = setmetatable({}, {__mode = "k"})
+-- (the stub and D.define's are the function to a map's method and a declared type: M.fnlike)
 function D.early(n, dep, line, fn) local e = {fn = fn}
   local function stub(...) if e.ok then return e.fn(...) end fail("'" .. n .. "' is called before line " .. line .. " has run: it uses '" .. dep .. "', which gets its value there") end
-  EARLY[stub] = e return stub end
+  EARLY[stub] = e return M.fnlike(stub, fn) end
 -- a function of a block named by another before its definition: called before the definition has run, an error
 -- (__d.define fills it in: a value taken before is the function afterwards, and === holds)
 local LATER = setmetatable({}, {__mode = "k"})
-function D.notyet(n, line) local e = {}
+-- (need, np: the arguments a call must give and the parameters, so a declared function type and a map's method see
+-- them before the definition has run)
+function D.notyet(n, line, need, np) local e = {}
   local function stub(...) if e.fn then return e.fn(...) end fail("'" .. n .. "' is called before its definition" .. (line and " on line " .. line or "") .. " has run") end
-  LATER[stub] = e return stub end
-function D.define(stub, fn) LATER[stub].fn = fn return stub end
+  LATER[stub] = e
+  if need then D.need(stub, need) end
+  if np == 1 then D.itl(stub) end
+  return stub end
+function D.define(stub, fn) LATER[stub].fn = fn return M.fnlike(stub, fn) end
 function D.ready(f) local e = EARLY[f] if e then e.ok = true end return f end   -- the same function before and after: === holds
 function D.same(a, b) return rawequal(a, b) and mtype(a) == mtype(b) end   -- 1 === 1.0 is false (Lua's raw equality is by value)
 -- null is no Boolean either: a missing key or a misspelled option would be a quiet "no"
@@ -715,8 +718,10 @@ function NT.join(a, b) if b == nil then fail("'+' joins text with null; to show 
 -- this number (a template refuses a fraction with no decimal form)
 -- (the conversion of text s that reads as the number v)
 function NT.textnum(s, v) return not isint(v) and "s.toRational()" or s:find("^[+-]?%d+$") and "s.toInt()" or s:find("^%s*[+-]?%d+%s*$") and "s.trim().toInt()" or "s.toRational()" end
+-- (v nil: text too large or small to read exactly, whose sum is a Double's; a fraction has none)
 function NT.plusway(a, b, v)
-  return "for the sum, if it fits, write " .. NT.textnum(a, v) .. " + n; to join write " .. (M.finite(b) and "\"$s$n\" or " or "") .. "s + n.toString()" end
+  return (v ~= nil and "for the sum, if it fits, write " .. NT.textnum(a, v) .. " + n; " or a:find("/", 1, true) and "" or "for an approximate sum write s.toDouble() + n; ")
+    .. "to join write " .. (M.finite(b) and "\"$s$n\" or " or "") .. "s + n.toString()" end
 function D.add(a, b)
   if mtype(a) == "integer" and mtype(b) == "integer" then local r = a + b
     if (a ~ r) & (b ~ r) >= 0 then return r end return numover("+", a, b) end
@@ -729,13 +734,15 @@ function D.add(a, b)
   if ta == "table" then local s = OBJ[getmetatable(a)] if s and s.add then return s.add(a, b) end end
   if tb == "string" and ta ~= "string" and not islist(a) then   -- Kotlin's rule (a list on the left appends it): text joins only with a string on the left
     fail("'+' cannot join " .. kind(a) .. " and a string; " .. (a == nil and "to show the word null write x.toString() + s, if nothing is meant (x ?: \"\") + s"
-      or "to join in this order write x.toString() + s" .. (M.finite(a) and " or \"$x$s\"" or "") .. (function() local v = isnum(a) and M.parse(b)
-        if v ~= nil and v ~= false then return "; for the sum, if it fits, write x + " .. NT.textnum(b, v) end return "" end)())) end
+      or "to join in this order write x.toString() + s" .. (M.finite(a) and " or \"$x$s\"" or "") .. (function() if not isnum(a) then return "" end local v, big = M.parse(b)
+        if v ~= nil then return "; for the sum, if it fits, write x + " .. NT.textnum(b, v) end
+        if big and not b:find("/", 1, true) then return "; for an approximate sum write x + s.toDouble()" end return "" end)())) end
   if ta == "string" then
     -- text that reads as a number, plus a number: a command's "8" + 1 would be "81" quietly; a string literal too
     -- ("10" + 5), so that naming the text changes nothing
-    local v = isnum(b) and M.parse(a) if v ~= nil and v ~= false then local t = #a > 40 and a:sub(1, 37) .. "..." or a
-      fail("'+' joins the text \"" .. t .. "\" with " .. str(b) .. ", giving \"" .. t .. str(b) .. "\"; " .. NT.plusway(a, b, v)) end
+    local v, big if isnum(b) then v, big = M.parse(a) end if v ~= nil or big then local t = #a > 40 and a:sub(1, 37) .. "..." or a
+      -- (a fraction with no decimal form is not joined either: NT.join refuses it)
+      fail("'+' " .. (M.finite(b) and "joins the text \"" .. t .. "\" with " .. str(b) .. ", giving \"" .. t .. str(b) .. "\"; " or "between the text \"" .. t .. "\" and " .. str(b) .. ", a fraction with no decimal form: ") .. NT.plusway(a, b, v)) end
     return NT.join(a, b) end
   if islist(a) then local o = newlist(a.n) for i = 1, a.n do o[i] = a[i] end
     if islist(b) then for i = 1, b.n do o[o.n + i] = b[i] end o.n = o.n + b.n else o.n = o.n + 1 o[o.n] = b end return o end
@@ -868,8 +875,8 @@ local function mixed(a, b, how, strict)
   local s, n = a, b if type(s) ~= "string" then s, n = b, a end
   if type(s) ~= "string" or not isnum(n) then return false end
   local t = #s > 40 and s:sub(1, 37) .. "..." or s
-  local v = M.parse(s)
-  if strict and v ~= nil then fail((how or "'=='") .. " compares the text \"" .. t .. "\" with the number " .. str(n) .. ", which are never equal in dialectsh script (text is not read as a number): for the number write s.toInt() or s.toRational(), for the text n.toString()") end
+  local v, big = M.parse(s)
+  if strict and (v ~= nil or big) then fail((how or "'=='") .. " compares the text \"" .. t .. "\" with the number " .. str(n) .. ", which are never equal in dialectsh script (text is not read as a number): " .. (v ~= nil and "for the number write s.toInt() or s.toRational(), " or not s:find("/", 1, true) and "for the number write s.toDouble() (approximate), " or "") .. "for the text n.toString()") end
   if v == nil or not eq(v, n) then return false end
   fail((how or "'=='") .. " compares the text \"" .. t .. "\" with the number " .. str(n) .. ", which differ in dialectsh script (text is not read as a number); for the number write s.toInt() or s.toRational(), for the text s == \"" .. t .. "\"") end
 -- the compiler's fast path, when a raw == said no
@@ -1134,6 +1141,12 @@ do local cache = {}
       end
     end
     local np, rt = #t.a - 1, t.a[#t.a]
+    -- a lambda with more parameters than the type: a call would leave the last ones null, a map's method would give
+    -- it the entry and a null
+    local need = type(f) == "function" and M.needs(f)
+    if need and need > np then fail(what .. " is declared " .. tname(t) .. ", but its value is a function of " .. (need == 1 and "one parameter" or need .. " parameters") .. ", and the type gives "
+      .. (np == 0 and "none" or np == 1 and "one" or np) .. "; declare the type with " .. (need == 1 and "one" or need) .. ", or give the function "
+      .. (np == 0 and "none: { … }" or np == 1 and "one: { x -> … }" or np)) end
     local wrapa for i = 1, np do if t.a[i].wrap then wrapa = true end end
     local function call(...)
       local args = wrapa and table.pack(...)
@@ -1147,7 +1160,7 @@ do local cache = {}
       if rt.wrap then return wrap(r, rt, "the result of " .. what) end
       return r end
     if element then checked[call] = {signature = t.wrap, previous = checked[f]} end
-    return call end
+    return M.fnlike(call, f, np) end
   function D.ty(v, s, what)
     local t = cache[s] if not t then t = parse(s) cache[s] = t end
     local good, part, x = ok(v, t)
@@ -1164,7 +1177,9 @@ function D.throw(x)
   local s, l = where()
   error(setmetatable({value = x, where = s and s .. ":" .. l}, THROWN), 0) end
 -- abs, min, max, pow: integers stay integers, and overflow is an error as in '+'
-function D.abs(x) num(x, "abs") if mtype(x) == "integer" and x == MININT then numover("abs", x) end if ncmp(x, 0) == -1 then return D.neg(x) end return x end
+function D.abs(x) num(x, "abs") if mtype(x) == "integer" and x == MININT then numover("abs", x) end if ncmp(x, 0) == -1 then return D.neg(x) end
+  -- (-0.0: its sign goes too, as Kotlin's abs)
+  if x == 0 and mtype(x) == "float" then return 0.0 end return x end
 -- min and max with NaN are NaN, as Kotlin's (a failed calculation is not hidden)
 function D.min(a, b, ...) num(a, "min") num(b, "min") if select("#", ...) > 0 then fail("min takes two numbers; for a list write xs.min()") end
   if a ~= a then return a elseif b ~= b then return b end if D.cmp("<", b, a) then return b end return a end
@@ -1253,9 +1268,9 @@ function LM.isEmpty(l) return l.n == 0 end
 function LM.asSequence(l) return M.ext("dseq").oflist(l) end
 function LM.isNotEmpty(l) return l.n > 0 end
 -- first/last/firstOrNull take a predicate as in Kotlin (first { it > 1 })
-function LM.first(l, f) if f ~= nil then fn(f, "first") for i = 1, l.n do if D.b(f(l[i])) then return l[i] end end fail("first { }: no element matches") end
+function LM.first(l, f) if f ~= nil then f = NT.watch(l, fn(f, "first"), "first") for i = 1, l.n do if D.b(f(l[i])) then return l[i] end end fail("first { }: no element matches") end
   if l.n == 0 then fail("first() of an empty list") end return l[1] end
-function LM.last(l, f) if f ~= nil then fn(f, "last") for i = l.n, 1, -1 do if D.b(f(l[i])) then return l[i] end end fail("last { }: no element matches") end
+function LM.last(l, f) if f ~= nil then f = NT.watch(l, fn(f, "last"), "last") for i = l.n, 1, -1 do if D.b(f(l[i])) then return l[i] end end fail("last { }: no element matches") end
   if l.n == 0 then fail("last() of an empty list") end return l[l.n] end
 -- A result with duplicate columns has a size but no row slots. Guard each read here, including reads
 -- by list operations and nested serializers. Ordinary lists can still have null elements.
@@ -1265,7 +1280,7 @@ function M.nodup(l, what) if l.dup ~= nil then fail(M.dupcol(l.dup, what)) end e
 function LIST.__index(l, i)
   if type(i) == "number" and rawget(l, "dup") and i >= 1 and i <= l.n then fail(M.dupcol(l.dup, "reading a row")) end
   return nil end
-function LM.firstOrNull(l, f) if l.rows then M.nodup(l, "firstOrNull()") end if f ~= nil then fn(f, "firstOrNull") for i = 1, l.n do if D.b(f(l[i])) then return l[i] end end return nil end return l[1] end
+function LM.firstOrNull(l, f) if l.rows then M.nodup(l, "firstOrNull()") end if f ~= nil then f = NT.watch(l, fn(f, "firstOrNull"), "firstOrNull") for i = 1, l.n do if D.b(f(l[i])) then return l[i] end end return nil end return l[1] end
 function LM.get(l, i) return l[idx0(i, l.n)] end
 -- the rows of a sql { } expression (l.rows): one() the only row, scalar() the only value of the only row (spec/16 §6.7)
 do local function onerow(l, what)
@@ -1297,8 +1312,20 @@ function LM.addAll(l, ...)
   local p = at0(l, i, "addAll") for j = l.n, p, -1 do l[j + x.n] = l[j] end for k = 1, x.n do l[p + k - 1] = x[k] end l.n = l.n + x.n return x.n > 0 end
 -- remove(x): the first x, true when there was one; removeAll / retainAll / removeIf: by a predicate or the elements of a list
 function LM.remove(l, x) local i = LM.indexOf(l, x) if i < 0 then return false end LM.removeAt(l, i) return true end
+-- a list or map that a lambda changed while a method went through it (another name for it: xs.map { xs.clear(); it }):
+-- an error at once, as Kotlin's ConcurrentModificationException, never a skipped element, a null or a lost one. The
+-- size alone misses a removal and an insertion together, so the removal count too (M.removed)
+function NT.moved(o, n, removals) return o.removals ~= removals or (o.n or #o.k) ~= n end
+local function grew(o, n, removals, what) if NT.moved(o, n, removals) then fail(("the %s changed size inside a loop over it, so an element would be skipped or seen twice (Kotlin throws); loop over a copy: %s"):format(what, what == "list" and "l.toList().forEach { }" or "m.keys.forEach { }")) end end
+-- f as method calls it on the elements of o: checked after each call
+function NT.movedfail(o, method) fail(method .. ": the lambda added or removed elements of the " .. (o.n and "list" or "map") .. " while " .. method .. " went through it; change a copy, or collect the changes and apply them after") end
+function NT.watch(o, f, method) local n, removals = o.n or #o.k, o.removals
+  return function(...) local r = f(...)
+    if NT.moved(o, n, removals) then NT.movedfail(o, method) end
+    return r end end
+M.moved = NT.moved
 local function keepif(l, f, keep, what)
-  local test if type(f) == "function" then test = function(x) return D.b(f(x)) end
+  local test if type(f) == "function" then local g = NT.watch(l, f, what) test = function(x) return D.b(g(x)) end
   else local m = tolist(f) if not islist(m) then fail(what .. " needs a function { } or a list, not " .. kind(f)) end local S = M.newset() for i = 1, m.n do M.setadd(S, m[i]) end test = function(x) return M.sethas(S, x) end end
   -- every decision first, so a predicate that throws leaves the list as it was; d: one bit an element (kept)
   local n0 = l.n local d = {} for i = 1, n0 do local w = (i - 1) >> 6 if test(l[i]) == keep then d[w] = (d[w] or 0) | (1 << ((i - 1) & 63)) end end
@@ -1318,16 +1345,15 @@ function LM.clear(l) if l.n > 0 then M.removed(l) end for i = 1, l.n do l[i] = n
 function LM.contains(l, x) return D.has(l, x, "contains()") end
 function LM.indexOf(l, x) for i = 1, l.n do if eq(l[i], x) then return i - 1 end end
   if type(x) == "string" or isnum(x) then for i = 1, l.n do mixed(l[i], x, "indexOf") end end return -1 end
-function LM.map(l, f) fn(f, "map") local o = newlist(l.n) for i = 1, l.n do o[i] = f(l[i]) end return o end
-function LM.mapIndexed(l, f) fn(f, "mapIndexed") local o = newlist(l.n) for i = 1, l.n do o[i] = f(i - 1, l[i]) end return o end
-function LM.filter(l, f) fn(f, "filter") local o = newlist() for i = 1, l.n do if D.b(f(l[i])) then o.n = o.n + 1 o[o.n] = l[i] end end return o end
-local function grew(o, n, removals, what) if o.removals ~= removals or (o.n or #o.k) ~= n then fail(("the %s changed size inside a loop over it, so an element would be skipped or seen twice (Kotlin throws); loop over a copy: %s"):format(what, what == "list" and "l.toList().forEach { }" or "m.keys.forEach { }")) end end
+function LM.map(l, f) f = NT.watch(l, fn(f, "map"), "map") local o = newlist(l.n) for i = 1, l.n do o[i] = f(l[i]) end return o end
+function LM.mapIndexed(l, f) f = NT.watch(l, fn(f, "mapIndexed"), "mapIndexed") local o = newlist(l.n) for i = 1, l.n do o[i] = f(i - 1, l[i]) end return o end
+function LM.filter(l, f) f = NT.watch(l, fn(f, "filter"), "filter") local o = newlist() for i = 1, l.n do if D.b(f(l[i])) then o.n = o.n + 1 o[o.n] = l[i] end end return o end
 function LM.forEach(l, f) fn(f, "forEach") local n, removals = l.n, l.removals for i = 1, n do grew(l, n, removals, "list") f(l[i]) end grew(l, n, removals, "list") end
 function LM.forEachIndexed(l, f) fn(f, "forEachIndexed") local n, removals = l.n, l.removals for i = 1, n do grew(l, n, removals, "list") f(i - 1, l[i]) end grew(l, n, removals, "list") end
-function LM.any(l, f) if f ~= nil and type(f) ~= "function" then fail("any needs a function { … }: for an element write any { it == " .. str(f) .. " }, or x in xs") end for i = 1, l.n do if f == nil or D.b(f(l[i])) then return true end end return false end
-function LM.all(l, f) fn(f, "all") for i = 1, l.n do if not D.b(f(l[i])) then return false end end return true end
-function LM.count(l, f) if f == nil then return l.n end if type(f) ~= "function" then fail("count needs a function { … }: for how many are " .. str(f) .. " write count { it == " .. str(f) .. " }") end local c = 0 for i = 1, l.n do if D.b(f(l[i])) then c = c + 1 end end return c end
-function LM.find(l, f) fn(f, "find") for i = 1, l.n do if D.b(f(l[i])) then return l[i] end end return nil end
+function LM.any(l, f) if f ~= nil and type(f) ~= "function" then fail("any needs a function { … }: for an element write any { it == " .. str(f) .. " }, or x in xs") end if f then f = NT.watch(l, f, "any") end for i = 1, l.n do if f == nil or D.b(f(l[i])) then return true end end return false end
+function LM.all(l, f) f = NT.watch(l, fn(f, "all"), "all") for i = 1, l.n do if not D.b(f(l[i])) then return false end end return true end
+function LM.count(l, f) if f == nil then return l.n end if type(f) ~= "function" then fail("count needs a function { … }: for how many are " .. str(f) .. " write count { it == " .. str(f) .. " }") end f = NT.watch(l, f, "count") local c = 0 for i = 1, l.n do if D.b(f(l[i])) then c = c + 1 end end return c end
+function LM.find(l, f) f = NT.watch(l, fn(f, "find"), "find") for i = 1, l.n do if D.b(f(l[i])) then return l[i] end end return nil end
 -- sum, sumOf, average: exact terms add in wide numbers, so only the result must fit ([n, n, -n].sum() and [n, n].average()
 -- for n near 2^62 are n); with a Double among the terms, '+' in order, as Kotlin sums. -> the sum, or with div the sum / div
 do local function bgcd(a, b)                        -- a, b > 0 (wide): binary gcd
@@ -1377,7 +1403,7 @@ function NT.widesum(t, n, what, div)
   for i = 1, n do add(t[i]) end
   return result(div) end
 end
-function LM.sumOf(l, f) fn(f, "sumOf") local t = {} for i = 1, l.n do t[i] = num(f(l[i]), "sumOf") end return NT.widesum(t, l.n, "sumOf") end
+function LM.sumOf(l, f) f = NT.watch(l, fn(f, "sumOf"), "sumOf") local t = {} for i = 1, l.n do t[i] = num(f(l[i]), "sumOf") end return NT.widesum(t, l.n, "sumOf") end
 function LM.sum(l) local t = {} for i = 1, l.n do t[i] = num(l[i], "sum") end return NT.widesum(t, l.n, "sum") end
 -- joinToString(sep, prefix, postfix) { transform }, as in Kotlin (the lambda is the last argument); the three also by
 -- name: joinToString(prefix = "[", postfix = "]") (spec/16 L1)
@@ -1398,7 +1424,9 @@ function M.join(pull, ...)
   while true do local ok, x = pull() if not ok then break end if f then x = f(x) end i = i + 1 local s = str(x) t[i] = s
     size = size + #s + #sep room(size, "joinToString") end
   return pre .. concat(t, sep) .. post end
-function LM.joinToString(l, ...) local i = 0 return M.join(function() if i < l.n then i = i + 1 return true, l[i] end end, ...) end
+-- (the transform may not change l: checked before each element and at the end, as NT.watch checks)
+function LM.joinToString(l, ...) local i, n, removals = 0, l.n, l.removals
+  return M.join(function() if NT.moved(l, n, removals) then NT.movedfail(l, "joinToString") end if i < n then i = i + 1 return true, l[i] end end, ...) end
 -- M.sumpull: sumOf over pull(), a running exact sum (NT.sumacc), so a long Sequence is not kept
 function M.sumpull(pull, f, what) fn(f, what) local add, result = NT.sumacc(what)
   while true do local ok, x = pull() if not ok then break end add(num(f(x), what)) end
@@ -1427,8 +1455,8 @@ local function extreme(l, op, what, f) if l.n == 0 then fail(what .. " of an emp
 M.keylt = keylt
 function LM.max(l) return extreme(l, ">", "max") end
 function LM.min(l) return extreme(l, "<", "min") end
-function LM.maxBy(l, f) fn(f, "maxBy") return extreme(l, ">", "maxBy", f) end
-function LM.minBy(l, f) fn(f, "minBy") return extreme(l, "<", "minBy", f) end
+function LM.maxBy(l, f) return extreme(l, ">", "maxBy", NT.watch(l, fn(f, "maxBy"), "maxBy")) end
+function LM.minBy(l, f) return extreme(l, "<", "minBy", NT.watch(l, fn(f, "minBy"), "minBy")) end
 -- sorting (spec/16 §6.6): a stable merge sort of the indexes 1..n; before(i, j): element i goes before element j.
 -- A tie keeps the left run's element first, so equal keys keep their order
 function M.msort(n, before)
@@ -1452,11 +1480,11 @@ function M.keyorder(k, n, desc)
   if desc then return M.msort(n, function(i, j) return keylt(k[j], k[i]) end) end
   return M.msort(n, function(i, j) return keylt(k[i], k[j]) end) end
 -- the elements of l in a fixed snapshot: a selector or comparator may change l, the sort does not see it
-function M.snap(l) local t = {n = l.n} for i = 1, l.n do t[i] = l[i] end return t end
+function M.snap(l) local t = {n = l.n, removals = l.removals} for i = 1, l.n do t[i] = l[i] end return t end
 -- the snapshot s in the order p -> a new list, or back into l for the in-place sorts; a lambda that added or removed
 -- elements of l while it was being sorted is an error (Kotlin's ConcurrentModificationException), not a mixed list
 function M.permute(s, p, into, what)
-  if into then if into.n ~= s.n then fail(what .. ": the lambda changed the size of the list while it was being sorted; sort a copy (sortedBy, sortedWith)") end
+  if into then if NT.moved(into, s.n, s.removals) then fail(what .. ": the lambda added or removed elements of the list while it was being sorted; sort a copy (sortedBy, sortedWith)") end
     for i = 1, s.n do into[i] = s[p[i]] end return into end
   local o = newlist(s.n) for i = 1, s.n do o[i] = s[p[i]] end return o end
 local function sortcopy(l, key, desc, into, what)
@@ -1484,26 +1512,26 @@ function LM.shuffle(l, r) M.ext("drandom").shuffle(l, r) end
 -- more of Kotlin's list functions, the ones scripts reach for
 function LM.sortedDescending(l) return sortcopy(l, nil, true, nil, "sortedDescending") end
 function LM.sortedByDescending(l, f) return sortcopy(l, fn(f, "sortedByDescending"), true, nil, "sortedByDescending") end
-function LM.groupBy(l, f) fn(f, "groupBy") local o = newmap() for i = 1, l.n do local k = f(l[i]) local g = mget(o, k)
+function LM.groupBy(l, f) f = NT.watch(l, fn(f, "groupBy"), "groupBy") local o = newmap() for i = 1, l.n do local k = f(l[i]) local g = mget(o, k)
   if g == nil then g = newlist() put(o, k, g) end g.n = g.n + 1 g[g.n] = l[i] end return o end
-function LM.associateBy(l, f) fn(f, "associateBy") local o = newmap() for i = 1, l.n do put(o, f(l[i]), l[i]) end return o end
-function LM.associateWith(l, f) fn(f, "associateWith") local o = newmap() for i = 1, l.n do put(o, l[i], f(l[i])) end return o end
-function LM.fold(l, init, f) fn(f, "fold") local a = init for i = 1, l.n do a = f(a, l[i]) end return a end
-function LM.reduce(l, f) fn(f, "reduce") if l.n == 0 then fail("reduce of an empty list; use fold(start) { … }") end local a = l[1] for i = 2, l.n do a = f(a, l[i]) end return a end
+function LM.associateBy(l, f) f = NT.watch(l, fn(f, "associateBy"), "associateBy") local o = newmap() for i = 1, l.n do put(o, f(l[i]), l[i]) end return o end
+function LM.associateWith(l, f) f = NT.watch(l, fn(f, "associateWith"), "associateWith") local o = newmap() for i = 1, l.n do put(o, l[i], f(l[i])) end return o end
+function LM.fold(l, init, f) f = NT.watch(l, fn(f, "fold"), "fold") local a = init for i = 1, l.n do a = f(a, l[i]) end return a end
+function LM.reduce(l, f) f = NT.watch(l, fn(f, "reduce"), "reduce") if l.n == 0 then fail("reduce of an empty list; use fold(start) { … }") end local a = l[1] for i = 2, l.n do a = f(a, l[i]) end return a end
 local function addall(o, x, what) if getmetatable(x) == RANGE then x = tolist(x) end if not islist(x) then fail(what .. " needs lists, not " .. kind(x)) end for j = 1, x.n do o.n = o.n + 1 o[o.n] = x[j] end end
-function LM.flatMap(l, f) fn(f, "flatMap") local o = newlist() for i = 1, l.n do addall(o, f(l[i]), "flatMap") end return o end
+function LM.flatMap(l, f) f = NT.watch(l, fn(f, "flatMap"), "flatMap") local o = newlist() for i = 1, l.n do addall(o, f(l[i]), "flatMap") end return o end
 function LM.flatten(l) local o = newlist() for i = 1, l.n do addall(o, l[i], "flatten") end return o end
 function LM.zip(l, m) m = tolist(m) if not islist(m) then fail("zip needs a list, not " .. kind(m)) end
   local n = math.min(l.n, m.n) local o = newlist(n) for i = 1, n do o[i] = L(l[i], m[i]) end return o end
-function LM.none(l, f) if f ~= nil then fn(f, "none") end for i = 1, l.n do if f == nil or D.b(f(l[i])) then return false end end return true end
-function LM.partition(l, f) fn(f, "partition") local y, n = newlist(), newlist()
+function LM.none(l, f) if f ~= nil then f = NT.watch(l, fn(f, "none"), "none") end for i = 1, l.n do if f == nil or D.b(f(l[i])) then return false end end return true end
+function LM.partition(l, f) f = NT.watch(l, fn(f, "partition"), "partition") local y, n = newlist(), newlist()
   for i = 1, l.n do local t = D.b(f(l[i])) and y or n t.n = t.n + 1 t[t.n] = l[i] end return L(y, n) end
 function LM.chunked(l, k) count(k, "chunked") if k == 0 then fail("chunked needs a size of 1 or more") end
   local o, c = newlist(), nil for i = 1, l.n do if not c or c.n == k then c = newlist() o.n = o.n + 1 o[o.n] = c end c.n = c.n + 1 c[c.n] = l[i] end return o end
-function LM.mapNotNull(l, f) fn(f, "mapNotNull") local o = newlist() for i = 1, l.n do local v = f(l[i]) if v ~= nil then o.n = o.n + 1 o[o.n] = v end end return o end
+function LM.mapNotNull(l, f) f = NT.watch(l, fn(f, "mapNotNull"), "mapNotNull") local o = newlist() for i = 1, l.n do local v = f(l[i]) if v ~= nil then o.n = o.n + 1 o[o.n] = v end end return o end
 -- Kotlin's filterNotNull(): the elements that are not null
 function LM.filterNotNull(l) local o = newlist() for i = 1, l.n do local v = l[i] if v ~= nil then o.n = o.n + 1 o[o.n] = v end end return o end
-function LM.filterNot(l, f) fn(f, "filterNot") local o = newlist() for i = 1, l.n do if not D.b(f(l[i])) then o.n = o.n + 1 o[o.n] = l[i] end end return o end
+function LM.filterNot(l, f) f = NT.watch(l, fn(f, "filterNot"), "filterNot") local o = newlist() for i = 1, l.n do if not D.b(f(l[i])) then o.n = o.n + 1 o[o.n] = l[i] end end return o end
 function LM.sortedBy(l, f) return sortcopy(l, fn(f, "sortedBy"), false, nil, "sortedBy") end
 function LM.take(l, n) count(n, "take") local o = newlist() for i = 1, math.min(n, l.n) do o.n = i o[i] = l[i] end return o end
 function LM.drop(l, n) count(n, "drop") local o = newlist() for i = math.min(n, l.n) + 1, l.n do o.n = o.n + 1 o[o.n] = l[i] end return o end
@@ -1519,9 +1547,9 @@ function LM.windowed(l, k, step, partial) count(k, "windowed") step = step == ni
   if partial ~= nil and type(partial) ~= "boolean" then fail("windowed: the third argument (partial windows) is true or false, not " .. kind(partial)) end
   local o = newlist() for i = 1, partial and l.n or l.n - k + 1, step do local w = newlist() for j = i, k > l.n - i and l.n or i + k - 1 do w.n = w.n + 1 w[w.n] = l[j] end o.n = o.n + 1 o[o.n] = w end return o end
 -- associate { [k, v] } (Kotlin's associate { k to v }: dsh has no pairs, so the lambda gives a list of two)
-function LM.associate(l, f) fn(f, "associate") local o = newmap()
+function LM.associate(l, f) f = NT.watch(l, fn(f, "associate"), "associate") local o = newmap()
   for i = 1, l.n do local p = f(l[i]) if not islist(p) or p.n ~= 2 then fail("associate { } gives a list of two, [key, value], not " .. kind(p)) end put(o, p[1], p[2]) end return o end
-function LM.distinctBy(l, f) fn(f, "distinctBy") local seen, o = M.newset(), newlist()
+function LM.distinctBy(l, f) f = NT.watch(l, fn(f, "distinctBy"), "distinctBy") local seen, o = M.newset(), newlist()
   for i = 1, l.n do local k = f(l[i]) if not M.sethas(seen, k, "distinctBy { }") then M.setadd(seen, k) o.n = o.n + 1 o[o.n] = l[i] end end return o end
 function LM.average(l) if l.n == 0 then fail("average of an empty list; check isEmpty() first") end local t = {} for i = 1, l.n do t[i] = num(l[i], "average") end return NT.widesum(t, l.n, "average", l.n) end
 function LM.maxOrNull(l) if l.n == 0 then return nil end return LM.max(l) end
@@ -1543,9 +1571,27 @@ local function entry(k, v) local e = newmap() put(e, "key", k) put(e, "value", v
 -- a lambda kept in a value (val f = { e -> ... }; m.map(f)) has no mark from the compiler (D.m1): one with one named
 -- parameter gets the entry too, as Kotlin's does; host.arity(f) gives a Lua function's fixed number of parameters.
 -- One that uses it takes ... (D.itarg), so the compiler registers it (D.itl): it has one parameter too
-do local ITL = setmetatable({}, {__mode = "k"})
+-- a lambda value with the static shape of a table map { } (fe_dsh's lamshape: "same" or a list of names), which a
+-- Table's map(f) takes as map { … } written inline does
+do local LSH = setmetatable({}, {__mode = "k"})
+  function D.lshape(f, sh) LSH[f] = sh return f end
+  function M.lshape(f) return LSH[f] end end
+-- NEED: the arguments a call must give, where a function's own parameters do not tell: a fun with defaults (D.need,
+-- from the compiler) and a wrapper of ... (a declared type's: its parameters; a stub: its function's)
+do local ITL, NEED = setmetatable({}, {__mode = "k"}), setmetatable({}, {__mode = "k"})
   function D.itl(f) ITL[f] = true return f end
-  function NT.kvf(f) if ITL[f] or (host.arity and host.arity(f) == 1) then return function(k, v) return f(entry(k, v)) end end return f end end
+  local function unary(f) return ITL[f] or (host.arity and host.arity(f) == 1) end
+  function NT.kvf(f) if unary(f) then return function(k, v) return f(entry(k, v)) end end return f end
+  function D.need(f, n) NEED[f] = n return f end
+  -- -> the number of arguments f needs, nil when unknown (a vararg one, a library function)
+  function M.needs(f) if NEED[f] then return NEED[f] end if ITL[f] then return 1 end return host.arity and host.arity(f) end
+  -- w, a wrapper that calls f (n: its declared parameters): what f is to a map's method, a declared type and a table's map
+  function M.fnlike(w, f, n)
+    if f == nil then return w end
+    if n == nil and unary(f) or n == 1 then ITL[w] = true end
+    NEED[w] = n or M.needs(f)
+    local sh = M.lshape(f) if sh then D.lshape(w, sh) end
+    return w end end
 M.entry = entry
 function MPROP.entries(m) local o = newlist(#m.k) for i, k in ipairs(m.k) do o[i] = entry(k, m.v[k]) end return o end   -- [key: k, value: v] each
 function MPROP.values(m) local o = newlist(#m.k) for i, k in ipairs(m.k) do o[i] = m.v[k] end return o end
@@ -1590,13 +1636,13 @@ function MMETH.copy(m, ch)
   return o end
 function MMETH.isEmpty(m) return #m.k == 0 end
 -- m.count() (Kotlin's): the number of keys, or of the entries a predicate takes { k, v -> … }
-function MMETH.count(m, f) if f == nil then return #m.k end fn(f, "count") f = NT.kvf(f) local c = 0 for _, k in ipairs(m.k) do if D.b(f(k, m.v[k])) then c = c + 1 end end return c end
+function MMETH.count(m, f) if f == nil then return #m.k end f = NT.watch(m, NT.kvf(fn(f, "count")), "count") local c = 0 for _, k in ipairs(m.k) do if D.b(f(k, m.v[k])) then c = c + 1 end end return c end
 function MMETH.isNotEmpty(m) return #m.k > 0 end
 function MMETH.containsKey(m, k) if type(k) ~= "string" and mtype(k) ~= "integer" then k = keyof(k, "has") elseif m.fold and type(k) == "string" then k = k:lower() end return twin(m, k) ~= nil and m.i[k] ~= nil end
 function MMETH.get(m, k) return uget(m, k) end
 function MMETH.getOrPut(m, k, f) fn(f, "getOrPut") local v = uget(m, k) if v ~= nil then return v end v = f() put(m, k, v) return v end
 function MMETH.getOrElse(m, k, f) fn(f, "getOrElse") local v = uget(m, k) if v ~= nil then return v end return f() end   -- a stored null too (Kotlin)
-function MMETH.mapValues(m, f) fn(f, "mapValues") f = NT.kvf(f) local o = newmap() for _, k in ipairs(m.k) do put(o, k, f(k, m.v[k])) end return o end
+function MMETH.mapValues(m, f) f = NT.watch(m, NT.kvf(fn(f, "mapValues")), "mapValues") local o = newmap() for _, k in ipairs(m.k) do put(o, k, f(k, m.v[k])) end return o end
 function MMETH.getOrDefault(m, k, d) if type(k) ~= "string" and mtype(k) ~= "integer" then k = keyof(k, true) elseif m.fold and type(k) == "string" then k = k:lower() end twin(m, k) if m.i[k] ~= nil then return m.v[k] end return d end
 function MMETH.put(m, k, v) local old = mget(m, k) put(m, k, v) return old end
 function MMETH.remove(m, k) return mdel(m, k) end
@@ -1610,8 +1656,8 @@ function D.m1(o, n, f) if getmetatable(o) == MAP and not o.cls and MAPKV[n] then
     return D.m(o, n, function(k, v) return f(entry(k, v)) end) end
   return D.m(o, n, f) end
 function MMETH.forEach(m, f) fn(f, "forEach") f = NT.kvf(f) local n, removals = #m.k, m.removals for i = 1, n do grew(m, n, removals, "map") local k = m.k[i] f(k, m.v[k]) end grew(m, n, removals, "map") end
-function MMETH.map(m, f) fn(f, "map") f = NT.kvf(f) local o = newlist(#m.k) for i, k in ipairs(m.k) do o[i] = f(k, m.v[k]) end return o end
-function MMETH.filter(m, f) fn(f, "filter") f = NT.kvf(f) local o = newmap() for _, k in ipairs(m.k) do if D.b(f(k, m.v[k])) then put(o, k, m.v[k]) end end return o end
+function MMETH.map(m, f) f = NT.watch(m, NT.kvf(fn(f, "map")), "map") local o = newlist(#m.k) for i, k in ipairs(m.k) do o[i] = f(k, m.v[k]) end return o end
+function MMETH.filter(m, f) f = NT.watch(m, NT.kvf(fn(f, "filter")), "filter") local o = newmap() for _, k in ipairs(m.k) do if D.b(f(k, m.v[k])) then put(o, k, m.v[k]) end end return o end
 local function plain(s, what) if type(s) ~= "string" then fail(what .. " needs a string, not " .. kind(s)) end return s end
 -- whitespace as Kotlin's isWhitespace: ASCII blanks, \28-\31, and the Unicode space and line separators (NBSP too)
 local wsspan do
@@ -1823,6 +1869,9 @@ function SM.toInt(s, radix) if radix ~= nil then local n, big = NT.radixint(s, r
 function SM.toIntOrNull(s, radix) if radix ~= nil then return (NT.radixint(s, radix, "toIntOrNull")) end return intof(s) end
 -- the exact number a text writes: 12, -0.5, 1e-3, 2/3 (spec/10 "Numbers"); an error when it is none, or does not fit
 function SM.toRational(s) local n = M.parse(s) if n then return n end
+  local k, _, _, b = NT.text().shape(s)
+  if k == "fraction" and not b:find("[1-9]") then fail("'" .. s .. "' is not a number: its denominator is 0") end
+  if k == "fraction" then fail("'" .. s .. "' is too large for an exact fraction (dialectsh's numbers keep a numerator and a denominator of 64 bits each)") end
   fail("'" .. s .. "' is not " .. (M.parse((s:gsub("_", ""))) and "a number (no _ in text)" or M.numshape(s) and "a number that fits exactly in 64 bits; for an approximate value s.toDouble()" or "a number (12, -0.5, 1e-3 or 2/3)")) end
 SM.toLong = SM.toInt
 -- an integer's text becomes a float; a float keeps its sign (-0.0 + 0.0 would be 0.0), and "-0" is -0.0 as Java's
@@ -1943,7 +1992,9 @@ local function tojson(v, indent) JT = JT or host.json()
 -- equals the literal 0.1); one whose exact value does not fit is a Double only when the Double says the same digits
 -- (1e300) or the Double is that whole number, else an error: it would be rounded; -0.0 stays the Double, for its sign
 function M.dnorm(s) local ip, fr, ex = s:match("^[+-]?(%d*)%.?(%d*)[eE]?([+-]?%d*)") local d, e = ip .. fr, (tonumber(ex) or 0) - #fr
-  local z = d:match("^0*(.-)$") local z2 = z:match("^(.-)0*$") if z2 == "" then return "0", 0 end return z2, e + #z - #z2 end
+  -- (the trailing zeros counted from the end once: "^(.-)0*$" retries every run of zeros inside the digits)
+  local z = d:match("^0*(.-)$") local n = 0 while z:byte(#z - n) == 48 do n = n + 1 end
+  if n == #z then return "0", 0 end return z:sub(1, #z - n), e + n end
 local function jnum(n) if n:find("[.eE]") then local x = M.parse(n) if x and not (x == 0 and n:byte() == 45) then return x end local d = tonumber(n)
     if d == math.huge or d == -math.huge then return nil, "the number " .. n .. " is past the range of a Double (about 1.8e308); it would be Infinity" end
     local a, b = M.dnorm(n) if #a <= 17 and (d ~= 0 or a == "0") then return d end local c, e = M.dnorm(NT.shortest(d))
@@ -2249,7 +2300,9 @@ function SM.toEpoch(s, pattern)
     local t, f, off = strp(s, pattern, toks, bad)
     return finish(t - off, f, bad, " in UTC") end
   if s:match("^%d%d%d%d%-%d%d%-%d%d$") then bad("is a date alone: for its start in UTC write s + \"T00:00:00Z\"") end
-  if s:match("^%d%d%d%d%-%d%d%-%d%d %d") then bad("has a space for T: write s.replace(\" \", \"T\")" .. (s:match("[Z+-]%d*:?%d*$") and "" or ", and its zone; or for local time s.toEpochLocal()")) end
+  -- (a zone is at most 6 bytes, +01:00: the tail alone is looked at, as the digit runs in one pattern over the whole
+  -- text took quadratic time)
+  if s:match("^%d%d%d%d%-%d%d%-%d%d %d") then bad("has a space for T: write s.replace(\" \", \"T\")" .. (s:sub(-7):match("[Z+-]%d*:?%d*$") and "" or ", and its zone; or for local time s.toEpochLocal()")) end
   local Y, Mo, Dd, h, mi, sec, rest = s:match("^(%d%d%d%d)%-(%d%d)%-(%d%d)T(%d%d):(%d%d):(%d%d)(.*)$")
   local frac, zone = (rest or ""):match("^(%.%d+)(.*)$") if not frac then frac, zone = "", rest end
   if not Y or zone:match("^[%d.]") then bad("is not ISO 8601 with a time and a zone; " .. ISOWAY) end
@@ -2339,9 +2392,11 @@ function NUMM.coerceAtMost(x, b) if not isnum(b) then nfail("coerceAtMost", b, "
 -- x.decimal(n): exact, rounded to n decimal places, half away from zero (2.675 is 2.68); a Double by its own digits
 -- |x| rounded to n places, half up (so half away from zero for x), as a wide integer W = round(|x| * 10^n), and the
 -- sign; x exact, or a Double by its shortest decimal (nil when that does not fit: a huge or tiny Double)
--- a finite Double with n places: its shortest decimal (the text dsh shows) rounded half up as text, as Java's %.nf does
--- (0.125 is 0.13; 1e-30 is 0.00; 1e300 is 1 and 300 zeros); the sign stays (-0.001 is -0.00, as Java)
-local function floattext(x, n)
+-- a finite Double with n places: its shortest decimal (the text dsh shows) rounded as text, as Java's %.nf does
+-- (0.125 is 0.13; 1e-30 is 0.00; 1e300 is 1 and 300 zeros); the sign stays (-0.001 is -0.00, as Java). mode as
+-- decround's (nil: half up): the first digit dropped, whether any later one is not 0, the sign and the last digit kept
+-- decide, so only the result must fit in dialectsh's numbers (decimal(18, "floor") of 1/3000.0 as of 1/3)
+local function floattext(x, n, mode)
   local s = NT.shortest(x)
   local neg = s:sub(1, 1) == "-" if neg then s = s:sub(2) end
   local m, e = s:match("^([%d%.]+)e([+-]%d+)$") if m then e = tonumber(e) else m, e = s, 0 end
@@ -2351,22 +2406,23 @@ local function floattext(x, n)
   if point > #digits then digits = digits .. ("0"):rep(point - #digits) end
   local frac = digits:sub(point + 1) if #frac < n then frac = frac .. ("0"):rep(n - #frac) end
   local keep = digits:sub(1, point) .. frac:sub(1, n)
-  if frac:sub(n + 1, n + 1):match("[5-9]") then local i = #keep while keep:sub(i, i) == "9" do i = i - 1 end
+  local d, sticky = frac:byte(n + 1) or 48, frac:find("[1-9]", n + 2) ~= nil
+  local up
+  if mode == nil or mode == "half-up" then up = d >= 53
+  elseif mode == "half-even" then up = d > 53 or d == 53 and (sticky or keep:byte(#keep) % 2 == 1)
+  elseif mode == "down" then up = false
+  else local past = d > 48 or sticky
+    if mode == "up" then up = past elseif mode == "ceiling" then up = past and not neg else up = past and neg end end
+  if up then local i = #keep while keep:sub(i, i) == "9" do i = i - 1 end
     keep = i == 0 and "1" .. ("0"):rep(#keep) or keep:sub(1, i - 1) .. string.char(keep:byte(i) + 1) .. ("0"):rep(#keep - i) end
   local int = keep:sub(1, #keep - n):gsub("^0+(%d)", "%1")
   return (neg and "-" or "") .. int .. (n > 0 and "." .. keep:sub(#keep - n + 1) or "") end
 -- |x| * 10^n rounded to a whole number W (wide), and the sign. mode (spec/16 §6.2, Java's RoundingMode): nil or
 -- "half-up" (half away from zero), "half-even", "floor", "ceiling", "down" (toward zero), "up" (away from zero).
--- A Double is taken by its shortest decimal text (2.675 is 2.675, as people wrote it)
--- (other modes: its digits past position n + 1 kept only as a sticky 1 at n + 2, which rounds the same way and fits
--- where the whole text, 0.0003333333333333333, would not)
+-- A Double is taken by its shortest decimal text (2.675 is 2.675, as people wrote it), rounded as text (floattext):
+-- nil when the result does not fit
 local function decround(x, n, mode)
-  if mtype(x) == "float" then
-    if mode == nil or mode == "half-up" then x = M.parse(floattext(x, n))
-    else local t = NT.shortest(x) local a, b = M.dnorm(t)
-      if -b > n + 1 then local k = #a + b + n + 1 t = (t:sub(1, 1) == "-" and "-" or "") .. (k > 0 and a:sub(1, k) or "") .. "1e-" .. (n + 2) end
-      x = M.parse(t) end
-    if not x then return nil end end
+  if mtype(x) == "float" then x = M.parse(floattext(x, n, mode)) if not x then return nil end end
   local neg, p, q = uparts(x)                    -- p unsigned: -2^63 is 2^63 here
   local N = big(p) for _ = 1, n do N = bmul(N, {10}) end
   local W, R = bdiv(N, q)
@@ -2417,7 +2473,7 @@ function NUMM.decimal(x, n, mode)
   if isint(x) then return x end                  -- whole already (-2^63 too, which has no fraction form)
   if mtype(x) == "float" and (x ~= x or x == math.huge or x == -math.huge) then fail("decimal: " .. numstr(x) .. " has no decimal value") end
   local neg, W = decround(x, n, mode)
-  if not W then fail("decimal: " .. numstr(x) .. " has too many digits to round exactly; round x.toDouble() text with \"%." .. n .. "f\".format(x)") end
+  if not W then fail("decimal: " .. numstr(x) .. " rounded to " .. n .. " places is too large to keep exactly; for text write \"%." .. n .. "f\".format(x)") end
   -- W / 10^n, reduced before it must fit: 100.017117585 with 18 places is the same number
   local k2, k5 = n, n
   if W then while k2 > 0 do local w2, r = bdiv(W, 2) if r ~= 0 then break end W, k2 = w2, k2 - 1 end

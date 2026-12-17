@@ -40,6 +40,9 @@ locale_t vp_applet_locale(int mask, const char *name);
 #define strndup vp_strndup
 #define getcwd vp_getcwd
 #define fdopen vp_fdopen
+// a read stream on a utility's own calls (grep's look at a pipe's first buffer), closed with the utility as fdopen's;
+// a failure leaves the cookie to the caller, never closed here as well. fopencookie, or funopen on Bionic (core/vp.c)
+FILE *vp_cookie_r(void *c, ssize_t (*rd)(void *, char *, size_t), int (*cl)(void *));
 DIR *vp_opendir(const char*), *vp_fdopendir(int); int vp_closedir(DIR*);
 #define opendir vp_opendir
 #define fdopendir vp_fdopendir

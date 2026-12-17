@@ -231,25 +231,33 @@ int __wrap_strerror_r(int e, char *b, size_t n) { return __wrap___xpg_strerror_r
 // to the width, or zeros with the 0 flag (put before a minus sign too, "000000-21600"). The C library's %s reads the
 // broken-down time back through mktime in the process's zone, wrong for a time in another zone and an hour off across
 // a clock change in it; the caller knows t. Other conversions are copied whole (%_% stays one). Allocated; 0 without
-// memory. A width past 65536 is left to the library.
-static size_t epochfmt(char *g, const char *f, const char *ts, size_t tl) {
+// memory. A width past 65536 is left to the library. With gnu, padded as GNU date and the other coreutils pad it (gnulib's
+// strftime): zeros by default, after a minus sign, spaces with _, none at all with -; + pads with zeros as 0 does (no
+// plus sign for %s), the last flag of _ - 0 + deciding.
+static size_t epochfmt(char *g, const char *f, const char *ts, size_t tl, int gnu) {
   size_t o = 0;
   for (const char *p = f; *p; p++) {
     if (*p != '%') { if (g) g[o] = *p; o++; continue; }
     size_t k = 1; char pad = 0; long width = 0;
-    while (p[k] && strchr("_-0^#", p[k])) { if (strchr("_-0", p[k])) pad = p[k]; k++; }
+    while (p[k] && strchr(gnu ? "_-0^#+" : "_-0^#", p[k])) { if (strchr("_-0+", p[k])) pad = p[k] == '+' ? '0' : p[k]; k++; }
     while (p[k] >= '0' && p[k] <= '9') { if (width <= 65536) width = width * 10 + (p[k] - '0'); k++; }
     if (p[k] == 'E' || p[k] == 'O') k++;
-    if (p[k] == 's' && width <= 65536) { for (long i = (long)tl; i < width; i++, o++) if (g) g[o] = pad == '0' ? '0' : ' '; if (g) memcpy(g + o, ts, tl); o += tl; }
+    if (p[k] == 's' && width <= 65536 && gnu) {
+      size_t sg = *ts == '-'; char pc = pad == '_' ? ' ' : '0'; if (pad == '-') width = 0;
+      if (pc == ' ') for (long i = (long)tl; i < width; i++, o++) if (g) g[o] = ' ';
+      if (sg) { if (g) g[o] = '-'; o++; }
+      if (pc == '0') for (long i = (long)tl; i < width; i++, o++) if (g) g[o] = '0';
+      if (g) memcpy(g + o, ts + sg, tl - sg); o += tl - sg; }
+    else if (p[k] == 's' && width <= 65536) { for (long i = (long)tl; i < width; i++, o++) if (g) g[o] = pad == '0' ? '0' : ' '; if (g) memcpy(g + o, ts, tl); o += tl; }
     else { size_t c = p[k] ? k + 1 : k; if (g) memcpy(g + o, p, c); o += c; if (!p[k]) break; }
     p += k;
   }
   return o;
 }
-char *dsh_strftime_epoch(const char *f, long long t) {
+char *dsh_strftime_epoch(const char *f, long long t, int gnu) {
   char ts[24]; size_t tl = (size_t)snprintf(ts, sizeof ts, "%lld", t);
-  size_t n = epochfmt(0, f, ts, tl); char *g = malloc(n + 1); if (!g) return 0;
-  epochfmt(g, f, ts, tl); g[n] = 0; return g;
+  size_t n = epochfmt(0, f, ts, tl, gnu); char *g = malloc(n + 1); if (!g) return 0;
+  epochfmt(g, f, ts, tl, gnu); g[n] = 0; return g;
 }
 
 #if !defined(__GLIBC__)

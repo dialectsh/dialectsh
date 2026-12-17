@@ -249,14 +249,50 @@ static int grep_badenc(char *s, long len)
   return 0;
 }
 
+// dialectsh: input that cannot seek is read through the first buffer taken
+// from it (to look for binary data before any line is shown), then the rest
+struct grep_peek {
+  int fd;
+  char *buf;
+  size_t len, at;
+  int eof;
+};
+
+static ssize_t grep_peekread(void *cookie, char *out, size_t n)
+{
+  struct grep_peek *pk = cookie;
+
+  // (an end of input met by the first read is kept: a terminal's ^D is not
+  // read a second time, grep ended only at another one)
+  if (pk->at == pk->len) return pk->eof ? 0 : read(pk->fd, out, n);
+  if (n > pk->len-pk->at) n = pk->len-pk->at;
+  memcpy(out, pk->buf+pk->at, n);
+  pk->at += n;
+
+  return n;
+}
+
+static int grep_peekclose(void *cookie)
+{
+  struct grep_peek *pk = cookie;
+  int fd = pk->fd;
+
+  free(pk->buf);
+  free(pk);
+
+  // as fclose of fdopen's stream (never standard input itself, see below)
+  return fd>0 ? close(fd) : 0;
+}
+
 static void do_grep(int fd, char *name)
 {
   long lcount = 0, mcount = 0, offset = 0, after = 0, before = 0, new = 1;
   struct dlb *dlb = 0;
   char *bars = 0;
   FILE *file;
-  int bin = 0, badenc = 0;
-  off_t pos;
+  int bin = 0, badenc = 0, sfd, found = TT.found;
+  off_t pos, stop = -1;
+  struct grep_peek *pk = 0;
 
   if (!FLAG(r)) TT.tried++;
   if (!fd) name = "(standard input)";
@@ -264,6 +300,7 @@ static void do_grep(int fd, char *name)
   // (dialectsh: -m 0 reads nothing and selects nothing; -L still names the file)
   if (FLAG(m) && !TT.m) {
     if (FLAG(L)) xprintf("%s%c", name, '\n'*!FLAG(Z));
+    if (fd>0) close(fd);
     return;
   }
 
@@ -281,30 +318,59 @@ static void do_grep(int fd, char *name)
 
   // Only run binary file check on lseekable files.
   // (dialectsh: from where the input stands, not only at offset 0, and over
-  // the first 96 KiB, as GNU grep's first buffer; it was 256 bytes)
-  if (!FLAG(a) && !FLAG(z) && (pos = lseek(fd, 0, SEEK_CUR)) >= 0) {
+  // the first 96 KiB, as GNU grep's first buffer; it was 256 bytes. Input
+  // that cannot seek, a pipe, is checked over the first read from it)
+  pos = fd<0 ? -1 : lseek(fd, 0, SEEK_CUR);
+  if (!FLAG(a) && !FLAG(z) && fd>=0) {
     char *buf = xmalloc(98304);
     ssize_t len;
 
     // (dialectsh: a NUL makes it binary, but not with -z where it ends a
     // line; bytes that are not UTF-8 in a UTF-8 locale only make a line
     // that matches binary, below, as in GNU grep)
-    if (0<(len = pread(fd, buf, 98304, pos))) bin = !!memchr(buf, 0, len);
-    free(buf);
+    if (pos>=0) len = pread(fd, buf, 98304, pos);
+    else len = read(fd, buf, 98304);
+    if (len>0) bin = !!memchr(buf, 0, len);
+    if (pos<0 && !(bin && FLAG(I))) {
+      pk = xzalloc(sizeof(*pk));
+      pk->fd = fd;
+      pk->buf = buf;
+      pk->len = len>0 ? len : 0;
+      pk->eof = !len;
+    } else free(buf);
     if (bin && FLAG(I)) {
       if (!FLAG(q)) {
         if (FLAG(L)) xprintf("%s%c", name, '\n'*!FLAG(Z));
         else if (FLAG(c) && !FLAG(l)) outline(0, ':', name, 0, 0, 1);
       }
+      // (dialectsh: the input is closed here too, grep -rI ran out of fds)
+      if (fd>0) close(fd);
       return;
     }
   }
 
-  if (!(file = fdopen(fd, "r"))) {
-    int saved = errno, access = fcntl(fd, F_GETFL);
+  // (dialectsh: standard input is read through a copy of fd 0, which the
+  // stream's fclose closes: grep hit - - reads it twice, as GNU grep; when
+  // no copy can be made, the stream on fd 0 itself, as before)
+  sfd = fd;
+  if (!fd && (sfd = fcntl(0, F_DUPFD_CLOEXEC, 0))<0) sfd = 0;
+  if (pk) {
+    pk->fd = sfd;
+    if (!(file = vp_cookie_r(pk, grep_peekread, grep_peekclose))) {
+      int saved = errno;
+
+      grep_peekclose(pk);
+      errno = saved;
+      grep_rderr = 1;
+      return perror_msg_raw(name);
+    }
+  } else if (!(file = fdopen(sfd, "r"))) {
+    int saved = errno, access = fcntl(sfd, F_GETFL);
     // fdopen reports EINVAL for a write-only input; reading it reports EBADF.
     errno = access>=0 && (access&O_ACCMODE)==O_WRONLY ? EBADF : saved;
     grep_rderr = 1;
+    // (dialectsh: and is closed, grep -r ran out of fds)
+    if (sfd>0) close(sfd);
     return perror_msg_raw(name);
   }
 
@@ -334,7 +400,10 @@ static void do_grep(int fd, char *name)
     if (!bin && !FLAG(a) && memchr(line, 0, ulen)) {
       bin = 1;
       if (FLAG(I)) {
+        // (dialectsh: and its lines selected so far do not count, as in GNU
+        // grep: the status is 1 when no other file has a match)
         mcount = 0;
+        TT.found = found;
         free(line);
         break;
       }
@@ -363,7 +432,7 @@ static void do_grep(int fd, char *name)
           if (FLAG(F) && FLAG(i) && MB_CUR_MAX>1) {
             char *p = ss;
 
-            while (*pp && *p) {
+            while (*pp && (FLAG(a) ? p<line+ulen : *p)) {
               char *next = pp;
 
               if (fixed_upper(&next)!=fixed_upper(&p)) break;
@@ -372,7 +441,10 @@ static void do_grep(int fd, char *name)
             if (*pp) continue;
             ii = p-ss;
           } else {
-            for (ii = 0; pp[ii] && ss[ii]; ii++) {
+            // (dialectsh: with -a the record ends at its length, a NUL in it
+            // is a byte like any other; without, a NUL ends it here, as in
+            // GNU grep's binary files: foo$ matches foo\0bar, foo.bar not)
+            for (ii = 0; pp[ii] && (FLAG(a) ? ss+ii<line+ulen : ss[ii]); ii++) {
               if (!FLAG(F)) {
                 if (pp[ii]=='.') continue;
                 if (pp[ii]=='\\' && pp[ii+1]) pp++;
@@ -382,7 +454,9 @@ static void do_grep(int fd, char *name)
                 if (toupper(pp[ii])!=toupper(ss[ii])) break;
               } else if (pp[ii]!=ss[ii]) break;
             }
-            if (pp[ii] && (FLAG(F) || pp[ii]!='$' || pp[ii+1] || ss[ii])) continue;
+            if (pp[ii] && (FLAG(F) || pp[ii]!='$' || pp[ii+1]
+                || (FLAG(a) ? ss+ii<line+ulen : ss[ii])))
+              continue;
           }
           mm->rm_eo = (mm->rm_so = ss-start)+ii;
           if (!matchw(line, start, mm->rm_so, mm->rm_eo, ulen)) continue;
@@ -550,6 +624,9 @@ got:
     free(line);
 
     if (FLAG(m) && mcount >= TT.m) {
+      // (dialectsh: seekable input is left just after the last selected
+      // line, not after the context that follows it, as GNU grep does)
+      if (stop<0) stop = offset;
       if (after<=1) break;
       new = 0;
     }
@@ -562,6 +639,14 @@ got:
   // (dialectsh: -L names end in a newline under -z, -l wins over -c)
   if (FLAG(L)) xprintf("%s%c", name, '\n'*!FLAG(Z));
   else if (FLAG(c) && !FLAG(l)) outline(0, ':', name, mcount, 0, 1);
+
+  // (dialectsh: the descriptor is moved too; glibc before 2.43 moves only
+  // the stream when the target lies in its buffer, and fclose does not sync
+  // the offset of a stream on a copy of fd 0, so grep -m1 left stdin at EOF)
+  if (stop>=0 && pos>=0) {
+    fseeko(file, pos+stop, SEEK_SET);
+    lseek(sfd, pos+stop, SEEK_SET);
+  }
 
   // loopfiles will also close the fd, but this frees an (opaque) struct.
   fclose(file);
@@ -643,7 +728,8 @@ static void parse_regex(void)
       struct reg *shoe;
 
       dlist_add_nomalloc(&TT.reg, (void *)(shoe = xmalloc(sizeof(struct reg))));
-      xregcomp(&shoe->r, (*last)->arg, REG_EXTENDED*FLAG(E)|REG_ICASE*FLAG(i));
+      xregcomp(&shoe->r, (*last)->arg, REG_EXTENDED*FLAG(E)|REG_ICASE*FLAG(i)
+        |REG_NONUL*!FLAG(a));
       al = *last;
       *last = (*last)->next;
       free(al);

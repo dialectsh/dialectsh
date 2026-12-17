@@ -104,7 +104,7 @@ function M.cli(S, argv)
   local ok, o = pcall(cli, args)
   if not ok then if type(o) == "table" and o.k == "exit" then return o.n end error(o, 0) end
   if o.help then vp.write(2, USAGE) return 1 end
-  -- the bare number, as ninja prints it: cmake reads the whole line as a version ("dialectsh 0.1 (ninja 1.13.2 compatible)" fails its check; spec/13-ninja.md)
+  -- the bare number, as ninja prints it: cmake reads the whole line as a version ("dialectsh 0.1.0 (ninja 1.13.2 compatible)" fails its check; spec/13-ninja.md)
   if o.version then vp.write(1, VERSION .. "\n") return 0 end
   for _, d in ipairs(o.C) do
     if not vp.chdir(d) then eout("ninja: fatal: chdir to '" .. d .. "' - No such file or directory\n") return 1 end end

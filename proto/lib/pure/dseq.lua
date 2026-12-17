@@ -133,11 +133,12 @@ return function(M)
     hint = function(n) if LISTWAY[n] then return "; it needs every element at once: s.toList()." .. n .. (n == "size" and "" or "(…)") .. " (toList() reads the whole Sequence into memory)" end return "" end,
     noarg = "a Sequence is not a command argument; write s.toList()",
     json = "; write s.toList().toJson()"})
-  -- xs.asSequence(): a list's elements; the list's size when the first is read must stay (as a for loop over it)
+  -- xs.asSequence(): a list's elements; the list's elements when the first is read must stay (as a for loop over
+  -- it): no element added or removed, also one of each (M.moved)
   local function oflist(l)
-    local i, n = 0, nil
+    local i, n, removals = 0, nil, nil
     return seq(source(function()
-      if n == nil then n = l.n elseif l.n ~= n then fail("the list changed size while a Sequence over it was read, so an element would be skipped or seen twice; read a copy: l.toList().asSequence()") end
+      if n == nil then n, removals = l.n, l.removals elseif M.moved(l, n, removals) then fail("the list changed while a Sequence over it was read (an element added or removed), so an element would be skipped or seen twice; read a copy: l.toList().asSequence()") end
       if i >= n then return nil end i = i + 1 return true, l[i] end)) end
   local function ofrange(r)
     -- e: the last element, so x + st past it is never taken (it could wrap at the Int bounds)

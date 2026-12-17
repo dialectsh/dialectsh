@@ -28,7 +28,8 @@ return function(M)
     local ok, r = pcall(SQ.parse, text)
     if not ok then if type(r) == "table" and r.m then M.pfail("sel", "sel: " .. r.m .. " (at offset " .. (r.pos - 1) .. " of " .. text:gsub("%z(%d+)", "%1") .. ")") end error(r, 0) end
     CACHE[text] = r return r end
-  local function shown(q) return (q.text:gsub("%${%z(%d+)}", "${…}"):match("^%s*(.-)%s*$")) end
+  -- (trimmed with two scans: "^%s*(.-)%s*$" retries the end at every space of a long inner run)
+  local function shown(q) local t = q.text:gsub("%${%z(%d+)}", "${…}") local a = t:find("%S") if not a then return "" end return t:sub(a, (t:find("%S%s*$"))) end
   local function new(text, holes) return setmetatable({q = compile(text), h = holes or {}}, QV) end
   -- a query argument: a Query, or a string literal (the compiler checks it); text from elsewhere is s.toQuery()
   local function query(x, what)
@@ -159,7 +160,8 @@ return function(M)
     if xl ~= xr then
       local tx, other = xl and l or r, xl and r or l
       local lit = xl and c.r or c.l
-      local isn = tx:match("^%s*[-+]?%d*%.?%d+[eE]?[-+]?%d*%s*$") and tonumber(tx) ~= nil
+      -- (dialectsh's number grammar, read once: a pattern with three digit runs took cubic time on a long attribute)
+      local isn = M.numshape(tx) and tonumber(tx) ~= nil
       if M.isnum(other) then
         if not isn then
           if op == "==" then return false elseif op == "!=" then return true end
@@ -168,7 +170,7 @@ return function(M)
         local n, why = M.jnum((tx:gsub("^%s+", ""):gsub("%s+$", ""):gsub("^%+", "")))
         if n == nil then fail("sel " .. shown(Q.q) .. ": the XML text '" .. tx:sub(1, 40) .. "' is read as a number, and " .. why:match("^[^;]*") .. "; filter in dialectsh script for other tests: .findAll(doc).filter { … }") end
         if xl then l = n else r = n end
-      elseif type(other) == "string" and lit.t == "lit" and op ~= "==" and op ~= "!=" and isn and other:match("^%s*[-+]?%d*%.?%d+%s*$") then
+      elseif type(other) == "string" and lit.t == "lit" and op ~= "==" and op ~= "!=" and isn and M.numshape(other) and tonumber(other) ~= nil then
         fail("sel " .. shown(Q.q) .. ": '" .. op .. "' between XML text and the string \"" .. other .. "\" compares text (\"10.0\" < \"2\"); compare with a number: write " .. other .. " without quotes") end end
     if op == "==" then return D.eq(l, r, "'==' in sel") end
     if op == "!=" then return not D.eq(l, r, "'!=' in sel") end

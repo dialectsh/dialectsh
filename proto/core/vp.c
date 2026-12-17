@@ -237,9 +237,25 @@ static FILE *sf(int i){ Vp*v=vp_cur; if(!v->f[i]&&!(sfnomem&&v->kind==K_APPLET))
 FILE *vp_stdin(void){return sf(0);} FILE *vp_stdout(void){return sf(1);} FILE *vp_stderr(void){return sf(2);}
 int vp_fflush(FILE*f){ if(f) return fflush(f); int r=0; for(int i=1;i<3;i++) if(vp_cur->f[i]) r|=fflush(vp_cur->f[i]); return r; } // fflush(NULL) must never reach other strands
 int vp_fclose(FILE*f){ if(f&&(f==sfb[0]||f==sfb[1]||f==sfb[2])) return 0; disown(f,0); for(int i=0;i<3;i++) if(vp_cur->f[i]==f) vp_cur->f[i]=0; for(int i=0;i<vp_cur->nfiles;i++) if(vp_cur->files[i]==f) vp_cur->files[i]=0; return fclose(f); }
-// FILEs opened by an applet die with it
-FILE *vp_track(FILE*f){ Vp*v=vp_cur; if(f){ for(int i=0;i<v->nfiles;i++) if(!v->files[i]){ v->files[i]=f; return f; } FILE**q=realloc(v->files,(v->nfiles+8)*sizeof*v->files); if(!q){ fclose(f); errno=ENOMEM; return 0; } v->files=q; memset(v->files+v->nfiles,0,8*sizeof*v->files); v->files[v->nfiles]=f; v->nfiles+=8; } return f; }
-FILE *vp_fdopen(int fd,const char*m){ if(fd==0&&*m=='r'){ int fl=fcntl(0,F_GETFL); if(vp_cur&&(fl<0||(fl&O_ACCMODE)==O_WRONLY)) vp_cur->rderr=EBADF; } return vp_track(fdopen(fd,m)); }
+// FILEs opened by an applet die with it. vp_trackroom makes a free slot first (0, ENOMEM, when it cannot), so that
+// vp_track cannot fail after a stream exists: fdopen and fopencookie leave the descriptor or cookie to their caller when
+// they fail, and a stream closed here would close it a second time (grep's cookie close, its close(fd)).
+static int nomemtrack; // (DSH_TESTNOMEM=track, tests only: no slot for a utility's stream)
+int vp_trackroom(void){ Vp*v=vp_cur; if(nomemtrack&&v->kind==K_APPLET){ errno=ENOMEM; return 0; } for(int i=0;i<v->nfiles;i++) if(!v->files[i]) return 1; FILE**q=realloc(v->files,(v->nfiles+8)*sizeof*v->files); if(!q){ errno=ENOMEM; return 0; } v->files=q; memset(v->files+v->nfiles,0,8*sizeof*v->files); v->nfiles+=8; return 1; }
+// (a stream the caller owns outright, fopen's, is closed when no slot can be made)
+FILE *vp_track(FILE*f){ Vp*v=vp_cur; if(f){ if(!vp_trackroom()){ fclose(f); errno=ENOMEM; return 0; } for(int i=0;i<v->nfiles;i++) if(!v->files[i]){ v->files[i]=f; break; } } return f; }
+// a utility's read stream on its own calls (tbshim.h); Bionic's funopen takes int counts, so its calls go through a
+// small record the close frees
+#if defined(__BIONIC__)
+struct vpck { void*c; ssize_t(*rd)(void*,char*,size_t); int(*cl)(void*); };
+static int vpck_r(void*p,char*b,int n){ struct vpck*k=p; return (int)k->rd(k->c,b,(size_t)n); }
+static int vpck_c(void*p){ struct vpck*k=p; int r=k->cl?k->cl(k->c):0; free(k); return r; }
+FILE *vp_cookie_r(void*c,ssize_t(*rd)(void*,char*,size_t),int(*cl)(void*)){ if(!vp_trackroom()) return 0; struct vpck*k=malloc(sizeof*k); if(!k){ errno=ENOMEM; return 0; }
+  k->c=c; k->rd=rd; k->cl=cl; FILE*f=funopen(k,vpck_r,0,0,vpck_c); if(!f){ int e=errno; free(k); errno=e; return 0; } return vp_track(f); }
+#else
+FILE *vp_cookie_r(void*c,ssize_t(*rd)(void*,char*,size_t),int(*cl)(void*)){ cookie_io_functions_t io={0}; io.read=rd; io.close=cl; return vp_trackroom()?vp_track(fopencookie(c,"r",io)):0; }
+#endif
+FILE *vp_fdopen(int fd,const char*m){ if(fd==0&&*m=='r'){ int fl=fcntl(0,F_GETFL); if(vp_cur&&(fl<0||(fl&O_ACCMODE)==O_WRONLY)) vp_cur->rderr=EBADF; } return vp_trackroom()?vp_track(fdopen(fd,m)):0; }
 // a failed read that is not empty input: standard input, a directory read as a file, or a regular file or disk (EIO, a bad sector);
 // other descriptors (sockets, terminals, /proc of an exited task) are left to the utility
 static int rdfail(int f,int e){ struct stat st; return e!=EAGAIN&&e!=ESRCH&&(f==0||e==EISDIR||(!fstat(f,&st)&&(S_ISREG(st.st_mode)||S_ISBLK(st.st_mode)))); }
@@ -2021,7 +2037,7 @@ static int l_strftime(lua_State*L){ const char*ln=luaL_optstring(L,4,0); locale_
     if(lx) strcpy(timename,ln); else lx=lcache(LC_TIME_MASK|LC_CTYPE_MASK,*timename?timename:""); } const char*f=luaL_checkstring(L,1); time_t t=(time_t)luaL_checkinteger(L,2); struct tm tm;
   int zoned=!lua_isnoneornil(L,3); if(zoned?tz_local(lua_isstring(L,3)?lua_tostring(L,3):NULL,t,&tm):!localtm(&t,&tm)){ lua_pushstring(L,""); return 1; }
   /* %s (with any flags or width) is t itself in a job's zone: the C library's goes through mktime in the process's */
-  if(zoned&&strchr(f,'s')){ char*g=dsh_strftime_epoch(f,(long long)t); if(!g) return luaL_error(L,"out of memory"); lua_pushstring(L,g); free(g); f=lua_tostring(L,-1); }
+  if(zoned&&strchr(f,'s')){ char*g=dsh_strftime_epoch(f,(long long)t,0); if(!g) return luaL_error(L,"out of memory"); lua_pushstring(L,g); free(g); f=lua_tostring(L,-1); }
   if(!*f){ lua_pushstring(L,""); return 1; } const char*f2=lua_pushfstring(L,"%s ",f); size_t n=256; for(;;){ char*b=malloc(n+1); if(!b) return luaL_error(L,"out of memory"); b[0]='x'; b[1]=0; /* f2: a trailing space tells an empty result from a short buffer */
     size_t r=lx?strftime_l(b,n,f2,&tm,lx):strftime(b,n,f2,&tm); if(r){ lua_pushlstring(L,b,r-1); free(b); return 1; } free(b); if(n>=65536){ lua_pushstring(L,""); return 1; } n*=4; } }
 /* vp.cfmt(spec,v): one printf conversion through C snprintf (any width or precision); spec checked by the caller.
@@ -2275,7 +2291,7 @@ int main(int c,char**v){
   signal(SIGCHLD,SIG_DFL); // ignored, the kernel would throw statuses away
   sfbinit();
 #if !DSH_RELEASE
-  { const char*t=getenv("DSH_TESTNOMEM"); sfnomem=t&&!strcmp(t,"stream"); }
+  { const char*t=getenv("DSH_TESTNOMEM"); sfnomem=t&&!strcmp(t,"stream"); nomemtrack=t&&!strcmp(t,"track"); }
 #endif
   vtinit(); vcinherit(); Vp*m=vnew(K_STRAND); if(!m){ static const char e[]="dialectsh: not enough memory\n"; ssize_t w=write(2,e,sizeof e-1); (void)w; _exit(2); }
 #if !DSH_RELEASE

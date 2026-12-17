@@ -187,7 +187,8 @@ TZ= "$0" --dialect bash -c 'printf "%(%Z|%z)T\n" 0'; "$0" --dialect bash -c 'TZ=
 TZ= "$0" --dialect dsh -c 'println(0.localText("%Z %z"))'
 E
 # %s with flags or a width in a job's zone other than the process's: strftime's own %s would go through mktime in the
-# process's zone (vp.strftime and tz.c's vp_tbstrftime put the instant in as text, padded as glibc pads it)
+# process's zone (vp.strftime and tz.c's vp_tbstrftime put the instant in as text: bash's printf and awk pad it as glibc
+# pads it, date as GNU date does, zeros by default)
 c date-s-zone ZONES='America/New_York Europe/Prague Europe/Moscow' <<'E'
 TZ=Europe/Prague "$0" --dialect bash -c 'TZ=America/New_York; export TZ; printf "%(%s|%10s|%-s|%_12s|%%s|%Z|%H)T\n" 0'
 TZ=Europe/Prague "$0" -c 'TZ=America/New_York; export TZ; date -d @0 "+%s|%10s|%-s|%_12s|%%s|%Z|%H"'
@@ -202,8 +203,9 @@ TZ=America/New_York date -d '2015-03-08 02:30' '+%F %T %Z' 2>&1; TZ=America/New_
 E
 c date-zone-names ZONES='America/New_York Europe/Prague' <<'E'
 TZ=Europe/Prague date -d "$(date -u -d @1797371178)" +%s; for z in EDT EST; do TZ=America/New_York date -d "Sun Nov  1 01:30:00 $z 2026" +%s; done; TZ=America/New_York date -d '2026-03-07 12:00 EST +1 month' +%s; TZ=America/New_York date -d '2026-03-08 02:30 EST' 2>&1; TZ=America/New_York touch -t 202611010130 f; date -r f +%s; for z in CEST CET; do TZ=Europe/Prague date -d "Sun Oct 25 02:30:00 $z 2026" +%s; done; TZ=Europe/Prague date -d 'Tue Dec 15 21:46:18 2026' +%s; date -d 'Tue Dec 15 21:46:18 EST 2026' +%s; date -d 'Tue Dec 15 21:46:18 XYZ 2026' 2>&1; echo $?; TZ=America/New_York date -d 'Tue Dec 15 21:46:18 CET 2026' 2>&1; echo $?
-# date -u reads the names of the zone it replaced; EST in July under America/New_York is RFC 5322's fixed -0500 (GNU date refuses it)
-TZ=Europe/Prague date -u -d "$(TZ=Europe/Prague date -d @1797371178)" +%s; TZ=Europe/Prague date -u -d "$(TZ=Europe/Prague date -d @1784144778)" +%s; TZ=America/New_York date -d 'Wed Jul 15 21:46:18 EST 2026' +%s
+# date -u reads the names of the zone it replaced; EST in July under America/New_York is a local name out of season,
+# refused as GNU date refuses it, and EST under UTC is RFC 5322's fixed -0500
+TZ=Europe/Prague date -u -d "$(TZ=Europe/Prague date -d @1797371178)" +%s; TZ=Europe/Prague date -u -d "$(TZ=Europe/Prague date -d @1784144778)" +%s; TZ=America/New_York date -d 'Wed Jul 15 21:46:18 EST 2026' +%s 2>&1; echo $?; date -d 'Wed Jul 15 21:46:18 EST 2026' +%s
 E
 c stat-fmt ZONES=Asia/Kolkata <<'E'
 touch -d '2001-02-03 04:05:06.123456789' f; stat -c '%y|%Y|%x|%.3Y|%w|%W' f 2>&1; TZ=Asia/Kolkata stat -c '%y' f; ls -l --full-time f | awk '{print $6,$7,$8}'

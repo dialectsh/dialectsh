@@ -1053,29 +1053,51 @@ time_t xvali_date(struct tm *tm, char *str)
 
 // (dialectsh: relative items as GNU date reads them: "+1 day", "2 weeks ago",
 // "next monday", "tomorrow", "10:00"; written from the documented behaviour)
+// (fmttime: the date string's format already gave a time of day, so a second
+// one is refused, as GNU date refuses "10:00 12:00")
 struct relitems {
   long long y, mo, d, secs;
-  int items, hastime, h, mi, sec, haswd, wd, wdord;
+  int items, hastime, h, mi, sec, haswd, wd, wdord, fmttime;
 };
+
+static const char *const units[] = {"year", "month", "fortnight", "week", "day",
+  "hour", "minute", "min", "second", "sec"};
+
+// Is the word at p (any case, a plural too) one of units[]?
+static int rel_unit(char *p)
+{
+  int j, k;
+
+  for (k = 0; isalpha((unsigned char)p[k]); k++);
+  if (k>1 && tolower((unsigned char)p[k-1]) == 's') k--;
+  for (j = 0; j<ARRAY_LEN(units); j++)
+    if (strlen(units[j]) == k && !strncasecmp(p, units[j], k)) return 1;
+
+  return 0;
+}
 
 // Parse relative items from p to its end: 1 when all of it read, else 0.
 static int parse_rel(char *p, struct relitems *r)
 {
-  static const char *const units[] = {"year", "month", "fortnight", "week", "day",
-    "hour", "minute", "min", "second", "sec"};
   static const int ufield[] = {0, 1, 2, 2, 2, 3, 3, 3, 3, 3},
     umul[] = {1, 1, 14, 7, 1, 3600, 60, 60, 1, 1};
   static const char *const days[] = {"sunday", "monday", "tuesday", "wednesday",
     "thursday", "friday", "saturday"};
   long long *field[4] = {&r->y, &r->mo, &r->d, &r->secs}, *last = 0, lastv = 0;
-  int ord = 0, hasord = 0;
+  int ord = 0, hasord = 0, wdcomma = 0;
 
   for (;;) {
     long long n = 1;
     int hasnum = 0, j, k;
     char w[16];
 
-    while (isspace(*p) || *p == ',') p++;
+    // a comma only after a weekday name ("monday, 10:00"), as in GNU date
+    while (isspace(*p)) p++;
+    if (*p == ',') {
+      if (!wdcomma) return 0;
+      for (p++; isspace(*p);) p++;
+    }
+    wdcomma = 0;
     if (!*p) return !hasord;
     if (*p == '+' || *p == '-' || isdigit(*p)) {
       int neg = *p == '-', sign = !isdigit(*p);
@@ -1090,7 +1112,7 @@ static int parse_rel(char *p, struct relitems *r)
         p += len, len = 0;
         if (*p == ':' && (1 > sscanf(p, ":%2u%n", &ss, &len) || !len)) return 0;
         p += len;
-        if (hh > 23 || mm > 59 || ss > 60 || r->hastime) return 0;
+        if (hh > 23 || mm > 59 || ss > 60 || r->hastime || r->fmttime) return 0;
         r->hastime = 1, r->h = hh, r->mi = mm, r->sec = ss, r->items++;
         last = 0;
         continue;
@@ -1141,23 +1163,47 @@ static int parse_rel(char *p, struct relitems *r)
     for (j = 0; j<7; j++) if (!strncmp(w, days[j], k) && k <= strlen(days[j])) break;
     if (j == 7 || r->haswd) return 0;
     r->haswd = 1, r->wd = j, r->wdord = hasord ? ord : 0, r->items++;
-    hasord = 0, last = 0;
+    hasord = 0, last = 0, wdcomma = 1;
   }
 }
 
 
 // (dialectsh: a zone in a date string, read here the same with every C library:
 // strptime's %Z skips any word on glibc and fails on musl. Read: UTC, GMT, UT
-// and Z; +HH[:MM[:SS]] or +HHMM; a name the zone in TZ gives that date and time,
+// and Z; +H[H][:M[M]] or +HHMM; a name the zone in TZ gives that date and time,
 // standard or summer, which also picks that side of a repeated hour and then
 // holds as a fixed offset (as GNU date: "12:00 EST +1 month" stays -0500); the
 // US names of RFC 5322 4.3 (EST EDT CST CDT MST MDT PST PDT), which are fixed
 // offsets. A name of the zone that its clock does not show then (EST or EDT in
-// the gap of the change to summer time) is no zone there, as in GNU date.
+// the gap of the change to summer time, EST in July) is no zone there, as in
+// GNU date.
 // *pp moves past it. 0: no zone there, -1: not a zone that fits, 1: the offset
 // *off in seconds east of UTC. nametz, when not 0, is
 // a second zone whose names are read too, as the offset they give that date:
 // the user's zone for date -u, which reads times without a zone as UTC.)
+static int zone_read(char **pp, struct tm *tm, char *str, long *off,
+  char *nametz);
+static char *zone_end(char *p);
+
+// (dialectsh: a fixed standard time zone name may be followed by an offset
+// from it, as GNU date reads "UTC+2" or "EST -1:30"; "+2 hours" after it is a
+// relative item. Returns 1, the zone found.)
+static int zone_adjust(char **pp, struct tm *tm, char *str, long *off)
+{
+  char *p = *pp+strspn(*pp, " "), *q;
+  long o;
+
+  if (*p != '+' && *p != '-') return 1;
+  q = zone_end(p);
+  if (q == p+1 || rel_unit(q+strspn(q, " "))) return 1;
+  if (zone_read(&p, tm, str, &o, 0) == 1) {
+    *off += o;
+    *pp = p;
+  }
+
+  return 1;
+}
+
 static int zone_read(char **pp, struct tm *tm, char *str, long *off,
   char *nametz)
 {
@@ -1172,7 +1218,7 @@ static int zone_read(char **pp, struct tm *tm, char *str, long *off,
     *pp = p+k;
     if ((k == 1 && toupper(*p) == 'Z') || (k == 2 && !strncasecmp(p, "UT", 2))
         || (k == 3 && (!strncasecmp(p, "UTC", 3) || !strncasecmp(p, "GMT", 3))))
-      return 1;
+      return zone_adjust(pp, tm, str, off);
     for (i = 0; i<2; i++) {
       struct tm c = *tm;
 
@@ -1184,14 +1230,24 @@ static int zone_read(char **pp, struct tm *tm, char *str, long *off,
         return 1;
       }
     }
-    // a name the zone has a day before or after, but not at this time
-    for (i = -1; i<2; i += 2) {
+    // a name the zone has a day before or after, or in the other half of
+    // that year (EST in July in New York), but not at this time: GNU date
+    // reads the local zone's names before its fixed ones, so refuses it
+    for (i = 0; i<4; i++) {
       struct tm c = *tm;
 
       c.tm_isdst = -1;
-      c.tm_mday += i;
+      if (i<2) c.tm_mday += 2*i-1;
+      else c.tm_mon = 6*(i-2), c.tm_mday = 1, c.tm_hour = 12;
       if (mktime(&c) != -1 && c.tm_zone && strlen(c.tm_zone) == k
           && !strncasecmp(c.tm_zone, p, k)) return -1;
+    }
+    // the fixed names before those of nametz, which agree with them when
+    // both know a name: EST is then -0500 all year with date -u, an offset
+    // may follow it ("EST+1") in winter too, as in GNU date
+    for (i = 0; k == 3 && i<8; i++) if (!strncasecmp(p, rfc+3*i, 3)) {
+      *off = 3600L*((i&1)-5-i/2);
+      return (i&1) ? 1 : zone_adjust(pp, tm, str, off);
     }
     for (i = 0; nametz && i<2; i++) {
       struct tm c = *tm;
@@ -1204,10 +1260,6 @@ static int zone_read(char **pp, struct tm *tm, char *str, long *off,
         return 1;
       }
     }
-    for (i = 0; k == 3 && i<8; i++) if (!strncasecmp(p, rfc+3*i, 3)) {
-      *off = 3600L*((i&1)-5-i/2);
-      return 1;
-    }
     *pp = p;
     return 0;
   }
@@ -1215,15 +1267,19 @@ static int zone_read(char **pp, struct tm *tm, char *str, long *off,
   sign = *p++;
   p += strspn(p, " ");
   if (!isdigit(*p)) return -1;
-  sscanf(p, "%9u%n : %9u%n : %9u%n", uu,&n,uu+1,&nn,uu+2,&nn);
+  // (dialectsh: H, HH, HMM, HHMM or H[H]:M[M], as GNU date: no seconds, and
+  // no minutes after HHMM)
+  sscanf(p, "%9u%n : %9u%n", uu,&n,uu+1,&nn);
   if (n>2) {
+    if (nn>n) xvali_date(0, str);
     uu[1] += uu[0]%100;
     uu[0] /= 100;
   }
   if (n>nn) nn = n;
   // Reject an invalid offset before a shorter date format can
   // reinterpret the clock and signed number as relative items.
-  if (isdigit(p[nn]) || uu[2]>=60 || 3600ULL*uu[0]+60ULL*uu[1]+uu[2]>24*3600)
+  if (isdigit(p[nn]) || p[nn+strspn(p+nn, " ")]==':'
+      || 3600ULL*uu[0]+60ULL*uu[1]>24*3600)
     xvali_date(0, str);
   *off = (sign == '-' ? -1 : 1)*(3600L*uu[0]+60L*uu[1]+uu[2]);
   *pp = p+nn;
@@ -1370,6 +1426,7 @@ void xparsedate_tz(char *str, time_t *t, unsigned *nano, int endian,
         setenv("TZ", libbuf, 1);
       }
 
+      rel.fmttime = strstr(formats[i], "%H") || strstr(formats[i], "%T");
       if (parse_rel(p, &rel)) {
         found = 1;
         break;

@@ -6,7 +6,7 @@
 $ dialectsh-make [options] [goals] [NAME=value]
 $ dialectsh --dialect make -f FILE [goals] [NAME=value]
 $ dialectsh-make --version | head -n 1
-dialectsh 0.1 (GNU make 4.4.1 compatible)
+dialectsh 0.1.0 (GNU make 4.4.1 compatible)
 ```
 
 A link named `make` runs the same mode, and so does `dialectsh --dialect make`. `MAKE_VERSION` stays `4.4.1`.
