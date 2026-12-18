@@ -173,7 +173,7 @@ DYN.EPOCHREALTIME = function(S) local s, _, us = vp.wall() return format("%d", s
 DYN.LINENO = function(S) return tostring(S.line or 0) end
 -- a subshell is a strand: its thread id names its own descriptor table under /proc, and kill maps it back
 -- a subshell's pid is its strand's virtual one (above pid_max: no outside program can signal the whole process with
--- it); /proc/$BASHPID is that thread's entry for the shell's own file access (vproc in core/vp.c)
+-- it); /proc/$BASHPID is that thread's entry for the shell's own file access (vp_vproc in core/vp.c)
 function X.bashpid(S) local _, _, _, id = vp.self() if S.sub then return tostring(id) end return tostring(S.pid) end
 DYN.BASHPID = X.bashpid
 -- a bash started in-process is a strand: $$ and $BASHPID are its virtual pid (what ps shows), named for ps

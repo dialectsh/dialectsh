@@ -19,7 +19,7 @@
 #include "acct.h"
 void vp_checkint(lua_State *L);
 int vp_pending_sig(void);
-extern char vp_missing; // vp.MISSING (core/vp.c): a table cell the row does not have; crosses both ways as itself
+extern char vp_missing; // vp.MISSING (core/vp_xcopy.c): a table cell the row does not have; crosses both ways as itself
 // the script's frames for a call trace (trace()): of a deep stack, TRIN levels at the inner end and TROUT at the outer
 // end; of each further stack (the tasks an error came through, then the awaiting code) TSIN and TSOUT. At most TRMAX
 // rows

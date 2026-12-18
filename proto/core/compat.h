@@ -3,6 +3,10 @@
 // with every C library; glibc's strftime with another one. MIT
 #ifndef DSH_COMPAT_H
 #define DSH_COMPAT_H
+// DSH_LOCALE=0: a build without locale support; date, ls and awk print the C locale's names (core/tz.c)
+#ifndef DSH_LOCALE
+#define DSH_LOCALE 1
+#endif
 long dsh_random(void);
 void dsh_srandom(unsigned seed);
 #include <stddef.h>

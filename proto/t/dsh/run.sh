@@ -1124,13 +1124,13 @@ t test-once "body ok: 1 tests, 0 failed/0" test:x test <<'E'
 test("x") { println("body") }
 E
 
-t default-explicit-null "guest guest guest Ada/0" <<'E'
+t default-explicit-null "guest anonymous anonymous Ada/0" <<'E'
 fun label(name: String? = "guest") = name ?: "anonymous"
 println(label(), label(null), label(name = null), label("Ada"))
 E
-# null selects the declared default for every kind of call and for library options; the default runs then as for an
-# omitted argument; copy() is a patch (a name given sets the field, null too); getOrDefault keeps a JSON null (spec/10)
-t default-null-forms "d d d d P(x=d, y=1) P(x=d, y=1) P(x=null, y=2) P(x=a, y=2) d 1 1, 2 d d null d a s:15: property x of Q is declared String, but its value is null; declare it String? if null is meant/0" <<'E'
+# a default is for an omitted argument only: a given null is passed, for every kind of call, and the default does not run;
+# library options still take null as absent; copy() agrees with the constructor; getOrDefault keeps a JSON null (spec/10)
+t default-null-forms "d null null null P(x=null, y=1) P(x=null, y=1) P(x=null, y=2) P(x=a, y=2) null 0 1, 2 null null null d a s:15: property x of Q is declared String, but its value is null; declare it String? if null is meant/0" <<'E'
 fun f(x = "d") = x
 val g = f
 data class P(val x = "d", val y = 1)
@@ -3413,20 +3413,49 @@ val d: String? = "/tmp"
 d?.let { run { true } }
 println([a: 1].getOrElse("b") { run { true } } ?: "ok")
 E
-# today's command results at a lambda's end, pinned so a 0.2 change shows (the simplify-dsh commands note, review
-# probes 14, 15, 24): parentheses capture; a try whose two bodies end in a command gives null (no D28, no D29); let gives null
-# as a value and streams as a statement; a stored lambda streams and gives null
-t lambda-run-now "[hi] hi [null] err [null] hi null hi hi null hi [null] [hi]/0" <<'E'
+# transparent grouping (spec/10 "Transparent grouping"): parentheses never decide statement
+# or value; a command block in parentheses as a statement or a lambda's last line is D29 (it used to capture and drop).
+# A try whose bodies end in a command and a let whose value is used are D29 at the end of a lambda; nested run is E14
+GP="parentheses do not capture a command's output: write run { … }.text() for the output, or drop the parentheses to run it"
+GV="this lambda's value is used, but it ends in run { }, which runs the command and gives null;"
+GW="write run { … }.ok() for a test, .text() for the output, .status() for the exit status"
+t group-paren-stmt "s:2: $GP [D29]/2" <<'E'
+println("a")
+(run { echo hi })
+E
+ck group-load "s:1:1: $GP [D29] s:2:1: $GP [D29] s:3:1: $GP [D29] s:4:1: $GP [D29] s:5:1: $GP [D29] s:7:3: $GP [D29] s:10:1: $GV $GW [D29]\
+ s:11:1: $GV $GW [D29] s:12:1: $GV $GW [D29]/1" <<'E'
 println([1].map { (run { echo hi }) })
+fun g() { ((run { echo hi })) }
+1.let { (run { echo hi }) }
+[1].forEach { (run { echo $it }) }
+val f = { (run { echo hi }) }
+fun h(c) {
+  if (c) { (run { echo hi })
+    return "y" }
+  return "x" }
 println([1].map { try { run { echo hi } } catch (e) { run { echo err } } })
-println([1].map { try { run { false } } catch (e) { run { echo err } } })
-println(1.let { run { echo hi } })
-1.let { run { echo hi } }
 val v = 1.let { run { echo hi } }
-println(v)
-val f = { run { echo hi } }
-println([1].map(f))
-println([1].map { run { echo hi }.text() })
+println([1].map { it.let { run { echo hi } } })
+E
+t group-nested-run "s:1: no brace expansion; quote '{' [E14]/2" <<'E'
+println([1].map { run { run { echo hi } } })
+E
+# early return inside a grouped block: the operand of return is a value, parentheses or not, as is an initializer and a
+# branch used as a value; let as a statement and also run the command; { { run { } } } gives a lambda
+t group-value "hi x hi x [hi] a b c d e f 1 [function]/0" <<'E'
+fun f(c) { if (c) { return (run { echo hi }) }
+  return "x" }
+fun g(c) { if (c) { return run { echo hi } }
+  return "x" }
+println(f(true), f(false), g(true), g(false), [1].map { (run { echo hi }.text()) })
+val v = (run { echo a })
+println(v, if (true) { (run { echo b }) } else "x")
+1.let { run { echo c } }
+val x: Int? = 2
+x?.let { y -> y.let { run { echo d } } }
+[1].forEach { it.let { run { echo e } } }
+println(1.also { run { echo f } }, [1].map { { run { echo hi } } })
 E
 
 # design note items 5 and 4 (user's go): descending sort keys get a hint; named regex groups
@@ -5835,6 +5864,13 @@ E
 t sql-any-kinds '[{"x":0.5,"ty":"real"},{"x":9007199254740993,"ty":"integer"}] [{"x":1,"ty":"integer"},{"x":"1","ty":"text"}]/0' <<'E'
 println(sql(a = Table.of([[x: 0.5], [x: 9007199254740993]])) { select x, typeof(x) as ty from a }.toList().toJson())
 println(sql(a = Table.of([[x: 1], [x: "1"]])) { select x, typeof(x) as ty from a }.toList().toJson())
+E
+# s.toAscii(): the table of iconv //TRANSLIT (core/translit.c), the same in every locale; repl for what has no ASCII
+# form (CJK, emoji, a stray byte), "" drops it; a non-string repl is refused
+tb to-ascii 'cafe naive AEroskobing strasse Lodz 1/2 EUR "q" Omega Privet (TM) (1) != m^2 uA|cafe ?? ?|cafe |x_y_|ok|1 1/2 x1/2 2 3/4kg toAscii needs a string, not an integer/0' <<'E'
+val s = "café naïve Ærøskøbing straße Łódź ½ € “q” Ωmega Привет ™ ① ≠ ㎡ ㎂"
+println(s.toAscii() + "|" + "cafe\u0301 日本 😀".toAscii() + "|" + "café 日本".toAscii("") + "|" + "x\u4e00y😀".toAscii("_") + "|" + (if ("plain".toAscii() == "plain") "ok" else "bad") + "|" + "1½ x½ 2¾kg".toAscii())
+try { "é".toAscii(1) } catch (e) { println(e.message) }
 E
 # name resolution without a network: localhost from /etc/hosts through the C library (a static musl build has musl's
 # own resolver), by http (curl's resolver thread) and bash's /dev/tcp. Port 1 is closed or answers: either way the

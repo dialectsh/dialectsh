@@ -71,6 +71,44 @@ GLOBALS(
   char *escmore;
 )
 
+// (dialectsh: the LC_TIME of the time column, as GNU ls: month names follow
+// it, padded to one width as GNU pads them; 0 is the C locale)
+static _Thread_local locale_t ls_time;
+static _Thread_local char ls_abmon[12][64];
+
+static void ls_time_init(void)
+{
+  int i, w[12], max = 0;
+
+  ls_time = 0;
+  *ls_abmon[0] = 0;
+#if DSH_LOCALE
+  if (!(ls_time = vp_timelocale())) return;
+  for (i = 0; i<12; i++) {
+    char *m = nl_langinfo_l(ABMON_1+i, ls_time), *p = m;
+    unsigned wc;
+    int len;
+
+    if (strchr(m, '%') || strlen(m)>24) return;
+    // a name a byte character type cannot read: no padding (GNU ls with
+    // only LC_TIME set to a UTF-8 locale)
+    for (w[i] = 0; *p; p += len) {
+      if (MB_CUR_MAX==1 && (unsigned char)*p>127) return;
+      if ((len = utf8towc(&wc, p, 4))<1) return;
+      w[i] += wcwidth(wc)>0 ? wcwidth(wc) : 0;
+    }
+    if (w[i]>max) max = w[i];
+  }
+  // a name that starts with a digit (3月) is padded on the left, as GNU ls
+  for (i = 0; i<12; i++) {
+    char *m = nl_langinfo_l(ABMON_1+i, ls_time);
+
+    if (isdigit(*m)) sprintf(ls_abmon[i], "%*s%s", max-w[i], "", m);
+    else sprintf(ls_abmon[i], "%s%*s", m, max-w[i], "");
+  }
+#endif
+}
+
 // Callback from crunch_str to represent unprintable chars
 static int crunch_qb(FILE *out, int cols, int wc)
 {
@@ -555,9 +593,12 @@ static void listfiles(int dirfd, struct dirtree *indir)
           else f = fmt;
         } else f = recent ? "%b %e %H:%M" : "%b %e  %Y";
         // strftime has no nanosecond conversion. Expand only unescaped %N.
-        for (to = expanded; *f && to-expanded<sizeof(expanded)-32; f++) {
+        for (to = expanded; *f && to-expanded<sizeof(expanded)-64; f++) {
           if (*f=='%' && f[1]=='N') {
             to += sprintf(to, "%09ld", st->st_mtim.tv_nsec);
+            f++;
+          } else if (*f=='%' && f[1]=='b' && *ls_abmon[0]) {
+            to += sprintf(to, "%s", ls_abmon[tm->tm_mon]);
             f++;
           } else {
             *to++ = *f;
@@ -565,7 +606,8 @@ static void listfiles(int dirfd, struct dirtree *indir)
           }
         }
         *to = 0;
-        if (!strftime(tmp, sizeof(tmp), expanded, tm)) *tmp = 0;
+        if (!vp_tbstrftime_l(tmp, sizeof(tmp), expanded, tm, ls_time))
+          *tmp = 0;
       }
       putchar(' ');
       zprint(zap, "s ", 0, (unsigned long)tmp);
@@ -633,6 +675,7 @@ void ls_main(void)
     if (!loc || !*loc) loc = getenv("LANG");
     TT.time_style = !loc || !strcmp(loc, "C") || !strcmp(loc, "POSIX") ? "locale" : TT.time_style+6;
   }
+  ls_time_init();
   if (*TT.time_style!='+' && strcmp(TT.time_style, "locale") && strcmp(TT.time_style, "iso") && strcmp(TT.time_style, "long-iso") && strcmp(TT.time_style, "full-iso")) {
     toys.exitval = 2;
     error_exit("invalid time style '%s'", TT.time_style);

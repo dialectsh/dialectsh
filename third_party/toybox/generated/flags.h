@@ -237,9 +237,9 @@
 #undef FLAG_h
 #endif
 
-// cat uvte uvte
+// cat A(show-all)E(show-ends)T(show-tabs)uv(show-nonprinting)te A(show-all)E(show-ends)T(show-tabs)uv(show-nonprinting)te
 #undef OPTSTR_cat
-#define OPTSTR_cat "uvte"
+#define OPTSTR_cat "A(show-all)E(show-ends)T(show-tabs)uv(show-nonprinting)te"
 #ifdef CLEANUP_cat
 #undef CLEANUP_cat
 #undef FOR_cat
@@ -247,6 +247,9 @@
 #undef FLAG_t
 #undef FLAG_v
 #undef FLAG_u
+#undef FLAG_T
+#undef FLAG_E
+#undef FLAG_A
 #endif
 
 // cd   >1LP[-LP]
@@ -540,9 +543,9 @@
 #undef FLAG_b
 #endif
 
-// date >1d(date):D:I(iso-8601):;r(reference):s(set):u(utc)(universal)[!dr] >1d(date):D:I(iso-8601):;r(reference):s(set):u(utc)(universal)[!dr]
+// date >1þ(rfc-3339):R(rfc-email)(rfc-822)(rfc-2822)d(date):D:I(iso-8601):;r(reference):s(set):u(utc)(universal)[!dr][-IRþ] >1þ(rfc-3339):R(rfc-email)(rfc-822)(rfc-2822)d(date):D:I(iso-8601):;r(reference):s(set):u(utc)(universal)[!dr][-IRþ]
 #undef OPTSTR_date
-#define OPTSTR_date ">1d(date):D:I(iso-8601):;r(reference):s(set):u(utc)(universal)[!dr]"
+#define OPTSTR_date ">1\376(rfc-3339):R(rfc-email)(rfc-822)(rfc-2822)d(date):D:I(iso-8601):;r(reference):s(set):u(utc)(universal)[!dr][-IR\376]"
 #ifdef CLEANUP_date
 #undef CLEANUP_date
 #undef FOR_date
@@ -552,6 +555,8 @@
 #undef FLAG_I
 #undef FLAG_D
 #undef FLAG_d
+#undef FLAG_R
+#undef FLAG_X7E
 #endif
 
 // dd    
@@ -1294,9 +1299,9 @@
 #undef FLAG_l
 #endif
 
-// grep (line-buffered)(color):;(exclude-dir)*S(exclude)*M(include)*ZzEFHIab(byte-offset)h(no-filename)ino(only-matching)rRsvwc(count)L(files-without-match)l(files-with-matches)q(quiet)(silent)e*f*C#B#A#m#x[!wx][!EF][-Ll] (line-buffered)(color):;(exclude-dir)*S(exclude)*M(include)*ZzEFHIab(byte-offset)h(no-filename)ino(only-matching)rRsvwc(count)L(files-without-match)l(files-with-matches)q(quiet)(silent)e*f*C#B#A#m#x[!wx][!EF][-Ll]
+// grep (label):(line-buffered)(color):;(exclude-dir)*S(exclude)*M(include)*ZzEFHIab(byte-offset)h(no-filename)ino(only-matching)rRsvwc(count)L(files-without-match)l(files-with-matches)q(quiet)(silent)e(regexp)*f(file)*C#B#A#m#x[!EF][-Ll][-Hh] (label):(line-buffered)(color):;(exclude-dir)*S(exclude)*M(include)*ZzEFHIab(byte-offset)h(no-filename)ino(only-matching)rRsvwc(count)L(files-without-match)l(files-with-matches)q(quiet)(silent)e(regexp)*f(file)*C#B#A#m#x[!EF][-Ll][-Hh]
 #undef OPTSTR_grep
-#define OPTSTR_grep "(line-buffered)(color):;(exclude-dir)*S(exclude)*M(include)*ZzEFHIab(byte-offset)h(no-filename)ino(only-matching)rRsvwc(count)L(files-without-match)l(files-with-matches)q(quiet)(silent)e*f*C#B#A#m#x[!wx][!EF][-Ll]"
+#define OPTSTR_grep "(label):(line-buffered)(color):;(exclude-dir)*S(exclude)*M(include)*ZzEFHIab(byte-offset)h(no-filename)ino(only-matching)rRsvwc(count)L(files-without-match)l(files-with-matches)q(quiet)(silent)e(regexp)*f(file)*C#B#A#m#x[!EF][-Ll][-Hh]"
 #ifdef CLEANUP_grep
 #undef CLEANUP_grep
 #undef FOR_grep
@@ -1333,6 +1338,7 @@
 #undef FLAG_exclude_dir
 #undef FLAG_color
 #undef FLAG_line_buffered
+#undef FLAG_label
 #endif
 
 // groupadd   <1>2R:g#<0>2147483647S
@@ -4277,6 +4283,9 @@
 #define FLAG_t (1LL<<1)
 #define FLAG_v (1LL<<2)
 #define FLAG_u (1LL<<3)
+#define FLAG_T (1LL<<4)
+#define FLAG_E (1LL<<5)
+#define FLAG_A (1LL<<6)
 #endif
 
 #ifdef FOR_cd
@@ -4558,6 +4567,8 @@
 #define FLAG_I (1LL<<3)
 #define FLAG_D (1LL<<4)
 #define FLAG_d (1LL<<5)
+#define FLAG_R (1LL<<6)
+#define FLAG_X7E (1LL<<7)
 #endif
 
 #ifdef FOR_dd
@@ -5279,6 +5290,7 @@
 #define FLAG_exclude_dir (1LL<<30)
 #define FLAG_color (1LL<<31)
 #define FLAG_line_buffered (1LL<<32)
+#define FLAG_label (1LL<<33)
 #endif
 
 #ifdef FOR_groupadd

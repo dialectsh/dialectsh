@@ -16,7 +16,8 @@ local BLOCKS = {re = set"check get make from", sh = set"check name", awk = set"c
 local CMDM, SHF = set"pipe add cwd env input allow ignore timeout capture run text lines status ok result start stream", set"cmd block v w wd pat redir env home maybe opts"
 local LIBS = {dshcore = "rt/dshcore.lua", jsontext = "pure/jsontext.lua", numtext = "pure/numtext.lua", ucase = "pure/ucase.lua", dbytes = "pure/dbytes.lua", dseq = "pure/dseq.lua",
   codec = "pure/codec.lua", drandom = "pure/drandom.lua", dmath = "pure/dmath.lua", dcli = "pure/dcli.lua", dfile = "pure/dfile.lua", dnet = "pure/dnet.lua",
-  suggest = "pure/suggest.lua", othername = "pure/othername.lua"}
+  suggest = "pure/suggest.lua", othername = "pure/othername.lua", dtime = "pure/dtime.lua",
+  lamuse = "pure/lamuse.lua"}
 -- structured documents and sel (spec/16 §7)
 for _, n in ipairs({"yamltext", "tomltext", "xmltext", "selq", "ddoc", "dsel", "dsched", "dasync"}) do LIBS[n] = "pure/" .. n .. ".lua" end
 -- tables (spec/16 §15.9): the store, its operators and the dsh adapter run in the script's state
@@ -219,6 +220,7 @@ function M.run(X, S, code, chunk, args, sh)
   -- the small library (spec/16 §6): random bytes, the script's facts (copied in), 'in' on a handle (env)
   function O.rand(n) if math.type(n) ~= "integer" or n < 0 or n > 65536 then error("rand: a count", 0) end return DM.hostrandom(n) end
   function O.u7(t, r) if math.type(t) ~= "integer" or math.type(r) ~= "integer" then error("u7: integers", 0) end return DM.hostu7(t, r) end
+  function O.toascii(s, r, m) if type(s) ~= "string" or type(r) ~= "string" or math.type(m) ~= "integer" then error("toascii: strings and a length", 0) end return DM.hosttoascii(s, r, m) end
   function O.script() local f = DM.hostscript() return {file = f.file, dir = f.dir, name = f.name, pid = f.pid, ppid = f.ppid} end
   function O.has(o, x) return d.has(o, dec(x)) end
   function O.localoff(t) if math.type(t) ~= "integer" then error("localoff: seconds", 0) end return DM.hostlocaloff(t) end

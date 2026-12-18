@@ -210,6 +210,31 @@ E
 c stat-fmt ZONES=Asia/Kolkata <<'E'
 touch -d '2001-02-03 04:05:06.123456789' f; stat -c '%y|%Y|%x|%.3Y|%w|%W' f 2>&1; TZ=Asia/Kolkata stat -c '%y' f; ls -l --full-time f | awk '{print $6,$7,$8}'
 E
+# a missing locale, C or POSIX in LC_ALL or LC_TIME alone: the C names in date (its default format too), awk's
+# strftime and ls -l on every C library (a named LC_TIME is followed on glibc only: t/regress.sh date-lctime-*)
+c date-locale-c <<'E'
+touch -d '2026-03-05 10:00' f; unset LC_ALL
+for l in xx_YY.UTF-8 C POSIX; do for v in LC_ALL LC_TIME; do
+  { env $v=$l date -d @1781000000; env $v=$l date -d @1781000000 '+%a %A %b %B %p|%c|%x|%X|%r'
+    env $v=$l awk 'BEGIN{print strftime("%A %b %c", 1781000000); print strftime("%a %b %e %Y", 0)}'
+    env $v=$l ls -l f | awk '{print $6, $7, $8}'; } | tr '\n' '|'; echo; done; done | uniq -c
+E
+# date -R (--rfc-email), --rfc-3339=date|seconds|ns and -I of the bundled date: GNU date's output byte for byte (the
+# golden is GNU coreutils 9.12's), C names in every locale, the zone's offset after -d, -u, -r and DST edges; the last
+# of them wins, +FORMAT with one is GNU's error, a bad or ambiguous RES is GNU's message and status 1
+c date-rfc ZONES='Europe/Prague America/New_York Asia/Kolkata America/St_Johns' <<'E'
+touch -d '2020-02-29 12:34:56.789012345' f
+for z in UTC Europe/Prague America/New_York Asia/Kolkata America/St_Johns; do
+  for d in @0 '2026-03-29 01:59:59.123456789' '2026-03-29 03:00:00' '2026-10-25 02:30:00 +0100' '2027-11-07 01:30:00 -0500' '2026-03-08 02:30:00 -0500' '2027-01-19 21:04:05.000000001'; do
+    for o in -R --rfc-3339=date --rfc-3339=seconds --rfc-3339=ns -Ih -Im -Is -In; do
+      TZ=$z date -d "$d" $o; TZ=$z date -u -d "$d" $o; done; done | tr '\n' '|'; echo
+  { TZ=$z date -r f -R; TZ=$z date -r f --rfc-3339=ns; TZ=$z date -r f --iso-8601=ns; } | tr '\n' '|'; echo; done
+TZ=Asia/Kolkata LC_ALL=de_DE.UTF-8 date -d @1781000000 -R
+echo "$(date -d @1.5 --rfc-email)|$(date -d @1.5 --rfc-3339=n)|$(date -d @1.5 --iso-8601=minutes)|$(date -d @1.5 --iso-8601)"
+echo "$(date -d @1.5 -R -Is)|$(date -d @1.5 -Is --rfc-3339=s)|$(date -d @1.5 --rfc-822)|$(date -d @1.5 --rfc-2822)"
+for o in --rfc-3339=x --rfc-3339= -Iauto -Idx; do date -d @0 $o; echo "/$?"; done 2>&1
+date -d @0 -R +%s; echo "/$?"; date -d @0 --rfc-3339=ns +%s 2>&1; echo "/$?"
+E
 c date-huge <<'E'
 date -u -d @67768036191676800 +%Y 2>&1
 E
@@ -431,5 +456,13 @@ printf 'all:\n\t@echo $(words a b) $(shell printf "%%g" 0.1)\n' > Makefile; exec
 E
 c getopt <<'E'
 mkdir d; touch d/b d/a; ls d -1 | tr '\n' ' '; echo; printf 'b\na\n' > f; sort f -r | tr '\n' ' '; echo; head f -n 1; ls -- -x 2>&1; ls -Z9 2>&1 | head -1; echo $?
+E
+# cat's GNU -A -E -T -v -e -t (M- and ^ notation, ^M$ for a CR before a newline, also across files), grep --label and
+# a bad context length under -P, date -D FORMAT: the bundled utilities' own, not the host's (fallback audit)
+c fallback-gaps <<'E'
+printf 'a\tb\001\177\200\211\212\237\240\377\r\nc\rd\r\n\r' > in; printf '\r' > cr
+for o in -A -E -T -v -e -t; do cat $o in cr in | od -An -c; done
+printf 'a\n' | grep --label=L -H a; printf 'a\n' | grep --label=L -Pc a - in; echo a | grep -P -A .5 a; echo $?
+date -D '%d/%m/%Y %H:%M' -d '15/03/2026 13:45' '+%F %T'
 E
 exit $bad

@@ -321,6 +321,8 @@ end
 function M.hostrandomof(n) return require("dsort").getrandom(n) end
 -- sorted() and its kin: the C order when every key is an Int, every one a finite Double, or every one a string
 M.sortperm = require("dsort").perm
+-- s.toAscii(): the transliteration table of iconv //TRANSLIT (core/translit.c)
+M.hosttoascii = require("dtranslit").toascii
 -- script.file, dir, name, pid, ppid: the file absolute and resolved (null for -c and the prompt), its directory (the cwd
 -- without a file), its name (the file's base name; else $0), the process ids as $$ and $PPID give them
 -- file: the resolved path, taken as the script starts (a link changed later does not move it, and no lookup runs later)

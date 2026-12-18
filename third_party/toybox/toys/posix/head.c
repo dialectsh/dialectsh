@@ -129,6 +129,16 @@ static int head_negzero(char c, char *lng)
   return !*v || (!v[1] && strchr("bkKmMGTPE", *v));
 }
 
+// dialectsh: an operand after "--" is a file, never an obsolete -NUM count (GNU's head -- -1)
+static int after_dashdash(char *arg)
+{
+  char **a;
+
+  for (a = toys.argv+1; *a && *a != arg; a++) if (!strcmp(*a, "--")) return 1;
+
+  return 0;
+}
+
 void head_main(void)
 {
   char *arg = *toys.optargs;
@@ -137,7 +147,7 @@ void head_main(void)
   if (FLAG(c) && !TT.c && head_negzero('c', "bytes")) TT.c = LONG_MAX;
 
   // handle old "-42" style arguments
-  if (arg && *arg == '-' && arg[1]) {
+  if (arg && *arg == '-' && arg[1] && !after_dashdash(arg)) {
     TT.n = atolx(arg+1);
     toys.optc--;
   } else arg = 0;

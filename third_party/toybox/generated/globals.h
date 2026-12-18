@@ -196,6 +196,10 @@ struct cp_data {
   } *links;
 };
 
+struct cat_data {
+  int cr;
+};
+
 struct cpio_data {
   long o;
   char *F;
@@ -215,7 +219,7 @@ struct cut_data {
 };
 
 struct date_data {
-  char *s, *r, *I, *D, *d, *utz;
+  char *s, *r, *I, *D, *d, *rfc, *utz;
 
   unsigned nano;
 };
@@ -276,7 +280,7 @@ struct fold_data {
 struct grep_data {
   long m, A, B, C;
   struct arg_list *f, *e, *M, *S, *exclude_dir;
-  char *color;
+  char *color, *label;
 
   char *purple, *cyan, *red, *green, *grey;
   struct double_list *reg;
@@ -552,6 +556,7 @@ extern union global_union {
 	struct chmod_data chmod;
 	struct cmp_data cmp;
 	struct cp_data cp;
+	struct cat_data cat;
 	struct cpio_data cpio;
 	struct cut_data cut;
 	struct date_data date;

@@ -116,6 +116,7 @@ local function generic(c)
   if c == "regex" then   -- replace with a lambda: the matches come from the runtime, the lambda runs here
     local function replace(how, once) return function(r, s, with)
       if type(with) ~= "function" or type(s) ~= "string" then return dec(call("m", r, how, enc(s), enc(with))) end
+      core.cmdcheck(with, how)
       local ms
       if once then local f = dec(call("m", r, "find", s)) ms = newlist(0) if f ~= nil then ms.n = 1 ms[1] = f end
       else ms = dec(call("m", r, "findAll", s)) end
@@ -198,6 +199,7 @@ core.hostlocaloff = function(t) return call("localoff", t) end
 core.hosthttp = function(op, ...) local r = pack(ycall("http", op, encall(...))) for i = 1, r.n do r[i] = dec(r[i]) end return unpack(r, 1, r.n) end
 core.hostrandom = function(n) return call("rand", n) end
 core.hostu7 = function(t, r) return call("u7", t, r) end
+core.hosttoascii = function(s, r, m) return call("toascii", s, r, m) end
 do local facts core.hostscript = function() facts = facts or call("script") return facts end end
 -- x in ($xs): the lists cross the bridge before the runtime sees them, and its C copy counts a node for each index and
 -- each value (a million at most), so here the values of a block's IN lists together are held to INMAX3, a count the

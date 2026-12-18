@@ -6,7 +6,7 @@
  *
  * Posix doesn't even specify -r: too many deviations to document.
 
-USE_GREP(NEWTOY(grep, "(line-buffered)(color):;(exclude-dir)*S(exclude)*M(include)*ZzEFHIab(byte-offset)h(no-filename)ino(only-matching)rRsvwc(count)L(files-without-match)l(files-with-matches)q(quiet)(silent)e*f*C#B#A#m#x[!wx][!EF][-Ll]", TOYFLAG_BIN|TOYFLAG_ARGFAIL(2)|TOYFLAG_LINEBUF|TOYFLAG_AUTOCONF))
+USE_GREP(NEWTOY(grep, "(label):(line-buffered)(color):;(exclude-dir)*S(exclude)*M(include)*ZzEFHIab(byte-offset)h(no-filename)ino(only-matching)rRsvwc(count)L(files-without-match)l(files-with-matches)q(quiet)(silent)e(regexp)*f(file)*C#B#A#m#x[!EF][-Ll][-Hh]", TOYFLAG_BIN|TOYFLAG_ARGFAIL(2)|TOYFLAG_LINEBUF|TOYFLAG_AUTOCONF))
 USE_EGREP(OLDTOY(egrep, grep, TOYFLAG_BIN|TOYFLAG_ARGFAIL(2)|TOYFLAG_LINEBUF|TOYFLAG_AUTOCONF))
 USE_FGREP(OLDTOY(fgrep, grep, TOYFLAG_BIN|TOYFLAG_ARGFAIL(2)|TOYFLAG_LINEBUF|TOYFLAG_AUTOCONF))
 
@@ -44,6 +44,7 @@ config GREP
     output prefix (default: filename if checking more than 1 file)
     -H  force filename           -b  byte offset of match
     -h  hide filename            -n  line number of match
+    --label=NAME  NAME for standard input in the output
 
 config EGREP
   bool
@@ -62,7 +63,7 @@ config FGREP
 GLOBALS(
   long m, A, B, C;
   struct arg_list *f, *e, *M, *S, *exclude_dir;
-  char *color;
+  char *color, *label;
 
   char *purple, *cyan, *red, *green, *grey;
   struct double_list *reg;
@@ -295,7 +296,8 @@ static void do_grep(int fd, char *name)
   struct grep_peek *pk = 0;
 
   if (!FLAG(r)) TT.tried++;
-  if (!fd) name = "(standard input)";
+  // (dialectsh: --label names standard input, as GNU grep)
+  if (!fd) name = TT.label ? TT.label : "(standard input)";
 
   // (dialectsh: -m 0 reads nothing and selects nothing; -L still names the file)
   if (FLAG(m) && !TT.m) {
@@ -879,6 +881,8 @@ void grep_main(void)
   } else TT.purple = TT.cyan = TT.red = TT.green = TT.grey = "";
 
   if (FLAG(R)) toys.optflags |= FLAG_r;
+  // dialectsh: -x with -w is whole-line matching, as GNU grep (-w has no effect then)
+  if (FLAG(x)) toys.optflags &= ~FLAG_w;
 
   // Grep exits with 2 for errors
   grep_rderr = 0;
@@ -916,7 +920,11 @@ void grep_main(void)
   if (FLAG(r)) {
     // Iterate through -r arguments. Use "." as default if none provided.
     for (ss = *ss ? ss : (char *[]){".", 0}; *ss; ss++) {
-      if (!strcmp(*ss, "-")) do_grep(0, *ss);
+      // (dialectsh: "-" counts as tried, so a match there exits 0)
+      if (!strcmp(*ss, "-")) {
+        TT.tried++;
+        do_grep(0, *ss);
+      }
       // (dialectsh: a symlink named as an argument is followed, also by -r)
       else dirtree_flagread(*ss, DIRTREE_SYMFOLLOW, do_grep_r);
     }

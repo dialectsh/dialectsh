@@ -35,6 +35,10 @@ struct re_pattern_buffer; int vp_regcomp(struct re_pattern_buffer *re, const cha
 // a utility's compiled expressions and iconv descriptors are released when it ends, if it has not (core/vp.c)
 void vp_regfree(struct re_pattern_buffer *re);
 void *vp_iconv_open(const char *to, const char *from); int vp_iconv_close(void *cd);
+// iconv on them: the C library's conversion, //TRANSLIT done the same on every C library (core/iconv.c, which also
+// opens and closes them for vp_iconv_open and vp_iconv_close)
+size_t vp_iconv(void *cd, char **in, size_t *inl, char **out, size_t *outl);
+void *dsh_ic_open(const char *to, const char *from); int dsh_ic_close(void *cd);
 typedef int (*AppletFn)(int, char **);
 typedef struct { const char *name; AppletFn fn; } Applet;
 extern const Applet vp_applets[];

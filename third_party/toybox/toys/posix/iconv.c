@@ -68,7 +68,7 @@ static void do_iconv(int fd, char *name)
   char *outstart = toybuf+2048;
   size_t outlen, inlen = 0, r;
   long long pos = 0;
-  int readlen = 1, e;
+  int readlen = 1, e = 0;
 
   for (;;) {
     char *in = toybuf, *out = outstart;
@@ -78,7 +78,9 @@ static void do_iconv(int fd, char *name)
       return;
     }
     inlen += readlen;
-    if (!inlen) break;
+    // (dialectsh: after E2BIG once more with no input: a //TRANSLIT descriptor
+    // writes what it kept and reports a skipped character (core/iconv.c))
+    if (!inlen && e != E2BIG) break;
 
     outlen = 2048;
     errno = 0;
@@ -87,7 +89,7 @@ static void do_iconv(int fd, char *name)
     else
 #endif
     r = iconv(TT.ic, &in, &inlen, &out, &outlen);
-    e = errno;
+    e = r == (size_t)-1 ? errno : 0;
     pos += in-toybuf;
     if (out != outstart) xwrite(1, outstart, out-outstart);
     if (r == (size_t)-1 && e == EILSEQ) {

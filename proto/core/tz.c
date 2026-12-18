@@ -571,15 +571,49 @@ void vp_tzset(void) {
 // pad it (zeros by default: date +%10s; core/compat.c). With
 // another C library than glibc, strftime is dialectsh's own (core/compat.c), which takes %Z from tm_zone.
 #include "compat.h"
-size_t vp_tbstrftime(char *b, size_t n, const char *f, const struct tm *tm) {
+#include <langinfo.h>
+// With l (vp_timelocale), the names and %c %x %X %r %p of that LC_TIME; 0 is the C locale
+size_t vp_tbstrftime_l(char *b, size_t n, const char *f, const struct tm *tm, locale_t l) {
   if (!strchr(f, 's'))
-    return strftime(b, n, f, tm);
+    return l ? strftime_l(b, n, f, tm, l) : strftime(b, n, f, tm);
   int64_t t = (daysfrom(tm->tm_year + 1900LL, tm->tm_mon + 1, 1) + tm->tm_mday - 1) * 86400 +
               (int64_t)tm->tm_hour * 3600 + tm->tm_min * 60 + tm->tm_sec - tm->tm_gmtoff;
   char *g = dsh_strftime_epoch(f, (long long)t, 1);
   if (!g)
     return 0;
-  size_t r = strftime(b, n, g, tm);
+  size_t r = l ? strftime_l(b, n, g, tm, l) : strftime(b, n, g, tm);
   free(g);
   return r;
+}
+size_t vp_tbstrftime(char *b, size_t n, const char *f, const struct tm *tm) {
+  return vp_tbstrftime_l(b, n, f, tm, 0);
+}
+// The LC_TIME of date, ls -l and awk's strftime: the applet's LC_ALL, else LC_TIME, else LANG (sort -M's choice), so
+// names and %c %x %X %r %p follow it as in GNU date, GNU ls and gawk. Owned by the applet (vp_applet_locale). 0, the C
+// locale, for C, POSIX, unset or a locale this system lacks; and always with another C library than glibc (dialectsh's
+// own strftime prints the C names there: core/compat.c) or in a build without locale support (DSH_LOCALE=0)
+locale_t vp_applet_locale(int mask, const char *name);
+locale_t vp_timelocale(void) {
+#if DSH_LOCALE && defined(__GLIBC__)
+  const char *n = vp_getenv("LC_ALL");
+  if (!n || !*n)
+    n = vp_getenv("LC_TIME");
+  if (!n || !*n)
+    n = vp_getenv("LANG");
+  if (!n || !*n || !strcmp(n, "C") || !strcmp(n, "POSIX"))
+    return 0;
+  return vp_applet_locale(LC_TIME_MASK, n);
+#else
+  return 0;
+#endif
+}
+// glibc's date(1) format of l (_DATE_FMT, GNU date's default), or 0 for toybox's (the C locale's)
+const char *vp_datefmt(locale_t l) {
+#if DSH_LOCALE && defined(__GLIBC__)
+  const char *f = l ? nl_langinfo_l(_DATE_FMT, l) : 0;
+  return f && *f ? f : 0;
+#else
+  (void)l;
+  return 0;
+#endif
 }

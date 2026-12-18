@@ -6,6 +6,7 @@ local concat, tostring, type = table.concat, tostring, type
 local LIB = DSH_LIB or "."
 local SIG={URG=23,WINCH=28,TTIN=21,TTOU=22,IO=29,XCPU=24,XFSZ=25,VTALRM=26,PROF=27,SYS=31,TRAP=5,BUS=7,STKFLT=16,PWR=30,HUP=1,INT=2,QUIT=3,ILL=4,ABRT=6,FPE=8,KILL=9,USR1=10,SEGV=11,USR2=12,PIPE=13,ALRM=14,TERM=15,CHLD=17,CONT=18,STOP=19,TSTP=20}
 local SIGN={} for k,v in pairs(SIG) do SIGN[v]=k end
+R.SIG, R.SIGN = SIG, SIGN
 
 -- control flow: tagged tables, never strings
 local function throw(k,n,lvl) error({k=k,n=n,lvl=lvl},0) end
@@ -22,6 +23,7 @@ function R.ifs1(S,ifs) if ifs==nil then return " " end return R.chat(S.bash and 
 local function getv(S,n)
   local v=S.vars[n] if v and v.n and S.bash then return R.bx.scalar(S,n) end if v then local x=v.v if x==nil and v.a then return v.a[0] elseif x==nil and v.A then return v.A["0"] end return x end
 end
+R.getv=getv
 function R.get(S,n) -- value or nil if unset
   local c=n:byte() if not c then return nil end
   if c>=48 and c<=57 then local i=tonumber(n) if i==0 then return S.arg0 end return S.pos[i] end
@@ -402,8 +404,15 @@ function R.eventmode(kind)
 -- under a policy a call our built-in utility does not support is refused, not handed to the host's program of that
 -- name: that program's opens and launches are outside the hooks, so the rules the policy sets for the built-in would
 -- not hold (R.hostfallback=true opts in). -> true after the message: the caller fails with status 2
-function R.nohost(S,name) if #hooks==0 or hostfallback then return false end
-  vp.write(2,name..": option or input not supported by the built-in "..name.." (under a policy the host's "..name.." is not run in its place; run it by its path if the policy allows that)\n") return true end
+-- the host-fallback gate (lib/rt/fallback.lua): DSH_NOFALLBACK refuses a hand-over too, DSH_FALLBACK_LOG logs each
+local function fbenv(n) local v=os.getenv(n) return v~=nil and v~="" and v~="0" and v or nil end
+function R.nohost(S,name,a,why,assigns)
+  if #hooks>0 and not hostfallback then
+    vp.write(2,name..": option or input not supported by the built-in "..name.." (under a policy the host's "..name.." is not run in its place; run it by its path if the policy allows that)\n") return true end
+  return R.fbgate(S,name,a,why,assigns) end
+-- the gate alone (a hand-over the policy has authorized already). -> true after the message: the caller fails, status 2
+function R.fbgate(S,name,a,why,assigns) if not fbenv("DSH_NOFALLBACK") and not fbenv("DSH_FALLBACK_LOG") then return false end
+  return R.need("fallback").gate(S,name,a,why,assigns) end
 function __policy(text,name) __policy=nil
   if text then local f,e=load(text,"@"..name,"t") if not f then error(e,0) end f() end
   local n=0 for k,f in pairs(R.hooks) do n=n+1 if math.type(k)~="integer" or type(f)~="function" then error("hooks are a list of functions",0) end end
@@ -649,8 +658,10 @@ function R.status(S,n) local pf=S.psfresh S.st=n S.nost=nil local pl=S.pendlast 
 function R.cond(S,fn) S.noerr=S.noerr+1 local ok,e=pcall(fn,S) S.noerr=S.noerr-1 if not ok then error(e,0) end return S.st==0 end
 -- a builtin's output: a failed write is kept for the command (bash reports it once the builtin is done)
 function R.out(t) local ok,e,no=vp.write(1,t) if not ok then local S=R.cur if S and not S.wfail then S.wfail={e,no} end end return ok,e,no end
--- sh: a builtin's output that could not be written is told, and the builtin fails (a closed pipe: as before, the signal tells)
-function R.shwfail(S,name) local w=S.wfail S.wfail=nil if w[2]==32 then return 1 end R.say(S,name..": write error: "..tostring(w[1])) return 1 end
+-- sh: a builtin's output that could not be written is told, and the builtin fails (a closed pipe: the signal tells,
+-- unless PIPE is trapped or ignored, also when ignored at startup)
+function R.wtold(S,no) return no~=32 or S.traps[13]~=nil or R.startign(S,13) end
+function R.shwfail(S,name) local w=S.wfail S.wfail=nil if not R.wtold(S,w[2]) then return 1 end R.say(S,name..": write error: "..tostring(w[1])) return 1 end
 function R.loop(S,body) -- returns true to stop
   S.loops=(S.loops or 0)+1 local ok,e=pcall(body,S) S.loops=S.loops-1
   if ok then return false end
@@ -1007,9 +1018,11 @@ end
 -- or a launch that fails (its message is the job's), goes through a process of the shell
 local function bgdirect(S,ew,pg)
   if not ew or not DSH_CHILD or #hooks>0 or R.isoall or R.trapset(S) then return nil end
-  local kind,impl=R.resolve(S,ew[1]) local av=table.move(ew,1,#ew,1,{})
-  -- A direct C utility process would skip the runtime's option checks.
-  if kind=="applet" and (ew[1]=="awk" or ew[1]=="find" or ew[1]=="dd") and not R.accepts[ew[1]](av) then return nil end
+  local kind,impl,fc=R.resolve(S,ew[1]) local av=table.move(ew,1,#ew,1,{})
+  if fc=="collate" and (fbenv("DSH_NOFALLBACK") or fbenv("DSH_FALLBACK_LOG")) then return nil end
+  -- A direct C utility process would skip the runtime's option checks: a call ours does not support goes through a
+  -- process of the shell, whose R.exec hands it over or refuses it
+  if kind=="applet" and not R.accepts[ew[1]](av) then return nil end
   -- bash's forked child execs it: SHLVL one lower, and _ its path (R.launch); ex is environ's extra
   local ex if S.bash then ex={_=kind=="external" and impl or R.which(S,ew[1]) or ew[1]} local l=R.shlvlexec(S) if l then ex.SHLVL=l end end
   if kind=="external" then local st=vp.stat(impl) if not st or st.type~="f" or not vp.access(impl,"x") then return nil end
@@ -1295,34 +1308,14 @@ function R.inproc(name) local r=R.applets[name] return r~=nil and (r.stage=="thr
 -- demo applets are partial: argv they cannot honour goes to the real program, never silently ignored
 local function noopts(a) for i=2,#a do if a[i]:match("^%-.") then return false end end return true end
 local function only(pat,max) return function(a) local n=0 for i=2,#a do if a[i]:match("^%-.") and not a[i]:match(pat) then return false elseif not a[i]:match("^%-.") then n=n+1 end end return n<=(max or 1e9) end end
--- toybox option strings say what a utility understands; anything else goes to the real program
-local optcache={}
--- (toybox lib/args.c: a "(long)" belongs to the option letter before it, its modifiers after it: e(expression)*;
--- the bare ones lead the string; ";" after ":" makes the argument optional, attached: -iSUFFIX, --in-place=SUFFIX)
-local function optset(name) local c=optcache[name] if c then return c end local o=vp.tbopts(name) if not o then return nil end
-  local sh,lo,cur={},{},nil local i,n=1,#o
-  local function done() if cur then local arg=cur.arg and (cur.opt and "opt" or true) or false if cur.l then sh[cur.l]=arg end for _,x in ipairs(cur.longs) do lo[x]=arg end end cur=nil end
-  while i<=n do local ch=o:sub(i,i)
-    if ch=="[" then i=(o:find("]",i,true) or n)+1
-    elseif ch=="<" or ch==">" or ch=="=" then i=i+1+#o:match("^%-?[%d%.]*",i+1)
-    elseif ch=="(" then local e=o:find(")",i,true) or n if not cur or not cur.l then done() cur={longs={}} end cur.longs[#cur.longs+1]=o:sub(i+1,e-1) i=e+1
-    elseif ch:match("%w") then done() cur={l=ch,longs={}} i=i+1
-    elseif ch:match("[:%*#%%%.]") then if cur then cur.arg=true end i=i+1
-    elseif ch==";" then if cur then cur.opt=true end i=i+1
-    else i=i+1 end end
-  done() c={sh=sh,lo=lo} optcache[name]=c return c end
-local function tbaccepts(a) local c=optset(a[1]) if not c then return true end local i=2
-  while a[i] do local x=a[i] if x=="--" then return true end
-    if x:sub(1,2)=="--" then local nm,eq=x:match("^%-%-([^=]+)(=?)") if nm==nil or c.lo[nm]==nil then return false end if c.lo[nm]==true and eq=="" then i=i+1 end
-    elseif x:match("^%-.") then local k=2 while k<=#x do local ch=x:sub(k,k) local t=c.sh[ch] if t==nil then if ch:match("%d") and (a[1]=="head" or a[1]=="tail" or a[1]=="nice") then break end return false end if t then if t==true and k==#x then i=i+1 end break end k=k+1 end end
-    i=i+1 end return true end
+-- toybox option strings say what a utility understands (lib/rt/tbopts.lua); anything else goes to the real program
+local function tbaccepts(a) return R.need("tbopts").accepts(a) end
 -- toybox date keeps its zone to itself (core/tz.c: -u, TZ="..." and Z or +hh:mm in a date string change only its
--- own TZ); -D is not GNU date's, so GNU date's own answer (an invalid option) comes from the host's
+-- own TZ). -D FORMAT (strptime for -d and SET, as toybox and BusyBox date) is ours: GNU date has no -D
 -- toybox sort keeps every line in memory and has no temporary files: -S (--buffer-size), the memory bound GNU sort
 -- keeps by spilling to TMPDIR, goes to the host's sort, or is refused (B5 wave 6; spec/01 rule 6)
 local function sortok(a) for i=2,#a do local x=a[i] if x=="--" then break end
   if x:match("^%-%-b") or x:match("^%-[^-ktoTS]*S") then return false end end return true end
-local function dateok(a) for i=2,#a do local x=a[i] if x=="--" then break end if x:match("^%-[^-dDrsI]*D") then return false end end return true end
 -- the command's TZ (an assignment before it, or the shell's) is the process's: awk's time functions see that one
 local function sametz(as) local tz=R.get(R.cur,"TZ")
   if as then for i=1,#as do if as[i][1]=="TZ" then tz=as[i][2] end end end
@@ -1331,7 +1324,7 @@ local function sametz(as) local tz=R.get(R.cur,"TZ")
 -- delimiter, printed again for each field, is fixed in our cut.c)
 R.accepts={fold=function(a) return false end,diff=function(a) return false end,cal=function(a) return false end,
   yes=function(a) return #a<=2 and noopts(a) end,
-  date=function(a) return dateok(a) and tbaccepts(a) end,sort=function(a) return sortok(a) and tbaccepts(a) end,
+  sort=function(a) return sortok(a) and tbaccepts(a) end,
   gzip=function(a) for i=2,#a do if a[i]~="-d" and a[i]~="-c" and a[i]~="-dc" then return false end end return true end,gunzip=function(a) return #a==1 end,zcat=function(a) return #a==1 end,
   env=function(a) return not (a[2] or ""):match("^%-") end,xargs=function(a) local i=2 while a[i] and a[i]:match("^%-") do if a[i]=="-n" or a[i]=="-I" then i=i+2 else return false end end return true end}
 -- These utilities parse options outside toybox's option table. Check names
@@ -1352,7 +1345,7 @@ do
     end
     return true
   end
-  local findplain=names([[xdev follow delete depth d o or not true false a and noleaf print print0 empty
+  local findplain=names([[xdev mount follow delete depth d o or not true false a and noleaf print print0 empty
     nouser nogroup prune executable readable writable quit]])
   local findarg=names([[name iname wholename iwholename path ipath lname ilname regextype regex iregex perm
     type xtype atime ctime mtime amin cmin mmin uid gid size links inum mindepth maxdepth user group newer samefile printf]])
@@ -1516,7 +1509,7 @@ function R.resolve(S,name,nofunc,assigns)
     -- program. A utility only (exec, env) is looked for so also when it is a builtin's name too
     -- (none on PATH: a file there that is not executable is the one named, and says why it does not run, bash)
     if ship and ((not R.special[name] and not B[name]) or off or util) then local p,ours,me=R.ownpath(S,name,h) if not p then p=R.bx.bwhich(S,name,"exec") return p and "external" or nil,p end if not ours then return "external",p end
-      if not me and R.bx.collates(S,name,assigns) and (#hooks==0 or hostfallback) then return "external",p,#hooks>0 or nil end end end
+      if not me and R.bx.collates(S,name,assigns) and (#hooks==0 or hostfallback) then return "external",p,"collate" end end end
   if R.special[name] and not util and not off then return "special",B[name] end
   if not nofunc and S.funcs[name] and not (S.bash and S.opts.posix and name:find("/",1,true)) then return "function",S.funcs[name] end
   if B[name] and not util and not off then return "builtin",B[name] end
@@ -1761,14 +1754,16 @@ function R.exec(S,argv,assigns,nofunc,force,lookup)
   local argv0=argv local fb,termshell
   local em,emwhy=R.eventmode("exec")
   for try=1,5 do name=argv[1] fb=force and argv==argv0 and force.fallback or nil
-    if force and argv==argv0 then kind,impl=force[1],force[2] else local fc kind,impl,fc=R.resolve(lookup,name,nofunc,assigns) if fc then fb=true end end
+    if force and argv==argv0 then kind,impl=force[1],force[2] else local fc kind,impl,fc=R.resolve(lookup,name,nofunc,assigns) if fc then fb=#hooks>0 or nil end
+      -- (bash: a utility of ours compares bytes; under another collation the host's runs, which the gate refuses)
+      if fc=="collate" and R.nohost(S,name,argv,"collation",assigns) then if pp~=nil then S.vars.PATH=pp or nil end return 2 end end
     -- force[3]: the file found for it (command -p). A command a utility starts is not the shell's to remember
     if S.bash and pp==nil and nofunc~="util" and not (S.vars.PATH and S.vars.PATH.tmp) and (kind=="external" or kind=="lua" or kind=="applet") and try==1 then R.bx.hashuse(S,name,kind=="external" and impl or force and force[3] or nil) end
     -- a call ours does not support goes to another program of that name (force.check: one chosen already, as by
     -- command -p or a link to this program, is checked too); with none, ours refuses rather than differ quietly
     if not (force and argv==argv0 and not force.check) and (kind=="applet" or (kind=="lua" and rawget(R.accepts,name))) and not (kind=="applet" and name=="toybox" and argv[2] and vp.tbopts(argv[2])) and not R.accepts[name](argv,assigns) then
       local p=force and argv==argv0 and force[3] if p and R.isself(p) then p=nil end p=p or R.which(lookup,name,true)
-      if p and R.nohost(S,name) then if pp~=nil then S.vars.PATH=pp or nil end return 2 end
+      if p and R.nohost(S,name,argv,nil,assigns) then if pp~=nil then S.vars.PATH=pp or nil end return 2 end
       if p then kind,impl,fb="external",p,true elseif kind=="applet" then if pp~=nil then S.vars.PATH=pp or nil end vp.write(2,name..": option or input not supported by the built-in "..name.." (and no external "..name.." found)\n") return 2 end end
     -- Each rewrite has its own command environment. The hook and launch share its overrides.
     eenv,level=nil,nil
@@ -1867,9 +1862,13 @@ function R.exec(S,argv,assigns,nofunc,force,lookup)
     local ex if assigns then ex={} for i=1,#assigns do ex[assigns[i][1]]=assigns[i][2] end end
     local xo=S.execopt local env=xo and xo.c and {} or environ(S,ex) env[#env+1]="DSH_AS="..name
     tryexec(S,"/proc/self/exe",table.move(argv,2,#argv,2,{xo and xo.a0 or name}),env) end
-  if (mainc or S.execreal) and (kind=="lua" or kind=="applet") and name=="ps" and not R.luacmd.ps and #hooks==0 then -- the ps front (for strands) as the last command or exec:
-    -- no strand is left to show, so the system's ps it stands for is what the shell becomes (busy: no-op, run here)
-    local p=R.which(S,"ps") if p then local ex={} for i=1,#(assigns or {}) do ex[assigns[i][1]]=assigns[i][2] end
+  -- the ps front (for strands) as the last command or exec: no strand is left to show, so the system's ps it stands
+  -- for is what the shell becomes (busy: no-op, run here). Under the gate (DSH_NOFALLBACK) ours answers unless the
+  -- allowlist names "ps (exec)"
+  if (mainc or S.execreal) and (kind=="lua" or kind=="applet") and name=="ps" and not R.luacmd.ps and #hooks==0 then
+    local p=R.which(S,"ps")
+    if p and (not (fbenv("DSH_NOFALLBACK") or fbenv("DSH_FALLBACK_LOG")) or R.need("fallback").allows("ps","(exec)",argv)) then
+      local ex={} for i=1,#(assigns or {}) do ex[assigns[i][1]]=assigns[i][2] end
       if S.bash and not S.execreal then ex._=p end tryexec(S,p,argv,environ(S,ex)) end end
   -- (not a dsh sh { } block: that shell is part of the script and keeps its $$ and $PPID)
   -- exec of a utility that runs as a process of ours (ulimit set, or isolated): this process becomes it, as for an
@@ -1988,814 +1987,32 @@ end
 -- after a tail the strand does nothing but wait, so undoing redirections is pointless and harmless
 function R.defun(S,n,fn) S.funcs[n]=vp.intern(string.dump(fn)) S.st=0 end
 
--- builtins -----------------------------------------------------------------------
-B[":"]=function() return 0 end B["true"]=B[":"] B["false"]=function() return 1 end
-B.eval=function(S,a) if a[2]=="--" then table.remove(a,2) end if #a==1 then return 0 end
-  -- (a syntax error in the text is the special builtin's error: command eval goes on after it)
-  local ok,n=pcall(R.eval,S,concat(a," ",2)) if not ok then if type(n)=="table" and n.syn then n.err=true end error(n,0) end if n==0 then S.st=0 end return S.st end -- ($? in the text: the status before eval)
-B["."]=function(S,a) if a[2]=="--" then table.remove(a,2) end local p=a[2] if not p then say(S,".: filename argument required") return 2 end if not p:find("/") then local hit for d in ((R.get(S,"PATH") or "")..":"):gmatch("([^:]*):") do local f=d=="" and p or d.."/"..p local fs=vp.access(f,"r") and vp.stat(f) if fs and fs.type=="f" then hit=f break end end if not hit then R.die(S,".: "..p..": not found",2) end p=hit end
-  local ds=vp.stat(p) if ds and ds.type=="d" then S.st=0 return 0 end -- (a directory: nothing read, as dash)
-  local t,e=R.source(S,p) if not t then say(S,p..": "..tostring(e)) error({k="exit",n=2,err=true},0) end local l=S.loops
-  local ok,er=pcall(R.eval,S,t,nil,p) S.loops=l if ok and er==0 then S.st=0 end if not ok then if type(er)=="table" and er.k=="ret" then S.st=er.n return er.n end error(er,0) end return S.st end
-local function nn(S,a,d) local x=a and math.tointeger(tonumber(a)) if a and (not x or x<0 or not a:match("^%d+$")) then say(S,"Illegal number: "..a) error({k="exit",n=2,err=true},0) end return x or d end
-B["break"]=function(S,a) local n=nn(S,a[2],1) if n<1 then R.die(S,"break: Illegal number: "..a[2],2) end if (S.loops or 0)>0 then S.st=0 throw("break",n) end if S.bash then say(S,"break: only meaningful in a `for', `while', or `until' loop") end return 0 end
-B["continue"]=function(S,a) local n=nn(S,a[2],1) if n<1 then R.die(S,"continue: Illegal number: "..a[2],2) end if (S.loops or 0)>0 then S.st=0 throw("cont",n) end if S.bash then say(S,"continue: only meaningful in a `for', `while', or `until' loop") end return 0 end
--- (return or exit with no number in a trap's own commands: the status before the trap)
-B["return"]=function(S,a) local ts=S.trapst throw("ret",nn(S,a[2],ts and ts[2]==S.depth and ts[1] or S.st)&255) end
--- an interactive shell's exit (or end of input) with a job stopped: said once, and the shell goes on; the exit that
--- follows it (the next command, as bash's and dash's) ends the shell. S.jobwarn: 2 when said, 1 for the next command
--- (pre: written before the message, bash's "exit"; eof: bash's end of input, which ends the shell only right after
--- the exit or end of input that was said no to, not a command later)
-function R.stoppedjobs(S,pre,eof) if (S.jobwarn and not (eof and S.jobwarn==1)) or S.sub or (S.subdepth or 0)>0 or not S.jobs then return false end
-  for _,j in ipairs(S.jobs) do if not j.st and vp.stopped(j.id) then S.jobwarn=2 vp.write(2,(pre or "")..(S.bash and "There are stopped jobs.\n" or "You have stopped jobs.\n")) return true end end
-  return false end
-function R.jobwarnstep(S) S.jobwarn=S.jobwarn==2 and 1 or nil end
-B.exit=function(S,a) local ts=S.trapst if S.prompt and S.dialect=="sh" and R.stoppedjobs(S) then return 0 end throw("exit",nn(S,a[2],S.intrap or ts and ts[2]==S.depth and ts[1] or S.st)&255) end
--- exec CMD: the main shell becomes CMD when it can (vp.execve: no other strand live); else CMD runs and the shell
--- ends with its status. bash: -a NAME (argv[0]), -c (empty environment), -l (argv[0] with a leading dash)
-B.exec=function(S,a) local i,o=2,{}
-  -- (bash: grouped options and -a's name attached or not, as getopt reads them)
-  if S.bash then local opts,j=R.bx.getopt(S,a,2,"a:cl","exec [-cl] [-a name] [command [argument ...]] [redirection ...]") if not opts then S.pfatal=true return j end
-    for _,p in ipairs(opts) do if p[1]=="a" then o.a=p[2] elseif p[1]=="c" then o.c=true else o.l=true end end i=j
-  elseif a[i]=="--" then i=i+1 end if not a[i] then return 0 end local n=table.move(a,i,#a,1,{})
-  if o.a or o.l then o.a0=(o.l and "-" or "")..(o.a or n[1]) end S.execopt=o
-  local xs if o.c then xs={} for k,v in pairs(S.vars) do if v.x then xs[k]=v end v.x=nil end xs[0]={S.fenv,S.fexp,S.inhunder,S.envraw} S.fenv=nil S.fexp=nil S.inhunder=nil S.envraw=nil end
-  -- (the command was traced as exec's words: not again)
-  S.execreal=true S.wsig=nil S.execmiss=nil if S.bash then S.xtdone=true end local ok,st=pcall(R.exec,S,n,nil,"exec") S.execreal=nil S.execopt=nil if not ok then error(st,0) end
-  local miss=S.execmiss S.execmiss=nil
-  if miss and xs then for _,v in pairs(xs) do if v.x==nil and v~=xs[0] then v.x=true end end S.fenv,S.fexp,S.inhunder,S.envraw=xs[0][1],xs[0][2],xs[0][3],xs[0][4] end
-  if miss and S.bash then if (S.shopt.execfail and (S.subdepth or 0)==0 and not S.sub) or S.inter then S.execback=true return st end
-    if miss=="nf" then if S.traps[0] and S.traps[0]~="" and not S.intrap then R.exitundo(S) S.st=st st=R.runexit(S) end error({k="exit",n=st,exec=true},0) end end -- (execfail: the shell goes on; a name not found ends it as a shell ends, its EXIT trap
-  -- run; a file that would not run ends it with no trap, as when the exec was tried)
-  if S.bash or not miss then S.traps[0]=nil end
-  -- relayed: dies of what the command died of, as the command itself would
-  if S.wsig and S.wsig>0 and st==128+S.wsig then error({k="sig",n=S.wsig},0) end
-  -- (exec: the shell is the command now; nothing of its own follows, time's report neither)
-  error({k="exit",n=st,exec=true},0) end
--- bash names a directory with control characters in $'...' form
-local function cdq(d) if d:find("[%c\127]") then return R.bx.quote(d) end return d end
--- (bash: a CDPATH candidate is looked at by its logical name, its .. taken off the text, unless -P)
-local function cdlog(S,c,phys) if S.bash and not phys and c:sub(1,1)=="/" then local o={} for x in c:gmatch("[^/]+") do if x==".." then o[#o]=nil elseif x~="." then o[#o+1]=x end end return "/"..table.concat(o,"/") end return c end
--- (bash: what comes before a .. in it is a directory, as cd's own walk wants)
-local function cdprefok(c) local o={} for x in c:gmatch("[^/]+") do if x==".." then if #o>0 then local st=vp.stat("/"..concat(o,"/")) if not st or st.type~="d" then return false end end o[#o]=nil elseif x~="." then o[#o+1]=x end end return true end
-local function cddir(S,p) return (vp.stat(p) or {}).type=="d" and (not S.bash or vp.access(p,"x")) end
--- (what is missing under a path: a file where a directory should be is "Not a directory")
-local function cdmiss(p) local q="" for x in p:gmatch("[^/]+") do q=q.."/"..x local st=vp.stat(q) if not st then return "No such file or directory" end if st.type~="d" then return "Not a directory" end end return "No such file or directory" end
-B.cd=function(S,a,who) local phys=false local i=2 while a[i]=="-L" or a[i]=="-P" do phys=a[i]=="-P" i=i+1 end if a[i]=="--" then i=i+1 end if a[i+1] then say(S,(who or "cd")..": too many arguments") return S.bash and 1 or 2 end local d,sh=a[i],false if not d then d=R.get(S,"HOME") if not d then say(S,(who or "cd")..": HOME not set") return S.bash and 1 or 2 end elseif d=="-" then d=R.get(S,"OLDPWD") if not d then say(S,(who or "cd")..": OLDPWD not set") return S.bash and 1 or 2 end sh=S.bash and d or true end
-  -- (CDPATH: an empty entry is the working directory, and a directory found there is not printed)
-  -- (bash: a directory there it cannot enter is passed over for the next)
-  if d:sub(1,1)~="/" and not d:match("^%.%.?/") and d~="." and d~=".." then local cp=R.get(S,"CDPATH") if cp then for p in (cp..":"):gmatch("([^:]*):") do if p=="" then if (vp.stat(d) or {}).type=="d" then break end else p=R.tildep(S,p) local c=(p:sub(-1)=="/" and p or p.."/")..d local lc=cdlog(S,c,phys)
-      -- (one whose logical name fails is gone into by the path as written, if that is a directory, bash; what is shown
-      -- is the directory then entered, under -P the name it was found by)
-      if cddir(S,lc) and (lc==c or cdprefok(c)) or S.bash and not S.opts.posix and lc~=c and cddir(S,c) then d=c sh=phys and S.bash and lc or true break end end end end end
-  -- (bash: from a directory it no longer knows, gone from under it, a relative cd is told so; PWD is the name as
-  -- given; ours then knows the directory by getcwd again, where bash keeps that name)
-  if S.bash and not S.cwd and not vp.getcwd() then
-    if d:sub(1,1)=="/" then vp.write(2,"chdir: error retrieving current directory: getcwd: cannot access parent directories: No such file or directory\n")
-    else local ok,e=vp.chdir(d) if not ok then say(S,(who or "cd")..": "..cdq(d)..": "..(e or "No such file or directory")) return 1 end
-      vp.write(2,"chdir: error retrieving current directory: getcwd: cannot access parent directories: No such file or directory\n") R.set(S,"OLDPWD",R.get(S,"PWD") or "") R.set(S,"PWD",d) return 0 end end
-  local old=S.cwd or vp.getcwd()
-  local t=d local n0=0
-  if t:sub(1,1)~="/" then
-    if old then
-      for _ in old:gmatch("[^/]+") do n0=n0+1 end
-      t=(old:sub(-1)=="/" and old or old.."/")..t
-    else
-      -- A removed directory can still have a reachable parent.
-      phys=true
-    end
-  end
-  local raw=t
-  -- bash: what comes before a .. must be a directory (nonexistent/.. does not cancel out); what $PWD gave is not looked at
-  local physfb
-  local o,fa={},{} for c in t:gmatch("[^/]+") do if c==".." then
-      if S.bash and not phys and #o>0 and fa[#o] then local st=vp.stat("/"..concat(o,"/")) if not st or st.type~="d" then
-        -- (not in posix mode: the path as written is gone into then, the system's walk, and its failure is the one told)
-        if not S.opts.posix then physfb=true break end
-        say(S,(who or "cd")..": "..cdq(d)..": "..(st and "Not a directory" or cdmiss("/"..concat(o,"/")))) return 1 end end
-      fa[#o]=nil o[#o]=nil elseif c~="." then o[#o+1]=c fa[#o]=n0<=0 or nil end n0=n0-1 end t="/"..concat(o,"/")
-  if physfb then t=raw end
-  if S.bash and (raw:match("^//[^/]") or raw=="//") then t="/"..t end -- (bash: a leading // stays: POSIX leaves it to the system)
-  -- a path too long for the system is gone into relative to where we are (the logical name is kept)
-  -- Resolve -P from the open working directory even if its logical name now points elsewhere.
-  -- (bash: a logical name with .. that is not there: the path as written, PWD then its physical name)
-  local ok,e,no=vp.chdir(phys and d or t) if ok and physfb then t=vp.getcwd() or t end
-  -- A rename can leave the logical base missing while the working directory is still open.
-  if not ok and no==2 and S.bash and not S.opts.posix and not phys and d:sub(1,1)~="/" and old and not vp.stat(old) then
-    if vp.chdir(d) then ok=true t=vp.getcwd() or t end
-  end
-  if not ok and S.bash and not phys and not S.opts.posix and (raw:find("/%.%./") or raw:find("/%.%.$")) and vp.chdir(raw) then ok=true t=vp.getcwd() or t end if not ok and not phys and no==36 and d:sub(1,1)~="/" then ok,e=vp.chdir(d) end if not ok then if S.bash then say(S,(who or "cd")..": "..cdq(d)..": "..(e or "No such file or directory")) return 1 end say(S,(who or "cd")..": can't cd to "..d) return 2 end
-  -- -P: the physical name; when it cannot be had (a path past PATH_MAX), the logical one stays, and with -e (bash) cd fails
-  local st=0
-  if phys then
-    local g=vp.getcwd()
-    if g then t=g
-    elseif not old and d:sub(1,1)~="/" then t=nil
-    elseif S.cde then st=1 end
-  end
-  if S.bash then
-    -- (bash: with PWD unset, OLDPWD is left with no value, its attributes kept; a readonly one is told and fails cd,
-    -- which has gone there all the same; what -/CDPATH show is shown first)
-    old=R.get(S,"PWD") S.cwd=t
-    local function bset(n,v) local ok,e=pcall(R.set,S,n,v) if not ok then if type(e)=="table" and e.ro then st=1 else error(e,0) end end end
-    if old then bset("OLDPWD",old) else local r=S.vars.OLDPWD if r then if r.ro then say(S,"OLDPWD: readonly variable") st=1 else r.v=nil end else S.vars.OLDPWD={x=S.opts.allexport or nil} end end
-    if sh then R.out((type(sh)=="string" and sh or t).."\n") end
-    bset("PWD",t) return st end
-  if old then R.set(S,"OLDPWD",old) else S.vars.OLDPWD=nil end
-  -- (bash shows the name it went by: OLDPWD as it was, a CDPATH directory without its .., not the physical one)
-  S.cwd=t R.set(S,"PWD",t) if sh and t then R.out((type(sh)=="string" and sh or t).."\n") end return st end
-B.pwd=function(S,a) local d=a[2]=="-P" and vp.getcwd() or S.cwd or vp.getcwd()
-  if not d then vp.write(2,"pwd: error retrieving current directory: getcwd: cannot access parent directories: No such file or directory\n") return 1 end
-  R.out(d.."\n") return 0 end
-B.echo=function(S,a) local n=a[2]=="-n" local t=concat(a," ",n and 3 or 2) if t:find("\\",1,true) then local stop t,stop=R.bslash(t,true) if stop then n=true end end
-  local ok,e,no=vp.write(1,n and t or t.."\n")
-  -- a failed write is told (dash: "echo: I/O error"), a closed pipe is not
-  if not ok and not S.bash and no~=32 then say(S,"echo: write error: "..tostring(e)) end
-  return ok and 0 or 1 end
-local bs={a="\a",b="\b",f="\f",n="\n",r="\r",t="\t",v="\v",["\\"]="\\"}
-function R.bslash(t,echo) local o,i={},1 while i<=#t do local c=t:sub(i,i) if c~="\\" then o[#o+1]=c i=i+1 else local d=t:sub(i+1,i+1)
-    if bs[d] then o[#o+1]=bs[d] i=i+2 elseif d=="c" and echo then return concat(o),true elseif echo and d=="0" then local n=t:match("^[0-7]?[0-7]?[0-7]?",i+2) o[#o+1]=string.char((tonumber(n,8) or 0)&255) i=i+2+#n elseif not echo and d:match("[0-7]") then local n=t:match("^[0-7][0-7]?[0-7]?",i+1) o[#o+1]=string.char(tonumber(n,8)&255) i=i+1+#n else o[#o+1]="\\" i=i+1 end end end return concat(o) end
-B.printf=function(S,a) local f=a[2] if f=="--" then table.remove(a,2) f=a[2] end if not f then say(S,"printf: usage") return 2 end local ai,st=3,0 local out={} local stop=false
-  -- an integer operand as strtoimax reads it (base 0): what a bad one starts with is used, and printf fails (08: 0).
-  -- uns: %u %o %x %X, which take up to 2^64-1 (the integer wraps, and is written as unsigned)
-  local function num(x,uns) if x==nil or x=="" then return 0 end local c=x:match("^['\"](.)") if c then return c:byte() end local v=x:match("^%s*([-+]?0[xX]%x+)$") or x:match("^%s*([-+]?%d+)$") local r
-    if v and v:match("^[-+]?0%d+$") and v:match("[89]") then v=nil end
-    -- Check the magnitude before decimal conversion can round or hex and octal can wrap.
-    if v and not uns and #v>=18 then
-      local neg=v:sub(1,1)=="-"
-      local digits=v:gsub("^[-+]","")
-      local bound="9223372036854775808"
-      if digits:match("^0[xX]") then digits=digits:sub(3) bound="8000000000000000"
-      elseif digits:sub(1,1)=="0" then bound="1000000000000000000000" end
-      digits=digits:gsub("^0+","")
-      if #digits>#bound or #digits==#bound and (digits>bound or digits==bound and not neg) then
-        say(S,"printf: "..x..": Numerical result out of range") st=1
-        return neg and math.mininteger or math.maxinteger
-      end
-    end
-    if v then if v:match("^[-+]?0[0-7]+$") then r=tonumber(v,8) else r=math.tointeger(tonumber(v))
-        if not r and uns and v:match("^%+?%d+$") then local d=v:gsub("^%+?0*","") if #d<20 or #d==20 and d<="18446744073709551615" then r=0 for k=1,#d do r=r*10+(d:byte(k)-48) end else say(S,"printf: "..x..": Numerical result out of range") st=1 r=-1 end end
-        r=r or (v:sub(1,1)=="-" and math.mininteger or math.maxinteger) end end
-    if not r then local p=x:match("^%s*([-+]?0[xX]%x+)") or x:match("^%s*([-+]?0[0-7]*)") or x:match("^%s*([-+]?%d+)") say(S,"printf: "..x..(p and ": not completely converted" or ": expected numeric value")) st=1 r=p and (p:match("^[-+]?0[0-7]+$") and tonumber(p,8) or math.tointeger(tonumber(p))) or 0 end return r end
-  -- a floating operand: a character constant ('A: 65), nan and inf, or a number; a bad one as num
-  local function fnum(x) if x==nil or x=="" then return 0 end local c=x:match("^['\"](.)") if c then return c:byte() end
-    local t=x:match("^%s*(.-)$") local sg,w=t:match("^([-+]?)(%a+)$") if w then w=w:lower() if w=="nan" then local n=math.abs(0/0) return sg=="-" and -n or n elseif w=="inf" or w=="infinity" then return sg=="-" and -math.huge or math.huge end end
-    local r=tonumber(t) if r then return r end
-    local p=t:match("^[-+]?%d*%.?%d*[eE][-+]?%d+") or t:match("^[-+]?%d*%.?%d*") local v=p and tonumber(p) say(S,"printf: "..x..(v and ": not completely converted" or ": expected numeric value")) st=1 return v or 0 end
-  repeat local used=false local i=1
-    while i<=#f and not stop do local c=f:sub(i,i)
-      if c=="\\" then local oct=f:match("^\\([0-7][0-7]?[0-7]?)",i) if oct then out[#out+1]=string.char(tonumber(oct,8)&255) i=i+1+#oct else local d=f:sub(i+1,i+1) out[#out+1]=bs[d] or (d=='"' and '"') or (d=="'" and "'") or ("\\"..d) i=i+2 end
-      elseif c~="%" then local s=f:match("^[^%%\\]+",i) out[#out+1]=s i=i+#s
-      else local fl,w,p,cv=f:match("^%%([-+ #0]*)([%d%*]*)(%.?[%d%*]*)(.)",i) if not cv then say(S,"printf: bad format") return 2 end local len=1+#fl+#w+#p+1
-        if cv=="%" then out[#out+1]="%" else used=true
-          if w=="*" then w=tostring(num(a[ai])) ai=ai+1 if w:sub(1,1)=="-" then fl=fl.."-" w=w:sub(2) end end if p==".*" then p="."..num(a[ai]) ai=ai+1 end
-          local x=a[ai] ai=ai+1
-          if cv=="s" or cv=="b" or cv=="c" then x=x or "" if cv=="b" then x,stop=R.bslash(x,true) elseif cv=="c" then x=x~="" and x:sub(1,1) or "\0" end if cv~="c" and p~="" then x=x:sub(1,tonumber(p:sub(2)) or 0) end local wn=tonumber(w) or 0 if #x<wn then x=fl:find("-",1,true) and x..(" "):rep(wn-#x) or (" "):rep(wn-#x)..x end out[#out+1]=x
-          elseif cv:match("[diouxX]") then out[#out+1]=vp.cfmt("%"..fl..w..p..cv,num(x,cv:match("[ouxX]")))
-          elseif cv:match("[eEfFgGaA]") then out[#out+1]=vp.cfmt("%"..fl..w..p..cv,fnum(x)) else say(S,"printf: %"..cv..": invalid directive") return 2 end end
-        i=i+len end end
-  until stop or not used or ai>#a
-  local ok,e,no=vp.write(1,concat(out)) if ok then return st end if not S.bash and no~=32 then say(S,"printf: write error: "..tostring(e)) end return 1 end
-B.export=function(S,a) if a[2]=="-p" then local k={} for n,v in pairs(S.vars) do if v.x then k[#k+1]=n end end table.sort(k) for _,n in ipairs(k) do R.out("export "..n..(S.vars[n].v and "="..R.quote(S.vars[n].v) or "").."\n") end return 0 end
-  for i=2,#a do local n,v=a[i]:match("^([%a_][%w_]*)=(.*)$") if n then R.set(S,n,v) else n=a[i] if n~="--" and not n:match("^[%a_][%w_]*$") then say(S,"export: "..n..": bad variable name") error({k="exit",n=2,err=true},0) end end if n~="--" then S.vars[n]=S.vars[n] or {} S.vars[n].x=true end end return 0 end
-B.readonly=function(S,a) if a[2]=="-p" or not a[2] then local k={} for n,v in pairs(S.vars) do if v.ro then k[#k+1]=n end end table.sort(k) for _,n in ipairs(k) do R.out("readonly "..n..(S.vars[n].v and "="..R.quote(S.vars[n].v) or "").."\n") end return 0 end for i=2,#a do local n,v=a[i]:match("^([%a_][%w_]*)=(.*)$") if n then R.set(S,n,v) else n=a[i] if n=="--" then goto nx end if not n:match("^[%a_][%w_]*$") then say(S,"readonly: "..n:match("^[^=]*")..": bad variable name") error({k="exit",n=2,err=true},0) end end S.vars[n]=S.vars[n] or {} S.vars[n].ro=true ::nx:: end return 0 end
-B["local"]=function(S,a) local fr=S.frames[#S.frames] if not fr then say(S,"local: not in a function") error({k="exit",n=2,err=true},0) end for i=2,#a do local n,v=a[i]:match("^([%a_][%w_]*)=(.*)$") n=n or a[i] if fr[n]==nil then fr[n]=S.vars[n] or false local o=S.vars[n] S.vars[n]={v=o and o.v,x=o and o.x} end if v then R.set(S,n,v) end end return 0 end
-B.unset=function(S,a) local i,m=2,"v" if a[2]=="-f" then m="f" i=3 elseif a[2]=="-v" then i=3 elseif a[2]=="--" then i=3 elseif a[2] and a[2]:match("^%-.") then say(S,"unset: Illegal option "..a[2]:sub(1,2)) error({k="exit",n=2,err=true},0) end for j=i,#a do if m=="f" then S.funcs[a[j]]=nil else local v=S.vars[a[j]] if v and v.ro then say(S,"unset: "..a[j]..": is read only") error({k="exit",n=2,err=true},0) end S.vars[a[j]]=nil if a[j]=="PATH" then S.owncache=nil end end end return 0 end
-B.shift=function(S,a) local n=nn(S,a[2],1) if n>#S.pos then say(S,"shift: can't shift that many") error({k="exit",n=2,err=true},0) end S.pos=table.move(S.pos,n+1,#S.pos,1,{}) return 0 end
-local optc={e="errexit",u="nounset",f="noglob",x="xtrace",n="noexec",a="allexport",C="noclobber",v="verbose",b="notify",m="monitor",h="hashall"}
--- the names set -o takes in sh: dash's and bash's (a bash script run as sh keeps working), and the ones above
-local SHOPTN={}
-for n in ("pipefail ignoreeof interactive stdin vi emacs nolog debug posix braceexpand errtrace functrace histexpand history interactive-comments keyword onecmd physical privileged"):gmatch("%S+") do SHOPTN[n]=true end
-for _,v in pairs(optc) do SHOPTN[v]=true end
-function R.quote(s) return "'"..s:gsub("'","'\\''").."'" end
-B.set=function(S,a) if #a==1 then local k={} for n in pairs(S.vars) do k[#k+1]=n end table.sort(k) for _,n in ipairs(k) do if S.vars[n].v then R.out(n.."="..R.quote(S.vars[n].v).."\n") end end return 0 end
-  local i=2 while a[i] do local x=a[i] if x=="--" then S.pos=table.move(a,i+1,#a,1,{}) return 0 elseif x=="-" then S.opts.xtrace=nil S.opts.verbose=nil i=i+1 break elseif x=="+" and i==#a then return 0 end local s,fl=x:match("^([-+])(.+)$") if not s then break end
-    local on=s=="-" for c in fl:gmatch(".") do if c=="o" then local n=a[i+1] if not n then local k={} for q,v in pairs(optc) do k[#k+1]=v end k[#k+1]="pipefail" table.sort(k) for _,v in ipairs(k) do R.out(on and string.format("%-16s%s\n",v,S.opts[v] and "on" or "off") or ("set "..(S.opts[v] and "-o " or "+o ")..v.."\n")) end else i=i+1 if not S.bash and not SHOPTN[n] then say(S,"set: Illegal option -o "..n) error({k="exit",n=2,err=true},0) end S.opts[n]=on or nil end elseif optc[c] then S.opts[optc[c]]=on or nil else say(S,"set: Illegal option -"..c) error({k="exit",n=2,err=true},0) end end i=i+1 end
-  if i<=#a then S.pos=table.move(a,i,#a,1,{}) end return 0 end
--- A non-interactive shell cannot change an ignore inherited at shell startup.
-function R.startign(S,n) if S.startign then return S.startign[n] end return vp.startign(n) end
--- A job launched as a process may also have inherited a later ignore as SIG_IGN.
--- Only its main strand can change that process disposition.
-function R.needsrealtrap(S,n)
-  if not S.sub then return true end
-  if not vp.startign(n) then return false end
-  local _,pid,_,shown=vp.self() return shown==pid
-end
-local function signum(s) if s=="EXIT" or s=="0" then return 0 end if s=="ERR" then return "ERR" end local n=s:match("^%d+$") and tonumber(s) if n then return n>0 and n<=64 and n or nil end return SIG[(s:upper():gsub("^SIG",""))] end
-B.trap=function(S,a) local i=2 if a[i]=="--" then i=i+1 elseif a[i] and a[i]:match("^%-.") and a[i]~="-" and a[i]~="-l" and a[i]~="-p" then say(S,"trap: Illegal option "..a[i]:sub(1,2)) error({k="exit",n=2,err=true},0) end if not a[i] then local T=S.ptraps or S.traps local k={} for n in pairs(T) do k[#k+1]=n end table.sort(k,function(x,y) return (tonumber(x) or 99)<(tonumber(y) or 99) end) for _,n in ipairs(k) do R.out("trap -- "..R.quote(T[n]).." "..(n==0 and "EXIT" or SIGN[n] or n).."\n") end return 0 end
-  S.ptraps=nil local act=a[i] if act=="-" or act:match("^%d+$") and (i==#a or not S.bash) or i==#a and not S.bash then for j=(act=="-" and i+1 or i),#a do local n=signum(a[j]) if not n then say(S,"trap: "..a[j]..": bad trap") return 1 end if tonumber(n) and not S.inter and R.startign(S,n) then goto next end S.traps[n]=nil if tonumber(n) then vp.trapmask(n,false) end if n~="ERR" and n>0 and R.needsrealtrap(S,n) then if R.drops(S,n) then vp.trapmask(n,true,false) vp.realtrap(n,"h") else vp.realtrap(n,"d") end end ::next:: end return 0 end
-  for j=i+1,#a do local n=signum(a[j]) if not n then say(S,"trap: "..a[j]..": bad trap") return 1 end if tonumber(n) and not S.inter and R.startign(S,n) then goto skip end if tonumber(n) then vp.trapmask(n,true,act=="") end if n==9 or n==19 then if S.bash then S.traps[n]=act end goto skip end S.traps[n]=act if n~="ERR" and n>0 and R.needsrealtrap(S,n) then vp.realtrap(n,act=="" and "i" or "h") end ::skip:: end return 0 end
--- bash: a fatal signal the main shell does not trap still runs its EXIT trap (then it dies of the signal), so while
--- one is set the shell catches the signals whose default is to end it; __onsignal runs the trap and rethrows
-local EXITSIGS={1,2,3,10,12,13,14,15}
--- R.drops(S,n): the main shell catches and drops n while it has no trap (SIGQUIT; SIGTERM too when interactive)
-function R.drops(S,n) return S.bash and not S.sub and (n==3 and S.qign or n==15 and S.inter and S.isig or n==2 and S.tty) end
-function R.exitsigs(S) if not S.bash or S.sub or S.inter then return end local id,pid,_,shown=vp.self() if shown~=pid then return end
-  local on=S.traps[0] and S.traps[0]~="" for _,n in ipairs(EXITSIGS) do if S.traps[n]==nil and not R.startign(S,n) and not R.drops(S,n) then vp.realtrap(n,on and "h" or "d") end end end
-B.kill=function(S,a) local i,sig=2,15 if a[2]=="-l" then if a[3] then local st=0 for j=3,#a do local x=a[j] local n=x:match("^%d+$") and tonumber(x) local o if n then n=n>128 and n-128 or n o=n==0 and "EXIT" or SIGN[n] else n=signum(x) o=math.type(n)=="integer" and tostring(n) end if o then R.out(o.."\n") else say(S,S.bash and "kill: "..x..": invalid signal specification" or "kill: invalid signal number or name: "..x) st=S.bash and 1 or 2 end end return st else local k={} for n in pairs(SIGN) do k[#k+1]=n end table.sort(k) for _,n in ipairs(k) do R.out(SIGN[n].."\n") end end return 0 end
-  local sn if a[2]=="-s" then sn=a[3] or "" sig=signum(sn) i=4 elseif a[2] and a[2]:match("^%-.") and a[2]~="--" then sn=a[2]:sub(2) sig=signum(sn) i=3 end if a[i]=="--" then i=i+1 end if math.type(sig)~="integer" then sig=nil end if not sig then say(S,S.bash and "kill: "..sn..": invalid signal specification" or "kill: invalid signal number or name: "..sn) return S.bash and 1 or 2 end local st=0 local sent
-  -- a job that ended but is still in the table is a zombie: a signal to it is no error (bash: by its job spec only;
-  -- sh as dash: it was reaped, so kill fails). bash continues a stopped job only after TERM or HUP sent by its job
-  -- spec; to a pid, or another signal, the job stays stopped with the signal pending (kill -INT %1 is 130 after a CONT)
-  for j=i,#a do local id=a[j] local jn=id:match("^%%") local amb if jn then local jb jb,amb=R.jobspec(S,id,(#S.jobs>0 or not S.pjobs) and S.jobs or S.pjobs,"kill") id=jb and jb.id else id=id:match("^%s*[-+]?%d+%s*$") and tonumber(id) if id and (math.type(id)~="integer" or id>2147483647 or id<-2147483648) then id=nil end end local grp if id and id<0 and -id>=8388608 then id=-id for _,j in ipairs(S.jobs) do if j.id==id and j.pg then grp=true end end if not grp then id=-id end end if not id then if not S.bash then say(S,"kill: illegal pid") st=2 elseif jn then if not amb then say(S,"kill: "..a[j]..": no such job") end st=1 else say(S,"kill: `"..a[j].."': not a pid or valid job spec") st=1 end else local ended for _,x in ipairs(S.jobs) do if x.id==math.abs(id) and jn and S.bash and R.jpoll(S,x) then ended=true end end
-      local ok,e=true if not ended then ok,e=vp.kill(id,sig,grp,S.bash,S.bash and (jn and 2 or 1) or nil) end if not ok then say(S,S.bash and "kill: ("..a[j]..") - "..e or "kill: "..e) st=1 else sent=true end end end local r=S.bash and sent and 0 or st S.st=r checksig(S) return r end -- bash: 0 if any was signalled; a trap for a signal sent to the shell runs after, with that status
--- the job table: S.jobs in the order started; j.n is the job's number: one more than the highest in the table (bash).
--- A job leaves the table when it was waited for or reported done; the status of a pid stays for `wait PID` (S.bgst)
--- S.jcur, S.jprev: the current (%+) and previous (%-) jobs. A new job becomes current; the one it replaces becomes
--- previous only while it still runs (bash)
-local function injobs(S,j) if j then for _,x in ipairs(S.jobs) do if x==j then return true end end end return false end
-local jpoll
-local function jfix(S)
-  -- a job gone from the table is replaced by the newest one still running (a stopped one first); one that has ended
-  -- keeps its mark but never takes one
-  local function pick(not1) local run for k=#S.jobs,1,-1 do local j=S.jobs[k] if j~=not1 and not jpoll(S,j) then if vp.stopped(j.id) then return j end run=run or j end end return run end
-  if not injobs(S,S.jcur) then S.jcur=injobs(S,S.jprev) and S.jprev or nil S.jprev=nil end
-  if not S.jcur then S.jcur=pick() end
-  -- A background reader can stop again between two polls. Use the reaper's stop order, independent of job numbers.
-  local sj,latest=nil,0
-  for _,j in ipairs(S.jobs) do if not jpoll(S,j) then
-    local stopped,seq=vp.stopped(j.id)
-    if stopped and seq>latest then sj,latest=j,seq end
-  end end
-  if sj and S.jcur~=sj then S.jprev=S.jcur S.jcur=sj S.jstopcur=sj
-  elseif not sj and S.jstopcur then if S.jcur==S.jstopcur then S.jcur=pick() S.jprev=nil end S.jstopcur=nil end
-  if not injobs(S,S.jprev) or S.jprev==S.jcur then S.jprev=pick(S.jcur) end
-end
-function R.addjob(S,j) local n=0 for _,x in ipairs(S.jobs) do if x.n>n then n=x.n end end j.n=n+1
-  if S.chldq then j.chld=true end
-  local c=injobs(S,S.jcur) and S.jcur S.jobs[#S.jobs+1]=j
-  if c and not jpoll(S,c) then S.jprev=c end S.jcur=j jfix(S) return j.n end
-function R.dropjob(S,j) for i,x in ipairs(S.jobs) do if x==j then table.remove(S.jobs,i) break end end jfix(S) R.chldjob(S,j)
-  if j.st then local b=S.bgst if not b then b={} S.bgst=b end if not b[j.id] then b[#b+1]=j.id if #b>1024 then b[table.remove(b,1)]=nil end end b[j.id]=j.st end end
--- a job spec: %N %% %+ %- %name %?text (list: the table looked in)
-function R.jobspec(S,spec,list) list=list or S.jobs local n=#list
-  if spec=="%%" or spec=="%+" or spec=="%" or spec=="%-" then local c,p=R.curjobs(S,list) if spec=="%-" then return p or c end return c end
-  local num=tonumber(spec:match("^%%(%d+)$")) if num then for _,j in ipairs(list) do if j.n==num then return j end end return nil end
-  local q,t=spec:match("^%%(%??)(.+)$") if not t then return nil end local hit for _,j in ipairs(list) do local x=j.text or "" if (q=="?" and x:find(t,1,true)) or (q=="" and x:sub(1,#t)==t) then if hit then return nil,"ambiguous",t end hit=j end end return hit end
--- (who: the builtin that says an ambiguous spec)
-do local js=R.jobspec R.jobspec=function(S,spec,list,who) local j,e,t=js(S,spec,list) if e and who and S.bash then say(S,who..": "..t..": ambiguous job spec") end return j,e,t end end
--- the current and previous jobs of a table (the parent's, as a copy sees it: its own marks)
-function R.curjobs(S,list) if list==S.jobs then jfix(S) return S.jcur,S.jprev end local c,p=S.pjcur,S.pjprev
-  local function same(j) if not j then return nil end for _,x in ipairs(list) do if x==j or x.n==j.n then return x end end end -- the parent's list may be a copy: by number
-  if c then c=same(c) end if p then p=same(p) end return c or list[#list],p or (list[#list-1]) end
-function R.jpoll(S,j) return jpoll(S,j) end
-function jpoll(S,j) if not j.st then local st,_,sg=vp.wait(j.id,true) if st then j.st,j.sig=st,sg end end return j.st end
--- a job of the table still running (not one that ended, nor one disowned)
-function R.jobrunning(S) for _,j in ipairs(S.jobs or {}) do if not jpoll(S,j) then return true end end return false end
-local SIGDESC={[1]="Hangup",[2]="Interrupt",[3]="Quit",[4]="Illegal instruction",[6]="Aborted",[7]="Bus error",[8]="Floating point exception",[9]="Killed",[10]="User defined signal 1",[11]="Segmentation fault",[12]="User defined signal 2",[13]="Broken pipe",[14]="Alarm clock",[15]="Terminated",
-  [5]="Trace/breakpoint trap",[16]="Stack fault",[24]="CPU time limit exceeded",[25]="File size limit exceeded",[26]="Virtual timer expired",
-  [27]="Profiling timer expired",[29]="I/O possible",[30]="Power failure",[31]="Bad system call"}
-for n=34,64 do SIGDESC[n]="Real-time signal "..(n-34) end -- (glibc's names, as bash shows them)
-R.sigdesc=function(n) return SIGDESC[n] or "Signal "..n end
--- a signal that interrupts wait is no status of the job: it can be waited for again
-B.wait=function(S,a)
-  local fstop
-  -- wait for job j; a trapped signal that came meanwhile ends the wait with 128+n, even when the job ended at the same
-  -- time (bash takes the signal first): its status stays with the job for the next wait
-  -- (bash: a CHLD trap runs and the wait goes on)
-  local function traps() if not S.trapq then return false end local c,sg=true for _,n in ipairs(S.trapq) do if n~=17 then c=false sg=n end end
-    local o=S.st if sg and S.bash then S.st=128+sg end R.runtraps(S) S.st=o return not c end
-  -- bash: a job that a signal killed is reported by the wait that takes its end, as a killed foreground command is
-  -- (not TERM); one whose end was taken before (between commands, as bash's SIGCHLD handler does) is not
-  -- (at wait's own line, not its frame's)
-  local function bgrep(j,sg,co) if S.bash and sg and sg>0 and j.st==128+sg and sg~=15 then local fl=S.frameline S.frameline=nil R.bx.sigreport(S,j.id,sg,co,((j.text or ""):gsub("%s*&$",""))) S.frameline=fl end end
-  local function w(j) do local st,_,sg,co=vp.wait(j.id,true) if st then j.st,j.sig=st,sg bgrep(j,sg,co) return st,nil,sg end end -- (wait took its end: reported)
-    while true do if traps() then return nil,128+(S.lasttrap or 0) end local st,e,sg,co=vp.wait(j.id)
-      if st then j.st,j.sig=st,sg bgrep(j,sg,co) local n=vp.pending() if n~=0 then __onsignal(n) if traps() then return nil,128+n end end return st,nil,sg end
-      if e==-1 then return 127 end if e==-4 and not fstop then return 128+(vp.stopped(j.id) or 20) end
-      local n=vp.pending() if n~=0 then __onsignal(n) if traps() then return nil,128+n end end end end
-  local i,anyn,pv=2
-  -- (bash: options as getopt reads them: -npid, -fp var)
-  if S.bash then local opts,j=R.bx.getopt(S,a,2,"fnp:","wait [-fn] [-p var] [id ...]") if not opts then return j end
-    for _,p in ipairs(opts) do if p[1]=="n" then anyn=true elseif p[1]=="f" then fstop=true else pv=p[2] end end i=j
-  elseif a[i]=="--" then i=i+1 end
-  -- -p: the variable is unset first; it is set only to the id of a job whose end wait takes
-  if pv and S.bash and not R.bx.lvname(pv) then say(S,"wait: `"..pv.."': not a valid identifier") return 1 end
-  if pv then local r=S.vars[pv] if r and r.ro then say(S,"wait: "..pv..": cannot unset: readonly variable") return 1 end if not pv:find("[",1,true) then R.bx.BB.unset(S,{"unset","-v",pv}) end end
-  local function setp(id) local en,ex if pv then en,ex=pv:match("^([%a_][%w_]*)%[(.*)%]$") end if en and id then R.bx.assign(S,en,R.bx.aindex(S,en,ex,nil,true),false,tostring(id)) elseif pv and id then R.bx.assign(S,pv,nil,false,tostring(id)) elseif pv and not en then R.bx.BB.unset(S,{"unset","-v",pv}) end end -- (each operand: its id, or none)
-  -- the jobs named (none: all of them)
-  local sel,st={},127 local named=a[i]~=nil
-  for k=i,#a do local x=a[k] local j if x:match("^%%") then local amb,at j,amb,at=R.jobspec(S,x,nil,anyn and "wait") if not j then if S.bash and anyn then say(S,"wait: "..x..": no such job") elseif S.bash then j={msg="wait: "..(amb and at..": ambiguous job spec" or x..": no such job"),st=127} end st=127 end
-    else local id=x:match("^%-?%d+$") and tonumber(x)
-      if S.bash then local d=x:match("^(%d+)%s*$") id=d and math.tointeger(tonumber(d)) if id and id>2147483647 then id=nil end end -- (bash: digits, blanks after them, a C int)
-      if not id and S.bash and anyn then say(S,"wait: warning: "..x..": job specification requires leading `%'") say(S,"wait: `"..x.."': not a pid or valid job spec")
-      elseif not id and S.bash then j={msg="wait: `"..x.."': not a pid or valid job spec",st=1}
-      elseif not id then say(S,"wait: "..x..": bad pid") return 2 end
-      if id then
-      for _,y in ipairs(S.jobs) do if y.id==id then j=y break end end
-      if not j and S.psubj then j=S.psubj[id] end -- bash: a process substitution can be waited for (its status stays)
-      if not j then if S.bgst and S.bgst[id] then j={id=id,st=S.bgst[id],gone=true} else j={id=id,stray=true} if S.bash and anyn then say(S,"wait: `"..x.."': not a pid or valid job spec") end end end end end
-    if j then sel[#sel+1]=j end end
-  if anyn then -- the next job to end (of those named, or of all): its status
-    if not named then sel={} for _,j in ipairs(S.jobs) do sel[#sel+1]=j end if S.psublast and not S.psublast.st then sel[#sel+1]=S.psublast end end
-    local live={} for _,j in ipairs(sel) do if not j.gone and not j.stray and not j.msg and not (not j.st and vp.stopped(j.id)) then live[#live+1]=j end end -- a stopped job is not waited for
-    -- (none running, a pid named whose status was saved: the one saved first, bash)
-    if named and #live==0 and S.bgst then local g={} for _,j in ipairs(sel) do if j.gone then g[j.id]=j end end
-      for _,id in ipairs(S.bgst) do local j=g[id] if j then if S.bash and S.opts.posix then S.bgst[j.id]=nil end setp(j.id) return j.st end end end
-    -- (bash: while another job of the table runs, a stopped one named may be continued meanwhile: the wait goes on
-    -- until one named ends, or none named runs once no job of the table does)
-    local function others() local o={} if named and S.bash then for _,j in ipairs(S.jobs) do if not jpoll(S,j) and not vp.stopped(j.id) then o[#o+1]=j end end end return o end
-    local oth=others()
-    if #live==0 and #oth==0 then setp(nil) return 127 end
-    while true do
-      for _,j in ipairs(live) do if not j.st then local st,_,sg,co=vp.wait(j.id,true) if st then j.st,j.sig=st,sg bgrep(j,sg,co) end end
-        if j.st then R.dropjob(S,j) if S.bash and S.opts.posix and S.bgst then S.bgst[j.id]=nil end setp(j.id) return j.st end end
-      local ids,seen={},{} for _,j in ipairs(live) do ids[#ids+1]=j.id seen[j.id]=true end
-      for _,j in ipairs(oth) do if not seen[j.id] then ids[#ids+1]=j.id end end
-      local k=vp.waitany(ids) if not k then local n=vp.pending() if n~=0 then __onsignal(n) end if traps() then return 128+(S.lasttrap or n) end end
-      if #oth>0 then live={} for _,j in ipairs(sel) do if not j.gone and not j.stray and not j.msg and (j.st or not vp.stopped(j.id)) then live[#live+1]=j end end
-        oth=others() if #live==0 and #oth==0 then setp(nil) return 127 end end end end
-  if named then
-    for _,j in ipairs(sel) do
-      if j.msg then say(S,j.msg) st=j.st
-      elseif j.stray and S.disowned and S.disowned[j.id] then st=0
-      elseif j.stray then if S.bash then say(S,"wait: pid "..j.id.." is not a child of this shell") end st=127
-      elseif j.gone then st=j.st if S.bash and S.opts.posix and S.bgst then S.bgst[j.id]=nil end
-      else local e if not j.st then st,e=w(j) if not st then return e end elseif j.untold then j.untold=nil bgrep(j,j.sig) end if j.st then st=j.st R.dropjob(S,j) if S.bash and S.opts.posix and S.bgst then S.bgst[j.id]=nil end if j.psub and S.bash and S.opts.posix and S.psubj then S.psubj[j.id]=nil end end end -- stopped (128+its signal): still a job
-      setp(not j.msg and not j.stray and j.id) end
-    return st end
-  -- bash keeps the job of $! when it had ended before the wait: it is reported (jobs) once
-  local keep for _,j in ipairs(S.jobs) do local was=j.st if j.id==S.bang and jpoll(S,j) and S.bash then keep=j if not was then bgrep(j,j.sig) end end end -- (taken here: wait reports it)
-  local k=1 while S.jobs[k] do local j=S.jobs[k] if j==keep then k=k+1 else if not j.st then local st,e=w(j) if not st then return e end end
-      if j.st then R.dropjob(S,j) else if S.bash then say(S,"wait: warning: job "..j.n.."["..j.id.."] stopped") end k=k+1 end end end -- stopped: it stays a job
-  if S.psublast and not S.psublast.st and S.bang==S.psublast.id then local st,e=w(S.psublast) if not st then return e end end -- bash: and the last process substitution, while $! is it
-  -- (and process substitutions that have ended are forgotten: waited for by pid then, none is a child, bash)
-  if S.bash and S.psubj then for k,j in pairs(S.psubj) do if not j.st then local st,_,sg=vp.wait(k,true) if st then j.st,j.sig=st,sg end end if j.st then S.psubj[k]=nil if S.psublast==j then S.psublast=nil end end end end
-  S.bgst=nil if keep then S.jcur=nil S.jprev=nil end return 0 end -- bash: after waiting for all, no pid is known (and the job kept has no mark)
-do local w0=B.wait B.wait=function(S,a)
-  local r=w0(S,a)
-  if S.coprocs then R.bx.coprocnote(S) end
-  R.chldpoll(S)
-  -- A job reaped by wait can queue CHLD just as wait finishes. Run it with
-  -- the same status as during the wait, before simpledone applies any !.
-  if S.bash and S.trapq then
-    for _,sig in ipairs(S.trapq) do if sig~=SIG.CHLD then return r end end
-    R.runtraps(S)
-  end
-  return r
-end end
--- (bash: an exit right after jobs ends the shell with jobs stopped, they have been seen: S.jobwarn)
-B.jobs=function(S,a) a=a or {} if S.bash then S.jobwarn=2 end local o,i,rc={},2,0 if S.coprocs then R.bx.coprocnote(S) end
-  if S.bash and a[2]=="-x" then if not a[3] then say(S,"jobs: -x: option requires an argument") return 2 end
-    local argv={} for k=3,#a do local x=a[k] if x:match("^%%") then local j=R.jobspec(S,x) if j then x=tostring(j.id) end end argv[#argv+1]=x end
-    return R.exec(S,argv) end
-  while a[i] and a[i]:match("^%-.") and a[i]~="--" do for c in a[i]:sub(2):gmatch(".") do if ("lprsn"):find(c,1,true) then o[c]=true if c=="l" then o.p=nil elseif c=="p" then o.l=nil end else say(S,"jobs: -"..c..": invalid option") return 2 end end i=i+1 end
-  if a[i]=="--" then i=i+1 end
-  local own=#S.jobs>0 or not S.pjobs local list=own and S.jobs or S.pjobs
-  local sel=list if a[i] then sel={} for k=i,#a do local x=a[k] if S.bash and not x:match("^%%") then say(S,"jobs: warning: "..x..": job specification requires leading `%'") x="%"..x end local j=R.jobspec(S,x,list,"jobs") if j then sel[#sel+1]=j else say(S,"jobs: "..a[k]..": no such job") rc=1 end end end
-  local cur,prev=R.curjobs(S,list) local told={}
-  for _,j in ipairs(sel) do if own then jpoll(S,j) end
-    local stopped=not j.st and (own and vp.stopped(j.id) or not own and j.pstop)
-    local stopd=stopped and o.l and ({[19]="Stopped (signal)",[21]="Stopped (tty input)",[22]="Stopped (tty output)"})[stopped] or "Stopped" -- bash: the stop signal in the long form
-    local state=j.st and (j.sig and (SIGDESC[j.sig] or "Signal "..j.sig) or j.st==0 and "Done" or "Exit "..j.st) or stopped and stopd or "Running"
-    if (o.r and (j.st or stopped)) or (o.s and not stopped) or (o.n and j.shown==state) then goto next end
-    j.shown=state
-    if o.p then R.out(j.id.."\n")
-    else local m=j==cur and "+" or j==prev and "-" or " "
-      R.out("["..j.n.."]"..m.." "..(o.l and string.format(S.bash and "%5d " or "%d ",j.id) or " ")..string.format("%-27s",state)..(j.text or "")..((not j.st and not stopped and j.text) and " &" or "").."\n") end
-    -- (-p: only pids, the jobs stay, bash)
-    if j.st and own and not o.p then told[#told+1]=j end
-    ::next:: end
-  for _,j in ipairs(told) do R.dropjob(S,j) end return rc end
-local function pickjob(S,a)
-  if a[2] then return R.jobspec(S,a[2]:match("^%%") and a[2] or "%"..a[2]) end
-  local function ok(j) return (j.fg or j.pg) and not j.st end
-  local cur=R.curjobs(S,S.jobs)
-  if cur and ok(cur) then return cur end
-  -- The current job can keep its mark until its end is reported.
-  for i=#S.jobs,1,-1 do if ok(S.jobs[i]) then return S.jobs[i] end end
-end
--- with a terminal (a prompt), or monitor mode on (jobs in groups of their own, as bash allows in a script)
-local function jobcmd(S,a) if not ((S.prompt and vp.jobctl()) or (S.bash and S.opts.monitor)) then say(S,a[1]..": no job control") return nil end local j=pickjob(S,a) if not j or j.st then say(S,a[1]..": "..(S.bash and (a[2] or "current")..": " or "").."no such job") return nil end if not (j.fg or j.pg) then say(S,a[1]..": not a job with a terminal") return nil end return j end
-B.fg=function(S,a) local j=jobcmd(S,a) if not j then return 1 end R.out(j.text.."\n") if not vp.termfg(j.id,true) then vp.kill(j.id,18) j.st=R.waitfor(S,j.id) if S.wstop then j.st=nil end return j.st or 128+(vp.stopped(j.id) or 20) end return R.fgwait(S,j.id,nil,j) end
-B.bg=function(S,a) local rc=0 for k=2,math.max(#a,2) do local j=jobcmd(S,{a[1],a[k]}) if not j then rc=1 elseif S.bash and not vp.stopped(j.id) then say(S,"bg: job "..j.n.." already in background") else vp.kill(j.id,18) S.bang=j.id local cur,prev=R.curjobs(S,S.jobs) R.out("["..j.n.."]"..(j==cur and "+" or j==prev and "-" or " ").." "..j.text.." &\n") end end return rc end -- each job named (none: the current one)
-B.umask=function(S,a) if a[2]=="-S" then local m=vp.umask() local function p(n) local x=7&~(m>>n) return ((x&4)>0 and "r" or "")..((x&2)>0 and "w" or "")..((x&1)>0 and "x" or "") end R.out("u="..p(6)..",g="..p(3)..",o="..p(0).."\n") return 0 end if a[2] then local n=tonumber(a[2],8) if not n or a[2]:match("[89]") then local m=(~vp.umask())&511 local m0=m if (","..a[2]..","):find(",,",1,true) then say(S,"umask: Illegal mode: "..a[2]) return 1 end for cl in a[2]:gmatch("[^,]+") do local who,ops=cl:match("^([ugoa]*)([-+=].*)$") if not who then say(S,"umask: Illegal mode: "..a[2]) return 2 end if who=="" or who:find("a") then who="ugo" end
-        for op,pm in ops:gmatch("([-+=])([^-+=]*)") do local bits=0 for c in pm:gmatch(".") do local sh={u=6,g=3,o=0} if c=="r" then bits=bits|4 elseif c=="w" then bits=bits|2 elseif c=="x" or c=="X" then bits=bits|1 elseif sh[c] then bits=bits|((m0>>sh[c])&7) elseif c~="s" and c~="t" then say(S,"umask: Illegal mode: "..a[2]) return 2 end end
-          for w in who:gmatch(".") do local sh=({u=6,g=3,o=0})[w] if op=="+" then m=m|(bits<<sh) elseif op=="-" then m=m&~(bits<<sh) else m=(m&~(7<<sh))|(bits<<sh) end end end end
-      n=(~m)&511 end vp.umask(n) else R.out(string.format("%04o\n",vp.umask())) end return 0 end
-B.read=function(S,a) local i,raw=2,false while a[i] and a[i]:match("^%-") do if a[i]=="-r" then raw=true elseif a[i]=="--" then i=i+1 break else say(S,"read: unsupported option "..a[i]) return 2 end i=i+1 end local names=table.move(a,i,#a,1,{}) if #names==0 then names={"REPLY"} end for _,n in ipairs(names) do if not n:match("^[%a_][%w_]*$") then say(S,"read: "..n..": bad variable name") return 2 end end
-  -- q marks escaped byte positions in the assembled line; ordinary text stays in whole pieces.
-  local buf,q={},{} local eof=false local len=0
-  -- NUL bytes are dropped, as dash and bash do: a value never holds one
-  -- A regular file is read in blocks and sought back past the consumed newline. Pipes and terminals consume
-  -- only the current line, so a following builtin or child can read the remaining input from the same fd.
-  while true do local l,ok=vp.readdelim(0,"\n",false) if not ok then eof=true checksig(S) end
-    if l:find("\0",1,true) then l=l:gsub("%z","") end
-    if raw or not l:find("\\",1,true) then buf[#buf+1]=l break end
-    local k,cont=1,false
-    while k<=#l do local b=l:find("\\",k,true) local s=l:sub(k,b and b-1 or -1)
-      buf[#buf+1]=s len=len+#s
-      if not b then break end
-      if b==#l then cont=ok break end
-      buf[#buf+1]=l:sub(b+1,b+1) len=len+1 q[len]=true k=b+2
-    end
-    if not cont then break end end
-  local line=concat(buf)
-  if i>#a then R.set(S,"REPLY",line) return eof and 1 or 0 end
-  local ifs=getv(S,"IFS") if ifs==nil then ifs=" \t\n" end
-  local function isw(k) local c=line:sub(k,k) return c~="" and not q[k] and ifs:find(c,1,true) and (c==" " or c=="\t" or c=="\n") end
-  local function iss(k) local c=line:sub(k,k) return c~="" and not q[k] and ifs:find(c,1,true) end
-  local p,n=1,#line
-  local cls=ifs~="" and "["..ifs:gsub("(%W)","%%%1").."]"
-  -- Find delimiters in C for ordinary text; an escaped delimiter is skipped by its byte position.
-  local function nextsep(k)
-    if not cls then return n+1 end
-    while k<=n do local d=line:find(cls,k) if not d then return n+1 end if not q[d] then return d end k=d+1 end
-    return n+1
-  end
-  while isw(p) do p=p+1 end
-  -- (the last name takes the rest, less trailing IFS whitespace; a final delimiter goes too when the rest holds no
-  -- other one: "a:" is a, "a b:" stays a b:, bash and POSIX)
-  for vi=1,#names do local v
-    if vi<#names then local s=p p=nextsep(p) v=line:sub(s,p-1) while isw(p) do p=p+1 end if p<=n and iss(p) and not isw(p) then p=p+1 while isw(p) do p=p+1 end end
-    else local e=n while e>=p and isw(e) do e=e-1 end
-      if e>=p and iss(e) and not isw(e) then local t=e-1 while t>=p and isw(t) do t=t-1 end if nextsep(p)>t then e=t end end
-      v=line:sub(p,e) end
-    R.set(S,names[vi],v) end
-  return eof and 1 or 0 end
--- a shipped utility is the file on PATH it stands in for (spec/01 "Finding a shipped utility on PATH"): type and
--- command -v name that file; with none there, ours is a builtin
-local SHRES={["if"]=1,["then"]=1,["else"]=1,["elif"]=1,fi=1,["do"]=1,done=1,case=1,esac=1,["while"]=1,["until"]=1,["for"]=1,["{"]=1,["}"]=1,["!"]=1,["in"]=1}
-local function kindof(S,name) local k,im=R.resolve(S,name)
-  if not S.bash and (k=="applet" or k=="lua") then local p=R.ownpath(S,name) if p then return "external",p end end
-  if not k and not S.bash and SHRES[name] then return "keyword" end
-  return k,im end
-local function cmdv(S,o,n) local k,im=kindof(S,n) if S.aliases and S.aliases[n] then R.out(o=="-v" and "alias "..n.."="..R.quote(S.aliases[n]).."\n" or n.." is an alias for "..S.aliases[n].."\n") return 0 end if not k then if o=="-V" then say(S,n..": not found") end return 127 end R.out((o=="-V" and (k=="external" and n.." is " or "") or "")..(k=="external" and im or n)..(o=="-V" and k~="external" and " is a "..(k=="special" and "special shell builtin" or k=="builtin" and "shell builtin" or k=="keyword" and "shell keyword" or k) or "").."\n") return 0 end
-B.command=function(S,a)
-  local i,dp,query=2
-  while a[i] and a[i]:match("^%-[pvV]+$") do
-    for opt in a[i]:gmatch("[pvV]") do if opt=="p" then dp=true else query="-"..opt end end
-    i=i+1
-  end
-  if a[i]=="--" then i=i+1 end
-  if not a[i] then return 0 end
-  -- command -p changes the search path only. The command keeps the caller's variables.
-  local lookup=S
-  if dp then
-    local vars=setmetatable({PATH={v="/usr/bin:/bin"}},{__index=S.vars})
-    lookup=setmetatable({vars=vars},{__index=S})
-  end
-  if query then
-    local st=0
-    for j=i,#a do local r=cmdv(lookup,query,a[j]) if r~=0 then st=r end end
-    return st
-  end
-  local n=table.move(a,i,#a,1,{}) local ok,r=pcall(R.exec,S,n,nil,true,nil,lookup) if ok then return r end if type(r)=="table" and r.k=="exit" and r.err and R.special[n[1]] then return r.n end error(r,0) end
-B.type=function(S,a) local st=0 for i=2,#a do local k,im=kindof(S,a[i]) if S.aliases and S.aliases[a[i]] then R.out(a[i].." is an alias for "..S.aliases[a[i]].."\n") elseif k then R.out(a[i].." is "..(k=="external" and im or "a "..(k=="special" and "special shell builtin" or (k=="builtin" or k=="lua" or k=="applet") and "shell builtin" or k=="function" and "shell function" or k=="keyword" and "shell keyword" or k)).."\n") else R.out(a[i]..": not found\n") st=127 end end return st end
-B.alias=function(S,a) S.aliases=S.aliases or {} S.aliasgen=(S.aliasgen or 0)+1 local st=0 local i=2 local pf=S.bash and "alias " or "" local all=false
-  -- (bash: options as getopt takes them: -p, repeated or not; another letter is refused with the usage)
-  if S.bash then while a[i] and a[i]:sub(1,1)=="-" and #a[i]>1 and a[i]~="--" do local bad=a[i]:match("[^p]",2) if bad then say(S,"alias: -"..bad..": invalid option") vp.write(2,"alias: usage: alias [-p] [name[=value] ... ]\n") return 2 end all=true i=i+1 end
-    if not all and S.opts.posix then pf="" end end
-  if a[i]=="--" then i=i+1 end -- (bash in posix mode: no "alias " but with -p)
-  -- (bash: a name starting with - after "alias --"; a lone ' as \')
-  local function show(n) local v=S.aliases[n] local q=(S.bash and v=="'") and "\\'" or R.quote(v) R.out(pf..((S.bash and pf~="" and n:sub(1,1)=="-") and "-- " or "")..n.."="..q.."\n") end
-  -- (bash: by the first character as a signed char, then bytewise: é before B)
-  if not a[i] or all then local k={} for n in pairs(S.aliases) do k[#k+1]=n end
-    if S.bash then local function sg(c) c=c or 0 return c>127 and c-256 or c end
-      table.sort(k,function(x,y) local p,q=sg(x:byte(1)),sg(y:byte(1)) if p~=q then return p<q end for j=2,math.max(#x,#y) do local u,v=x:byte(j) or -1,y:byte(j) or -1 if u~=v then return u<v end end return false end)
-    else table.sort(k) end
-    for _,n in ipairs(k) do show(n) end return 0 end
-  for j=i,#a do local n,v=a[j]:match("^([^=]+)=(.*)$") if n and S.bash and n:find("[%s;|&()<>'\"`\\%$/]") then say(S,"alias: `"..n.."': invalid alias name") st=1 elseif n then if S.bash then R.bx.aliasdef(S,n,v) else S.aliases[n]=v end elseif S.aliases[a[j]] then show(a[j]) else say(S,"alias: "..a[j]..": not found") st=1 end end return st end
-B.unalias=function(S,a) S.aliasgen=(S.aliasgen or 0)+1 if a[2]=="-a" then S.aliases={} return 0 end local st=0 for j=a[2]=="--" and 3 or 2,#a do if true then if S.aliases and S.aliases[a[j]] then S.aliases[a[j]]=nil else say(S,"unalias: "..a[j]..": not found") st=1 end end end return st end
--- ulimit: the limits of the processes this shell starts (vp.rlimit: kept per strand and set in each child; the shell's
--- own process keeps its limits, as a low -v or -s would take the runtime's threads). Options and texts are bash's:
--- each option may take its value (the rest of its word, or the next word that is not an option), several options
--- or -a show descriptions, setting changes both limits unless -H or -S
--- letter = {resource, description, unit, factor}; -c and -f count 512-byte blocks in POSIX (sh), 1024 in bash
-local ULIM={R={15,"real-time non-blocking time","microseconds",1},c={4,"core file size","blocks",1024},d={2,"data seg size","kbytes",1024},
-  e={13,"scheduling priority",nil,1},f={1,"file size","blocks",1024},i={11,"pending signals",nil,1},l={8,"max locked memory","kbytes",1024},
-  m={5,"max memory size","kbytes",1024},n={7,"open files",nil,1},p={nil,"pipe size","512 bytes",512},q={12,"POSIX message queues","bytes",1},
-  r={14,"real-time priority",nil,1},s={3,"stack size","kbytes",1024},t={0,"cpu time","seconds",1},u={6,"max user processes",nil,1},
-  v={9,"virtual memory","kbytes",1024},x={10,"file locks",nil,1}}
-local ULORD={"R","c","d","e","f","i","l","m","n","p","q","r","s","t","u","v","x"}
-B.ulimit=function(S,a)
-  local function usage(o) say(S,"ulimit: "..o..": invalid option") vp.write(2,"ulimit: usage: ulimit [-SHabcdefiklmnpqrstuvxPRT] [limit]\n") return 2 end
-  local hard,soft,all,ops=false,false,false,{} local i=2
-  while a[i] and a[i]:match("^%-.") do local w=a[i] i=i+1 if w=="--" then break end
-    local j=2 while j<=#w do local c=w:sub(j,j) j=j+1
-      if c=="H" then hard=true elseif c=="S" then soft=true elseif c=="a" then all=true
-      elseif ULIM[c] then local v if j<=#w then v=w:sub(j) j=#w+1 elseif a[i] and not a[i]:match("^%-") then v=a[i] i=i+1 end ops[#ops+1]={c,v}
-      else return usage("-"..c) end end end
-  if a[i] then if #ops==0 then ops[1]={"f",a[i]} elseif ops[#ops][2]==nil then ops[#ops][2]=a[i] end end
-  if #ops==0 and not all then ops[1]={"f"} end
-  local function fac(c) return (c=="c" or c=="f") and (not S.bash or S.opts.posix) and 512 or ULIM[c][4] end
-  local function get(c) local u=ULIM[c] if not u[1] then return 8,8 end local so,ha=vp.rlimit(u[1]) return so,ha end
-  -- limits are unsigned: -1 is unlimited, other negative integers are 2^63 and up
-  local function ustr(v) if v>=0 then return tostring(v) end local q=(v>>1)//5 return tostring(q)..tostring(v-q*10) end
-  local function udiv(v,f) local s=0 while f>1 do f=f>>1 s=s+1 end return v>>s end -- (the units are powers of two)
-  local function show(c,desc) local so,ha=get(c) local v=(hard and not soft) and ha or so
-    local t=v==-1 and "unlimited" or ustr(c=="p" and v or udiv(v,fac(c)))
-    if desc then local u=ULIM[c] local us=u[3] and "("..u[3]..", -"..c..") " or "(-"..c..") " t=string.format("%-20s %20s",u[2],us)..t end
-    R.out(t.."\n") end
-  if all then for _,c in ipairs(ULORD) do show(c,true) end return 0 end
-  local rc,many=0,#ops>1
-  for _,o in ipairs(ops) do local c,v=o[1],o[2] local u=ULIM[c]
-    if v==nil then show(c,many)
-    else local n
-      if v=="unlimited" then n=-1 elseif v=="hard" or v=="soft" then local so,ha=get(c) n=v=="hard" and ha or so
-      elseif v:match("^%d+$") then n=0 -- unsigned, times the unit; what does not fit (or is unlimited's value) is out of range
-        for d in v:gmatch("%d") do local m=n*10+tonumber(d) if math.ult(0x1999999999999999,n) or (n~=0 and math.ult(m,n*10)) then n=nil break end n=m end
-        local f=fac(c) if n and c~="p" then local s=0 while f>1 do f=f>>1 s=s+1 end if s>0 and (n>>(64-s))~=0 then n=nil else n=n<<s end end
-        if not n and S.bash then say(S,"ulimit: "..v..": limit out of range") rc=1 break end
-      elseif v:match(S.bash and "^0x" or "^0[xX]") then say(S,"ulimit: "..v..": invalid hex number") return 1
-      elseif S.bash and v:match("^0%d") then say(S,"ulimit: "..v..": invalid octal number") return 1
-      else say(S,"ulimit: "..v..": invalid number") return 1 end
-      local ok,e
-      if not n then ok,e=nil,"Numerical result out of range" elseif not u[1] then ok,e=nil,"Invalid argument"
-      else local so,ha=get(c)
-        -- (bash: unlimited for the soft limit alone is as far as the hard one goes)
-        if S.bash and n==-1 and soft and not hard and ha~=-1 then n=ha end
-        if hard or not soft then ha=n end if soft or not hard then so=n end ok,e=vp.rlimit(u[1],so,ha) end
-      if not ok then say(S,"ulimit: "..u[2]..": cannot modify limit: "..e) rc=1 break end end end
-  return rc end
-B.hash=function(S,a) S.owncache=nil local st=0 for i=2,#a do local n=a[i] if n~="-r" and not n:find("/",1,true) and not R.resolve(S,n) then say(S,"hash: "..n..": not found") st=1 end end return st end
-local function mins(t) return string.format("%dm%.6fs",t//60,t%60) end
-B.times=function() local u,s,cu,cs=vp.rusage() R.out(mins(u).." "..mins(s).."\n"..mins(cu).." "..mins(cs).."\n") return 0 end
-B.getopts=function(S,a) local spec,name=a[2],a[3] if not name then if S.bash then vp.write(2,"getopts: usage: getopts optstring name [arg ...]\n") else say(S,"getopts: usage") end return 2 end if not S.bash and not name:match("^[%a_][%w_]*$") then say(S,"getopts: "..name..": bad variable name") return 2 end local args=a[4] and table.move(a,4,#a,1,{}) or S.pos local ov=R.get(S,"OPTIND") local ind=tonumber(ov or "1") or 1 local orec=S.vars.OPTIND local go=orec and orec.go
-  -- (bash: the index is read as atoi reads it, into a C int: its leading whole number, 0 for none, strtol's bound past
-  -- 64 bits, then its low 32 bits; OPTIND that could not be set, readonly, leaves getopts at the place it reached, which
-  -- it keeps for itself: go.failed, as the value it was left with may be none)
-  if S.bash then local w=ov and (ov:match("^%s*([-+]?%d+)") or "0") or "1"
-    ind=math.tointeger(tonumber(w)) or (w:sub(1,1)=="-" and math.mininteger or math.maxinteger)
-    ind=((ind+0x80000000)&0xffffffff)-0x80000000
-    if go and go.failed and go.stuck==ov then ind=go.ind end end
-  -- (bash: OPTIND below 1 or no whole number starts the parse again; OPTIND keeps its attributes and is set as any
-  -- assignment sets it, so a readonly one is told and stays)
-  if S.bash and (math.tointeger(ind)==nil or ind<1) then ind=1 go=nil end
-  -- (new arguments: the place in a word starts again; bash keeps it while OPTIND is not assigned, whatever the words)
-  local src=a[4] and table.concat(args,"\0") or S.pos
-  local off=(go and go.ind==ind and (go.src==src or S.bash)) and go.off or 1
-  local quiet=spec:sub(1,1)==":" local arg=args[ind]
-  -- (a place past the end of a word that has changed under it: the word from its start)
-  if S.bash and arg and off>#arg then off=1 end
-  -- (bash: inside a word, getopts goes on in it whatever OPTIND was set to since, but 1)
-  if S.bash and go and go.src==src and go.word and go.off>1 and ind<=#args then arg=go.word off=go.off end
-  -- (bash: OPTARG unset keeps its attributes: declare -x OPTARG)
-  -- (bash: unset as unset -v does it, a caller's local taken away and the one beneath shown)
-  local function noarg() local r=S.vars.OPTARG if S.bash and r and r.ro then r.v=nil elseif S.bash and r then R.bx.BB.unset(S,{"unset",r.n and "-n" or "-v","OPTARG"}) else S.vars.OPTARG=nil end end
-  -- (bash: an option that takes no argument leaves OPTARG there with no value, its attributes kept)
-  local function flagarg() if not S.bash then return noarg() end local r=S.vars.OPTARG if not r then S.vars.OPTARG={x=S.opts.allexport or nil} elseif not r.a and not r.A and not r.ro then r.v=r.i and "0" or nil end end
-  -- (bash: a readonly OPTARG is told, getopts goes on)
-  local function optarg(v) local ok,e=pcall(R.set,S,"OPTARG",v) if not ok and not (S.bash and type(e)=="table" and e.k=="abort") then error(e,0) end end
-  -- bash: getopt(3)'s wording under $0, silenced by OPTERR=0
-  local function gomsg(sh,bm) if S.bash then local oe=R.get(S,"OPTERR") if not (oe and oe~="" and (tonumber(oe:match("^%s*([-+]?%d*)")) or 0)==0) then vp.write(2,(S.arg0 or "bash")..": "..bm.."\n") end else say(S,sh) end end local function fin(c,st) local ok,e=pcall(R.set,S,name,c) local ok2,e2=pcall(R.set,S,"OPTIND",tostring(ind)) local rr=S.vars.OPTIND if rr then rr.go={ind=ind,off=off,src=src,word=off>1 and arg or nil,failed=not ok2 or nil,stuck=not ok2 and R.get(S,"OPTIND") or nil} end
-    -- bash: a readonly name fails getopts (1 at the end of the options, else 2); a readonly OPTIND is only told
-    if not ok2 and not (S.bash and type(e2)=="table" and e2.k=="abort") then error(e2,0) end
-    if not ok then if S.bash and type(e)=="table" and e.k=="abort" then return st==1 and 1 or 2 end error(e,0) end return st end
-  if not arg or (off==1 and (arg:sub(1,1)~="-" or arg=="-")) then noarg() if S.bash and ind>#args+1 then ind=#args+1 end return fin("?",1) end if off==1 and arg=="--" then ind=ind+1 noarg() return fin("?",1) end
-  if off==1 then off=2 end local c=arg:sub(off,off) off=off+1 local at=c~=":" and spec:find(c,1,true) local rest=arg:sub(off) if off>#arg then ind=ind+1 off=1 end
-  if not at then if quiet then optarg(c) else noarg() gomsg("Illegal option -"..c,"illegal option -- "..c) end return fin("?",0) end
-  if spec:sub(at+1,at+1)==":" then if off~=1 then optarg(rest) ind=ind+1 off=1 else if rest=="" then local v=args[ind] if not v then ind=ind if quiet then optarg(c) return fin(":",0) end noarg() gomsg("No arg for -"..c.." option","option requires an argument -- "..c) return fin("?",0) end ind=ind+1 optarg(v) else optarg(rest) end end else flagarg() end
-  -- (bash: ? in the optstring is found, and then taken as the error it stands for: OPTARG ? when quiet, else unset)
-  -- (one taking an argument keeps it)
-  if S.bash and c=="?" and spec:sub(at+1,at+1)~=":" then if quiet then optarg("?") else noarg() end end
-  return fin(c,0) end
--- test
-local un={["-e"]=function(x) return vp.stat(x) end,["-f"]=function(x) return (vp.stat(x) or {}).type=="f" end,["-d"]=function(x) return (vp.stat(x) or {}).type=="d" end,["-h"]=function(x) return (vp.stat(x,true) or {}).type=="l" end,["-p"]=function(x) return (vp.stat(x) or {}).type=="p" end,["-S"]=function(x) return (vp.stat(x) or {}).type=="s" end,["-b"]=function(x) return (vp.stat(x) or {}).type=="b" end,["-c"]=function(x) return (vp.stat(x) or {}).type=="c" end,["-s"]=function(x) return ((vp.stat(x) or {}).size or 0)>0 end,["-r"]=function(x) return vp.access(x,"r") end,["-w"]=function(x) return vp.access(x,"w") end,["-x"]=function(x) return vp.access(x,"x") end,["-n"]=function(x) return x~="" end,["-o"]=function(x) return R.cur and R.cur.opts[x] end,["-z"]=function(x) return x=="" end,["-u"]=function(x) return ((vp.stat(x) or {mode=0}).mode&2048)>0 end,["-g"]=function(x) return ((vp.stat(x) or {mode=0}).mode&1024)>0 end,["-k"]=function(x) return ((vp.stat(x) or {mode=0}).mode&512)>0 end} un["-L"]=un["-h"]
-un["-O"]=function(x) return (vp.stat(x) or {}).own end
-un["-G"]=function(x) return (vp.stat(x) or {}).grp end
-local function int(S,x) local v=x:match("^%s*([-+]?%d+)%s*$") if not v or not math.tointeger(tonumber(v)) then say(S,"test: Illegal number: "..x) error({k="test"},0) end return math.tointeger(tonumber(v)) end
-un["-t"]=function(x,S)
-  local fd=int(S,x)
-  return fd>=0 and fd<=2147483647 and vp.isatty(fd)
-end
-local bi={["="]=function(S,a,c) return a==c end,["=="]=function(S,a,c) return a==c end,["!="]=function(S,a,c) return a~=c end,["<"]=function(S,a,c) return a<c end,[">"]=function(S,a,c) return a>c end,["-eq"]=function(S,a,c) return int(S,a)==int(S,c) end,["-ne"]=function(S,a,c) return int(S,a)~=int(S,c) end,["-lt"]=function(S,a,c) return int(S,a)<int(S,c) end,["-le"]=function(S,a,c) return int(S,a)<=int(S,c) end,["-gt"]=function(S,a,c) return int(S,a)>int(S,c) end,["-ge"]=function(S,a,c) return int(S,a)>=int(S,c) end,["-nt"]=function(S,a,c) local x,y=vp.stat(a),vp.stat(c) return x and (not y or x.mtime>y.mtime) end,["-ot"]=function(S,a,c) local x,y=vp.stat(a),vp.stat(c) return y and (not x or x.mtime<y.mtime) end}
-bi["-ef"]=function(S,a,c) local x,y=vp.stat(a),vp.stat(c) return x and y and x.ino==y.ino and x.dev==y.dev end
-local function testx(S,t) local n=#t local function ev(l,h) local k=h-l+1
-    if k<=0 then return false elseif k==1 then return t[l]~="" end
-    if k==2 then if t[l]=="!" then return t[h]=="" end local u=un[t[l]] if u then return u(t[h],S) end say(S,"test: "..t[l]..": unexpected operator") error({k="test"},0) end
-    if k==3 then local o=bi[t[l+1]] if o then return o(S,t[l],t[h]) end if t[l+1]=="-a" then return t[l]~="" and t[h]~="" elseif t[l+1]=="-o" then return t[l]~="" or t[h]~="" end if t[l]=="!" then return not ev(l+1,h) end if t[l]=="(" and t[h]==")" then return ev(l+1,h-1) end say(S,"test: unexpected operator") error({k="test"},0) end
-    if k==4 and t[l]=="!" then return not ev(l+1,h) end
-    local i,orx=l local function prim() if t[i]=="!" then i=i+1 return not prim() end if t[i]=="(" then i=i+1 local r=orx() if t[i]==")" then i=i+1 end return r end
-      if i+2<=h and bi[t[i+1]] then local r=bi[t[i+1]](S,t[i],t[i+2]) i=i+3 return r end if un[t[i]] and i+1<=h then local r=un[t[i]](t[i+1],S) i=i+2 return r end local r=t[i]~="" i=i+1 return r end
-    local function andx() local r=prim() while t[i]=="-a" and i<=h do i=i+1 local s=prim() r=r and s end return r end
-    orx=function() local r=andx() while t[i]=="-o" and i<=h do i=i+1 local s=andx() r=r or s end return r end
-    local r=orx() if i<=h then say(S,"test: syntax error") error({k="test"},0) end return r end
-  return ev(1,n) end
-B.test=function(S,a) local n=#a if n==4 then local f=bi[a[3]] if f and a[3]:byte()~=45 then return f(S,a[2],a[4]) and 0 or 1 end elseif n==3 and un[a[2]] and a[2]~="-t" then return un[a[2]](a[3]) and 0 or 1 elseif n==2 then return a[2]~="" and 0 or 1 end local ok,r=pcall(testx,S,table.move(a,2,#a,1,{})) if not ok then if type(r)=="table" and r.k=="test" then return 2 end error(r,0) end return r and 0 or 1 end
-B["["]=function(S,a) if a[#a]~="]" then say(S,"[: missing ]") return 2 end a=table.move(a,1,#a-1,1,{}) return B.test(S,a) end
-
--- utilities in Lua that start commands: no child needed for the wrapper itself
--- env and xargs moved to lib/cmd/{env,xargs}.lua
-local function shc(S,a) if a[2]~="-c" then if not a[2] then return nil end end end
--- PPID: the caller as ps shows it (its parent when the caller has, as it were, exec'd sh)
-R.luacmd.sh=function(S,a) local aslast=S.aslast S.aslast=nil local N=R.envstate(S) N.dshauto=nil N.mkline=S.mkjob R.startvars(N) N.pid=S.pid N.vars.PPID={v=tostring(select(S.asexec and 5 or 4,vp.self()))}
-  -- a dsh sh { } block is part of the script: its $$ and $PPID are the script's (as a subshell's); a shell run as a
-  -- command is a process of its own, with its strand's virtual pid
-  if S.shblock then local b=S.shblock S.shblock=nil N.keeppid=true if b.ppid then N.vars.PPID={v=b.ppid} end end
-  -- options before -c, which may be one word with it: sh -cu TEXT, sh -ec TEXT; -o NAME and +o NAME are two words.
-  -- -s reads the script from standard input, the words after it are its arguments (curl ... | sh -s -- ARG); -i is
-  -- taken and does nothing in a shell run as a command. A bad option is the child's status 2, not the caller's error
-  local i,stdin,dd=2
-  local okp,pe=pcall(function() while a[i] and a[i]:match("^[-+]%a") and a[i]~="-c" do local x=a[i]
-    if x:byte()==45 and x:find("[si]",2) then if x:find("s",2,true) then stdin=true end x=x:gsub("[si]","") end
-    if x=="-" then i=i+1
-    elseif x:byte()==45 and x:find("c",2,true) then a=table.move(a,1,#a,1,{}) local rest=x:gsub("c","") if rest~="-" then B.set(N,{"set",rest}) end a[i]="-c" break
-    elseif (x=="-o" or x=="+o") and a[i+1] and a[i+1]~="-c" then B.set(N,{"set",x,a[i+1]}) i=i+2 else B.set(N,{"set",x}) i=i+1 end end end)
-  if not okp then if type(pe)=="table" and pe.k=="exit" then return pe.n end error(pe,0) end
-  if a[i]=="--" and a[i-1]~="-c" then i=i+1 dd=true end
-  -- bash reports a shell child that a signal killed, as it reports any other command
-  local function waited(id) local st=R.waitfor(S,id)
-    -- this process is the utility that ran it, or sh is the last command of a strand (a recipe's sh -c running sh -c):
-    -- it dies so, as the shell it would have exec'd. Not when xargs ran it (S.quietsig): xargs takes its status, a
-    -- signal's too (125), in a utility process as in a strand
-    if (R.utilproc and not S.quietsig or aslast) and S.wsig and st==128+S.wsig then error({k="sig",n=S.wsig},0) end
-    -- make's job script (rt/make.lua, -j) runs each recipe line so: how the line ended, for make's message
-    if S.mkline then R.set(S,"dsh_make_sig",S.wsig and st==128+S.wsig and R.sigdesc(S.wsig) or "") end
-    if S.bash and S.wsig then R.bx.sigreport(S,id,S.wsig,S.wcore,S.bashcmd or concat(a," ")) end return st end
-  if stdin then N.arg0=a[1] N.pos=table.move(a,i,#a,1,{}) return waited(R.strand(N,R.worker("local S=... S.pid=vp.self() R.main(S)",{"fe"}))) end
-  if a[i]=="-c" and not dd and not a[i+1] then vp.write(2,"sh: 0: -c requires an argument\n") return 2 end
-  if a[i]=="-c" and not dd then N.script=a[i+1] N.arg0=a[i+2] or "sh" N.pos=table.move(a,i+3,#a,1,{}) N.ctail=true return waited(R.strand(N,R.worker("local S=... if not S.keeppid then S.pid=vp.self() end R.eval(S,S.script)",{"fe"}))) end
-  N.file=a[i] N.arg0=a[i] or "sh" N.pos=table.move(a,i+1,#a,1,{})
-  return waited(R.strand(N,R.worker("local S=... S.pid=vp.self() R.main(S)",{"fe"}))) end
--- a login sh (-l, or a name that starts with '-') first reads /etc/profile, then $HOME/.profile, as dash does; one not
--- there or not readable is passed over (B4 wave 6: su -, sudo -i, sshd)
--- an interactive sh then reads the file $ENV names (expanded; POSIX, dash), when its real and effective ids are the same
-local function sameids() local f=R.rawopen("/proc/self/status") if not f then return false end local t=f:read("a") f:close()
-  local u1,u2=t:match("\nUid:%s*(%d+)%s+(%d+)") local g1,g2=t:match("\nGid:%s*(%d+)%s+(%d+)") return u1~=nil and u1==u2 and g1==g2 end
-local function shprofiles(S) if S.dialect~="sh" then return end
-  if S.shlogin then local h=R.get(S,"HOME") for _,f in ipairs{"/etc/profile",h and h~="" and h.."/.profile" or nil} do
-    local st=vp.stat(f) if st and st.type=="f" and vp.access(f,"r") then B["."](S,{".",f}) end end end
-  local e=S.inter and R.get(S,"ENV")
-  if e and e~="" and sameids() then local st=S.st local ok,f=pcall(R.word,S,e) S.st=st
-    if ok and f~="" and vp.stat(f) and vp.access(f,"r") then B["."](S,{".",f}) end end end
-function R.main(S) if S.bash then return R.bx.main(S) end shprofiles(S) local src if S.dialect=="dsh" and not S.prompt then vp.acct3() end if S.script then src=S.script elseif S.file then if S.dshauto and S.file:find("%.dsh$") and S.dialect=="sh" then S.dialect="dsh" end if S.dialect=="dsh" then vp.acct3() end local re,rd src,re,rd=R.source(S,S.file) if not src then vp.write(2,(S.self0 or "sh")..": "..S.file..": "..(rd and tostring(re) or "cannot open"..(re and ": "..tostring(re) or "")).."\n") error({k="exit",n=2,err=true},0) end elseif S.prompt then return R.need(S.dialect=="dsh" and "../dsh/prompt" or "../sh/prompt").run(S) else return R.stdin(S) end R.eval(S,src,nil,S.file) end
+-- the special builtins and cd pwd echo printf export readonly local unset shift set (R.bslash, R.quote ...):
+-- lib/rt/builtins.lua, loaded here
+R.need("builtins")
+-- traps, signals and the job table (trap kill wait jobs fg bg, R.addjob ...): lib/rt/jobs.lua, loaded here
+R.need("jobs")
+-- umask read command type alias unalias ulimit hash times getopts test [, the sh wrapper, R.main:
+-- lib/rt/utilbuiltins.lua, loaded here
+R.need("utilbuiltins")
 -- the version (spec/00-naming.md): dialectsh first, then what it is compatible with. DIALECTSH_VERSION holds it in every
 -- dialect; BASH_VERSION, BASH_VERSINFO and MAKE_VERSION keep the values scripts test
 R.VERSION="0.1.0"
--- each name this binary answers to that is another name of a frontend (the old dsh-NAME ones are kept as aliases)
-local NAMES={["dialectsh-sh"]="dsh-sh",["dialectsh-bash"]="bash",["dialectsh-make"]="make",["dsh-make"]="make",["dialectsh-just"]="just",["dsh-just"]="just",
-  ["dialectsh-ninja"]="ninja",["dialectsh-task"]="task",["dialectsh-zsh"]="zsh",["dialectsh-nu"]="nu"}
--- every name argv[0] selects a frontend by, after NAMES (a utility's name runs that utility)
-local FRONTS={dialectsh=true,dsh=true,["dsh-sh"]=true,["dsh-dsh"]=true,sh=true,bash=true,zsh=true,nu=true,make=true,just=true,ninja=true,task=true}
--- the names --dialect takes (lua, the runtime's own, is not listed in the help)
-local DIALECTS={sh=true,dsh=true,bash=true,nu=true,make=true,just=true,ninja=true,task=true,lua=true}
 local COMPAT={sh="POSIX sh",["dsh-sh"]="POSIX sh",nu="nu 0.117 compatible subset",bash="GNU bash 5.3 compatible",make="GNU make 4.4.1 compatible",
   just="just 1.59.0 compatible subset",task="go-task 3.55.0 compatible subset",zsh="zsh 5.9 compatible script mode, non-interactive",jq="jq 1.8 compatible"}
 -- the --version line for a frontend name, or nil for one whose frontend answers itself
 function R.version(base) if base=="dialectsh" or base=="dsh" or base=="dsh-dsh" then return "dialectsh "..R.VERSION end
   local c=COMPAT[base] if c then return "dialectsh "..R.VERSION.." ("..c..")" end end
-function R.usage(own,base)
-  if base=="dsh-dsh" then return "Usage: "..own.." [option...] [-c COMMAND [NAME [ARG...]] | FILE [ARG...]]\n"..[[
-Runs dialectsh script only. With no file or command, reads standard input or starts the prompt at a terminal.
-  -c COMMAND             run COMMAND
-  --untrusted[=2|3]      experimental restricted mode for cooperative scripts
-  --check FILE...        check dialectsh script files without running them
-  --version, --help
-]] end
-  if base=="nu" then return "Usage: "..own.." [option...] [-c COMMAND [ARG...] | FILE [ARG...]]\nthe ARGs go to the script's def main\n"..R.version(base).."; dialectsh --help tells more\n" end
-  if base=="dsh-sh" or base=="sh" then return "Usage: "..own.." [option...] [-c COMMAND [NAME [ARG...]] | FILE [ARG...]]\n"..R.version(base).."; dialectsh --help tells more\n" end
-  return "Usage: "..own.." [option...] [-c COMMAND [NAME [ARG...]] | FILE [ARG...]]\n"..
-  (base=="dialectsh" and "Runs dialectsh script (.dsh files), a Kotlin-like shell script language; at a terminal, its prompt.\n" or
-   "Runs POSIX sh, or dialectsh script for a .dsh file (dsh is an old name: dialectsh runs dialectsh script by default).\n")..[[
-  -c COMMAND             run COMMAND
-  --dialect NAME         run another language: sh, dsh (dialectsh script), bash, zsh, nu, make,
-                         just, ninja, task
-  --untrusted[=2|3]      experimental restricted mode for cooperative scripts; not a sandbox
-  --check FILE...        compile dialectsh script files without running them; print every error found
-                         as FILE:LINE:COLUMN: MESSAGE; status 0 when there is none
-  --dump TEXT            print the compiled Lua of TEXT without running it (put --dialect NAME
-                         first for another language); TEXT is required, status 2 without it
-  --install-links DIR [NAME...]
-                         make the compatibility names (sh bash make just ninja jq task nu; zsh, which is early,
-                         only when named) in DIR, as symbolic links to this binary; an entry that is not already one
-                         is never replaced
-  --version, --help
-The frontends are the same binary under another name: dialectsh-sh, dialectsh-bash, dialectsh-make,
-dialectsh-just, dialectsh-ninja, dialectsh-jq, dialectsh-task, dialectsh-nu, dialectsh-zsh.
-]]..(vp.libembedded() and "Its Lua library is inside the binary (a release build); $DSH_LIB is not read.\n" or [[
-Its Lua library is read from $DSH_LIB when set, else from ../lib beside the real binary (symbolic
-links resolved), so a link to it in another directory still finds lib/.
-]]) end
+-- the binary's entry (the names argv[0] selects a frontend by, the options, the usage texts, __main) is
+-- lib/rt/entry.lua, loaded by the main state when C calls __main: these stubs load it, which replaces them
+R.toplevel, R.dispatches, R.hasbashpath = toplevel, dispatches, hasbashpath
 function __main(argv)
-  local S=R.newstate() R.cur=S S.pid=select(2,vp.self())
-  R.importenv(S,vp.environ())
-  R.startvars(S) S.vars.PPID={v=tostring(select(5,vp.self()))}
-  -- self0: the name it was started by; a script that cannot be opened is told under it
-  S.arg0=argv[0] S.self0=argv[0]
-
-  -- a shipped utility as its own process: `dsh --applet NAME args`, or called by its name (argv[0]) from outside
-  local util={} for n in ("[ echo false kill printf pwd test true"):gmatch("%S+") do util[n]=B[n] end -- builtins that POSIX also wants as utilities
-  local base=(argv[0] or ""):match("[^/]*$") if base:match("^%-.") then base=base:sub(2) end if __as then base=__as __as=nil end local as=(argv[1]=="--applet" or argv[1]=="--applet-c") and argv[2]
-  -- the names (spec/00-naming.md): dialectsh-NAME and the old dsh-NAME are the frontend NAME; dsh-sh and dsh-dsh stay
-  -- one-language input modes; plain dialectsh is the dialectsh script mode, dsh (old) the sh mode
-  local own=base base=NAMES[base] or base
-  -- a name that is neither a frontend nor a utility (a renamed copy: dialectsh-0.1, mytool) is the main binary, plain
-  -- dialectsh, never sh (spec/00-naming.md)
-  if not FRONTS[base] and not (R.luacmd[base] or vp.isapplet(base) or util[base]) then base="dialectsh" end
-  -- --untrusted[=2|3] may come first on dialectsh: the level is set as DSH_UNTRUSTED sets it, and a --dialect after
-  -- it still selects the frontend (it refuses what cannot run untrusted)
-  local lead=1 if base=="dialectsh" then while argv[lead]=="--untrusted" or argv[lead]=="--untrusted=2" or argv[lead]=="--untrusted=3" do lead=lead+1 end end
-  -- --dialect=NAME is --dialect NAME
-  if argv[lead] and argv[lead]:match("^%-%-dialect=") then local d=argv[lead]:sub(11) table.insert(argv,lead+1,d) argv[lead]="--dialect" end
-  -- A leading --dialect on dialectsh selects the named frontend before it parses its options.
-  -- The old dsh keeps its file-first form for build tools.
-  if argv[lead]=="--dialect" and argv[lead+1] and (base=="dialectsh" or base=="dsh" and argv[lead+1]=="zsh") then
-    local name="dialectsh-"..argv[lead+1]
-    local front=NAMES[name]
-    if argv[lead+1]=="dsh" then name,front="dialectsh","dialectsh" end
-    -- Keep --dump TEXT with the compiler option parser. Zsh has its own entry.
-    if front and (argv[lead+2]~="--dump" or front=="zsh") then
-      for k=1,lead-1 do vp.untrusted(argv[k]=="--untrusted=3" and 3 or true) end
-      own,base=name,front
-      argv=table.move(argv,lead+2,#argv,1,{[0]=argv[0]})
-      -- make and ninja restart with argv[0] after rebuilding their input.
-      if base=="ninja" then argv[0]=name end
-      if base=="make" then
-        local self=vp.realpath("/proc/self/exe") or argv[0]
-        local link=self:gsub("[^/]+$",name)
-        if R.isself(link) then argv[0]=link else argv.makecmd=R.quote(self).." --dialect make" end
-      end
-    end
-  end
-  -- only the old name dsh guesses the language from a .dsh suffix (spec/00-naming.md); sh, dialectsh-sh and a
-  -- nested sh run sh, whatever the file is called
-  if base=="dsh" then S.dshauto=true end
-  if (base=="dialectsh" or base=="dsh") and argv[1]=="--install-links" then return R.need("install").run(table.move(argv,2,#argv,1,{})) end
-  -- GNU make's command line (spec/11-make.md)
-  if base=="make" then local r=R.need("make").cli(S,argv) if type(r)=="number" then return r end argv=r base="dsh" end
-  -- just 1.59's command line (spec/12-just.md)
-  if base=="just" then local r=R.need("just").cli(S,argv) if type(r)=="number" then return r end argv=r base="dsh" end
-  -- ninja 1.13's command line (spec/13-ninja.md)
-  if base=="ninja" then local r=R.need("ninja").cli(S,argv) if type(r)=="number" then return r end argv=r base="dsh" end
-  -- go-task 3's command line (spec/15-task.md)
-  if base=="task" then local r=R.need("task").cli(S,argv) if type(r)=="number" then return r end argv=r base="dsh" end
-  -- zsh scripts (spec/17-zsh.md): the bash runtime with the zsh dialect
-  if base=="zsh" then local r=R.need("zsh").cli(S,argv) if type(r)=="number" then return r end argv=r base="bash" end
-  -- nu 0.117's command line (lib/rt/nucli.lua): it sets the script, its arguments and the dialect itself
-  local nucli if base=="nu" then local r=R.need("nucli").cli(S,argv,own) if r then return r end nucli=true end
-  if not as and base~="sh" and (R.luacmd[base] or vp.isapplet(base) or util[base]) then as=base end
-  if as then
-    if not DSH_CHILD then vp.write(2,as..": this build runs its utilities only inside the shell\n") return 127 end
-    local av=as==base and argv[1]~="--applet" and argv[1]~="--applet-c" and table.move(argv,1,#argv,2,{base}) or table.move(argv,2,#argv,1,{})
-    if dispatches[as] then S.bashpath=hasbashpath(vp.environ()) end
-    -- we are the child already
-    S.arg0=as R.direct=true R.utilname=as vp.utilproc()
-    vp.rlapply() R.utilproc=true -- the limits a shell's ulimit gave it are this utility's own now
-    if not (R.luacmd[as] or vp.isapplet(as) or util[as]) then vp.write(2,"dialectsh: "..as..": no such utility\n") return 127 end
-    -- the program chosen is this one: its utility runs, not one found on PATH again (a call it does not support
-    -- goes to another of that name). With ours turned off (DSH_NOAPPLET), another of that name runs, never this one
-    local k if util[as] then k={"builtin",util[as]} elseif os.getenv("DSH_NOAPPLET") then local p=R.which(S,as,true) if not p then vp.write(2,as..": the built-in "..as.." is turned off (DSH_NOAPPLET) and no other "..as.." is on PATH\n") return 127 end k={"external",p}
-    else k={R.luacmd[as] and "lua" or "applet",R.luacmd[as],check=true} end
-    return toplevel(S,function(S) S.st=R.exec(S,av,nil,true,k) end) end
-  if base~="bash" and (argv[1]=="--version" or argv[1]=="--help") then local v=R.version(base) if v then vp.write(1,argv[1]=="--help" and R.usage(own,base) or v.."\n") return 0 end end
-  R.dump=not vp.libembedded() and os.getenv("DSH_DUMP")
-  -- (--dialect bash first: as if run as bash; its runtime sets up what the bash state needs. dsh-sh and dsh-dsh speak
-  -- one dialect only, which the checks below hold them to)
-  if base~="bash" and base~="dsh-sh" and base~="dsh-dsh" and argv[1]=="--dialect" and argv[2]=="bash" then base="bash" argv=table.move(argv,3,#argv,1,{}) end
-  -- nu scripts: the nu dialect, as --dialect nu
-  if base=="nu" then S.dialect="nu" elseif base=="dialectsh" then S.dialect="dsh" end
-  if nucli then elseif base=="bash" then local r=R.bx.args(S,argv) if r then return r end else local i,dashc=1,false
-  -- an option set refuses (told by set): the shell does not start, status 2
-  local d0=S.dialect local clibad local function cliset(t) if clibad then return end local ok,r=pcall(B.set,S,t) if not ok then if type(r)=="table" and r.k=="exit" then clibad=2 return end error(r,0) end if r and r~=0 then clibad=2 end end
-  while argv[i] do local x=argv[i] if dashc and not x:match("^[-+][%a]") and x~="--" and x~="--dialect" and not x:match("^%-%-dialect=") then break end if x=="--untrusted" or x=="--untrusted=2" then vp.untrusted(true) i=i+1 elseif x=="--check" then S.check=true i=i+1 elseif x=="--untrusted=3" then vp.untrusted(3) i=i+1 elseif x=="--dialect" then S.dialect=argv[i+1] i=i+2 elseif x:match("^%-%-dialect=") then S.dialect=x:sub(11) i=i+1 elseif x=="--dump" then break elseif x=="--" or x=="-" then i=i+1 break elseif not x:match("^[-+].") then break
-    elseif x=="--version" or x=="--help" then
-      -- an option refused before it fails the start, as bash -Z --version does
-      if clibad then return clibad end
-      -- --dialect NAME before it: NAME's frontend answers, as dialectsh --dialect NAME --version does
-      local d=S.dialect local front=d~=d0 and (d=="dsh" and "dialectsh" or d and NAMES["dialectsh-"..d])
-      if front and front~=base and base~="dsh-sh" and base~="dsh-dsh" then __as="dialectsh" return __main({[0]=argv[0],"--dialect",d,x}) end
-      vp.write(1,x=="--help" and R.usage(own,base) or (R.version(base) or R.version("dialectsh")).."\n") return 0
-    elseif x:match("^%-%-") then vp.write(2,own..": "..x..": invalid option\n"..R.usage(own,base)) return 2
-    else local on=x:sub(1,1)=="-" local skip=false for c in x:sub(2):gmatch(".") do if c=="c" then dashc=true elseif c=="o" then cliset({"set",x:sub(1,1).."o",argv[i+1]}) i=i+1 elseif c=="s" then S.forcestdin=true elseif c=="l" then if on then S.shlogin=true end elseif c=="i" then else cliset({"set",x:sub(1,1)..c}) end end i=i+(skip and 2 or 1) end end
-  if clibad then return clibad end
-  if not DIALECTS[S.dialect] or S.dialect=="lua" and vp.libembedded() and not os.getenv("DSH_TEST_LUA") then -- lua is the runtime's own, for tests: a release build refuses it unless DSH_TEST_LUA is set (t/check.sh, t/release.sh)
-    local d=S.dialect local why=d==nil and "--dialect needs a name" or d=="zsh" and "--dialect zsh must be the first option" or "unknown dialect '"..d.."'"
-    vp.write(2,own..": "..why.."; the dialects are sh, dsh (dialectsh script), bash, zsh, nu, make, just, ninja and task; jq is dialectsh-jq\n") return 2 end
-  if (argv[0] or ""):match("^%-") then S.shlogin=true end
-  if argv[i]=="--" then i=i+1 end
-  -- input modes are exclusive: a prompt takes one language. Today only sh has one; `dsh-sh` is that mode and nothing else
-  -- (before --check, which holds to them too)
-  if base=="dsh-sh" and S.dialect~="sh" then vp.write(2,own..": this program speaks only sh\n") return 2 end
-  if base=="dsh-dsh" then if S.dialect~="sh" and S.dialect~="dsh" then vp.write(2,own..": this program speaks only dialectsh script\n") return 2 end S.dialect="dsh" end
-  -- --check takes files (dsh-dsh reads each as dialectsh script, as it runs one); -c text is not one
-  if S.check then if dashc then vp.write(2,own..": --check takes files, not -c: put the code in a .dsh file\n") return 2 end
-    return R.check(S,table.move(argv,i,#argv,1,{})) end
-  if argv[i]=="--dump" then
-    if argv[i+1]==nil then vp.write(2,own..": --dump requires TEXT\n") return 2 end
-    local ok,c=pcall(R.compile,S.dialect,argv[i+1],S) if not ok then if type(c)=="table" and c.k=="syntax" then R.report(S,c) return 2 end error(c,0) end io.write(c,"\n") return 0 end
-  if dashc then if not argv[i] then vp.write(2,"dialectsh: -c requires an argument\n") return 2 end S.script=argv[i] if argv[i+1] then S.arg0=argv[i+1] end S.pos=table.move(argv,i+2,#argv,1,{}) elseif S.forcestdin then S.pos=table.move(argv,i,#argv,1,{}) elseif argv[i] then S.file=argv[i] S.arg0=argv[i] S.pos=table.move(argv,i+1,#argv,1,{}) end
-  if (S.dialect=="sh" or S.dialect=="dsh") and not S.script and not S.file and not S.forcestdin and vp.isatty(0) and vp.isatty(1) then S.prompt=true S.inter=true end
-  end
-  local st=toplevel(S,R.main)
-  -- the jobs hear the hangup: of the dsh prompt's on any end (sh's never, as dash's); of interactive bash when it hung
-  -- up itself (its SIGHUP, or a terminal gone: a read failed, or the terminal of fds 0 and 2 answers no more, as the
-  -- input may end before the signal is in), or a login shell that exits with huponexit set (a stopped one is continued
-  -- to take it); disown -h keeps one out
-  -- (the terminal's SIGHUP may come in meanwhile, in any call: it is what the shell dies of, then the jobs are told)
-  local function hupall()
-    local hung=S.bash and S.inter and not S.sub and (S.diedof==1 or R.hungup or S.tty and not vp.isatty(0) and not vp.isatty(2))
-    local hup=(S.prompt and not S.bash and S.dialect~="sh") or hung or (S.bash and S.inter and not S.sub and S.loginsh and S.shopt and S.shopt.huponexit)
-    if hup then for _,j in ipairs(S.jobs) do if not j.st and not j.nohup and not j.hupd then vp.kill(j.id,1) j.hupd=true if vp.stopped(j.id) then vp.kill(j.id,18) end end end end end
-  for _=1,3 do local ok,e=pcall(hupall) if ok then break end
-    if type(e)=="table" and e.k=="sig" then st=128+e.n S.diedof=S.diedof or e.n vp.died(e.n) else error(e,0) end end
-  -- background strands live on until they end, as processes would; a signal meanwhile ends the shell
-  while true do local done
-    local ok,e=pcall(function() if S.trapq then R.runtraps(S) end done=vp.drain() checksig(S) end)
-    if not ok then if type(e)=="table" and e.k=="sig" then st=128+e.n vp.died(e.n) break elseif type(e)=="table" and e.k=="exit" and not e.err then st=e.n break elseif type(e)=="table" and e.k=="exit" then st=e.n end end
-    if done and not S.trapq then break end end
-  if os.getenv("DSH_STATS") then local c=vp.counts() vp.write(2,string.format("[stats] children=%d strands=%d applets=%d\n",c.spawn,c.strand,c.applet)) end
-  return st
+  R.need("entry")
+  return __main(argv)
+end
+function R.usage(own, base)
+  R.need("entry")
+  return R.usage(own, base)
 end
 
 -- (R.rawopen: the shell's own reads of a system file, opened, read and closed at once: the state stays fit for reuse)

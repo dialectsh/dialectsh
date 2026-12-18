@@ -1,0 +1,16 @@
+# UBSan suppressions for the sanitizer build (V=-asan ./build.sh -fsanitize=address,undefined -fno-sanitize=shift-base);
+# use with UBSAN_OPTIONS=suppressions=t/ubsan.supp. Only proven false positives, each with its reason.
+# toybox sed: memset(toybuf, ...) where toybuf is a _Thread_local array (core/mktoybox.py); gcc's check sees the
+# thread-local address as null, the memset itself writes the buffer (the command works, ASan has no complaint)
+nonnull-attribute:parse_pattern
+# toybox cut: qsort(toybuf, ...), the same thread-local toybuf as above
+nonnull-attribute:cut_main
+# toybox ls of an empty directory: qsort(NULL, 0, ...) (ls.c listfiles leaves the array unallocated when there are
+# no entries); sorting zero elements reads nothing
+nonnull-attribute:listfiles
+# mbedTLS x509_crt.c (x509_name_cmp, x509_string_cmp): memcmp(NULL, NULL, 0) for an empty OID or string in a name (found by
+# t/fuzz/fuzz_http); the lengths are compared first and are equal, zero bytes are read
+nonnull-attribute:x509_crt.c
+# onetrue-awk growfldtab: (nf+1) for $2147483647 overflows int (upstream; found by t/fuzz/fuzz_awk); the size check
+# after it sees the wrap and awk stops with "out of space" (t/fuzz/known/awk-growfldtab-overflow)
+signed-integer-overflow:growfldtab

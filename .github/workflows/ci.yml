@@ -42,10 +42,15 @@ jobs:
           esac
           if [ -n "$BASE_SHA" ] && git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
             sh proto/t/shape.sh --against "$BASE_SHA"
+            # the host-fallback allowlist only shrinks too (CODE-SHAPE.md, Wiring); check.sh runs the gate itself
+            sh proto/t/fallback.sh --against "$BASE_SHA"
           else
             echo "::notice::no base commit to compare the baseline with (${BASE_SHA:-none}); plain check"
             sh proto/t/shape.sh
           fi
+      - name: Gate self-test
+        # under each awk installed on the runner; the Alpine jobs run it under BusyBox's awk (t/check.sh)
+        run: sh proto/t/shape-test.sh
 
   check:
     name: ${{ matrix.build }} build, ${{ matrix.cc }}, ${{ matrix.os }}
@@ -90,6 +95,36 @@ jobs:
         with:
           name: check-logs-${{ matrix.os }}-${{ matrix.build }}-${{ matrix.cc }}
           path: proto/build/check-logs/
+
+  # The fuzz harnesses (proto/t/fuzz/run.sh) only built, not run: they link build.sh's objects with build.sh's flags
+  # (build-fuzz/vp.flags, link.flags), so a change to build.sh that breaks them fails here. gcc with t/fuzz/driver.c;
+  # a "skip" line (no ASan or UBSan on the runner) fails the job, so it cannot pass without building
+  fuzz-build:
+    name: fuzz harnesses build, gcc
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build the fuzz harnesses
+        working-directory: proto
+        env:
+          FUZZ_CC: gcc
+        run: |
+          ulimit -u 9000
+          mkdir -p build; st=0; sh t/fuzz/run.sh build > build/fuzz-build.log 2>&1 || st=$?
+          cat build/fuzz-build.log
+          [ $st = 0 ] || { echo "::error::t/fuzz/run.sh build failed (status $st)"; exit 1; }
+          if grep -E '^(skip|bad) ' build/fuzz-build.log; then echo "::error::a fuzz target was not built"; exit 1; fi
+          ls build/fuzz/fuzz_*
+      - name: Keep the build logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-build-logs
+          path: |
+            proto/build/fuzz-build.log
+            proto/build/fuzz/dsh.log
+            proto/build/fuzz/o/**/*.log
 
   # musl: development, release and static release builds; the static binary also resolves a few names through
   # musl's own resolver (needs the network, so it only warns)

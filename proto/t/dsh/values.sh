@@ -303,5 +303,200 @@ println((0..1025).map { when (it) { 0 -> 10000000000000000.toDouble(); 1024 -> -
 println([1, 2.5].asSequence().sum())
 E
 
+# a stored lambda that ends in a command (spec/10, transparent grouping; todo N5; run.sh group-* has the inline cases)
+GW="write run { … }.ok() for a test, .text() for the output, .status() for the exit status"
+GR="uses the lambda's value, but the lambda ends in run { }, which runs the command and gives null; $GW"
+# a method that uses its value refuses it before the first call,
+# also for an empty list, a Sequence and a declared type; forEach, a direct call and () -> Unit run it
+t group-stored "map $GR | map $GR | filter $GR | map $GR | map $GR |\
+ val k is declared () -> String, but the lambda ends in run { }, which runs the command and gives null;\
+ write run { … }.text() for the output, .ok() for a test, .status() for the exit status | hi hi hi hi [ok]/0" <<'E'
+fun t(f) { try { f() } catch (e) { println(e.message, "|") } }
+val f = { run { echo hi } }
+t { println([1].map(f)) }
+t { println([].map(f)) }
+val g = { run { true } }
+t { println([1].filter(g)) }
+val h = { if (it > 0) run { echo hi } else "x" }
+t { println([1].map(h)) }
+t { println([1].asSequence().map(f).toList()) }
+t { val k: () -> String = { run { echo hi } } }
+[1].forEach(f)
+f()
+val u: () -> Unit = f
+u()
+println([1].map { f()
+  "ok" })
+E
+
+# a default is for an omitted argument only (spec/10, Q11 a): a given null is passed, by position, by name, through a
+# value and to a constructor; leaving a parameter out (trailing, or skipped by name) still takes its default
+t default-given-null "null 30 1 2 3 1 nb 3 1 nb 9 1 2 9 1 nb 9 1 nb 3 1 2 3 1 nb 3 P(x=null, y=1) P(x=d, y=1) 0/0" <<'E'
+fun t(t: Int? = 30) = t
+fun f(a, b = 2, c = 3) = "$a ${b ?: "nb"} $c"
+val g = f
+fun k(cb) = cb(1, null)
+data class P(val x = "d", val y = 1)
+var calls = 0
+fun fb() { calls += 1; return "d" }
+fun h(x = fb()) = x
+h(null)
+println(t(null), t(), f(1), f(1, null), f(1, null, 9), f(1, c = 9), f(c = 9, a = 1, b = null), g(1, null), g(1), k(f), P(null), P(), calls)
+E
+t default-typed-null-load "s:2: parameter t of f is declared Int, but its value is null; declare it Int? if null is meant, or omit the argument for the default [D33]/2" <<'E'
+fun f(t: Int = 30) = t
+println(f(null))
+E
+t default-typed-null-run "30 parameter t of f is declared Int, but its value is null; declare it Int? if null is meant, or omit the argument for the default/0" <<'E'
+fun f(t: Int = 30) = t
+val y = [null][0]
+println(f())
+try { f(y) } catch (e) { println(e.message) }
+E
+# library methods that call a fun with defaults follow the rule too: a null they pass is given, a missing one is not
+t default-library-null "[null, 1] [null] [a=n, b=2] null d 1 true/0" <<'E'
+fun f(x = "d") = x
+fun kv(k, v = "d") = "$k=${v ?: "n"}"
+fun fo(acc, x, z = 1) = acc + (x ?: 0) + z
+val g: (String?) -> String? = f
+println([null, 1].map(f), [null].filter { f(it) == null }, [a: null, b: 2].map(kv), g(null), g(), [null].fold(0, fo), f === f)
+E
+# an untyped forwarder passes its null on: the default of the function it calls no longer applies (y ?: default does)
+t default-forwarder "null d a d/0" <<'E'
+fun f(x = "d") = x
+fun fw(y = null) = f(y)
+fun fw2(y = null) = f(y ?: "d")
+println(fw(), fw2(), fw("a"), f())
+E
+
+# a fun whose first parameter has a default, used as a value: a given null is passed (the defaulted positions are
+# known when the fun is declared, not from the length of its required ones)
+t default-value-first "null null 42 P(a=null, b=1, c=2, d=3) P(a=42, b=null, c=null, d=null)/0" <<'E'
+fun f(a = 42, b, c, d) = a
+val g = f
+println(f(null, 1, 2, 3), g(null, 1, 2, 3), g())
+data class P(val a = 42, val b, val c, val d)
+val mk = P
+println(mk(null, 1, 2, 3), mk())
+E
+DT="but its value is null; declare it"
+t default-value-typed "s:1: parameter a of f is declared Int, $DT Int? if null is meant, or omit the argument for the default\
+   at f s:1)   at s:3/1" <<'E'
+fun f(a: Int = 42, b, c, d) = a
+val g = f
+println(g(null, 1, 2, 3))
+E
+# a literal null for a non-null parameter is D33 also in parentheses and for a function type; (() -> R)? takes it
+t default-null-d33 "s:3: parameter cb of f is declared Function<Int>, $DT Function<Int>? if null is meant, or omit the argument\
+ for the default [D33]/2" <<'E'
+println("before")
+fun f(cb: () -> Int = { 1 }) = cb()
+println(f(null))
+E
+t default-null-paren "s:3: parameter x of g is declared Int, $DT Int? if null is meant, or omit the argument for the default [D33]/2" <<'E'
+println("before")
+fun g(x: Int = 1) = x
+println(g((null)))
+E
+t default-null-fnq "null/0" <<'E'
+fun f(cb: (() -> Int)? = { 1 }) = cb
+println(f(null))
+E
+# transparent grouping: (if …), (when …) and (try …) on their own are the statement, so their commands run; at the
+# end of a lambda whose value is used they are D29, as without the parentheses
+t group-compound-stmt "hi mid t w/0" <<'E'
+(if (true) run { echo hi } else run { echo no })
+(if (false) run { echo hi } else if (true) run { echo mid } else run { echo no })
+(try { run { echo t } } catch (e) { })
+val c = 1
+(when (c) { 1 -> run { echo w }; else -> run { echo no } })
+E
+GV="this lambda's value is used, but it ends in run { }, which runs the command and gives null;"
+GW="write run { … }.ok() for a test, .text() for the output, .status() for the exit status"
+t group-compound-lambda "s:2: $GV $GW [D29]/2" <<'E'
+println("before")
+println([1].map { (if (true) run { echo hit } else "oops") })
+E
+t group-try-lambda "s:2: $GV $GW [D29]/2" <<'E'
+println("before")
+println([1].map { (try { run { echo hit } } catch (e) { run { echo err } }) })
+E
+# a let as a statement drops its value, in parentheses too; fold's first argument is its seed, not the reducer
+t group-let-stmt "hit 1/0" <<'E'
+(1.let { run { echo hit } })
+println([1].fold({ run { echo no } }) { a, b -> b })
+E
+# a command block as a condition is D29 before the script runs: in parentheses, in an if used as a value, in a when
+GC="a condition needs a Boolean, and run { … } gives the command's output as text: to test whether the command succeeds"
+t group-cond "s:2: $GC write run { … }.ok() [D29]/2" <<'E'
+println("before")
+if ((run { echo hi })) println("yes")
+E
+t group-cond-value "s:2: $GC write run { … }.ok() [D29]/2" <<'E'
+println("before")
+val x = if (run { echo hi }) 1 else 2
+E
+t group-cond-when "s:2: $GC write run { … }.ok() [D29]/2" <<'E'
+println("before")
+when { (run { echo hi }) -> println(1); else -> println(2) }
+E
+# every library method that uses the lambda's value refuses one ending in a command: inline before the script runs
+t cmd-consumer-join "s:2: $GV $GW [D29]/2" <<'E'
+println("before")
+println([1].joinToString { run { echo hit } })
+E
+t cmd-consumer-assoc "s:2: $GV $GW [D29]/2" <<'E'
+println("before")
+println([1].associate { run { echo hit } })
+E
+t cmd-consumer-distinct "s:2: $GV $GW [D29]/2" <<'E'
+println("before")
+println([].distinctBy { run { echo hit } })
+E
+# kept in a val, before its first call: joinToString, a regex replace, let and ifEmpty whose value is used, and a
+# lambda that ends in such a let; let and ifEmpty as statements run it
+GU="uses the lambda's value, but the lambda ends in run { }, which runs the command and gives null;"
+t cmd-consumer-stored "hit hit joinToString $GU $GW replace $GU $GW let $GU $GW ifEmpty $GU $GW map $GU $GW/0" <<'E'
+val f = { run { echo hit } }
+1.let(f)
+[].ifEmpty(f)
+try { println([1].joinToString(f)) } catch (e) { println(e.message) }
+try { println("abc".replace("a".toRegex(), f)) } catch (e) { println(e.message) }
+try { println(1.let(f)) } catch (e) { println(e.message) }
+try { println([].ifEmpty(f)) } catch (e) { println(e.message) }
+val g = { it.let { run { echo hit } } }
+try { println([1].map(g)) } catch (e) { println(e.message) }
+E
+
+# a let or ifEmpty as a statement drops its value, so a try at the end of its lambda may end without one (no D28)
+t cmd-dropped-try "1 1/0" <<'E'
+[].ifEmpty { try { println(1) } catch (e) { 2 } }
+1.let { try { println(1) } catch (e) { 2 } }
+E
+# a grouped if's last branch, unbraced, at the end of a lambda whose value is used: D29, as without the parentheses
+t group-else-lambda "s:2: $GV $GW [D29]/2" <<'E'
+println("before")
+println([1].map { (if (false) 1 else run { echo hit }) })
+E
+t group-else-value "val [hit]/0" <<'E'
+println((if (false) 1 else run { echo val }))
+println([1].map { (if (false) 1 else run { echo hit }.text()) })
+E
+# a stored lambda that ends in x.let(f), f a stored lambda ending in a command, is refused too; comparators use the value
+t cmd-consumer-named "map $GU $GW sortedWith $GU $GW [1] [1, 2]/0" <<'E'
+val f = { run { echo hit } }
+val g = { it.let(f) }
+try { println([1].map(g)) } catch (e) { println(e.message) }
+val c = { a, b -> run { echo hit } }
+try { println([2, 1].sortedWith(c)) } catch (e) { println(e.message) }
+val one = { 1 }
+val h = { it.let(one) }
+println([1].map(h), [2, 1].sortedWith { a, b -> a - b })
+E
+t cmd-consumer-cmp "s:2: $GV $GW [D29]/2" <<'E'
+println("before")
+println([2, 1].sortedWith { a, b -> run { echo hit } })
+E
+
 rm -rf "$T"
 exit $bad

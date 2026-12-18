@@ -13,7 +13,9 @@ CC=${CC:-gcc}; HOSTCC=${HOSTCC:-$CC}; OPT=${OPT--O2 -g}; CF="$OPT -D_GNU_SOURCE 
 XF=; for a in "$@"; do case $a in -D*|-U*|-I*) ;; *) XF="$XF $a";; esac; done
 # DSH_ZSTD=0, DSH_SQLITE=0, DSH_HTTP=0 leave that library out (MIN=1: all three); zstd, sql { } and http then say so. PCRE2 stays: grep needs it
 [ "${MIN:-0}" = 0 ] || { DSH_ZSTD=${DSH_ZSTD:-0}; DSH_SQLITE=${DSH_SQLITE:-0}; DSH_HTTP=${DSH_HTTP:-0}; }
-ZS=${DSH_ZSTD:-1} SQ=${DSH_SQLITE:-1} HT=${DSH_HTTP:-1}; LIBS="z zs pcre mb rx"; [ $SQ = 0 ] || LIBS="$LIBS sq"; [ $HT = 0 ] || LIBS="$LIBS cu"
+ZS=${DSH_ZSTD:-1} SQ=${DSH_SQLITE:-1} HT=${DSH_HTTP:-1} LC=${DSH_LOCALE:-1}; LIBS="z zs pcre mb rx"; [ $SQ = 0 ] || LIBS="$LIBS sq"; [ $HT = 0 ] || LIBS="$LIBS cu"
+# DSH_LOCALE=0 reaches every compiler call: awk, toybox (date, ls) and core/tz.c follow it, not only the modules
+CF="$CF -DDSH_LOCALE=$LC"
 # DSH_RELEASE=1: a release build, its Lua library (core/embed.lst) inside the binary, read only from there (DSH_LIB is ignored).
 # The library is zstd with a dictionary, so a release build needs zstd (MIN=1 DSH_ZSTD=1 DSH_RELEASE=1 is a small release)
 REL=${DSH_RELEASE:-0}; [ $REL = 0 ] || [ $ZS = 1 ] || { echo "build: DSH_RELEASE=1 needs zstd (the embedded library is zstd-compressed): drop DSH_ZSTD=0, or with MIN=1 set DSH_ZSTD=1" >&2; exit 1; }
@@ -63,7 +65,10 @@ $HL core/mklstrlib.lua $LS/lstrlib.c $O/lstrlib.c
 # io.open and io.tmpfile: close-on-exec (core/lioshim.h)
 # libm: core/crmath.h (CORE-MATH, above); lmathlib's luaopen_math is wrapped by core/mods.c's, which adds math.cbrt
 for f in $LS/l*.c; do b=${f##*/}; b=${b%.c}; X="-include core/crmath.h -DDSH_CRMATH=$CR"; case $b in lua|luac) continue;; lstrlib) f=$O/lstrlib.c;; liolib) X="$X -include core/lioshim.h";; lmathlib) X="$X -DDSH_LMATHLIB";; esac; $CC $CF -DLUA_USE_POSIX -DLUAI_MAXCCALLS=4000 $X -I$LS -c $f -o $O/L_$b.o || : > $O/failed & done
-for f in vp applets tz pmatch compat; do $CC $CF -DDSH_RELEASE=$REL -DDSH_TESTAPPLETS=${DSH_TESTAPPLETS:-0} -DDSH_CHILD=${DSH_CHILD:-1} -DDSH_EMBED=${DSH_EMBED:-1} -Wall -Wextra -Wno-misleading-indentation -Icore -I$RXI -I$LS -I$T/zlib-1.3.1 -I$T/zstd-1.5.7/lib -c core/$f.c -o $O/$f.o || : > $O/failed & done
+# VPF: the flags of the shell's own core objects; written to $O/vp.flags, from which t/fuzz/run.sh compiles core/vp.c again
+VPF="$CF -DDSH_RELEASE=$REL -DDSH_TESTAPPLETS=${DSH_TESTAPPLETS:-0} -DDSH_CHILD=${DSH_CHILD:-1} -DDSH_EMBED=${DSH_EMBED:-1} -Wall -Wextra -Wno-misleading-indentation -Icore -I$RXI -I$LS -I$T/zlib-1.3.1 -I$T/zstd-1.5.7/lib"
+printf '%s\n' "$VPF" > $O/vp.flags
+for f in vp vp_locale vp_xcopy vp_lib vp_match vp_time vp_ccache vp_fsinfo vp_path vp_popw applets tz pmatch compat; do $CC $VPF -c core/$f.c -o $O/$f.o || : > $O/failed & done
 # the embedded library (core/mkembed.lua: trains the dictionary and compresses, some seconds) beside the other compiles
 $F rm $O/libembed.c $O/libembed.o; if [ $REL != 0 ]; then { $HL core/mkembed.lua core/embed.lst $O/libembed.c && $CC $CF -w -c $O/libembed.c -o $O/libembed.o; } || : > $O/failed & fi
 # CLI libraries (PCRE2 BSD, zlib, zstd BSD): no shim; their malloc family is renamed to libc wrappers kept in core/mods.c
@@ -92,7 +97,7 @@ for b in $MSRC; do $CC $MBF -c $MT/library/$b.c -o $O/lib/mb_$b.o || : > $O/fail
 CUF="$HOPT -w -std=gnu11 -fvisibility=hidden -D_GNU_SOURCE -Dmalloc=dsh_xmalloc -Dfree=dsh_xfree -Dcalloc=dsh_xcalloc -Drealloc=dsh_xrealloc -Dstrdup=dsh_xstrdup -DHAVE_CONFIG_H -DBUILDING_LIBCURL -DCURL_STATICLIB -DMBEDTLS_CONFIG_FILE=<mbedtls_config.h> -Icore -I$CU/include -I$CU/lib -I$MT/include -I$T/zlib-1.3.1 -I$T/zstd-1.5.7/lib$XF"
 if [ $HT = 1 ]; then n=0; for f in $CU/lib/*.c $CU/lib/*/*.c; do o=${f#$CU/lib/}; case $o in */*) o=${o%%/*}_${o#*/};; esac
   $CC $CUF -c $f -o $O/lib/cu_${o%.c}.o || : > $O/failed & n=$((n + 1)); [ $((n % 32)) != 0 ] || wait; done; fi
-for f in mods acct mod_pcre mod_jqm mod_fs mod_fs_held mod_tty mod_gz mod_gzc mod_zstd mod_usand mod_sqlite mod_sort mod_hash mod_http; do case $f$ZS$SQ$HT in mod_zstd0??|mod_sqlite?0?|mod_http??0) continue;; esac; [ ! -f core/$f.c ] || $CC $CF -Wall -Wno-misleading-indentation -Wno-unused-result -DDSH_ZSTD=$ZS -DDSH_SQLITE=$SQ -DDSH_HTTP=$HT -DDSH_CRMATH=$CR '-DMBEDTLS_CONFIG_FILE=<mbedtls_config.h>' -DDSH_TLS=$HT -DCURL_STATICLIB -DDSH_CHILD=${DSH_CHILD:-1} -DDSH_EMBED=${DSH_EMBED:-1} -DHAVE_UNISTD_H -DHAVE_STDARG_H -Icore -I$LS -I$T/pcre2-10.45/src -I$T/zlib-1.3.1 -I$T/zstd-1.5.7/lib -I$T/sqlite-3.54.1 -I$MT/include -I$CU/include -c core/$f.c -o $O/$f.o || : > $O/failed & done
+for f in mods acct mod_pcre mod_jqm mod_fs mod_fs_held mod_tty mod_gz mod_gzc mod_zstd mod_usand mod_sqlite mod_sort mod_hash mod_http translit iconv; do case $f$ZS$SQ$HT in mod_zstd0??|mod_sqlite?0?|mod_http??0) continue;; esac; [ ! -f core/$f.c ] || $CC $CF -Wall -Wno-misleading-indentation -Wno-unused-result -DDSH_ZSTD=$ZS -DDSH_SQLITE=$SQ -DDSH_HTTP=$HT -DDSH_CRMATH=$CR '-DMBEDTLS_CONFIG_FILE=<mbedtls_config.h>' -DDSH_TLS=$HT -DCURL_STATICLIB -DDSH_CHILD=${DSH_CHILD:-1} -DDSH_EMBED=${DSH_EMBED:-1} -DHAVE_UNISTD_H -DHAVE_STDARG_H -Icore -I$LS -I$T/pcre2-10.45/src -I$T/zlib-1.3.1 -I$T/zstd-1.5.7/lib -I$T/sqlite-3.54.1 -I$MT/include -I$CU/include -c core/$f.c -o $O/$f.o || : > $O/failed & done
 wait
 [ ! -e $O/failed ] || { echo "build: a compile step failed" >&2; exit 1; }
 # the symbol gates (core/gate.lua reads the objects itself): no writable process-global data and no imports that act on
@@ -104,8 +109,10 @@ B=dsh; [ $REL = 0 ] || B=dialectsh
 # -lpthread where the C library has one (glibc before 2.34 needs it; Bionic has none, its threads are in libc)
 LP=-lpthread; echo 'int main(void) { return 0; }' > $O/lp.c; $CC $CF -o $O/lp $O/lp.c -lpthread 2>/dev/null || LP=; $F rm $O/lp.c $O/lp
 # strerror and its variants (every caller, curl and Lua's io too) take glibc's texts from core/compat.c
-WRAP=-Wl,--wrap=strerror,--wrap=strerror_r,--wrap=__xpg_strerror_r,--wrap=strerror_l
-$CC $CF -o $O/$B $O/*.o $O/tb/*.o $O/lib/*.o $WRAP -lm $LP
+# LDF, the link's libraries and wraps, is written to $O/link.flags: t/fuzz/run.sh links the utilities' harnesses with it
+WRAP=-Wl,--wrap=strerror,--wrap=strerror_r,--wrap=__xpg_strerror_r,--wrap=strerror_l; LDF="$WRAP -lm $LP"
+printf '%s\n' "$LDF" > $O/link.flags
+$CC $CF -o $O/$B $O/*.o $O/tb/*.o $O/lib/*.o $LDF
 # the size gates (TEXTMAX, LIBMAX above). spec/16 §5.1: native text (code and read-only data) at most 0.9 MB over 3.21 MB, the size before HTTP, for
 # the default build (gcc or clang, default OPT and HOPT, no extra flags, no variant); SIZE=0 skips it
 if [ "${SIZE:-1}" != 0 ] && [ -z "$*${V:-}" ] && [ "$OPT" = "-O2 -g" ] && [ "$HOPT" = "$OPT -Os" ]; then $HL core/gate.lua --text $O/$B $TEXTMAX $LIBMAX || exit 1; fi

@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: MIT
+# Known gaps: calls a built-in utility hands to the host's program of its name, which the test suites still make
+# (t/fallback.sh, CODE-SHAPE.md "Wiring"). Under DSH_NOFALLBACK=1 every other hand-over is refused. One entry a line:
+#   NAME PATTERN # reason; follow-up
+# PATTERN is a glob on the word the built-in refuses (as the refusal names it), "(call)" for a call refused as a
+# whole, or "collation". This list only shrinks: t/fallback.sh --against BASE fails on an added entry. Fix a gap in
+# the built-in (or make it a clear error) and delete its line.
+sort collation # bash mode under a collating locale (LANG, LC_COLLATE, LC_ALL not C): ours compares bytes; follow-up: collate with tb_collate as ls does
+uniq collation # the same for uniq; follow-up: as sort
+comm collation # the same for comm; follow-up: as sort
+diff (call) # toybox 0.8.15 diff is off (upstream bugs), so every diff goes to the host; follow-up: fix and enable a built-in diff
+ps (exec) # (b) deliberate: ps as the last command or under exec becomes the system's ps, as bash execs it (it shows itself as ps; t/bash tail-exec, exec-limit-trap-wait); not an option gap

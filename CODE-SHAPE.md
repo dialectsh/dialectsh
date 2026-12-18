@@ -200,8 +200,20 @@ and why?"):
 
 ## Wiring
 
-- `proto/t/check.sh` runs the gate as the suite `shape`. `proto/t/shape-test.sh` (the gate's own tests, under
-  every awk found) is run by hand after a change to `shape.sh`.
+- `proto/t/check.sh` runs the gate as the suite `shape` and `proto/t/shape-test.sh` (the gate's own tests, under
+  every awk installed, a few seconds) as the suite `shape-test`; the Alpine CI jobs thus test it under BusyBox awk.
 - `.github/workflows/ci.yml` has a job `shape` that needs no build. It runs `--against` the push's previous head
   (`github.event.before`) or the pull request's base; on a first push (an all-zero `before`), a manual run, or a base
-  the clone lacks, it runs the plain check.
+  the clone lacks, it runs the plain check. It then runs `shape-test.sh` under the runner's awks.
+- The host-fallback gate (`proto/t/fallback.sh`, `proto/t/fallback.allow`). A built-in utility hands a call it does
+  not support (an option toybox's option string lacks, a `R.accepts` predicate that says no, `grep` with a GNU-only
+  BRE, `ps` columns, `comm`/`join`/`sort`/`uniq` under a collating locale in Bash mode) to the host's program of the
+  same name (`R.nohost`/`R.fbgate` in `lib/runtime.lua`). That makes a test pass on a GNU host and fail on Alpine.
+  `t/check.sh` exports `DSH_NOFALLBACK=1` for every suite: an unlisted hand-over fails with status 2 and names the
+  command and the option, and `DSH_FALLBACK_LOG` collects them. The last suite, `fallback`, checks the allowlist's form,
+  tests the gate, and fails on any refusal in the log, even one a test did not report. Every entry in `fallback.allow`
+  is a known gap with its reason and follow-up (`NAME PATTERN # reason`). Like the baseline, it only shrinks: the CI
+  job `shape` runs `fallback.sh --against` the base commit, and an added entry fails. To fix a gap, implement the
+  option in the built-in, or make it a clear error, and then delete its entry. `fallback.sh --unused LOG` lists
+  entries that no run used. To check other suites by hand, run them with `DSH_NOFALLBACK=1
+  DSH_FALLBACK_ALLOW=$PWD/t/fallback.allow` (regress.sh, bash/run.sh).

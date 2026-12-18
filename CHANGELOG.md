@@ -11,6 +11,60 @@ never force-pushed, so the `v0.1.0` tag and every commit under it stay as they a
 
 ## Unreleased
 
+- **awk's output pipes.** `print | "command"` to a command that has already exited (`true`, `head -1` after its
+  line) no longer kills awk with `SIGPIPE` (status 141; in a dialectsh script the whole script stopped). It is a
+  write error, as in gawk: awk reports `write error on command` and exits 2. Writing to awk's standard output after
+  the reader has gone still ends it with `SIGPIPE`.
+- **Fewer hand-overs to the host's programs.** These no longer run the host's program of the same name (they
+  failed where none is installed, as on Alpine): `cat -A`, `-E`, `-T` and their long forms, with GNU's output byte
+  for byte (M- and ^ notation, `^M$` for a CR before a newline); `cat -e` and `-t` now also show nonprinting
+  characters, as GNU's and BSD's do (`-vE`, `-vT`). `grep --label=NAME` names standard input, and under `-P` a bad
+  `-A`, `-B`, `-C` or `-m` value is GNU's message and status 2. `date -D FORMAT` (strptime, as toybox and BusyBox)
+  is ours; fields the format leaves out are today at 00:00:00. In bash mode the `ps` front takes `--ppid LIST`,
+  the `pgid` and `stat` columns and `-o pid=,comm=` (one empty header each, as procps 4). `grep -r PATTERN -`
+  exits 0 on a match (it was 2). The fallback allowlist is down from 12 entries to 5.
+- **Defaults and null.** A parameter's default now applies only when the argument is left out, as in Kotlin and
+  Python. An explicit `null` is passed: for `fun f(t: Int? = 30) = t`, `f(null)` gives null, where it gave 30, and
+  `f(1, null, 9)` passes null for the middle parameter. Leaving out trailing arguments and skipping by name
+  (`f(1, c = 9)`) still select the defaults, and a default is no longer evaluated for a given null. `P(null)` now
+  agrees with `p.copy(x = null)`. The same holds when a library method calls the function: `[null].map(f)` passes
+  null where it gave the default. A parameter with a non-null type and a default (`t: Int = 30`) refuses a null: a
+  load-time error (D33) for a literal `null`, else a run-time error with the same text. **Quiet change:** a
+  forwarder such as `fun h(y = null) = f(y)` now gives `f` a null instead of selecting `f`'s default, with no
+  message; write `f(y ?: "d")`, or give `f` a `null` default and write `x ?: "d"` inside it. Options of library and
+  prelude functions keep treating null as absent (`joinToString(separator = null)`). See
+  [functions](docs/tour.md#functions).
+- **Transliteration.** iconv `//TRANSLIT` uses one built-in table in every locale and on every C library, musl
+  and static builds included (musl had no `//TRANSLIT`): `café` gives `cafe` under `LC_ALL=C` too (glibc: `caf?`),
+  accents go as Python's NFKD idiom drops them, `ä` is never `ae`, `ß` is `ss`, `€` `EUR`, `½` `1/2` (after a digit with a blank, `1½` `1 1/2`, never the number `11/2`), `≠` `!=`, `①`
+  `(1)`, `™` `(TM)`, Greek and Cyrillic are romanized, and a character with no ASCII form (CJK, emoji) gives `?` with
+  status 0. New in dialectsh script: `s.toAscii()` with the same table, and `s.toAscii("")` drops what has no ASCII
+  form. The table is generated from Unicode 17.0.0 and anyascii 0.3.3 (ISC); a build with `DSH_LOCALE=0` keeps only a
+  small fallback (accents of U+00C0 to U+017F and combining marks).
+- **SIGPIPE.** When `SIGPIPE` was ignored as the shell started (systemd's default, Python's `os.system`,
+  `env --ignore-signal=PIPE`), `echo`, `printf` and other builtins of the top-level shell that write to a closed
+  pipe fail with `write error: Broken pipe` and status 1, and the script goes on, as in bash. The shell died with
+  status 141, printed nothing and skipped the rest of the script after its `EXIT` trap. At the prompt, `trap - PIPE`
+  keeps such an inherited ignore, as bash does for the programs it starts (interactive bash itself dies on its own
+  write); it reset `PIPE` to its default. See
+  [sh](docs/frontends/sh.md).
+- **date -R and --rfc-3339.** The bundled `date` has `-R` (`--rfc-email`, `Fri, 18 Dec 2026 21:04:05 +0100`) and
+  `--rfc-3339=date|seconds|ns` (`2026-12-18 21:04:05+01:00`), and `-I` takes GNU's names (`-Ihours`,
+  `--iso-8601=ns`, or a prefix), always with English names and byte for byte as GNU date, with `-u`, `-d`, `-r` and
+  `TZ`. They used to run the host's `date`, and failed where there is none (Alpine, minimal containers). The last
+  of `-I`, `-R` and `--rfc-3339` wins; one of them with `+FORMAT`, or a bad or ambiguous argument, is GNU's error
+  and status 1. A year before 1000 keeps GNU's four digits in these, `%Y`, `%C` and `%F` (`0001-01-01`).
+- **date sets the clock only when asked, as GNU date.** The operand that sets the clock is `MMDDhhmm[[CC]YY][.ss]`
+  only; with `-d` or `-r` an operand must be a `+FORMAT`, and `-s` with them is refused, with GNU's messages and
+  status 1. Run with the privilege to set the clock, `date -I hours` (for `-Ihours`), `date tomorrow` or
+  `date -d @0 hours` set it an hour or a day ahead, where GNU date refuses them.
+- **Dates follow LC_TIME.** On glibc, `date` (month and day names, `%c %x %X %r %p`, and the default format from the
+  locale, as GNU date), the month names of `ls -l` (padded to one width, as GNU ls: on the left for a name that starts with a digit, ` 3月`) and awk's `strftime()` follow
+  `LC_TIME` (or `LC_ALL`, else `LANG`), as GNU date, GNU ls, gawk and dialectsh's own `printf %()T` and `sort -M` do.
+  They printed English in every locale. `C`, `POSIX` and a locale that is not installed still give English names,
+  and parsing (`date -d`, `touch -d`) and `date -I` stay locale-free. musl and Bionic builds keep
+  English names. awk's `strftime()` without arguments now uses gawk's format, `%a %b %e %H:%M:%S %Z %Y` (it was
+  `%c`, without the zone).
 - **Command line.** `--version` and `DIALECTSH_VERSION` give the whole version, `0.1.0`, not `0.1`. An unknown long
   option (`dialectsh --nonsense`) is refused as `--nonsense: invalid option` with the usage, status 2, as bash does;
   it was read as a string of short options (`set: Illegal option -d`). An option refused before `--version` or
@@ -23,6 +77,20 @@ never force-pushed, so the `v0.1.0` tag and every commit under it stay as they a
   that raised an overflow now succeed, and JSON, YAML, TOML, SQL and command-line integers in that range are read.
   Overflow is still an error, never a wrap or a Double; −2^63 has no fraction form, so an exact result that needs
   it as a numerator raises an overflow. Fraction-heavy arithmetic is somewhat slower.
+- **Grouping and commands in lambdas.** Parentheses no longer decide whether a command block is a statement or a
+  value. `(run { … })` as a statement, or as the last line of a lambda, captured the output and dropped it without a
+  word (`[1].map { (run { echo hi }) }` gave `[hi]`, `(run { echo hi })` alone printed nothing); both are now
+  load-time errors (D29) that name `run { … }.text()`. A `try` whose bodies all end in a command, and `let` whose
+  value is used (`val v = x.let { run { … } }`), at the end of a lambda are D29 as `map { run { … } }` already was;
+  `x?.let { run { … } }` as a statement and `also` are unchanged. A lambda kept in a value that ends in a command
+  (`val f = { run { … } }; xs.map(f)`) gave `[null]` after running the command; `map`, `filter` and the other
+  methods that use the value now refuse it before the first call, and a declared type `() -> String` refuses it
+  when it is assigned. The load-time and the run-time check read one list of those methods, which now has
+  `joinToString`, `associate`, `distinctBy`, the comparators `sortWith` and `sortedWith`, and a regex `replace`
+  with a function; `let` and `ifEmpty` refuse it where their own value is used, also when a lambda kept in a value
+  ends in `it.let(f)` with such an `f`. `(if …)`, `(when …)` and `(try …)` alone on a line are the statement, so their
+  commands run (the output was captured and dropped), and a command block as a condition is D29 in parentheses
+  and in an `if` used as a value too. See [commands](docs/tour.md#commands).
 - **Text and numbers.** In dialectsh script, text that reads as a number `+` a number is an error for a string
   literal too: `"10" + 5` gave `105` and is now the error that `val s = "10"; s + 5` already was. Text whose number
   is too large or small to keep exactly now counts as a number: `"1e20" + 1` gave `1e201` and `"1e-400" == 0` was

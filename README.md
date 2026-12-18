@@ -201,9 +201,9 @@ the table says how. Three cautions about reading it:
 
 | Binary | Reference | Measured on the 0.1 code |
 | --- | --- | --- |
-| `dialectsh` | dialectsh script (no reference exists) | 885 of 885 checks of the language's own tests |
+| `dialectsh` | dialectsh script (no reference exists) | 954 of 954 checks of the language's own tests |
 | `dialectsh-sh` | POSIX sh | 79.2% of 2,213 POSIX-level cases from three public suites (FreeBSD sh, Oils, mksh). On the same cases: dash 81.2%, busybox ash 80.4%, mksh 85.7% |
-| `dialectsh-bash` | GNU bash 5.3 | 269 of 269 differential cases: output, errors, status and files left behind match bash |
+| `dialectsh-bash` | GNU bash 5.3 | 273 of 281 differential cases match bash in output, errors, status and files left behind, on the CI runner (the 8 others fail because of its sandbox); 46 of the 83 drivers of bash's own test suite |
 | `dialectsh-zsh` | zsh 5.9, scripts only | 76 of 77 differential cases; 749 of the 2,110 tests in zsh's own suite, run one at a time through an adapter, where zsh itself passes 1,471. Early: scripts only, and most of zsh's own tests still fail |
 | `dialectsh-nu` | Nushell 0.117, a subset | 1,441 of 1,441 tests of nu-conformance, a community test suite for the nu language, run unmodified |
 | `dialectsh-make` | GNU make 4.4.1 | 106 of 106 differential cases; also builds Lua 5.4 from its own Makefile with `-j4` and recursive make (not timed or scored) |

@@ -1,59 +1,59 @@
 -- grep: adds -P (PCRE2) to the toybox grep; without -P the toybox applet runs as before (same children count).
--- With -P: -e -f -i -v -c -l -L -n -H -h -o -w -x -q -s -m -A -B -C -r -R -a -I -Z --include --exclude --exclude-dir --binary-files.
+-- With -P: -e -f -i -v -c -l -L -n -H -h -o -w -x -q -s -m -A -B -C -r -R -a -I -Z --include --exclude --exclude-dir --binary-files --label.
 -- Anything else with -P (several patterns, -z, -b, --color=always, ...) goes to the external grep. SPDX-License-Identifier: MIT
 local R,NAME=...
 local pcre=require "pcre"
 local dfs=require "dfs"
 local M={}
-local SHORT_FLAG="HhicLlnovwxqsaIPrRZEFGyUT" -- recognised no-arg letters; supported subset is checked below
 local SUPPORTED_FLAG={H=1,h=1,i=1,y=1,c=1,L=1,l=1,n=1,o=1,v=1,w=1,x=1,q=1,s=1,a=1,I=1,P=1,r=1,R=1,Z=1}
 local LONGF={["ignore-case"]="i",["no-ignore-case"]="noi",["invert-match"]="v",["count"]="c",["files-with-matches"]="l",["files-without-match"]="L",["line-number"]="n",["with-filename"]="H",["no-filename"]="h",["only-matching"]="o",["word-regexp"]="w",["line-regexp"]="x",["quiet"]="q",["silent"]="q",["no-messages"]="s",["recursive"]="r",["dereference-recursive"]="R",["perl-regexp"]="P",["text"]="a",["null"]="Z",["line-buffered"]="lb"}
-local LONGV={regexp="e",file="f",["max-count"]="m",["after-context"]="A",["before-context"]="B",context="C",include="inc",exclude="exc",["exclude-dir"]="excd",["binary-files"]="bf"}
--- returns o | nil (not for us: no -P) | false (-P with something we cannot do)
+local LONGV={regexp="e",file="f",["max-count"]="m",["after-context"]="A",["before-context"]="B",context="C",include="inc",exclude="exc",["exclude-dir"]="excd",["binary-files"]="bf",
+  label="label"}
+-- returns o | nil (not for us: no -P) | false and the word refused (-P with something we cannot do; the word for
+-- the host-fallback gate, lib/rt/fallback.lua, when there is one)
 function M.parse(a)
   local o={pos={},inc={},exc={},excd={},pats={},pf={}} local i=2 local sawP=false
-  local function val(k,v)
-    if k=="e" then o.pats[#o.pats+1]=v elseif k=="f" then o.pf[#o.pf+1]=v elseif k=="m" then o.max=tonumber(v) if not o.max then o.bad=true end
-    -- (a context length is a whole number: .5 or 1e3 is GNU's "invalid context length argument", which the real grep tells)
-    elseif k=="A" or k=="B" or k=="C" then local n=type(v)=="string" and v:match("^%s*%+?(%d+)$") o[k]=n and math.tointeger(tonumber(n)) if not o[k] then o.bad=true end
+  local function val(k,v,w)
+    if k=="e" then o.pats[#o.pats+1]=v elseif k=="f" then o.pf[#o.pf+1]=v
+    elseif k=="m" then o.max=tonumber(v) if not o.max then o.err=o.err or "invalid max count" end
+    -- (a context length is a whole number, one too large is the largest: .5 or 1e3 is GNU's error, status 2)
+    elseif k=="A" or k=="B" or k=="C" then local n=type(v)=="string" and v:match("^%s*%+?(%d+)$")
+      o[k]=n and (math.tointeger(tonumber(n)) or math.maxinteger)
+      if not o[k] then o.err=o.err or tostring(v)..": invalid context length argument" end
+    elseif k=="label" then o.label=v
     elseif k=="inc" then o.inc[#o.inc+1]=v elseif k=="exc" then o.exc[#o.exc+1]=v elseif k=="excd" then o.excd[#o.excd+1]=v
-    elseif k=="bf" then if v=="text" then o.a=true elseif v=="without-match" then o.I=true elseif v~="binary" then o.bad=true end end end
+    elseif k=="bf" then if v=="text" then o.a=true elseif v=="without-match" then o.I=true elseif v~="binary" then o.bad=o.bad or w end end end
   while a[i] do local x=a[i]
     if x=="--" then for j=i+1,#a do o.pos[#o.pos+1]=a[j] end break
     elseif x:sub(1,2)=="--" then local nm,eq,v=x:match("^%-%-([^=]+)(=?)(.*)$")
-      if LONGF[nm] then if eq~="" then return false end o[LONGF[nm]]=true if nm=="perl-regexp" then sawP=true end
-      elseif LONGV[nm] then if eq=="" then i=i+1 v=a[i] if v==nil then return false end end val(LONGV[nm],v)
-      elseif nm=="color" or nm=="colour" then if v~="never" and v~="auto" then return false end
-      else return false end
+      if LONGF[nm] then if eq~="" then o.unsup=o.unsup or x end o[LONGF[nm]]=true if nm=="perl-regexp" then sawP=true end
+      elseif LONGV[nm] then if eq=="" then i=i+1 v=a[i] if v==nil then return false,x end end val(LONGV[nm],v,x)
+      elseif nm=="color" or nm=="colour" then if v~="never" and v~="auto" then o.unsup=o.unsup or x end
+      else o.unsup=o.unsup or x end
     elseif x:match("^%-.") then local k=2
       while k<=#x do local ch=x:sub(k,k)
-        if ch:match("[efmABC]") then local v=x:sub(k+1) if v=="" then i=i+1 v=a[i] if v==nil then return false end end val(ch,v) break
+        if ch:match("[efmABC]") then local v=x:sub(k+1) if v=="" then i=i+1 v=a[i] if v==nil then return false,x end end val(ch,v,x) break
         elseif ch:match("%d") then local d=x:match("^%d+",k) o.C=tonumber(d) k=k+#d-1
         elseif SUPPORTED_FLAG[ch] then o[ch]=true if ch=="P" then sawP=true end
-        else if SHORT_FLAG:find(ch,1,true) or true then o.unsup=true end end
+        else o.unsup=o.unsup or x end
         k=k+1 end
     else o.pos[#o.pos+1]=x end
     i=i+1 end
   if not sawP then return nil end
-  if o.unsup or o.bad or o.E or o.F or o.G then return false end
+  -- (a bad -m, -A, -B or -C value: GNU grep's message from ours, whatever else the call asks)
+  if o.err then return o end
+  if o.unsup or o.bad then return false,o.unsup or o.bad end
+  if o.E or o.F or o.G then return false end
   if o.R then o.r=true end
   if #o.pats+#o.pf>1 then return false end
   if #o.pats==0 and #o.pf==0 and #o.pos==0 then return false end
   return o end
--- toybox grep's basic regular expressions lack GNU's \| \+ \? (they match nothing there): the real grep runs them
-local function gnubre(a)
-  local ere=false
-  for i=2,#a do local x=a[i] if x=="--" then break end
-    if x=="--extended-regexp" or x=="--fixed-strings" or x=="--perl-regexp" or (x:match("^%-[^-]") and x:match("^%-%a*[EFP]")) then ere=true end end
-  if ere then return false end
-  for i=2,#a do if a[i]:find("\\[|+?]") then return true end end
-  return false end
-M.gnubre=gnubre
 function M.accepts(a)
-  local o=M.parse(a)
-  if o==nil then if gnubre(a) then return false end local f=getmetatable(R.accepts).__index(R.accepts,"grep") return f(a) end -- toybox grep decides
-  if not o then return false end
-  if vp.isatty(1) then return false end
+  local o,w=M.parse(a)
+  -- no -P: toybox grep decides (GNU's \| \+ \? of a basic regex too: its engine is third_party/freebsd-regex)
+  if o==nil then local f=getmetatable(R.accepts).__index(R.accepts,"grep") return f(a) end
+  if not o then return false,w end
+  if vp.isatty(1) and not o.err then return false end
   return true end
 -- Plain grep already dispatches to an applet. The Lua -P matcher also
 -- needs a foreground process when its input includes the terminal.
@@ -73,12 +73,11 @@ local function readall(path) local fd,err if path=="-" then fd=0 else fd,err=vp.
 function M.run(S,a)
   local o=M.parse(a)
   if o==nil then -- no -P: the toybox applet, in this strand's fd table
-    if gnubre(a) then local p=R.which(S,"grep",true) if p and R.nohost(S,"grep") then return 2 end if p then return R.exec(S,a,nil,"util",{"external",p,fallback=true}) end
-      vp.write(2,"grep: \\| \\+ \\? in a basic regular expression need GNU grep, which is not on PATH (use -E)\n") return 2 end
-    if not getmetatable(R.accepts).__index(R.accepts,"grep")(a) then local p=R.which(S,"grep",true) if p and R.nohost(S,"grep") then return 2 end if p then return R.exec(S,a,nil,"util",{"external",p,fallback=true}) end end
+    if not getmetatable(R.accepts).__index(R.accepts,"grep")(a) then local p=R.which(S,"grep",true) if p and R.nohost(S,"grep",a) then return 2 end if p then return R.exec(S,a,nil,"util",{"external",p,fallback=true}) end end
     return R.exec(S,a,nil,"util",{"applet"}) end -- (authorized as the applet that runs)
   local say=function(m) vp.write(2,"grep: "..m.."\n") end
   if not o then say("unsupported option combination for -P and no external grep") return 2 end
+  if o.err then say(o.err) return 2 end
   local src
   if o.pf[1] then
     local t,e=readall(o.pf[1])
@@ -86,7 +85,7 @@ function M.run(S,a)
     if t=="" and not o.v and not o.L then return 1 end
     src=t=="" and "(?!)" or t:gsub("\n$","")
   else src=o.pats[1] or table.remove(o.pos,1) end
-  if src:find("\n",1,true) then local p=R.which(S,"grep",true) if not p then say("needs the real grep, which is not on PATH") return 127 end if R.nohost(S,"grep") then return 2 end return R.exec(S,a,nil,"util",{"external",p,fallback=true}) end
+  if src:find("\n",1,true) then local p=R.which(S,"grep",true) if not p then say("needs the real grep, which is not on PATH") return 127 end if R.nohost(S,"grep",a,"-P-newline-pattern") then return 2 end return R.exec(S,a,nil,"util",{"external",p,fallback=true}) end
   if o.w then src="(?<!\\w)(?:"..src..")(?!\\w)" end if o.x then src="^(?:"..src..")$" end
   local u=utf8loc(S)
   local re,e=pcre.compile(src,(u and "u" or "")..((o.i or o.y) and not o.noi and "i" or ""))
@@ -252,7 +251,7 @@ function M.run(S,a)
           if allowed(nm) then search(real,p) end end
         ::nxt:: end end
     for _,f in ipairs(files) do if stop then break end
-      if f=="-" then search(nil,"(standard input)")
+      if f=="-" then search(nil,o.label or "(standard input)")
       else local st=vp.stat(f)
         if not st then haserr=true if not o.s then say(f..": No such file or directory") end
         elseif st.type=="d" then if o.r then

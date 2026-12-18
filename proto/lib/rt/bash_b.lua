@@ -257,9 +257,10 @@ BB.echo = function(S, a)
   return 0
 end
 
--- a failed write: a closed pipe ends the writer as SIGPIPE would (unless ignored or trapped); else bash's message
+-- a failed write: a closed pipe ends the writer as SIGPIPE would (unless ignored or trapped); else bash's message.
+-- PIPE ignored when the shell started counts as ignored (the top-level shell keeps it in startign, not in S.traps)
 function X.wfail(S, who, e, no)
-  if no == 32 and S.traps[13] == nil then vp.pending(13) __onsignal(13) end -- the EXIT trap runs first (the pending SIGPIPE is taken)
+  if no == 32 and S.traps[13] == nil and not R.startign(S, 13) then vp.pending(13) __onsignal(13) end -- the EXIT trap runs first (the pending SIGPIPE is taken)
   say(S, who .. ": write error: " .. tostring(e))
   return 1
 end
@@ -2104,7 +2105,9 @@ BB.command = function(S, a)
   if p and not find(argv[1], "/", 1, true) then
     -- (the standard PATH searched, the hash table not looked at, bash)
     local hs = S.hashed S.hashed = nil
-    stdpath() local kind, impl = R.resolve(S, argv[1], true) local path = X.bwhich(S, argv[1]) back()
+    stdpath() local kind, impl, fc = R.resolve(S, argv[1], true) local path = X.bwhich(S, argv[1]) back()
+    -- (the host's copy under a collating locale: a hand-over the gate may refuse, as for a plain call; R.exec)
+    if fc == "collate" and R.nohost(S, argv[1], argv, "collation") then return 2 end
     -- (what it finds replaces what was hashed, bash)
     S.hashed = hs if hs and path and hs.A[argv[1]] then hs.A[argv[1]] = nil X.adel(hs, argv[1]) end
     if kind == "external" and path then impl = path end
@@ -4055,104 +4058,5 @@ function X.bashcmd(S, a)
   if S.wsig then X.sigreport(S, id, S.wsig, S.wcore, S.bashcmd or concat(a, " ")) end
   return st
 end
--- ps: strands and utilities are threads of this process, invisible to the system's ps. The built-in one stands in
--- for /usr/bin/ps for `ps -A|-e [-o pid,ppid,args...]`: it shows the runtime's own table (a strand by its thread
--- id, which is its $BASHPID; a process by its pid; each under its real parent) and the other processes from /proc.
--- Any other call goes to the system's ps.
-local PSF = {pid = "PID", ppid = "PPID", args = "COMMAND", cmd = "CMD", command = "COMMAND", comm = "COMMAND"}
--- `-o name=` gives the column an empty header (or the text after `=`); a header line of empty headers is left out.
--- `-p LIST` (or `--pid`) selects processes by id; otherwise `-A`/`-e` selects all.
-local function psparse(a)
-  local all, cols, heads, pids = false, nil, {}, nil
-  local i = 2
-  local function addpids(x)
-    pids = pids or {}
-    for n in x:gmatch("[^,%s]+") do
-      local v = tointeger(tonumber(n)) if not v then return false end pids[v] = true
-    end
-    return true
-  end
-  while a[i] do
-    local x = a[i]
-    if x == "-A" or x == "-e" then all = true
-    elseif x == "-p" or x == "--pid" then
-      i = i + 1 if not a[i] or not addpids(a[i]) then return nil end
-    elseif x:match("^%-p%d") then if not addpids(x:sub(3)) then return nil end
-    elseif x == "-o" or x:match("^%-[Ae]o$") then
-      if x ~= "-o" then all = true end
-      i = i + 1 if not a[i] then return nil end
-      cols = cols or {}
-      local c, h = a[i]:match("^([%w]+)=(.*)$")
-      if c then
-        if not PSF[c] then return nil end
-        cols[#cols + 1] = c heads[#cols] = h
-      else
-        for c in a[i]:gmatch("[^,%s]+") do if not PSF[c] then return nil end cols[#cols + 1] = c end
-      end
-    else return nil end
-    i = i + 1
-  end
-  -- the default columns (TTY, TIME) are the system's ps's
-  if not (all or pids) or not cols then return nil end
-  return cols, heads, not all and pids or nil
-end
-local function slurp(p) local f = io.open(p, "rb") if not f then return nil end local t = f:read("a") f:close() return t end
-local function pslist()
-  local rows, seen = {}, {}
-  local me = select(2, vp.self())
-  local self = (slurp("/proc/self/cmdline") or ""):gsub("%z$", ""):gsub("%z", " ")
-  local byid, procs = {}, vp.procs() -- once: other member processes are asked for their rows
-  for _, p in ipairs(procs) do byid[p[1]] = p end
-  for _, p in ipairs(procs) do
-    local name = p[4]
-    if p[3] == "proc" then name = (slurp("/proc/" .. p[1] .. "/cmdline") or ""):gsub("%z$", ""):gsub("%z", " ") end
-    -- a subshell is a copy of the shell it came from: it shows that shell's command line
-    local q, n = p, 0
-    while name == "" and q and n < 64 do q = byid[q[2]] n = n + 1 name = q and q[4] or "" end
-    if name == "" and p[5] then name = (slurp("/proc/" .. p[5] .. "/cmdline") or ""):gsub("%z$", ""):gsub("%z", " ") end -- another member's subshell: that process's line
-    if name == "" then name = self end
-    local comm = (p[3] == "proc" or p[1] == me) and (slurp("/proc/" .. p[1] .. "/comm") or ""):gsub("\n$", "") or nil -- (this process: its own name, which an exec may have made the utility's)
-    rows[#rows + 1] = {p[1], p[2], name, comm ~= "" and comm or nil} seen[p[1]] = true
-  end
-  seen[me] = true
-  for _, e in ipairs(vp.readdir("/proc") or {}) do
-    local pid = tointeger(tonumber(e))
-    if pid and not seen[pid] then
-      local st = slurp("/proc/" .. pid .. "/stat")
-      local comm, pp
-      if st then comm, pp = st:match("^%d+ %((.*)%) %S+ (%d+)") end
-      if pp then
-        local cl = (slurp("/proc/" .. pid .. "/cmdline") or ""):gsub("%z$", ""):gsub("%z", " ")
-        rows[#rows + 1] = {pid, tointeger(tonumber(pp)), cl ~= "" and cl or "[" .. comm .. "]", comm}
-      end
-    end
-  end
-  sort(rows, function(x, y) return x[1] < y[1] end)
-  return rows
-end
-function X.pscmd(S, a, ext)
-  local cols, heads, pids = psparse(a)
-  if not cols then
-    if ext then return R.exec(S, a, nil, "util", {"external", ext}) end -- authorized as the system's ps, held
-    vp.write(2, "ps: option not supported by the built-in ps (and no external ps found)\n") return 2
-  end
-  -- as procps: control characters in a command line show as ?, one process per line
-  local function clean(x) return (x:gsub("[%c\127]", "?")) end
-  local function cell(c, r) if c == "pid" then return r[1] elseif c == "ppid" then return r[2] elseif c == "comm" then return clean(r[4] or (r[3]:match("^(%S+)") or ""):match("([^/]*)$")) end return clean(r[3]) end
-  local o = {}
-  local function line(get)
-    local f = {}
-    for k, c in ipairs(cols) do local v = tostring(get(c, k)) f[k] = (c == "pid" or c == "ppid") and string.format("%7s", v) or v end
-    o[#o + 1] = table.concat(f, " ") .. "\n"
-  end
-  local named = false
-  for k, c in ipairs(cols) do if heads[k] ~= "" then named = true end end
-  if named then line(function(c, k) return heads[k] or PSF[c] end) end
-  local st = pids and 1 or 0
-  for _, r in ipairs(pslist()) do
-    if not pids or pids[r[1]] then line(function(c) return cell(c, r) end) st = 0 end
-  end
-  out(table.concat(o))
-  return st
-end
+X.pscmd = R.need("bash_ps").pscmd
 return X

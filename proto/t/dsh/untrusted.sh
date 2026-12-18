@@ -80,7 +80,7 @@ u sh-eval '*denied by policy *denied by policy 126 126/0' <<'E'
 println(sh { set +e; eval 'rm -f ok1'; echo $?; sh -c 'rm -f ok1'; echo $? })
 E
 u awk-system '*rm: denied by policy *uname: denied by policy *rm: denied by policy 126 \[\] closed/0' <<'E'
-println(awk { BEGIN { r = system("rm -f ok1"); print r; "uname" | getline x; print "[" x "]"; close("uname"); print "x" | "rm -f ok1"; close("rm -f ok1"); print "closed" } })
+println(awk { BEGIN { r = system("rm -f ok1"); print r; "uname" | getline x; print "[" x "]"; close("uname"); printf "" | "rm -f ok1"; close("rm -f ok1"); print "closed" } })
 E
 u awk-files "awk: can't open file sec * caught awk: can't open file ro1 * caught plain/0" <<'E'
 try { println(awk("sec") { { print } }) } catch (e) { println("caught") }

@@ -7,19 +7,21 @@
  * Note: setting a 2 year date is 50 years back/forward from today,
  * not posix's hardwired magic dates.
 
-USE_DATE(NEWTOY(date, ">1d(date):D:I(iso-8601):;r(reference):s(set):u(utc)(universal)[!dr]", TOYFLAG_BIN))
+USE_DATE(NEWTOY(date, ">1\376(rfc-3339):R(rfc-email)(rfc-822)(rfc-2822)d(date):D:I(iso-8601):;r(reference):s(set):u(utc)(universal)[!dr][-IR\376]", TOYFLAG_BIN))
 
 config DATE
   bool "date"
   default y
   help
-    usage: date [-u] [-I RES] [-r FILE] [-d DATE] [+DISPLAY_FORMAT] [-D SET_FORMAT] [SET]
+    usage: date [-Ru] [-I[RES]] [--rfc-3339=RES] [-r FILE] [-d DATE] [+DISPLAY_FORMAT] [-D SET_FORMAT] [SET]
 
     Set/get the current date/time. With no SET shows the current date.
 
     -d	Show DATE instead of current time (convert date format)
     -D	+FORMAT for SET or -d (instead of MMDDhhmm[[CC]YY][.ss])
-    -I RES	ISO 8601 with RESolution d=date/h=hours/m=minutes/s=seconds/n=ns
+    -I[RES]	ISO 8601 with RESolution date/hours/minutes/seconds/ns (or a prefix)
+    -R	RFC 5322 (email) format: Mon, 14 Aug 2006 02:34:56 -0600
+    --rfc-3339=RES	RFC 3339 with RESolution date/seconds/ns: 2006-08-14 02:34:56-06:00
     -r	Use modification time of FILE instead of current date
     -s DATE	Set the system clock to DATE.
     -u	Use UTC instead of current timezone
@@ -73,7 +75,7 @@ config DATE
 #include "toys.h"
 
 GLOBALS(
-  char *s, *r, *I, *D, *d, *utz;
+  char *s, *r, *I, *D, *d, *rfc, *utz;
 
   unsigned nano;
 )
@@ -104,10 +106,50 @@ static void parse_date(char *str, time_t *t, int isd)
   }
 }
 
+// (dialectsh: the LC_TIME of +FORMAT and of the default format, as GNU date:
+// names and %c %x %X %r %p; 0 is the C locale, always for -I and parsing)
+static _Thread_local locale_t date_time;
+
+// (dialectsh: strftime of fmt into out, n bytes; a leading blank tells an
+// empty result, which GNU date prints, from one that does not fit. out has a
+// byte more than n for the blank, so the result may still be n-1 bytes)
+static void date_strftime(char *out, size_t n, char *fmt, struct tm *tm)
+{
+  char *f = xmprintf(" %s", fmt);
+
+  if (!vp_tbstrftime_l(out, n+1, f, tm, date_time))
+    error_exit("bad format '%s'", fmt);
+  memmove(out, out+1, strlen(out));
+  free(f);
+}
+
+// (dialectsh: a year before 1000 in %Y, %C and %F has GNU date's width, as
+// 0001-01-01, not the C library's 1-01-01: fmt with those years written out,
+// or fmt itself)
+static char *date_year(char *fmt, struct tm *tm)
+{
+  long long y = tm->tm_year+1900LL;
+  char *s, *out, *o, yy[8];
+
+  if (y<0 || y>999 || !strpbrk(fmt, "YCF")) return fmt;
+  o = out = xmalloc(5*strlen(fmt)+1);
+  sprintf(yy, "%04lld", y);
+  for (s = fmt; *s; s++) {
+    if (*s != '%' || !s[1]) *o++ = *s;
+    else if (*++s == 'Y') o = stpcpy(o, yy);
+    else if (*s == 'C') o += sprintf(o, "%02lld", y/100);
+    else if (*s == 'F') o = stpcpy(stpcpy(o, yy), "-%m-%d");
+    else *o++ = '%', *o++ = *s;
+  }
+  *o = 0;
+
+  return out;
+}
+
 // Print strftime plus %N and %:z escape(s). Note: modifies fmt in those cases.
 static void puts_time(char *fmt, struct tm *tm)
 {
-  char *s, *snap, *out;
+  char *s, *snap, *out, *given = fmt, *yfmt = fmt = date_year(fmt, tm);
 
   for (s = fmt;;s++) {
     long n = 0;
@@ -132,8 +174,7 @@ static void puts_time(char *fmt, struct tm *tm)
     // Do we have any regular work for strftime to do?
     out = toybuf;
     if (*fmt) {
-      if (!strftime(out, sizeof(toybuf)-12, fmt, tm))
-        perror_exit("bad format '%s'", fmt);
+      date_strftime(out, sizeof(toybuf)-12, fmt, tm);
       out += strlen(out);
     }
     // Do we have any custom formatting to append to that?
@@ -149,21 +190,81 @@ static void puts_time(char *fmt, struct tm *tm)
     if (!*s || !*(fmt = s+1)) break;
   }
   xputc('\n');
+  if (yfmt != given && CFG_TOYBOX_FREE) free(yfmt);
+}
+
+// (dialectsh: GNU date's argmatch: an exact name or an unambiguous prefix of
+// one of the names in ARGS, else GNU's message and status 1)
+static int date_argmatch(char *arg, char **names, int n, char *opt)
+{
+  int i, len = strlen(arg), found = -1, amb = 0;
+
+  for (i = 0; i<n; i++) {
+    if (!strcmp(arg, names[i])) return i;
+    if (!strncmp(arg, names[i], len)) {
+      if (found<0) found = i;
+      else amb++;
+    }
+  }
+  if (found>=0 && !amb) return found;
+  fprintf(stderr, "date: %s argument '%s' for '%s'\nValid arguments are:\n",
+    found<0 ? "invalid" : "ambiguous", arg, opt);
+  for (i = 0; i<n; i++) fprintf(stderr, "  - '%s'\n", names[i]);
+  fprintf(stderr, "Try 'date --help' for more information.\n");
+  toys.exitval = 1;
+  xexit();
+}
+
+// (dialectsh: STR read by -D's FORMAT, the whole of it, else a bad date; the
+// fields FORMAT leaves out are today's date at 00:00:00, so -D %Y or -D %H:%M
+// is a valid date; a bad one names the whole string)
+static time_t date_strp(char *str)
+{
+  time_t now = time(0);
+  struct tm tm;
+  char *s;
+
+  localtime_r(&now, &tm);
+  tm.tm_hour = tm.tm_min = tm.tm_sec = 0;
+  tm.tm_isdst = -1;
+  s = strptime(str, TT.D+(*TT.D=='+'), &tm);
+
+  return (s && !*s) ? xvali_date(&tm, str) : xvali_date(0, str);
+}
+
+// (dialectsh: the operand that sets the clock, MMDDhhmm[[CC]YY][.ss])
+static int date_posix(char *s)
+{
+  size_t n = strspn(s, "0123456789");
+
+  if (n != 8 && n != 10 && n != 12) return 0;
+  if (s[n] == '.') return strspn(s+n+1, "0123456789") == 2 && !s[n+3];
+
+  return !s[n];
 }
 
 void date_main(void)
 {
-  char *setdate = *toys.optargs, *format_string = "%a %b %e %H:%M:%S %Z %Y",
-    *tz = NULL;
+  char *default_format = "%a %b %e %H:%M:%S %Z %Y",
+    *setdate = *toys.optargs, *format_string = default_format, *tz = NULL;
   time_t t;
   struct tm *tm;
 
+  // (dialectsh: -I, -R and --rfc-3339 as GNU date's, always in the C locale;
+  // the last of them wins; with +FORMAT too, GNU's error)
   if (FLAG(I)) {
-    char *iso_formats[] = {"%F","%FT%H%:z","%FT%R%:z","%FT%T%:z","%FT%T,%N%:z"};
-    int i = stridx("dhmsn", (TT.I && *TT.I) ? *TT.I : 'd');
+    char *iso_formats[] = {"%FT%H%:z","%FT%R%:z","%F","%FT%T%:z","%FT%T,%N%:z"},
+      *names[] = {"hours", "minutes", "date", "seconds", "ns"};
 
-    if (i<0) help_exit("bad -I: %s", TT.I);
-    format_string = xstrdup(iso_formats[i]);
+    format_string = xstrdup(iso_formats[TT.I ? date_argmatch(TT.I, names, 5,
+      "--iso-8601") : 2]);
+  } else if (FLAG(R)) format_string = xstrdup("%a, %d %b %Y %H:%M:%S %z");
+  else if (FLAG(X7E)) {
+    char *rfc_formats[] = {"%F","%F %T%:z","%F %T.%N%:z"},
+      *names[] = {"date", "seconds", "ns"};
+
+    format_string = xstrdup(rfc_formats[date_argmatch(TT.rfc, names, 3,
+      "--rfc-3339")]);
   }
 
   if (FLAG(u)) {
@@ -176,12 +277,8 @@ void date_main(void)
   }
 
   if (TT.d) {
-    if (TT.D) {
-      struct tm tm = {.tm_isdst = -1};
-      char *s = strptime(TT.d, TT.D+(*TT.D=='+'), &tm);
-
-      t = (s && !*s) ? xvali_date(&tm, s) : xvali_date(0, TT.d);
-    } else parse_date(TT.d, &t, 1);
+    if (TT.D) t = date_strp(TT.d);
+    else parse_date(TT.d, &t, 1);
   } else {
     struct timespec ts;
     struct stat st;
@@ -195,6 +292,27 @@ void date_main(void)
     TT.nano = ts.tv_nsec;
   }
 
+  // (dialectsh: as GNU date, with -d or -r an operand is a +FORMAT and -s is
+  // refused; the operand that sets the clock is MMDDhhmm[[CC]YY][.ss] only,
+  // so "date -I hours" or "date tomorrow" is a bad date, not a new clock)
+  if (TT.d || TT.r) {
+    if (setdate && *setdate != '+') {
+      toys.exitval = 1;
+      error_exit("the argument '%s' lacks a leading '+';\nwhen using an option"
+        " to specify date(s), any non-option\nargument must be a format string"
+        " beginning with '+'\nTry 'date --help' for more information.", setdate);
+    }
+    if (FLAG(s)) {
+      toys.exitval = 1;
+      error_exit("the options to print and set the time may not be used "
+        "together\nTry 'date --help' for more information.");
+    }
+  }
+  if (setdate && *setdate != '+' && !TT.D && !date_posix(setdate)) {
+    toys.exitval = 1;
+    error_exit("invalid date '%s'", setdate);
+  }
+
   if (FLAG(s)) {
     if (setdate) help_exit("can't set two dates at once");
     setdate = TT.s;
@@ -203,20 +321,37 @@ void date_main(void)
   // Fall through to display if no arguments
   if (!setdate);
   // Supplying a format argument means display
-  else if (toys.optc && *toys.optargs[0] == '+')
+  else if (toys.optc && *toys.optargs[0] == '+') {
+    if (format_string != default_format) {
+      toys.exitval = 1;
+      error_exit("multiple output formats specified");
+    }
     format_string = toys.optargs[0]+1;
+  }
 
   // Set the date
   else {
     struct timeval tv;
 
-    parse_date(setdate, &t, 0);
+    // (dialectsh: -D reads SET too, as its help says, and the whole of it)
+    if (TT.D) {
+      t = date_strp(setdate);
+      TT.nano = 0;
+    } else parse_date(setdate, &t, 0);
     tv.tv_sec = t;
     tv.tv_usec = TT.nano/1000;
     if (settimeofday(&tv, NULL) < 0) perror_msg("cannot set date");
   }
 
   if (!(tm = localtime(&t))) error_exit("time %lld is out of range", (long long)t);
+  // (dialectsh: a named LC_TIME on glibc, GNU date's default format is the
+  // locale's, _DATE_FMT; -I stays in the C locale)
+  date_time = 0;
+#if DSH_LOCALE
+  if (!(toys.optflags & (FLAG_I|FLAG_R|FLAG_X7E)) && (date_time = vp_timelocale())
+      && format_string == default_format && vp_datefmt(date_time))
+    format_string = xstrdup(vp_datefmt(date_time));
+#endif
   puts_time(format_string, tm);
 
   if (FLAG(u)) {
@@ -224,5 +359,6 @@ void date_main(void)
     else unsetenv("TZ");
     tzset();
   }
-  if (CFG_TOYBOX_FREE && FLAG(I)) free(format_string);
+  if (CFG_TOYBOX_FREE && (toys.optflags & (FLAG_I|FLAG_R|FLAG_X7E)))
+    free(format_string);
 }

@@ -4,48 +4,75 @@
  *
  * See http://opengroup.org/onlinepubs/9699919799/utilities/cat.html
 
-USE_CAT(NEWTOY(cat, "uvte", TOYFLAG_BIN))
+USE_CAT(NEWTOY(cat, "A(show-all)E(show-ends)T(show-tabs)uv(show-nonprinting)te", TOYFLAG_BIN))
 
 config CAT
   bool "cat"
   default y
   help
-    usage: cat [-etuv] [FILE...]
+    usage: cat [-AETetuv] [FILE...]
 
     Copy (concatenate) files to stdout.  If no files listed, copy from stdin.
     Filename "-" is a synonym for stdin.
 
-    -e	Mark each newline with $
-    -t	Show tabs as ^I
+    -A	Same as -vET (--show-all)
+    -E	Mark each newline with $, a CR before it as ^M (--show-ends)
+    -T	Show tabs as ^I (--show-tabs)
+    -e	Same as -vE
+    -t	Same as -vT
     -u	Copy one byte at a time (slow)
     -v	Display nonprinting characters as escape sequences with M-x for
     	high ascii characters (>127), and ^x for other nonprinting chars
+    --show-nonprinting  Same as -v
 */
 
 #define FOR_cat
 #define FORCE_FLAGS
 #include "toys.h"
 
+// cr: a carriage return held back, which -E shows as ^M before a newline (GNU)
+GLOBALS(
+  int cr;
+)
+
 // Return the extra bytes needed for this character, optionally writing it.
-static int cat_byte(unsigned char c, int emit)
+// *cr holds a carriage return back until the next byte shows whether -E marks
+// it (GNU cat: \r\n is ^M$, also across files). -v marks every CR anyway.
+static int cat_byte(unsigned char c, int emit, int *cr)
 {
   int extra = 0;
 
+  if (*cr) {
+    *cr = 0;
+    if (c=='\n') {
+      if (emit) printf("^M$\n");
+      return 2;
+    }
+    if (emit) xputc('\r');
+  }
+  if (c=='\r' && FLAG(E) && !FLAG(v)) {
+    *cr = 1;
+    return 0;
+  }
   if (c>127 && FLAG(v)) {
     if (emit) printf("M-");
     extra = 2;
     c -= 128;
+    if (c<32) {
+      if (emit) printf("^%c", c+'@');
+      return extra+1;
+    }
   }
   if (c==127 && FLAG(v)) {
     if (emit) printf("^?");
     return extra+1;
   }
   if (c=='\n') {
-    if (FLAG(e)) {
+    if (FLAG(E)) {
       if (emit) xputc('$');
       extra++;
     }
-  } else if (c<32 && (c=='\t' ? FLAG(t) : FLAG(v))) {
+  } else if (c<32 && (c=='\t' ? FLAG(T) : FLAG(v))) {
     if (emit) printf("^%c", c+'@');
     return extra+1;
   }
@@ -62,6 +89,7 @@ static void do_cat(int fd, char *name)
   char *buf = toybuf;
   struct stat in, out;
   off_t start;
+  int cr;
 
   if (!fstat(1, &out) && S_ISREG(out.st_mode) && !fstat(fd, &in)
       && same_file(&in, &out)) {
@@ -95,7 +123,8 @@ static void do_cat(int fd, char *name)
       if (!len) return;
       buf = xmalloc(len);
       if (readall(fd, buf, len)!=len) goto alias;
-      for (i = 0; i<len; i++) if ((room -= cat_byte(buf[i], 0))<0) goto alias;
+      cr = TT.cr;
+      for (i = 0; i<len; i++) if ((room -= cat_byte(buf[i], 0, &cr))<0) goto alias;
     }
   }
 
@@ -104,7 +133,7 @@ static void do_cat(int fd, char *name)
     if (len<0) perror_msg_raw(name);
     if (len<1) break;
     if (convert) {
-      for (i = 0; i<len; i++) cat_byte(buf[i], 1);
+      for (i = 0; i<len; i++) cat_byte(buf[i], 1, &TT.cr);
       if (buf!=toybuf) {
         free(buf);
         return;
@@ -123,5 +152,11 @@ alias:
 
 void cat_main(void)
 {
+  // GNU and BSD: -A is -vET, -e is -vE, -t is -vT
+  if (FLAG(A)) toys.optflags |= FLAG_v|FLAG_E|FLAG_T;
+  if (FLAG(e)) toys.optflags |= FLAG_v|FLAG_E;
+  if (FLAG(t)) toys.optflags |= FLAG_v|FLAG_T;
+  TT.cr = 0;
   loopfiles(toys.optargs, do_cat);
+  if (TT.cr) xputc('\r');
 }

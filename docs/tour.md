@@ -181,6 +181,7 @@ val text = """
 """
 println(text.lines())
 println("%-6s|%5.2f|%d".format("id", 3.14159, 42))
+println("Crème brûlée, 5 €".toAscii(), "naïve 日本!".toAscii(""))
 ```
 
 ```text
@@ -190,11 +191,14 @@ println("%-6s|%5.2f|%d".format("id", 3.14159, 42))
 [1, 2, 3]
 [first line, second line]
 id    | 3.14|42
+Creme brulee, 5 EUR naive !
 ```
 
 Strings count characters, not bytes. Every double-quoted string is a template: `$name` and `${expr}`. Triple quotes
 remove the common indentation. `split` and `replace` take plain text, as in Kotlin; a regex comes from a `re { }`
 block (below). `toInt()` is strict: `" 42 "` and `"3.0"` are errors, not quiet guesses.
+`toAscii()` transliterates with the table of iconv `//TRANSLIT`, the same in every locale; what has no ASCII form
+becomes `?`, or the text you give (`""` drops it).
 
 ## Collections
 
@@ -260,9 +264,9 @@ hello, ada hi, bob
 12
 ```
 
-You can pass arguments by name. When a parameter has a default, omitting the argument or passing `null` selects
-that default. For example, `greet("ada", greeting = null)` returns `hello, ada`. Kotlin keeps an explicit `null`
-for a nullable parameter. Calls of a declared `fun` are checked before the script runs. A missing required
+You can pass arguments by name. A default applies only when you leave the argument out, as in Kotlin: leave out
+trailing arguments, or name a later one (`greet(greeting = "hi", name = "bob")`). An explicit `null` is passed
+as null, so a function that wants a fallback for null writes `greeting ?: "hello"` itself. Calls of a declared `fun` are checked before the script runs. A missing required
 argument or an unknown name is an error at load time. Type annotations are optional and checked: a value of
 the wrong type is an error when it is bound, passed or returned. A function type such as `(Int) -> Int` checks
 the argument and result at each call. The checks still apply when you replace a function in a data class by
@@ -382,6 +386,12 @@ needed, it captures the output without the trailing newline. Inside the block ar
 redirections. There is no word splitting and no globbing of values, and no `&&`: write two statements. A null or an
 empty list as an argument is refused (`rm $files` with no files is the mistake this catches); `${x?}` says "maybe
 nothing". A value starting with `-` is refused where the command would take it as an option; put `--` first (`printf -- '%s\n' $x`) or write `${x!}`.
+
+The same rule holds at the end of a lambda: `run { }` alone on its last line runs the command, and the lambda gives
+null. Where the lambda's value is used, write the verb: `files.map { run { wc -l $it }.text() }`. Without it,
+`map`, `filter` and the like refuse the lambda before the script runs (D29), or, for a lambda kept in a `val`, before
+its first call. Parentheses change nothing: `(run { … })` as a statement or at the end of a lambda is refused, since it
+would neither show the output nor give it.
 
 A command pattern ending in `/` matches only directories and keeps the slash. For example, `run { echo */build/ }`
 prints `api/build/` and skips a regular file named `tools/build`. If nothing matches, the command fails before it runs.
@@ -656,6 +666,8 @@ searching and for reporting. The others happen at run time and can be caught.
 | `fun f() { 1 + 1 }` | `the value of this line is lost: a function with { } gives a value only by return; write 'return …', or 'fun f(…) = …' [D23]` |
 | `run { sleep ${1 / 2} }` | `0.5 has a fraction part, so it is not a command argument (…): for a decimal write x.toDouble() (sleep ${d.toDouble()}) or "%.2f".format(x); for an integer a.floorDiv(b) or x.roundToInt()` |
 | `xs.take(xs.size / 2)` | `a quotient as the count or index of take: '/' is exact, so this works only when the division comes out whole (xs.size / 2 fails for an odd size); write a div b (toward zero), a.floorDiv(b), or (a / b).roundToInt() [D34]` |
+| `xs.map { run { wc -l $it } }` | `this lambda's value is used, but it ends in run { }, which runs the command and gives null; write run { … }.ok() for a test, .text() for the output, .status() for the exit status [D29]` |
+| `(run { echo hi })` | `parentheses do not capture a command's output: write run { … }.text() for the output, or drop the parentheses to run it [D29]` |
 | `f(1)` for `fun f(a, b)` | `no argument for 'b': fun f(a, b) [D8]` |
 | `println(nosuch)` | `unknown name 'nosuch' [D5]` |
 | `val n: Int = "abc"` | `val n is declared Int, but its value is a String [D33]` |

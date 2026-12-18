@@ -14,6 +14,7 @@ int luaopen_dgzc(lua_State *);
 int luaopen_dsort(lua_State *);
 int luaopen_dhash(lua_State *);
 int luaopen_dhttp(lua_State *);
+int luaopen_dtranslit(lua_State *);
 // build switches DSH_ZSTD=0, DSH_SQLITE=0 leave a library out; its module then fails with this message
 #ifndef DSH_ZSTD
 #define DSH_ZSTD 1
@@ -56,6 +57,8 @@ void dsh_mods_open(lua_State *L) {
   lua_setfield(L, -2, "dsort");
   lua_pushcfunction(L, luaopen_dhash);
   lua_setfield(L, -2, "dhash");
+  lua_pushcfunction(L, luaopen_dtranslit);
+  lua_setfield(L, -2, "dtranslit");
 #if DSH_HTTP
   lua_pushcfunction(L, luaopen_dhttp);
   lua_setfield(L, -2, "dhttp");

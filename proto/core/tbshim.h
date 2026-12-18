@@ -26,6 +26,7 @@ int vp_regexec(const regex_t *re, const char *s, size_t n, regmatch_t *m, int fl
 #include <iconv.h>
 #define iconv_open(t,f) ((iconv_t)vp_iconv_open(t,f))
 #define iconv_close(c) vp_iconv_close(c)
+#define iconv(c,i,il,o,ol) vp_iconv(c,i,il,o,ol)
 #undef setlocale
 #define setlocale(a,b) ((char*)"C.UTF-8")
 // toy_init's only use: it would force UTF-8 over the ctype vp_ctype chose from the command's locale

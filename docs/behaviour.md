@@ -113,7 +113,18 @@ FAKE-GREP
 
 Without a policy, a call that a bundled utility recognises as unsupported, such as `sort --version`, goes to the
 next program of that name on `PATH`. Bash mode outside the C locale uses the system's `sort`, `join`, `comm` and
-`uniq` for collation. The C library, time zone data and CA certificates come from the host.
+`uniq` for collation. With `DSH_NOFALLBACK=1` such a call fails instead (status 2, the option named), so a
+script that passes there does not depend on the host's tools. The C library, time zone data and CA certificates
+come from the host.
+
+Dates follow `LC_TIME` on glibc, as GNU date, GNU ls and gawk do: `date` (names, `%c %x %X %r %p` and its default
+format, glibc's `_DATE_FMT`), the month names of `ls -l` and awk's `strftime()`. `LC_TIME=de_DE.UTF-8 date` prints
+`Di 9. Jun 10:13:20 UTC 2026`, and `LC_ALL` overrides it. Under `C`, `POSIX` or a locale that is not installed the
+names are English on every C library. Reading dates stays English (`date -d`, `touch -d`), as in GNU date, and so do
+`date -I`, `date -R` (`--rfc-email`), `date --rfc-3339=date|seconds|ns` and `ls --full-time`. Builds on musl or
+Bionic always print English names: there dialectsh's own strftime formats the time and ignores the locale. The
+bundled `date` prints `-I`, `-R` and `--rfc-3339` itself, byte for byte as GNU date, also where no GNU date is
+installed.
 
 Work the shell waits for runs on threads. A bundled utility runs as a thread only after build checks, differential
 tests and a sanitizer run; others, such as `tar`, run as child processes, as do `&` jobs. `DSH_STATS=1` prints what

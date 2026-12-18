@@ -198,7 +198,10 @@ static void gotflag(struct getoptflagstate *gof, struct opts *opt, int longopt)
     struct longopts *lo;
 
     arg = "Missing argument to ";
-    if (opt->c != -1) help_exit("%s-%c", arg, opt->c);
+    // (dialectsh: a long option is named by its long name, also one with no
+    // letter of its own: a byte past 127, '~' here, like date's --rfc-3339)
+    if (opt->c != -1 && opt->c != '~' && !longopt)
+      help_exit("%s-%c", arg, opt->c);
     for (lo = gof->longopts; lo->opt != opt; lo = lo->next);
     help_exit("%s--%.*s", arg, lo->len, lo->str);
   }

@@ -323,6 +323,16 @@ static int plus_zero(void)
   return 0;
 }
 
+// dialectsh: an operand after "--" is a file, never an obsolete -NUM count (GNU's head -- -1)
+static int after_dashdash(char *arg)
+{
+  char **a;
+
+  for (a = toys.argv+1; *a && *a != arg; a++) if (!strcmp(*a, "--")) return 1;
+
+  return 0;
+}
+
 void tail_main(void)
 {
   char **args = toys.optargs;
@@ -331,7 +341,7 @@ void tail_main(void)
     char *arg = *args;
 
     // handle old "-42" / "+42" style arguments, else default to last 10 lines
-    if (arg && (*arg == '-' || *arg == '+') && arg[1]) {
+    if (arg && (*arg == '-' || *arg == '+') && arg[1] && !after_dashdash(arg)) {
       TT.n = atolx(*(args++));
       toys.optc--;
     } else TT.n = -10;

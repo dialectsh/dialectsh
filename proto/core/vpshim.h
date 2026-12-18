@@ -40,3 +40,5 @@
 // rand() and srand() (dsh_random), printf's %a (dsh_fmt_a) and, with another C library than glibc, strftime:
 // dialectsh's own, with glibc's results (core/compat.c)
 #include "compat.h"
+// awk's strftime: the applet's LC_TIME (core/tz.c), 0 for the C locale
+locale_t vp_timelocale(void);

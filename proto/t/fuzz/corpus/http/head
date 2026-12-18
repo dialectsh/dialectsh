@@ -1,0 +1,4 @@
+HTTP/1.0 404 Not Found
+WWW-Authenticate: Basic realm="r"
+Content-Length: 999
+

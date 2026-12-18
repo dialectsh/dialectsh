@@ -62,6 +62,20 @@ processing at `--` and `command -p -v name` searches the default path. Running a
 If a cached path for a bundled utility no longer names an executable regular file, sh searches
 `PATH` again.
 
+A `SIGPIPE` that is ignored, inherited from the caller or set with `trap '' PIPE`, reaches every command, as in
+bash and dash. Writing to a closed pipe then fails with an error instead of ending the writer. `echo` and `printf`
+print `write error: Broken pipe` and return 1, external programs usually exit 1, and the script goes on. In a
+non-interactive shell an ignore inherited at startup cannot be undone with `trap - PIPE`. At the prompt `trap -
+PIPE` keeps it too, so the shell's own `echo` still fails with status 1 there. Interactive bash differs for its own
+writes: it dies of `SIGPIPE` even under the inherited ignore, while the programs it starts keep the ignore, as with
+dialectsh. The usual sources are systemd services (`IgnoreSIGPIPE=` defaults to yes) and
+Python's `os.system` or `subprocess` with `restore_signals=False`. Start the shell with `env --default-signal=PIPE`,
+or set `IgnoreSIGPIPE=no` in the unit, to get status 141 again. Under the ignore, the bundled `yes`, `seq` and `cat`
+exit 1 without a message, and the bundled `awk` reports `write error on /dev/stdout` and exits 2.
+Whatever the disposition, the bundled `awk`'s `print | "command"` to a command that has exited is a write error,
+not `SIGPIPE`: it reports `write error on command` and exits 2, as gawk does (`fatal: print to "command" failed:
+Broken pipe`); only its standard output dies of `SIGPIPE`. This holds in a dialectsh script's `awk { }` too.
+
 `test -O file` and `test -G file` compare the file owner and group with the shell's effective user
 and group IDs. A non-integer descriptor in `test -t` gives a diagnostic and status 2.
 

@@ -8,3 +8,4 @@ proto/lib/nu/helpdata.lua t/nu/gen_help.py
 proto/lib/nu/sigdata.lua t/nu/gen_sigs.py
 proto/lib/pure/ucase.lua t/ucase/gen.py
 proto/lib/pure/width.lua generated from the Unicode Character Database
+proto/core/translit.h t/translit/gen.py

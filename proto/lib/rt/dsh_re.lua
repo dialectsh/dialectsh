@@ -92,7 +92,7 @@ function M.new(d, E, DM, S)
     return res ~= nil end
   local function replace(r, s, with, how, once)
     text(s, how)
-    local fn = type(with) == "function" and with
+    local fn = type(with) == "function" and DM.cmdcheck(with, how)
     if not fn then text(with, how)
       -- Kotlin reads $1 / ${name} (a group) and \ (an escape) in a regex replacement; dsh puts the text in as it is: refused
       local c = with:match("%$[%d{]") or with:match("\\.?") or with:match("%$")

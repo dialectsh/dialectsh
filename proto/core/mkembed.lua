@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: MIT
 -- mkembed.lua LIST OUT.c: the library a release build carries (build.sh, DSH_RELEASE=1), run by hostlua. MIT
--- LIST is core/embed.lst. OUT.c defines, all read-only data (core/vp.c reads them):
+-- LIST is core/embed.lst. OUT.c defines, all read-only data (core/vp_lib.c reads them):
 --   dsh_libcN       the chunks, N from 0: each one string literal of at most CHUNK bytes, so at most 4095 with the NUL
 --                   the standard counts (C11 5.2.4.1's minimum limit); the arrays are declared without the NUL
 --   dsh_libchunk    every chunk in order, {dsh_libcN, length}: first the dictionary's, then each file's, by name.

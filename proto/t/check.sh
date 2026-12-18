@@ -26,6 +26,12 @@ mkdir -p "$T/home" "$T/cache" || exit 2
 TMPDIR=$T HOME=$T/home XDG_CACHE_HOME=$T/cache LC_ALL=C TZ=UTC
 export TMPDIR HOME XDG_CACHE_HOME LC_ALL TZ
 unset DSH_POLICY DSH_LIB DSH_UNTRUSTED DSH_OWNED DSH_STATS DSH_NOCACHE DSH_TESTNOMEM DSH_BLOCK_PATH
+# the host-fallback gate (t/fallback.sh, CODE-SHAPE.md "Wiring"): every suite runs with a built-in utility's
+# hand-over to the host's program of its name refused, unless t/fallback.allow lists it; the suite fallback, last,
+# fails on any refusal in the log
+DSH_NOFALLBACK=1 DSH_FALLBACK_ALLOW=$P/t/fallback.allow DSH_FALLBACK_LOG=$T/fallback.log
+export DSH_NOFALLBACK DSH_FALLBACK_ALLOW DSH_FALLBACK_LOG
+: > "$DSH_FALLBACK_LOG" || exit 2  # created here: a log the gate cannot write is then a missing one (t/fallback.sh)
 LOGS=${CHECK_LOGS:-${D%/*}/check-logs}
 case ${D##*/} in dsh) ;; *) mkdir -p "$T/bin" && ln -s "$D" "$T/bin/dsh" || exit 2; D=$T/bin/dsh;; esac
 mkdir -p "$LOGS" || exit 2
@@ -81,5 +87,7 @@ suite table-own "$D" --dialect lua "$P"/t/table/own.lua
 suite table-cross "$D" --dialect lua "$P"/t/table/xcross.lua
 suite table-dsh-cross "$D" --dialect lua "$P"/t/table/xdsh.lua
 suite shape sh "$P"/t/shape.sh  # the code-shape gate (CODE-SHAPE.md); needs no binary
+suite shape-test sh "$P"/t/shape-test.sh  # the gate's own tests, under each awk installed (BusyBox's on Alpine)
+suite fallback sh "$P"/t/fallback.sh "$D" "$T/fallback.log"  # the host-fallback gate: its test, and the suites' log
 printf 'check: %d suites, ok=%d bad=%d skip=%d\n' "$total" "$ok" "$bad" "$skip"
 [ "$bad" = 0 ]

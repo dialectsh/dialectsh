@@ -16,7 +16,7 @@ return function(M)
   local function take(s, what)
     if s.used then fail("a Sequence is read once, and this one was read already (by " .. s.used .. "); keep its elements with toList() to read them again") end
     s.used = what return s.pull end
-  local function fn(f, what) if type(f) ~= "function" then fail(what .. " needs a function { … }") end return f end
+  local function fn(f, what) if type(f) ~= "function" then fail(what .. " needs a function { … }") end return M.cmdcheck(f, what) end
   local function opt(f, what) if f ~= nil then fn(f, what) end return f end
   local function count(n, what) if not isint(n) or n < 0 then fail(what .. " needs a count (an integer, 0 or more), not " .. str(n)) end return n end
   -- a terminal operation: run body(pull); the source is closed however it ends, and the body's error comes first

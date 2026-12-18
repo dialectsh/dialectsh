@@ -19,22 +19,10 @@
 #include <wchar.h>
 #include <wctype.h>
 #include <spawn.h>
-#include <glob.h>
-#include <fnmatch.h>
 // strftime as glibc's off glibc; realpath and ttyname through this thread's fd table on Bionic
 #include "compat.h"
 #if defined(__ANDROID__)
 #include <android/fdsan.h>
-#endif
-// extended patterns: glibc's fnmatch has them (FNM_EXTMATCH); with another C library, or -DDSH_OWN_FNMATCH=1, dsh's own
-// matcher (pmatch.c)
-#if defined(FNM_EXTMATCH) && !DSH_OWN_FNMATCH
-#define FNM_EXT FNM_EXTMATCH
-#define pmatch fnmatch
-#else
-#include "pmatch.h"
-#define FNM_EXT DSH_FNM_EXTMATCH
-#define pmatch dsh_fnmatch
 #endif
 // a foreground job gets the terminal from posix_spawn (glibc 2.35); without that call, from vspawn's own vfork
 #if defined(__GLIBC__) && (__GLIBC__ > 2 || __GLIBC_MINOR__ >= 35)
@@ -65,6 +53,7 @@
 #include "lauxlib.h"
 #include "lualib.h"
 #include "acct.h"
+#include "vp_int.h"
 void dsh_mods_open(lua_State *);
 int toybox_run(int, char **);
 const char *toybox_opts(const char *);
@@ -119,6 +108,7 @@ struct Vp {
   int nfiles;
   char **env0, **envx;
   int closing, parent, bg, waiters, gone, core, pg;
+  int pipew; /* writing to a command it started (popen "w"): a closed reader is EPIPE there, not SIGPIPE */
   _Atomic unsigned long long trapmask, ignmask;
   unsigned long long told; /* mu: signals passed to it */
   int untrusted;           /* the script's Lua runs in a state of its own; inherited, never taken back */
@@ -438,11 +428,10 @@ locale_t vp_applet_locale(int mask, const char *name) {
   }
   return l;
 }
-static const char *vproc(const char *p, char *b, size_t *keep);
 static int vcmdline(const char *p, int fl);
 DIR *vp_opendir(const char *p) {
   char vb[PATH_MAX];
-  p = vproc(p, vb, 0);
+  p = vp_vproc(p, vb, 0);
   DIR *d = opendir(p);
   if (d && own(d, dropdir, 0)) {
     closedir(d);
@@ -463,33 +452,6 @@ DIR *vp_fdopendir(int fd) {
 int vp_closedir(DIR *d) {
   disown(d, 0);
   return closedir(d);
-}
-// the character type locale of utilities: C.UTF-8 when the command's environment names a UTF-8 locale
-// (LC_ALL, else LC_CTYPE, else LANG), else C, where a byte is a character (GNU tools under LC_ALL=C); one
-// immutable object of each for all threads
-static locale_t cloc, cbytes;
-static void mkcloc(void) {
-  cloc = newlocale(LC_CTYPE_MASK, "C.UTF-8", 0);
-  cbytes = newlocale(LC_CTYPE_MASK, "C", 0);
-}
-static locale_t tblocale(const char *n);
-void vp_ctype(void) {
-  static pthread_once_t once = PTHREAD_ONCE_INIT;
-  pthread_once(&once, mkcloc);
-  const char *n = vp_getenv("LC_ALL");
-  if (!n || !*n)
-    n = vp_getenv("LC_CTYPE");
-  if (!n || !*n)
-    n = vp_getenv("LANG");
-  int utf = 0;
-  if (n && *n && strcmp(n, "C") && strcmp(n, "POSIX")) {
-    locale_t x = tblocale(n);
-    const char *cs = x ? nl_langinfo_l(CODESET, x) : 0;
-    utf = cs && (!strcasecmp(cs, "UTF-8") || !strcasecmp(cs, "UTF8"));
-  }
-  locale_t l = utf ? cloc : cbytes;
-  if (l)
-    uselocale(l);
 }
 // ---------- env, stdio
 char **vp_environ(void) {
@@ -884,7 +846,7 @@ static int strandpart(const char *t) {
 // to find /proc/self, including in a relative chain or a directory link. Leave other
 // paths to the kernel, especially procfs magic links whose text need not be a pathname.
 static const char *openpath(int at, const char *p, char *b, int fl) {
-  const char *q = vproc(p, b, 0);
+  const char *q = vp_vproc(p, b, 0);
   if (!vp_cur || !vp_cur->parent || !*q || strlen(q) >= PATH_MAX)
     return q;
   char cur[PATH_MAX], link[PATH_MAX];
@@ -1027,183 +989,8 @@ int vp_utimensat(int a, const char *p, const struct timespec times[2], int flags
   p = metapath(a, p, b, flags);
   return p ? utimensat(a, p, times, flags) : -1;
 }
-// a full buffer may be a path cut short: ENAMETOOLONG
-static int fdpath(int fd, char *b) {
-  char p[64];
-  snprintf(p, sizeof p, "/proc/thread-self/fd/%d", fd);
-  ssize_t n = readlink(p, b, PATH_MAX - 1);
-  if (n < 0)
-    return -1;
-  if (n == PATH_MAX - 1) {
-    errno = ENAMETOOLONG;
-    return -1;
-  }
-  b[n] = 0;
-  return 0;
-}
-// open record: where a path leads, from directory `at`; nofollow -1: existing links are followed, one to nothing is an
-// error. An existing file is held open itself (base empty); for a new one, its directory and the last name. real: the
-// path shown
-static int orec(int at, const char *p, int nofollow, char *base, char *real) {
-  char d[PATH_MAX], t[PATH_MAX], cur[PATH_MAX], n2[PATH_MAX];
-  *base = 0;
-  if (strlen(p) >= PATH_MAX) {
-    errno = ENAMETOOLONG;
-    return -1;
-  }
-  int fd = openat(at, p, O_PATH | O_CLOEXEC | (nofollow > 0 ? nofollow : 0));
-  if (fd >= 0) {
-    if (fdpath(fd, real)) {
-      int e = errno;
-      close(fd);
-      errno = e;
-      return -1;
-    }
-    return fd;
-  }
-  if (errno != ENOENT || !*p)
-    return -1;
-  strcpy(cur, p);
-  for (int n = 0; n < 40; n++) {
-    char *q = strrchr(cur, '/');
-    const char *bn = q ? q + 1 : cur;
-    if (!*bn || !strcmp(bn, ".") || !strcmp(bn, "..")) {
-      errno = ENOENT;
-      return -1;
-    }
-    strcpy(d, cur);
-    if (q)
-      d[q == cur ? 1 : q - cur] = 0;
-    else
-      strcpy(d, ".");
-    fd = openat(at, d, O_PATH | O_DIRECTORY | O_CLOEXEC);
-    if (fd < 0)
-      return -1;
-    ssize_t k = readlinkat(fd, bn, t, sizeof t - 1); // a link to nothing: creating makes its target
-    if (k >= 0) {
-      t[k] = 0;
-      close(fd);
-      if (nofollow) {
-        errno = nofollow < 0 ? ENOENT : ELOOP;
-        return -1;
-      }
-      if (*t == '/')
-        strcpy(cur, t);
-      else {
-        if ((size_t)snprintf(n2, sizeof n2, "%s/%s", d, t) >= sizeof n2) {
-          errno = ENAMETOOLONG;
-          return -1;
-        }
-        strcpy(cur, n2);
-      }
-      continue;
-    }
-    if (fdpath(fd, t) || strlen(t) + strlen(bn) + 2 > PATH_MAX) {
-      close(fd);
-      errno = ENAMETOOLONG;
-      return -1;
-    }
-    strcpy(base, bn);
-    strcpy(real, t[1] ? t : "");
-    strcat(real, "/");
-    strcat(real, bn);
-    return fd;
-  }
-  errno = ELOOP;
-  return -1;
-}
-// where a path that does not resolve would lead, for a policy to be asked about before the failure shows (a missing or
-// wrong entry inside a denied tree reads as denied). Walked a name at a time: while the names exist, links are followed
-// (their text takes the link's place, also a dangling one, so ok/ln -> ../secret/a/b leads into secret even when
-// secret/a is missing); from the first name that does not exist the rest is taken as written, '..' dropping a name.
-// It always gives a path to judge: skipping the policy on failure would reveal whether denied entries exist:
-// past 40 links (a loop), or where a link's text with the rest would not fit, links are no longer followed and the
-// rest is taken as written, the link's own name kept, as after a missing name; a name too long to exist is one that
-// does not exist; a path longer than PATH_MAX is cut at the last name that fits.
-// '..' after a missing name drops a name as written, so secret/missing/../../ok/y is asked as ok/y, out of the denied
-// tree: the kernel resolves secret/realdir/../../ok/y to ok/y as well, so keeping the
-// missing name instead would answer "denied" for secret/missing and not for secret/realdir, telling them apart. Once
-// a name is missing, a '..' back into an existing directory does not follow links again (opening fails at the
-// missing name anyway). Returns 0; -1 when p names nothing (empty, or PATH_MAX long: refused whatever exists, nothing
-// to ask); -2 when where it starts cannot be named (a working directory beyond PATH_MAX): the caller refuses it
-static int lexreal(int at, const char *p, char *out) {
-  char cur[PATH_MAX], rest[PATH_MAX], t[PATH_MAX], nx[PATH_MAX];
-  size_t n = strlen(p);
-  if (!n || n >= PATH_MAX)
-    return -1;
-  // (a removed working directory is named where it was: /proc shows it with " (deleted)" after it)
-  if (*p == '/')
-    cur[0] = 0;
-  else {
-    if (at == AT_FDCWD) {
-      if (!getcwd(cur, sizeof cur)) {
-        ssize_t l = readlink("/proc/thread-self/cwd", cur, sizeof cur - 1);
-        if (l <= 0 || *cur != '/')
-          return -2;
-        cur[l] = 0;
-        if (l > 10 && !strcmp(cur + l - 10, " (deleted)"))
-          cur[l - 10] = 0;
-      }
-    } else if (fdpath(at, cur))
-      return -2;
-    if (!strcmp(cur, "/"))
-      cur[0] = 0;
-  }
-  memcpy(rest, p, n + 1);
-  int exists = 1, hops = 0;
-  for (;;) {
-    char *r = rest;
-    while (*r == '/')
-      r++;
-    if (!*r)
-      break;
-    char *e = strchr(r, '/');
-    size_t cl = e ? (size_t)(e - r) : strlen(r), k = strlen(cur);
-    if (cl == 1 && *r == '.') {
-      memmove(rest, r + 1, strlen(r + 1) + 1);
-      continue;
-    }
-    if (cl == 2 && r[0] == '.' && r[1] == '.') {
-      char *q = strrchr(cur, '/');
-      if (q)
-        *q = 0;
-      memmove(rest, r + 2, strlen(r + 2) + 1);
-      continue;
-    }
-    if (k + cl + 2 > PATH_MAX)
-      break;
-    cur[k] = '/';
-    memcpy(cur + k + 1, r, cl);
-    cur[k + 1 + cl] = 0;
-    memmove(rest, r + cl, strlen(r + cl) + 1);
-    if (!exists)
-      continue;
-    if (cl > NAME_MAX) {
-      exists = 0;
-      continue;
-    }
-    ssize_t l = readlink(cur, t, sizeof t - 1);
-    if (l >= 0) {
-      t[l] = 0;
-      if (++hops > 40 || (size_t)snprintf(nx, sizeof nx, "%s/%s", t, rest) >= sizeof nx) {
-        exists = 0;
-        continue;
-      }
-      cur[k] = 0;
-      if (*t == '/')
-        cur[0] = 0;
-      strcpy(rest, nx);
-      continue;
-    }
-    struct stat st;
-    if (lstat(cur, &st))
-      exists = 0;
-  }
-  if (!cur[0])
-    strcpy(cur, "/");
-  strcpy(out, cur);
-  return 0;
-}
+// ---------- (where a path leads, vp_fdpath, vp_orec and vp_lexreal: core/vp_path.c)
+// ---------- opening under a policy: what a utility opens is asked about first
 static const char *policy, *policypath;
 static size_t policylen;
 static int askopen(const char *path, const char *real, const char *mode, int excl);
@@ -1214,15 +1001,15 @@ static __thread int forceask;
 static int popen_(int at, const char *shown, const char *p, int fl, int m) {
   char base[PATH_MAX], real[PATH_MAX];
   int acc = fl & O_ACCMODE, excl = (fl & O_CREAT) && (fl & O_EXCL),
-      h = p ? orec(at, p, excl ? O_NOFOLLOW : fl & O_NOFOLLOW, base, real) : -1;
+      h = p ? vp_orec(at, p, excl ? O_NOFOLLOW : fl & O_NOFOLLOW, base, real) : -1;
   struct stat s;
   int fd = -1, e;
   const char *md = acc == O_RDONLY ? "<" : fl & O_APPEND ? ">>" : acc == O_RDWR && !(fl & O_TRUNC) ? "<>" : ">";
   // (it does not resolve: the policy answers first, about where it would lead)
-  // (lexreal -1: p names nothing, refused alike whatever exists; -2: where it leads cannot be told, refused)
+  // (vp_lexreal -1: p names nothing, refused alike whatever exists; -2: where it leads cannot be told, refused)
   if (h < 0) {
     e = errno;
-    int lr = lexreal(at, p ? p : shown, real);
+    int lr = vp_lexreal(at, p ? p : shown, real);
     if (lr == -2 || (!lr && askopen(shown, real, md, excl)))
       e = EACCES;
     errno = e;
@@ -1351,7 +1138,7 @@ int vp_openat(int at, const char *p, int fl, ...) {
     return -1;
   if (shown(fl)) {
     char f[PATH_MAX];
-    if (!p || *p == '/' || at == AT_FDCWD || fdpath(at, f) || strlen(f) + strlen(p) + 2 > PATH_MAX)
+    if (!p || *p == '/' || at == AT_FDCWD || vp_fdpath(at, f) || strlen(f) + strlen(p) + 2 > PATH_MAX)
       return vp_ownobj(popen_(at, p0, p, fl, m));
     strcat(f, "/");
     strcat(f, p);
@@ -1505,17 +1292,17 @@ int vp_mkstemp(char *t) {
 static int askrep(int at, const char *p, int excl) {
   char vb[PATH_MAX], base[PATH_MAX], real[PATH_MAX], f[PATH_MAX];
   const char *q = entrypath(at, p, vb);
-  int h = q ? orec(at, q, O_NOFOLLOW, base, real) : -1;
+  int h = q ? vp_orec(at, q, O_NOFOLLOW, base, real) : -1;
   if (h >= 0)
     close(h);
   else {
-    int e = errno, lr = lexreal(at, q ? q : p, real);
+    int e = errno, lr = vp_lexreal(at, q ? q : p, real);
     if (lr) {
       errno = lr == -2 ? EACCES : e;
       return -1;
     }
   }
-  if (*p != '/' && at != AT_FDCWD && !fdpath(at, f) && strlen(f) + strlen(p) + 2 <= PATH_MAX) {
+  if (*p != '/' && at != AT_FDCWD && !vp_fdpath(at, f) && strlen(f) + strlen(p) + 2 <= PATH_MAX) {
     strcat(f, "/");
     strcat(f, p);
     p = f;
@@ -1869,7 +1656,6 @@ static int vtstart(int f) {
   return vthok;
 }
 // a descriptor of the table for a child we start (the caller's own table, close-on-exec; -1: none)
-static int dupfd(int fd);
 __attribute__((noinline)) static int vtopen(void) {
   if (!vt || vthfd < 0)
     return -1;
@@ -1878,7 +1664,7 @@ __attribute__((noinline)) static int vtopen(void) {
   int n = open(p, O_RDWR | O_CLOEXEC);
   if (n < 0)
     return -1;
-  int h = dupfd(n);
+  int h = vp_dupfd(n);
   if (h >= 0) {
     close(n);
     n = h;
@@ -2067,7 +1853,7 @@ static int vtinit(void) {
     t->size = sizeof(VtTab);
     vt = t;
   }
-  int g = dupfd(f);
+  int g = vp_dupfd(f);
   if (g >= 0) {
     close(f);
     f = g;
@@ -2176,8 +1962,8 @@ static void rlenv(Vp *m) {
   unsetenv("DSH_RLIM");
 }
 // a new record; 0: no memory for it (the caller fails the launch). Tests only (DSH_TESTNOMEM): nomemrec fails every
-// record but the main one, nomemcode the copy of a strand's code
-static int nomemrec, nomemcode;
+// record but the main one, nomemcode the copy of a strand's code, nomemintern a process strand's rebuilt code store
+static int nomemrec, nomemcode, nomemintern;
 static Vp *vnewbg(int kind, int bg) {
   Vp *v = nomemrec && vp_cur ? 0 : calloc(1, sizeof *v);
   if (!v)
@@ -2515,7 +2301,7 @@ static void vcinherit(void) {
     cellown(vcme, vctok, getpid());
   }
   fcntl((int)f, F_SETFD, FD_CLOEXEC);
-  int h = dupfd((int)f);
+  int h = vp_dupfd((int)f);
   if (h >= 0) {
     close((int)f);
     f = h;
@@ -2546,7 +2332,7 @@ static int vcshare(void) {
     t->size = sizeof(VcTab);
     munmap(t, sizeof(VcTab));
     {
-      int h = dupfd(f);
+      int h = vp_dupfd(f);
       if (h >= 0) {
         close(f);
         f = h;
@@ -2848,7 +2634,6 @@ static _Thread_local char lastmsg[200];   // of the last launch, when it failed 
 static _Thread_local int xcross; // the last launch as a process was refused: its state holds a value that cannot cross
 static int policyfd =
     -1; // the session's policy, sealed: what our own children read instead of the file (which may change)
-static int dupfd(int fd);
 // the start channel: a job's child keeps its end until its code runs (vp.started); the launcher keeps the other end
 // of each job it started from the main strand (startfds), and an exiting shell waits for those to be closed: a job
 // that has not started yet is not left to whatever ends the shell's process group (bash's child is a copy: running)
@@ -2918,7 +2703,7 @@ static void sealpolicy(void) {
   }
   fszoff(&g);
   if (f >= 0 && !fcntl(f, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE | F_SEAL_SEAL)) {
-    policyfd = dupfd(f);
+    policyfd = vp_dupfd(f);
   }
   if (f >= 0)
     close(f);
@@ -3042,7 +2827,7 @@ static const char *vfdpath(const char *p, char *b, size_t *keep) {
   return snprintf(b, PATH_MAX, "/proc/thread-self/fd%s", rest) >= PATH_MAX ? "" : b;
 }
 static char selfexe[PATH_MAX]; // this binary: what /proc/self/exe names, or (no /proc) the path it was run by
-static const char *vproc(const char *p, char *b, size_t *keep) {
+const char *vp_vproc(const char *p, char *b, size_t *keep) {
   if (selfexe[0] && p[0] == '/' && !strcmp(p, "/proc/self/exe") && access(p, F_OK))
     return selfexe; // no /proc (a sandbox)
   if (*p == '/' && (p[1] == 'd' || p[1] == 'p')) {
@@ -3511,245 +3296,7 @@ typedef struct {
   int bad;
 } Rd;
 static int rval(Rd *r, lua_State *L);
-// ---------- deep copy of plain data between states (parent is parked)
-static _Thread_local int xbad; // set when something cannot cross (function, coroutine, too deep)
-// a table reached by several paths (or a cycle) is copied once: the copy keeps the sharing, as fork() would, and a
-// small graph of shared subtables cannot grow into an exponential tree. xseen: B's index of {source table -> copy}
-static _Thread_local int xseen;
-// ---------- registered types (vp.xtype): a table whose metatable is registered crosses as a deep copy of its contents
-// and gets the metatable of the same name on the far side; a refused one names why (xmsg). No Lua runs in the source
-// state (it is parked or another thread's), so the contents are the serialised form. Registry of each state at XTK:
-// {[mt] = name | {message}, [name] = mt}. A state where the name is not registered loads its module (R.pure of the
-// name's part before the first "."); a state without the runtime keeps a stand-in metatable that carries the name on
-char vp_missing; // vp.MISSING: a cell the row does not have (tables); one address, so it crosses every copy as itself
-static char XTK;
-static _Thread_local char xmsg[200];
-static void xrefuse(const char *m) {
-  if (!xmsg[0])
-    snprintf(xmsg, sizeof xmsg, "%s", m);
-}
-// the table at i of A (absolute): 0 not registered, 1 its type name pushed on A, 2 refused (xmsg)
-static int xtof(lua_State *A, int i) {
-  if (!lua_getmetatable(A, i))
-    return 0;
-  if (lua_rawgetp(A, LUA_REGISTRYINDEX, &XTK) != LUA_TTABLE) {
-    lua_pop(A, 2);
-    return 0;
-  }
-  lua_pushvalue(A, -2);
-  int t = lua_rawget(A, -2);
-  lua_remove(A, -2);
-  lua_remove(A, -2);
-  if (t == LUA_TSTRING)
-    return 1;
-  if (t == LUA_TTABLE) {
-    lua_rawgeti(A, -1, 1);
-    xrefuse(lua_isstring(A, -1) ? lua_tostring(A, -1) : "a value of this type cannot cross strands");
-    lua_pop(A, 2);
-    return 2;
-  }
-  lua_pop(A, 1);
-  return 0;
-}
-// the metatable for name pushed on B (B protected: it may raise and allocate)
-static int xtget(lua_State *B, const char *n) {
-  if (lua_rawgetp(B, LUA_REGISTRYINDEX, &XTK) != LUA_TTABLE) {
-    lua_pop(B, 1);
-    return 0;
-  }
-  if (lua_getfield(B, -1, n) != LUA_TTABLE) {
-    lua_pop(B, 2);
-    return 0;
-  }
-  lua_remove(B, -2);
-  return 1;
-}
-static void xtreg(lua_State *B) {
-  if (lua_rawgetp(B, LUA_REGISTRYINDEX, &XTK) == LUA_TTABLE)
-    return;
-  lua_pop(B, 1);
-  lua_newtable(B);
-  lua_pushvalue(B, -1);
-  lua_rawsetp(B, LUA_REGISTRYINDEX, &XTK);
-}
-static int xtset(lua_State *B, const char *n) {
-  if (!xtget(B, n)) {
-    const char *e = strchr(n, '.');
-    if (lua_getglobal(B, "R") == LUA_TTABLE) {
-      if (lua_getfield(B, -1, "pure") == LUA_TFUNCTION) {
-        lua_pushlstring(B, n, e ? (size_t)(e - n) : strlen(n));
-        if (lua_pcall(B, 1, 0, 0))
-          lua_pop(B, 1);
-      } else
-        lua_pop(B, 1);
-    }
-    lua_pop(B, 1);
-    if (!xtget(B, n)) {
-      xtreg(B);
-      lua_pushfstring(B, "?%s", n);
-      if (lua_rawget(B, -2) != LUA_TTABLE) {
-        lua_pop(B, 1);
-        lua_newtable(B);
-        lua_pushfstring(B, "?%s", n);
-        lua_pushvalue(B, -2);
-        lua_rawset(B, -4);
-        lua_pushvalue(B, -1);
-        lua_pushstring(B, n);
-        lua_rawset(B, -4);
-      }
-      lua_remove(B, -2);
-    }
-  }
-  lua_setmetatable(B, -2);
-  // the type's own rebuild, in B (protected): mt.__xrebuild(copy), e.g. charging the copy to B's memory budget. Its
-  // error (the budget refused) refuses the value, with the message -> 1
-  if (lua_getmetatable(B, -1)) {
-    lua_pushliteral(B, "__xrebuild");
-    if (lua_rawget(B, -2) == LUA_TFUNCTION) {
-      lua_pushvalue(B, -3);
-      if (lua_pcall(B, 1, 0, 0)) {
-        const char *m = lua_tostring(B, -1);
-        if (!m && lua_istable(B, -1)) {
-          lua_getfield(B, -1, "msg");
-          m = lua_tostring(B, -1);
-          if (m)
-            xrefuse(m);
-          lua_pop(B, 1);
-        } else
-          xrefuse(m ? m : "a value could not be rebuilt");
-        lua_pop(B, 2);
-        return 1;
-      }
-      lua_pop(B, 1);
-    } else
-      lua_pop(B, 2);
-  }
-  // the type's own value for the copy, which takes its place: mt.__xintern(copy) (protected). A value interned per
-  // state (a Rational, lib/rt/dshcore.lua) is looked up again here, so raw == and table keys see one form per value
-  if (lua_getmetatable(B, -1)) {
-    lua_pushliteral(B, "__xintern");
-    if (lua_rawget(B, -2) == LUA_TFUNCTION) {
-      lua_remove(B, -2);
-      lua_pushvalue(B, -2);
-      if (lua_pcall(B, 1, 1, 0)) {
-        const char *m = lua_tostring(B, -1);
-        xrefuse(m ? m : "a value could not be rebuilt");
-        lua_pop(B, 1);
-        return 1;
-      }
-      lua_remove(B, -2);
-    } else
-      lua_pop(B, 2);
-  }
-  return 0;
-}
-// vp.xtype(mt, name): tables with metatable mt cross strands, rebuilt with the metatable registered as name there (and
-// its __xrebuild run on the copy);
-// vp.xtype(mt, false, message): they are refused with message
-static int l_xtype(lua_State *L) {
-  luaL_checktype(L, 1, LUA_TTABLE);
-  xtreg(L);
-  lua_pushvalue(L, 1);
-  if (lua_isstring(L, 2)) {
-    lua_pushvalue(L, 2);
-    lua_rawset(L, -3);
-    lua_pushvalue(L, 2);
-    lua_pushvalue(L, 1);
-    lua_rawset(L, -3);
-  } else {
-    lua_createtable(L, 1, 0);
-    lua_pushstring(L, luaL_checkstring(L, 3));
-    lua_rawseti(L, -2, 1);
-    lua_rawset(L, -3);
-  }
-  return 0;
-}
-static void xcopyr(lua_State *A, int i, lua_State *B, int d) {
-  i = lua_absindex(A, i);
-  switch (lua_type(A, i)) {
-  case LUA_TNIL:
-    lua_pushnil(B);
-    break;
-  case LUA_TBOOLEAN:
-    lua_pushboolean(B, lua_toboolean(A, i));
-    break;
-  case LUA_TNUMBER:
-    if (lua_isinteger(A, i))
-      lua_pushinteger(B, lua_tointeger(A, i));
-    else
-      lua_pushnumber(B, lua_tonumber(A, i));
-    break;
-  case LUA_TSTRING: {
-    size_t n;
-    const char *s = lua_tolstring(A, i, &n);
-    lua_pushlstring(B, s, n);
-    break;
-  }
-  case LUA_TLIGHTUSERDATA:
-    lua_pushlightuserdata(B, lua_touserdata(A, i));
-    break;
-  case LUA_TTABLE:
-    lua_pushliteral(A, "t");
-    lua_rawget(A, i);
-    if (lua_type(A, -1) == LUA_TSTRING && !strcmp(lua_tostring(A, -1), "null")) {
-      lua_pop(A, 1);
-      if (lua_getglobal(B, "__NULL") != LUA_TNIL)
-        break;
-      lua_pop(B, 1);
-    } else
-      lua_pop(A, 1);
-    lua_pushlightuserdata(B, (void *)lua_topointer(A, i));
-    if (lua_rawget(B, xseen) != LUA_TNIL)
-      break;
-    lua_pop(B, 1);
-    {
-      int xt = d < 60 && lua_checkstack(A, 24) ? xtof(A, i) : 0;
-      if (xt == 2) {
-        xbad = 1;
-        lua_pushnil(B);
-        break;
-      }
-      lua_newtable(B);
-      lua_pushlightuserdata(B, (void *)lua_topointer(A, i));
-      lua_pushvalue(B, -2);
-      lua_rawset(B, xseen);
-      if (d >= 60 || !lua_checkstack(A, 20) || !lua_checkstack(B, 20))
-        xbad = 1;
-      else {
-        lua_pushnil(A);
-        while (lua_next(A, i)) {
-          xcopyr(A, -2, B, d + 1);
-          xcopyr(A, -1, B, d + 1);
-          lua_rawset(B, -3);
-          lua_pop(A, 1);
-        }
-      }
-      // (xseen: a value xtset put in the copy's place is what the other paths to it get)
-      if (xt == 1) {
-        if (xtset(B, lua_tostring(A, -1)))
-          xbad = 1;
-        lua_pop(A, 1);
-        lua_pushlightuserdata(B, (void *)lua_topointer(A, i));
-        lua_pushvalue(B, -2);
-        lua_rawset(B, xseen);
-      }
-    }
-    break;
-  default:
-    xbad = 1;
-    lua_pushnil(B);
-  }
-}
-// B must be in a protected call: a failed allocation raises there
-static void xcopy(lua_State *A, int i, lua_State *B, int d) {
-  int o = xseen;
-  i = lua_absindex(A, i);
-  lua_newtable(B);
-  xseen = lua_gettop(B);
-  xcopyr(A, i, B, d);
-  lua_remove(B, xseen);
-  xseen = o;
-}
+// ---------- (the deep copy of plain data between states, and vp.xtype: core/vp_xcopy.c)
 static void hook(lua_State *L, lua_Debug *a) {
   (void)a;
   if (atomic_load(&vp_cur->pend) && (!vp_cur->mask || (atomic_load(&vp_cur->pend) & BIT(9)))) {
@@ -3762,7 +3309,6 @@ static void hook(lua_State *L, lua_Debug *a) {
       lua_pop(L, 1);
   }
 }
-static const char *libdir_(void);
 static void needboot(void);
 // a state's libraries, runtime and policy, run protected: a failed allocation is an error here, not a panic.
 // A runtime or policy that fails for want of memory fails the state (0), the same text failing otherwise as before
@@ -3772,7 +3318,7 @@ static int nomem(lua_State *L, int e) {
 }
 static int mkinit(lua_State *L) {
   luaL_openlibs(L);
-  lua_pushstring(L, libdir_());
+  lua_pushstring(L, vp_libdir());
   lua_setglobal(L, "DSH_LIB");
   l_open(L);
   lua_setglobal(L, "vp");
@@ -3874,7 +3420,7 @@ static void putstate(lua_State *L) {
     lua_close(L);
 }
 // ---------- copies that cannot end the process: each runs protected in the state it fills, so a failed allocation
-// there is an error (0 back), as a value that cannot cross is (xbad). The source is only read
+// there is an error (0 back), as a value that cannot cross is (vp_xbad). The source is only read
 typedef struct {
   lua_State *A;
   int i;
@@ -3886,7 +3432,7 @@ static int xcopyp(lua_State *B) {
   if (x->r)
     rval(x->r, B);
   else
-    xcopy(x->A, x->i, B, 0);
+    vp_xcopy(x->A, x->i, B, 0);
   return 1;
 }
 static int xsafe(lua_State *A, int i, Rd *r, lua_State *B) {
@@ -3937,9 +3483,9 @@ static int strandargs(lua_State *L) {
   lua_pop(L, 1);
   lua_getglobal(L, "__strand");
   lua_pushlstring(L, v->code, v->codelen);
-  xcopy(v->PL, v->pidx, L, 0);
+  vp_xcopy(v->PL, v->pidx, L, 0);
   if (v->aidx)
-    xcopy(v->PL, v->aidx, L, 0);
+    vp_xcopy(v->PL, v->aidx, L, 0);
   else
     lua_pushnil(L);
   return 4;
@@ -3981,18 +3527,18 @@ static int strand_main(Vp *v) {
   v->memhit = acct_hit != 0;
   if (!L || !lua_checkstack(v->PL, 200) || !lua_checkstack(L, 200))
     return nostart(v, L, ENOMEM);
-  xbad = 0;
-  xmsg[0] = 0;
+  vp_xbad = 0;
+  vp_xmsg[0] = 0;
   lua_pushcfunction(L, strandargs);
   lua_pushlightuserdata(L, v);
   if (lua_pcall(L, 1, 4, 0)) {
     v->memhit = acct_hit != 0;
     return nostart(v, L, ENOMEM);
   }
-  int bad = xbad;
+  int bad = vp_xbad;
   if (bad) {
     ready(v);
-    dprintf(2, "strand: %s\n", xmsg[0] ? xmsg : "state or arguments hold a value that cannot cross");
+    dprintf(2, "strand: %s\n", vp_xmsg[0] ? vp_xmsg : "state or arguments hold a value that cannot cross");
     v->status = 125;
     lua_settop(L, 0);
     putstate(L);
@@ -4029,17 +3575,17 @@ static int strand_main(Vp *v) {
     v->status = (int)lua_tointeger(L, -2) & 255;
     if (!lua_isnil(L, -1)) {
       lua_State *rs = acct_newstate(v->acct);
-      xbad = 0;
-      xmsg[0] = 0;
+      vp_xbad = 0;
+      vp_xmsg[0] = 0;
       if (rs && !xsafe(L, -1, 0, rs)) {
         lua_close(rs);
         rs = 0;
       }
       if (!rs)
         v->rs = xerrstate("not enough memory to pass the strand's result");
-      else if (xbad) {
+      else if (vp_xbad) {
         lua_close(rs);
-        v->rs = xerrstate(xmsg[0] ? xmsg : "value cannot cross strands");
+        v->rs = xerrstate(vp_xmsg[0] ? vp_xmsg : "value cannot cross strands");
       } else
         v->rs = rs;
     }
@@ -4086,20 +3632,6 @@ static int ckint(lua_State *L, int i) {
 static int optint(lua_State *L, int i, int d) {
   return lua_isnoneornil(L, i) ? d : ckint(L, i);
 }
-static const char *ckstr(lua_State *L, int i) {
-  size_t n;
-  const char *s = luaL_checklstring(L, i, &n);
-  if (strlen(s) != n)
-    luaL_error(L, "a name holds a NUL byte");
-  return s;
-}
-static int err(lua_State *L) {
-  int e = errno;
-  lua_pushnil(L);
-  lua_pushstring(L, strerror(e));
-  lua_pushinteger(L, e);
-  return 3;
-}
 static int ok(lua_State *L, int r) {
   if (r < 0)
     return err(L);
@@ -4126,7 +3658,7 @@ static void delint(int fd) {
 }
 // runtime descriptors live above user ones: at FDBASE, or lower when RLIMIT_NOFILE leaves no room there
 // (a very low limit: the runtime's above the first few, as many as fit)
-static int dupfd(int fd) {
+int vp_dupfd(int fd) {
   int n = fcntl(fd, F_DUPFD_CLOEXEC, FDBASE);
   if (n < 0 && (errno == EINVAL || errno == EMFILE)) {
     struct rlimit r;
@@ -4136,7 +3668,7 @@ static int dupfd(int fd) {
   return n;
 }
 static int hi(int fd) {
-  int n = dupfd(fd);
+  int n = vp_dupfd(fd);
   {
     int e = errno;
     close(fd);
@@ -4171,7 +3703,7 @@ static int l_pipe(lua_State *L) {
   return 2;
 }
 static int l_save(lua_State *L) {
-  int n = dupfd(ckint(L, 1));
+  int n = vp_dupfd(ckint(L, 1));
   if (n >= 0)
     addint(n);
   return ok(L, n);
@@ -4251,19 +3783,19 @@ int vp_lstat(const char *p, struct stat *b) {
 }
 int vp_access(const char *p, int m) {
   char v[PATH_MAX];
-  return access(vproc(p, v, 0), m);
+  return access(vp_vproc(p, v, 0), m);
 }
 int vp_faccessat(int a, const char *p, int m, int f) {
   char v[PATH_MAX];
-  return faccessat(a, vproc(p, v, 0), m, f);
+  return faccessat(a, vp_vproc(p, v, 0), m, f);
 }
 ssize_t vp_readlink(const char *p, char *b, size_t n) {
   char v[PATH_MAX];
-  return readlink(vproc(p, v, 0), b, n);
+  return readlink(vp_vproc(p, v, 0), b, n);
 }
 ssize_t vp_readlinkat(int a, const char *p, char *b, size_t n) {
   char v[PATH_MAX];
-  return readlinkat(a, vproc(p, v, 0), b, n);
+  return readlinkat(a, vp_vproc(p, v, 0), b, n);
 }
 int vp_chdir(const char *p) {
   char v[PATH_MAX];
@@ -4292,7 +3824,7 @@ static int l_openrec(lua_State *L) {
     lua_pushboolean(L, 0);
     return 1;
   }
-  int fd = orec(AT_FDCWD, p, lua_type(L, 2) == LUA_TSTRING ? O_NOFOLLOW : lua_toboolean(L, 2) ? -1 : 0, b, r);
+  int fd = vp_orec(AT_FDCWD, p, lua_type(L, 2) == LUA_TSTRING ? O_NOFOLLOW : lua_toboolean(L, 2) ? -1 : 0, b, r);
   if (fd >= 0 && !*b)
     fd = vp_ownobj(fd);
   if (fd < 0)
@@ -4308,11 +3840,12 @@ static int l_openrec(lua_State *L) {
   lua_pushstring(L, r);
   return 3;
 }
-// lexreal(path): where a path that does not resolve would lead (see lexreal above); nil when the path names nothing
+// lexreal(path): where a path that does not resolve would lead (see vp_lexreal, core/vp_path.c);
+// nil when the path names nothing
 // (empty or too long: refused whatever exists), false when where it leads cannot be told (the caller refuses)
 static int l_lexreal(lua_State *L) {
   char vb[PATH_MAX], r[PATH_MAX];
-  int lr = lexreal(AT_FDCWD, vproc(ckstr(L, 1), vb, 0), r);
+  int lr = vp_lexreal(AT_FDCWD, vp_vproc(ckstr(L, 1), vb, 0), r);
   if (lr == -1)
     return 0;
   if (lr)
@@ -4404,7 +3937,7 @@ static int l_tmpopen(lua_State *L) {
   if (lua_type(L, 1) == LUA_TNUMBER)
     at = ckint(L, 1);
   else
-    d = vproc(ckstr(L, 1), vb, 0);
+    d = vp_vproc(ckstr(L, 1), vb, 0);
   int fd = openat(at, d, O_TMPFILE | O_RDWR | O_EXCL | O_CLOEXEC, 0600);
   if (fd < 0 && (errno == EOPNOTSUPP || errno == EISDIR || errno == EINVAL) && lua_toboolean(L, 2)) {
     int e0 = errno, dfd = openat(at, d, O_PATH | O_DIRECTORY | O_CLOEXEC);
@@ -4441,13 +3974,13 @@ static int l_tmpopen(lua_State *L) {
 // launch record of a file: the file itself, held open. execrec(path) -> fd, real, type, executable, first bytes
 static int l_execrec(lua_State *L) {
   char vb[PATH_MAX];
-  const char *p = vproc(ckstr(L, 1), vb, 0);
+  const char *p = vp_vproc(ckstr(L, 1), vb, 0);
   char r[PATH_MAX], t[64], b[256];
   int fd = vp_ownobj(open(p, O_PATH | O_CLOEXEC));
   if (fd < 0)
     return err(L);
   struct stat s;
-  if (fstat(fd, &s) || fdpath(fd, r)) {
+  if (fstat(fd, &s) || vp_fdpath(fd, r)) {
     int e = errno;
     close(fd);
     errno = e;
@@ -4612,8 +4145,8 @@ static int wr(int fd, const char *s, size_t n) {
   while (n) {
     ssize_t r = write(fd, s, n);
     if (r < 0) {
-      if (errno == EPIPE)
-        post(vp_cur, SIGPIPE);
+      if (errno == EPIPE && !(atomic_load(&vp_cur->ignmask) & BIT(SIGPIPE)))
+        post(vp_cur, SIGPIPE); /* an ignored PIPE (inherited or trap '') is not posted, as the kernel drops it */
       if (errno == EINTR && !wrstop())
         continue;
       return -1;
@@ -4699,13 +4232,8 @@ static int l_waitany(lua_State *L) {
   lua_pushinteger(L, r);
   return 1;
 }
-static int l_realpath(lua_State *L) {
-  char b[PATH_MAX], vb[PATH_MAX];
-  if (!realpath(vproc(ckstr(L, 1), vb, 0), b))
-    return err(L);
-  lua_pushstring(L, b);
-  return 1;
-}
+// ---------- (the file queries, vp.realpath, vp.stat, vp.access, vp.readdir and the like: core/vp_fsinfo.c)
+// ---------- the code store
 // process-wide immutable code store: states carry handles, not bytes
 static struct {
   char *p;
@@ -4726,11 +4254,19 @@ static int intern(const char *s, size_t n) {
       break;
   if (i < 0) {
     if (ncs == ccs) {
-      ccs = ccs ? ccs * 2 : 64;
-      cs = realloc(cs, ccs * sizeof *cs);
+      void *q = realloc(cs, (ccs ? ccs * 2 : 64) * sizeof *cs);
+      if (q) {
+        cs = q;
+        ccs = ccs ? ccs * 2 : 64;
+      }
     }
-    cs[ncs].p = malloc(n);
-    memcpy(cs[ncs].p, s, n);
+    char *p = ncs < ccs ? malloc(n ? n : 1) : 0;
+    if (!p) {
+      pthread_mutex_unlock(&cmu);
+      return 0;
+    }
+    memcpy(p, s, n);
+    cs[ncs].p = p;
     cs[ncs].n = n;
     cs[ncs].next = cb[h];
     i = ncs++;
@@ -4742,7 +4278,10 @@ static int intern(const char *s, size_t n) {
 static int l_intern(lua_State *L) {
   size_t n;
   const char *s = luaL_checklstring(L, 1, &n);
-  lua_pushinteger(L, intern(s, n));
+  int h = intern(s, n);
+  if (!h)
+    return luaL_error(L, "not enough memory");
+  lua_pushinteger(L, h);
   return 1;
 }
 static int l_code(lua_State *L) {
@@ -5007,7 +4546,7 @@ static void bvalr(Buf *b, lua_State *L, int i, int d) {
       bput(b, &t, 1);
       break;
     }
-    lua_pop(L, 1); // dsh's null: the receiver's own __NULL (as xcopy)
+    lua_pop(L, 1); // dsh's null: the receiver's own __NULL (as vp_xcopy)
     {
       const void *p = lua_topointer(L, i);
       int id = pmget(bseen, p);
@@ -5017,7 +4556,7 @@ static void bvalr(Buf *b, lua_State *L, int i, int d) {
         bput(b, &id, sizeof id);
         break;
       }
-      int xt = xtof(L, i);
+      int xt = vp_xtof(L, i);
       if (xt == 2) {
         b->bad = 1;
         t = LUA_TNIL;
@@ -5164,7 +4703,7 @@ static int rvalr(Rd *r, lua_State *L) {
       else
         lua_rawset(L, -3);
     }
-    if (!r->bad && xtset(L, nm))
+    if (!r->bad && vp_xtset(L, nm))
       r->bad = 1;
     lua_pushvalue(L, -1);
     lua_rawseti(L, rseen, id);
@@ -5244,7 +4783,7 @@ static int bpipe(const Buf *b) {
     o += k;
   }
   close(p[1]);
-  int h = dupfd(p[0]);
+  int h = vp_dupfd(p[0]);
   close(p[0]);
   return h;
 }
@@ -5252,7 +4791,7 @@ static int bfile(const Buf *b) {
   int fd = memfd_create("dsh", MFD_CLOEXEC);
   if (fd < 0)
     return -1;
-  int h = dupfd(fd);
+  int h = vp_dupfd(fd);
   close(fd);
   if (h < 0)
     return -1;
@@ -5453,298 +4992,8 @@ static int l_chunk(lua_State *L) {
   free(vc);
   return 0;
 }
-// compile cache (rt/ccache.lua) --------------------------------------------------------------------------------
-// SHA-256 (FIPS 180-4): vp.sha256(s, ...) -> the hex digest of the strings one after another
-static const uint32_t K256[64] = {
-    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
-    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
-    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
-    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
-    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2};
-typedef struct {
-  uint32_t h[8];
-  unsigned char b[64];
-  size_t nb;
-  uint64_t len;
-} Sha;
-#define ROR(x, n) (((x) >> (n)) | ((x) << (32 - (n))))
-static void shablock(Sha *s, const unsigned char *p) {
-  uint32_t w[64], a[8];
-  for (int i = 0; i < 16; i++)
-    w[i] = (uint32_t)p[4 * i] << 24 | (uint32_t)p[4 * i + 1] << 16 | (uint32_t)p[4 * i + 2] << 8 | p[4 * i + 3];
-  for (int i = 16; i < 64; i++) {
-    uint32_t s0 = ROR(w[i - 15], 7) ^ ROR(w[i - 15], 18) ^ (w[i - 15] >> 3),
-             s1 = ROR(w[i - 2], 17) ^ ROR(w[i - 2], 19) ^ (w[i - 2] >> 10);
-    w[i] = w[i - 16] + s0 + w[i - 7] + s1;
-  }
-  memcpy(a, s->h, sizeof a);
-  for (int i = 0; i < 64; i++) {
-    uint32_t S1 = ROR(a[4], 6) ^ ROR(a[4], 11) ^ ROR(a[4], 25), ch = (a[4] & a[5]) ^ (~a[4] & a[6]),
-             t1 = a[7] + S1 + ch + K256[i] + w[i];
-    uint32_t S0 = ROR(a[0], 2) ^ ROR(a[0], 13) ^ ROR(a[0], 22), mj = (a[0] & a[1]) ^ (a[0] & a[2]) ^ (a[1] & a[2]),
-             t2 = S0 + mj;
-    memmove(a + 1, a, 7 * sizeof *a);
-    a[4] += t1;
-    a[0] = t1 + t2;
-  }
-  for (int i = 0; i < 8; i++)
-    s->h[i] += a[i];
-}
-static void shaadd(Sha *s, const unsigned char *p, size_t n) {
-  s->len += n;
-  if (s->nb) {
-    size_t k = 64 - s->nb < n ? 64 - s->nb : n;
-    memcpy(s->b + s->nb, p, k);
-    s->nb += k;
-    p += k;
-    n -= k;
-    if (s->nb < 64)
-      return;
-    shablock(s, s->b);
-    s->nb = 0;
-  }
-  for (; n >= 64; p += 64, n -= 64)
-    shablock(s, p);
-  memcpy(s->b, p, n);
-  s->nb = n;
-}
-static int l_sha256(lua_State *L) {
-  Sha s = {{0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19}, {0}, 0, 0};
-  for (int i = 1; i <= lua_gettop(L); i++) {
-    size_t n;
-    const char *p = luaL_checklstring(L, i, &n);
-    shaadd(&s, (const unsigned char *)p, n);
-  }
-  uint64_t bits = s.len * 8;
-  unsigned char pad[72] = {0x80};
-  size_t pn = (s.nb < 56 ? 56 : 120) - s.nb;
-  for (int i = 0; i < 8; i++)
-    pad[pn + i] = (unsigned char)(bits >> (56 - 8 * i));
-  shaadd(&s, pad, pn + 8);
-  char hex[65];
-  for (int i = 0; i < 8; i++)
-    snprintf(hex + 8 * i, 9, "%08x", s.h[i]);
-  lua_pushlstring(L, hex, 64);
-  return 1;
-}
-// vp.xxh64(s) -> s's XXH64 as 16 hex digits (zstd's copy, linked in): a fast digest of large, trusted text
-unsigned long long ZSTD_XXH64(const void *, size_t, unsigned long long);
-static int l_xxh64(lua_State *L) {
-  size_t n;
-  const char *p = luaL_checklstring(L, 1, &n);
-  char hex[17];
-  snprintf(hex, sizeof hex, "%016llx", ZSTD_XXH64(p, n, 0));
-  lua_pushlstring(L, hex, 16);
-  return 1;
-}
-// vp.ccmem(key [, value]): compiled texts kept for the whole process (every strand), at most CCMEM bytes; the
-// oldest go first. Not given to a child process
-#define CCMEM (32u << 20)
-static pthread_mutex_t ccmu = PTHREAD_MUTEX_INITIALIZER;
-static struct {
-  char *k;
-  char *v;
-  size_t n;
-} *cce;
-static int ncc, ccc;
-static size_t ccbytes;
-static void ccdrop(int i) {
-  ccbytes -= cce[i].n;
-  free(cce[i].k);
-  free(cce[i].v);
-  memmove(cce + i, cce + i + 1, (ncc - i - 1) * sizeof *cce);
-  ncc--;
-}
-static int l_ccmem(lua_State *L) {
-  const char *k = luaL_checkstring(L, 1);
-  size_t n = 0;
-  const char *v = lua_isnoneornil(L, 2) ? 0 : luaL_checklstring(L, 2, &n);
-  if (!v) {
-    char *b = 0;
-    size_t room = 0;
-    for (;;) {
-      pthread_mutex_lock(&ccmu);
-      int i = 0;
-      for (; i < ncc && strcmp(cce[i].k, k); i++)
-        ;
-      if (i >= ncc) {
-        pthread_mutex_unlock(&ccmu);
-        lua_pushnil(L);
-        return 1;
-      }
-      size_t cn = cce[i].n;
-      if (b && cn <= room) {
-        memcpy(b, cce[i].v, cn);
-        pthread_mutex_unlock(&ccmu);
-        lua_pushlstring(L, b, cn);
-        return 1;
-      }
-      pthread_mutex_unlock(&ccmu);
-      if (b)
-        lua_pop(L, 1);
-      b = lua_newuserdatauv(L, cn ? cn : 1, 0);
-      room = cn;
-    }
-  } // (copied under the lock: see l_chunk)
-  pthread_mutex_lock(&ccmu);
-  int i = 0;
-  for (; i < ncc && strcmp(cce[i].k, k); i++)
-    ;
-  if (i < ncc)
-    ccdrop(i);
-  if (n <= CCMEM / 4) {
-    while (ncc && ccbytes + n > CCMEM)
-      ccdrop(0);
-    char *kc = strdup(k), *vc = malloc(n ? n : 1);
-    if (kc && vc && ncc == ccc) {
-      int c = ccc ? 2 * ccc : 64;
-      void *q = realloc(cce, c * sizeof *cce);
-      if (q) {
-        cce = q;
-        ccc = c;
-      }
-    }
-    if (kc && vc && ncc < ccc) {
-      memcpy(vc, v, n);
-      cce[ncc].k = kc;
-      cce[ncc].v = vc;
-      cce[ncc].n = n;
-      ncc++;
-      ccbytes += n;
-    } else {
-      free(kc);
-      free(vc);
-    }
-  }
-  pthread_mutex_unlock(&ccmu);
-  return 0;
-}
-// vp.ccdir(path) -> true when the cache directory is usable: made (0700) when missing, its parent there; ours
-// alone (not a link, owned by us, no access for others)
-static int l_ccdir(lua_State *L) {
-  const char *p = luaL_checkstring(L, 1);
-  struct stat s;
-  if (lstat(p, &s) && errno == ENOENT)
-    mkdir(p, 0700);
-  lua_pushboolean(L, !lstat(p, &s) && S_ISDIR(s.st_mode) && s.st_uid == geteuid() && !(s.st_mode & 077));
-  return 1;
-}
-// vp.ccread(path) -> its text | nil: only a regular file of ours that no one else can write
-static int l_ccread(lua_State *L) {
-  int f = open(luaL_checkstring(L, 1), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
-  if (f < 0)
-    return 0;
-  int fd = dupfd(f);
-  close(f);
-  if (fd < 0)
-    return 0;
-  struct stat s;
-  if (fstat(fd, &s) || !S_ISREG(s.st_mode) || s.st_uid != geteuid() || (s.st_mode & 022) || s.st_size > (off_t)CCMEM) {
-    close(fd);
-    return 0;
-  }
-  char *b = malloc(s.st_size + 1);
-  size_t o = 0;
-  while (b && o < (size_t)s.st_size) {
-    ssize_t k = read(fd, b + o, s.st_size - o);
-    if (k < 0 && errno == EINTR)
-      continue;
-    if (k <= 0)
-      break;
-    o += k;
-  }
-  close(fd);
-  if (b && o == (size_t)s.st_size)
-    lua_pushlstring(L, b, o);
-  else
-    lua_pushnil(L);
-  free(b);
-  return 1;
-}
-// vp.ccwrite(dir, name, text, cap): written whole under a temporary name, then renamed (a reader sees the old file
-// or the new one); then, past cap bytes in all, the oldest entries are removed down to three quarters of it
-typedef struct {
-  double t;
-  off_t n;
-  char nm[96];
-} Cce;
-static int ccold(const void *a, const void *b) {
-  double x = ((const Cce *)a)->t, y = ((const Cce *)b)->t;
-  return x < y ? -1 : x > y;
-}
-static int l_ccwrite(lua_State *L) {
-  const char *d = luaL_checkstring(L, 1), *nm = luaL_checkstring(L, 2);
-  size_t n;
-  const char *v = luaL_checklstring(L, 3, &n);
-  lua_Integer cap = luaL_checkinteger(L, 4);
-  char tmp[PATH_MAX], fin[PATH_MAX];
-  snprintf(fin, sizeof fin, "%s/%s", d, nm);
-  snprintf(tmp, sizeof tmp, "%s/.tmp.%ld.%s", d, (long)syscall(SYS_gettid), nm);
-  int f = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
-  if (f < 0)
-    return 0;
-  int fd = dupfd(f);
-  close(f);
-  if (fd < 0) {
-    unlink(tmp);
-    return 0;
-  }
-  size_t o = 0;
-  while (o < n) {
-    ssize_t k = write(fd, v + o, n - o);
-    if (k < 0 && errno == EINTR)
-      continue;
-    if (k <= 0)
-      break;
-    o += k;
-  }
-  if (close(fd) || o < n || rename(tmp, fin)) {
-    unlink(tmp);
-    return 0;
-  }
-  if (cap <= 0) {
-    lua_pushboolean(L, 1);
-    return 1;
-  } // cap 0: written, no look at the rest (most writes)
-  DIR *dp = opendir(d);
-  if (!dp)
-    return 0;
-  Cce *e = 0;
-  int ne = 0, ce = 0;
-  off_t tot = 0;
-  struct dirent *de;
-  while ((de = readdir(dp))) {
-    struct stat s;
-    size_t l = strlen(de->d_name);
-    if (l < 4 || l >= sizeof e->nm || strcmp(de->d_name + l - 3, ".dc") ||
-        fstatat(dirfd(dp), de->d_name, &s, AT_SYMLINK_NOFOLLOW) || !S_ISREG(s.st_mode))
-      continue;
-    if (ne == ce) {
-      Cce *q = realloc(e, (ce = ce ? 2 * ce : 64) * sizeof *e);
-      if (!q)
-        break;
-      e = q;
-    }
-    e[ne].t = s.st_mtim.tv_sec + s.st_mtim.tv_nsec / 1e9;
-    e[ne].n = (off_t)s.st_blocks * 512;
-    memcpy(e[ne].nm, de->d_name, l + 1);
-    ne++;
-    tot += e[ne - 1].n;
-  } // what the disk holds (a small entry takes a block)
-  if (tot > cap) {
-    qsort(e, ne, sizeof *e, ccold);
-    for (int i = 0; i < ne && tot > cap / 4 * 3; i++)
-      if (!unlinkat(dirfd(dp), e[i].nm, 0))
-        tot -= e[i].n;
-  }
-  closedir(dp);
-  free(e);
-  lua_pushboolean(L, 1);
-  return 1;
-}
+// ---------- (digests and the compile cache, vp.sha256, vp.xxh64, vp.ccmem/ccdir/ccread/ccwrite: core/vp_ccache.c)
+// ---------- the strand count's page, passed to a child process
 // a descriptor of the page for a child we start (close-on-exec, checked to be the page): -1 none
 __attribute__((noinline)) static int vcopen(void) {
   if (vcfd < 0 || atomic_load(&vc) == &vclocal)
@@ -5758,7 +5007,7 @@ __attribute__((noinline)) static int vcopen(void) {
     n = fcntl(vcfd, F_DUPFD_CLOEXEC, 3);
   if (n < 0)
     return -1;
-  int h = dupfd(n);
+  int h = vp_dupfd(n);
   if (h >= 0) {
     close(n);
     n = h;
@@ -5908,7 +5157,7 @@ static int childstrand(Vp *v) { // v: not started, ours; becomes the record of a
         strncmp(environ[i], "DSH_STRAND=", 11) && strncmp(environ[i], "DSH_VPTAB=", 10) &&
         strncmp(environ[i], "DSH_VPCNT=", 10))
       ev[z++] = environ[i];
-  snprintf(e1, sizeof e1, "DSH_LIB=%s", libdir_());
+  snprintf(e1, sizeof e1, "DSH_LIB=%s", vp_libdir());
   ev[z++] = e1;
   if (policy) {
     snprintf(e2, sizeof e2, "DSH_POLICY=%s", policypath);
@@ -6046,7 +5295,7 @@ static int childstrand(Vp *v) { // v: not started, ours; becomes the record of a
   }
   {
     int kept = -1;
-    if (!r && v->bg && vp_cur == mainvp && (kept = dupfd(sp[0])) >= 0) {
+    if (!r && v->bg && vp_cur == mainvp && (kept = vp_dupfd(sp[0])) >= 0) {
       pthread_mutex_lock(&mu);
       startprune(0);
       if (nstart == cstart) {
@@ -6291,7 +5540,7 @@ static int strandchan(int sk, unsigned long long ino, int *in, int *out) {
   do
     k = recvmsg(sk, &mh, MSG_CMSG_CLOEXEC);
   while (k < 0 && errno == EINTR);
-  startchan = dupfd(sk);
+  startchan = vp_dupfd(sk);
   close(sk);
   struct cmsghdr *cm = k == 1 ? CMSG_FIRSTHDR(&mh) : 0;
   int nf = cm && cm->cmsg_len == CMSG_LEN(sizeof(int)) ? 1 : 2;
@@ -6300,7 +5549,7 @@ static int strandchan(int sk, unsigned long long ino, int *in, int *out) {
     return 0;
   memcpy(fds, CMSG_DATA(cm), nf * sizeof(int));
   for (int i = 0; i < nf; i++) {
-    int h = dupfd(fds[i]);
+    int h = vp_dupfd(fds[i]);
     close(fds[i]);
     if (h < 0)
       return 0;
@@ -6309,6 +5558,11 @@ static int strandchan(int sk, unsigned long long ino, int *in, int *out) {
   *in = fds[0];
   *out = fds[1];
   return 1;
+}
+// a strand that cannot rebuild its parent's state for want of memory says so, as its other start-up failures do
+static int strandnomem(void) {
+  dprintf(2, "strand: cannot create strand: %s\n", strerror(ENOMEM));
+  return 125;
 }
 static int strandmain(int in, int out, Vp *m) {
   size_t n;
@@ -6352,6 +5606,8 @@ static int strandmain(int in, int out, Vp *m) {
     const char *qq = rget(&r, ql);
     if (pq && pl) {
       char *pc = malloc(pl + 1);
+      if (!pc)
+        return strandnomem();
       memcpy(pc, pq, pl);
       pc[pl] = 0;
       policy = pc;
@@ -6368,24 +5624,30 @@ static int strandmain(int in, int out, Vp *m) {
   if (k < 0)
     return 125;
   cs = calloc(k + 1, sizeof *cs);
+  if (!cs)
+    return strandnomem();
   ccs = k + 1;
   for (int i = 0; i < k && !r.bad; i++) {
     size_t z = rlen(&r);
     const char *s = rget(&r, z);
-    if (s)
-      intern(s, z);
+    if (s && (nomemintern || !intern(s, z)))
+      return strandnomem();
   }
   m->codelen = rlen(&r);
   q = rget(&r, m->codelen);
   if (!q)
     return 125;
-  m->code = malloc(m->codelen);
+  m->code = malloc(m->codelen ? m->codelen : 1);
+  if (!m->code)
+    return strandnomem();
   memcpy(m->code, q, m->codelen);
   {
     size_t bl = rlen(&r);
     const char *bq = rget(&r, bl);
     if (bq && bl) {
       char *c = malloc(bl);
+      if (!c)
+        return strandnomem();
       memcpy(c, bq, bl);
       boot = c;
       bootlen = bl;
@@ -6638,11 +5900,11 @@ static int l_strand(lua_State *L) {
   }
   v->rsv = want; // under DSH_NOUNSHARE the slot is held in this count, the charge in the process
   xcross = 0;
-  xmsg[0] = 0;
+  vp_xmsg[0] = 0;
   if (startstrand(v)) {
     lua_pushnil(L);
-    if (xcross && xmsg[0])
-      lua_pushfstring(L, "cannot create strand: %s", xmsg);
+    if (xcross && vp_xmsg[0])
+      lua_pushfstring(L, "cannot create strand: %s", vp_xmsg);
     else if (xcross)
       lua_pushliteral(L, "cannot create strand: the shell state holds a value that cannot cross into a process");
     else
@@ -6804,7 +6066,7 @@ static int l_wait(lua_State *L) {
   if (got) {
     lua_State *g = got;
     got = 0;
-    xbad = 0;
+    vp_xbad = 0;
     int ok = xsafe(g, 1, 0, L);
     lua_close(g);
     if (!ok)
@@ -7755,8 +7017,8 @@ static char **childenv(lua_State *L, const char **pathp, char **ev, char *fp, in
         ev[z] = malloc(32);
         sprintf(ev[z++], "DSH_MEMLIM=%lld", (long long)atomic_load(&acct_run.lim));
       } /* the parent's limit: the child, which never loads the policy, applies it before it runs */
-      ev[z] = malloc(strlen(libdir_()) + 9);
-      sprintf(ev[z++], "DSH_LIB=%s", libdir_());
+      ev[z] = malloc(strlen(vp_libdir()) + 9);
+      sprintf(ev[z++], "DSH_LIB=%s", vp_libdir());
       ev = realloc(ev, (z + 2) * sizeof *ev);
       if (lua_toboolean(L, 6))
         ev[z++] = strdup("DSH_APPLET_OK=1"); /* the runtime has authorized this utility already */
@@ -7778,8 +7040,8 @@ static char **childenv(lua_State *L, const char **pathp, char **ev, char *fp, in
       ev[z] = malloc(strlen(policypath) + 12);
       sprintf(ev[z++], "DSH_POLICY=%s", policypath);
     }
-    ev[z] = malloc(strlen(libdir_()) + 9);
-    sprintf(ev[z++], "DSH_LIB=%s", libdir_());
+    ev[z] = malloc(strlen(vp_libdir()) + 9);
+    sprintf(ev[z++], "DSH_LIB=%s", vp_libdir());
     ev[z] = 0;
   }
   *pathp = path;
@@ -7853,7 +7115,7 @@ static int l_spawn(lua_State *L) {
   unreserve(vp_cur);
   int passpfd = 0;
   char vb[PATH_MAX];
-  const char *path = vproc(ckstr(L, 1), vb, 0);
+  const char *path = vp_vproc(ckstr(L, 1), vb, 0);
   int na = strlist(L, 2), n = strlist(L, 3);
   if (!lua_isnoneornil(L, 4))
     ckint(L, 4);
@@ -8064,7 +7326,7 @@ static int l_execve(lua_State *L) {
   int passpfd = 0;
   char vb[PATH_MAX], fp[64];
   int own = !strcmp(ckstr(L, 1), "/proc/self/exe");
-  const char *path = vproc(ckstr(L, 1), vb, 0);
+  const char *path = vp_vproc(ckstr(L, 1), vb, 0);
   int na = strlist(L, 2), n = strlist(L, 3);
   if (!lua_isnoneornil(L, 4))
     ckint(L, 4);
@@ -8334,138 +7596,15 @@ static int l_kill(lua_State *L) {
   }
   return ok(L, kill(id, sig));
 }
-static int l_stat(lua_State *L) {
-  char vb[PATH_MAX];
-  const char *p = vproc(ckstr(L, 1), vb, 0);
-  struct stat s;
-  if (lua_toboolean(L, 2) ? lstat(p, &s) : stat(p, &s))
-    return err(L);
-  lua_createtable(L, 0, 12);
-  const char *t = S_ISREG(s.st_mode)    ? "f"
-                  : S_ISDIR(s.st_mode)  ? "d"
-                  : S_ISLNK(s.st_mode)  ? "l"
-                  : S_ISFIFO(s.st_mode) ? "p"
-                  : S_ISCHR(s.st_mode)  ? "c"
-                  : S_ISBLK(s.st_mode)  ? "b"
-                                        : "s";
-  lua_pushstring(L, t);
-  lua_setfield(L, -2, "type");
-  lua_pushinteger(L, s.st_size);
-  lua_setfield(L, -2, "size");
-  lua_pushinteger(L, s.st_mode & 07777);
-  lua_setfield(L, -2, "mode");
-  lua_pushnumber(L, s.st_mtim.tv_sec + s.st_mtim.tv_nsec / 1e9);
-  lua_setfield(L, -2, "mtime");
-  lua_pushinteger(L, (lua_Integer)s.st_mtim.tv_sec * 1000000000 + s.st_mtim.tv_nsec);
-  lua_setfield(L, -2, "mtns");
-  lua_pushnumber(L, s.st_atim.tv_sec + s.st_atim.tv_nsec / 1e9);
-  lua_setfield(L, -2, "atime");
-  lua_pushnumber(L, s.st_ctim.tv_sec + s.st_ctim.tv_nsec / 1e9);
-  lua_setfield(L, -2, "ctime");
-  lua_pushinteger(L, s.st_blocks);
-  lua_setfield(L, -2, "blocks");
-  lua_pushboolean(L, s.st_uid == geteuid());
-  lua_setfield(L, -2, "own");
-  lua_pushboolean(L, s.st_gid == getegid());
-  lua_setfield(L, -2, "grp");
-  lua_pushinteger(L, s.st_ino);
-  lua_setfield(L, -2, "ino");
-  lua_pushinteger(L, s.st_dev);
-  lua_setfield(L, -2, "dev");
-  return 1;
-}
-static int l_access(lua_State *L) {
-  const char *m = ckstr(L, 2);
-  char vb[PATH_MAX];
-  lua_pushboolean(L, !access(vproc(ckstr(L, 1), vb, 0), *m == 'r' ? R_OK : *m == 'w' ? W_OK : *m == 'x' ? X_OK : F_OK));
-  return 1;
-}
-static int l_isatty(lua_State *L) {
-  lua_pushboolean(L, isatty(luaL_checkinteger(L, 1)));
-  return 1;
-}
-// bash's isnetconn: is the descriptor a connected socket (sshd, rshd)? getpeername's not-a-socket errors say no
-static int l_isnetconn(lua_State *L) {
-  struct sockaddr_storage sa;
-  socklen_t l = sizeof sa;
-  int rv = getpeername(luaL_checkinteger(L, 1), (struct sockaddr *)&sa, &l);
-  lua_pushboolean(L, !(rv < 0 && (errno == ENOTSOCK || errno == ENOTCONN || errno == EINVAL || errno == EBADF)));
-  return 1;
-}
-/* flags (bash): e extended patterns, i case-insensitive, p a leading dot must match explicitly, / slashes match only
- * slashes */
-static int fnflags(const char *f) {
-  int r = 0;
-  for (; f && *f; f++) {
-    if (*f == 'e')
-      r |= FNM_EXT;
-    else if (*f == 'i')
-      r |= FNM_CASEFOLD;
-    else if (*f == 'p')
-      r |= FNM_PERIOD;
-    else if (*f == '/')
-      r |= FNM_PATHNAME;
-  }
-  return r;
-}
-// a pattern that ends in a lone backslash: it matches a backslash (bash; fnmatch(3) would match nothing)
-// flag c: the call runs in the C locale (a byte is a character: a script whose locale is not a UTF-8 one); this
-// thread's ctype is C.UTF-8 otherwise (vp_ctype)
-static locale_t bytloc;
-static void mkbyt(void) {
-  bytloc = newlocale(LC_CTYPE_MASK, "C", 0);
-}
-static locale_t bytes_on(const char *f) {
-  if (!f || !strchr(f, 'c'))
-    return 0;
-  static pthread_once_t once = PTHREAD_ONCE_INIT;
-  pthread_once(&once, mkbyt);
-  return bytloc ? uselocale(bytloc) : 0;
-}
-static int l_fnmatch(lua_State *L) {
-  size_t n;
-  const char *p = luaL_checklstring(L, 1, &n);
-  size_t k = 0;
-  while (k < n && p[n - 1 - k] == '\\')
-    k++;
-  const char *fs = luaL_optstring(L, 3, "");
-  int fl = fnflags(fs);
-  const char *s = ckstr(L, 2);
-  locale_t old = bytes_on(fs);
-  if (k % 2 && !(fl & FNM_NOESCAPE)) {
-    char *q = malloc(n + 2);
-    if (!q) {
-      if (old)
-        uselocale(old);
-      return luaL_error(L, "out of memory");
-    }
-    memcpy(q, p, n);
-    q[n] = '\\';
-    q[n + 1] = 0;
-    int r = pmatch(q, s, fl);
-    free(q);
-    if (old)
-      uselocale(old);
-    lua_pushboolean(L, !r);
-    return 1;
-  }
-  int r = pmatch(p, s, fl);
-  if (old)
-    uselocale(old);
-  lua_pushboolean(L, !r);
-  return 1;
-}
-/* POSIX extended regex: regex(pattern,subject[,icase]) -> {[0]=whole,[1]=group...} | false | nil,error */
+// ---------- (the patterns for Lua, vp.fnmatch, vp.regex and vp.glob: core/vp_match.c)
 #include <regex.h>
-#include <iconv.h>
-// regex(pattern, string, icase, flags): flags "c" matches bytes (the script's locale is not a multibyte one)
-/* (5th: the shell's LC_CTYPE locale name, which its variables name and the process never set: one process) */
 size_t vp_stackleft(void) {
   if (!stktop)
     return (size_t)-1;
   size_t u = (size_t)(stktop - (char *)__builtin_frame_address(0));
   return u < stacksz ? stacksz - u : 0;
 }
+// ---------- what a utility's strand owns of the regex engine and iconv, released when it ends
 // compiled expressions (the vendored regex, third_party/freebsd-regex: <regex.h> is its) and iconv descriptors are not
 // in the strand's heap: a utility that ends without regfree or iconv_close (toybox's free is off) would leave them in
 // the shell for good. Its strand owns each one it compiles or opens and releases it at the end. The record is a copy of
@@ -8515,24 +7654,24 @@ void vp_regfree(regex_t *re) {
       }
   regfree(re);
 }
-// iconv_t as void * (vp.h): glibc's and musl's are, Bionic's is a pointer to a struct of its own
+// a descriptor of core/iconv.c (vp.h), which holds the C library's iconv_t
 static void dropic(void *p, int x) {
   (void)x;
-  iconv_close((iconv_t)p);
+  dsh_ic_close(p);
 }
 void *vp_iconv_open(const char *to, const char *from) {
-  iconv_t c = iconv_open(to, from);
-  if (c != (iconv_t)-1 && vp_cur && vp_cur->kind == K_APPLET && own((void *)c, dropic, 0)) {
-    iconv_close(c);
+  void *c = dsh_ic_open(to, from);
+  if (c != (void *)-1 && vp_cur && vp_cur->kind == K_APPLET && own(c, dropic, 0)) {
+    dsh_ic_close(c);
     errno = ENOMEM;
-    return (void *)(iconv_t)-1;
+    return (void *)-1;
   }
-  return (void *)c;
+  return c;
 }
 int vp_iconv_close(void *c) {
   if (vp_cur && vp_cur->kind == K_APPLET)
     disown(c, 0);
-  return iconv_close((iconv_t)c);
+  return dsh_ic_close(c);
 }
 int vp_regcomp(regex_t *re, const char *p, int fl) {
   int d = 0, m = 0;
@@ -8550,122 +7689,7 @@ int vp_regcomp(regex_t *re, const char *p, int fl) {
     reown(re);
   return r;
 }
-static int l_regex(lua_State *L) {
-  size_t sl;
-  const char *p = ckstr(L, 1), *s = luaL_checklstring(L, 2, &sl);
-  locale_t old = bytes_on(luaL_optstring(L, 4, ""));
-  locale_t nl = 0;
-  /* the script's locale for it: characters and classes from 5 (LC_CTYPE); 6 (LC_COLLATE) is set up too, though the
-     vendored regex orders ranges by code point and takes an equivalence class as its one character, on every C library
-   */
-  if (!old && (lua_isstring(L, 5) || lua_isstring(L, 6))) {
-    locale_t b = duplocale(LC_GLOBAL_LOCALE);
-    if (b && lua_isstring(L, 5)) {
-      locale_t t = newlocale(LC_CTYPE_MASK, lua_tostring(L, 5), b);
-      if (t)
-        b = t;
-    }
-    if (b && lua_isstring(L, 6)) {
-      locale_t t = newlocale(LC_COLLATE_MASK, lua_tostring(L, 6), b);
-      if (t)
-        b = t;
-    }
-    if (b) {
-      nl = b;
-      old = uselocale(nl);
-    }
-  }
-  regex_t re;
-  int r = vp_regcomp(&re, p, REG_EXTENDED | (lua_toboolean(L, 3) ? REG_ICASE : 0));
-  if (r) {
-    char b[256];
-    regerror(r, &re, b, sizeof b);
-    if (old)
-      uselocale(old);
-    if (nl)
-      freelocale(nl);
-    lua_pushnil(L);
-    lua_pushstring(L, b);
-    return 2;
-  }
-  regmatch_t m[100];
-  size_t n = re.re_nsub + 1;
-  if (n > 100)
-    n = 100;
-  r = regexec(&re, s, n, m, 0);
-  if (old)
-    uselocale(old);
-  if (nl)
-    freelocale(nl);
-  if (r == REG_NOMATCH) {
-    vp_regfree(&re);
-    lua_pushboolean(L, 0);
-    return 1;
-  }
-  if (r) {
-    char b[256];
-    regerror(r, &re, b, sizeof b);
-    vp_regfree(&re);
-    lua_pushnil(L);
-    lua_pushstring(L, b);
-    return 2;
-  } /* REG_ESPACE: a back-reference backtracked too long */
-  lua_newtable(L);
-  for (size_t i = 0; i < n; i++) {
-    if (m[i].rm_so < 0)
-      lua_pushboolean(L, 0);
-    else
-      lua_pushlstring(L, s + m[i].rm_so, (size_t)(m[i].rm_eo - m[i].rm_so));
-    lua_rawseti(L, -2, (lua_Integer)i);
-  }
-  /* second result: where each group is, byte offsets start (from 1) and end, 2i+1 and 2i+2; -1 for a group not taking
-   * part (zsh's $MBEGIN, $mend) */
-  lua_newtable(L);
-  for (size_t i = 0; i < n; i++) {
-    lua_pushinteger(L, m[i].rm_so < 0 ? -1 : (lua_Integer)m[i].rm_so + 1);
-    lua_rawseti(L, -2, (lua_Integer)(2 * i + 1));
-    lua_pushinteger(L, m[i].rm_so < 0 ? -1 : (lua_Integer)m[i].rm_eo);
-    lua_rawseti(L, -2, (lua_Integer)(2 * i + 2));
-  }
-  vp_regfree(&re);
-  return 2;
-}
-// a directory being read into a table: a Lua error there (out of memory) leaves it to this guard's __gc to close
-static int dirgc(lua_State *L) {
-  DIR **g = lua_touserdata(L, 1);
-  if (*g)
-    closedir(*g);
-  *g = 0;
-  return 0;
-}
-static int l_readdir(lua_State *L) {
-  char vb[PATH_MAX];
-  const char *p = vproc(ckstr(L, 1), vb, 0);
-  DIR **g = lua_newuserdatauv(L, sizeof *g, 0);
-  *g = 0;
-  if (luaL_newmetatable(L, "vp.dirguard")) {
-    lua_pushcfunction(L, dirgc);
-    lua_setfield(L, -2, "__gc");
-  }
-  lua_setmetatable(L, -2);
-  DIR *d = opendir(p);
-  if (!d) {
-    lua_pushnil(L);
-    lua_pushstring(L, strerror(errno));
-    return 2;
-  }
-  *g = d;
-  lua_newtable(L);
-  struct dirent *e;
-  int i = 0;
-  while ((e = readdir(d))) {
-    lua_pushstring(L, e->d_name);
-    lua_rawseti(L, -2, ++i);
-  }
-  closedir(d);
-  *g = 0;
-  return 1;
-}
+// ---------- resource use: vp.rusage
 static int l_rusage(lua_State *L) {
   struct rusage a, b;
   getrusage(RUSAGE_SELF, &a);
@@ -8675,41 +7699,6 @@ static int l_rusage(lua_State *L) {
   lua_pushnumber(L, b.ru_utime.tv_sec + b.ru_utime.tv_usec / 1e6);
   lua_pushnumber(L, b.ru_stime.tv_sec + b.ru_stime.tv_usec / 1e6);
   return 4;
-}
-// Bionic's glob (FreeBSD's) has no GLOB_PERIOD: a wildcard never matches a leading dot there, so dotglob patterns go
-// to the shell's own walk (vp.GLOBDOT false; needwalk in lib/rt/bash.lua)
-#ifdef GLOB_PERIOD
-#define GLOBDOT 1
-#else
-#define GLOBDOT 0
-#define GLOB_PERIOD 0
-#endif
-static int l_glob(lua_State *L) {
-  glob_t g;
-  const char *f = luaL_optstring(L, 2, ""), *p0 = ckstr(L, 1);
-  char vb[PATH_MAX];
-  size_t k = 0;
-  const char *p = vproc(p0, vb, &k);
-  size_t ok0 = p != p0 ? (p0[1] == 'd' ? 7 : strcspn(p0 + 6, "/") + 6) : 0; // original /dev/fd or /proc prefix
-  locale_t old = bytes_on(f);
-  int r = glob(p, strchr(f, '.') ? GLOB_PERIOD : 0, 0, &g);
-  if (old)
-    uselocale(old);
-  lua_newtable(L);
-  if (!r) {
-    for (size_t i = 0; i < g.gl_pathc; i++) {
-      const char *x = g.gl_pathv[i];
-      if (ok0 && strlen(x) >= k) {
-        lua_pushlstring(L, p0, ok0);
-        lua_pushstring(L, x + k);
-        lua_concat(L, 2);
-      } else
-        lua_pushstring(L, x);
-      lua_rawseti(L, -2, i + 1);
-    }
-    globfree(&g);
-  }
-  return 1;
 }
 static Vp *mainvp;
 static const char *libdir;
@@ -8936,46 +7925,8 @@ static int l_realtrap(lua_State *L) {
   } /* SIGCHLD is never ignored: statuses would be lost */
   return ok(L, sigaction(s, &a, 0));
 }
-// vp.wall() -> seconds, milliseconds since 1970 (CLOCK_REALTIME, for dsh's now()); vp.localoff(t) -> the local UTC
-// offset in seconds at time t (localtime_r's tm_gmtoff: the zone's rule for that date, DST included), the zone's
-// abbreviation
-static int l_wall(lua_State *L) {
-  struct timespec t;
-  clock_gettime(CLOCK_REALTIME, &t);
-  lua_pushinteger(L, (lua_Integer)t.tv_sec);
-  lua_pushinteger(L, (lua_Integer)(t.tv_nsec / 1000000));
-  lua_pushinteger(L, (lua_Integer)(t.tv_nsec / 1000));
-  return 3;
-}
-// TZ='' is UTC, always named "UTC" (glibc names it "Universal" where tzdata-legacy is missing; core/tz.c does the same)
-static struct tm *localtm(const time_t *t, struct tm *tm) {
-  if (!localtime_r(t, tm))
-    return 0;
-  const char *z = getenv("TZ");
-  if (z && !*z)
-    tm->tm_zone = "UTC";
-  return tm;
-}
-static int l_localoff(lua_State *L) {
-  static int tzdone;
-  if (!tzdone) {
-    tzset();
-    tzdone = 1;
-  }
-  time_t t = (time_t)luaL_checkinteger(L, 1);
-  struct tm tm;
-  if (!localtm(&t, &tm))
-    return luaL_error(L, "localoff: time out of range");
-  lua_pushinteger(L, (lua_Integer)tm.tm_gmtoff);
-  lua_pushstring(L, tm.tm_zone ? tm.tm_zone : "");
-  return 2;
-}
-static int l_now(lua_State *L) {
-  struct timespec t;
-  clock_gettime(CLOCK_MONOTONIC, &t);
-  lua_pushnumber(L, t.tv_sec + t.tv_nsec / 1e9);
-  return 1;
-}
+// ---------- (time, vp.wall, vp.localoff, vp.now and vp_localtm: core/vp_time.c)
+// ---------- waiting: vp.sleep, vp.poll, vp.waitset
 static int l_sleep(lua_State *L) {
   double d = luaL_checknumber(L, 1);
   struct timespec t = {(time_t)d, (long)((d - (time_t)d) * 1e9)};
@@ -9298,781 +8249,25 @@ static int l_pending(lua_State *L) {
   lua_pushinteger(L, takesig(vp_cur, only ? BIT(only) : ~0ull));
   return 1;
 }
-/* vp.ctype([name]): set LC_CTYPE only (from the environment when name is absent); returns the locale in force */
-// codeset(name): the character set of an installed locale (nil: no such locale)
-static int l_codeset(lua_State *L) {
-  locale_t l = newlocale(LC_CTYPE_MASK, ckstr(L, 1), (locale_t)0);
-  if (!l) {
-    lua_pushnil(L);
-    return 1;
-  }
-  const char *c = nl_langinfo_l(CODESET, l);
-  lua_pushstring(L, c ? c : "");
-  freelocale(l);
-  return 1;
-}
-// (the process's locale: each strand's shell asks at its start, so the same name is set once, under ctmu, and only
-// asked about after; the name is copied before the lock goes, as another call may change what setlocale returned)
-static pthread_mutex_t ctmu = PTHREAD_MUTEX_INITIALIZER;
-static int l_ctype(lua_State *L) {
-  const char *n = luaL_optstring(L, 1, "");
-  static char last[256];
-  static int done;
-  char o[256];
-  pthread_mutex_lock(&ctmu);
-  const char *r = 0;
-  if (!done || strcmp(last, n)) {
-    r = setlocale(LC_CTYPE, n);
-    if (r && strlen(n) < sizeof last) {
-      done = 1;
-      strcpy(last, n);
-    }
-  }
-  if (!r)
-    r = setlocale(LC_CTYPE, NULL);
-  snprintf(o, sizeof o, "%s", r ? r : "C");
-  pthread_mutex_unlock(&ctmu);
-  lua_pushstring(L, o);
-  return 1;
-}
-/* vp.coll(a,b,locale): strcoll under the named collation; <0, 0, >0 */
-// a utility's name order: strcoll under the collating locale its environment names; byte order under C/POSIX
-// locales by categories and name, made once per process and kept: a locale_t is only read, so every strand shares it
-// (one cached per thread was lost with the thread: a few hundred bytes per strand that formatted or compared). Past
-// the table's 32 a thread keeps its last one, freed when it needs another
-static struct {
-  int mask;
-  char nm[128];
-  locale_t x;
-} lctab[32];
-static pthread_mutex_t tblmu = PTHREAD_MUTEX_INITIALIZER;
-static locale_t lcache(int mask, const char *n) {
-  if (strlen(n) >= sizeof lctab[0].nm)
-    return 0;
-  locale_t x = 0;
-  pthread_mutex_lock(&tblmu);
-  int i = 0;
-  for (; i < 32 && lctab[i].x; i++)
-    if (lctab[i].mask == mask && !strcmp(lctab[i].nm, n)) {
-      x = lctab[i].x;
-      break;
-    }
-  if (!x && i < 32) {
-    x = newlocale(mask, n, (locale_t)0);
-    if (x) {
-      lctab[i].mask = mask;
-      strcpy(lctab[i].nm, n);
-      lctab[i].x = x;
-    }
-  }
-  pthread_mutex_unlock(&tblmu);
-  if (x || i < 32)
-    return x;
-  static _Thread_local locale_t tl;
-  static _Thread_local int tlm;
-  static _Thread_local char tln[128];
-  if (tl && tlm == mask && !strcmp(tln, n))
-    return tl;
-  x = newlocale(mask, n, (locale_t)0);
-  if (x) {
-    if (tl)
-      freelocale(tl);
-    tl = x;
-    tlm = mask;
-    strcpy(tln, n);
-  }
-  return x;
-}
-static locale_t tblocale(const char *n) {
-  return lcache(LC_COLLATE_MASK | LC_CTYPE_MASK, n);
-}
-/* vp.wcase(s, "u"|"l"|"t" [, locale]): upper, lower or toggled case of each character under that locale's LC_CTYPE
- * (else the process's); bytes that are no character stay */
-static int l_wcase(lua_State *L) {
-  size_t n;
-  const char *s = luaL_checklstring(L, 1, &n);
-  int m = *luaL_checkstring(L, 2);
-  const char *ln = luaL_optstring(L, 3, 0);
-  locale_t x = ln && *ln ? tblocale(ln) : 0, old = x ? uselocale(x) : 0;
-  luaL_Buffer b;
-  luaL_buffinit(L, &b);
-  mbstate_t st;
-  memset(&st, 0, sizeof st);
-  size_t i = 0;
-  while (i < n) {
-    wchar_t w;
-    size_t k = mbrtowc(&w, s + i, n - i, &st);
-    if (k == (size_t)-1 || k == (size_t)-2 || k == 0) {
-      luaL_addchar(&b, s[i]);
-      i++;
-      memset(&st, 0, sizeof st);
-      continue;
-    }
-    wint_t c = m == 'u' ? towupper(w) : m == 'l' ? towlower(w) : (iswupper(w) ? towlower(w) : towupper(w));
-    char o[MB_LEN_MAX];
-    mbstate_t so;
-    memset(&so, 0, sizeof so);
-    size_t e = wcrtomb(o, (wchar_t)c, &so);
-    if (e == (size_t)-1)
-      luaL_addlstring(&b, s + i, k);
-    else
-      luaL_addlstring(&b, o, e);
-    i += k;
-  }
-  if (x)
-    uselocale(old);
-  luaL_pushresult(&b);
-  return 1;
-}
-int tb_collate(const char *a, const char *b) {
-  const char *n = vp_getenv("LC_ALL");
-  if (!n || !*n)
-    n = vp_getenv("LC_COLLATE");
-  if (!n || !*n)
-    n = vp_getenv("LANG");
-  if (!n || !*n || !strcmp(n, "C") || !strcmp(n, "POSIX") || !strncmp(n, "C.", 2))
-    return strcmp(a, b);
-  locale_t x = tblocale(n);
-  if (!x)
-    return strcmp(a, b);
-  int r = strcoll_l(a, b, x);
-  return r ? r : strcmp(a, b);
-}
-static int l_coll(lua_State *L) {
-  const char *a = luaL_checkstring(L, 1), *b = luaL_checkstring(L, 2), *n = luaL_optstring(L, 3, "C");
-  locale_t x = tblocale(n);
-  if (!x) {
-    lua_pushinteger(L, strcmp(a, b));
-    return 1;
-  }
-  lua_pushinteger(L, strcoll_l(a, b, x));
-  return 1;
-}
-/* vp.strftime(fmt,t[,zone[,locale]]): C strftime in local time (bash's %(fmt)T: every specifier the C library knows);
-   with a zone (a TZ value, or false for TZ unset) in that zone instead of the process's (core/tz.c), %s then from t
-   itself (the C library's %s goes through mktime in the process's zone); names and %c/%x/%X in the LC_TIME of the
-   locale named (each thread keeps the last one it made), else C */
-#include "tz.h"
-static _Thread_local char timename[128]; // the last name that made a locale, in this thread
-static int l_strftime(lua_State *L) {
-  const char *ln = luaL_optstring(L, 4, 0);
-  locale_t lx = 0;
-  if (ln && *ln && strlen(ln) < sizeof timename) {
-    lx = lcache(LC_TIME_MASK | LC_CTYPE_MASK, ln);
-    /* a name no locale has: bash keeps the one it had (the last good one here, else the startup one) */
-    if (lx)
-      strcpy(timename, ln);
-    else
-      lx = lcache(LC_TIME_MASK | LC_CTYPE_MASK, *timename ? timename : "");
-  }
-  const char *f = luaL_checkstring(L, 1);
-  time_t t = (time_t)luaL_checkinteger(L, 2);
-  struct tm tm;
-  int zoned = !lua_isnoneornil(L, 3);
-  if (zoned ? tz_local(lua_isstring(L, 3) ? lua_tostring(L, 3) : NULL, t, &tm) : !localtm(&t, &tm)) {
-    lua_pushstring(L, "");
-    return 1;
-  }
-  /* %s (with any flags or width) is t itself in a job's zone: the C library's goes through mktime in the process's */
-  if (zoned && strchr(f, 's')) {
-    char *g = dsh_strftime_epoch(f, (long long)t, 0);
-    if (!g)
-      return luaL_error(L, "out of memory");
-    lua_pushstring(L, g);
-    free(g);
-    f = lua_tostring(L, -1);
-  }
-  if (!*f) {
-    lua_pushstring(L, "");
-    return 1;
-  }
-  const char *f2 = lua_pushfstring(L, "%s ", f);
-  size_t n = 256;
-  for (;;) {
-    char *b = malloc(n + 1);
-    if (!b)
-      return luaL_error(L, "out of memory");
-    b[0] = 'x';
-    b[1] = 0; /* f2: a trailing space tells an empty result from a short buffer */
-    size_t r = lx ? strftime_l(b, n, f2, &tm, lx) : strftime(b, n, f2, &tm);
-    if (r) {
-      lua_pushlstring(L, b, r - 1);
-      free(b);
-      return 1;
-    }
-    free(b);
-    if (n >= 65536) {
-      lua_pushstring(L, "");
-      return 1;
-    }
-    n *= 4;
-  }
-}
-/* vp.cfmt(spec,v): one printf conversion through C snprintf (any width or precision); spec checked by the caller.
-   An integer conversion takes a Lua integer, a floating one a number */
-/* ldfmt(spec, text): text read by strtold and formatted as a long double (printf's floating conversions, as bash
-   does them); second result: the value was out of range (ERANGE) */
-/* the LC_NUMERIC locale a shell's printf formats in, by name (nil or "": the process's), kept once made */
-static locale_t numloc(lua_State *L, int i) {
-  const char *nm = luaL_optstring(L, i, "");
-  return *nm ? lcache(LC_NUMERIC_MASK, nm) : (locale_t)0;
-}
-/* radix(locale): that locale's decimal point */
-static int l_radix(lua_State *L) {
-  locale_t lc = numloc(L, 1);
-  lua_pushstring(L, lc ? nl_langinfo_l(RADIXCHAR, lc) : ".");
-  return 1;
-}
-/* wprint(code, locale): whether the character prints in that LC_CTYPE (iswprint), the locale kept once made */
-static int l_wprint(lua_State *L) {
-  lua_Integer c = luaL_checkinteger(L, 1);
-  const char *nm = luaL_checkstring(L, 2);
-  locale_t lc = lcache(LC_CTYPE_MASK, nm);
-  if (!lc) {
-    lua_pushnil(L);
-    return 1;
-  }
-  lua_pushboolean(L, iswprint_l((wint_t)c, lc));
-  return 1;
-}
-/* ldfmt and cfmt: the format is made, and the result's room taken, as Lua strings (no stack array sized by the
-   spec, no allocation outside the state's accounting); the locale is switched only around the C calls, so that no
-   Lua error (out of memory) leaves it switched */
-static int l_ldfmt(lua_State *L) {
-  const char *sp = luaL_checkstring(L, 1);
-  const char *t = luaL_checkstring(L, 2);
-  size_t k = strlen(sp);
-  if (!k || !strchr("eEfFgGaA", sp[k - 1]))
-    return luaL_error(L, "ldfmt: bad conversion");
-  luaL_Buffer fb;
-  luaL_buffinit(L, &fb);
-  luaL_addlstring(&fb, sp, k - 1);
-  luaL_addchar(&fb, 'L');
-  luaL_addchar(&fb, sp[k - 1]);
-  luaL_pushresult(&fb);
-  const char *f2 = lua_tostring(L, -1);
-  if (!f2)
-    return 0;
-  locale_t lc = numloc(L, 3), olc = lc ? uselocale(lc) : (locale_t)0;
-  errno = 0;
-  long double v = strtold(t, 0);
-  int er = errno == ERANGE;
-  int n = snprintf(0, 0, f2, v);
-  if (lc)
-    uselocale(olc);
-  if (n < 0) {
-    errno = EOVERFLOW;
-    return err(L);
-  }
-  luaL_Buffer b;
-  char *o = luaL_buffinitsize(L, &b, (size_t)n + 1);
-  if (lc)
-    olc = uselocale(lc);
-  snprintf(o, (size_t)n + 1, f2, v);
-  if (lc)
-    uselocale(olc);
-  luaL_pushresultsize(&b, (size_t)n);
-  lua_pushboolean(L, er);
-  return 2;
-}
 /* vp.strerror(n): the text of an error number, glibc's on every C library (core/compat.c, linked over strerror) */
 static int l_strerror(lua_State *L) {
   lua_pushstring(L, strerror((int)luaL_checkinteger(L, 1)));
   return 1;
 }
-/* (the arguments checked before the locale is switched: an error raised in between would leave it switched; %a and %A
-   through dialectsh's own formatter, glibc's form on every C library) */
-static int l_cfmt(lua_State *L) {
-  const char *sp = luaL_checkstring(L, 1);
-  size_t k = strlen(sp);
-  char c = k ? sp[k - 1] : 0;
-  if (!k || !strchr("diouxXceEfFgGaA", c))
-    return luaL_error(L, "cfmt: bad conversion");
-  int in = strchr("diouxXc", c) != 0, ha = c == 'a' || c == 'A';
-  long long iv = 0;
-  double dv = 0;
-  if (in)
-    iv = (long long)luaL_checkinteger(L, 2);
-  else
-    dv = luaL_checknumber(L, 2);
-  const char *f2 = sp;
-  if (in) {
-    luaL_Buffer fb;
-    luaL_buffinit(L, &fb);
-    luaL_addlstring(&fb, sp, k - 1);
-    luaL_addstring(&fb, "ll");
-    luaL_addchar(&fb, c);
-    luaL_pushresult(&fb);
-    f2 = lua_tostring(L, -1);
-    if (!f2)
-      return 0;
-  }
-  locale_t lc = numloc(L, 3), olc = lc ? uselocale(lc) : (locale_t)0;
-  int n = in ? snprintf(0, 0, f2, iv) : ha ? dsh_fmt_a(0, 0, sp, dv) : snprintf(0, 0, f2, dv);
-  if (lc)
-    uselocale(olc);
-  if (n < 0) {
-    errno = EOVERFLOW;
-    return err(L);
-  }
-  luaL_Buffer b;
-  char *o = luaL_buffinitsize(L, &b, (size_t)n + 1);
-  if (lc)
-    olc = uselocale(lc);
-  if (in)
-    snprintf(o, (size_t)n + 1, f2, iv);
-  else if (ha)
-    dsh_fmt_a(o, (size_t)n + 1, sp, dv);
-  else
-    snprintf(o, (size_t)n + 1, f2, dv);
-  if (lc)
-    uselocale(olc);
-  luaL_pushresultsize(&b, (size_t)n);
-  return 1;
-}
-// the library (spec/01-architecture.md "The library"): every file of it is read here, and nowhere else. A development
-// build reads the files under libdir (DSH_LIB, else ../lib beside the binary), so an edit takes effect at once; a
-// release build (build.sh DSH_RELEASE=1) reads only the copy inside itself (core/embed.lst, core/mkembed.lua) under
-// LIBROOT, a path no file can have, and never looks at DSH_LIB: its runtime is part of the binary
-#ifndef DSH_RELEASE
-#define DSH_RELEASE 0
-#endif
-#define LIBROOT "/dev/null/dialectsh/lib"
-static char *slurp(const char *p, size_t *n);
-// path -> its name below the library root (libdir, LIBROOT in a release build) in nm, with . and .. resolved by name;
-// -1 outside the library (not below the root, or above it). *dir: it ends in / or a . or .. name, so it can name only
-// a directory. Both builds read through it, so a name means the same in both, and neither reads a file outside the
-// library
-static int libname(const char *p, char *nm, size_t cap, int *dir) {
-  const char *r = libdir_();
-  size_t k = strlen(r), o = 0;
-  while (k && r[k - 1] == '/')
-    k--;
-  if (strncmp(p, r, k) || (p[k] && p[k] != '/'))
-    return -1;
-  p += k;
-  *dir = 0;
-  while (*p) {
-    while (*p == '/')
-      p++;
-    if (!*p) {
-      *dir = 1;
-      break;
-    }
-    const char *e = p;
-    while (*e && *e != '/')
-      e++;
-    size_t l = (size_t)(e - p);
-    *dir = l <= 2 && p[0] == '.' && (l == 1 || p[1] == '.');
-    if (l == 2 && *dir) {
-      size_t s = o;
-      while (s > 0 && nm[s - 1] != '/')
-        s--;
-      if (o > s && !(o - s == 2 && nm[s] == '.' && nm[s + 1] == '.'))
-        o = s > 0 ? s - 1 : 0;
-      else {
-        if (o + 4 > cap)
-          return -1;
-        if (o)
-          nm[o++] = '/';
-        nm[o++] = '.';
-        nm[o++] = '.';
-      }
-    } else if (!*dir) {
-      if (o + l + 2 > cap)
-        return -1;
-      if (o)
-        nm[o++] = '/';
-      memcpy(nm + o, p, l);
-      o += l;
-    }
-    p = e;
-  }
-  nm[o] = 0;
-  return o >= 2 && nm[0] == '.' && nm[1] == '.' && (o == 2 || nm[2] == '/') ? -1 : 0;
-}
-#if DSH_RELEASE
-#define ZSTD_STATIC_LINKING_ONLY
-#include <zstd.h>
-#include <zstd_errors.h>
-// made by core/mkembed.lua: string literals of at most 4095 bytes (chunks), listed in order in dsh_libchunk: first
-// the dictionary's (dsh_libdictn of them), then each file's (first, nchunk). A file's first chunk starts with its
-// name (nlen bytes); its bytes are one zstd frame against the dictionary (zlen, the stored length), or as they are
-// (zlen 0: DSH_EMBEDZ=0, or not smaller)
-struct dsh_libchunk {
-  const char *p;
-  unsigned n;
-};
-struct dsh_libent {
-  unsigned first, nchunk, nlen, len, zlen;
-};
-extern const struct dsh_libchunk dsh_libchunk[];
-extern const unsigned dsh_libdictlen, dsh_libdictn;
-extern const struct dsh_libent dsh_libindex[];
-extern const unsigned dsh_libcount;
-#define LIBNAME(i) (dsh_libchunk[dsh_libindex[i].first].p)
-static int libcmp(const char *a, size_t la, unsigned i) {
-  size_t lb = dsh_libindex[i].nlen;
-  int r = memcmp(a, LIBNAME(i), la < lb ? la : lb);
-  return r ? r : la < lb ? -1 : la > lb;
-}
-// the index entry of a name, or -1
-static int libat(const char *nm) {
-  size_t l = strlen(nm);
-  unsigned a = 0, b = dsh_libcount;
-  while (a < b) {
-    unsigned m = a + (b - a) / 2;
-    int r = libcmp(nm, l, m);
-    if (!r)
-      return (int)m;
-    if (r < 0)
-      b = m;
-    else
-      a = m + 1;
-  }
-  return -1;
-}
-// whether a name is a directory: some file's name is it, a / and more
-static int libisdir(const char *nm) {
-  size_t l = strlen(nm);
-  if (!l)
-    return 1;
-  for (unsigned i = 0; i < dsh_libcount; i++) {
-    const char *q = LIBNAME(i);
-    if (dsh_libindex[i].nlen > l && q[l] == '/' && !memcmp(q, nm, l))
-      return 1;
-  }
-  return 0;
-}
-// the index entry of a library file, or -1 and errno as the file system would set it
-static int libfind(const char *p) {
-  char nm[PATH_MAX];
-  int dir;
-  if (libname(p, nm, sizeof nm, &dir)) {
-    errno = ENOENT;
-    return -1;
-  }
-  int i = libat(nm);
-  if (i >= 0 && !dir)
-    return i;
-  errno = i >= 0 ? ENOTDIR : libisdir(nm) ? EISDIR : ENOENT;
-  return -1;
-}
-// the dictionary, made on the first read of a compressed file and kept for the process (its chunks put together once,
-// copied into the DDict and let go; threads share the DDict, read only); a failure (no memory) leaves it to the next
-// read
-static _Atomic(ZSTD_DDict *) libdd;
-static pthread_mutex_t libddmu = PTHREAD_MUTEX_INITIALIZER;
-static const ZSTD_DDict *libddict(void) {
-  ZSTD_DDict *d = atomic_load(&libdd);
-  if (d)
-    return d;
-  pthread_mutex_lock(&libddmu);
-  d = atomic_load(&libdd);
-  if (!d) {
-    char *b = malloc(dsh_libdictlen + 1);
-    if (b) {
-      size_t o = 0;
-      for (unsigned k = 0; k < dsh_libdictn; k++) {
-        memcpy(b + o, dsh_libchunk[k].p, dsh_libchunk[k].n);
-        o += dsh_libchunk[k].n;
-      }
-      d = o == dsh_libdictlen ? ZSTD_createDDict(b, o) : 0;
-      free(b);
-      atomic_store(&libdd, d);
-    }
-  }
-  pthread_mutex_unlock(&libddmu);
-  return d;
-}
-// a file's bytes into b (len+1 bytes): its chunks fed one after another to the decompressor, or copied when stored.
-// 0, or an errno
-static int libunpack(const struct dsh_libent *e, char *b) {
-  const struct dsh_libchunk *c = dsh_libchunk + e->first;
-  if (!e->zlen) {
-    size_t o = 0;
-    for (unsigned k = 0; k < e->nchunk; k++) {
-      size_t s = k ? 0 : e->nlen, l = c[k].n - s;
-      if (o + l > e->len)
-        return EIO;
-      memcpy(b + o, c[k].p + s, l);
-      o += l;
-    }
-    return o == e->len ? 0 : EIO;
-  }
-  const ZSTD_DDict *dd = libddict();
-  if (!dd)
-    return ENOMEM;
-  ZSTD_DCtx *dc = ZSTD_createDCtx();
-  if (!dc)
-    return ENOMEM;
-  // the whole output is one buffer that stays put, so zstd writes into it and keeps no window of its own
-  size_t r = ZSTD_DCtx_refDDict(dc, dd);
-  if (!ZSTD_isError(r))
-    r = ZSTD_DCtx_setParameter(dc, ZSTD_d_stableOutBuffer, 1);
-  ZSTD_outBuffer ob = {b, (size_t)e->len + 1, 0};
-  int bad = 0;
-  // r is 0 once the frame has ended: input after that, or output past len (the buffer full), is a bad file
-  for (unsigned k = 0; k < e->nchunk && !ZSTD_isError(r) && !bad; k++) {
-    size_t s = k ? 0 : e->nlen;
-    ZSTD_inBuffer ib = {c[k].p + s, c[k].n - s, 0};
-    while (ib.pos < ib.size) {
-      r = ZSTD_decompressStream(dc, &ob, &ib);
-      if (ZSTD_isError(r) || !r || ob.pos == ob.size)
-        break;
-    }
-    if (!ZSTD_isError(r) && (ob.pos == ob.size || (!r && (ib.pos < ib.size || k + 1 < e->nchunk))))
-      bad = 1;
-  }
-  ZSTD_freeDCtx(dc);
-  if (ZSTD_isError(r))
-    return ZSTD_getErrorCode(r) == ZSTD_error_memory_allocation ? ENOMEM : EIO;
-  return !bad && r == 0 && ob.pos == e->len ? 0 : EIO;
-}
-#else
-// the file on disk a library name is (a trailing / kept, so a file named as a directory fails), or -1 outside the
-// library
-static int libpath(const char *p, char *f, size_t cap) {
-  char nm[PATH_MAX];
-  int dir;
-  if (libname(p, nm, sizeof nm, &dir)) {
-    errno = ENOENT;
-    return -1;
-  }
-  const char *r = libdir_();
-  size_t k = strlen(r);
-  while (k && r[k - 1] == '/')
-    k--;
-  int n = snprintf(f, cap, "%.*s/%s%s", (int)k, r, nm, dir && *nm ? "/" : "");
-  if (n < 0 || (size_t)n >= cap) {
-    errno = ENAMETOOLONG;
-    return -1;
-  }
-  return 0;
-}
-#endif
-// a library file's bytes: *own is what to free (0 for a file stored as it is); 0 and errno when there is none. An
-// embedded file is decompressed into a buffer of its own on each read, with a context of its own, so the helper
-// threads may read at the same time
-static const char *libget(const char *p, size_t *n, char **own) {
-  *own = 0;
-#if DSH_RELEASE
-  int i = libfind(p);
-  if (i < 0)
-    return 0;
-  const struct dsh_libent *e = &dsh_libindex[i];
-  *n = e->len;
-  // stored in one chunk: read in place
-  if (!e->zlen && e->nchunk == 1)
-    return dsh_libchunk[e->first].p + e->nlen;
-  char *b = malloc((size_t)e->len + 1);
-  if (!b) {
-    errno = ENOMEM;
-    return 0;
-  }
-  int er = libunpack(e, b);
-  if (er) {
-    free(b);
-    errno = er;
-    return 0;
-  }
-  *own = b;
-  return b;
-#else
-  // (slurp refuses what is not a regular file: here, a directory)
-  char f[PATH_MAX];
-  if (libpath(p, f, sizeof f))
-    return 0;
-  char *b = slurp(f, n);
-  if (!b && errno == EINVAL)
-    errno = EISDIR;
-  *own = b;
-  return b;
-#endif
-}
-// whether a library file is there, without reading it
-static int libhas(const char *p) {
-#if DSH_RELEASE
-  return libfind(p) >= 0;
-#else
-  char f[PATH_MAX];
-  struct stat st;
-  return !libpath(p, f, sizeof f) && stat(f, &st) == 0 && S_ISREG(st.st_mode) && access(f, R_OK) == 0;
-#endif
-}
-// (a library file that could not be read for want of memory is a memory error, as one in Lua: never "cannot open")
-static int libfail(lua_State *L, const char *p) {
-  int e = errno;
-  if (e == ENOMEM) {
-    lua_pushliteral(L, "not enough memory");
-    return lua_error(L);
-  }
-  luaL_pushfail(L);
-  lua_pushfstring(L, "cannot open %s: %s", p, strerror(e));
-  return 2;
-}
-// what a seam call holds while it makes Lua values (a malloc'd file, an open directory): a memory error there leaves
-// it to the collector, not leaked
-typedef struct {
-  void *p;
-  int dir;
-} Libheld;
-static int libheld_gc(lua_State *L) {
-  Libheld *h = lua_touserdata(L, 1);
-  if (h->p) {
-    if (h->dir)
-      closedir(h->p);
-    else
-      free(h->p);
-    h->p = 0;
-  }
-  return 0;
-}
-static Libheld *libhold(lua_State *L) {
-  Libheld *h = lua_newuserdatauv(L, sizeof *h, 0);
-  h->p = 0;
-  h->dir = 0;
-  if (luaL_newmetatable(L, "dsh.libheld")) {
-    lua_pushcfunction(L, libheld_gc);
-    lua_setfield(L, -2, "__gc");
-  }
-  lua_setmetatable(L, -2);
-  return h;
-}
-// vp.libread(path) -> the bytes of a library file, or nil, message
-static int l_libread(lua_State *L) {
-  const char *p = ckstr(L, 1);
-  Libheld *h = libhold(L);
-  size_t n;
-  char *own;
-  const char *s = libget(p, &n, &own);
-  h->p = own;
-  if (!s)
-    return libfail(L, p);
-  lua_pushlstring(L, s, n);
-  h->p = 0;
-  free(own);
-  return 1;
-}
-// vp.libload(path [, env]) -> what loadfile(path, "t", env) gives, for a library file
-static int l_libload(lua_State *L) {
-  const char *p = ckstr(L, 1);
-  int env = !lua_isnoneornil(L, 2);
-  Libheld *h = libhold(L);
-  const char *cn = lua_pushfstring(L, "@%s", p);
-  size_t n;
-  char *own;
-  const char *s = libget(p, &n, &own);
-  h->p = own;
-  if (!s)
-    return libfail(L, p);
-  int r = luaL_loadbufferx(L, s, n, cn, "t");
-  h->p = 0;
-  free(own);
-  if (r != LUA_OK) {
-    luaL_pushfail(L);
-    lua_insert(L, -2);
-    return 2;
-  }
-  if (env) {
-    lua_pushvalue(L, 2);
-    if (!lua_setupvalue(L, -2, 1))
-      lua_pop(L, 1);
-  }
-  return 1;
-}
-// vp.liblist(dir) -> the names in a directory of the library (no order, no . or ..), or nil, message
-static int l_liblist(lua_State *L) {
-  const char *d = ckstr(L, 1);
-  int k = 0;
-#if DSH_RELEASE
-  char nm[PATH_MAX];
-  int dir;
-  if (libname(d, nm, sizeof nm, &dir)) {
-    errno = ENOENT;
-    return libfail(L, d);
-  }
-  if (libat(nm) >= 0) {
-    errno = ENOTDIR;
-    return libfail(L, d);
-  }
-  size_t l = strlen(nm);
-  lua_newtable(L);
-  for (unsigned i = 0; i < dsh_libcount; i++) {
-    const char *q = LIBNAME(i);
-    size_t ql = dsh_libindex[i].nlen;
-    if (l && (ql <= l + 1 || memcmp(q, nm, l) || q[l] != '/'))
-      continue;
-    if (l) {
-      q += l + 1;
-      ql -= l + 1;
-    }
-    const char *sl = memchr(q, '/', ql);
-    // a subdirectory: its name once (its files are together, in byte order); not .., the way up to the scripts beside
-    // lib
-    if (sl) {
-      ql = (size_t)(sl - q);
-      if (ql == 2 && q[0] == '.' && q[1] == '.')
-        continue;
-      lua_rawgeti(L, -1, k);
-      int dup = k && lua_rawlen(L, -1) == ql && !memcmp(lua_tostring(L, -1), q, ql);
-      lua_pop(L, 1);
-      if (dup)
-        continue;
-    }
-    lua_pushlstring(L, q, ql);
-    lua_rawseti(L, -2, ++k);
-  }
-  if (!k) {
-    lua_pop(L, 1);
-    errno = ENOENT;
-    return libfail(L, d);
-  }
-#else
-  char f[PATH_MAX];
-  if (libpath(d, f, sizeof f))
-    return libfail(L, d);
-  Libheld *h = libhold(L);
-  DIR *D = opendir(f);
-  struct dirent *e;
-  if (!D)
-    return libfail(L, d);
-  h->p = D;
-  h->dir = 1;
-  lua_newtable(L);
-  while ((e = readdir(D)))
-    if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..")) {
-      lua_pushstring(L, e->d_name);
-      lua_rawseti(L, -2, ++k);
-    }
-  h->p = 0;
-  closedir(D);
-#endif
-  return 1;
-}
-// vp.libhas(path) -> whether a library file is there (no read)
-static int l_libhas(lua_State *L) {
-  lua_pushboolean(L, libhas(ckstr(L, 1)));
-  return 1;
-}
-// vp.libembedded() -> whether the library is the copy inside the binary (a release build)
-static int l_libembedded(lua_State *L) {
-  lua_pushboolean(L, DSH_RELEASE);
-  return 1;
-}
+// ---------- (the library loader: core/vp_lib.c)
 static int l_ccalls(lua_State *L);
 static const luaL_Reg F[] = {{"settle", l_settle},
                              {"ccalls", l_ccalls},
-                             {"strftime", l_strftime},
-                             {"cfmt", l_cfmt},
+                             {"strftime", vpl_strftime},
+                             {"cfmt", vpl_cfmt},
                              {"strerror", l_strerror},
-                             {"ldfmt", l_ldfmt},
-                             {"radix", l_radix},
-                             {"wprint", l_wprint},
-                             {"coll", l_coll},
-                             {"ctype", l_ctype},
-                             {"codeset", l_codeset},
-                             {"wcase", l_wcase},
+                             {"ldfmt", vpl_ldfmt},
+                             {"radix", vpl_radix},
+                             {"wprint", vpl_wprint},
+                             {"coll", vpl_coll},
+                             {"ctype", vpl_ctype},
+                             {"codeset", vpl_codeset},
+                             {"wcase", vpl_wcase},
                              {"pipe", l_pipe},
                              {"utilproc", l_utilproc},
                              {"save", l_save},
@@ -10089,7 +8284,7 @@ static const luaL_Reg F[] = {{"settle", l_settle},
                              {"trapmask", l_trapmask},
                              {"ignored", l_ignored},
                              {"waitany", l_waitany},
-                             {"realpath", l_realpath},
+                             {"realpath", vpl_realpath},
                              {"read", l_read},
                              {"seek", l_seek},
                              {"readline", l_readline},
@@ -10114,25 +8309,25 @@ static const luaL_Reg F[] = {{"settle", l_settle},
                              {"rlapply", l_rlapply},
                              {"started", l_started},
                              {"chunk", l_chunk},
-                             {"sha256", l_sha256},
-                             {"xxh64", l_xxh64},
-                             {"ccmem", l_ccmem},
-                             {"ccdir", l_ccdir},
-                             {"ccread", l_ccread},
-                             {"ccwrite", l_ccwrite},
+                             {"sha256", vpl_sha256},
+                             {"xxh64", vpl_xxh64},
+                             {"ccmem", vpl_ccmem},
+                             {"ccdir", vpl_ccdir},
+                             {"ccread", vpl_ccread},
+                             {"ccwrite", vpl_ccwrite},
                              {"kill", l_kill},
-                             {"stat", l_stat},
-                             {"access", l_access},
-                             {"isatty", l_isatty},
-                             {"isnetconn", l_isnetconn},
-                             {"fnmatch", l_fnmatch},
-                             {"regex", l_regex},
-                             {"readdir", l_readdir},
+                             {"stat", vpl_stat},
+                             {"access", vpl_access},
+                             {"isatty", vpl_isatty},
+                             {"isnetconn", vpl_isnetconn},
+                             {"fnmatch", vpl_fnmatch},
+                             {"regex", vpl_regex},
+                             {"readdir", vpl_readdir},
                              {"rusage", l_rusage},
-                             {"glob", l_glob},
-                             {"now", l_now},
-                             {"wall", l_wall},
-                             {"localoff", l_localoff},
+                             {"glob", vpl_glob},
+                             {"now", vpl_now},
+                             {"wall", vpl_wall},
+                             {"localoff", vpl_localoff},
                              {"realtrap", l_realtrap},
                              {"sleep", l_sleep},
                              {"poll", l_poll},
@@ -10180,11 +8375,11 @@ static const luaL_Reg F[] = {{"settle", l_settle},
                              {"openheld", l_openheld},
                              {"execrec", l_execrec},
                              {"reopen", l_reopen},
-                             {"libread", l_libread},
-                             {"libload", l_libload},
-                             {"liblist", l_liblist},
-                             {"libhas", l_libhas},
-                             {"libembedded", l_libembedded},
+                             {"libread", vpl_libread},
+                             {"libload", vpl_libload},
+                             {"liblist", vpl_liblist},
+                             {"libhas", vpl_libhas},
+                             {"libembedded", vpl_libembedded},
                              {"takeheld", l_takeheld},
                              {"applets", l_applets},
                              {0, 0}};
@@ -10194,7 +8389,7 @@ static int l_open(lua_State *L) {
   lua_setfield(L, -2, "MISSING");
   lua_pushboolean(L, GLOBDOT);
   lua_setfield(L, -2, "GLOBDOT");
-  lua_pushcfunction(L, l_xtype);
+  lua_pushcfunction(L, vp_l_xtype);
   lua_setfield(L, -2, "xtype");
   return 1;
 }
@@ -10315,6 +8510,15 @@ int vp_system(const char *c) {
   int r = id < 0 ? 127 : vp_waitid(id);
   return r << 8;
 }
+// a popen "w" stream's write is under way (d 1) or over (d -1): onpipe leaves its EPIPE to it (core/vp_popw.c)
+void vp_pipew(int d) {
+  if (vp_cur)
+    vp_cur->pipew += d;
+}
+void vp_popwclosed(int fd) {
+  if (vp_cur)
+    delint(fd);
+}
 FILE *vp_popen(const char *c, const char *m) {
   int p[2];
   if (pipe2(p, O_CLOEXEC))
@@ -10333,7 +8537,7 @@ FILE *vp_popen(const char *c, const char *m) {
     errno = lasterr;
     return 0;
   }
-  FILE *f = fdopen(mine, m);
+  FILE *f = rd ? fdopen(mine, m) : vp_popw(mine);
   if (!f) {
     delint(mine);
     close(mine);
@@ -10371,40 +8575,12 @@ static void onpipe(int s, siginfo_t *si, void *u) {
     return;
   } /* sent from outside, not our own write: a signal for the shell (L14) */
   Vp *v = vp_cur;
-  if (v && v->kind == K_APPLET && !v->closing && !v->mask && !(v->trapmask >> SIGPIPE & 1)) {
+  if (v && v->kind == K_APPLET && !v->closing && !v->mask && !v->pipew && !(v->trapmask >> SIGPIPE & 1)) {
     v->closing = 1;
     v->status = 141;
     v->sigd = SIGPIPE;
     longjmp(v->jb, 1);
   }
-}
-// a whole regular file, or nothing (no memory for it: ENOMEM, not EIO)
-static char *slurp(const char *p, size_t *n) {
-  int fd = open(p, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
-  struct stat s;
-  if (fd < 0)
-    return 0;
-  if (fstat(fd, &s) || !S_ISREG(s.st_mode)) {
-    close(fd);
-    errno = EINVAL;
-    return 0;
-  }
-  char *b = malloc((size_t)s.st_size + 1);
-  size_t k = 0;
-  ssize_t r = 0;
-  if (b)
-    while (k < (size_t)s.st_size && ((r = read(fd, b + k, s.st_size - k)) > 0 || (r < 0 && errno == EINTR)))
-      if (r > 0)
-        k += r;
-  int e = errno;
-  close(fd);
-  if (!b || k != (size_t)s.st_size) {
-    free(b);
-    errno = !b ? ENOMEM : r < 0 ? e : EIO;
-    return 0;
-  }
-  *n = k;
-  return b;
 }
 // no memory while the shell starts (the runtime compiled, the first state made): said plainly, status 2 (bash's
 // xmalloc failure), never a crash or an internal error (W7-43: ulimit -v about 20 MiB)
@@ -10433,7 +8609,7 @@ static int dumper(lua_State *L, const void *p, size_t n, void *u) {
   bootlen += n;
   return 0;
 }
-static const char *libdir_(void) {
+const char *vp_libdir(void) {
   return libdir ? libdir : ".";
 }
 // the runtime is compiled once per process, when the first Lua state is made: a plain `--applet` never needs it
@@ -10441,10 +8617,10 @@ static void loadboot(void) {
   if (boot)
     return; /* a child strand got its parent's */
   char pb[4096];
-  snprintf(pb, sizeof pb, "%s/runtime.lua", libdir_());
+  snprintf(pb, sizeof pb, "%s/runtime.lua", vp_libdir());
   size_t n;
   char *own;
-  const char *src = libget(pb, &n, &own);
+  const char *src = vp_libget(pb, &n, &own);
   if (!src) {
     if (errno == ENOMEM)
       startnomem();
@@ -10498,11 +8674,11 @@ static void *precomp(void *a) {
   lua_State *T = luaL_newstate();
   for (; *fs; fs++) {
     char pth[PATH_MAX];
-    snprintf(pth, sizeof pth, "%s/%s", libdir_(), *fs);
+    snprintf(pth, sizeof pth, "%s/%s", vp_libdir(), *fs);
     Dbuf d = {0, 0};
     size_t sn;
     char *own;
-    const char *src = T ? libget(pth, &sn, &own) : 0;
+    const char *src = T ? vp_libget(pth, &sn, &own) : 0;
     char cn[PATH_MAX + 1];
     snprintf(cn, sizeof cn, "@%s", pth);
     if (!src || luaL_loadbufferx(T, src, sn, cn, "t") || lua_dump(T, dwrite, &d, 0)) {
@@ -10538,7 +8714,7 @@ static void precompile(void) {
     pthread_mutex_lock(&chmu);
     for (const char *const *f = gs[g]; *f; f++) {
       char pth[PATH_MAX];
-      snprintf(pth, sizeof pth, "%s/%s", libdir_(), *f);
+      snprintf(pth, sizeof pth, "%s/%s", vp_libdir(), *f);
       int i = chadd(pth);
       if (i >= 0) {
         chk[i].p = 1;
@@ -10563,7 +8739,7 @@ static void precompile(void) {
           int own = 0;
           for (const char *const *f = gs[g]; *f; f++) {
             char pth[PATH_MAX];
-            snprintf(pth, sizeof pth, "%s/%s", libdir_(), *f);
+            snprintf(pth, sizeof pth, "%s/%s", vp_libdir(), *f);
             own |= !strcmp(chk[i].k, pth);
           }
           if (own) {
@@ -10647,6 +8823,7 @@ int main(int c, char **v) {
     const char *t = getenv("DSH_TESTNOMEM");
     nomemrec = t && !strcmp(t, "record");
     nomemcode = t && !strcmp(t, "code");
+    nomemintern = t && !strcmp(t, "intern");
   }
 #endif
   sem_init(&sigsem, 0, 0);
@@ -10761,7 +8938,7 @@ int main(int c, char **v) {
     const char *p = getenv("DSH_POLICY");
     if (p && *p) {
       policypath = realpath(p, 0);
-      policy = policypath ? slurp(policypath, &policylen) : 0;
+      policy = policypath ? vp_slurp(policypath, &policylen) : 0;
       if (!policy) {
         fprintf(stderr, "dialectsh: policy %s: %s\n", p, strerror(errno));
         _exit(125);
@@ -10803,8 +8980,8 @@ int main(int c, char **v) {
     const char *nm = o ? v[2] : bn;
     const Applet *a = aplt(nm);
     char lp[4096];
-    snprintf(lp, sizeof lp, "%s/cmd/%s.lua", libdir_(), nm);
-    if (a && (!libhas(lp) || (o && v[1][8]))) {
+    snprintf(lp, sizeof lp, "%s/cmd/%s.lua", vp_libdir(), nm);
+    if (a && (!vp_libhas(lp) || (o && v[1][8]))) {
       utilproc = 1;
       Vp *k = vnew(K_APPLET);
       if (!k) {

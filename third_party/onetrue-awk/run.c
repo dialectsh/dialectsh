@@ -2143,9 +2143,13 @@ static void appu_tz_pop(int pushed)
 		tzset();
 }
 
-/* strftime([fmt [, ts [, utc]]]): gawk and mawk; no format = mawk's "%c" (Debian's default awk) */
+/* strftime([fmt [, ts [, utc]]]): gawk and mawk; no format = gawk's "%a %b %e %H:%M:%S %Z %Y". dialectsh: names and
+ * %c %x %X %r %p in the LC_TIME of awk's environment, read at the first call, as gawk (core/tz.c vp_timelocale; the C
+ * locale with another C library than glibc) */
 static char *appu_strftime(const char *fmt, time_t t, int utc)
 {
+	static int timeset;
+	static locale_t timeloc;
 	struct tm tm, *tp;
 	size_t sz = 256, n;
 	char *buf;
@@ -2156,10 +2160,16 @@ static char *appu_strftime(const char *fmt, time_t t, int utc)
 		appu_tz_pop(pushed);
 		return tostring("");
 	}
+#if DSH_LOCALE
+	if (!timeset) {
+		timeset = 1;
+		timeloc = vp_timelocale();
+	}
+#endif
 	for (;;) {	/* the zone stays set while formatting: %Z, %z and %s read it */
 		if ((buf = (char *) malloc(sz)) == NULL)
 			FATAL("out of memory in strftime");
-		n = strftime(buf, sz, fmt, &tm);
+		n = timeloc ? strftime_l(buf, sz, fmt, &tm, timeloc) : strftime(buf, sz, fmt, &tm);
 		if (n > 0 || sz >= 1024 * 1024)
 			break;
 		free(buf);	/* too small (or an empty result: give up at 1 MiB) */
@@ -2351,7 +2361,7 @@ Cell *bltin(Node **a, int n)	/* builtin functions. a[0] is type, a[1] is arg lis
 				nextarg = nextarg->nnext;
 			}
 		}
-		buf = appu_strftime(fmt != NULL ? fmt : "%c", ts, utc);
+		buf = appu_strftime(fmt != NULL ? fmt : "%a %b %e %H:%M:%S %Z %Y", ts, utc);
 		free(fmt);
 		tempfree(x);
 		x = gettemp();

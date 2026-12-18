@@ -25,11 +25,19 @@ local function litmax(n) if math.type(n) ~= "integer" or n == math.mininteger th
 local CHUNK = 50                                -- values per literal call (even: maps are key, value)
 local function set(s) local t = {} for w in s:gmatch("%S+") do t[w] = true end return t end
 local ANSWER = set"text lines stream status ok result"   -- the methods of a command block that give its answer
+-- a condition that is a command block without a verb (if (run { test … }), also in parentheses, which decide nothing):
+-- its output is never a Boolean, so its own answer is named (D29) -> position, message; else nil
+local function condcmd(c)
+  while c.k == "paren" do c = c.e end
+  if c.k ~= "block" or not c.L.commands then return end
+  for _, x in ipairs(c.chain) do if ANSWER[x.n] or x.n == "start" or x.n == "run" then return end end
+  return c.b.at, "a condition needs a Boolean, and " .. c.b.name .. " { … } gives the command's output as text: to test whether the command " ..
+    "succeeds write " .. c.b.name .. " { … }.ok()" end
 -- what a block's value is, when the block says (b.kind), and the methods of those kinds: a method that cannot exist is an
 -- error before the script runs (redesign/sublanguages.md 3). Kept equal to the runtime's tables by t/dsh/blocks.lua.
 local ANY = "toString toJson let also"
 local KINDM = {
-  string = set(ANY .. " prependIndent zstd gzip parseCsv parseCsvRows toEpoch toEpochLocal toRational lastIndexOf bytes toBytes fromHex reversed contains endsWith format indexOf isBlank isEmpty isNotEmpty lines lowercase padEnd padStart parseJson repeat replace replaceFirst split startsWith substring substringBefore substringAfter substringBeforeLast substringAfterLast toRegex compareTo matches toLong toDoubleOrNull isNotBlank isNullOrEmpty isNullOrBlank ifEmpty ifBlank toList first last trimStart trimEnd removePrefix removeSuffix removeSurrounding take drop takeLast dropLast toDouble toInt toIntOrNull trim uppercase toBase64 toBase64Url fromBase64 fromBase64Url toHex crc32 parseJsonLines md5 sha1 sha256 sha512"),
+  string = set(ANY .. " prependIndent zstd gzip parseCsv parseCsvRows toEpoch toEpochLocal toRational lastIndexOf bytes toBytes fromHex reversed contains endsWith format indexOf isBlank isEmpty isNotEmpty lines lowercase padEnd padStart parseJson repeat replace replaceFirst split startsWith substring substringBefore substringAfter substringBeforeLast substringAfterLast toRegex compareTo matches toLong toDoubleOrNull isNotBlank isNullOrEmpty isNullOrBlank ifEmpty ifBlank toList first last trimStart trimEnd removePrefix removeSuffix removeSurrounding take drop takeLast dropLast toDouble toInt toIntOrNull trim uppercase toAscii toBase64 toBase64Url fromBase64 fromBase64Url toHex crc32 parseJsonLines md5 sha1 sha256 sha512"),
   list = set(ANY .. " toCsv isEmpty isNotEmpty first last firstOrNull get add addAll removeAt removeLast clear contains indexOf map mapIndexed filter forEach forEachIndexed any all count find sum sumOf max min maxBy minBy joinToString sortedDescending sortedByDescending groupBy associateBy associateWith fold reduce flatMap flatten zip none partition chunked mapNotNull filterNotNull filterNot associate remove removeAll removeIf retainAll slice plus minus toMutableList takeLast dropLast getOrNull subList windowed asSequence distinctBy average maxOrNull minOrNull maxByOrNull minByOrNull isNullOrEmpty ifEmpty reversed sorted sortedBy take drop withIndex toList distinct random shuffled shuffle sortedWith sortWith sort sortBy sortDescending toJsonLines"),
   regex = set(ANY .. " find findAll containsMatchIn matches replace replaceFirst split"),
   integer = set(ANY .. " compareTo toInt toDouble toLong roundToInt roundToLong coerceIn coerceAtLeast coerceAtMost floorDiv mod decimal utcText localText offsetText"), Boolean = set(ANY)}
@@ -143,90 +151,16 @@ local function copied(o, m)
     return "subList(a, b) gives a new list, so ." .. m .. "() would change only that copy (in Kotlin it is a view of the list); change the list itself: xs.removeAt(i), xs[i] = …, or make a new one: xs.take(a) + xs.drop(b)" end
   if o.k == "get" and VIEWS[o.m] then
     return "." .. o.m .. " gives a new list, so ." .. m .. "() would change only that copy, not the map (in Kotlin it is a view of the map); change the map: " .. VIEWS[o.m] end end
-local KOTLINNAME = {}
--- Java's names
-for n in ("LocalDate LocalDateTime LocalTime Instant Duration ZonedDateTime DateTimeFormatter"):gmatch("%S+") do KOTLINNAME[n] = "a time in dialectsh script is a number of seconds since 1970 UTC: now(), \"2026-11-29T10:15:00Z\".toEpoch(), t.utcText(\"%Y-%m-%d\"), t.localText(); a duration is a difference of seconds" end
-KOTLINNAME.Optional = "a value that may be missing is null in dialectsh script: x ?: default, x?.let { … }"
-KOTLINNAME.Files = "files are Files: File(p).readText(), File(p).lineSequence(), File(p).writeText(s), File(p).copyTo(q)"
-KOTLINNAME.Path, KOTLINNAME.Paths = "dialectsh script has no Path: File(p) is the path and its IO, File(\"a\") / \"b\" joins", "dialectsh script has no Path: File(p) is the path and its IO, File(\"a\") / \"b\" joins"
-KOTLINNAME.Integer = "s.toInt() reads an integer (toIntOrNull() gives null for bad text); the largest integer is 9223372036854775807"
-KOTLINNAME.switch = "dialectsh script's switch is when (x) { 1 -> … ; in 2..3 -> … ; else -> … }"
--- $HOME, $PATH: an upper-case name that is not declared is most likely the environment
+-- names from Kotlin, Java and Python that dialectsh script spells another way: the hints of D5 (lib/pure/kotlinname.lua)
+local KOTLINNAME = require("kotlinname")
 local STMT0 = set"val var fun if else for while do try catch finally return throw when in is as"
-local SHWORDS = set"ls echo cat grep cd rm mkdir cp mv find git make curl wc head tail sort touch chmod tar sed awk printf test"   -- commands written as code
--- more commands a line of shell starts with: with SHWORDS, a line "head -n 5 app.log" is told as a command (blind test 171)
-local SHMORE = set"uniq cut tr du df jq xargs diff cmp tee nl paste comm basename dirname realpath readlink ln stat gzip gunzip zcat xz unzip zip sha256sum md5sum seq pwd rmdir rsync ssh scp wget python3 python node npm cargo docker kubectl tac rev fold column split csplit od xxd hexdump strings ps pgrep pkill du sqlite3 ip ping"
--- a line that looks like a shell command (a command's name, then a word, an option or a path): the run { } it wants, else nil
-local function SHLINE(src, at)
-  local w, rest = match(src, "^([%a_][%w_]*)[ \t]+([^\n]*)", at)
-  if not w then w, rest = match(src, "^([%a_][%w_]*)[ \t]*\n", at) or match(src, "^([%a_][%w_]*)[ \t]*$", at), "" end
-  if not w or not (SHWORDS[w] or SHMORE[w]) then return end
-  if rest ~= "" and not match(rest, "^[%-+%w_%./~\"'$*]") then return end
-  if match(rest, "^[%w_]+%s*[=(]") or match(rest, "^in%s") then return end
-  for _, d in ipairs{"val%s+" .. w .. "[^%w_]", "var%s+" .. w .. "[^%w_]", "fun%s+" .. w .. "[^%w_]", "for%s*%(%s*" .. w .. "[^%w_]", "{%s*" .. w .. "%s*%->"} do if find(src, d) then return end end
-  local line = (w .. (rest ~= "" and " " .. rest or "")):gsub("%s+$", "")
-  if #line > 60 then line = (match(sub(line, 1, 58), "^(.*%S)%s") or sub(line, 1, 57)) .. " …" end
-  return "this looks like a shell command; write run { " .. line .. " }" end
-local function ENVLIKE(n) return match(n, "^%u[%u%d_]+$") and "; the environment is env." .. n .. " (in a command ${env." .. n .. "})"
-  or SHWORDS[n] and "; a command in dialectsh script is run { " .. n .. " … }" or "" end
-for n in ("listOf mutableListOf arrayListOf emptyList arrayOf"):gmatch("%S+") do KOTLINNAME[n] = "a list is written [1, 2] (or [] when empty), and can always be changed" end
-for n in ("mapOf mutableMapOf hashMapOf linkedMapOf emptyMap"):gmatch("%S+") do KOTLINNAME[n] = "a map is written [a: 1, \"b c\": 2] (or [:] when empty), and can always be changed" end
-for n in ("setOf mutableSetOf hashSetOf emptySet"):gmatch("%S+") do KOTLINNAME[n] = "dialectsh script has no sets: a list with .distinct(), or the keys of a map" end
-KOTLINNAME.maxOf, KOTLINNAME.minOf = "write max(a, b), or xs.max() for a list", "write min(a, b), or xs.min() for a list"
-KOTLINNAME.Pair, KOTLINNAME.Triple = "dialectsh script has no pairs: a list [a, b] destructures as val (x, y) = …", "a list [a, b, c] destructures as val (x, y, z) = …"
-KOTLINNAME.error = "write throw \"message\""
-KOTLINNAME.fail, KOTLINNAME.die = KOTLINNAME.error, KOTLINNAME.error
-KOTLINNAME.require, KOTLINNAME.check = "write assert(condition, \"message\")", "write assert(condition, \"message\")"
-KOTLINNAME.readLine = "the script's own input is stdin: for (line in stdin) { … } as it comes, stdin.text() all of it; a command's lines: run { … }.lines()"
-KOTLINNAME.File = "a file is File(path): readText(), lineSequence(), writeText(s), listFiles(), walk()"
-KOTLINNAME.parseInt, KOTLINNAME.parseFloat, KOTLINNAME.Number = "write s.toInt() (digits and a sign only)", "write s.toDouble(), or s.toRational() for an exact number", "write s.toRational() (exact), s.toInt() or s.toDouble()"
-KOTLINNAME.sprintf, KOTLINNAME.printf = "write \"%-20s %5d\".format(a, b)", "write print(\"%-20s %5d\\n\".format(a, b)); a command is run { printf … }"
-KOTLINNAME.console, KOTLINNAME.JSON = "write println(…), or eprintln(…) for standard error", "text to a value is s.parseJson(), a value to text x.toJson()"
-KOTLINNAME.Object, KOTLINNAME.Promise = "a map has m.keys, m.values and m.entries", "jobs run side by side: val j = run { … }.start(), then j.wait() or waitAny(jobs)"
-KOTLINNAME.Math = "abs, min, max, pow and ln are in the prelude: max(a, b); the rest is in math: math.sqrt(x), math.PI"
-KOTLINNAME.log = "write ln(x), math.log10(x) or math.log2(x); ln(x) / ln(b) for base b"
-KOTLINNAME.Thread = "sleep(seconds) pauses the script: sleep(0.25) for 250 ms"
-for n in ("launch runBlocking coroutineScope supervisorScope GlobalScope Dispatchers delay withTimeoutOrNull awaitAny Channel Flow flow actor produce"):gmatch("%S+") do KOTLINNAME[n] = "async tasks in dsh are async { }, t.await(), awaitAll(…), scope(limit = n) { }, withTimeout(s) { } and sleep(s); no threads, channels or flows" end
-KOTLINNAME.with = "dialectsh script has no receiver scopes: with(x) { … } is x.let { … } with the value named it (it.size, not size)"
-KOTLINNAME.withTimeoutOrNull = "write try { withTimeout(s) { … } } catch (e: Timeout) { null }"
+-- a line that looks like a shell command, and the hint of an unknown upper-case name (lib/pure/shline.lua)
+local SHL = require("shline")
+local SHWORDS, SHLINE, ENVLIKE = SHL.words, SHL.line, SHL.envlike
 -- Ktor's request builder (spec/16 §5.2): the block of http.get receives the response; request settings are options
 -- given only to a name unknown inside the trailing lambda of an http verb: url and headers are common names
 local KTORNAME = set"setBody parameter header headers bearerAuth basicAuth contentType url method timeout"
 local KTORHINT = "if this is Ktor's request builder: the block of http.get(u) { r -> … } receives the response; request settings are options: http.post(u, headers = [\"X-A\": \"1\"], body = …, query = [a: 1], bearer = t, basic = [user, password], contentType = …)"
-KOTLINNAME.System = "System.out.println(x) is println(x); env[\"NAME\"] reads the environment, exit(n) ends the script, now() gives the time (seconds since 1970, exact)"
-KOTLINNAME.String = "for String.format write \"%d\".format(x); for String.valueOf, x.toString()"
-KOTLINNAME.StringBuilder = "build a list and joinToString(\"\"), or add to a var string with +="
-KOTLINNAME.Int = "a type name stands only after ':' and 'is'; integers are 64-bit (the largest is 9223372036854775807), and numbers are exact (1 / 3 is a fraction)"
-KOTLINNAME.Long = KOTLINNAME.Int
-for n in ("Exception RuntimeException IllegalStateException IllegalArgumentException Error Throwable"):gmatch("%S+") do KOTLINNAME[n] = "write throw \"message\" (any value can be thrown; catch (e) gets it as e.message)" end
-for n in ("readText readLines writeText appendText readBytes"):gmatch("%S+") do KOTLINNAME[n] = "a file's methods are on a File: File(path)." .. n .. "(…)" end
-for n in ("useLines forEachLine bufferedReader"):gmatch("%S+") do KOTLINNAME[n] = "a file's lines are File(path).lineSequence(), a lazy Sequence (filter, map, count…) that closes itself" end
-KOTLINNAME.trap = "onExit { } runs at the end of the script, also after a signal" KOTLINNAME.set = "a failing command already stops the script (sh's set -e); .ok() or .allow() for one that may fail"
-KOTLINNAME.compareBy = "sortedBy { [first key, second key] } sorts by several keys"
-KOTLINNAME.compareByDescending = "sortedBy { [first key, second key] }; a descending text key: sort twice, the other key first (sorts are stable): sortedBy { it.name }.sortedByDescending { it.dept }; a descending number: sortedBy { [it.dept, -it.n] }"
--- Python's names
-for n, h in pairs{len = "write xs.size for a list or map, s.length for a string", range = "write 0 until n (or a..b)", str = "write x.toString() or \"$x\"",
-  int = "write s.toInt()", float = "write s.toDouble()", None = "write null", True = "write true", False = "write false", sorted = "write xs.sorted()", enumerate = "write for ((i, x) in xs.withIndex())",
-  open = KOTLINNAME.File, input = KOTLINNAME.readLine, isinstance = "write x is Int (or String, List, Map …)", dict = "a map is written [a: 1] (or [:])", list = "a list is written [1, 2] (or [])",
-  time = "now() is the time in seconds since 1970 (exact, with milliseconds); t.utcText(), t.localText(fmt); sleep(s) pauses", datetime = "a time is seconds since 1970: now(), s.toEpoch() for ISO 8601 text, t.utcText(\"%Y-%m-%d\")",
-  os = "env[\"NAME\"] reads the environment, glob(\"**/*.txt\") or File(d).walk() lists files, File(p) reads and writes one, run { … } runs commands", subprocess = "run { cmd args }: .text(), .ok(), .status(), .result() (stdout, stderr, status)",
-  shutil = "files are copied and moved by File: File(a).copyTo(b), copyRecursively(b), moveTo(b), deleteRecursively()"} do KOTLINNAME[n] = KOTLINNAME[n] or h end
-KOTLINNAME.ceil, KOTLINNAME.floor = "write math.ceil(x) (exact for an exact number); x.roundToInt(\"ceiling\") gives an Int", "write math.floor(x) (exact for an exact number); a.floorDiv(b) divides rounding down"
-KOTLINNAME.round, KOTLINNAME.sum = "write x.roundToInt(), x.roundToInt(\"half-even\"), or x.decimal(2) for decimals", "write xs.sum()"
--- kotlin.math and Python's math: in dsh's math object (spec/16 §6.2)
-for n in ("sqrt exp log10 log2 sin cos tan asin acos atan atan2 hypot cbrt sign"):gmatch("%S+") do KOTLINNAME[n] = "write math." .. n .. "(x)" end
-KOTLINNAME.PI, KOTLINNAME.E = "write math.PI", "write math.E"
-KOTLINNAME.gcd, KOTLINNAME.lcm = "write math.gcd(a, b)", "write math.lcm(a, b)"
-KOTLINNAME.UUID = "uuid() gives a random UUID (version 4), uuid7() a time-ordered one (version 7)"
-KOTLINNAME.Base64 = "s.toBase64(), s.toBase64Url(), b.toBase64() for Bytes; s.fromBase64() and s.fromBase64Url() give Bytes"
-KOTLINNAME.random = "Random.nextInt(a, b) (b excluded), Random.nextDouble(), xs.random(), xs.shuffled(); Random(seed) repeats its numbers"
-KOTLINNAME.secrets = "SecureRandom.token(n), SecureRandom.bytes(n), SecureRandom.nextInt(a, b)"
-KOTLINNAME.base64, KOTLINNAME.uuid4 = KOTLINNAME.Base64, KOTLINNAME.UUID
-KOTLINNAME.argparse, KOTLINNAME.ArgParser, KOTLINNAME.getopts = "options are declared in a block: val o = cli(args) { -v, --verbose: count \"help\" }", "options are declared in a block: val o = cli(args) { -v, --verbose: count \"help\" }", "options are declared in a block: val o = cli(args) { -v, --verbose: count \"help\" }"
-KOTLINNAME.__file__ = "script.file is the script's path (script.dir its directory)"
-KOTLINNAME.TODO = "write throw \"not done yet\""
-for n in ("URLEncoder encodeURIComponent URLDecoder decodeURIComponent"):gmatch("%S+") do KOTLINNAME[n] = "urlEncode(s) encodes one URL component (as encodeURIComponent), urlDecode(s) decodes it" end
-KOTLINNAME.getpass = "readSecret(\"Password: \") reads a line from the terminal without echo"
 local OPS3 = set"=== !=="
 local OPS2 = set"?. ?: !! .. -> == != <= >= && || += -= *= /= %= ++ --"
 local OPS1 = set"+ - * / % < > = ! . , ; : ( ) { } [ ] ? @ $"
@@ -902,7 +836,8 @@ local function compile(src, opts)
           local negis = not neg and is"!" and peek().v == "is"
           if w.subj and (is"is" or negis) then advance() if negis then advance() end arm.conds[#arm.conds + 1] = {istype = istype(), neg = negis}
           elseif w.subj and (is"in" or neg) then advance() arm.conds[#arm.conds + 1] = {isin = true, neg = neg, e = expr()}
-          else arm.conds[#arm.conds + 1] = {e = expr()} end
+          else arm.conds[#arm.conds + 1] = {e = expr()}
+            if not w.subj then local at, m = condcmd(arm.conds[#arm.conds].e) if at then fail(at, "D29", m) end end end
         until not accept"," end
       if not is"->" then unexpected("'->'") end advance()
       arm.b = body()
@@ -915,9 +850,11 @@ local function compile(src, opts)
     return w end
   function ifexpr()
     local l0 = line() advance() expect"(" nest = nest + 1 local c = expr() nest = nest - 1 expect")"
+    local at, m = condcmd(c) if at then fail(at, "D29", m) end
     local a = body()
+    local el = line()
     if not accept"else" then fail(T.a, "D13", "an if used as a value needs an else") end
-    return {k = "ifx", c = c, a = a, b = is"if" and ifexpr() or body(), l = l0}
+    return {k = "ifx", c = c, a = a, el = el, b = is"if" and ifexpr() or body(), l = l0}
   end
 
   -- a block language: `name { … }` or `name(args) { … }`; the module reads its text (lib/dsh/blocks.lua lists them). Its `${ }`
@@ -988,6 +925,7 @@ local function compile(src, opts)
       chain[#chain + 1] = {n = m, at = at, args = ca}
     end
     b.stmt = cand and (T.t == "eof" or T.nl or is";" or is"}" or is"else")   -- nothing follows: the block is the statement
+    b.cand = cand                                -- a statement's place, whatever follows (a grouped if's last branch: statement)
     b.ctx = b.stmt and "statement" or (iter and is")") and "iterate" or "value"   -- lowering context (statement, iteration or value)
     return {k = "block", L = L, b = b, node = node, chain = chain, subs = inner, l = l0}
   end
@@ -1044,12 +982,9 @@ local function compile(src, opts)
     if is":" then fail(T.a, "D2", "a data class has no supertypes in dialectsh script (an error class is data class E(val message), thrown as it is)") end
     return {k = "data", n = n, na = na, params = ps, l = l0, at = at, top = top}
   end
-  -- if (run { test … }): a command block's output is never a Boolean, so its own
-  -- answer is named, as D29 does in filter { }
+  -- if (run { test … }): D29 (condcmd)
   local function cond() expect"(" nest = nest + 1 local c = expr() nest = nest - 1 expect")"
-    if c.k == "block" and c.L.commands then local verb = false
-      for _, x in ipairs(c.chain) do if ANSWER[x.n] or x.n == "start" or x.n == "run" then verb = true end end
-      if not verb then fail(c.b.at, "D29", "a condition needs a Boolean, and " .. c.b.name .. " { … } gives the command's output as text: to test whether the command succeeds write " .. c.b.name .. " { … }.ok()") end end
+    local at, m = condcmd(c) if at then fail(at, "D29", m) end
     return c end
 
   function statement(top)
@@ -1133,6 +1068,21 @@ local function compile(src, opts)
       local opv = sub(T.v, 1, 1) advance()
       return {k = "assign", lv = e, op = opv, l = l0}
     end
+    -- grouping decides nothing (spec/10 "Transparent grouping"): (if …), (when …) and (try …) on their own are the statement
+    local g = e while g.k == "paren" do g = g.e end
+    if g ~= e and g.k == "tryx" then return g.s end
+    if g ~= e and g.k == "when" then g.valued = false return g end
+    if g ~= e and g.k == "ifx" then
+      local s, el = {k = "if", l = l0, arms = {}}, nil
+      while true do
+        s.arms[#s.arms + 1] = {c = g.c, b = g.a, el = el}
+        el = g.el
+        if g.b.k ~= "ifx" then s.els = {b = g.b, el = el}
+          -- its last branch, unbraced, ended at the ')': a command block there is a statement after all
+          local t = g.b.stmts[#g.b.stmts]
+          if t and t.k == "expr" and t.e.k == "block" and t.e.b.cand then t.e.b.stmt, t.e.b.ctx = true, "statement" end
+          return s end
+        g = g.b end end
     return {k = "expr", e = e, l = l0}
   end
 
@@ -1429,9 +1379,14 @@ local function compile(src, opts)
     if e.a and e.b and (e.k == "arith" or e.k == "range" or e.k == "elvis" or e.k == "in" or e.k == "cmp" or e.k == "eq" or e.k == "and" or e.k == "or") then return inert(e.a) and inert(e.b) end
     return false end
   local shadows = 0
-  -- the parameter names of a fun or data class, with what a call must give: req[i] for one without a default (D8 at the call)
+  -- the parameter names of a fun or data class, with what a call must give: req[i] for one without a default (D8 at the call);
+  -- dflt when some parameter has a default (req is sparse then, so its length tells nothing)
   local function pnames(s, what) local l = {req = {}, what = what, n = s.n, cid = what == "data class" and serial .. ":" .. s.at or nil}
-    for i, p in ipairs(s.params) do l[i] = p.n if not p.default then l.req[i] = true end end return l end
+    for i, p in ipairs(s.params) do
+      l[i] = p.n
+      if p.default then l.dflt = true else l.req[i] = true end
+    end
+    l.ps = s.params return l end
   local function param(p)                         -- a parameter that hides an outer name gets its own Lua name: `fun f(x = x)`
     local outer = lookup(p.n) p.v = declare(p.n, "param", p.at)
     if outer then shadows = shadows + 1 p.v.lua = "__p" .. shadows .. "_" .. p.v.lua end end
@@ -1581,11 +1536,14 @@ local function compile(src, opts)
     local f = F(e.l, luaint(tostring(v))) f.num = true f.lit = true f.max = litmax(v) return f end
   EX.raw = function(e) return F(e.l, e.lua) end
   EX.tyck = function(e) local x = E(e.e) local f = J(F(lead(x) > 0 and lead(x) or e.l or 0, "__d.ty("), x, ", " .. q(e.spec) .. ", " .. q(e.what) .. ")") f.call = true return f end
-  local function tyline(v, spec, what) return " " .. v .. " = __d.ty(" .. v .. ", " .. q(spec) .. ", " .. q(what) .. ")" end
+  local function tyline(v, spec, what, dflt)
+    return " " .. v .. " = __d.ty(" .. v .. ", " .. q(spec) .. ", " .. q(what) .. (dflt and ", true" or "") .. ")" end
   EX.bool = function(e) local f = F(e.l, e.v) f.bool = true f.lit = true return f end
   EX.null = function(e) local f = F(e.l, "nil") f.lit = true f.null = true return f end
   EX.key = function(e) return F(e.l, q(e.s)) end
   EX.name = function(e)
+    local p = e.v and not e.callee and e.v.params
+    if p and p.dflt then return J(F(lineof(e.at), "__d.fv("), F(0, e.v.lua), ")") end
     local f = F(lineof(e.at), e.v and e.v.lua or e.pre and (luaname(e.n) == e.n and "__d." .. e.n or "__d[" .. q(e.n) .. "]") or e.n) f.var = e.v return f end
   EX.str = function(e)
     local parts, l0 = e.parts, e.l
@@ -1652,6 +1610,12 @@ local function compile(src, opts)
     -- naming it gives the same columns as writing it inline (spec/16 §15.1); the inline map's call has it already
     local sh = not e.inmap and lamshape(e)
     if sh then f = J(F(e.l, "__d.lshape("), f, F(e.cl, ", " .. shapelit(sh) .. ")")) f.fn = true end
+    -- one that can end in a command block alone, not written at a known consumer: registered (spec/10 "Transparent grouping")
+    if e.cmdtail and not e.uses and not e.drops then
+      f = J(F(e.l, "__d.cmdtail("), f, F(e.cl, ", " .. q(e.cmdtail) .. ")")) f.fn = true
+    -- one that ends in x.let(g) with g a name: marked when made if g is (val g = { run { … } }; val h = { it.let(g) })
+    elseif e.cmdfrom and not e.uses and not e.drops then
+      f = J(F(e.l, "__d.cmdfrom("), f, F(e.cl, ", "), E(e.cmdfrom), ")") f.fn = true end
     return f end
   EX.tryx = function(e) local f = J(F(e.l, "(function() local __r; "), ES.try(e.s, nil, true, e.lam).f, " return __r end)()") f.call = true f.iife = true return f end
   EX.ifx = function(e)
@@ -1706,10 +1670,16 @@ local function compile(src, opts)
   EX.nn = function(e) local x = E(e.e) local f = J(F(lead(x), "__d.nn("), x, ")") f.call = true return f end
   -- consumers that drop a lambda's value: a mixed try at its end is fine there (D28 is for lambdas whose value may be used)
   local DROPS = {forEach = true, forEachIndexed = true, task = true, test = true, watch = true, ["repeat"] = true}
-  -- consumers known to use a lambda's value: D28 is checked there only (a user's function may drop it)
-  local USES = set"map mapIndexed mapNotNull flatMap filter filterNot filterIndexed sortedBy sortedByDescending groupBy associateBy associateWith fold reduce sumOf maxBy minBy any all none count first last firstOrNull find partition let getOrElse mapValues takeWhile dropWhile replace replaceFirst"
+  -- consumers known to use a lambda's value: D28 is checked there only (a user's function may drop it). The runtime
+  -- reads the same list (lib/pure/lamuse.lua); let, ifEmpty and getOrElse are the compiler's own (markdrops)
+  local USES = set(require("lamuse") .. " let ifEmpty getOrElse")
   local MAPKV = set"forEach map filter mapValues count"
-  local function markdrops(n, a) for _, x in ipairs(a) do if x.k == "lambda" then x.drops, x.uses, x.stmtok = DROPS[n], USES[n], n == "let" or n == "getOrElse" end end end   -- x?.let { run { … } } is a statement as often as a value: no D29
+  -- x?.let { run { … } } as a statement drops the lambda's value: no D29 there (dropped, from exprstmt), and so does
+  -- ifEmpty; getOrElse is a statement as often as a value. The callback is the last argument: fold's first is its seed
+  local function markdrops(n, a, dropped)
+    for _, x in ipairs(a) do if x.k == "lambda" and x == a[#a] then
+      x.drops, x.uses, x.stmtok = DROPS[n], USES[n], ((n == "let" or n == "ifEmpty") and dropped) or n == "getOrElse"
+      x.unused = (n == "let" or n == "ifEmpty") and dropped end end end
   -- the static shape of a table map { } lambda (spec/16 §15.1): "same" (its
   -- parameter, or the parameter's copy(…)), a list of names (a map literal with literal keys, none twice), an if or
   -- when whose branches all give one shape; nil for anything else (the first result decides at run time)
@@ -1761,7 +1731,7 @@ local function compile(src, opts)
       local t = string.format("%.17g", d) if not t:find("[.eEn]") then t = t .. ".0" end
       return F(e.o.l, "(" .. t .. ")") end
     local o, m, a = E(e.o), e.m, e.args e.okind = o.kind
-    markdrops(m, a)
+    markdrops(m, a, e.dropped)
     -- a server is left out (spec/16 §11): D5 when the script compiles, as an unknown name
     if (m == "serve" or m == "socket") and e.o.k == "name" and e.o.n == "http" and e.o.pre then fail(e.at, "D5", "http has no method '" .. m .. "'; dialectsh scripts have no " .. (m == "serve" and "server" or "raw sockets")) end
     local tsh = m == "map" and not e.safe and not a.copy and a[#a] and a[#a].k == "lambda" and lamshape(a[#a]) or nil
@@ -1794,6 +1764,9 @@ local function compile(src, opts)
       else f = J(F(lead(o), "__d.m("), o, ", " .. q(m) .. ", ", joinargs(fa), ")") end
       f.call = true return f
     else for i, x in ipairs(a) do fa[i] = E(x) end end
+    -- x.let(f) whose value is used, with a function kept in a value: refused when it runs if f ends in a command alone
+    if (m == "let" or m == "ifEmpty") and not e.dropped and #a == 1 and a[1].k ~= "lambda" then
+      fa[1] = J(F(lead(fa[1]), "__d.cmduse("), fa[1], ", " .. q(m) .. ")") end
     local f
     -- a map's forEach/map/filter/mapValues pass k, v: a one-parameter lambda (Kotlin's entry) is refused there at run time
     local last = a[#a] local one = MAPKV[m] and last and last.k == "lambda" and last.one and #a == 1 and not a.copy
@@ -1807,6 +1780,17 @@ local function compile(src, opts)
   -- pure arguments: their order cannot be seen
   local PURE = {num = true, bool = true, null = true, lambda = true, emptymap = true}
   local function pure(x) if x.k == "str" then for _, p in ipairs(x.parts) do if p.node then return false end end return true end return PURE[x.k] end
+  -- an argument given to defaulted parameter i: null is marked (__d.NUL); a literal null for a non-null type is D33; such a
+  -- function used as a value is __d.fv(f), which marks the null arguments of every call (EX.name)
+  function TY.given(e, v, i, x, f)
+    if not v.params.req or v.params.req[i] then return f end local p = v.params.ps and v.params.ps[i]
+    if TY.lit(x) == "null" then if p and p.ty and not p.ty.nullable then local ok, sp = pcall(TY.spec, p.ty)
+        if ok and sp ~= "Unit" then local shown = sp:gsub("=[^|]*|", "")
+          local what = (v.params.what == "data class" and "property " or "parameter ") .. p.n .. " of " .. (v.params.n or e.f.n)
+          fail(x.at or e.at, "D33", what .. " is declared " .. shown .. ", but its value is null; declare it " .. shown .. "? if null is meant, or omit the argument for the default") end end
+      return F(lead(f), "__d.NUL") end
+    if f.num or f.str or f.bool or f.fn or x.k == "lambda" then return f end
+    return J(F(lead(f), "__d.giv("), f, ")") end
   -- named arguments: a fun declared by name gets them in its parameters (missing ones are null, so defaults apply); they are
   -- evaluated in source order (bound first when that differs from the parameters' order); a prelude function gets them as a map
   -- before a trailing lambda (task("b", deps = ["a"]) { }). Returns the argument list, and the source-order values if bound first.
@@ -1832,10 +1816,10 @@ local function compile(src, opts)
       local prev, inorder = 0, true
       for _, k in ipairs(order) do if not pure(slots[k]) then if k < prev then inorder = false end prev = k end end
       local l = {}
-      if inorder then for i = 1, last do l[i] = slots[i] and E(slots[i]) or F(0, "nil") end return l end
+      if inorder then for i = 1, last do l[i] = slots[i] and TY.given(e, v, i, slots[i], E(slots[i])) or F(0, "nil") end return l end
       local vals, ps, name = {}, {}, {}
       for j, k in ipairs(order) do ps[j] = "__a" .. j name[k] = ps[j] vals[j] = E(slots[k]) end
-      for i = 1, last do l[i] = F(0, name[i] or "nil") end
+      for i = 1, last do l[i] = name[i] and TY.given(e, v, i, slots[i], F(0, name[i])) or F(0, "nil") end
       return l, vals, ps end
     if callee and callee.pre then
       local po = PRELUDEOPTS[callee.n]
@@ -1858,7 +1842,7 @@ local function compile(src, opts)
     if po and #e.args - (e.args.trail and 1 or 0) ~= po.pos then
       fail(e.at, "D8", e.f.n .. " takes " .. po.pos .. " argument" .. (#po.opts > 0 and " and its options by name" or "") .. ": " .. po.form) end
     if v and v.novalue and not e.discard then fail(e.f.at, "D24", "'" .. e.f.n .. "' gives no value (its { } body has no return with a value); call it as a statement") end
-    local fe, a = E(e.f), e.args
+    e.f.callee = true local fe, a = E(e.f), e.args
     local fa, vals, ps
     if a.named or (v and v.params) then fa, vals, ps = namedcall(e, a) else fa = {} for i, x in ipairs(a) do fa[i] = E(x) end end
     local f
@@ -1936,13 +1920,17 @@ local function compile(src, opts)
     if s.els then local b b, cl = body(s.els.b, bv) o = J(o, F(s.els.el, " else "), b) end
     return J(o, F(cl, " end")) end
   local function emitparams(s) local names, pre = {}, {}
-    for _, p in ipairs(s.params) do names[#names + 1] = p.v.lua
-      if p.default then pre[#pre + 1] = J(" if " .. p.v.lua .. " == nil then " .. p.v.lua .. " = ", E(p.default), " end") end end
-    for _, p in ipairs(s.params) do if p.tyspec then pre[#pre + 1] = F(0, tyline(p.v.lua, p.tyspec, (s.k == "data" and "property " or "parameter ") .. p.n .. " of " .. s.n)) end end
+    for _, p in ipairs(s.params) do names[#names + 1] = p.v.lua local x = p.v.lua
+      if p.default then pre[#pre + 1] = J(" if " .. x .. " == nil then " .. x .. " = ", E(p.default), " elseif " .. x .. " == __d.NUL then " .. x .. " = nil end") end end
+    for _, p in ipairs(s.params) do
+      if p.tyspec then pre[#pre + 1] = F(0, tyline(p.v.lua, p.tyspec, (s.k == "data" and "property " or "parameter ") .. p.n .. " of " .. s.n, p.default)) end end
     return names, pre end
-  -- a fun with defaults: the arguments a call must give, for a declared function type (val g: (A) -> R = f)
-  local function needs(s) local n = 0 for i, p in ipairs(s.params) do if not p.default then n = i end end
-    if n == #s.params then return "" end return " __d.need(" .. s.v.lua .. ", " .. n .. ")" end
+  -- a fun with defaults: the arguments a call must give, for a declared function type (val g: (A) -> R = f), and its defaulted
+  -- parameters, whose given nulls its value marks (__d.defs, __d.fv; a given null comes as __d.NUL, spec/10)
+  local function needs(s) local n, d = 0, {}
+    for i, p in ipairs(s.params) do if not p.default then n = i else d[#d + 1] = "[" .. i .. "] = true" end end
+    local o = #d > 0 and " __d.defs(" .. s.v.lua .. ", {" .. concat(d, ", ") .. "})" or ""
+    if n == #s.params then return o end return " __d.need(" .. s.v.lua .. ", " .. n .. ")" .. o end
   local function head(s)                          -- a top-level one is a name of the file (or of the session); a ready-check wraps it
     local v = s.v
     if v.fwd and (not s.top or not ses.names[s.n]) then return v.lua .. " = __d.define(" .. v.lua .. ", function(", ")" end   -- fills the stub
@@ -2069,7 +2057,7 @@ local function compile(src, opts)
   -- a value surely pure, dropped as a statement: s.trim(), xs.sorted(), a == b, a + 1
   -- on a receiver whose kind is not known, toList() may read a Sequence: that is an effect
   local READS = set"toList toMutableList"
-  local PUREM = set"trim trimStart trimEnd trimIndent uppercase lowercase replace replaceFirst substring take drop takeLast dropLast sorted sortedBy sortedDescending sortedByDescending reversed distinct map mapIndexed mapNotNull filter filterNot filterNotNull filterIndexed plus minus split lines padStart padEnd removePrefix removeSuffix toInt toLong toDouble toString toList toMutableList joinToString isEmpty isNotEmpty isBlank startsWith endsWith flatten zip chunked groupBy associateBy partition"
+  local PUREM = set"trim trimStart trimEnd trimIndent uppercase lowercase toAscii replace replaceFirst substring take drop takeLast dropLast sorted sortedBy sortedDescending sortedByDescending reversed distinct map mapIndexed mapNotNull filter filterNot filterNotNull filterIndexed plus minus split lines padStart padEnd removePrefix removeSuffix toInt toLong toDouble toString toList toMutableList joinToString isEmpty isNotEmpty isBlank startsWith endsWith flatten zip chunked groupBy associateBy partition"
   local DROPK = {eq = "a comparison", cmp = "a comparison", arith = "arithmetic", str = "a string", num = "a number", bool = "a Boolean", list = "a list", map = "a map", emptymap = "a map"}
   local function dropped(e)
     if e.k == "mcall" and PUREM[e.m] and not e.safe and (e.okind and KINDM[e.okind] and KINDM[e.okind][e.m] or not e.okind and not READS[e.m]) then return "the value of ." .. e.m .. "() is dropped: it gives a new value and changes nothing" .. (e.m == "map" and "; for its effects write forEach { }" or "; keep it (x = x." .. e.m .. "(…)) or use it") end
@@ -2091,7 +2079,17 @@ local function compile(src, opts)
     if s.jump then if bv then fail(s.jump.at, "D2", "'" .. (s.jump.w or "return") .. "' after ?: where a value is needed; give it a name first: val x = a ?: " .. (s.jump.w or "return")) end
       return {f = J(F(s.l, "if "), E(s.e), F(s.jump.l, " == nil then "), ES[s.jump.k](s.jump).f, " end")} end
     local valuectx = bv == "value" or (type(bv) == "table" and not bv.lam)   -- bv.lam: the last line of a lambda, inside its try
-    if s.e.k == "call" and not valuectx then s.e.discard = true end   -- a statement (or a lambda's last line): no value is needed
+    local tail = bv == true or (type(bv) == "table" and bv.lam)
+    -- grouping decides nothing (spec/10 "Transparent grouping"): a command block in parentheses as a statement or a
+    -- lambda's last line would capture the output and drop it, so it is an error
+    local px = s.e while px.k == "paren" do px = px.e end
+    if px ~= s.e and px.k == "block" and px.L.commands and not valuectx then
+      local ans = false for _, c in ipairs(px.chain) do if ANSWER[c.n] or c.n == "start" then ans = true end end
+      if not ans then failline(s.l, "D29", "parentheses do not capture a command's output: write " .. px.b.name ..
+        " { … }.text() for the output, or drop the parentheses to run it") end end
+    -- x.let { … } whose value nobody uses (a statement, the last line of a lambda whose value is dropped)
+    if px.k == "mcall" and not valuectx and not (tail and curlambda and curlambda.uses and not curlambda.stmtok) then px.dropped = true end
+    if px.k == "call" and not valuectx then px.discard = true end   -- a statement (or a lambda's last line): no value is needed
     -- the last statement of a valued body is its value; a command block only when it asks for an answer (.text() …):
     -- `task("b") { run { make } }` still runs make with its output on the terminal
     if bv and s.e.k == "block" and s.e.b.stmt then local ask = not s.e.L.commands or valuectx   -- a branch of an if or when used as a value captures, as fun f() = run { } does
@@ -2135,8 +2133,8 @@ local function compile(src, opts)
   -- a fun's stub before its definition: the arguments a call must give and its parameters, for a declared function
   -- type and a map's method (as the function itself tells them once defined)
   local function stubneed(s) if s.k ~= "fun" or not s.params then return "" end
-    local n = 0 for i, p in ipairs(s.params) do if not p.default then n = i end end
-    return ", " .. n .. ", " .. #s.params end
+    local n, d = 0, {} for i, p in ipairs(s.params) do if not p.default then n = i else d[#d + 1] = "[" .. i .. "] = true" end end
+    return ", " .. n .. ", " .. #s.params .. (#d > 0 and ", {" .. concat(d, ", ") .. "}" or "") end
   -- valued: the last statement is the value (an expression; a statement if or when gives the value of its branches)
   function emitstmts(l, valued)
     local o = {}
@@ -2154,15 +2152,27 @@ local function compile(src, opts)
       local bv = i == #l and valued               -- true (a lambda) or "value" (a branch of an if or when used as a value)
       if bv and s.k == "expr" and isvalueif(s.e) then o[#o + 1] = {0, {f = valuestmt(s.e, bv)}} o[#o + 1] = {0, " "}   -- its branches give the value
       elseif (bv == true or (type(bv) == "table" and bv.lam)) and s.k == "try" then   -- a lambda's last try gives its value, as a lambda's last line would
-        if bv == true and curlambda and curlambda.uses then mixedtry(s) end
+        if bv == true and curlambda and curlambda.uses and not curlambda.unused then mixedtry(s) end
         local x = EX.tryx({s = s, l = s.l, lam = true})
         o[#o + 1] = {0, {f = bv == true and J(F(s.l, "do return ("), x, ") end ") or J(F(s.l, bv.to .. " = ("), x, ") ")}}
       else
-      if bv == true and curlambda and curlambda.uses and not curlambda.stmtok and s.k == "expr" and s.e.k == "block" and s.e.b.stmt and s.e.L.commands then
+      -- a lambda's normal exit that ends in a command block alone (also the last line of a branch or a try body that ends
+      -- it): D29 where its value is used inline; elsewhere the lambda is registered when it is made (EX.lambda,
+      -- __d.cmdtail) and a library method that uses its value refuses it before the first call
+      if (bv == true or (type(bv) == "table" and bv.lam)) and curlambda and s.k == "expr" and s.e.k == "block" and s.e.b.stmt and s.e.L.commands then
         local start = false for _, c in ipairs(s.e.chain) do if c.n == "start" or ANSWER[c.n] then start = true end end
-        if not start then failline(s.l, "D29", "this lambda's value is used, but it ends in " .. s.e.b.name .. " { }, which runs the command and gives null; " ..
-          "write " .. s.e.b.name .. " { … }.ok() for a test, .text() for the output, .status() for the exit status") end end
+        if not start and curlambda.uses and not curlambda.stmtok then
+          failline(s.l, "D29", "this lambda's value is used, but it ends in " .. s.e.b.name .. " { }, which runs the command and gives null; " ..
+          "write " .. s.e.b.name .. " { … }.ok() for a test, .text() for the output, .status() for the exit status") end
+        if not start then curlambda.cmdtail = curlambda.cmdtail or s.e.b.name end end
       local r = ES[s.k](s, bv)
+      -- a lambda that ends in x.let { … } (or ifEmpty) whose lambda can end in a command alone can end in it too
+      if (bv == true or (type(bv) == "table" and bv.lam)) and curlambda and s.k == "expr" then
+        local px = s.e while px.k == "paren" do px = px.e end
+        local lam = px.k == "mcall" and (px.m == "let" or px.m == "ifEmpty") and px.args[#px.args]
+        if lam and lam.k == "lambda" and lam.cmdtail then curlambda.cmdtail = curlambda.cmdtail or lam.cmdtail end
+        if lam and lam.k == "name" and #px.args == 1 and lam.v and (lam.v.kind == "val" or lam.v.kind == "var" or lam.v.kind == "param") then
+          curlambda.cmdfrom = lam end end
       -- each statement is one nested piece (written in place, not copied again by every block around it)
       if bv and r.e and type(bv) == "table" and bv.to then o[#o + 1] = {0, {f = J(F(lead(r.e), bv.to .. " = ("), r.e, ") ")}}
       elseif bv and r.e and type(bv) == "table" and bv.ret then o[#o + 1] = {0, {f = J(F(lead(r.e), "do return \"r\", ("), r.e, ") end ")}}
