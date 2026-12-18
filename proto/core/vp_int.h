@@ -29,6 +29,7 @@ static inline int err(lua_State *L) {
 // TZ='' is UTC (core/vp_time.c); the clocks of the vp module, registered by l_open in core/vp.c (table F)
 struct tm *vp_localtm(const time_t *t, struct tm *tm);
 int vpl_wall(lua_State *L), vpl_localoff(lua_State *L), vpl_now(lua_State *L);
+int vpl_rusage(lua_State *L);
 // the locale functions of the vp module (core/vp_locale.c), registered by l_open in core/vp.c (table F)
 int vpl_strftime(lua_State *L), vpl_cfmt(lua_State *L), vpl_ldfmt(lua_State *L), vpl_radix(lua_State *L);
 int vpl_wprint(lua_State *L), vpl_coll(lua_State *L), vpl_ctype(lua_State *L), vpl_codeset(lua_State *L);

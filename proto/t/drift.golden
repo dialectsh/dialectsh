@@ -814,5 +814,7 @@ L:1
 in:1
 grep: .5: invalid context length argument
 2
-2026-03-15 13:45:00
+date: invalid option -- 'D'
+Try 'date --help' for more information.
+1
 /0

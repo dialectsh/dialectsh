@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
-// vp_time.c - the clocks and the local time zone of core/vp.c's Lua module: vp.wall, vp.localoff and vp.now
-// (registered in core/vp.c, table F), and vp_localtm, which core/vp_locale.c's strftime uses too. MIT
+// vp_time.c - the clocks and the local time zone of core/vp.c's Lua module: vp.wall, vp.localoff, vp.now and the
+// CPU times of vp.rusage (registered in core/vp.c, table F), and vp_localtm, which core/vp_locale.c's strftime uses
+// too. MIT
 #include <stdlib.h>
 #include <time.h>
+#include <sys/resource.h>
 #include "lua.h"
 #include "lauxlib.h"
 #include "vp_int.h"
@@ -45,4 +47,15 @@ int vpl_now(lua_State *L) {
   clock_gettime(CLOCK_MONOTONIC, &t);
   lua_pushnumber(L, t.tv_sec + t.tv_nsec / 1e9);
   return 1;
+}
+// vp.rusage() -> user and system CPU seconds of this process, then of its children that were waited for
+int vpl_rusage(lua_State *L) {
+  struct rusage a, b;
+  getrusage(RUSAGE_SELF, &a);
+  getrusage(RUSAGE_CHILDREN, &b);
+  lua_pushnumber(L, a.ru_utime.tv_sec + a.ru_utime.tv_usec / 1e6);
+  lua_pushnumber(L, a.ru_stime.tv_sec + a.ru_stime.tv_usec / 1e6);
+  lua_pushnumber(L, b.ru_utime.tv_sec + b.ru_utime.tv_usec / 1e6);
+  lua_pushnumber(L, b.ru_stime.tv_sec + b.ru_stime.tv_usec / 1e6);
+  return 4;
 }

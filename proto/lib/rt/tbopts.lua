@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: MIT
--- What a toybox applet supports, read from its NEWTOY option string (R.accepts in lib/runtime.lua): a call with a
+-- What a toybox applet supports, read from its NEWTOY option string (R.accepts in lib/rt/resolve.lua): a call with a
 -- word outside it goes to the host's program of that name, or is refused (spec/01, "Finding a shipped utility on
 -- PATH", rule 6). MIT
 local R, vp = R, vp
@@ -112,16 +112,31 @@ local function longname(c, name, nm)
   return m
 end
 
--- the letters of -abc: nil when one is not ours; true when the last takes the next word as its value; then the
+-- the letters of -abc: nil and the letter when one is not ours; true when the last takes the next word as its value; then the
 -- letter that takes a value, and the value attached to it
 local function shorts(c, x)
   for k = 2, #x do
     local l = x:sub(k, k)
     local t = c.sh[l]
-    if t == nil then return nil end
+    if t == nil then return nil, l end
     if t then return t == true and k == #x, l, k < #x and x:sub(k + 1) or nil end
   end
   return false
+end
+
+-- the applets that answer an option the GNU program lacks too with GNU's own message and status (TOYFLAG_GNUOPTS
+-- in toybox's lib/toyflags.h), and the GNU program's short options: such an option is ours to refuse, as the GNU
+-- program would; one only the GNU program has still goes to it
+local GNUOPTS = {date = "dfIrRsu"}
+local function gnulacks(name, l, nm)
+  local g = GNUOPTS[name]
+  if not g then return false end
+  if l then return not g:find(l, 1, true) end
+  gnu = gnu or R.need("gnulong")
+  for x in gnu[name]:gmatch("%S+") do
+    if x:sub(1, #nm) == nm then return false end
+  end
+  return true
 end
 
 -- -> whether the applet a[1] supports the call a (true when it has no option string)
@@ -139,9 +154,9 @@ function M.accepts(a)
     local x = a[i]
     if x == "--" then return true end
     if x:sub(1, 2) == "--" then
-      local nm, eq, v = x:match("^%-%-([^=]+)(=?)(.*)")
-      nm = nm and longname(c, name, nm)
-      if not nm then return false end
+      local raw, eq, v = x:match("^%-%-([^=]+)(=?)(.*)")
+      local nm = raw and longname(c, name, raw)
+      if not nm then return raw and gnulacks(name, nil, raw) or false end
       if c.lo[nm] == true and eq == "" then
         i = i + 1
         v = a[i]
@@ -149,7 +164,8 @@ function M.accepts(a)
       if c.lo[nm] and not valueok(name, nm, v) then return false end
     elseif x:match("^%-.") then
       local skip, l, v = shorts(c, x)
-      if l and not valueok(name, l, skip and a[i + 1] or v) then return false end
+      if skip ~= nil and l and not valueok(name, l, skip and a[i + 1] or v) then return false end
+      if skip == nil and gnulacks(name, l) then return true end
       if skip == nil then
         if not (c.any and x:match(OPERAND[name] or NUMBER)) then return false end
         if c.stop then return true end

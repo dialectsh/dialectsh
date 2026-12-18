@@ -429,7 +429,10 @@ function __main(argv)
       error(e, 0)
     end
   end
-  -- background strands live on until they end, as processes would; a signal meanwhile ends the shell
+  -- background strands live on until they end, as processes would; a signal meanwhile ends the shell.
+  -- Once nothing runs, a pending trap runs once more and the shell ends: under a flood of a trapped signal the queue
+  -- never stays empty
+  local final
   while true do
     local done
     local ok, e = pcall(function()
@@ -449,7 +452,8 @@ function __main(argv)
         st = e.n
       end
     end
-    if done and not S.trapq then break end
+    if done and (final or not S.trapq) then break end
+    final = done
   end
   if os.getenv("DSH_STATS") then
     local c = vp.counts()

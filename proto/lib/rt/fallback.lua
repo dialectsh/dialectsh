@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: MIT
 -- The host-fallback gate (docs/ENVIRONMENT.md, CODE-SHAPE.md "Wiring", t/fallback.sh). A built-in utility hands a
--- call it does not support to the host's program of its name (R.nohost, R.fbgate in lib/runtime.lua). Under
+-- call it does not support to the host's program of its name (R.nohost, R.fbgate in lib/rt/policy.lua). Under
 -- DSH_NOFALLBACK=1 that hand-over is refused with a message naming the command and the word ours refuses, except
 -- those the file DSH_FALLBACK_ALLOW names lists (t/fallback.allow: NAME PATTERN # reason, PATTERN a glob);
 -- DSH_FALLBACK_LOG names a file that gets a line per hand-over: taken or refused, the name, the word, the arguments.

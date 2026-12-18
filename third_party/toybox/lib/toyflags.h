@@ -35,6 +35,8 @@
 // Line buffered stdout
 #define TOYFLAG_LINEBUF  (1<<13)
 #define TOYFLAG_NOBUF    (1<<14)
+// (dialectsh) an unknown option gets getopt_long's message, as the GNU program
+#define TOYFLAG_GNUOPTS  (1<<15)
 
 // Error code to return if argument parsing fails (default 1)
 #define TOYFLAG_ARGFAIL(x) (x<<24)

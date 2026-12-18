@@ -54,7 +54,7 @@ USE_CROND(NEWTOY(crond, "fbSl#<0=8d#<0L:c:[-bf][-LS][-ld]", TOYFLAG_USR|TOYFLAG_
 USE_CRONTAB(NEWTOY(crontab, "c:u:elr[!elr]", TOYFLAG_USR|TOYFLAG_BIN|TOYFLAG_STAYROOT))
 USE_CSPLIT(NEWTOY(csplit, "<2skf:n#", TOYFLAG_USR|TOYFLAG_BIN))
 USE_CUT(NEWTOY(cut, "b*|c*|f*|F(regex-fields)*|C*|O(output-delimiter):d:sD(allow-duplicates)n[!cbfF]", TOYFLAG_USR|TOYFLAG_BIN))
-USE_DATE(NEWTOY(date, ">1\376(rfc-3339):R(rfc-email)(rfc-822)(rfc-2822)d(date):D:I(iso-8601):;r(reference):s(set):u(utc)(universal)[!dr][-IR\376]", TOYFLAG_BIN))
+USE_DATE(NEWTOY(date, ">1\376(rfc-3339):R(rfc-email)(rfc-822)(rfc-2822)d(date):I(iso-8601):;r(reference):s(set):u(utc)(universal)[!dr][-IR\376]", TOYFLAG_BIN|TOYFLAG_GNUOPTS))
 USE_DD(NEWTOY(dd, 0, TOYFLAG_USR|TOYFLAG_BIN))
 USE_DEALLOCVT(NEWTOY(deallocvt, ">1", TOYFLAG_USR|TOYFLAG_BIN|TOYFLAG_NEEDROOT))
 USE_SH(NEWTOY(declare, "pAailunxr", TOYFLAG_NOFORK))

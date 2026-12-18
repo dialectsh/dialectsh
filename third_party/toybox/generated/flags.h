@@ -543,9 +543,9 @@
 #undef FLAG_b
 #endif
 
-// date >1þ(rfc-3339):R(rfc-email)(rfc-822)(rfc-2822)d(date):D:I(iso-8601):;r(reference):s(set):u(utc)(universal)[!dr][-IRþ] >1þ(rfc-3339):R(rfc-email)(rfc-822)(rfc-2822)d(date):D:I(iso-8601):;r(reference):s(set):u(utc)(universal)[!dr][-IRþ]
+// date >1þ(rfc-3339):R(rfc-email)(rfc-822)(rfc-2822)d(date):I(iso-8601):;r(reference):s(set):u(utc)(universal)[!dr][-IRþ] >1þ(rfc-3339):R(rfc-email)(rfc-822)(rfc-2822)d(date):I(iso-8601):;r(reference):s(set):u(utc)(universal)[!dr][-IRþ]
 #undef OPTSTR_date
-#define OPTSTR_date ">1\376(rfc-3339):R(rfc-email)(rfc-822)(rfc-2822)d(date):D:I(iso-8601):;r(reference):s(set):u(utc)(universal)[!dr][-IR\376]"
+#define OPTSTR_date ">1\376(rfc-3339):R(rfc-email)(rfc-822)(rfc-2822)d(date):I(iso-8601):;r(reference):s(set):u(utc)(universal)[!dr][-IR\376]"
 #ifdef CLEANUP_date
 #undef CLEANUP_date
 #undef FOR_date
@@ -553,7 +553,6 @@
 #undef FLAG_s
 #undef FLAG_r
 #undef FLAG_I
-#undef FLAG_D
 #undef FLAG_d
 #undef FLAG_R
 #undef FLAG_X7E
@@ -4565,10 +4564,9 @@
 #define FLAG_s (1LL<<1)
 #define FLAG_r (1LL<<2)
 #define FLAG_I (1LL<<3)
-#define FLAG_D (1LL<<4)
-#define FLAG_d (1LL<<5)
-#define FLAG_R (1LL<<6)
-#define FLAG_X7E (1LL<<7)
+#define FLAG_d (1LL<<4)
+#define FLAG_R (1LL<<5)
+#define FLAG_X7E (1LL<<6)
 #endif
 
 #ifdef FOR_dd

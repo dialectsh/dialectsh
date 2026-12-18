@@ -1,9 +1,13 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
-# vp.membudget (budget tokens on the run account, core/vp.c) and R.proc (lib/runtime.lua): t/membudget.sh [dsh].
+# vp.membudget (budget tokens on the run account, core/vp.c) and R.proc (lib/rt/strands.lua): t/membudget.sh [dsh].
 # V=-tsan (or another variant) tests build$V/dsh. Tokens charge the run account only from a state no account holds
 # (the main state under a policy, as at level 2); every path gives back exactly what was charged. MIT
 H=$(realpath "$(dirname "$0")/.."); D=${1:-$H/build${V:-}/dsh}; case $D in /*) ;; *) D=$PWD/$D;; esac; T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; cd "$T" || exit 1; bad=0
+# a TSan build (V=-tsan) reads t/tsan.supp, as t/waitset.sh does: TSan keeps one descriptor table per process, and
+# strands have private ones (vmain unshares CLONE_FILES), so the same number closed on one strand and read on another
+# is two descriptors, not a race. Added to TSAN_OPTIONS unless it names suppressions itself
+case ${V:-}/${TSAN_OPTIONS:-} in */*suppressions=*|/*) ;; *) TSAN_OPTIONS="${TSAN_OPTIONS:-} suppressions=$H/t/tsan.supp"; export TSAN_OPTIONS;; esac
 export DSH_TEST_LUA=1 # the runtime's own dialect, which a release build refuses without it
 c() { n=$1 want=$2; shift 2; got=$(timeout 60 "$@" 2>&1 </dev/null); st=$?; if [ "$got/$st" = "$want" ]; then echo "ok $n"; else echo "BAD $n: want '$want' got '$got/$st'"; bad=1; fi; }
 mmsg() { echo "out of memory: untrusted code or code under a policy has $1 in all for its strands, commands and libraries, besides a level-3 script's own state (R.limits.memory in the policy)"; }
@@ -179,6 +183,8 @@ cap false the command's error output is larger than 100000 bytes true true
 big 300000
 pipe yyy 0 true true 0
 fiber hi4 true/0"
-c proc "$want" $U "$D" --dialect lua proc.lua
+# (a TSan build: toybox utilities (head) leave by siglongjmp, which TSan cannot follow (GCC 16, glibc 2.44: "can't find
+# longjmp buf", even in a 5-line program): the strand case is left out, the process case runs)
+case ${V:-} in *tsan*) echo "skip proc (TSan cannot follow toybox's siglongjmp)";; *) c proc "$want" $U "$D" --dialect lua proc.lua;; esac
 c proc-process "$want" $U env DSH_NOUNSHARE=1 "$D" --dialect lua proc.lua
 exit $bad

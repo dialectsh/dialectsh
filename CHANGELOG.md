@@ -19,8 +19,8 @@ never force-pushed, so the `v0.1.0` tag and every commit under it stay as they a
   failed where none is installed, as on Alpine): `cat -A`, `-E`, `-T` and their long forms, with GNU's output byte
   for byte (M- and ^ notation, `^M$` for a CR before a newline); `cat -e` and `-t` now also show nonprinting
   characters, as GNU's and BSD's do (`-vE`, `-vT`). `grep --label=NAME` names standard input, and under `-P` a bad
-  `-A`, `-B`, `-C` or `-m` value is GNU's message and status 2. `date -D FORMAT` (strptime, as toybox and BusyBox)
-  is ours; fields the format leaves out are today at 00:00:00. In bash mode the `ps` front takes `--ppid LIST`,
+  `-A`, `-B`, `-C` or `-m` value is GNU's message and status 2. `date` refuses an option GNU date lacks too, such
+  as toybox's `-D`, with GNU's message and status 1. In bash mode the `ps` front takes `--ppid LIST`,
   the `pgid` and `stat` columns and `-o pid=,comm=` (one empty header each, as procps 4). `grep -r PATTERN -`
   exits 0 on a match (it was 2). The fallback allowlist is down from 12 entries to 5.
 - **Defaults and null.** A parameter's default now applies only when the argument is left out, as in Kotlin and

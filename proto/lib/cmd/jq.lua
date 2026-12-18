@@ -55,7 +55,7 @@ Command options:
 Not supported here: -L and modules (import, include).
 ]]
 
--- exit by throwing, as the runtime's utilities do (lib/runtime.lua R.luacmd)
+-- exit by throwing, as the runtime's utilities do (lib/rt/resolve.lua R.luacmd)
 local function exit(n) R.throw("exit", n) end
 local function errw(...) vp.write(2, table.concat({ ... })) end
 local function syserr(e) return (tostring(e or "unknown error"):gsub("^[^:]*: ", "")) end

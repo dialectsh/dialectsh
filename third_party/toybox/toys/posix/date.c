@@ -7,18 +7,17 @@
  * Note: setting a 2 year date is 50 years back/forward from today,
  * not posix's hardwired magic dates.
 
-USE_DATE(NEWTOY(date, ">1\376(rfc-3339):R(rfc-email)(rfc-822)(rfc-2822)d(date):D:I(iso-8601):;r(reference):s(set):u(utc)(universal)[!dr][-IR\376]", TOYFLAG_BIN))
+USE_DATE(NEWTOY(date, ">1\376(rfc-3339):R(rfc-email)(rfc-822)(rfc-2822)d(date):I(iso-8601):;r(reference):s(set):u(utc)(universal)[!dr][-IR\376]", TOYFLAG_BIN|TOYFLAG_GNUOPTS))
 
 config DATE
   bool "date"
   default y
   help
-    usage: date [-Ru] [-I[RES]] [--rfc-3339=RES] [-r FILE] [-d DATE] [+DISPLAY_FORMAT] [-D SET_FORMAT] [SET]
+    usage: date [-Ru] [-I[RES]] [--rfc-3339=RES] [-r FILE] [-d DATE] [+DISPLAY_FORMAT] [SET]
 
     Set/get the current date/time. With no SET shows the current date.
 
     -d	Show DATE instead of current time (convert date format)
-    -D	+FORMAT for SET or -d (instead of MMDDhhmm[[CC]YY][.ss])
     -I[RES]	ISO 8601 with RESolution date/hours/minutes/seconds/ns (or a prefix)
     -R	RFC 5322 (email) format: Mon, 14 Aug 2006 02:34:56 -0600
     --rfc-3339=RES	RFC 3339 with RESolution date/seconds/ns: 2006-08-14 02:34:56-06:00
@@ -215,23 +214,6 @@ static int date_argmatch(char *arg, char **names, int n, char *opt)
   xexit();
 }
 
-// (dialectsh: STR read by -D's FORMAT, the whole of it, else a bad date; the
-// fields FORMAT leaves out are today's date at 00:00:00, so -D %Y or -D %H:%M
-// is a valid date; a bad one names the whole string)
-static time_t date_strp(char *str)
-{
-  time_t now = time(0);
-  struct tm tm;
-  char *s;
-
-  localtime_r(&now, &tm);
-  tm.tm_hour = tm.tm_min = tm.tm_sec = 0;
-  tm.tm_isdst = -1;
-  s = strptime(str, TT.D+(*TT.D=='+'), &tm);
-
-  return (s && !*s) ? xvali_date(&tm, str) : xvali_date(0, str);
-}
-
 // (dialectsh: the operand that sets the clock, MMDDhhmm[[CC]YY][.ss])
 static int date_posix(char *s)
 {
@@ -276,10 +258,8 @@ void date_main(void)
     tzset();
   }
 
-  if (TT.d) {
-    if (TT.D) t = date_strp(TT.d);
-    else parse_date(TT.d, &t, 1);
-  } else {
+  if (TT.d) parse_date(TT.d, &t, 1);
+  else {
     struct timespec ts;
     struct stat st;
 
@@ -308,7 +288,7 @@ void date_main(void)
         "together\nTry 'date --help' for more information.");
     }
   }
-  if (setdate && *setdate != '+' && !TT.D && !date_posix(setdate)) {
+  if (setdate && *setdate != '+' && !date_posix(setdate)) {
     toys.exitval = 1;
     error_exit("invalid date '%s'", setdate);
   }
@@ -333,11 +313,7 @@ void date_main(void)
   else {
     struct timeval tv;
 
-    // (dialectsh: -D reads SET too, as its help says, and the whole of it)
-    if (TT.D) {
-      t = date_strp(setdate);
-      TT.nano = 0;
-    } else parse_date(setdate, &t, 0);
+    parse_date(setdate, &t, 0);
     tv.tv_sec = t;
     tv.tv_usec = TT.nano/1000;
     if (settimeofday(&tv, NULL) < 0) perror_msg("cannot set date");

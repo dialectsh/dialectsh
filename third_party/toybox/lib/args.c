@@ -149,7 +149,20 @@ static void gotflag(struct getoptflagstate *gof, struct opts *opt, int longopt)
   int type;
 
   // Did we recognize this option?
-  if (!opt) help_exit("Unknown option '%s'", gof->arg);
+  if (!opt) {
+    // (dialectsh: as getopt_long in the GNU program, for one that follows it)
+    if (toys.which->flags & TOYFLAG_GNUOPTS) {
+      char *name = toys.which->name;
+
+      if (longopt) fprintf(stderr, "%s: unrecognized option '--%s'\n", name,
+        gof->arg);
+      else fprintf(stderr, "%s: invalid option -- '%c'\n", name, *gof->arg);
+      fprintf(stderr, "Try '%s --help' for more information.\n", name);
+      toys.exitval = (toys.which->flags>>24) ? : 1;
+      xexit();
+    }
+    help_exit("Unknown option '%s'", gof->arg);
+  }
 
   // Might enabling this switch off something else?
   if (toys.optflags & opt->dex[0]) {

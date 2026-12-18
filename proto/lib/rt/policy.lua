@@ -1,0 +1,779 @@
+-- SPDX-License-Identifier: MIT
+-- rt/policy.lua: the policy (__policy: its hooks, events, limits, network list and start-only names), the hooks
+-- every command and open passes, the host-fallback gate, guarded opens and the runtime's temp files, and the
+-- redirections (R.redirs, R.with). lib/runtime.lua loads it at start, where this code was, so every state has these
+-- R functions; it returns the hooks list and the helpers the rest of the runtime shares.
+local vp, R = vp, R
+local concat, tostring, type = table.concat, tostring, type
+local environ = R.environ
+-- hooks: every command passes here after expansion, whatever the dialect
+R.hooks = {}
+-- the policy file fills R.hooks while it loads; then the list is fixed for the process
+local hooks = {}
+-- R.strictinterp=true in the policy: refuse a script whose foreign interpreter opens it by name
+local strictinterp = false
+-- R.hostfallback=true in the policy: a call a built-in utility does not support may go to the host's program of that
+-- name, asked as an external command with ev.fallback set; without it such a call fails (R.nohost)
+local hostfallback = false
+-- event kinds (spec/16 §9.1); events: the ones the policy declares
+local EVKINDS = {exec = true, open = true, look = true, fs = true, net = true}
+local events = {}
+-- R.limits (spec/16 §1, §6.7): the library write budget of untrusted scripts, their number of live strands, the memory
+-- untrusted code or code under a policy may hold besides the main state (the run account, core/acct.h) and SQLite's
+-- part of it, checked at load, kept here (strands and memory: in C), removed from R
+local writelimit, sqlmemory = 1 << 30, 256 << 20
+local function limitsload(text)
+  local l = R.limits
+  R.limits = nil
+  if not text or l == nil then return end
+  if type(l) ~= "table" then
+    error(
+      "R.limits is a table: R.limits = {write = 1 << 30, memory = 512 << 20, sqlmemory = 256 << 20, strands = 1000}",
+      0
+    )
+  end
+  for k, v in pairs(l) do
+    if k ~= "write" and k ~= "memory" and k ~= "sqlmemory" and k ~= "strands" then
+      error("R.limits: unknown limit '" .. tostring(k) .. "'; the limits are write, memory, sqlmemory and strands", 0)
+    end
+    if (k == "write" or k == "memory" or k == "sqlmemory") and (math.type(v) ~= "integer" or v < 0) then
+      error("R.limits." .. k .. " is a number of bytes (an integer, 0 or more)", 0)
+    end
+    if k == "strands" and (math.type(v) ~= "integer" or v < 1 or v > 0x7fffffff) then
+      error("R.limits.strands is a number of live strands (an integer, 1 or more)", 0)
+    end
+  end
+  if l.write then writelimit = l.write end
+  if l.sqlmemory then sqlmemory = l.sqlmemory end
+  if l.strands then vp.strandlimit(l.strands) end
+  if l.memory then vp.memlimit(l.memory) end
+end
+-- the byte budget of what the library writes for an untrusted script (File API, codec streams), every strand together
+function R.writelimit() return writelimit end
+-- the bytes SQLite may hold at once for untrusted code or code under a policy, every connection and strand together
+function R.sqlmemory() return sqlmemory end
+-- R.net (spec/16 §5.3): the declarative network list, checked at load (lib/rt/netpol.lua), kept here, removed from R
+local netrules
+local function netload(text)
+  local t = R.net
+  R.net = nil
+  if not text or t == nil then return end
+  if not events.net then
+    error("R.net is set, but \"net\" is not in R.events: declare it, R.events = {\"exec\", \"open\", \"net\"}", 0)
+  end
+  netrules = R.need("netpol").load(t)
+end
+function R.netrules() return netrules end
+-- R.env = {startonly = {"NAME", "PREFIX*"}} (spec/06): more names a child gets only with our start value, beside
+-- the built-in ones; checked at load, handed to C once, removed from R
+local function envload(text)
+  local t = R.env
+  R.env = nil
+  if not text or t == nil then return end
+  if type(t) ~= "table" then
+    error("R.env is a table: R.env = {startonly = {\"MY_PROXY\", \"CORP_*\"}}", 0)
+  end
+  for k in pairs(t) do
+    if k ~= "startonly" then
+      error("R.env: unknown key '" .. tostring(k) .. "'; the keys are startonly", 0)
+    end
+  end
+  local s = t.startonly
+  if s == nil then return end
+  if type(s) ~= "table" then error("R.env.startonly is a list of names: {\"MY_PROXY\", \"CORP_*\"}", 0) end
+  local n = 0
+  for _ in pairs(s) do n = n + 1 end
+  for i = 1, n do
+    local x = s[i]
+    if type(x) ~= "string" or not x:match("^[%a_][%w_]*%*?$") then
+      error(
+        x == nil and "R.env.startonly is a list without holes"
+          or "R.env.startonly: '" .. tostring(x) .. "' is not a variable name or a prefix ending in *",
+        0
+      )
+    end
+  end
+  vp.startonly(s)
+end
+-- how an operation of a kind is treated: "ask" (the hooks), "allow" (without asking) or "deny" (with the reason)
+function R.eventmode(kind)
+  if not EVKINDS[kind] then error("unknown event kind '" .. tostring(kind) .. "'", 2) end
+  if #hooks == 0 then
+    if kind == "net" and vp.untrusted() then
+      return "deny", "denied: an untrusted session without a policy has no network"
+    end
+    return "allow"
+  end
+  if events[kind] then return "ask" end
+  if R.trustmode == "cooperative" or kind == "look" then return "allow" end
+  return "deny", "denied: the policy does not declare '" .. kind .. "' (R.events)"
+end
+-- under a policy a call our built-in utility does not support is refused, not handed to the host's program of that
+-- name: that program's opens and launches are outside the hooks, so the rules the policy sets for the built-in would
+-- not hold (R.hostfallback=true opts in). -> true after the message: the caller fails with status 2
+-- the host-fallback gate (lib/rt/fallback.lua): DSH_NOFALLBACK refuses a hand-over too, DSH_FALLBACK_LOG logs each
+local function fbenv(n)
+  local v = os.getenv(n)
+  return v ~= nil and v ~= "" and v ~= "0" and v or nil
+end
+function R.nohost(S, name, a, why, assigns)
+  if #hooks > 0 and not hostfallback then
+    vp.write(2, name .. ": option or input not supported by the built-in " .. name .. " (under a policy the host's "
+      .. name .. " is not run in its place; run it by its path if the policy allows that)\n")
+    return true
+  end
+  return R.fbgate(S, name, a, why, assigns)
+end
+-- the gate alone (a hand-over the policy has authorized already). -> true after the message: the caller fails, status 2
+function R.fbgate(S, name, a, why, assigns)
+  if not fbenv("DSH_NOFALLBACK") and not fbenv("DSH_FALLBACK_LOG") then return false end
+  return R.need("fallback").gate(S, name, a, why, assigns)
+end
+function __policy(text, name)
+  __policy = nil
+  if text then
+    local f, e = load(text, "@" .. name, "t")
+    if not f then error(e, 0) end
+    f()
+  end
+  local n = 0
+  for k, f in pairs(R.hooks) do
+    n = n + 1
+    if math.type(k) ~= "integer" or type(f) ~= "function" then error("hooks are a list of functions", 0) end
+  end
+  if text and n == 0 then error("the policy has no hook", 0) end
+  if text and R.dshlevel ~= nil and R.dshlevel ~= 2 and R.dshlevel ~= 3 then
+    error("R.dshlevel is 2 or 3", 0)
+  end
+  -- level of untrusted dsh the policy asks for (spec/10-dsh.md)
+  R.dshlevel = text and R.dshlevel or nil
+  for i = 1, n do hooks[i] = R.hooks[i] or error("hooks are a list without holes", 0) end
+  strictinterp = text ~= nil and R.strictinterp == true
+  R.strictinterp = nil
+  if text and R.hostfallback ~= nil and type(R.hostfallback) ~= "boolean" then
+    error("R.hostfallback is true or false", 0)
+  end
+  hostfallback = text ~= nil and R.hostfallback == true
+  R.hostfallback = nil
+  -- the event kinds the hooks understand (spec/16 §9.1): read once, kept here, removed from R; none given is the old
+  -- set
+  if text and R.events ~= nil then
+    if type(R.events) ~= "table" then error("R.events is a list of event kinds", 0) end
+    local k = 0
+    for _ in pairs(R.events) do k = k + 1 end
+    for i = 1, k do
+      local e = R.events[i]
+      if not EVKINDS[e] then
+        error(
+          e == nil and "R.events is a list of names, without holes: {\"exec\", \"open\"}"
+            or "R.events: unknown event kind '" .. tostring(e) .. "'; the kinds are exec, open, look, fs, net",
+          0
+        )
+      end
+      events[e] = true
+    end
+    -- every command, a builtin too, is an exec event: a list without it would refuse them all
+    if not events.exec then
+      error("R.events: declare \"exec\": every command is an exec event, and the hooks are asked for it", 0)
+    end
+  elseif text then
+    events.exec, events.open = true, true
+  end
+  R.events = nil
+  limitsload(text)
+  netload(text)
+  envload(text)
+  -- the trust mode is chosen here, once, before any prompt, script or dialect is picked: a policy makes the session
+  -- untrusted (no Lua dialect, no dsh prompt, dsh at the policy's level) unless it says R.cooperative = true: trusted
+  -- code runs and the hooks audit what passes R.exec (spec/06). A child loads the same sealed policy: the same choice
+  if text then
+    local coop = R.cooperative == true
+    R.cooperative = nil
+    R.trustmode = coop and "cooperative" or "untrusted"
+    if not coop then vp.untrusted(R.dshlevel == 3 and 3 or true) end
+  end
+  R.hooks = setmetatable({}, {
+    __len = function() return #hooks end,
+    __newindex = function() error("policy is fixed", 2) end,
+    __metatable = false
+  })
+end
+-- the fields of each event kind (docs/architecture.md, Event fields). A field that the event does not carry this time,
+-- or that only
+-- another kind has (ev.name on an open), reads as nil, so a hook may test any field of any kind; a name no event has
+-- (a misspelt or guessed field: ev.resolved for ev.real) is an error, and a failing hook denies, so the rule fails
+-- closed and says why instead of never matching
+local EVFIELDS = {
+  exec = "kind name argv cmd path real interp fallback ins cwd env", open = "kind path real mode excl tmp utility cwd",
+  look = "kind op path real cwd", fs = "kind op path real to toReal mode cwd",
+  net = "kind phase method url scheme host port path ip proxy cwd"
+}
+local EVANY = {}
+for k, v in pairs(EVFIELDS) do
+  local t = {list = v:gsub(" ", ", ")}
+  for f in v:gmatch("%S+") do
+    t[f] = true
+    EVANY[f] = true
+  end
+  EVFIELDS[k] = t
+end
+-- cwd and env are built when a hook looks: the directory, and for an exec the environment the command gets
+local function lazy(S, extra, rec)
+  return {
+    __index = function(t, k)
+      local v
+      if k == "cwd" then
+        v = vp.getcwd()
+      elseif k == "env" and t.kind == "exec" then
+        -- A shell script run in a strand keeps the shell environment. A process gets childenv's adjustments.
+        if rec then
+          local kind = rec.unread and "elf" or R.shebang(t.path, rec.head, S)
+          if kind ~= "sh" and kind ~= "bash" and kind ~= "text" then
+            rec.env = rec.env or (S.execopt and S.execopt.c and {} or environ(S, extra))
+            v = vp.childenv(rec.ipath or t.path, nil, rec.env, rec.ifd or rec.fd)
+          end
+        end
+        if not v then
+          v = {}
+          for _, x in ipairs(environ(S, extra)) do
+            local n, y = x:match("^([^=]*)=(.*)$")
+            v[n] = y
+          end
+        end
+      else
+        local f = EVFIELDS[rawget(t, "kind")]
+        if not f or EVANY[k] then return nil end
+        local w = debug.getinfo(2, "Sl")
+        w = w and w.currentline > 0 and w.short_src .. ":" .. w.currentline .. ": " or ""
+        error(
+          {
+            k = "evfield",
+            msg = w .. "the " .. t.kind .. " event has no field '" .. tostring(k) .. "'; its fields are " .. f.list
+          },
+          0
+        )
+      end
+      rawset(t, k, v)
+      return v
+    end
+  }
+end
+-- a field no event has is told once per message where the denial itself does not carry the reason
+-- (an open by a utility or a redirection, a glob); an exec's and the File API's denials name it already (told)
+local hooksaid = {}
+-- every hook is asked, each with its own copy; any deny wins, then a status, then the last rewrite
+local function hook(S, ev, extra, told, rec)
+  if #hooks == 0 then return end
+  local mt = lazy(S, extra, rec)
+  if not ev.name and ev.argv then ev.name = tostring(ev.argv[1]):match("[^/]*$") end
+  local st, av
+  for i = 1, #hooks do
+    local c = {}
+    for k, v in pairs(ev) do c[k] = v end
+    if ev.argv then c.argv = table.move(ev.argv, 1, #ev.argv, 1, {}) end
+    if ev.ins then c.ins = table.move(ev.ins, 1, #ev.ins, 1, {}) end
+    setmetatable(c, mt)
+    -- a hook is charged to the run account but never refused for memory (core/acct.h)
+    local mf = vp.memforce(true)
+    local ok, r = pcall(hooks[i], S, c)
+    vp.memforce(mf)
+    if not ok then
+      if type(r) == "table" and (r.k == "sig" or r.k == "cancel") then error(r, 0) end
+      local why = "hook failed: " .. (type(r) == "table" and tostring(r.msg or r.m or r.k) or tostring(r))
+      if type(r) == "table" and r.k == "evfield" and not told and ev.kind ~= "exec" and not hooksaid[why] then
+        hooksaid[why] = true
+        vp.write(2, "dialectsh: policy " .. why .. "\n")
+      end
+      return {deny = true, why = why}
+    end
+    if r then
+      -- an answer that is not understood is a denial
+      local known = type(r) == "table"
+        and (r.deny ~= nil or math.type(r.status) == "integer" or (type(r.argv) == "table" and #r.argv > 0))
+      if known and r.argv then
+        for _, x in ipairs(r.argv) do
+          if type(x) ~= "string" or x:find("\0", 1, true) then known = false end
+        end
+      end
+      if not known then return {deny = true, why = "answer not understood"} end
+      if r.deny then
+        return r
+      elseif r.status then
+        st = st or r
+      elseif r.argv then
+        av = r
+      end
+    end
+  end
+  return st or av
+end
+R.hook = hook
+-- the File API's events (spec/16 §3.2: open, look, fs; the caller asked R.eventmode first): nil when it may go on,
+-- else the text of the denial
+function R.fileask(S, ev)
+  local em, why = R.eventmode(ev.kind)
+  if em == "allow" then return nil end
+  if em == "deny" then return why end
+  local v = hook(S, ev, nil, true)
+  if not v then return nil end
+  if v.deny then return "denied by policy" .. (type(v.why) == "string" and ": " .. v.why or "") end
+  return "denied: the policy answered a file event with a status or argv (a file event is allowed or denied)"
+end
+
+-- open record: with a policy, a path is followed once; the hook sees where it leads and exactly that is opened.
+-- nil,true = denied
+-- a copy of a descriptor; false when it is closed. No room is an error, never "closed"
+local function save(S, n)
+  local h, e, no = vp.save(n)
+  if h then return h end
+  if no == 9 then return false end
+  R.die(S or {}, "descriptor " .. n .. ": " .. tostring(e), 2)
+end
+-- a utility opens a file (called from its thread, in a state of its own): true = denied
+function __openhook(path, real, mode, excl)
+  local em = R.eventmode("open")
+  if em ~= "ask" then return em == "deny" end
+  return hook(R.cur or R.newstate(), {
+      kind = "open", path = path, real = real, mode = mode, excl = excl or nil, utility = true
+    })
+    ~= nil
+end
+-- the event's mode for each open mode of vp.open: x (exclusive) and p (private, new) create, so they are writes; a
+-- mode not listed opens for reading and writing (vp.c openm), so it is asked as "<>"; a policy never sees no mode
+local OPN = {r = "<", w = ">", a = ">>", C = ">", x = ">", p = ">", ["+"] = "<>"}
+local function opmode(m, op) return op or OPN[m] or "<>" end
+-- a path that does not resolve (a missing directory, a file where a directory should be): the policy is asked about
+-- where it would lead before the failure shows (nil,true when denied), so a denied tree reads as denied throughout;
+-- vp.lexreal false (where it leads cannot be told) is refused, nil (the path names nothing) has nothing to ask
+local function askfail(S, path, op, e, no)
+  local real = vp.lexreal(path)
+  if real == false or (real and hook(S, {kind = "open", path = path, real = real, mode = op})) then
+    return nil, true
+  end
+  return nil, e, no
+end
+-- an open interrupted by a signal (a fifo waiting for its other end): the traps run, then it is tried again (bash)
+local function vopen(S, path, m)
+  while true do
+    local h, e, no = vp.open(path, m)
+    if h or no ~= 4 or not S then return h, e, no end
+    R.checksig(S)
+  end
+end
+function R.open(S, path, m, op)
+  if #hooks == 0 then return vopen(S, path, m) end
+  -- a kind the policy does not declare (R.events): refused untrusted, not asked in a cooperative session
+  local em = R.eventmode("open")
+  if em == "deny" then
+    return nil, true
+  elseif em == "allow" then
+    return vopen(S, path, m)
+  end
+  op = opmode(m, op)
+  -- (an exclusive create never goes through a link: the name itself is asked about, and exists)
+  local d, base, real = vp.openrec(path, (m == "x" or m == "p") and "n" or m == "C")
+  if d == nil then return askfail(S, path, op, base, real) end
+  local okh, v = pcall(hook, S, {
+    kind = "open", path = path, real = real or path, mode = op, excl = (m == "x" or m == "p") or nil
+  })
+  if not okh then
+    if d then vp.close(d) end
+    error(v, 0)
+  end
+  if v then
+    if d then vp.close(d) end
+    return nil, true
+  end
+  if not d then return vopen(S, path, m) end
+  local h, e, no
+  if base then
+    h, e, no = vp.openat(d, base, m)
+  else
+    h, e, no = vp.openheld(d, m)
+  end
+  vp.close(d)
+  return h, e, no
+end
+-- an open event for path with no open after it (op: "<", ">", "<>"); a link there is the name, not its target.
+-- true, nil,true when denied, or nil and the reason
+function R.askopen(S, path, op)
+  if #hooks == 0 then return true end
+  op = op or "<>"
+  local em = R.eventmode("open")
+  if em == "deny" then
+    return nil, true
+  elseif em == "allow" then
+    return true
+  end
+  local par, bn = path:match("^(.*)/([^/]*)$")
+  if not par then
+    par, bn = ".", path
+  elseif par == "" then
+    par = "/"
+  end
+  local d, e, real = vp.openrec(par)
+  if d == nil then return askfail(S, path, op, e) end
+  if d then vp.close(d) end
+  if hook(S, {kind = "open", path = path, real = (real and real:gsub("/$", "") .. "/" .. bn) or path, mode = op}) then
+    return nil, true
+  end
+  return true
+end
+-- a utility will remove or replace what is at path (unzip -o, zstd -f, zip's new archive): with a policy, asked first
+-- as a write of that name. true, or nil and the reason
+function R.askreplace(S, path)
+  local ok, e = R.askopen(S, path, ">")
+  if e == true then return nil, "Permission denied", 13 end
+  return ok, e
+end
+-- a new file without a name (O_TMPFILE, 0600) in directory dir, open for reading and writing: a descriptor, nil,true
+-- when denied, or nil and the reason. With a policy (ask = true: io.tmpfile) the directory is held and asked about
+-- once, as an exclusive write {path = dir/, real = where it leads/, mode = ">", excl = true, tmp = true}, and the file
+-- is made in the held directory. No name is made, so nothing is removed by name. Under a policy a file system that
+-- cannot hold unnamed files is an error, never a named file; without one the runtime's own spool files fall back to a
+-- named file removed at once (vp.tmpopen)
+local NOTMP = {[95] = true, [21] = true, [22] = true}
+function R.opentmp(S, dir, ask)
+  local pol = #hooks > 0
+  local function bad(e, no)
+    if pol and NOTMP[no] then
+      return nil, dir .. " cannot hold unnamed files (O_TMPFILE); set TMPDIR to a local file system", no
+    end
+    return nil, e, no
+  end
+  local em = pol and ask and R.eventmode("open")
+  if em == "deny" then return nil, true end
+  if em ~= "ask" then
+    local h, e, no = vp.tmpopen(dir, not pol)
+    if h then return h end
+    return bad(e, no)
+  end
+  local d, base, real = vp.openrec(dir, true)
+  if d == nil then return askfail(S, dir .. "/", ">", base, real) end
+  if d == false then return nil, "Not a directory", 20 end
+  local okh, v = pcall(hook, S, {
+    kind = "open", path = dir:gsub("/*$", "") .. "/", real = real:gsub("/*$", "") .. "/", mode = ">", excl = true,
+    tmp = true
+  })
+  if not okh then
+    vp.close(d)
+    error(v, 0)
+  end
+  if v then
+    vp.close(d)
+    return nil, true
+  end
+  if base then
+    vp.close(d)
+    return nil, "No such file or directory", 2
+  end
+  local h, e, no = vp.tmpopen(d)
+  vp.close(d)
+  if h then return h end
+  return bad(e, no)
+end
+-- the runtime's own spool file (a funsub's output, a captured job's): a write and a read descriptor of one new file
+-- without a name in dir, each with its own offset, made by the runtime and not asked about. nil and the reason
+function R.tmpfds(dir)
+  local w, e, no = R.opentmp(nil, dir, false)
+  if not w then return nil, e, no end
+  local r
+  r, e, no = vp.openheld(w, "r")
+  if not r then
+    vp.close(w)
+    return nil, e, no
+  end
+  return w, r
+end
+
+-- redirections --------------------------------------------------------------
+-- rd: {{fd,op,target}...}; ops: < > >> >| <> <& >& heredoc
+local function redir1(S, r, undo)
+  local fd, op, t = r[1], r[2], r[3]
+  if type(t) == "function" then
+    local e
+    t, e = t(S)
+    if t == nil then return nil, e end
+  end
+  -- nil,message: the word was refused (ambiguous)
+  -- (a {var} one's descriptor, found once its word is expanded: see fdvars in rt/bash.lua)
+  if type(fd) == "function" then
+    local e
+    fd, e = fd(S, t, r)
+    if not fd then return nil, e end
+  end
+  -- (bash's >&word, its word expanded only now, after the redirections before it: a number is a descriptor
+  -- (blanks around it allowed; none: a bad descriptor), another word a file for the output and the errors)
+  if op == ">&?" then
+    -- (a number and -: the descriptor moved, bash)
+    if t:match("^%s*%d+%s*$") or t:match("^%d+%-$") or t == "-" or t == "" then
+      op = ">&"
+    else
+      local ok, e = redir1(S, {1, ">", t}, undo)
+      if not ok then return ok, e end
+      return redir1(S, {2, ">&", "1"}, undo)
+    end
+  end
+  if fd >= 512 then return nil, fd .. ": descriptors from 512 are reserved" end
+  do
+    local so = vp.rlimit(7)
+    if so >= 0 then
+      -- the open-files limit ulimit set
+      local dup = op == "<&" or op == ">&"
+      if S.bash and not dup and op ~= "<<" and so <= 3 then
+        return nil, tostring(t) .. ": Too many open files"
+      end
+      if fd >= so then
+        return nil, ((S.bash and dup and t ~= "-" and not t:match("%-$")) and t or fd) .. ": Bad file descriptor"
+      end
+    end
+  end
+  if undo and not r.keep then
+    local s = save(R.cur, fd)
+    undo[#undo + 1] = {fd, s}
+  end
+  -- (keep: a {var} descriptor, open after the command)
+  if op == "<&" or op == ">&" then
+    if t == "-" then
+      vp.close(fd)
+      return true
+    end
+    -- bash: a word written as not one literal names the descriptor redirected when it is bad, but the word for >& on 1
+    -- and <& on 0 (r[4]: as written; not a {var}'s)
+    local function bad()
+      if not S.bash then return t end
+      if r[4] and not r.vn and not (op == ">&" and fd == 1 or op == "<&" and fd == 0) then return fd end
+      return not r.vn and r[4] or t
+    end
+    -- bash: >&N- moves N, also when N came from an expansion; - itself must be written
+    local mv = S.bash and t:match("^(%d+)%-$")
+    if mv and r[4] and not r[4]:match("%-$") then return nil, (r.vn or t) .. ": ambiguous redirect" end
+    -- (a number past what a descriptor can be: bad; bash names the one being moved then, else the one it came from)
+    if mv then
+      local m = math.tointeger(tonumber(mv))
+      if not m or m > 2147483647 then return nil, fd .. ": Bad file descriptor" end
+      if m == fd then return true end
+      -- (bash puts N back after the command, also when it was moved to a {var}'s)
+      if undo and vp.dup2(m, m) then undo[#undo + 1] = {m, save(R.cur, m)} end
+      if not vp.dup2(m, fd) then return nil, (S.bash and mv or fd) .. ": Bad file descriptor" end
+      vp.close(m)
+      return true
+    end
+    -- bash: a word other than a number is ambiguous, blanks around one too (none: a bad descriptor); a bad
+    -- descriptor is named as its word was written
+    local n
+    if S.bash then
+      n = tonumber(t:match("^%d+$"))
+    else
+      n = tonumber(t)
+    end
+    if not n then
+      if not S.bash then return nil, t .. ": bad file descriptor" end
+      if t == "" then return nil, bad() .. ": Bad file descriptor" end
+      return nil, (r.vn or t) .. ": ambiguous redirect"
+    end
+    -- (a number past what a descriptor can be: bad; bash names the descriptor redirected, but the word for >& on 1 and
+    -- <& on 0)
+    if n and (math.type(n) ~= "integer" or n > 2147483647) then
+      if not S.bash then return nil, t .. ": bad file descriptor" end
+      if t:find("%s") then return nil, t .. ": ambiguous redirect" end
+      return nil, ((op == ">&" and fd == 1 or op == "<&" and fd == 0) and (r[4] or t) or fd) .. ": Bad file descriptor"
+    end
+    if n == fd then
+      if not vp.save then
+      end
+      return true
+    end
+    if not vp.dup2(n, fd) then return nil, bad() .. ": Bad file descriptor" end
+    return true
+  end
+  local h, e
+  -- (an empty document: /dev/null, bash)
+  if op == "<<" and t == "" and S.bash then
+    h, e = vp.open("/dev/null", "r")
+  elseif op == "<<" then
+    local rr, ww = vp.pipe()
+    -- (a pipe when the text fits it, as bash makes: up to its capacity, 64 KiB; one that takes less, never waited on,
+    -- gives way to a file)
+    local put = rr and #t <= 65536 and vp.nonblock(ww) and (#t == 0 or vp.writesome(ww, t) == #t)
+    if put then
+      vp.close(ww)
+      h = rr
+    else
+      if rr then
+        vp.close(rr)
+        vp.close(ww)
+      end
+      h, e = vp.textfd(t)
+    end
+  else
+    local m = op == "<" and "r" or op == ">" and S.opts.noclobber and "C" or op == ">>" and "a" or op == "<>" and "+"
+      or "w"
+
+    -- (bash: /dev/tcp/HOST/PORT and /dev/udp/HOST/PORT are a connected socket; not under a policy)
+    local net, nh, np = nil
+    if S.bash then
+      net, nh, np = t:match("^/dev/(%l%l%l)/([^/]+)/([^/]+)$")
+      if net ~= "tcp" and net ~= "udp" then net = nil end
+    end
+    if net and #hooks > 0 then
+      return nil, t .. ": denied by policy"
+    elseif net then
+      local _, unres
+      h, e, _, unres = vp.inet(nh, np, net == "udp")
+      -- (bash tells what failed first: the name, with its line, or the connection, without)
+      if unres then
+        R.bx.say(S, unres .. ": " .. tostring(e))
+        e = "Invalid argument"
+      elseif not h and e ~= true and not vp.untrusted() then
+        vp.write(2, S.arg0 .. ": connect: " .. tostring(e) .. "\n")
+      end
+    else
+      h, e = R.open(S, t, m, op)
+    end
+    if e == true then return nil, t .. ": denied by policy" end
+    if not h and m == "C" and S.bash and tostring(e):find("exists") then
+      e = "cannot overwrite existing file"
+    end
+  end
+  if not h then return nil, t .. ": " .. tostring(e) end
+  if h == fd then
+    vp.adopt(fd)
+    return true
+  end
+  vp.dup2(h, fd)
+  vp.close(h)
+  return true
+end
+R.redir1 = redir1
+local function undoall(u)
+  for i = #u, 1, -1 do
+    local f, s = u[i][1], u[i][2]
+    if s then
+      vp.dup2(s, f)
+      vp.close(s)
+    else
+      vp.close(f)
+    end
+  end
+end
+-- redirections in force: R.simple and R.with push their undo lists. In a bash string context (S.sctx, see rt/bash.lua)
+-- exit undoes those made at the current function depth before the EXIT trap runs
+local function rdpush(S, u, cmd)
+  local st = S.rdu
+  if not st then
+    st = {}
+    S.rdu = st
+  end
+  st[#st + 1] = {u = u, d = S.frames and #S.frames or 0, cmd = cmd}
+  return #st
+end
+local function rdpop(S, n)
+  local st = S.rdu
+  if st then
+    for i = #st, n, -1 do st[i] = nil end
+  end
+end
+-- (all: set -e leaving from inside a function: the calls' own redirections are undone too, not a group's, bash)
+function R.exitundo(S, all)
+  local st, d = S.rdu, #S.frames
+  if not (st and S.sctx and (d == 0 or all)) then return end
+  -- inside a function bash keeps them
+  for i = #st, 1, -1 do
+    local e = st[i]
+    if (all and e.cmd) or (not all and e.d == d) then
+      undoall(e.u)
+      for k = #e.u, 1, -1 do e.u[k] = nil end
+    end
+  end
+end
+-- (a failure already told: e false; its status in S.rdst, which R.rdfail takes, else 1)
+-- (an error raised in expanding a redirection's word is marked inrd: bash contains it in a command it forks)
+local function redir1m(S, r, undo)
+  local okp, ok, e = pcall(redir1, S, r, undo)
+  if not okp then
+    if type(ok) == "table" then ok.inrd = true end
+    error(ok, 0)
+  end
+  return ok, e
+end
+-- (bash: a redirection's word is expanded without the exemption from set -e of a tested command: < <(false; x)
+-- stops at false there, as a substitution in a here-string does under inherit_errexit)
+function R.redirs(S, list, undo)
+  if S.bash and (S.noerr or 0) > 0 then
+    local ne = S.noerr
+    S.noerr = 0
+    local ok, a, b = pcall(R.redirs0, S, list, undo)
+    S.noerr = ne
+    if not ok then error(a, 0) end
+    return a, b
+  end
+  return R.redirs0(S, list, undo)
+end
+-- (after: what follows a redirection made, a {var}'s assignment; false,message: it failed)
+function R.redirs0(S, list, undo)
+  S.rdst = nil
+  for i = 1, #list do
+    local ok, e = redir1m(S, list[i], undo)
+    if ok and list[i].after then
+      local a, m = list[i].after(S)
+      if a == false then ok, e = false, m end
+    end
+    if not ok then
+      if e == false then
+      elseif S.bash then
+        R.bx.say(S, e)
+      else
+        vp.write(2, R.shpfx(S) .. e .. "\n")
+      end
+      return false
+    end
+  end
+  return true
+end
+function R.rdfail(S)
+  local n = S.rdst or 1
+  S.rdst = nil
+  return n
+end
+function R.with(S, list, fn)
+  -- compound command with redirections
+  -- (S.wordless: the redirections of a command of no words, whose failure leaves _ empty before an ERR trap, bash)
+  local wl = S.wordless
+  S.wordless = nil
+  local u = {}
+  local okr, res = pcall(R.redirs, S, list, u)
+  if not okr then
+    undoall(u)
+    error(res, 0)
+  end
+  if not res then
+    undoall(u)
+    if wl then
+      S.lastarg = nil
+      S.pendlast = nil
+    end
+    return R.status(S, R.rdfail(S))
+  end
+  local k = rdpush(S, u)
+  local ok, e = pcall(fn, S)
+  rdpop(S, k)
+  undoall(u)
+  if not ok then error(e, 0) end
+  return S.st
+end
+
+-- what the rest of the runtime shares: the hooks list (filled in place by __policy, so a reference to it stays
+-- right), the helpers, and the two policy switches, read when they are needed (__policy sets them after start)
+return {
+  hooks = hooks,
+  hook = hook,
+  fbenv = fbenv,
+  save = save,
+  NOTMP = NOTMP,
+  undoall = undoall,
+  rdpush = rdpush,
+  rdpop = rdpop,
+  hostfallback = function() return hostfallback end,
+  strictinterp = function() return strictinterp end
+}

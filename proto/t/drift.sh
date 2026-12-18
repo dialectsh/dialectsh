@@ -458,11 +458,11 @@ c getopt <<'E'
 mkdir d; touch d/b d/a; ls d -1 | tr '\n' ' '; echo; printf 'b\na\n' > f; sort f -r | tr '\n' ' '; echo; head f -n 1; ls -- -x 2>&1; ls -Z9 2>&1 | head -1; echo $?
 E
 # cat's GNU -A -E -T -v -e -t (M- and ^ notation, ^M$ for a CR before a newline, also across files), grep --label and
-# a bad context length under -P, date -D FORMAT: the bundled utilities' own, not the host's (fallback audit)
+# a bad context length under -P, date's refusal of -D (GNU date has none): the bundled utilities' own, not the host's
 c fallback-gaps <<'E'
 printf 'a\tb\001\177\200\211\212\237\240\377\r\nc\rd\r\n\r' > in; printf '\r' > cr
 for o in -A -E -T -v -e -t; do cat $o in cr in | od -An -c; done
 printf 'a\n' | grep --label=L -H a; printf 'a\n' | grep --label=L -Pc a - in; echo a | grep -P -A .5 a; echo $?
-date -D '%d/%m/%Y %H:%M' -d '15/03/2026 13:45' '+%F %T'
+date -D '%Y' -d 2023; echo $?
 E
 exit $bad

@@ -147,7 +147,7 @@ struct Vp {
   Acct *acct; /* the memory account it charges (acct.h): untrusted or under a policy, else none. Inherited, as untrusted
                  is */
   int memhit; /* it did not start: its account could not hold its state */
-  char emsg[200]; /* it did not start: why, when that is no errno (its set-up failed: runtime.lua's __strand) */
+  char emsg[200]; /* it did not start: why, when that is no errno (its set-up failed: lib/rt/strands.lua's __strand) */
   int rsv;    /* a pipeline stage: it holds one more strand slot (in the count while it is counted), for its command */
   int helper; /* bg "thread": a background helper of the shell itself (the prompt's file system workers), no job: it
                  stays a thread and its result comes back */
@@ -7689,17 +7689,7 @@ int vp_regcomp(regex_t *re, const char *p, int fl) {
     reown(re);
   return r;
 }
-// ---------- resource use: vp.rusage
-static int l_rusage(lua_State *L) {
-  struct rusage a, b;
-  getrusage(RUSAGE_SELF, &a);
-  getrusage(RUSAGE_CHILDREN, &b);
-  lua_pushnumber(L, a.ru_utime.tv_sec + a.ru_utime.tv_usec / 1e6);
-  lua_pushnumber(L, a.ru_stime.tv_sec + a.ru_stime.tv_usec / 1e6);
-  lua_pushnumber(L, b.ru_utime.tv_sec + b.ru_utime.tv_usec / 1e6);
-  lua_pushnumber(L, b.ru_stime.tv_sec + b.ru_stime.tv_usec / 1e6);
-  return 4;
-}
+// ---------- (resource use, vp.rusage: core/vp_time.c)
 static Vp *mainvp;
 static const char *libdir;
 static sem_t sigsem;
@@ -7713,8 +7703,10 @@ static _Atomic int
 static _Atomic int sgfrom[65];
 // swon: sigwake runs: it delivers what came from outside (else the handler posts it to the main strand)
 // swin, swdone: signals taken by the handler / by sigwake's finished rounds (l_execve waits for them to meet)
+// async: the errno of the code it interrupted is kept (sem_post or a later call here may set it)
 static void onreal(int s, siginfo_t *si, void *u) {
   (void)u;
+  int e = errno;
   unsigned q = atomic_fetch_add(&swin, 1) + 1;
   int f = si && si->si_code == SI_KERNEL ? -1 : si && si->si_pid > 0 ? si->si_pid : 0;
   if (s == SIGINT && si && si->si_code == SI_QUEUE && si->si_value.sival_int == SCOPE_INT && f == getppid())
@@ -7736,6 +7728,7 @@ static void onreal(int s, siginfo_t *si, void *u) {
   }
   atomic_fetch_add(&swpub, 1);
   sem_post(&sigsem);
+  errno = e;
 }
 // a signal that comes between a check and a blocking call would only set a bit: the monitor pokes until it is taken
 // a signal sent to our whole group (a terminal, timeout(1), kill -- -PGID) reaches the strands and utilities in this
@@ -7805,10 +7798,19 @@ static int ancestor(int f) {
       return 1;
   return 0;
 }
+// its own empty fd table: ours() opens /proc files, never in the main strand's table. Without one (the host refuses
+// unshare) it does not run: a /proc file it opened would take a number the script then dup2s onto or closes, and it
+// would read and close the script's file. Strands and utilities are processes then (got a group's signal from the
+// kernel), so the handler posts each signal to the main strand, as when no thread starts
+static sem_t swstart;
+static int swpriv;
 static void *sigwake(void *a) {
   (void)a;
-  if (!unshare(CLONE_FILES))
-    closefds(0u, ~0u); /* its own empty fd table: ours() opens /proc files, never in the main strand's table */
+  swpriv = !unshare(CLONE_FILES);
+  sem_post(&swstart);
+  if (!swpriv)
+    return 0;
+  closefds(0u, ~0u);
   for (;;) {
     while (sem_wait(&sigsem))
       ;
@@ -7864,9 +7866,13 @@ static void startsigwake(void) {
   sigfillset(&b);
   pthread_sigmask(SIG_SETMASK, &b, &o);
   pthread_t t;
+  sem_init(&swstart, 0, 0);
   if (!pthread_create(&t, 0, sigwake, 0)) {
     pthread_detach(t);
-    atomic_store(&swon, 1);
+    while (sem_wait(&swstart) && errno == EINTR)
+      ;
+    if (swpriv)
+      atomic_store(&swon, 1);
     on = 1;
   }
   pthread_sigmask(SIG_SETMASK, &o, 0);
@@ -8323,7 +8329,7 @@ static const luaL_Reg F[] = {{"settle", l_settle},
                              {"fnmatch", vpl_fnmatch},
                              {"regex", vpl_regex},
                              {"readdir", vpl_readdir},
-                             {"rusage", l_rusage},
+                             {"rusage", vpl_rusage},
                              {"glob", vpl_glob},
                              {"now", vpl_now},
                              {"wall", vpl_wall},
@@ -8570,6 +8576,7 @@ static void onwake(int s) {
 // Not inside a masked section (a policy hook's Lua, which may write to a broken stderr): leaving it by longjmp would
 // keep stdio's stderr lock and the Lua state; the write fails with EPIPE there instead
 static void onpipe(int s, siginfo_t *si, void *u) {
+  int e = errno;
   if (si && si->si_pid != getpid()) {
     onreal(s, si, u);
     return;
@@ -8580,7 +8587,8 @@ static void onpipe(int s, siginfo_t *si, void *u) {
     v->status = 141;
     v->sigd = SIGPIPE;
     longjmp(v->jb, 1);
-  }
+  } /* the longjmp leaves the interrupted write for good; returning, it gets its errno (EPIPE) back */
+  errno = e;
 }
 // no memory while the shell starts (the runtime compiled, the first state made): said plainly, status 2 (bash's
 // xmalloc failure), never a crash or an internal error (W7-43: ulimit -v about 20 MiB)
@@ -8666,12 +8674,14 @@ static int dwrite(lua_State *L, const void *p, size_t n, void *u) {
   d->n += n;
   return 0;
 }
-// (its own fd table: the library files it opens in a development build never take a number the script is using)
+// (its own fd table: the library files it opens in a development build never take a number the script is using;
+// without one, a development build's helper compiles nothing: the files are marked done, and the shell compiles them)
 static void *precomp(void *a) {
   const char *const *fs = a;
-  if (!unshare(CLONE_FILES))
+  int priv = !unshare(CLONE_FILES);
+  if (priv)
     closefds(0u, ~0u);
-  lua_State *T = luaL_newstate();
+  lua_State *T = priv || DSH_RELEASE ? luaL_newstate() : 0;
   for (; *fs; fs++) {
     char pth[PATH_MAX];
     snprintf(pth, sizeof pth, "%s/%s", vp_libdir(), *fs);

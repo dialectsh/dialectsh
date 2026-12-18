@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: MIT
 -- applets.lua - the applet registry (spec/03 "Applets in-process", spec/01 "Phasing out subprocesses"). MIT
--- One row per applet of the binary: NAME STAGE EVIDENCE... . The runtime (lib/runtime.lua, R.inproc) runs an applet in
+-- One row per applet of the binary: NAME STAGE EVIDENCE... . The runtime (lib/rt/resolve.lua, R.inproc) runs an applet in
 -- the shell's process, as a thread, only when its stage is thread (or test); every other stage, and an applet without
 -- a row, runs as a child (dsh --applet NAME). build.sh (core/appcheck.lua) fails for a compiled-in applet without a
 -- row; t/applets.py checks the rows against the binary, the runtime and their evidence.
