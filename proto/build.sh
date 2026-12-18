@@ -62,13 +62,15 @@ n=0; while read -r f; do o=$f; while :; do case $o in */*) o=${o%%/*}_${o#*/};; 
   $TB -c $O/toybox/$f -o $O/tb/$o.o || : > $O/failed & n=$((n + 1)); [ $((n % 16)) != 0 ] || wait; done < $O/toybox/SOURCES
 $CC $CF -w -funsigned-char -fno-strict-aliasing -include tbshim.h -Icore -I$RXI -I$O/toybox -c core/tb_glue.c -o $O/tb/glue.o
 $HL core/mklstrlib.lua $LS/lstrlib.c $O/lstrlib.c
+# lvm.c: the signal poll that sets a strand's count hook only while a signal is pending (core/mklvm.lua, core/vp_poll.h)
+$HL core/mklvm.lua $LS/lvm.c $O/lvm.c
 # io.open and io.tmpfile: close-on-exec (core/lioshim.h)
 # libm: core/crmath.h (CORE-MATH, above); lmathlib's luaopen_math is wrapped by core/mods.c's, which adds math.cbrt
-for f in $LS/l*.c; do b=${f##*/}; b=${b%.c}; X="-include core/crmath.h -DDSH_CRMATH=$CR"; case $b in lua|luac) continue;; lstrlib) f=$O/lstrlib.c;; liolib) X="$X -include core/lioshim.h";; lmathlib) X="$X -DDSH_LMATHLIB";; esac; $CC $CF -DLUA_USE_POSIX -DLUAI_MAXCCALLS=4000 $X -I$LS -c $f -o $O/L_$b.o || : > $O/failed & done
+for f in $LS/l*.c; do b=${f##*/}; b=${b%.c}; X="-include core/crmath.h -DDSH_CRMATH=$CR"; case $b in lua|luac) continue;; lstrlib) f=$O/lstrlib.c;; lvm) f=$O/lvm.c X="$X -Icore";; liolib) X="$X -include core/lioshim.h";; lmathlib) X="$X -DDSH_LMATHLIB";; esac; $CC $CF -DLUA_USE_POSIX -DLUAI_MAXCCALLS=4000 $X -I$LS -c $f -o $O/L_$b.o || : > $O/failed & done
 # VPF: the flags of the shell's own core objects; written to $O/vp.flags, from which t/fuzz/run.sh compiles core/vp.c again
 VPF="$CF -DDSH_RELEASE=$REL -DDSH_TESTAPPLETS=${DSH_TESTAPPLETS:-0} -DDSH_CHILD=${DSH_CHILD:-1} -DDSH_EMBED=${DSH_EMBED:-1} -Wall -Wextra -Wno-misleading-indentation -Icore -I$RXI -I$LS -I$T/zlib-1.3.1 -I$T/zstd-1.5.7/lib"
 printf '%s\n' "$VPF" > $O/vp.flags
-for f in vp vp_locale vp_xcopy vp_lib vp_match vp_time vp_ccache vp_fsinfo vp_path vp_popw applets tz pmatch compat; do $CC $VPF -c core/$f.c -o $O/$f.o || : > $O/failed & done
+for f in vp vp_locale vp_xcopy vp_lib vp_match vp_time vp_ccache vp_fsinfo vp_path vp_popw vp_hook applets tz pmatch compat; do $CC $VPF -c core/$f.c -o $O/$f.o || : > $O/failed & done
 # the embedded library (core/mkembed.lua: trains the dictionary and compresses, some seconds) beside the other compiles
 $F rm $O/libembed.c $O/libembed.o; if [ $REL != 0 ]; then { $HL core/mkembed.lua core/embed.lst $O/libembed.c && $CC $CF -w -c $O/libembed.c -o $O/libembed.o; } || : > $O/failed & fi
 # CLI libraries (PCRE2 BSD, zlib, zstd BSD): no shim; their malloc family is renamed to libc wrappers kept in core/mods.c

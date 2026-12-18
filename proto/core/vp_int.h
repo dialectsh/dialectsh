@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // vp_int.h - what core/vp.c shares with the files split out of it (core/vp_locale.c, core/vp_xcopy.c, core/vp_lib.c,
-// core/vp_match.c, core/vp_time.c, core/vp_ccache.c, core/vp_fsinfo.c, core/vp_path.c, core/vp_popw.c). Private to
-// them: the interface the bundled C applets see is vp.h. MIT
+// core/vp_match.c, core/vp_time.c, core/vp_ccache.c, core/vp_fsinfo.c, core/vp_path.c, core/vp_popw.c,
+// core/vp_hook.c). Private to them: the interface the bundled C applets see is vp.h. MIT
 #ifndef VP_INT_H
 #define VP_INT_H
 #include <errno.h>
@@ -84,4 +84,11 @@ int vp_lexreal(int at, const char *p, char *out);
 // (core/vp.c's onpipe leaves the EPIPE to it), vp_popwclosed drops fd from the strand's internal ones
 FILE *vp_popw(int fd);
 void vp_pipew(int d), vp_popwclosed(int fd);
+// the strand code scopes that Lua's signal poll sees (core/vp_hook.c, core/vp_poll.h): hk_enter when a state starts
+// running strand code on this thread, hk_leave before it is reset or closed; hk_mine: L is the current scope's (or a
+// coroutine of it); hk_done ends a run of the hook h on L: cleared when nothing it may take is pending
+void hk_enter(lua_State *L, _Atomic unsigned long long *pend, const int *mask, lua_Hook h);
+void hk_leave(lua_State *L);
+int hk_mine(lua_State *L);
+void hk_done(lua_State *L, lua_Hook h, int took);
 #endif

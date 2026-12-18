@@ -51,6 +51,8 @@ local NOMEM = "not enough memory: the script is over its limit of " .. (MEM >> 2
 local function memory(n) if n > left() then collectgarbage() if n > left() then core.fail(NOMEM) end end end   -- a large string: the line that makes it
 local coresrc = call("lib", "dshcore")
 core = load(coresrc, "=dshcore", "t", env())({where = here, untrusted = function() return true end, arity = arity, json = function() return JT end, lib = function(n) return load(call("lib", n), "=" .. n, "t", env())() end, numtext = function() return load(call("lib", "numtext"), "=numtext", "t", env())() end, ucase = function() return load(call("lib", "ucase"), "=ucase", "t", env())() end, memory = memory, source = coresrc, trace = function(_, ...) local s = trace(...) return s end,
+  libtext = function(n) return call("lib", n) end,
+  libchunk = function(n, t) return load(t, "=" .. n, "t", env())() end,
   spec = hspec, iter = function(x, m) if m == "handle" and rawget(x, 2) == "sql cursor" then return rows end end, control = isstop})
 local D, LIST, MAP, RANGE, THROWN, PBOX = core.D, core.LIST, core.MAP, core.RANGE, core.THROWN, core.PBOX
 STREAMCLOSE = core.STREAMCLOSE

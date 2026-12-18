@@ -3297,17 +3297,21 @@ typedef struct {
 } Rd;
 static int rval(Rd *r, lua_State *L);
 // ---------- (the deep copy of plain data between states, and vp.xtype: core/vp_xcopy.c)
+// set by Lua's VM only while a signal the strand may take is pending (core/vp_hook.c), and cleared after it
 static void hook(lua_State *L, lua_Debug *a) {
   (void)a;
-  if (atomic_load(&vp_cur->pend) && (!vp_cur->mask || (atomic_load(&vp_cur->pend) & BIT(9)))) {
+  int took = 0;
+  if (hk_mine(L) && atomic_load(&vp_cur->pend) && (!vp_cur->mask || (atomic_load(&vp_cur->pend) & BIT(9)))) {
     lua_getglobal(L, "__onsignal");
     if (lua_isfunction(L, -1)) {
       int s = takesig(vp_cur, ~0ull);
+      took = 1;
       lua_pushinteger(L, s);
       lua_call(L, 1, 0);
     } else
       lua_pop(L, 1);
   }
+  hk_done(L, hook, took);
 }
 static void needboot(void);
 // a state's libraries, runtime and policy, run protected: a failed allocation is an error here, not a panic.
@@ -3396,12 +3400,12 @@ static lua_State *getstate(Acct *a, int force) {
       lua_close(L);
     return 0;
   }
-  lua_sethook(L, hook, LUA_MASKCOUNT, 1000);
   return L;
 }
 // the reset runs charged and is never refused for memory; then the account is given back what the state holds
 static void putstate(lua_State *L) {
   AcctL *s = acct_lof(L);
+  hk_leave(L);
   lua_sethook(L, 0, 0, 0);
   lua_settop(L, 0);
   if (s && s->a)
@@ -3493,8 +3497,10 @@ static int strandargs(lua_State *L) {
 // it cannot start (no memory for its state or its copies): the launcher gets err as a failed launch and drops the
 // record, so v is not touched after this. In a --strand child nobody waits on it: the caller reports it
 static int nostart(Vp *v, lua_State *L, int err) {
-  if (L)
+  if (L) {
+    hk_leave(L);
     lua_close(L);
+  }
   v->L = 0;
   atomic_store(&v->live, 0);
   uncount(v);
@@ -3527,6 +3533,7 @@ static int strand_main(Vp *v) {
   v->memhit = acct_hit != 0;
   if (!L || !lua_checkstack(v->PL, 200) || !lua_checkstack(L, 200))
     return nostart(v, L, ENOMEM);
+  hk_enter(L, &v->pend, &v->mask, hook);
   vp_xbad = 0;
   vp_xmsg[0] = 0;
   lua_pushcfunction(L, strandargs);
@@ -3604,6 +3611,7 @@ static int askopen(const char *path, const char *real, const char *mode, int exc
   lua_pushboolean(L, excl);
   int m = vp_cur->mask;
   vp_cur->mask = m + 1; /* signals wait until the answer is there, KILL excepted */
+  hk_enter(L, &vp_cur->pend, &vp_cur->mask, hook);
   int bad = lua_pcall(L, 4, 1, 0), deny = bad || !lua_isboolean(L, -1) || lua_toboolean(L, -1);
   vp_cur->mask = m;
   if (bad && lua_istable(L, -1)) {
@@ -9068,7 +9076,7 @@ int main(int c, char **v) {
   lua_State *L = m->L = mkstate();
   if (!L)
     startnomem();
-  lua_sethook(L, hook, LUA_MASKCOUNT, 1000);
+  hk_enter(L, &m->pend, &m->mask, hook);
   {
     const char *as = getenv("DSH_AS");
     if (as && *as && strlen(as) < 256 && !strchr(as, '/')) {

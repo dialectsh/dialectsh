@@ -17,7 +17,11 @@ local CMDM, SHF = set"pipe add cwd env input allow ignore timeout capture run te
 local LIBS = {dshcore = "rt/dshcore.lua", jsontext = "pure/jsontext.lua", numtext = "pure/numtext.lua", ucase = "pure/ucase.lua", dbytes = "pure/dbytes.lua", dseq = "pure/dseq.lua",
   codec = "pure/codec.lua", drandom = "pure/drandom.lua", dmath = "pure/dmath.lua", dcli = "pure/dcli.lua", dfile = "pure/dfile.lua", dnet = "pure/dnet.lua",
   suggest = "pure/suggest.lua", othername = "pure/othername.lua", dtime = "pure/dtime.lua",
-  lamuse = "pure/lamuse.lua"}
+  lamuse = "pure/lamuse.lua",
+  -- the parts of rt/dshcore.lua, which it loads at once
+  djson = "pure/djson.lua", dlist = "pure/dlist.lua", dmap = "pure/dmap.lua", dstr = "pure/dstr.lua", darith = "pure/darith.lua",
+  dops = "pure/dops.lua", dflow = "pure/dflow.lua", dnumm = "pure/dnumm.lua", dobjs = "pure/dobjs.lua", dwide = "pure/dwide.lua",
+  dchar = "pure/dchar.lua", dval = "pure/dval.lua"}
 -- structured documents and sel (spec/16 §7)
 for _, n in ipairs({"yamltext", "tomltext", "xmltext", "selq", "ddoc", "dsel", "dsched", "dasync"}) do LIBS[n] = "pure/" .. n .. ".lua" end
 -- tables (spec/16 §15.9): the store, its operators and the dsh adapter run in the script's state

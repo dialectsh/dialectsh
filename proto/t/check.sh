@@ -74,6 +74,7 @@ fi
 suite dsh sh "$P"/t/dsh/run.sh "$D"
 suite untrusted sh "$P"/t/dsh/untrusted.sh "$D"
 suite untrusted3 sh "$P"/t/dsh/untrusted3.sh "$D"
+suite hookdemand sh "$P"/t/hookdemand.sh "$D"  # signals reach Lua busy loops (the VM poll, core/vp_hook.c)
 suite values sh "$P"/t/dsh/values.sh "$D"
 suite membudget sh "$P"/t/membudget.sh "$D"
 suite release sh "$P"/t/release.sh "$D"

@@ -20,6 +20,8 @@ local function where()
       local c = i.source:sub(1, 1) return (c == "@" or c == "=") and i.source:sub(2) or i.short_src, i.currentline end end end
 local CORESRC = assert(vp.libread(DSH_LIB .. "/rt/dshcore.lua"))
 local M = assert(load(CORESRC, "@" .. DSH_LIB .. "/rt/dshcore.lua", "t"))({where = where, untrusted = untrusted, arity = function(f) local i = debug.getinfo(f, "Su") if i.what ~= "Lua" or i.isvararg then return nil end local n = 0 for j = 1, i.nparams do if not debug.getlocal(f, j):find("^__tr%d*$") then n = n + 1 end end return n end, json = function() return R.pure("jsontext") end, lib = function(n) return R.pure(n) end, numtext = function() return R.pure("numtext") end, ucase = function() return R.pure("ucase") end, source = CORESRC, trace = function(e, ...) local fr = R.need("sh").capture(e, ...) return fr end,
+  libtext = function(n) return R.readlib("pure/" .. n .. ".lua") end,
+  libchunk = function(n, t) return R.loadmain(assert(load(t, "@" .. DSH_LIB .. "/rt/../pure/" .. n .. ".lua", "t"))) end,
   iter = function(_, m) if m == CURSOR then return cursoriter end end})
 -- a Rational crosses to a strand as its contents and is interned again there (lib/pure/dshnum.lua loads this file in a
 -- state that has not yet)

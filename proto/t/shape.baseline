@@ -70,7 +70,6 @@ proto/lib/rt/bash.lua 4141 95 281 0
 proto/lib/rt/dprelude.lua 273 23 487 0
 proto/lib/rt/dsh3.lua 315 21 270 0
 proto/lib/rt/dsh_awk.lua 36 2 390 0
-proto/lib/rt/dshcore.lua 2671 197 442 0
 proto/lib/rt/dsh_file.lua 614 28 346 0
 proto/lib/rt/dsh_http.lua 328 19 345 0
 proto/lib/rt/dsh.lua 552 40 622 0
