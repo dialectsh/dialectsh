@@ -49,10 +49,11 @@ for mode in sh dsh bash zsh nu make just ninja task; do
 done
 c dialect-unknown-help "dialectsh: unknown dialect 'foo'; $DL/2" "$B/dialectsh" --dialect foo --help
 # python (experimental): a release build knows neither --dialect python (with --help and --version too) nor the name
-# dialectsh-python, which then runs as plain dialectsh; a development build answers for it
+# dialectsh-python, which then runs as plain dialectsh; neither does a development build of a tree without it (the
+# public export); a development build with it answers for it
 ln -s "$B/dialectsh" dialectsh-python
 V=$("$B/dialectsh" --version)
-if [ "$rel" = true ]; then
+if [ "$rel" = true ] || [ ! -f "$L/fe_python.lua" ]; then
   for o in --help --version; do
     c "python-refused$o" "dialectsh: unknown dialect 'python'; $DL/2" "$B/dialectsh" --dialect python $o
     c "python-refused-eq$o" "dialectsh: unknown dialect 'python'; $DL/2" "$B/dialectsh" --dialect=python $o
