@@ -124,6 +124,8 @@ if [ "${SIZE:-1}" != 0 ] && [ -z "$*${V:-}" ] && [ "$OPT" = "-O2 -g" ] && [ "$HO
 # The compatibility names (bash, make ...) are made only on request: dialectsh --install-links DIR (build/bash: the test
 # scripts make it)
 NEW="$O/dialectsh-sh $O/dialectsh-bash $O/dialectsh-make $O/dialectsh-just $O/dialectsh-ninja $O/dialectsh-jq $O/dialectsh-task $O/dialectsh-nu $O/dialectsh-zsh"
+# dialectsh-python: the experimental python frontend, which a release build does not embed (core/embed.lst)
+[ $REL != 0 ] || NEW="$NEW $O/dialectsh-python"
 OLD="$O/dsh-sh $O/dsh-dsh $O/dsh-make $O/dsh-just"
 $F rm $O/dsh-lsh
-if [ $REL = 0 ]; then $F ln $O/dsh $O/dialectsh $NEW $OLD; else $F rm $O/dsh $OLD; $F ln $O/dialectsh $NEW; fi
+if [ $REL = 0 ]; then $F ln $O/dsh $O/dialectsh $NEW $OLD; else $F rm $O/dsh $OLD $O/dialectsh-python; $F ln $O/dialectsh $NEW; fi

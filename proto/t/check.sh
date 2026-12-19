@@ -72,6 +72,11 @@ if [ "${2:-}" = --selftest ]; then
   exit 0
 fi
 suite dsh sh "$P"/t/dsh/run.sh "$D"
+# the experimental python frontend (spec/20-python.md), in a development tree only; run.sh skips a release build
+if [ -f "$P/t/python/run.sh" ]; then
+  suite python sh "$P"/t/python/run.sh "$D"
+  suite python-syntax sh "$P"/t/python/syntax.sh "$D"  # the accept/reject matrix against CPython's recorded verdicts
+fi
 suite untrusted sh "$P"/t/dsh/untrusted.sh "$D"
 suite untrusted3 sh "$P"/t/dsh/untrusted3.sh "$D"
 suite hookdemand sh "$P"/t/hookdemand.sh "$D"  # signals reach Lua busy loops (the VM poll, core/vp_hook.c)

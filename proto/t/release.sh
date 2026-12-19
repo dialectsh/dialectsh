@@ -12,10 +12,15 @@ c() { n=$1 want=$2; shift 2; got=$(timeout 20 "$@" 2>&1 </dev/null); st=$?; if [
 mkdir fake; printf '%s\n' 'io.stdout:write("FAKE-RUNTIME\n") os.exit(0)' > fake/runtime.lua
 rel=$(env -u DSH_LIB "$D" --dialect lua -c 'io.write(tostring(vp.libembedded()))' 2>&1)
 case $rel in true) echo "release build: $D";; false) echo "development build: $D";; *) echo "BAD embedded: $rel"; exit 1;; esac
+tail=" and task"
+# the experimental python frontend: a development tree has it, a release build never embeds it (core/embed.lst)
+if [ "$rel" = false ] && [ -f "$L/fe_python.lua" ]; then tail=", task and python"; fi
+DL="the dialects are sh, dsh (dialectsh script), bash, zsh, nu, make, just, ninja$tail; jq is dialectsh-jq"
 # the lua dialect is the runtime's own: a release build refuses it like any unknown name (DSH_TEST_LUA, set above, is for these tests)
 if [ "$rel" = true ]; then
-  c lua-dialect-refused "dsh: unknown dialect 'lua'; the dialects are sh, dsh (dialectsh script), bash, zsh, nu, make, just, ninja and task; jq is dialectsh-jq/2" env -u DSH_TEST_LUA "$D" --dialect lua -c 'print(1)'
-  c lua-dialect-refused-eq "dsh: unknown dialect 'lua'; the dialects are sh, dsh (dialectsh script), bash, zsh, nu, make, just, ninja and task; jq is dialectsh-jq/2" env -u DSH_TEST_LUA "$D" --dialect=lua -c 'print(1)'
+  c lua-dialect-refused "dsh: unknown dialect 'lua'; $DL/2" env -u DSH_TEST_LUA "$D" --dialect lua -c 'print(1)'
+  c lua-dialect-refused-eq "dsh: unknown dialect 'lua'; $DL/2" env -u DSH_TEST_LUA "$D" --dialect=lua -c 'print(1)'
+  c python-dialect-refused "dsh: unknown dialect 'python'; $DL/2" "$D" --dialect python -c 'print(1)'
 fi
 c lua-dialect-test-env "1/0" env DSH_TEST_LUA=1 "$D" --dialect lua -c 'print(1)'
 # Startup diagnostics use the public binary name in both builds.
@@ -30,7 +35,6 @@ c install-links-reinstall "/0" env DSH_LIB="$L" sh -c '
     ./dialectsh-0.1 --install-links . dialectsh bash >/dev/null &&
       [ dialectsh -ef dialectsh-0.1 ] && [ bash -ef dialectsh-0.1 ] || exit 1
   done' sh "$D"
-DL="the dialects are sh, dsh (dialectsh script), bash, zsh, nu, make, just, ninja and task; jq is dialectsh-jq"
 c dialect-unknown "dialectsh: unknown dialect 'foo'; $DL/2" "$B/dialectsh" --dialect foo -c 'echo hi'
 c dialect-jq "dialectsh: unknown dialect 'jq'; $DL/2" "$B/dialectsh" --dialect jq -c 'echo hi'
 c dialect-none "dialectsh: --dialect needs a name; $DL/2" "$B/dialectsh" --dialect
@@ -41,7 +45,25 @@ for mode in sh dsh bash zsh nu make just ninja task; do
   named="$B/dialectsh-$mode"
   [ "$mode" != dsh ] || named="$B/dialectsh"
   c "dialect-$mode-version" "$("$named" --version)/0" "$B/dialectsh" --dialect "$mode" --version
+  c "dialect-$mode-help" "$("$named" --help 2>&1)/$("$named" --help >/dev/null 2>&1; echo $?)" "$B/dialectsh" --dialect "$mode" --help
 done
+c dialect-unknown-help "dialectsh: unknown dialect 'foo'; $DL/2" "$B/dialectsh" --dialect foo --help
+# python (experimental): a release build knows neither --dialect python (with --help and --version too) nor the name
+# dialectsh-python, which then runs as plain dialectsh; a development build answers for it
+ln -s "$B/dialectsh" dialectsh-python
+V=$("$B/dialectsh" --version)
+if [ "$rel" = true ]; then
+  for o in --help --version; do
+    c "python-refused$o" "dialectsh: unknown dialect 'python'; $DL/2" "$B/dialectsh" --dialect python $o
+    c "python-refused-eq$o" "dialectsh: unknown dialect 'python'; $DL/2" "$B/dialectsh" --dialect=python $o
+    c "python-refused-late$o" "dsh: unknown dialect 'python'; $DL/2" "$D" --dialect python $o
+  done
+  c python-name-plain "$V/0" ./dialectsh-python --version
+  c python-name-runs-dsh "1/0" ./dialectsh-python -c 'println(1)'
+else
+  c python-version "$V (Python 3.13 subset, experimental)/0" "$B/dialectsh" --dialect python --version
+  c python-name-version "${V} (Python 3.13 subset, experimental)/0" ./dialectsh-python --version
+fi
 dump() {
   got=$(timeout 20 "$B/dialectsh" --dialect "$1" --dump "$2" 2>&1 </dev/null); st=$?
   case "$st/$got" in
@@ -111,6 +133,12 @@ EOF
   mkt; ln -s a.lua "$T/embtree/lib/c.lua"; ck mkembed-link-file "$(me)" "*lib/c.lua is a symbolic link*/1"
   mkt; ln -s sub "$T/embtree/lib/sub2"; ck mkembed-link-dir "$(me)" "*lib/sub2 is a symbolic link*/1"
   mkt; ck mkembed-no-git "$(me) $(grep -c 'dsh_libcount = 2;' "$T/embtree/out.c")" "/0 1"
+  # an `exclude NAME` row leaves a file or a directory out; any other form of the row stops the build
+  mkt; echo 'exclude sub' >> "$T/embtree/core/embed.lst"
+  ck mkembed-exclude "$(me) $(grep -c 'dsh_libcount = 1;' "$T/embtree/out.c")" "/0 1"
+  for row in 'exclude a.lua # private' 'exclude a.lua sub' 'exclude' '  exclude	'; do
+    mkt; printf '%s\n' "$row" >> "$T/embtree/core/embed.lst"; ck "mkembed-bad-exclude($row)" "$(me)" "*embed.lst: bad line: *$row*/1"
+  done
   if command -v git >/dev/null; then mkt; (cd "$T/embtree" && git init -q && git add core lib/a.lua) && echo 'return 3' > "$T/embtree/lib/sub/c.lua"
     ck mkembed-untracked "$(me)" "*git does not track*lib/sub/b.lua lib/sub/c.lua*/1"
     (cd "$T/embtree" && git add lib); ck mkembed-tracked "$(me)" "/0"; fi
@@ -144,8 +172,9 @@ c rel-bogus-lib "real/0" env DSH_LIB=/nonexistent "$D" -c 'echo real'
 c rel-ignores-owned "1/0" env DSH_OWNED=1 "$D" --dialect dsh -c 'println(1)'
 c rel-root-not-on-disk "nil/0" env -u DSH_LIB "$D" --dialect lua -c 'io.write(tostring(io.open(DSH_LIB.."/runtime.lua")))'
 # every embedded file (stored compressed) reads back as the file in lib/ beside this script, and there are as many as
-# on disk
-NL=$(find "$L" -name '*.lua' -type f | wc -l)
+# on disk but those core/embed.lst's exclude rows leave out (a name, or a directory of them)
+NL=$(find "$L" -name '*.lua' -type f | sed "s|^$L/||" | awk 'NR == FNR { if ($1 == "exclude") x[$2] = 1; next }
+  { for (e in x) if ($0 == e || index($0, e "/") == 1) next; n++ } END { print n + 0 }' "$L/../core/embed.lst" -)
 c rel-all-files "same/0" env -u DSH_LIB "$D" --dialect lua -c 'local n, bad = 0, {}
 local function walk(rel) for _, nm in ipairs(vp.liblist(DSH_LIB .. rel) or {}) do local r = rel .. "/" .. nm
   if nm:sub(-4) == ".lua" then n = n + 1 local f = io.open("'"$L"'" .. r, "rb") if not f or f:read("a") ~= vp.libread(DSH_LIB .. r) then bad[#bad + 1] = r end if f then f:close() end else walk(r) end end end

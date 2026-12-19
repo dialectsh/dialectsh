@@ -83,8 +83,9 @@ Split, do not pack. Joining lines, dropping line breaks or shortening names to g
 the goal, and the wide-line and dense-line rules catch most of it.
 
 **Lua (`proto/lib`).** A release build embeds every `.lua` file under `lib/` (`core/embed.lst` has the one row
-`lib`), so a new file needs no build change. It must be tracked by git before a release build in a work tree, which
-refuses an untracked `.lua` file. Make the new file a module that returns a table:
+`lib`; `exclude` rows leave out development-only files), so a new file needs no build change. It must be
+tracked by git before a release build in a work tree, which refuses an untracked `.lua` file. Make the new file a
+module that returns a table:
 
     -- SPDX-License-Identifier: MIT
     -- rt/bash_arrays.lua: bash arrays, indexed and associative, ${a[@]}, declare -a/-A. MIT
@@ -158,15 +159,14 @@ Measured after the clang-format pass; `proto/t/shape.baseline` has the numbers f
    review. Split it along its `// ----------` seams (heap accounting, owned resources, env and stdio, the strand
    table, the strand count, the deep copy, the Lua API, the process strands), starting with a bounded extraction
    such as the locale code, with an internal header (`core/vp_int.h`).
-3. **The dsh language**: `lib/runtime.lua` (2,822 lines, 307 wide), `lib/rt/dshcore.lua` (2,811, 221 wide) and
-   `lib/fe_dsh.lua` (2,293, 224 wide). Split first, then unpack the one-line functions with trailing comments in
-   the same change, so that a line is reformatted only once, where it lands.
+3. **The dsh language**. Done. The runtime parts live in `lib/rt/` and the shared script library in `lib/pure/`.
+   `lib/fe_dsh.lua` loads the parser, resolver and emitter from `lib/dsh/` through the frontend's `require`.
+   Each module receives the locals it uses for one compilation.
 4. **The bash runtime**: `lib/rt/bash_b.lua` (4,158 lines) and `lib/rt/bash.lua` (4,141). Split by builtin group and
    by subsystem, starting with history, then variables and arrays, expansion, traps and jobs, completion.
-5. **`t/dsh/run.sh`** (5,851 lines, 269 wide): split by topic into several scripts that `t/check.sh` runs.
-6. **`lib/rt/vcmds.lua`** (4,076), then **`lib/rt/jq.lua`** (3,996). Split by command group and by jq builtin
+5. **`lib/rt/vcmds.lua`** (4,076), then **`lib/rt/jq.lua`** (3,996). Split by command group and by jq builtin
    group.
-7. **The rest over 1,500 lines**: `lib/nu/parser.lua` (3,151), `lib/rt/zsh.lua` (2,335), `lib/bash/parse.lua`
+6. **The rest over 1,500 lines**: `lib/nu/parser.lua` (3,151), `lib/rt/zsh.lua` (2,335), `lib/bash/parse.lua`
    (2,037), `lib/rt/make.lua` (1,836), and the rest of the baseline.
 
 Each item ends with `sh proto/t/shape.sh --update` and the lower numbers committed.

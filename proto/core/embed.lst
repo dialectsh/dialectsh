@@ -5,4 +5,6 @@
 # Every *.lua file under the directory goes in, each one zstd frame against a shared dictionary (DSH_EMBEDZ=0: as it is); a
 # symbolic link, or in a git work tree a file git does not track, stops the build. The names are the paths the
 # Lua library already uses below DSH_LIB, so a development build (files on disk) and a release build read the same names.
+# `exclude NAME` leaves out a file, or every file below a directory, by that name under the library root.
 lib                             .
+# the experimental python frontend (spec/20-python.md): development builds only

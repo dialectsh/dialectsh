@@ -11,17 +11,25 @@ local checksig, toplevel, dispatches, hasbashpath = R.checksig, R.toplevel, R.di
 local NAMES = {
   ["dialectsh-sh"] = "dsh-sh", ["dialectsh-bash"] = "bash", ["dialectsh-make"] = "make", ["dsh-make"] = "make",
   ["dialectsh-just"] = "just", ["dsh-just"] = "just", ["dialectsh-ninja"] = "ninja", ["dialectsh-task"] = "task",
-  ["dialectsh-zsh"] = "zsh", ["dialectsh-nu"] = "nu"
+  ["dialectsh-zsh"] = "zsh", ["dialectsh-nu"] = "nu", ["dialectsh-python"] = "dialectsh-python"
 }
 -- every name argv[0] selects a frontend by, after NAMES (a utility's name runs that utility)
 local FRONTS = {
   dialectsh = true, dsh = true, ["dsh-sh"] = true, ["dsh-dsh"] = true, sh = true, bash = true, zsh = true, nu = true,
-  make = true, just = true, ninja = true, task = true
+  make = true, just = true, ninja = true, task = true, ["dialectsh-python"] = true
 }
 -- the names --dialect takes (lua, the runtime's own, is not listed in the help)
 local DIALECTS = {
-  sh = true, dsh = true, bash = true, nu = true, make = true, just = true, ninja = true, task = true, lua = true
+  sh = true, dsh = true, bash = true, nu = true, make = true, just = true, ninja = true, task = true, python = true, lua = true
 }
+-- python (experimental, spec/20-python.md) is in a development tree only: a release build does not embed it and the
+-- public export leaves it out. Decided once, when this file loads: where it is absent, neither --dialect python nor
+-- the name dialectsh-python is known, so both follow the rules for an unknown name. A plain `python` name is never
+-- ours: only dialectsh-python and --dialect python select it
+local HASPY = (pcall(R.readlib, "fe_python.lua"))
+if not HASPY then
+  NAMES["dialectsh-python"], FRONTS["dialectsh-python"], DIALECTS.python = nil, nil, nil
+end
 function R.usage(own, base)
   if base == "dsh-dsh" then
     return "Usage: " .. own .. " [option...] [-c COMMAND [NAME [ARG...]] | FILE [ARG...]]\n" .. [[
@@ -48,9 +56,10 @@ Runs dialectsh script only. With no file or command, reads standard input or sta
     .. [[
   -c COMMAND             run COMMAND
   --dialect NAME         run another language: sh, dsh (dialectsh script), bash, zsh, nu, make,
-                         just, ninja, task
+                         just, ninja, task]] .. (HASPY and ", python (experimental Python 3.13 subset)" or "") .. [[
+
   --untrusted[=2|3]      experimental restricted mode for cooperative scripts; not a sandbox
-  --check FILE...        compile dialectsh script files without running them; print every error found
+  --check FILE...        compile supported script files without running them; print every error found
                          as FILE:LINE:COLUMN: MESSAGE; status 0 when there is none
   --dump TEXT            print the compiled Lua of TEXT without running it (put --dialect NAME
                          first for another language); TEXT is required, status 2 without it
@@ -60,8 +69,9 @@ Runs dialectsh script only. With no file or command, reads standard input or sta
                          is never replaced
   --version, --help
 The frontends are the same binary under another name: dialectsh-sh, dialectsh-bash, dialectsh-make,
-dialectsh-just, dialectsh-ninja, dialectsh-jq, dialectsh-task, dialectsh-nu, dialectsh-zsh.
-]] .. (vp.libembedded() and "Its Lua library is inside the binary (a release build); $DSH_LIB is not read.\n" or [[
+dialectsh-just, dialectsh-ninja, dialectsh-jq, dialectsh-task, dialectsh-nu, dialectsh-zsh]]
+    .. (HASPY and ", dialectsh-python (experimental)" or "") .. ".\n"
+    .. (vp.libembedded() and "Its Lua library is inside the binary (a release build); $DSH_LIB is not read.\n" or [[
 Its Lua library is read from $DSH_LIB when set, else from ../lib beside the real binary (symbolic
 links resolved), so a link to it in another directory still finds lib/.
 ]])
@@ -238,6 +248,8 @@ function __main(argv)
   -- nu scripts: the nu dialect, as --dialect nu
   if base == "nu" then
     S.dialect = "nu"
+  elseif base == "dialectsh-python" then
+    S.dialect = "python"
   elseif base == "dialectsh" then
     S.dialect = "dsh"
   end
@@ -294,6 +306,8 @@ function __main(argv)
         if clibad then return clibad end
         -- --dialect NAME before it: NAME's frontend answers, as dialectsh --dialect NAME --version does
         local d = S.dialect
+        -- an unknown --dialect NAME is refused below, not answered with this binary's help
+        if d ~= d0 and d and not DIALECTS[d] and not NAMES["dialectsh-" .. d] then break end
         local front = d ~= d0 and (d == "dsh" and "dialectsh" or d and NAMES["dialectsh-" .. d])
         if front and front ~= base and base ~= "dsh-sh" and base ~= "dsh-dsh" then
           __as = "dialectsh"
@@ -326,14 +340,16 @@ function __main(argv)
       end
     end
     if clibad then return clibad end
-    if not DIALECTS[S.dialect] or S.dialect == "lua" and vp.libembedded() and not os.getenv("DSH_TEST_LUA") then
+    if not DIALECTS[S.dialect]
+        or S.dialect == "lua" and vp.libembedded() and not os.getenv("DSH_TEST_LUA") then
       -- lua is the runtime's own, for tests: a release build refuses it unless DSH_TEST_LUA is set (t/check.sh,
       -- t/release.sh)
       local d = S.dialect
       local why = d == nil and "--dialect needs a name" or d == "zsh" and "--dialect zsh must be the first option"
         or "unknown dialect '" .. d .. "'"
       vp.write(2, own .. ": " .. why
-        .. "; the dialects are sh, dsh (dialectsh script), bash, zsh, nu, make, just, ninja and task; jq is dialectsh-jq\n")
+        .. "; the dialects are sh, dsh (dialectsh script), bash, zsh, nu, make, just, ninja"
+        .. (HASPY and ", task and python" or " and task") .. "; jq is dialectsh-jq\n")
       return 2
     end
     if (argv[0] or ""):match("^%-") then S.shlogin = true end

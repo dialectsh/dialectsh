@@ -36,7 +36,6 @@ proto/lib/edit/editor.lua 379 41 385 0
 proto/lib/edit/history.lua 51 5 286 0
 proto/lib/edit/session.lua 93 13 277 0
 proto/lib/fe_bash.lua 818 42 524 0
-proto/lib/fe_dsh.lua 2272 196 759 0
 proto/lib/fe_sh.lua 299 60 419 0
 proto/lib/luacli.lua 21 8 437 0
 proto/lib/nu/errors.lua 246 6 204 0
@@ -65,7 +64,6 @@ proto/lib/pure/tstore.lua 265 5 219 0
 proto/lib/pure/tstream.lua 256 4 184 0
 proto/lib/pure/xmltext.lua 212 9 272 0
 proto/lib/pure/yamltext.lua 624 7 203 0
-proto/lib/rt/bash_b.lua 4060 104 569 0 0 14 0
 proto/lib/rt/bash.lua 4141 95 281 0
 proto/lib/rt/dprelude.lua 273 23 487 0
 proto/lib/rt/dsh3.lua 315 21 270 0
@@ -84,7 +82,6 @@ proto/lib/rt/sh.lua 948 53 612 0
 proto/lib/rt/task.lua 1429 23 276 0
 proto/lib/rt/tsrc.lua 719 13 314 0
 proto/lib/rt/value.lua 1141 18 345 0
-proto/lib/rt/vcmds.lua 4076 59 361 0
 proto/lib/rt/vhelp.lua 458 8 314 0
 proto/lib/rt/vops.lua 789 9 210 0
 proto/lib/rt/vproc.lua 312 5 221 0
@@ -96,13 +93,12 @@ proto/t/crmath-wc.c 67 0 151 7
 proto/t/drift.sh 435 39 645 0
 proto/t/dsh/blocks.lua 87 10 299 0
 proto/t/dsh/prompt.lua 167 33 630 0
-proto/t/dsh/run.sh 5851 269 1431 0
 proto/t/dsh/sanitize.lua 137 3 221 0
 proto/t/dsh/untrusted3.sh 497 19 546 0
 proto/t/dsh/untrusted.sh 733 42 382 0
 proto/t/dsh/values.sh 307 11 569 0
 proto/t/membudget.sh 184 5 195 0
-proto/t/release.sh 192 20 354 0
+proto/t/release.sh 192 18 354 0
 proto/t/table/own.lua 350 9 189 0
 proto/t/table/store.lua 174 3 182 0
 proto/t/usand/driver.lua 268 5 192 0

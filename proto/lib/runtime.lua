@@ -765,17 +765,18 @@ function R.check(S, files)
   for _, f in ipairs(files) do
     local d = S.dialect
     if d == "sh" and f:find("%.dsh$") then d = "dsh" end
-    -- a file that is not dialectsh script is not read (a FIFO would block)
+    -- only a file of a dialect with a checker is read (a FIFO would block)
+    local checked = d == "dsh" or d == "python"
     local src, e
-    if d == "dsh" then src, e = R.source(S, f) end
-    if d ~= "dsh" then
+    if checked then src, e = R.source(S, f) end
+    if not checked then
       vp.write(2, "dialectsh: " .. f .. ": --check reads dialectsh script (a .dsh file, or dialectsh run as itself)\n")
       st = 2
     elseif not src then
       vp.write(2, "dialectsh: " .. f .. ": cannot open" .. (e and ": " .. tostring(e) or "") .. "\n")
       st = 2
     else
-      local fe = R.frontend("dsh")
+      local fe = R.frontend(d)
       local errs, code, onexit
       local nul = src:find("\0", 1, true)
       -- columns count characters (UTF-8 lead bytes), as the check's own do
@@ -883,6 +884,7 @@ function R.eval(S, src, d, name, line)
       if S.opts.noexec then return end
       local a = table.move(S.pos, 1, #S.pos, 1, {})
       a[0] = S.arg0
+      if fe.trace_source then a.source = src end
       S.dialect = d
       local st = R.need("sh").main(S, code, name or "eval", a, fe.environment)
       S.st = st
@@ -1102,7 +1104,8 @@ R.VERSION="0.1.0"
 local COMPAT = {
   sh = "POSIX sh", ["dsh-sh"] = "POSIX sh", nu = "nu 0.117 compatible subset", bash = "GNU bash 5.3 compatible",
   make = "GNU make 4.4.1 compatible", just = "just 1.59.0 compatible subset", task = "go-task 3.55.0 compatible subset",
-  zsh = "zsh 5.9 compatible script mode, non-interactive", jq = "jq 1.8 compatible"
+  zsh = "zsh 5.9 compatible script mode, non-interactive", jq = "jq 1.8 compatible",
+  ["dialectsh-python"] = "Python 3.13 subset, experimental"
 }
 -- the --version line for a frontend name, or nil for one whose frontend answers itself
 function R.version(base)

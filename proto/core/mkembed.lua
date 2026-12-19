@@ -17,7 +17,8 @@
 -- stored as it is (stored length 0), chunked the same way. Each frame is decompressed here and compared before it
 -- is written. hostlua has the zstd compressor and dictionary builder; the dialectsh binary has only the decompressor
 -- (and its own zstd for the zstd utility).
--- The files: every *.lua under each directory of LIST. A symbolic link there (file or directory) stops the build;
+-- The files: every *.lua under each directory of LIST, but those an `exclude NAME` line names (a file, or a directory
+-- of them, by its name under the library root). A symbolic link there (file or directory) stops the build;
 -- and when git is on PATH and the tree is a git work tree, so does a *.lua file git does not track (a build from a
 -- tarball, without git, is not checked).
 -- build.sh's size gate (core/gate.lua --text) counts the symbols above as the embedded library, and no others.
@@ -60,9 +61,24 @@ local function tracked(dir)
   return t
 end
 
-local files, seen, untracked = {}, {}, {}
+local files, seen, untracked, excluded = {}, {}, {}, {}
 for line in readf(list):gmatch('[^\n]+') do
-  if not line:match('^%s*#') and line:match('%S') then
+  -- exactly `exclude NAME`: another operand or a trailing comment would leave the file in, so it stops the build
+  if line:match('^%s*exclude%f[%s\0]') then
+    local x = line:match('^%s*exclude%s+(%S+)%s*$')
+    if not x then die('embed.lst: bad line: ' .. line) end
+    excluded[#excluded + 1] = x
+  end
+end
+-- a name an exclude line covers: the name itself, or a file below it as a directory
+local function isexcluded(nm)
+  for _, x in ipairs(excluded) do
+    if nm == x or nm:sub(1, #x + 1) == x .. '/' then return true end
+  end
+  return false
+end
+for line in readf(list):gmatch('[^\n]+') do
+  if not line:match('^%s*#') and not line:match('^%s*exclude%f[%s\0]') and line:match('%S') then
     local dir, name, switch = line:match('^%s*(%S+)%s+(%S+)%s*(%S*)%s*$')
     assert(dir, 'embed.lst: bad line: ' .. line)
     if switch == '' or (os.getenv(switch) or '1') ~= '0' then
@@ -71,8 +87,10 @@ for line in readf(list):gmatch('[^\n]+') do
         local nm = name == '.' and r or name .. '/' .. r
         assert(not seen[nm], 'embed.lst: two files named ' .. nm)
         seen[nm] = true
-        if git and not git[r] then untracked[#untracked + 1] = dir .. '/' .. r end
-        files[#files + 1] = {name = nm, path = base .. '/' .. dir .. '/' .. r}
+        if not isexcluded(nm) then
+          if git and not git[r] then untracked[#untracked + 1] = dir .. '/' .. r end
+          files[#files + 1] = {name = nm, path = base .. '/' .. dir .. '/' .. r}
+        end
       end
     end
   end

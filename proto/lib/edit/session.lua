@@ -25,8 +25,11 @@ local function statefile(name) local h = os.getenv("DSH_HISTORY") if h then retu
 function M.guard(S, fn)
         -- (a trap run after the line may exit the shell)
         -- (S.idle: between lines, where a late terminal INT is dropped; not while a line runs)
+        -- S.idle comes back before the protection ends (the last step, or the handler at the error): a late INT
+        -- taken by the signal hook just after the line, before the line after this call, would end the shell
         local idle = S.idle S.idle = nil
-        local ok, err = pcall(function() fn() R.checksig(S) end)
+        local function back(e) S.idle = idle return e end
+        local ok, err = xpcall(function() fn() R.checksig(S) S.idle = idle end, back)
         S.idle = idle
         if not ok then
           if type(err) == "table" and err.k == "exit" and not err.err then error(err, 0)
