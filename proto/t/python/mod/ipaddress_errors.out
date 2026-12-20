@@ -1,0 +1,6 @@
+AddressValueError Leading zeros are not permitted in '08' in '12.08.0.1'
+AddressValueError -5 (< 0) is not permitted as an IPv4 address
+AddressValueError At most one '::' permitted in '1::a::2'
+AddressValueError b'bad' (len 3 != 16) is not permitted as an IPv6 address
+NetmaskValueError '255.0.1.0' is not a valid netmask
+ValueError 'bad' does not appear to be an IPv4 or IPv6 interface

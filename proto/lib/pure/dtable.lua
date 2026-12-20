@@ -30,7 +30,10 @@ return function(M)
       if math.type(v) == "integer" and (v > 9007199254740992 or v < -9007199254740992) then return v end
       local d = tonumber(t) + 0.0 local a, b = M.dnorm(t) local c, e = M.dnorm(M.numstr(d))
       if a == c and b == e then return d end
-      return nil, "the number " .. t .. " cannot be kept exactly in a table cell (a Double keeps about 17 digits; it would be " .. M.numstr(d) .. "); read it with parseJsonLines() to keep it exact, or quote it in the document" end end
+      return nil, "the number " .. t .. " cannot be kept exactly in a table cell (a Double keeps about 17 digits; it would be " .. M.numstr(d)
+          .. "); read it with parseJsonLines() to keep it exact, or quote it in the document"
+    end
+  end
   local P, O = T.stream, T.ops
   -- level 3: no vp, so no vp.MISSING; the script's state gets a value of its own for a cell a row does not have
   if S.MISSING == nil then S.setmissing(M.MISSING or setmetatable({}, {__name = "missing"})) end
@@ -116,7 +119,9 @@ return function(M)
   -- dsh values into cells ------------------------------------------------------------------------------------------
   local tocell
   local function fracfail(v, col)
-    fail((col and "column " .. col .. ": " or "") .. "the fraction " .. M.numstr(v) .. " has no decimal form, so a table cell cannot hold it; write x.toDouble() for a float, or x.toString() for text") end
+    fail((col and "column " .. col .. ": " or "") .. "the fraction " .. M.numstr(v)
+        .. " has no decimal form, so a table cell cannot hold it; write x.toDouble() for a float, or x.toString() for text")
+  end
   -- a dsh value as a cell of an any column (or a typed one, which the builder checks); col names it in errors
   function tocell(v, col, d)
     local t = type(v)
@@ -146,7 +151,15 @@ return function(M)
   -- a dsh value for a column of a given type (types =, update of a typed column): converted where the type says how
   local TOTYPE = {
     int = function(v, col) if not isint(v) then fail("column " .. col .. " is int, and " .. str(v) .. " is not an Int") end return v end,
-    float = function(v, col) if not M.isnum(v) then fail("column " .. col .. " is float, and " .. str(v) .. " is not a number") end if not M.finite(v) then fracfail(v, col) end return M.todouble(v) end,
+    float = function(v, col)
+      if not M.isnum(v) then
+        fail("column " .. col .. " is float, and " .. str(v) .. " is not a number")
+      end
+      if not M.finite(v) then
+        fracfail(v, col)
+      end
+      return M.todouble(v)
+    end,
     bool = function(v, col) if type(v) ~= "boolean" then fail("column " .. col .. " is bool, and " .. str(v) .. " is not a Boolean") end return v end,
     string = function(v, col) if type(v) ~= "string" then fail("column " .. col .. " is string, and " .. kind(v) .. " is not a String") end return v end,
     bytes = function(v, col) if not isbytes(v) then fail("column " .. col .. " is bytes, and " .. kind(v) .. " is not Bytes") end return v.s end,
@@ -160,7 +173,12 @@ return function(M)
         local i = math.tointeger(math.floor(x * 1e9 + 0.5)) if not i then error("far", 0) end return i end)
       if not ok then fail("column " .. col .. ": " .. str(v) .. " seconds is not a duration (NaN, an infinity, or past 64 bits of nanoseconds)") end
       return n end,
-    datetime = function(v, col) if not isdt(v) then fail("column " .. col .. " is datetime, and " .. kind(v) .. " is not a DateTime") end return ddoc().dttocell(v, "column " .. col) end}
+    datetime = function(v, col)
+      if not isdt(v) then
+        fail("column " .. col .. " is datetime, and " .. kind(v) .. " is not a DateTime")
+      end
+      return ddoc().dttocell(v, "column " .. col)
+    end}
   TOTYPE.filesize = TOTYPE.int
   local function totyped(v, ty, col) if v == nil then return nil end local f = TOTYPE[ty] if f then return f(v, col) end return tocell(v, col) end
 
@@ -174,7 +192,13 @@ return function(M)
     return sg == "-" and -n or n end
   local FROMTEXT = {
     int = function(s) local i = s:match("^[+-]?%d+$") and tonumber(s) if math.type(i) == "integer" then return i end end,
-    float = function(s) local x = M.numshape(s) and tonumber(s) or (s == "NaN" and 0 / 0) or ((s == "inf" or s == "Infinity") and huge) or ((s == "-inf" or s == "-Infinity") and -huge) or nil if x then return math.type(x) == "integer" and (x == 0 and s:find("^%s*%-") and -0.0 or x * 1.0) or x end end,
+    float = function(s)
+      local x = M.numshape(s) and tonumber(s) or (s == "NaN" and 0 / 0) or ((s == "inf" or s == "Infinity") and huge) or ((s == "-inf"
+          or s == "-Infinity") and -huge) or nil
+      if x then
+        return math.type(x) == "integer" and (x == 0 and s:find("^%s*%-") and -0.0 or x * 1.0) or x
+      end
+    end,
     bool = function(s) if s == "true" then return true elseif s == "false" then return false end end,
     string = function(s) return s end, bytes = function(s) return s end, any = function(s) return s end,
     duration = decsecs,
@@ -183,7 +207,8 @@ return function(M)
       local f = ddoc().dtfields(dt) if f.k ~= "dt" then return nil end
       return {t = "date", s = f.s, ns = f.ns, off = f.off} end}
   FROMTEXT.filesize = FROMTEXT.int
-  local WHAT = {int = "an int", float = "a float", bool = "a bool (true or false)", filesize = "a filesize (integer bytes)", duration = "a duration (seconds, up to nine decimals)", datetime = "an RFC 3339 date-time with an offset"}
+  local WHAT = {int = "an int", float = "a float", bool = "a bool (true or false)", filesize = "a filesize (integer bytes)",
+      duration = "a duration (seconds, up to nine decimals)", datetime = "an RFC 3339 date-time with an offset"}
   -- a cell that came as text or a plain SQLite value, as the column's type
   local function convcell(v, ty, col, row, what)
     if v == nil or v == MISSING or ty == "any" or ty == "string" and type(v) == "string" then return v end
@@ -205,10 +230,14 @@ return function(M)
     if ty == nil then return nil end
     local out = {}
     local function name(t, where)
-      if type(t) ~= "string" or not S.TYPES[t] then fail(what .. ": types = " .. where .. " is " .. (type(t) == "string" and "'" .. t .. "'" or kind(t)) .. ", not a column type: " .. NINE) end
+      if type(t) ~= "string" or not S.TYPES[t] then
+        fail(what .. ": types = " .. where .. " is " .. (type(t) == "string" and "'" .. t .. "'" or kind(t)) .. ", not a column type: " .. NINE)
+      end
       return t end
     if M.islist(ty) then
-      if ty.n ~= s.n then fail(what .. ": types = gives " .. plural(ty.n, "type", "types") .. " for " .. plural(s.n, "column", "columns") .. " (" .. concat(s.cols, ", ") .. ")") end
+      if ty.n ~= s.n then
+        fail(what .. ": types = gives " .. plural(ty.n, "type", "types") .. " for " .. plural(s.n, "column", "columns") .. " (" .. concat(s.cols, ", ") .. ")")
+      end
       for j = 1, ty.n do out[j] = name(ty[j], "[" .. (j - 1) .. "]") end
       return out end
     if getmetatable(ty) == M.MAP then
@@ -274,7 +303,12 @@ return function(M)
     local j = s.idx[n]
     if not j then if strict then fail("the row has no column '" .. tostring(n) .. "'; its columns are " .. cols(s)) end return nil end
     local v = c[r.i][j]
-    if v == MISSING then if strict then fail("the row has no cell '" .. n .. "' (its source left it out); r[\"" .. n .. "\"] gives null for it") end return nil end
+    if v == MISSING then
+      if strict then
+        fail("the row has no cell '" .. n .. "' (its source left it out); r[\"" .. n .. "\"] gives null for it")
+      end
+      return nil
+    end
     return ro(fromcell(v, s.types[j], n))
   end
   local function rowmap(c, i)
@@ -286,10 +320,23 @@ return function(M)
   local function noargs(n, ...) if select("#", ...) > 0 then fail(n .. "() takes no arguments") end end
   function RM.columns(r, ...) noargs("columns", ...) local s = r.c.s local l = newlist(s.n) for j = 1, s.n do l[j] = s.cols[j] end return l end
   function RM.toMap(r, ...) noargs("toMap", ...) return rowmap(r.c, r.i) end
-  function RM.toList(r, ...) noargs("toList", ...) local s, src = r.c.s, r.c[r.i] local l = newlist(s.n) for j = 1, s.n do local v = src[j] if v ~= MISSING then l[j] = fromcell(v, s.types[j], s.cols[j]) end end return l end
+  function RM.toList(r, ...)
+    noargs("toList", ...)
+    local s, src = r.c.s, r.c[r.i]
+    local l = newlist(s.n)
+    for j = 1, s.n do
+      local v = src[j]
+      if v ~= MISSING then
+        l[j] = fromcell(v, s.types[j], s.cols[j])
+      end
+    end
+    return l
+  end
   -- r.copy(size = 0) and r.copy(["first name": "x"]): both reach here as one map
   function RM.copy(r, ch, ...)
-    if select("#", ...) > 0 or getmetatable(ch) ~= M.MAP then fail("copy takes the cells to change: r.copy(size = 0), or r.copy([\"first name\": \"x\"]) for a name that is no identifier") end
+    if select("#", ...) > 0 or getmetatable(ch) ~= M.MAP then
+      fail("copy takes the cells to change: r.copy(size = 0), or r.copy([\"first name\": \"x\"]) for a name that is no identifier")
+    end
     local s, src = r.c.s, r.c[r.i]
     local o, ty = {}, nil
     for j = 1, s.n do o[j] = src[j] end
@@ -310,7 +357,12 @@ return function(M)
     return "Row(" .. concat(o, ", ") .. ")" end
   M.register(ROW, {name = "Row", m = RM, arity = {columns = 0, toMap = 0, toList = 0},
     any = function(r, n) return rowget(r, n, true) end,
-    idx = function(r, k) if type(k) ~= "string" then fail("a Row is indexed by a column name (r[\"name\"]), not " .. kind(k)) end return rowget(r, k, false) end,
+    idx = function(r, k)
+      if type(k) ~= "string" then
+        fail("a Row is indexed by a column name (r[\"name\"]), not " .. kind(k))
+      end
+      return rowget(r, k, false)
+    end,
     has = function(r, k) if type(k) ~= "string" then return false end local j = r.c.s.idx[k] return j ~= nil and r.c[r.i][j] ~= MISSING end,
     member = function(r, w) if r.c.s.idx[w] then return "" end if RM[w] then return "()" end return nil end,
     eq = function(a, b)
@@ -323,7 +375,12 @@ return function(M)
         if x ~= MISSING and not M.eqv(fromcell(x, sa.types[j], sa.cols[j]), fromcell(y, sb.types[j], sb.cols[j])) then return false end end
       return true end,
     str = rowstr, json = "; write r.toMap().toJson()", noarg = "a Row is not a command argument; write r.name for a cell",
-    hint = function(n) if n == "keys" or n == "size" then return "; on a Row r." .. n .. " is the column '" .. n .. "' (r.columns() gives the names)" end return "" end})
+    hint = function(n)
+      if n == "keys" or n == "size" then
+        return "; on a Row r." .. n .. " is the column '" .. n .. "' (r.columns() gives the names)"
+      end
+      return ""
+    end})
 
   -- reading streams and tables -----------------------------------------------------------------------------------
   -- the stream an operation reads: a Table gives a fresh one (nothing to close); a TableStream is taken (read once)
@@ -338,7 +395,14 @@ return function(M)
   local function fn(f, what) if type(f) ~= "function" then fail(what .. " needs a function { … }") end return f end
   local function count(n, what) if not isint(n) or n < 0 then fail(what .. " needs a count (an integer, 0 or more), not " .. str(n)) end return n end
   local function colname(n, what) if type(n) ~= "string" then fail(what .. " needs a column name (a string), not " .. kind(n)) end return n end
-  local function colof(s, n, what) colname(n, what) local j = s.idx[n] if not j then fail(what .. ": no column '" .. n .. "'; " .. O.colhint(s)) end return j end
+  local function colof(s, n, what)
+    colname(n, what)
+    local j = s.idx[n]
+    if not j then
+      fail(what .. ": no column '" .. n .. "'; " .. O.colhint(s))
+    end
+    return j
+  end
   -- an operation that needs its input's columns (spec/16 §15.1): build(st) checks
   -- them and makes the result; on a pending stream it runs at the result's first read or schema (P.defer)
   local function lazyop(x, what, build, narrow)
@@ -356,7 +420,9 @@ return function(M)
     local n = select("#", ...) local a = pack(...) local f, box
     if n > 0 and type(a[n]) == "function" then f = a[n] n = n - 1 end
     if n > 0 and getmetatable(a[n]) == M.NBOX then box = a[n] n = n - 1 end
-    if npos and n > npos then fail(name .. " takes " .. (npos == 0 and "no arguments" or npos == 1 and "one argument" or npos .. " arguments") .. ", not " .. n) end
+    if npos and n > npos then
+      fail(name .. " takes " .. (npos == 0 and "no arguments" or npos == 1 and "one argument" or npos .. " arguments") .. ", not " .. n)
+    end
     return box or {}, f, n, a end
   local function bool(v, what) if v ~= nil and type(v) ~= "boolean" then fail(what .. " is true or false, not " .. kind(v)) end return v end
 
@@ -373,9 +439,14 @@ return function(M)
     if isrow(v) then return rowrec(v.c, v.i) end
     if getmetatable(v) == M.MAP and not v.cid then
       local k, vv = {}, {}
-      for i, key in ipairs(v.k) do if type(key) ~= "string" then fail("map { }: a column name is a string, not " .. kind(key)) end k[i] = key vv[key] = tocell(v.v[key], key) end
+      for i, key in ipairs(v.k) do
+        if type(key) ~= "string" then
+          fail("map { }: a column name is a string, not " .. kind(key))
+        end k[i] = key vv[key] = tocell(v.v[key], key)
+      end
       return {t = "rec", k = k, v = vv} end
-    fail("map { } gives a Row or a map for each row, not " .. kind(v) .. (first and "" or "") .. "; for one column write t.column(\"name\"), for a List t.toList().map { … }")
+    fail("map { } gives a Row or a map for each row, not " .. kind(v) .. (first and "" or "")
+        .. "; for one column write t.column(\"name\"), for a List t.toList().map { … }")
   end
   -- the columns of map(columns = [...]): a List of names, none twice, none empty
   local function mapcols(cs)
@@ -422,7 +493,9 @@ return function(M)
       local s = st.schema
       local j = s.idx[col]
       if mode == "update" and not j then fail("update: no column '" .. col .. "'; " .. O.colhint(s)) end
-      if mode == "insert" and j then fail("insert: the column '" .. col .. "' exists already; change it with update(\"" .. col .. "\") { } or upsert(\"" .. col .. "\") { }") end
+      if mode == "insert" and j then
+        fail("insert: the column '" .. col .. "' exists already; change it with update(\"" .. col .. "\") { } or upsert(\"" .. col .. "\") { }")
+      end
       local r
       if type(v) == "function" then
         local f = v
@@ -438,7 +511,12 @@ return function(M)
   function M2.update(x, col, v, ...) return setcol(x, "update", col, v, ...) end
   function M2.upsert(x, col, v, ...) return setcol(x, "upsert", col, v, ...) end
   function M2.insert(x, col, v, ...) return setcol(x, "insert", col, v, ...) end
-  function M2.explode(x, col) colname(col, "explode") return lazyop(x, "explode", function(st) colof(st.schema, col, "explode") return O.explode(st, col) end, true) end
+  function M2.explode(x, col)
+    colname(col, "explode")
+    return lazyop(x, "explode", function(st)
+      colof(st.schema, col, "explode") return O.explode(st, col)
+    end, true)
+  end
   -- on a stream, lazy: chunk by chunk, the first chunk's flattened records fix the schema (read at the first read or
   -- schema: the stream is pending); a later record with a key the first ones did not have is an error naming
   -- toTable() (D12's JSON Lines rule)
@@ -451,7 +529,10 @@ return function(M)
       local out, idx = {}, s2.idx
       for i = 1, l.n do local r = l[i] local o = {} for j = 1, s2.n do o[j] = MISSING end
         for _, k in ipairs(r.k) do local j = idx[k]
-          if not j then fail("flattenColumns: row " .. (row + i - 1) .. " has the column '" .. k .. "', which the first rows of the stream did not have; s.toTable().flattenColumns() reads every row first") end
+          if not j then
+            fail("flattenColumns: row " .. (row + i - 1) .. " has the column '" .. k
+                .. "', which the first rows of the stream did not have; s.toTable().flattenColumns() reads every row first")
+          end
           o[j] = r.v[k] end
         out[i] = o end
       row = row + l.n
@@ -481,7 +562,10 @@ return function(M)
 
   -- whole-table operations ----------------------------------------------------------------------------------------
   local function whole(x, what)
-    if isstream(x) then fail(what .. " needs the whole table, and a TableStream is read once: write s.toTable()." .. what .. "(…) (toTable() reads the whole stream into memory)") end
+    if isstream(x) then
+      fail(what .. " needs the whole table, and a TableStream is read once: write s.toTable()." .. what
+          .. "(…) (toTable() reads the whole stream into memory)")
+    end
     return x end
   -- the dsh order of a sort column (spec/16 §15.1): MISSING is an error; null last (first descending); NaN after
   -- every number; one kind of value per column (numbers, strings or DateTimes with an offset)
@@ -494,17 +578,34 @@ return function(M)
       for i = 1, c.n do
         n = n + 1
         local v = c[i][j]
-        if v == MISSING then fail(what .. ": column '" .. col .. "' is missing in row " .. (n - 1) .. " (its source left it out), so the rows have no order") end
+        if v == MISSING then
+          fail(what .. ": column '" .. col .. "' is missing in row " .. (n - 1) .. " (its source left it out), so the rows have no order")
+        end
         if v ~= nil then
-          local k = type(v) if k == "number" then k = "number" elseif k == "table" then k = v.t if k == "fs" or k == "dur" then k = "number" boxed = true end end
+          local k = type(v)
+          if k == "number" then
+            k = "number"
+          elseif k == "table" then
+            k = v.t
+            if k == "fs" or k == "dur" then
+              k = "number" boxed = true
+            end
+          end
           if k == "date" then local f = v if f.off == nil then k = "ldate" end end
           if k0 == nil then k0 = k elseif k ~= k0 then
             local a, b = c[i][j], nil
-            fail(what .. ": column '" .. col .. "' holds " .. (k0 == "number" and "a number" or k0 == "string" and "a string" or k0 == "date" and "a DateTime" or "a " .. k0) .. " and " .. (k == "number" and "a number" or k == "string" and "a string" or k == "date" and "a DateTime" or k == "boolean" and "a Boolean" or "a " .. tostring(k)) .. " (row " .. (n - 1) .. "); '<' compares two numbers, two strings or two DateTimes") end
+            fail(what .. ": column '" .. col .. "' holds " .. (k0 == "number" and "a number" or k0 == "string" and "a string" or k0 == "date"
+                and "a DateTime" or "a " .. k0) .. " and " .. (k == "number" and "a number" or k == "string" and "a string" or k == "date"
+                and "a DateTime" or k == "boolean" and "a Boolean" or "a " .. tostring(k)) .. " (row " .. (n - 1)
+                .. "); '<' compares two numbers, two strings or two DateTimes")
+          end
         end
       end
     end
-    if k0 ~= nil and k0 ~= "number" and k0 ~= "string" and k0 ~= "date" then fail(what .. ": column '" .. col .. "' holds " .. (k0 == "boolean" and "Booleans" or k0 == "bin" and "Bytes" or k0 == "rec" and "maps" or k0 == "list" and "lists" or k0) .. ", which have no order") end
+    if k0 ~= nil and k0 ~= "number" and k0 ~= "string" and k0 ~= "date" then
+      fail(what .. ": column '" .. col .. "' holds " .. (k0 == "boolean" and "Booleans" or k0 == "bin" and "Bytes" or k0 == "rec" and "maps"
+          or k0 == "list" and "lists" or k0) .. ", which have no order")
+    end
     return boxed
   end
   -- a boxed filesize or duration of an any column as the number dsh shows (bytes; seconds)
@@ -524,7 +625,15 @@ return function(M)
   function M2.orderBy(x, ...) return orderby(x, false, "orderBy", ...) end
   function M2.orderByDescending(x, ...) return orderby(x, true, "orderByDescending", ...) end
   -- the rows of a Table with their chunks (for the lambda sorts and groups)
-  local function allrows(t) local rows, srcs, n = {}, {}, 0 for _, c in ipairs(t.chunks) do for i = 1, c.n do n = n + 1 rows[n] = c[i] srcs[n] = c end end return rows, srcs, n end
+  local function allrows(t)
+    local rows, srcs, n = {}, {}, 0
+    for _, c in ipairs(t.chunks) do
+      for i = 1, c.n do
+        n = n + 1 rows[n] = c[i] srcs[n] = c
+      end
+    end
+    return rows, srcs, n
+  end
   local function sortedby(x, f, desc, what)
     local t = whole(x, what) fn(f, what)
     local rows, srcs, n = allrows(t)
@@ -545,10 +654,15 @@ return function(M)
   function M2.sortedByDescending(x, f) return sortedby(x, f, true, "sortedByDescending") end
   -- groupBy("col") and groupBy { }: a map from key to Table, keys in order of first appearance
   local function keyok(v, col, what, lam)
-    if v == nil then fail(what .. ": " .. (lam and "the selector gives null" or "column '" .. col .. "' is null") .. ", and a map key cannot be null; leave those rows out first: filter { it[\"" .. (col or "…") .. "\"] != null }") end
+    if v == nil then
+      fail(what .. ": " .. (lam and "the selector gives null" or "column '" .. col .. "' is null")
+          .. ", and a map key cannot be null; leave those rows out first: filter { it[\"" .. (col or "…") .. "\"] != null }")
+    end
     local t = type(v)
     if t == "string" or t == "boolean" or M.isnum(v) then return v end
-    fail(what .. ": " .. (lam and "the selector gives " or "column '" .. col .. "' holds ") .. kind(v) .. ", which cannot be a map key (a string, number or Boolean)" .. (lam and "" or "; give a key: groupBy { it." .. col .. ".text }")) end
+    fail(what .. ": " .. (lam and "the selector gives " or "column '" .. col .. "' holds ") .. kind(v)
+        .. ", which cannot be a map key (a string, number or Boolean)" .. (lam and "" or "; give a key: groupBy { it." .. col .. ".text }"))
+  end
   function M2.groupBy(x, a, ...)
     local t = whole(x, "groupBy")
     if select("#", ...) > 0 then fail("groupBy takes one column or a block") end
@@ -556,7 +670,11 @@ return function(M)
     local getkey
     if type(a) == "function" then getkey = function(c, i) return keyok(a(row(c, i)), nil, "groupBy", true) end
     else local j = colof(s, a, "groupBy")
-      getkey = function(c, i) local v = c[i][j] if v == MISSING then fail("groupBy: column '" .. a .. "' is missing in a row (its source left it out); leave those rows out first: filter { \"" .. a .. "\" in it }") end
+      getkey = function(c, i)
+        local v = c[i][j]
+        if v == MISSING then
+          fail("groupBy: column '" .. a .. "' is missing in a row (its source left it out); leave those rows out first: filter { \"" .. a .. "\" in it }")
+        end
         return keyok(fromcell(v, s.types[j], a), a, "groupBy") end end
     local out, acc, order = newmap(), {}, {}
     for _, c in ipairs(t.chunks) do for i = 1, c.n do
@@ -607,14 +725,18 @@ return function(M)
   local function joinkey(v, ty) return dkey(v, ty, nil) end
   local HOW = {join = "inner", leftJoin = "left", rightJoin = "right", fullJoin = "outer"}
   local function join(x, what, other, key, ok2, ...)
-    if not istable(other) then fail(what .. ": the other side is a Table, not " .. kind(other) .. (isstream(other) and "; read it first with toTable()" or "")) end
+    if not istable(other) then
+      fail(what .. ": the other side is a Table, not " .. kind(other) .. (isstream(other) and "; read it first with toTable()" or ""))
+    end
     local o, _, n = opts(what, 3, key, ok2, ...)
     local okey = o.otherKey
     if n >= 2 and ok2 ~= nil and getmetatable(ok2) ~= M.NBOX then okey = ok2 end
     if okey == nil then okey = key end
     colname(key, what) colname(okey, what)
     local rs = other.schema
-    if not rs.idx[okey] then fail(what .. ": the other table has no column '" .. okey .. "'; " .. (rs.unknown and O.colhint(rs) or "its columns are " .. cols(rs))) end
+    if not rs.idx[okey] then
+      fail(what .. ": the other table has no column '" .. okey .. "'; " .. (rs.unknown and O.colhint(rs) or "its columns are " .. cols(rs)))
+    end
     local function missing() fail(what .. ": a key cell is missing (its source left it out); the key column '" .. key .. "' must be there in every row") end
     return lazyop(x, what, function(st)
       local ls = st.schema
@@ -622,7 +744,10 @@ return function(M)
       -- a column of other (but its key) that the receiver has: found from the two schemas, before any row is read
       for _, c in ipairs(rs.cols) do
         if c ~= okey and ls.idx[c] then
-          fail(what .. ": both tables have a column '" .. c .. "'; rename or drop it first: other.rename(\"" .. c .. "\", \"…\"), other.dropColumns(\"" .. c .. "\"), or select(…)") end end
+          fail(what .. ": both tables have a column '" .. c .. "'; rename or drop it first: other.rename(\"" .. c
+              .. "\", \"…\"), other.dropColumns(\"" .. c .. "\"), or select(…)")
+        end
+      end
       return O.join(st, other, key, okey, HOW[what], {key = joinkey, missing = missing, dropkey = true}) end) end
   for w in pairs(HOW) do M2[w] = function(x, ...) return join(x, w, ...) end end
 
@@ -644,14 +769,63 @@ return function(M)
   function M2.first(x, f) opt(f, "first") return rows(x, "first", function(nx) while true do local r = nx()
       if r == nil then fail(f and "first: no row matches" or "first: the table is empty; firstOrNull() gives null") end
       if not f or D.b(f(r)) then return r end end end) end
-  function M2.firstOrNull(x, f) opt(f, "firstOrNull") return rows(x, "firstOrNull", function(nx) while true do local r = nx() if r == nil then return nil end if not f or D.b(f(r)) then return r end end end) end
+  function M2.firstOrNull(x, f)
+    opt(f, "firstOrNull")
+    return rows(x, "firstOrNull", function(nx)
+      while true do
+        local r = nx() if r == nil then
+          return nil
+        end if not f or D.b(f(r)) then
+          return r
+        end
+      end
+    end)
+  end
   function M2.count(x, f) opt(f, "count")
     if istable(x) and not f then return x.n end
-    return rows(x, "count", function(nx) local k = 0 while true do local r = nx() if r == nil then return k end if not f or D.b(f(r)) then k = k + 1 end end end) end
-  function M2.any(x, f) opt(f, "any") return rows(x, "any", function(nx) while true do local r = nx() if r == nil then return false end if not f or D.b(f(r)) then return true end end end) end
+    return rows(x, "count", function(nx)
+      local k = 0 while true do
+        local r = nx() if r == nil then
+          return k
+        end if not f or D.b(f(r)) then
+          k = k + 1
+        end
+      end
+    end)
+  end
+  function M2.any(x, f)
+    opt(f, "any")
+    return rows(x, "any", function(nx)
+      while true do
+        local r = nx() if r == nil then
+          return false
+        end if not f or D.b(f(r)) then
+          return true
+        end
+      end
+    end)
+  end
   function M2.forEach(x, f) fn(f, "forEach") rows(x, "forEach", function(nx) while true do local r = nx() if r == nil then return end f(r) end end) end
-  function M2.fold(x, init, f) fn(f, "fold") return rows(x, "fold", function(nx) local a = init while true do local r = nx() if r == nil then return a end a = f(a, r) end end) end
-  function M2.sumOf(x, f) fn(f, "sumOf") return rows(x, "sumOf", function(nx) return M.sumpull(function() local r = nx() if r == nil then return nil end return true, r end, f, "sumOf") end) end
+  function M2.fold(x, init, f)
+    fn(f, "fold")
+    return rows(x, "fold", function(nx)
+      local a = init while true do
+        local r = nx() if r == nil then
+          return a
+        end a = f(a, r)
+      end
+    end)
+  end
+  function M2.sumOf(x, f)
+    fn(f, "sumOf")
+    return rows(x, "sumOf", function(nx)
+      return M.sumpull(function()
+        local r = nx() if r == nil then
+          return nil
+        end return true, r
+      end, f, "sumOf")
+    end)
+  end
   function M2.column(x, n, ...) if select("#", ...) > 0 then fail("column takes one name") end
     local s = x.schema local j = colof(s, n, "column") local ty = s.types[j]
     local st = take(x, "column")
@@ -679,7 +853,16 @@ return function(M)
     local s, f = n // 1000000000, n % 1000000000
     local t = tostring(s) if f ~= 0 then t = t .. (string.format(".%09d", f):gsub("0+$", "")) end
     return (neg and "-" or "") .. t end
-  local function ftext(v) if v ~= v then return "NaN" elseif v == huge then return "Infinity" elseif v == -huge then return "-Infinity" end return M.numstr(real(v)) end
+  local function ftext(v)
+    if v ~= v then
+      return "NaN"
+    elseif v == huge then
+      return "Infinity"
+    elseif v == -huge then
+      return "-Infinity"
+    end
+    return M.numstr(real(v))
+  end
   -- a cell's text in CSV and TSV: the value r.x gives (a filesize integer bytes, a duration seconds, a datetime its
   -- text); a nested cell is an error naming toJsonLines()
   local function celltext(v, ty, col, row0)
@@ -700,7 +883,9 @@ return function(M)
     return function(s) if s:find(pat) then return '"' .. s:gsub('"', '""') .. '"' end return s end end
   local function sepof(o, what)
     local sep = o.sep == nil and "," or o.sep
-    if type(sep) ~= "string" or #sep ~= 1 or sep == '"' or sep == "\n" or sep == "\r" then fail(what .. ": sep = is one character, not a quote or a line end (" .. str(sep) .. ")") end
+    if type(sep) ~= "string" or #sep ~= 1 or sep == '"' or sep == "\n" or sep == "\r" then
+      fail(what .. ": sep = is one character, not a quote or a line end (" .. str(sep) .. ")")
+    end
     return sep end
   -- a writer of CSV records: head() -> the header line, line(c, i, n) -> row i of chunk c (n: its number) as one record
   local function csvwriter(s, sep)
@@ -713,7 +898,17 @@ return function(M)
       else conv[j] = function(v, n) return q(celltext(v, ty, col, n)) end end end
     local f = {}
     return function() local h = {} for j = 1, w do h[j] = q(s.cols[j]) end return concat(h, sep) end,
-      function(c, i, n) local r = c[i] for j = 1, w do f[j] = conv[j](r[j], n) end if w == 1 and f[1] == "" then return '""' end return concat(f, sep, 1, w) end end
+      function(c, i, n)
+        local r = c[i]
+        for j = 1, w do
+          f[j] = conv[j](r[j], n)
+        end
+        if w == 1 and f[1] == "" then
+          return '""'
+        end
+        return concat(f, sep, 1, w)
+      end
+    end
   -- JSON lines: one object a row, the cells as r.x gives them (a duration seconds, a datetime its text); a string that
   -- is not UTF-8 is an error naming the column, the row and toCsv
   local JT
@@ -736,10 +931,22 @@ return function(M)
       for j = 1, s.n do local x = r[j]
         if x ~= MISSING then
           local ty, col = s.types[j], s.cols[j]
-          if type(x) == "string" and (ty == "bytes" or not utf8.len(x)) then fail("toJsonLines: column " .. col .. ", row " .. n .. ": " .. (ty == "bytes" and "bytes" or "text that is not UTF-8") .. ", which JSON cannot carry; toCsv() writes bytes as they are") end
-          if type(x) == "table" and x.t == "bin" then fail("toJsonLines: column " .. col .. ", row " .. n .. ": bytes, which JSON cannot carry; toCsv() writes bytes as they are") end
-          if mtype(x) == "float" and (x ~= x or x == huge or x == -huge) then fail("toJsonLines: column " .. col .. ", row " .. n .. ": " .. ftext(x) .. ", which JSON cannot carry") end
-          if type(x) == "table" and (x.t == "rec" or x.t == "list") then local why = T.codec.jbad(x) if why then fail("toJsonLines: column " .. col .. ", row " .. n .. ": a nested cell holds " .. why .. ", which JSON cannot carry") end end
+          if type(x) == "string" and (ty == "bytes" or not utf8.len(x)) then
+            fail("toJsonLines: column " .. col .. ", row " .. n .. ": " .. (ty == "bytes" and "bytes" or "text that is not UTF-8")
+                .. ", which JSON cannot carry; toCsv() writes bytes as they are")
+          end
+          if type(x) == "table" and x.t == "bin" then
+            fail("toJsonLines: column " .. col .. ", row " .. n .. ": bytes, which JSON cannot carry; toCsv() writes bytes as they are")
+          end
+          if mtype(x) == "float" and (x ~= x or x == huge or x == -huge) then
+            fail("toJsonLines: column " .. col .. ", row " .. n .. ": " .. ftext(x) .. ", which JSON cannot carry")
+          end
+          if type(x) == "table" and (x.t == "rec" or x.t == "list") then
+            local why = T.codec.jbad(x)
+            if why then
+              fail("toJsonLines: column " .. col .. ", row " .. n .. ": a nested cell holds " .. why .. ", which JSON cannot carry")
+            end
+          end
           if ty == "duration" and mtype(x) == "integer" then x = {t = "dsec", n = dursecs(x)} end
           k[#k + 1] = col vv[col] = x end end
       local ok, t = pcall(JT.encode, {t = "rec", k = k, v = vv}, jk)
@@ -766,10 +973,17 @@ return function(M)
     if ce ~= nil then storefail(ce) end end
   local TEXTWAY = {toCsv = "writeCsv(f), csvLines()", toTsv = "writeTsv(f), tsvLines()", toJsonLines = "writeJsonLines(f)", render = "print()"}
   local function textof(x, kind, what, ...)
-    if isstream(x) then fail(what .. "() gives all the text at once, and a TableStream is read once: write it as it comes with " .. TEXTWAY[what] .. ", or s.toTable()." .. what .. "() (toTable() reads the whole stream into memory)") end
+    if isstream(x) then
+      fail(what .. "() gives all the text at once, and a TableStream is read once: write it as it comes with " .. TEXTWAY[what] .. ", or s.toTable()."
+          .. what .. "() (toTable() reads the whole stream into memory)")
+    end
     local o = opts(what, 0, ...)
     local acc, n = {}, 0
-    writeall(x, kind, o, what, function(t) n = n + #t if n > M.MAXSTR then fail(what .. ": the text would be longer than " .. M.MAXSTR .. " bytes; write it to a file: " .. TEXTWAY[what]:match("^[^,]+")) end acc[#acc + 1] = t end)
+    writeall(x, kind, o, what, function(t)
+      n = n + #t if n > M.MAXSTR then
+        fail(what .. ": the text would be longer than " .. M.MAXSTR .. " bytes; write it to a file: " .. TEXTWAY[what]:match("^[^,]+"))
+      end acc[#acc + 1] = t
+    end)
     return concat(acc) end
   function M2.toCsv(x, ...) return textof(x, "csv", "toCsv", ...) end
   function M2.toTsv(x, ...) return textof(x, "tsv", "toTsv", ...) end
@@ -826,8 +1040,12 @@ return function(M)
     if #rs == 0 then return T.fmt.box(nil, {{{"empty table"}}}) end
     return T.fmt.box(head, rs) end
   function M2.render(x, ...) noargs("render", ...)
-    if isstream(x) then fail("render() gives all the text at once, and a TableStream is read once: print() writes it as it comes, or s.toTable().render() (toTable() reads the whole stream into memory)") end
-    if x.n > T.fmt.MAXROWS then fail("render: the table has " .. x.n .. " rows, more than " .. T.fmt.MAXROWS .. " shown at once; print() pages, or take(n) first") end
+    if isstream(x) then
+      fail("render() gives all the text at once, and a TableStream is read once: print() writes it as it comes, or s.toTable().render() (toTable() reads the whole stream into memory)")
+    end
+    if x.n > T.fmt.MAXROWS then
+      fail("render: the table has " .. x.n .. " rows, more than " .. T.fmt.MAXROWS .. " shown at once; print() pages, or take(n) first")
+    end
     local rs = {} for i = 1, x.n do local c, k = S.locate(x, i) rs[i] = {c, k} end
     local t = box(x.schema, rs, 0)
     if #t > M.MAXSTR then fail("render: the text would be longer than " .. M.MAXSTR .. " bytes; print() writes it page by page") end
@@ -850,7 +1068,17 @@ return function(M)
   -- (lib/rt/tsrc.lua: one transaction, one prepared statement, the declared types), fed canonical cells in calls of at
   -- most 256 rows, 64 KiB and 100,000 nodes (the level-3 bridge's bounds)
   local function nodes(v) if type(v) ~= "table" then return 1 end local n = 1
-    if v.t == "rec" then for _, k in ipairs(v.k) do n = n + 1 + nodes(v.v[k]) end elseif v.t == "list" then for i = 1, v.n do n = n + nodes(v[i]) end else n = n + 3 end
+    if v.t == "rec" then
+      for _, k in ipairs(v.k) do
+        n = n + 1 + nodes(v.v[k])
+      end
+    elseif v.t == "list" then
+      for i = 1, v.n do
+        n = n + nodes(v[i])
+      end
+    else
+      n = n + 3
+    end
     return n end
   local function sink(x, h, what)
     local st = take(x, what)
@@ -893,7 +1121,9 @@ return function(M)
 
   -- the Table and TableStream types ----------------------------------------------------------------------------------
   local function tstr(t) return "Table(" .. plural(t.n, "row", "rows") .. (t.schema.n > 0 and ": " .. cols(t.schema) or "") .. ")" end
-  local function sstr(s) return "TableStream(" .. (P.pending(s) and "columns known at the first read" or cols(s.schema)) .. ")" .. (s.used and " (read)" or "") end
+  local function sstr(s)
+    return "TableStream(" .. (P.pending(s) and "columns known at the first read" or cols(s.schema)) .. ")" .. (s.used and " (read)" or "")
+  end
   local GM = {}
   for k, f in pairs(M2) do GM[k] = guard(f) end
   local SM2 = {}
@@ -907,7 +1137,8 @@ return function(M)
       i = i + 1
       if c == nil or i > c.n then local ok, r = pcall(st.nx, P.WANT) if not ok then storefail(r) end c, i = r, 1 if c == nil then return nil end end
       k = k + 1 return k, row(c, i) end, nil, nil, setmetatable({st = isstream(x) and st or nil}, CL) end
-  local OPTS = {toCsv = {"header", "sep"}, toTsv = {"header"}, writeCsv = {"header", "sep"}, writeTsv = {"header"}, csvLines = {"header", "sep"}, tsvLines = {"header"},
+  local OPTS = {toCsv = {"header", "sep"}, toTsv = {"header"}, writeCsv = {"header", "sep"}, writeTsv = {"header"}, csvLines = {"header", "sep"},
+      tsvLines = {"header"},
     toSqlite = {"ifExists"}, join = {"otherKey"}, leftJoin = {"otherKey"}, rightJoin = {"otherKey"}, fullJoin = {"otherKey"}, map = {"columns"}}
   local ARITY = {filter = 1, takeWhile = 1, take = 1, drop = 1, map = 2, rename = 2, explode = 1, flattenColumns = 0, sortedBy = 1, sortedByDescending = 1,
     distinct = 0, transpose = 0, reversed = 0, first = 1, firstOrNull = 1, count = 1, any = 1, forEach = 1, fold = 2, sumOf = 1, column = 1, toList = 0,
@@ -918,9 +1149,23 @@ return function(M)
     local what = istable(x) and "a Table" or "a TableStream"
     if n == "size" then fail("a TableStream has no property 'size': it is read once and does not know its size; s.count(), or s.toTable().size") end
     if GM[n] then fail(what .. "'s " .. n .. " is a method: write ." .. n .. "()") end
-    if x.schema.idx[n] then fail(what .. " has no property '" .. n .. "'; '" .. n .. "' is a column: its cells are " .. (istable(x) and "t.column(\"" .. n .. "\")" or "s.column(\"" .. n .. "\")") .. ", a row's is r." .. n) end
+    if x.schema.idx[n] then
+      fail(what .. " has no property '" .. n .. "'; '" .. n .. "' is a column: its cells are " .. (istable(x) and "t.column(\"" .. n
+          .. "\")" or "s.column(\"" .. n .. "\")") .. ", a row's is r." .. n)
+    end
     fail(what .. " has no property '" .. n .. "'") end
-  local function tmember(x, w) if w == "size" and istable(x) then return "" end if GM[w] then return "()" end if x.schema.idx[w] then return "" end return nil end
+  local function tmember(x, w)
+    if w == "size" and istable(x) then
+      return ""
+    end
+    if GM[w] then
+      return "()"
+    end
+    if x.schema.idx[w] then
+      return ""
+    end
+    return nil
+  end
   local TMAP = guard(tmap)
   M.register(TABLE, {name = "Table", m = GM, tmap = TMAP, opts = OPTS, arity = ARITY, each = each, str = tstr,
     get = {size = function(t) return t.n end},
@@ -930,10 +1175,20 @@ return function(M)
       if i < 0 or i >= t.n then fail("index " .. i .. " is out of range (size " .. t.n .. ")") end
       local c, k = S.locate(t, i + 1) return row(c, k) end,
     member = tmember, any = tany,
-    json = "; write t.toJsonLines(), or t.toList().toJson()", noarg = "a Table is not a command argument; feed a command its text: run { … }.input(t.toTsv(header = false))",
-    hint = function(n) if n == "sortBy" then return "; a Table is sorted by orderBy(\"col\") or sortedBy { }" end if n == "toSequence" or n == "asSequence" then return "; write t.toStream()" end return "" end})
+    json = "; write t.toJsonLines(), or t.toList().toJson()",
+        noarg = "a Table is not a command argument; feed a command its text: run { … }.input(t.toTsv(header = false))",
+    hint = function(n)
+      if n == "sortBy" then
+        return "; a Table is sorted by orderBy(\"col\") or sortedBy { }"
+      end
+      if n == "toSequence" or n == "asSequence" then
+        return "; write t.toStream()"
+      end
+      return ""
+    end})
   M.register(STREAM, {name = "TableStream", m = SM2, tmap = TMAP, opts = OPTS, arity = ARITY, each = each, str = sstr, member = tmember, any = tany,
-    json = "; write s.writeJsonLines(f), or s.toTable().toJsonLines()", noarg = "a TableStream is not a command argument; write s.writeTsv(f), or s.toTable().toTsv()",
+    json = "; write s.writeJsonLines(f), or s.toTable().toJsonLines()",
+        noarg = "a TableStream is not a command argument; write s.writeTsv(f), or s.toTable().toTsv()",
     hint = function(n)
       if n == "size" then return "; a TableStream is read once and does not know its size: s.count(), or s.toTable().size" end
       return "" end})
@@ -943,7 +1198,11 @@ return function(M)
     if isrow(v) then return rowrec(v.c, v.i) end
     if getmetatable(v) ~= M.MAP then fail(what .. ": element " .. i .. " is " .. kind(v) .. ", not a map") end
     local k, vv = {}, {}
-    for q, key in ipairs(v.k) do if type(key) ~= "string" then fail(what .. ": element " .. i .. " has the key " .. str(key) .. "; a column name is a string") end k[q] = key vv[key] = v.v[key] end
+    for q, key in ipairs(v.k) do
+      if type(key) ~= "string" then
+        fail(what .. ": element " .. i .. " has the key " .. str(key) .. "; a column name is a string")
+      end k[q] = key vv[key] = v.v[key]
+    end
     return {k = k, v = vv} end
   -- Table.of(listOfMaps, types = null): the union of the keys in order of first appearance
   local function of(list, ...)
@@ -960,7 +1219,14 @@ return function(M)
       local r, rw = recs[i], {}
       for j = 1, s.n do rw[j] = MISSING end
       for _, k in ipairs(r.k) do local j = idx[k] local v = r.v[k]
-        if isrow(list[i]) then rw[j] = s.types[j] ~= "any" and v ~= nil and totyped(fromcell(v, "any", k), s.types[j], k) or v elseif s.types[j] ~= "any" then rw[j] = totyped(v, s.types[j], k) else rw[j] = tocell(v, k) end end
+        if isrow(list[i]) then
+          rw[j] = s.types[j] ~= "any" and v ~= nil and totyped(fromcell(v, "any", k), s.types[j], k) or v
+        elseif s.types[j] ~= "any" then
+          rw[j] = totyped(v, s.types[j], k)
+        else
+          rw[j] = tocell(v, k)
+        end
+      end
       local f = b:add(rw) if f then out[#out + 1] = f end
     end
     local f = b:finish() if f then out[#out + 1] = f end
@@ -977,13 +1243,19 @@ return function(M)
     local cs = o.columns
     if cs ~= nil then if not M.islist(cs) then fail(what .. ": columns = is a List of names, not " .. kind(cs)) end
       local l = {} for i = 1, cs.n do l[i] = colname(cs[i], what .. ": columns =") end cs = l end
-    if hdr == false and cs == nil then fail(what .. ": header = false needs the column names: columns = [\"a\", \"b\"] (for lists of fields, parseCsvRows())") end
+    if hdr == false and cs == nil then
+      fail(what .. ": header = false needs the column names: columns = [\"a\", \"b\"] (for lists of fields, parseCsvRows())")
+    end
     return {sep = tsv and "\t" or sepof(o, what), header = hdr, columns = cs} end
   -- a reader's errors from the codec (a line past the cap, a bad quote) name the reader
   local function named(st, what)
     local nx0 = st.src
     st.src = function(w) local ok, c = pcall(nx0, w)
-      if not ok then if type(c) == "table" and c.tstore and type(c.msg) == "string" and c.msg:sub(1, #what + 1) ~= what .. ":" then c.msg = what .. ": " .. c.msg end error(c, 0) end
+      if not ok then
+        if type(c) == "table" and c.tstore and type(c.msg) == "string" and c.msg:sub(1, #what + 1) ~= what .. ":" then
+          c.msg = what .. ": " .. c.msg
+        end error(c, 0)
+      end
       return c end
     return st end
   local function csvstream(rd, cl, o, what, tsv)
@@ -996,16 +1268,34 @@ return function(M)
     return retyped(named(st, what), typesopt(o.types, st.schema, what), what) end
   local function jlstream(rd, cl, o, what)
     local cs = o.columns
-    if cs ~= nil then if not M.islist(cs) then fail(what .. ": columns = is a List of names, not " .. kind(cs)) end local l = {} for i = 1, cs.n do l[i] = colname(cs[i], what .. ": columns =") end cs = l end
+    if cs ~= nil then
+      if not M.islist(cs) then
+        fail(what .. ": columns = is a List of names, not " .. kind(cs))
+      end
+      local l = {}
+      for i = 1, cs.n do
+        l[i] = colname(cs[i], what .. ": columns =")
+      end cs = l
+    end
     local ok, st = pcall(T.codec.jsonl, rd, cl, {columns = cs})
     if not ok then if type(st) == "table" and st.tstore and type(st.msg) == "string" then fail(what .. ": " .. st.msg) end storefail(st) end
     -- a later row with a new key names the key and the reader that widens (D12)
     local nx0 = st.src
     st.src = function(w) local ok2, c = pcall(nx0, w)
-      if not ok2 then if type(c) == "table" and c.tstore == "jsonkey" then fail(what .. ": " .. (c.msg:match("^(.-); give") or c.msg) .. "; read the whole text with Table.fromJsonLines(text), which takes every key") end error(c, 0) end
+      if not ok2 then
+        if type(c) == "table" and c.tstore == "jsonkey" then
+          fail(what .. ": " .. (c.msg:match("^(.-); give") or c.msg) .. "; read the whole text with Table.fromJsonLines(text), which takes every key")
+        end error(c, 0)
+      end
       return c end
     return named(st, what) end
-  local function text(s, what) if type(s) ~= "string" then fail(what .. " reads text (a String), not " .. kind(s) .. (M.ext("dfile").isfile(s) and "; for a file write f.read" .. what:match("from(%a+)") .. "Table()" or "")) end return s end
+  local function text(s, what)
+    if type(s) ~= "string" then
+      fail(what .. " reads text (a String), not " .. kind(s) .. (M.ext("dfile").isfile(s) and "; for a file write f.read" .. what:match("from(%a+)")
+          .. "Table()" or ""))
+    end
+    return s
+  end
   local function fromcsv(s, tsv, ...)
     local what = tsv and "Table.fromTsv" or "Table.fromCsv"
     local o = opts(what, 0, ...)
@@ -1057,10 +1347,18 @@ return function(M)
   local function seqsource(sq, what)
     local SQ = M.ext("dseq")
     if getmetatable(sq) ~= SQ.SEQ then fail(what .. " reads a Sequence of lines, not " .. kind(sq)) end
-    if sq.used then fail("a Sequence is read once, and this one was read already (by " .. sq.used .. "); keep its elements with toList() to read them again") end
+    if sq.used then
+      fail("a Sequence is read once, and this one was read already (by " .. sq.used .. "); keep its elements with toList() to read them again")
+    end
     sq.used = what
     local pull, src = sq.pull, sq.src
-    return T.codec.lines(function() local ok, v = pull() if ok then if type(v) ~= "string" then fail(what .. ": the Sequence gives " .. kind(v) .. ", not lines of text") end return v end end),
+    return T.codec.lines(function()
+      local ok, v = pull() if ok then
+        if type(v) ~= "string" then
+          fail(what .. ": the Sequence gives " .. kind(v) .. ", not lines of text")
+        end return v
+      end
+    end),
       function() shut(src) end end
   -- a File's text in blocks as read (decoded), so the CSV reader finds the line ends itself: a quoted CR or CRLF
   -- in a cell stays as it is, as fromCsv(readText()) keeps it
@@ -1173,8 +1471,15 @@ return function(M)
   -- a datetime cell from RFC 3339 text with an offset, or nil (types = "datetime" on SQLite text)
   local function textdate(v) local ok, c = pcall(FROMTEXT.datetime, v) if ok then return c end return nil end
 
-  return {Table = TableClass, is = function(x, k) if k == "Table" then return istable(x) elseif k == "TableStream" then return isstream(x) end return isrow(x) end,
-    FILEM = FILEM, SEQM = SEQM, envtable = envtable, sqlresult = guard(sqlresult), textdate = textdate, remote = remote, flush = flush, collect = collect, load = guard(load), guard = guard,
+  return {Table = TableClass, is = function(x, k)
+    if k == "Table" then
+      return istable(x)
+    elseif k == "TableStream" then
+      return isstream(x)
+    end return isrow(x)
+  end,
+    FILEM = FILEM, SEQM = SEQM, envtable = envtable, sqlresult = guard(sqlresult), textdate = textdate, remote = remote, flush = flush,
+        collect = collect, load = guard(load), guard = guard,
     fromcell = fromcell, tocell = tocell, totyped = totyped, ROW = ROW, istable = istable, isstream = isstream, take = take,
     sqlopen = function(t) return t.schema end}
 end

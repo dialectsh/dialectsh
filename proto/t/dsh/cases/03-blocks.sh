@@ -44,7 +44,7 @@ t sql-quotes "[[x: a}b, y: 1]]/0" <<'E'
 println(sql { select 'a}b' as x, /* } */ 1 as y -- }
 })
 E
-t sql-own-params "s:1: the block binds its own parameters: write \$name or \${ expression } [S3]/2" <<'E'
+t sql-own-params "s:1:14: the block binds its own parameters: write \$name or \${ expression } [S3]/2" <<'E'
 sql { select ? }
 E
 t sql-attach "s:1: sql: not authorized/1" <<'E'
@@ -63,6 +63,89 @@ E
 t sql-list-param "s:2: sql: a list cannot be a parameter; a list is a parameter only as the whole of an IN list: x in (\$xs)/1" <<'E'
 val l = [1]
 sql { select $l }
+E
+# SQLite calls back into the script (spec/16 §6.7 "Callbacks"): functions, aggregates, window functions, collations
+t sql-callbacks "[a: 42, b: 0.2] 1 2.5 x 0aff [t: blob, n: 3, y: 1] [s: 10, m: 2.5] [s: 0, m: null] [6, 4] [1, 3, 5, 7]"\
+" [c, b, a] sql: no such function: twice/0" <<'E'
+val db = sqlite.memory()
+db.function("twice", 1, true) { x -> x * 2 }
+println(sql(db) { select twice(21) as a, twice(0.1) as b }.one())
+db.function("show", 4) { a, b, c, d -> "$a $b $c ${d.toHex()}" }
+println(sql(db) { select show(1, 2.5, 'x', x'0aff') as s }.scalar())
+db.function("mk", 0) { Bytes.of(1, 2, 3) }
+db.function("yes", 0) { true }
+println(sql(db) { select typeof(mk()) as t, length(mk()) as n, yes() as y }.one())
+sql(db) { create table t(a integer) }
+sql(db) { insert into t values (1), (2), (3), (4) }
+db.aggregate("total2", 1, 0) { acc, x -> acc + x }
+db.aggregate("avg2", 1, [0, 0], { acc, x -> [acc[0] + x, acc[1] + 1] }) { acc -> if (acc[1] == 0) null else acc[0] / acc[1] }
+println(sql(db) { select total2(a) as s, avg2(a) as m from t }.one(), sql(db) { select total2(a) as s, avg2(a) as m from t where a > 9 }.one())
+println(sql(db) { select a % 2 as k, total2(a) as s from t group by k order by k }.map { it.s })
+db.window("wsum", 1, 0, { acc, x -> acc + x }, { acc, x -> acc - x })
+println(sql(db) { select wsum(a) over (order by a rows between 1 preceding and current row) as w from t }.map { it.w })
+db.collation("rev") { a, b -> b.compareTo(a) }
+println(sql(db) { select x from (select 'b' as x union all select 'a' union all select 'c') order by x collate rev }.map { it.x })
+db.function("twice", 1, null)
+try { sql(db) { select twice(2) } } catch (e) { println(e.message) }
+E
+# a thrown value comes out as it was; a string error is the statement's; the connection refuses its own callback;
+# the authorizer refuses more, never ATTACH less; progress interrupts; trace; backup
+t sql-callback-errors "caught [code: 7] sql: s:4: index 5 is out of range (size 1) sql: the database is in use by one of its own callbacks (a SQL function, aggregate,"\
+" collation, authorizer, progress handler or trace); use a second connection 42 sql: s:12: db.function map gave a map;"\
+" it gives text, a number, a Boolean, Bytes or null"\
+" caught no order sql: not authorized sql: not authorized null sql: interrupted 3 [ select 5 as five, 'it''s' as s ] 5 true/0" <<'E'
+val db = sqlite.memory()
+db.function("boom", 0) { throw [code: 7] }
+try { sql(db) { select boom() } } catch (e) { println("caught", e) }
+db.function("bad", 0) { [1][5] }
+try { sql(db) { select bad() } } catch (e) { println(e.message) }
+db.function("again", 0) { sql(db) { select 1 }.scalar() }
+try { sql(db) { select again() } } catch (e) { println(e.message) }
+val other = sqlite.memory()
+db.function("other", 0) { sql(other) { select 40 + 2 }.scalar() }
+println(sql(db) { select other() }.scalar())
+db.function("map", 0) { [a: 1] }
+try { sql(db) { select map() } } catch (e) { println(e.message) }
+db.collation("cmpfail") { a, b -> throw "no order" }
+try { sql(db) { select x from (select 'b' as x union all select 'a') order by x collate cmpfail } } catch (e) { println("caught", e) }
+db.authorizer { action, a, b, d, tr -> action != "delete" }
+sql(db) { create table t(a) }
+try { sql(db) { delete from t } } catch (e) { println(e.message) }
+try { sql(db) { attach 'y.db' as y } } catch (e) { println(e.message) }
+db.authorizer { action, a, b, d, tr -> if (action == "read" && b == "a") "ignore" else true }
+sql(db) { insert into t values (5) }
+println(sql(db) { select a from t }.scalar())
+db.authorizer(null)
+var n = 0
+db.progress(100) { n += 1; n >= 3 }
+try { sql(db) { with recursive c(i) as (select 1 union all select i + 1 from c limit 1000000) select count(*) from c } } catch (e) { println(e.message, n) }
+db.progress(0)
+val tr = []
+db.trace { s -> tr.add(s) }
+sql(db) { select ${5} as five, ${"it's"} as s }
+db.trace(null)
+println(tr)
+val d2 = sqlite.memory()
+var steps = 0
+db.backup(d2, 1) { rem, tot -> steps += 1 }
+println(sql(d2) { select a from t }.scalar(), steps > 0)
+E
+# a signal taken inside a SQL function ends the script as anywhere else; the connection works in the finally
+t sql-callback-signal "fin 2 onExit 143 SIGTERM/143" <<'E'
+onExit { e -> println("onExit", e.status, e.signal) }
+val db = sqlite.memory()
+db.function("die", 0) { run { /bin/sh -c 'kill -TERM $PPID; sleep 5' }; 1 }
+try { sql(db) { select die() }; println("not reached") } catch (e) { println("caught") } finally { println("fin", sql(db) { select 2 }.scalar()) }
+E
+# the authorizer's refusal keeps SQLite's message: a column read names the column
+t sql-authorizer-column "sql: access to t.secret is prohibited sql: not authorized [[a: null]]/0" <<'E'
+val db = sqlite.memory()
+sql(db) { create table t(a, secret); insert into t values (1, 2) }
+db.authorizer { action, a, b, d, tr -> if (b == "secret") false else if (action == "delete") false else true }
+try { sql(db) { select secret from t } } catch (e) { println(e.message) }
+try { sql(db) { delete from t } } catch (e) { println(e.message) }
+db.authorizer { action, a, b, d, tr -> if (action == "read") "ignore" else true }
+println(sql(db) { select a from t })
 E
 # a block that ends its own transaction: the error names the line of db.transaction, uncaught too
 t sql-tx-self-commit "s:3: db.transaction: the block ended the transaction itself (COMMIT or ROLLBACK in sql { }); the block"\
@@ -196,9 +279,11 @@ sqlite.open("none.db", "rw")
 E
 # Ctrl-C stops a long statement: status 130 within a second of the signal. The signal comes from dialectsh's own
 # timeout: the host's differs (uutils coreutils 0.10 ends 137 here, GNU coreutils 130)
+. "$H/t/signals.sh"
 cancel() {
+  have_signals "cancel $1" || return 0
   cat > s.dsh; s=$(date +%s%N)
-  "$D" -c 'exec timeout --preserve-status -k 5 -s INT 1 "$@"' sh "$D" s.dsh </dev/null >/dev/null 2>&1
+  $test_signals "$D" -c 'exec timeout --preserve-status -k 5 -s INT 1 "$@"' sh "$D" s.dsh </dev/null >/dev/null 2>&1
   st=$?; ms=$(( ($(date +%s%N) - s) / 1000000 ))
   if [ $st = 130 ] && [ $ms -lt 2500 ]; then echo "ok cancel $1"; else echo "BAD cancel $1: status $st after $ms ms"; bad=1; fi; }
 cancel sql <<'E'
@@ -295,7 +380,7 @@ t re-bad "s:2: re: missing closing parenthesis (at 3)/1" <<'E'
 println("not reached")
 val r = re { a(b }
 E
-t re-no-args "s:1: 're' takes no arguments; write re { … } [D14]/2" <<'E'
+t re-no-args "s:1:11: 're' takes no arguments; write re { … } [D14]/2" <<'E'
 val r = re("i") { a }
 E
 
@@ -335,7 +420,7 @@ val v = json {
 }
 println(v, v.dyn[1], json { [1, {"a": "}"}] }, json { ${k}: 1 })
 E
-t json-error "s:3: no ',' before ']' in JSON [J2]/2" <<'E'
+t json-error "s:3:11: no ',' before ']' in JSON [J2]/2" <<'E'
 val v = json {
   "a": 1,
   "b": [1,]
@@ -456,7 +541,7 @@ select ${
 select nope;
 }
 E
-t json-leading-zero "s:1: JSON numbers have no leading zero [J2]/2" <<'E'
+t json-leading-zero "s:1:16: JSON numbers have no leading zero [J2]/2" <<'E'
 println(json { 01 })
 E
 
@@ -481,10 +566,10 @@ val text = "name,age,city\nann,31,\"Brno, CZ\"\nbob,4,Oslo\n"
 val people = csv(text) { name, age: int }
 println(people, people.map { it.age }.sum())
 E
-t libblock-needs-import "s:1: unknown name 'csv' [D5]/2" <<'E'
+t libblock-needs-import "s:1:9: unknown name 'csv' [D5]/2" <<'E'
 val x = csv("a") { a }
 E
-t libblock-missing "s:1: no library block 'nope' (block_nope.lua on DSH_BLOCK_PATH) [B2]/2" <<'E'
+t libblock-missing "s:1:14: no library block 'nope' (block_nope.lua on DSH_BLOCK_PATH) [B2]/2" <<'E'
 import block.nope
 E
 # an error the runtime half raises (DM.failat) names the script's line, not rt_csv.lua
@@ -494,12 +579,18 @@ val text = "name,age\nann,x\n"
 println(csv(text) { name, age: int })
 E
 # only absolute directories; a relative entry (it would name a file under the current directory) is an error
-export DSH_BLOCK_PATH=examples/blocks; t libblock-relative "s:1: DSH_BLOCK_PATH: 'examples/blocks' is not an absolute"\
+export DSH_BLOCK_PATH=examples/blocks; t libblock-relative "s:1:14: DSH_BLOCK_PATH: 'examples/blocks' is not an absolute"\
 " directory; library blocks are read only from absolute ones [B2]/2" <<'E'
 import block.csv
 E
 mkdir -p "$T/badblock"; echo 'return {block = = 1}' > "$T/badblock/block_broken.lua"
-export DSH_BLOCK_PATH=$T/badblock; t libblock-syntax "s:1: DSH_BLOCK_PATH: $T/badblock/block_broken.lua:1: unexpected symbol near '=' [B2]/2" <<'E'
+export DSH_BLOCK_PATH=$T/badblock
+# Lua 5.4 shows at most 59 bytes of a file name, keeping the suffix after an ellipsis.
+chunk=$DSH_BLOCK_PATH/block_broken.lua
+if [ "$(printf %s "$chunk" | wc -c)" -gt 59 ]; then
+  chunk=...$(printf %s "$chunk" | tail -c 56)
+fi
+t libblock-syntax "s:1:14: DSH_BLOCK_PATH: $chunk:1: unexpected symbol near '=' [B2]/2" <<'E'
 import block.broken
 E
 unset DSH_BLOCK_PATH

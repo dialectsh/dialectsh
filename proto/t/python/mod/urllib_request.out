@@ -1,0 +1,5 @@
+True True
+True
+http://localhost GET None
+http://localhost POST b'x'
+http://localhost PATCH b''

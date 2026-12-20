@@ -1,0 +1,11 @@
+[('a', 3), ('b', 60)]
+[(None,)]
+[(1, 1), (2, 3), (10, 12), (20, 30), (30, 50)]
+broken OperationalError user-defined aggregate's 'step' method raised error
+nostep OperationalError user-defined aggregate's 'step' method not defined
+nofinal OperationalError user-defined aggregate's 'finalize' method not defined
+badfinal OperationalError user-defined aggregate's 'finalize' method raised error
+badinit OperationalError user-defined aggregate's '__init__' method raised error
+OperationalError user-defined aggregate's 'value' method not defined
+no such function: wsum
+TypeError

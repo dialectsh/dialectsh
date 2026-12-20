@@ -1,0 +1,4 @@
+('first', 'second')
+()
+(('a.txt', 'r'), {'encoding': 'locale', 'errors': None})
+(('a.txt', 'r'), {'encoding': 'ascii', 'errors': None})

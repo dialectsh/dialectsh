@@ -69,14 +69,20 @@ end
 local function lastexit(S, st) if S and math.type(st) == "integer" then S.vars.LAST_EXIT_CODE = {v=tostring(st), x=true, e=true, nv=st} end end
 local function check(st, o, S)
   if o.tty or (o.chk and st ~= 0) then lastexit(S, st) end
-  if o.chk and st ~= 0 then fail("nu::shell::non_zero_exit_code", "External command had a non-zero exit code", "exited with code "..st, nil, {{"exit_code", st}}, true) end
+  if o.chk and st ~= 0 then
+    fail("nu::shell::non_zero_exit_code", "External command had a non-zero exit code", "exited with code "..st, nil, {{"exit_code", st}}, true)
+  end
 end
 local function outputfd(path, fd, e)
   if e == true then fail("nu::shell::io::permission_denied", "Permission denied", "denied by policy", "'"..path.."': the policy denies writing it") end
   if not fd then
     local dir = path:match("^(.*)/[^/]*$")
-    if dir and dir ~= "" and not vp.stat(dir) then fail("nu::shell::io::directory_not_found", "Directory not found", "Directory not found", "'"..dir.."' does not exist") end
-    if tostring(e):find("Permission denied", 1, true) then fail("nu::shell::io::permission_denied", "Permission denied", "Permission denied", "'"..path.."': permission denied") end
+    if dir and dir ~= "" and not vp.stat(dir) then
+      fail("nu::shell::io::directory_not_found", "Directory not found", "Directory not found", "'"..dir.."' does not exist")
+    end
+    if tostring(e):find("Permission denied", 1, true) then
+      fail("nu::shell::io::permission_denied", "Permission denied", "Permission denied", "'"..path.."': permission denied")
+    end
     fail("nu::shell::error", "Could not open "..path, tostring(e), "'"..path.."': "..tostring(e))
   end
   return fd
@@ -222,14 +228,18 @@ function N.extchk(S, argv)
   if a1:find("\0", 1, true) or not R.resolve(S, a1, true) or (st and (st.type ~= "f" or not vp.access(a1, "x"))) then
     R.hook(S, {kind="exec", argv=argv, cmd=nil})
     local near = R.pure("suggest").near(argv[1], N.signatures and N.signatures() or N.C)
-    fail("nu::shell::external_command", "External command failed", "Command `"..argv[1].."` not found", near and "Did you mean `"..near.."`?" or "`"..argv[1].."` is neither a Nushell built-in or a known external command")
+    fail("nu::shell::external_command", "External command failed", "Command `"..argv[1].."` not found",
+        near and "Did you mean `"..near.."`?" or "`"..argv[1].."` is neither a Nushell built-in or a known external command")
   end
 end
 function N.ext(S, argv, inp, o)
   o = o or {}
   N.extchk(S, argv)
   for i = 2, #argv do if type(argv[i]) == "string" and argv[i]:find("\0", 1, true) then
-    fail("nu::shell::io::invalid_input", "I/O error", "Invalid input parameter", "Could not start the external command: argument "..(i - 1).." holds a NUL byte") end end
+    fail("nu::shell::io::invalid_input", "I/O error", "Invalid input parameter",
+        "Could not start the external command: argument "..(i - 1).." holds a NUL byte")
+  end
+end
   for _, rd in ipairs(o.rd or {}) do
     if rd[2] == ">" or rd[2] == ">>" then N.checkoutput(S, rd[3]) end
   end

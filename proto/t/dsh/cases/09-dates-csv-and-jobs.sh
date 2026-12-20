@@ -197,7 +197,7 @@ val w = run { echo waited }.capture().start()
 w.wait()
 println(w.text())
 E
-t job-capture-verb "s:1: .capture() goes with .start(): val j = run { … }.capture().start(), then j.text() [E22]/2" <<'E'
+t job-capture-verb "s:1:9: .capture() goes with .start(): val j = run { … }.capture().start(), then j.text() [E22]/2" <<'E'
 println(run { echo x }.capture().text())
 E
 # no fd leaks on failures, unread output meets no limit, the limit error repeats, TMPDIR named
@@ -280,11 +280,11 @@ if (uid0.toInt() == 0) println("not root")
 val uid = run { sh -c "echo 1001" }
 if (uid == 0) println("root") else println("not root")
 E
-t r2-text-eq-capture "s:1: '==' compares text with a number, which are never equal in dialectsh script (text is not read as"\
+t r2-text-eq-capture "s:1:20: '==' compares text with a number, which are never equal in dialectsh script (text is not read as"\
 " a number): for the number write s.toInt(), for the text n.toString() [D2]/2" <<'E'
 if (run { echo 0 } == 0) println("zero")
 E
-t r2-text-eq-literal "s:2: '!=' compares text with a number, which are never equal in dialectsh script (text is not read as"\
+t r2-text-eq-literal "s:2:13: '!=' compares text with a number, which are never equal in dialectsh script (text is not read as"\
 " a number): for the number write s.toInt(), for the text n.toString() [D2]/2" <<'E'
 println("auto" == 4, "x" != 1)
 println("3" != 3)

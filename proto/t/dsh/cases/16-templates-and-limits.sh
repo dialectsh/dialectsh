@@ -208,11 +208,11 @@ t { (1..1000).map { "x".repeat(1000) }.toJson(indent = 2) }
 E
 unset DSH_NOCACHE; if [ -n "$L0" ]; then DSH_LIB=$L0; else unset DSH_LIB; fi; else echo "skip builders-cap-low (the library is built in)"; fi
 # a misspelt name or member: the closest one is offered (compile time and run time)
-t did-you-mean-name "s:2: unknown name 'cuont'; did you mean 'count'? [D5]/2" <<'E'
+t did-you-mean-name "s:2:9: unknown name 'cuont'; did you mean 'count'? [D5]/2" <<'E'
 val count = 3
 println(cuont)
 E
-t did-you-mean-method "s:1: a string has no method 'uppercse'; did you mean 'uppercase'? [D22]/2" <<'E'
+t did-you-mean-method "s:1:15: a string has no method 'uppercse'; did you mean 'uppercase'? [D22]/2" <<'E'
 println("abc".uppercse())
 E
 t did-you-mean-runtime "s:2: a list has no method 'fliter'; did you mean 'filter'?/1" <<'E'
@@ -285,7 +285,7 @@ println(n)
 fun ap(k: (List<Int>) -> Int, v: List<Int>): Int = k(v)
 println(ap({ it.sum() }, [1, 2]))
 E
-t fty-receiver "s:1: a function type with a receiver (String.() -> R) is not in dialectsh script: take the receiver as the"\
+t fty-receiver "s:1:10: a function type with a receiver (String.() -> R) is not in dialectsh script: take the receiver as the"\
 " first parameter, (String) -> R, and call it as f(x) [D5]/2" <<'E'
 fun f(g: String.() -> Unit) {}
 E
@@ -302,10 +302,10 @@ E
 t empty-sep '["","a",""] ["","abc"] -a-b- -ab/0' <<'E'
 println("a".split("").toJson(), "abc".split("", 2).toJson(), "ab".replace("", "-"), "ab".replaceFirst("", "-"))
 E
-t pair-associate "s:1: dialectsh script has no pairs (a to b): a map is written [a: b], two values as a list [a, b] (associate { [it, f(it)] }) [D12]/2" <<'E'
+t pair-associate "s:1:28: dialectsh script has no pairs (a to b): a map is written [a: b], two values as a list [a, b] (associate { [it, f(it)] }) [D12]/2" <<'E'
 println([1].associate { it to it })
 E
-t receiver-scope "s:1: dialectsh script has no receiver scopes (.apply { … } with this as the value): write .also {"\
+t receiver-scope "s:1:4: dialectsh script has no receiver scopes (.apply { … } with this as the value): write .also {"\
 " it.add(1) }, naming the value it [D5]/2" <<'E'
 [].apply { add(1) }
 E

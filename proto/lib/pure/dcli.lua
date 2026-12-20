@@ -86,7 +86,11 @@ return function(M)
   -- a value of a type from its text, or nil and why
   local function convert(d, v)
     local t = d.t
-    if t == "int" then local n = find(v, "^[+-]?%d+$") and tonumber(v) if not M.isint(n) then return nil, "'" .. v .. "' is not an integer" .. (n and " in dialectsh's 64 bits" or "") end
+    if t == "int" then
+      local n = find(v, "^[+-]?%d+$") and tonumber(v)
+      if not M.isint(n) then
+        return nil, "'" .. v .. "' is not an integer" .. (n and " in dialectsh's 64 bits" or "")
+      end
       if d.lo and (n < d.lo or n > d.hi) then return nil, v .. " is outside " .. d.lo .. " to " .. d.hi end return n
     elseif t == "number" then local n = M.parse(v) if not n then return nil, "'" .. v .. "' is not a number" end return n
     elseif t == "choice" then for _, x in ipairs(d.ch) do if x == v then return v end end return nil, "'" .. v .. "' is not one of " .. concat(d.ch, ", ")
@@ -102,9 +106,13 @@ return function(M)
   -- it are returned for the task runner
   local function run(spec, argv, print, eprint, exit, prefix)
     if not M.islist(argv) then fail("cli(args) takes a list of strings (the script's args), not " .. kind(argv)) end
-    if prefix and #spec.pos > 0 then fail("cli: in a task script the top-level cli(args) takes options only; the task names come after them (positional arguments go in a cli(args) inside a task)") end
+    if prefix and #spec.pos > 0 then
+      fail("cli: in a task script the top-level cli(args) takes options only; the task names come after them (positional arguments go in a cli(args) inside a task)")
+    end
     local name = progname(spec)
-    local function bad(msg) eprint(name .. ": " .. msg .. "\n" .. usage(spec) .. "\nTry '" .. name .. " --help' for more.") exit(2) error("cli: exit did not end the script", 0) end
+    local function bad(msg)
+      eprint(name .. ": " .. msg .. "\n" .. usage(spec) .. "\nTry '" .. name .. " --help' for more.") exit(2) error("cli: exit did not end the script", 0)
+    end
     local byshort, bylong = {}, {}
     for _, d in ipairs(spec.opts) do if d.s then byshort[d.s] = d end if d.l then bylong[d.l] = d if d.neg then bylong["no-" .. d.l] = d end end end
     local vals, seen = {}, {}
@@ -142,7 +150,16 @@ return function(M)
         local d = bylong[nm]
         if not d then bad("unknown option '--" .. nm .. "'" .. suggest(nm)) end
         if d.t == "bool" or d.t == "count" then if v then bad("option --" .. nm .. " takes no value") end set(d, not (d.neg and nm ~= d.l), a)
-        else if not v then i = i + 1 if i > n then bad("option --" .. nm .. " needs a value (" .. d.meta .. ")") end v = argv[i] if type(v) ~= "string" then v = str(v) end end
+      else
+        if not v then
+          i = i + 1
+          if i > n then
+            bad("option --" .. nm .. " needs a value (" .. d.meta .. ")")
+          end v = argv[i]
+          if type(v) ~= "string" then
+            v = str(v)
+          end
+        end
           set(d, v, "--" .. nm) end
       else
         -- -abc: flags together; -j4 or -j 4: a value
@@ -150,10 +167,21 @@ return function(M)
         while k <= #a do local c = sub(a, k, k)
           if c == "h" and not byshort.h then print(help(spec)) exit(0) return end
           local d = byshort[c]
-          if not d then bad("unknown option '-" .. c .. "'" .. (#a > 2 and k == 2 and find(a, "^%-%a%a+") and bylong[sub(a, 2)] and "; a long option has two dashes: --" .. sub(a, 2) or "")) end
+          if not d then
+            bad("unknown option '-" .. c .. "'" .. (#a > 2 and k == 2 and find(a, "^%-%a%a+") and bylong[sub(a,
+                2)] and "; a long option has two dashes: --" .. sub(a, 2) or ""))
+          end
           if d.t == "bool" or d.t == "count" then set(d, true, "-" .. c) k = k + 1
           else local v = sub(a, k + 1)
-            if v == "" then i = i + 1 if i > n then bad("option -" .. c .. " needs a value (" .. d.meta .. ")") end v = argv[i] if type(v) ~= "string" then v = str(v) end end
+            if v == "" then
+              i = i + 1
+              if i > n then
+                bad("option -" .. c .. " needs a value (" .. d.meta .. ")")
+              end v = argv[i]
+              if type(v) ~= "string" then
+                v = str(v)
+              end
+            end
             set(d, v, "-" .. c) break end end end
       i = i + 1 end
     -- the defaults of the options not given
@@ -166,7 +194,17 @@ return function(M)
       bad("missing " .. posname(missing)) end
     local spare = #pos - need
     local take = {}
-    for j, d in ipairs(spec.pos) do if d.opt then if spare > 0 then take[j] = 1 spare = spare - 1 else take[j] = 0 end elseif not d.many then take[j] = 1 end end
+    for j, d in ipairs(spec.pos) do
+      if d.opt then
+        if spare > 0 then
+          take[j] = 1 spare = spare - 1
+        else
+          take[j] = 0
+        end
+      elseif not d.many then
+        take[j] = 1
+      end
+    end
     if many then for j, d in ipairs(spec.pos) do if d == many then take[j] = 1 + spare end end spare = 0 end
     if spare > 0 then bad("unexpected argument '" .. pos[#pos - spare + 1] .. "'") end
     local at = 1

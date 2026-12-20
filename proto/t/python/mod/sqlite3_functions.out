@@ -1,0 +1,19 @@
+(42, 3.0, 'abab')
+('int,float,str,bytes,NoneType',)
+(b'\x00\xff', 'blob', None, 1)
+[(None, 'null'), (1, 'integer'), (7, 'integer'), (0.25, 'real'), ('t', 'text'), (b'\x01', 'blob'), (b'ba', 'blob')]
+OperationalError user-defined function raised exception
+OperationalError user-defined function raised exception
+DataError string or blob too big
+ki OperationalError
+(6,)
+user-defined function raised exception
+create_function() argument 'name' must be str, not int
+TypeError
+TypeError
+[(2,), (3,)]
+Cannot operate on a closed database.
+DeprecationWarning Passing keyword arguments 'name', 'narg' and 'func' to _sqlite3.Connection.create_function() is deprecated. Parameters 'name', 'narg' and 'func' will become positional-only in Python 3.15.
+DeprecationWarning Passing keyword arguments 'name', 'n_arg' and 'aggregate_class' to _sqlite3.Connection.create_aggregate() is deprecated. Parameters 'name', 'n_arg' and 'aggregate_class' will become positional-only in Python 3.15.
+DeprecationWarning Passing keyword argument 'authorizer_callback' to _sqlite3.Connection.set_authorizer() is deprecated. Parameter 'authorizer_callback' will become positional-only in Python 3.15.
+DeprecationWarning Passing keyword argument 'progress_handler' to _sqlite3.Connection.set_progress_handler() is deprecated. Parameter 'progress_handler' will become positional-only in Python 3.15.

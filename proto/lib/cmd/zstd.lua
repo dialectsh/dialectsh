@@ -36,7 +36,11 @@ local function parse(a,name)
     else o.files[#o.files+1]=x end
     i=i+1 end
   -- zstd also reads these formats.
-  for _,f in ipairs(o.files) do if f:match("%.[gx]z$") or f:match("%.lzma$") or f:match("%.lz4$") or f:match("%.t[gx]z$") or f:match("%.tlz$") then return nil end end
+  for _,f in ipairs(o.files) do
+    if f:match("%.[gx]z$") or f:match("%.lzma$") or f:match("%.lz4$") or f:match("%.t[gx]z$") or f:match("%.tlz$") then
+      return nil
+    end
+  end
   return o end
 local function human(n)
   local u,v="B",n
@@ -60,7 +64,9 @@ local function mk(name) return {accepts=function(a) return parse(a,name)~=nil en
     if multi then
       if not o.f then
         if o.q then vp.write(2,"Concatenating multiple processed inputs into a single output loses file metadata. \nAborting. \n")
-        else vp.write(2,"zstd: WARNING: all input files will be processed and concatenated into a single output file: "..o.out.." \nThe concatenated output CANNOT regenerate original file names nor directory structure. \nAborting... \n") end
+      else
+        vp.write(2,"zstd: WARNING: all input files will be processed and concatenated into a single output file: "..o.out.." \nThe concatenated output CANNOT regenerate original file names nor directory structure. \nAborting... \n")
+      end
         return 1 end
       say("zstd: WARNING: all input files will be processed and concatenated into a single output file: "..o.out.." \nThe concatenated output CANNOT regenerate original file names nor directory structure. \n"..(o.rm and "Since it's a destructive operation, input files will not be removed. \n" or ""))
       o.rm=false end
@@ -80,32 +86,71 @@ local function mk(name) return {accepts=function(a) return parse(a,name)~=nil en
       if o.t then outfd=-1 elseif o.c or (f=="-" and not o.out) then outfd=1
       else
         if o.out then outname=o.out
-        elseif o.d then if f:match("%.zst$") then outname=f:sub(1,-5) elseif f:match("%.tzst$") then outname=f:sub(1,-6)..".tar" else say_err(name..": "..f..": unknown suffix (.zst expected) -- ignored \n") status=1 goto continue end
+      elseif o.d then
+        if f:match("%.zst$") then
+          outname=f:sub(1,-5)
+        elseif f:match("%.tzst$") then
+          outname=f:sub(1,-6)..".tar"
+        else
+          say_err(name..": "..f..": unknown suffix (.zst expected) -- ignored \n") status=1
+          goto continue
+        end
         else outname=f..".zst" end
         if outname=="-" then outfd=1 outname=nil end
       end
       if st then
         -- Both inferred names and explicit outputs can refer to the input.
         local ost=outname and dfs.stat(outname)
-        if ost and ost.dev==st.dev and ost.ino==st.ino then say_err(name..": Refusing to open an output file which will overwrite the input file \n") status=1 goto continue end
+        if ost and ost.dev==st.dev and ost.ino==st.ino then
+          say_err(name..": Refusing to open an output file which will overwrite the input file \n") status=1
+          goto continue
+        end
         local e infd,e=vp.open(f,"r") if not infd then say_err(name..": "..f..": "..tostring(e).."\n") status=1 goto continue end end
       if outname then
         if mfd then outfd=mfd else
-        if dfs.stat(outname,true) and not o.f then say_err(name..": "..outname.." already exists; overwrite (y/n) ? Not overwritten  \n \n") status=1 if infd>2 then vp.close(infd) end goto continue end
+        if dfs.stat(outname,true) and not o.f then
+          say_err(name..": "..outname.." already exists; overwrite (y/n) ? Not overwritten  \n \n") status=1
+          if infd>2 then
+            vp.close(infd)
+          end
+          goto continue
+        end
         -- made anew, private, never through a link (-f unlinks what was there, not a directory); the input's mode
         -- is copied once the output is complete
         local ex=o.f and dfs.stat(outname,true)
         -- with a policy, removing the old file is asked first as a write of that name
-        if ex and vp.askreplace then local ok,ae=vp.askreplace(outname) if not ok then say_err(name..": "..outname..": "..tostring(ae).."\n") status=1 if infd>2 then vp.close(infd) end goto continue end end
+        if ex and vp.askreplace then
+          local ok,ae=vp.askreplace(outname)
+          if not ok then
+            say_err(name..": "..outname..": "..tostring(ae).."\n") status=1
+            if infd>2 then
+              vp.close(infd)
+            end
+            goto continue
+          end
+        end
         -- a FIFO, device or socket (also through a link: /dev/stdout) is written in place, never removed
         local tg=ex and dfs.stat(outname) spec=tg and tg.type~="f" and tg.type~="d" and tg.type~="l"
         if ex and (outname:match("^/dev/") or outname:match("^/proc/")) then spec=true end
         if ex and ex.type~="d" and not spec then os.remove(outname) end
-        local e outfd,e=vp.open(outname,spec and "w" or "p") if not outfd then say_err(name..": "..outname..": "..tostring(e).."\n") status=1 if infd>2 then vp.close(infd) end goto continue end
+        local e outfd,e=vp.open(outname,spec and "w" or "p")
+        if not outfd then
+          say_err(name..": "..outname..": "..tostring(e).."\n") status=1
+          if infd>2 then
+            vp.close(infd)
+          end
+          goto continue
+        end
         if multi then mfd=outfd end end
       end
       do
-        if outfd==1 and stdout_tty and not o.d and not o.f then say_err(name..": stdout is a console, aborting\n") status=1 if infd>2 then vp.close(infd) end goto continue end
+        if outfd==1 and stdout_tty and not o.d and not o.f then
+          say_err(name..": stdout is a console, aborting\n") status=1
+          if infd>2 then
+            vp.close(infd)
+          end
+          goto continue
+        end
         local r1,r2,r3,r4
         if o.d then r1,r2,r3,r4=dzs.decompress(infd,outfd,o.f and o.c) else r1,r2,r3,r4=dzs.compress(infd,outfd,o.level,size) end
         if r1 and outfd and outfd>2 and outfd~=mfd and not o.t and not spec then

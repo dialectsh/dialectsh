@@ -844,7 +844,12 @@ function X.arith(S, expr)
   end
   return aeval(S, tree, expr)
 end
-function X.arithx(S, fr) local s = R.str(S, fr) return zfloat(X.arith(S, s)) end
+function X.arithx(S, fr)
+  local s = R.str(S, fr)
+  -- (zsh: [#16] and [##16] before the expression give the output base)
+  if S.zsh and X.zabase and find(s, "^%s*%[#") then return X.zabase(S, s) end
+  return zfloat(X.arith(S, s))
+end
 -- (an expansion in a subscript shown with its brackets escaped, bash; a for clause without its leading blanks)
 local function xa(S, s, clause) if S.opts.xtrace then local t = clause and gsub(s, "^%s+", "") or s
     if find(t, "\2", 1, true) then t = gsub(t, "\2([^\2]*)\2", function(x) return (gsub(x, "[%[%]]", "\\%0")) end) end
@@ -1039,7 +1044,14 @@ local ZTIEDUP = {PATH = "path", CDPATH = "cdpath", MANPATH = "manpath"}
 function X.assign(S, n, ix, append, v)
   -- (zsh: 0=value, for the function or file running)
   -- (zsh: for 2 in ...; a positional parameter by its number)
-  if S.zsh and match(n, "^[1-9]%d*$") then local k = tonumber(n) for q = #S.pos + 1, k - 1 do S.pos[q] = "" end S.pos[k] = type(v) == "table" and table.concat(v, " ") or v return end
+  -- (2+=x appends to $2)
+  if S.zsh and match(n, "^[1-9]%d*$") then
+    local k = tonumber(n)
+    for q = #S.pos + 1, k - 1 do S.pos[q] = "" end
+    local x = type(v) == "table" and table.concat(v, " ") or v
+    S.pos[k] = append and (S.pos[k] or "") .. x or x
+    return
+  end
   -- (zsh: argv is the positional parameters; argv=word makes them that one word)
   if n == "argv" and S.zsh and not ix and not S.vars.argv then local o = append and table.move(S.pos, 1, #S.pos, 1, {}) or {} o[#o + 1] = type(v) == "table" and table.concat(v, " ") or v S.pos = o return end
   if n == "0" and S.zsh then S.zarg0 = {S.fstack and S.fstack[#S.fstack] or S, type(v) == "table" and table.concat(v, " ") or v} return end
@@ -1679,6 +1691,7 @@ local function bashclass(p)
   return concat(o)
 end
 local function patmatch(S, p, s, always, cs, xf)
+  if X.zrx and S.zsh and find(p, "[\1-\5]") then return X.zrx(S, p, s) end
   local sh = S.shopt or {}
   p = bashclass(p)
   if always or sh.extglob then p = egesc(p) end
@@ -1688,7 +1701,10 @@ local function patmatch(S, p, s, always, cs, xf)
   if mbon and sh.nocasematch and not cs and (find(p, "[\128-\255]") or find(s, "[\128-\255]")) and X.casemod and not find(p, "[:", 1, true) then
     p, s = X.casemod(S, p, ",,", "?"), X.casemod(S, s, ",,", "?") end
   if mbon then p, s = mbmap(p, s) end
-  return vp.fnmatch(p, s, ((always or sh.extglob) and "e" or "") .. (sh.nocasematch and not cs and "i" or "") .. (mbon and "" or "c") .. (xf or ""))
+  local r, e = vp.fnmatch(p, s, ((always or sh.extglob) and "e" or "") .. (sh.nocasematch and not cs and "i" or "") .. (mbon and "" or "c") .. (xf or "") .. "E")
+  -- (a pattern nested too deeply or too costly for the matcher: an error of the command, never a quiet no match)
+  if r == nil then abort(S, e, 2) end
+  return r
 end
 X.patmatch = patmatch
 -- characters are UTF-8 sequences when the script's locale (LC_ALL, LC_CTYPE, LANG) is a UTF-8 one, else bytes, as in
@@ -2064,6 +2080,8 @@ local function listfrags(vals, q, star, S, pos, plain)
   return {{q and 4 or 5, vals}}
 end
 local function badsub(S, text) abort(S, text .. ": bad substitution", 1) end
+-- a brace expression that makes too many words to expand when compiled (lib/bash/brace.lua MAXWORDS, MAXSIZE)
+function X.bracemax(S, n) abort(S, "brace expansion: " .. n .. " words, too many (at most 100000 words, 2 MB, in a script): write a loop", 1) end
 function X.bad(S, text) badsub(S, text) end
 local pe0
 -- (a list an operator made is marked: an assignment joins it with IFS; bash joins these, unquoted, with a space
@@ -3561,7 +3579,7 @@ function X.callfn(S, f, argv)
   -- short, about 900 deep, not as Lua's C stack overflow at the top; bash itself dies of SIGSEGV about 4000 deep)
   local cc, cmax = vp.ccalls()
   if cc > cmax - 250 then S.depth = S.depth - 1 say(S, argv[1] .. ": maximum function nesting level exceeded") error({k = "abort", n = 1, top = true}, 0) end
-  local fn = R.fncache[f] if not fn then fn = load(vp.code(f), "=fn", "b", R.genv) R.fncache[f] = fn end
+  local fn = R.fnload(f)
   local sp = S.pos S.pos = table.move(argv, 2, #argv, 1, {})
   S.frames[#S.frames + 1] = {}
   local l = S.loops S.loops = 0

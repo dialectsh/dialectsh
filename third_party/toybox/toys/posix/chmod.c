@@ -100,6 +100,12 @@ void chmod_main(void)
 
   // (dialectsh: a symlink named on the command line is followed, its
   // target's mode is the base and -R descends into it, as GNU chmod)
-  for (file = toys.optargs+1; *file; file++)
-    dirtree_flagread(*file, DIRTREE_SYMFOLLOW, do_chmod);
+  // (dialectsh: an operand that is not there is told as GNU chmod tells it)
+  for (file = toys.optargs+1; *file; file++) {
+    struct stat st;
+
+    if (stat(*file, &st) && lstat(*file, &st))
+      perror_msg("cannot access '%s'", *file);
+    else dirtree_flagread(*file, DIRTREE_SYMFOLLOW, do_chmod);
+  }
 }

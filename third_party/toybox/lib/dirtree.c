@@ -111,6 +111,111 @@ int dirtree_parentfd(struct dirtree *node)
   return node->parent ? node->parent->dirfd : AT_FDCWD;
 }
 
+// dialectsh: a walk keeps at most DIRTREE_FDKEEP directory descriptors open
+// below its top, however deep the tree (upstream kept two per level, so a
+// tree deeper than the descriptor limit failed with "Too many open files").
+// Each directory is read whole and its stream closed before its entries are
+// handled. Opening a directory closes the one DIRTREE_FDKEEP levels above it
+// (never the top), and the way back up opens that one again: with ".." from
+// its child, or (a followed link, whose ".." is elsewhere) by name from the
+// nearest open ancestor. Every open is checked against the device and inode
+// the directory had: one replaced or moved during the walk is not entered,
+// and one that cannot be found again ends the walk with an error, so rm -r
+// never strays out of the tree it was given. Never chdir: threads share it.
+
+#define DIRTREE_FDKEEP 16
+
+static int dirtree_isat(int fd, dev_t dev, ino_t ino)
+{
+  struct stat st;
+
+  return !fstat(fd, &st) && st.st_dev == dev && st.st_ino == ino;
+}
+
+// Open a directory of node's from at, if it is still the one with dev/ino
+// (ino 0: not checked). -1 with errno, -2: something else is there now.
+static int dirtree_openat(int at, char *name, dev_t dev, ino_t ino)
+{
+  int fd = openat(at, name, O_RDONLY|O_DIRECTORY|O_CLOEXEC), e;
+
+  if (fd >= 0 && ino && !dirtree_isat(fd, dev, ino)) {
+    e = errno;
+    close(fd);
+    errno = e;
+    fd = -2;
+  }
+
+  return fd;
+}
+
+// Open node's directory again after a deeper level closed it; childfd is an
+// open child's or -1. The same directory or -1.
+static int dirtree_reopen(struct dirtree *node, int childfd)
+{
+  struct dirtree *a, **way;
+  int fd, at, n, i;
+
+  if (childfd >= 0) {
+    if ((fd = dirtree_openat(childfd, "..", node->fdev, node->fino)) >= 0)
+      return fd;
+  }
+  // By name from the nearest open ancestor (the top is never closed, so
+  // there is one), down one level at a time: a loop, not a recursion, since
+  // the closed ancestors of a followed link can be thousands of levels deep
+  // and the walk has used most of the stack by then.
+  for (n = 1, a = node->parent; a->dirfd == DIRTREE_CLOSED; a = a->parent) n++;
+  way = xmalloc(n*sizeof(*way));
+  for (i = n, a = node; i--; a = a->parent) way[i] = a;
+  at = a->dirfd;
+  for (i = 0; i < n; i++) {
+    fd = dirtree_openat(at, way[i]->name, way[i]->fdev, way[i]->fino);
+    if (i) close(at);
+    if (fd < 0) break;
+    at = fd;
+  }
+  free(way);
+
+  return fd < 0 ? -1 : fd;
+}
+
+// The walk is about to read node's entries: its parent's descriptor too.
+static int dirtree_parentopen(struct dirtree *node)
+{
+  struct dirtree *pp = node->parent;
+  int fd;
+
+  if (!pp || pp->dirfd != DIRTREE_CLOSED) return 0;
+  if ((fd = dirtree_reopen(pp, node->dirfd)) < 0) {
+    char *path = dirtree_path(pp, 0);
+
+    error_msg("%s: directory moved during the walk", path);
+    free(path);
+
+    return -1;
+  }
+  pp->dirfd = fd;
+
+  return 0;
+}
+
+// Close the descriptor DIRTREE_FDKEEP levels above node, unless it is the
+// top's or one the walk did not open.
+static void dirtree_trim(struct dirtree *node)
+{
+  int i;
+
+  for (i = 0; node && i < DIRTREE_FDKEEP; i++) node = node->parent;
+  if (node && node->parent && node->fino && node->dirfd >= 0) {
+    close(node->dirfd);
+    node->dirfd = DIRTREE_CLOSED;
+  }
+}
+
+size_t vp_stackleft(void);
+
+static int dirtree_walk(struct dirtree *node,
+  int (*callback)(struct dirtree *node), int flags);
+
 // Handle callback for a node in the tree. Returns saved node(s) if
 // callback returns DIRTREE_SAVE, otherwise frees consumed nodes and
 // returns NULL. If !callback return top node unchanged.
@@ -127,16 +232,48 @@ static struct dirtree *dirtree_handle_callback(struct dirtree *new,
   flags = callback(new);
 
   if (S_ISDIR(new->st.st_mode) && (flags & df)) {
-    // TODO: check openat returned fd for errors... and do what about it?
-    if (*new->name) fd = openat(dirtree_parentfd(new), new->name, O_CLOEXEC);
+    struct stat st;
+
+    // dialectsh: about 300 bytes of stack per level; a tree deeper than the
+    // stack allows is an error, not a crash
+    if (vp_stackleft() < 262144) {
+      char *path = dirtree_path(new, 0);
+
+      error_msg("%s: directory tree too deep", path);
+      free(path);
+
+      return DIRTREE_ABORTVAL;
+    }
+    if (*new->name) {
+      fd = dirtree_openat(dirtree_parentfd(new), new->name,
+        new->st.st_dev, (new->again&DIRTREE_STATLESS) ? 0 : new->st.st_ino);
+      if (fd == -2) {
+        char *path = dirtree_path(new, 0);
+
+        error_msg("%s: directory replaced during the walk, not entered", path);
+        free(path);
+        fd = -1;
+        errno = 0;
+        flags |= DIRTREE_SHUTUP;
+      } else if (fd >= 0 && !fstat(fd, &st)) {
+        new->fdev = st.st_dev;
+        new->fino = st.st_ino;
+        dirtree_trim(new);
+      }
+    }
+    new->dirfd = fd;
     if (flags&DIRTREE_BREADTH) {
       new->again |= DIRTREE_BREADTH;
-      if ((DIRTREE_ABORT & dirtree_recurse(new, 0, fd, flags)) ||
-          (DIRTREE_ABORT & (flags = callback(new))))
+      if ((DIRTREE_ABORT & dirtree_walk(new, 0, flags)) ||
+          (DIRTREE_ABORT & (flags = callback(new)))) {
+        if (new->dirfd >= 0 && *new->name) close(new->dirfd);
+        new->dirfd = -1;
         return DIRTREE_ABORTVAL;
+      }
     }
-    flags = dirtree_recurse(new, callback, fd, flags);
-    close(fd);
+    flags = dirtree_walk(new, callback, flags);
+    if (new->dirfd >= 0 && *new->name) close(new->dirfd);
+    new->dirfd = -1;
   }
 
   // Free node that didn't request saving and has no saved children.
@@ -148,19 +285,44 @@ static struct dirtree *dirtree_handle_callback(struct dirtree *new,
   return (flags & DIRTREE_ABORT)==DIRTREE_ABORT ? DIRTREE_ABORTVAL : new;
 }
 
-// Recursively read/process children of directory node, filtering through
-// callback().
+// One entry read ahead: its d_type, then its name and a NUL.
+struct dirtree_ents {
+  char *buf;
+  size_t len, cap;
+};
 
-int dirtree_recurse(struct dirtree *node,
-          int (*callback)(struct dirtree *node), int dirfd, int flags)
+static void dirtree_addent(struct dirtree_ents *ee, struct dirent *entry)
+{
+  size_t n = strlen(entry->d_name)+2;
+
+  if (ee->len+n > ee->cap) {
+    ee->cap = (ee->cap ? 2*ee->cap : 4096) + n;
+    ee->buf = xrealloc(ee->buf, ee->cap);
+  }
+  ee->buf[ee->len] = entry->d_type;
+  memcpy(ee->buf+ee->len+1, entry->d_name, n-1);
+  ee->len += n;
+}
+
+// Read node's directory (node->dirfd, which the walk may close and open
+// again, so node->dirfd is current when it returns) and handle its entries.
+
+static int dirtree_walk(struct dirtree *node,
+  int (*callback)(struct dirtree *node), int flags)
 {
   struct dirtree *new = 0, *next, **ddt = &(node->child);
+  struct dirtree_ents ee = {0};
   struct dirent *entry;
   DIR *dir = 0;
+  size_t at;
+  int fd;
 
   // fdopendir() doesn't support AT_FDCWD, closedir() closes fd from opendir()
-  if (AT_FDCWD == (node->dirfd = dirfd)) dir = opendir(".");
-  else if (node->dirfd != -1) dir = fdopendir(xdup(node->dirfd));
+  if (AT_FDCWD == node->dirfd) dir = opendir(".");
+  else if (node->dirfd >= 0) {
+    if ((fd = fcntl(node->dirfd, F_DUPFD_CLOEXEC, 0)) >= 0
+        && !(dir = fdopendir(fd))) close(fd);
+  }
 
   if (!dir) {
     if (!(flags & DIRTREE_SHUTUP)) {
@@ -168,33 +330,51 @@ int dirtree_recurse(struct dirtree *node,
       perror_msg_raw(path);
       free(path);
     }
+    if (callback && (flags & DIRTREE_COMEAGAIN) && (flags & DIRTREE_FAILAGAIN)) {
+      node->again |= DIRTREE_COMEAGAIN;
+      callback(node);
+    }
     goto done;
   }
 
   // Iterate through stored entries, if any
-  if (callback && *ddt) while (*ddt) {
-    next = (*ddt)->next;
-    if (!(new = dirtree_handle_callback(*ddt, callback))) *ddt = next;
-    else if (new == DIRTREE_ABORTVAL) goto done;
-    else ddt = &new->next;
-
-  // according to the fddir() man page, the filehandle in the DIR * can still
-  // be externally used by things that don't lseek() it.
-  } else while ((entry = readdir(dir))) {
-    if ((flags&DIRTREE_PROC) && !isdigit(*entry->d_name)) continue;
-    if ((flags&DIRTREE_BREADTH) && isdotdot(entry->d_name)) continue;
-    if (!(new = dirtree_add_node(node, entry->d_name, flags))) continue;
-    if ((flags&DIRTREE_SYMFOLLOW) && entry->d_type==DT_LNK
-      && !S_ISLNK(new->st.st_mode)) new->again |= DIRTREE_SYMFOLLOW;
-    if (!new->st.st_blksize && !new->st.st_mode)
-      new->st.st_mode = entry->d_type<<12;
-    new = dirtree_handle_callback(new, callback);
-    if (new == DIRTREE_ABORTVAL) goto done;
-    if (new) {
-      *ddt = new;
-      ddt = &((*ddt)->next);
-      if (flags&DIRTREE_BREADTH) node->extra++;
+  if (callback && *ddt) {
+    closedir(dir);
+    dir = 0;
+    while (*ddt) {
+      next = (*ddt)->next;
+      if (!(new = dirtree_handle_callback(*ddt, callback))) *ddt = next;
+      else if (new == DIRTREE_ABORTVAL) goto done;
+      else ddt = &new->next;
     }
+  } else {
+    while ((entry = readdir(dir))) {
+      if ((flags&DIRTREE_PROC) && !isdigit(*entry->d_name)) continue;
+      if ((flags&DIRTREE_BREADTH) && isdotdot(entry->d_name)) continue;
+      dirtree_addent(&ee, entry);
+    }
+    closedir(dir);
+    dir = 0;
+    for (at = 0; at < ee.len; at += strlen(ee.buf+at+1)+2) {
+      if (!(new = dirtree_add_node(node, ee.buf+at+1, flags))) continue;
+      if ((flags&DIRTREE_SYMFOLLOW) && ee.buf[at]==DT_LNK
+        && !S_ISLNK(new->st.st_mode)) new->again |= DIRTREE_SYMFOLLOW;
+      if (!new->st.st_blksize && !new->st.st_mode)
+        new->st.st_mode = (unsigned char)ee.buf[at]<<12;
+      new = dirtree_handle_callback(new, callback);
+      if (new == DIRTREE_ABORTVAL) goto done;
+      if (new) {
+        *ddt = new;
+        ddt = &((*ddt)->next);
+        if (flags&DIRTREE_BREADTH) node->extra++;
+      }
+    }
+  }
+
+  // node's own descriptor is open again (its last deep child saw to it)
+  if (dirtree_parentopen(node)) {
+    new = DIRTREE_ABORTVAL;
+    goto done;
   }
 
   if (callback && (flags & DIRTREE_COMEAGAIN)) {
@@ -203,10 +383,23 @@ int dirtree_recurse(struct dirtree *node,
   }
 
 done:
-  if (dir) closedir(dir);
-  node->dirfd = -1;
+  free(ee.buf);
 
   return (new == DIRTREE_ABORTVAL) ? DIRTREE_ABORT : flags;
+}
+
+// Recursively read/process children of directory node, filtering through
+// callback(). The caller keeps dirfd and closes it.
+
+int dirtree_recurse(struct dirtree *node,
+          int (*callback)(struct dirtree *node), int dirfd, int flags)
+{
+  node->dirfd = dirfd;
+  flags = dirtree_walk(node, callback, flags);
+  if (node->dirfd >= 0 && node->dirfd != dirfd) close(node->dirfd);
+  node->dirfd = -1;
+
+  return flags;
 }
 
 // Create dirtree from path, using callback to filter nodes. If !callback

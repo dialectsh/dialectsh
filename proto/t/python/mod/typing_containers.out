@@ -1,0 +1,7 @@
+True True (<class 'str'>,)
+True True (<class 'int'>,)
+True True (<class 'int'>, <class 'NoneType'>)
+True True (<class 'str'>,)
+True True (<class 'str'>,)
+True
+SupportsFloat SupportsInt SupportsIndex

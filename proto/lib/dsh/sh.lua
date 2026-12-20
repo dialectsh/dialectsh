@@ -36,15 +36,18 @@ local function scanner(src, fail)
   function scan(p, closer, param)                -- param: inside ${ }, where any '}' closes
     local start = p - 1
     while true do local c = sub(src, p, p)
-      if c == "" then fail(start, "H1", closer == "}" and "unfinished sh block: as in sh, a '}' ends it only as a word of its own (after a blank, ';' or a line end): sh { echo a }, not sh { echo a}; braces inside a word ({a,b}) are text" or "unfinished '('", true)
-      elseif c == closer and (closer == ")" or param or p == start + 1 or find(sub(src, p - 1, p - 1), "[%s;&|]")) then return p + 1   -- `}` ends a group only as a word of its own
+      if c == "" then
+        fail(start, "H1", closer == "}" and "unfinished sh block: as in sh, a '}' ends it only as a word of its own (after a blank, ';' or a line end): sh { echo a }, not sh { echo a}; braces inside a word ({a,b}) are text" or "unfinished '('", true)
+    elseif c == closer and (closer == ")" or param or p == start + 1 or find(sub(src, p - 1, p - 1), "[%s;&|]")) then
+      return p + 1   -- `}` ends a group only as a word of its own
       elseif c == "\n" then p = skipheres(p + 1)
       elseif c == "'" then local e = find(src, "'", p + 1, true) if not e then fail(p, "H1", "unfinished quote", true) end p = e + 1
       elseif c == '"' then p = dq(p + 1)
       elseif c == "\\" then p = p + 2
       elseif c == "`" then local e = find(src, "`", p + 1, true) if not e then fail(p, "H1", "unfinished `", true) end p = e + 1
       elseif c == "#" and (p == 1 or find(sub(src, p - 1, p - 1), "[%s;&|()]")) then p = find(src, "\n", p, true) or #src + 1
-      elseif c == "{" and (p == 1 or find(sub(src, p - 1, p - 1), "[%s;&|()]")) and find(sub(src, p + 1, p + 1), "^[%s]") then p = scan(p + 1, "}")   -- a group: '{' as a word of its own
+    elseif c == "{" and (p == 1 or find(sub(src, p - 1, p - 1), "[%s;&|()]")) and find(sub(src, p + 1, p + 1), "^[%s]") then
+      p = scan(p + 1, "}")   -- a group: '{' as a word of its own
       elseif c == "{" then p = p + 1              -- {a,b}, a{: text, as in sh
       elseif c == "(" then p = scan(p + 1, ")")
       elseif c == "$" and find(sub(src, p + 1, p + 1), "[({]") then p = scan(p + 2, sub(src, p + 1, p + 1) == "(" and ")" or "}", true)
@@ -112,12 +115,24 @@ function M.uses(text)
 -- sh(dir = out) { … "$dir" … }: a named value is a variable of the block's sh. It goes in as a positional parameter and
 -- is taken from there before the text runs (dir=$1; shift), so its bytes are never sh text. sh's own variables are
 -- refused as names: the block's environment or its parsing would change
-local SPECIAL = {} for w in ("IFS PATH ENV CDPATH HOME PS1 PS2 PS4 OPTIND OPTARG OPTERR LINENO PPID PWD OLDPWD SHELL MAIL MAILCHECK MAILPATH LANG LC_ALL LC_CTYPE LC_COLLATE LC_MESSAGES LC_NUMERIC NLSPATH FCEDIT HISTFILE HISTSIZE TERM TMPDIR"):gmatch("%S+") do SPECIAL[w] = true end
-local NAMED = {check = function(n) if SPECIAL[n] then return n .. " is a variable sh itself reads; give the value another name, or set it for the block with .env([" .. n .. ": …])" end end}
+local SPECIAL = {}
+for w in ("IFS PATH ENV CDPATH HOME PS1 PS2 PS4 OPTIND OPTARG OPTERR LINENO PPID PWD OLDPWD SHELL MAIL MAILCHECK MAILPATH LANG LC_ALL LC_CTYPE LC_COLLATE LC_MESSAGES LC_NUMERIC NLSPATH FCEDIT HISTFILE HISTSIZE TERM TMPDIR"):gmatch("%S+") do
+  SPECIAL[w] = true
+end
+local NAMED = {check = function(n)
+  if SPECIAL[n] then
+    return n .. " is a variable sh itself reads; give the value another name, or set it for the block with .env([" .. n .. ": …])"
+  end
+end}
 M.block = {args = true, named = NAMED, methods = RUN.METHODS, commands = true, shvars = {own = M.ownvars, uses = M.uses},
   fence = true,
   parse = function(C, b)
-    if b.fence then if C.span then inner(C, b.fence.a, b.fence.z) end return {text = sub(C.src, b.fence.a, b.fence.z), line = C.lineof(b.fence.a), at = b.fence.a}, b.fence.e + 1 end
+    if b.fence then
+      if C.span then
+        inner(C, b.fence.a, b.fence.z)
+      end
+      return {text = sub(C.src, b.fence.a, b.fence.z), line = C.lineof(b.fence.a), at = b.fence.a}, b.fence.e + 1
+    end
     local e = scanner(C.src, C.fail)(b.open + 1, "}")
     if C.span then C.span("sh", b.open + 1, e - 2) inner(C, b.open + 1, e - 2) end
     return {text = sub(C.src, b.open + 1, e - 2), line = C.lineof(b.open), at = b.open + 1}, e end,
@@ -130,7 +145,12 @@ M.block = {args = true, named = NAMED, methods = RUN.METHODS, commands = true, s
     local text = node.text:gsub("\r\n", "\n")
     -- the named values: on the text's first line, so sh's line numbers stay those of the dsh file
     -- ${10} and on need the braces: $10 is ${1}0
-    if b.named then local t = {} for i, x in ipairs(b.named) do t[i] = x.n .. "=${" .. i .. "}" end text = concat(t, " ") .. "; shift " .. #b.named .. "; " .. text end
+    if b.named then
+      local t = {}
+      for i, x in ipairs(b.named) do
+        t[i] = x.n .. "=${" .. i .. "}"
+      end text = concat(t, " ") .. "; shift " .. #b.named .. "; " .. text
+    end
     text = string.rep("\n", node.line - 1) .. text
     C.prologue("__d.B.sh.check(" .. b.line .. ", " .. C.q(text) .. ")")
     local w = C.writer() w.sync(b.line)

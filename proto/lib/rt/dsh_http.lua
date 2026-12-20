@@ -24,7 +24,8 @@ local function havehttp()
   dhttp = m return true end
 local CAPATHS = {"/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/ca-bundle.pem", "/etc/ssl/cert.pem"}
 local IDEMPOTENT = {GET = true, HEAD = true, PUT = true, DELETE = true, OPTIONS = true}
-local TLSERR = {[35] = true, [53] = true, [54] = true, [58] = true, [59] = true, [60] = true, [64] = true, [66] = true, [77] = true, [80] = true, [82] = true, [83] = true, [90] = true, [91] = true, [98] = true}
+local TLSERR = {[35] = true, [53] = true, [54] = true, [58] = true, [59] = true, [60] = true, [64] = true, [66] = true, [77] = true, [80] = true,
+    [82] = true, [83] = true, [90] = true, [91] = true, [98] = true}
 return function(M)
   local MAXSTR = M.MAXSTR
   local newmap, put, newlist = M.newmap, M.put, M.newlist
@@ -47,7 +48,20 @@ return function(M)
       local names = vp.readdir(d) or {}
       table.sort(names)
       local parts, n = {}, 0
-      for _, nm in ipairs(names) do if nm:match("%.pem$") or nm:match("%.crt$") then local st = vp.stat(d .. "/" .. nm) if st and st.type == "f" then local s = readall(d .. "/" .. nm) if s then n = n + #s if n > 16 << 20 then return nil, "SSL_CERT_DIR=" .. d .. " holds more than 16 MiB of certificates" end parts[#parts + 1] = s end end end end
+      for _, nm in ipairs(names) do
+        if nm:match("%.pem$") or nm:match("%.crt$") then
+          local st = vp.stat(d .. "/" .. nm)
+          if st and st.type == "f" then
+            local s = readall(d .. "/" .. nm)
+            if s then
+              n = n + #s
+              if n > 16 << 20 then
+                return nil, "SSL_CERT_DIR=" .. d .. " holds more than 16 MiB of certificates"
+              end parts[#parts + 1] = s
+            end
+          end
+        end
+      end
       if #parts == 0 then return nil, "SSL_CERT_DIR=" .. d .. " holds no .pem or .crt file" end
       sysca = concat(parts, "\n") return sysca end
     for _, p in ipairs(CAPATHS) do local s = readall(p) if s then sysca = s return s end end
@@ -101,7 +115,10 @@ return function(M)
     local uh, e = url, nil
     if type(url) == "string" then uh, e = dhttp.url(url) end
     -- a malformed URL is the script's mistake, not the server's: a plain error, as a missing scheme is
-    if not uh then return nil, fail("usage", "bad URL " .. shown(url) .. ((e == nil or e == "Error") and " (it does not parse as a URL; a space or other character must be percent-encoded)" or ": " .. tostring(e))) end
+    if not uh then
+      return nil, fail("usage", "bad URL " .. shown(url)
+          .. ((e == nil or e == "Error") and " (it does not parse as a URL; a space or other character must be percent-encoded)" or ": " .. tostring(e)))
+    end
     local f = fields(uh)
     if f.scheme ~= "http" and f.scheme ~= "https" then return nil, fail("protocol", "the scheme '" .. tostring(f.scheme) .. "' is not HTTP or HTTPS") end
     if f.user or f.password then return nil, fail("protocol", "the URL has a user name or password; give them with basic = [user, password]") end
@@ -109,12 +126,18 @@ return function(M)
     -- untrusted without R.net: the empty list, so the proxy rules and the default private ranges still apply
     local rules = R.netrules() or (untrusted and NP.empty() or nil)
     local proxy = proxyfor(f.scheme, f.host, untrusted, rules)
-    if proxy then local sc = proxy:match("^(%a[%w+.-]*)://") if sc and sc ~= "http" then return nil, fail("protocol", "the proxy " .. proxy:gsub("//[^@/]*@", "//") .. " is " .. sc .. "://; only http:// proxies are built") end end
+    if proxy then
+      local sc = proxy:match("^(%a[%w+.-]*)://")
+      if sc and sc ~= "http" then
+        return nil, fail("protocol", "the proxy " .. proxy:gsub("//[^@/]*@", "//") .. " is " .. sc .. "://; only http:// proxies are built")
+      end
+    end
     local em, emwhy = R.eventmode("net")
     if em == "deny" then return nil, fail("policy", emwhy) end
     local rq = {scheme = f.scheme, host = plainhost(f.host), port = f.port, path = f.path, amb = f.amb, proxied = proxy ~= nil and untrusted}
     if em == "ask" then
-      local ev = {kind = "net", phase = "request", method = method, url = shown(f.url), scheme = f.scheme, host = plainhost(f.host), port = f.port, path = f.path, proxy = proxy and proxy:gsub("//[^@/]*@", "//") or nil}
+      local ev = {kind = "net", phase = "request", method = method, url = shown(f.url), scheme = f.scheme, host = plainhost(f.host), port = f.port,
+          path = f.path, proxy = proxy and proxy:gsub("//[^@/]*@", "//") or nil}
       if rules then local why, ni = rules:request(rq) if why then return nil, fail("policy", "denied by policy: " .. why) end rq.needip = ni end
       local d = R.fileask(S(), ev) if d then return nil, fail("policy", d) end end
     local hook
@@ -122,7 +145,8 @@ return function(M)
       -- the peer: the socket's ip and port (the proxy's in phase proxy), before connect and before a reused connection is used
       hook = function(phase, ip, port)
         if phase == "connect" and rules then local why = rules:connect(ip, port, rq, untrusted) if why then return "denied by policy: " .. why end end
-        local d = R.fileask(S(), {kind = "net", phase = phase, method = method, url = shown(f.url), scheme = f.scheme, host = plainhost(f.host), port = port, path = f.path, ip = ip, proxy = proxy and proxy:gsub("//[^@/]*@", "//") or nil})
+        local d = R.fileask(S(), {kind = "net", phase = phase, method = method, url = shown(f.url), scheme = f.scheme, host = plainhost(f.host),
+            port = port, path = f.path, ip = ip, proxy = proxy and proxy:gsub("//[^@/]*@", "//") or nil})
         return d end end
     local ca, insecure = nil, false
     if f.scheme == "https" or proxy then
@@ -137,7 +161,8 @@ return function(M)
     local tl = left(dl.t)
     if tl and tl <= 0 then return nil, fail("timeout", method .. " " .. shown(f.url) .. ": the timeout of " .. tostring(r.timeout) .. " s ran out") end
     local x = pool():start(uh, {method = method, headers = headers, body = body, timeout = tl and math.max(1, math.ceil(tl * 1000)) or nil,
-      connecttimeout = math.max(1, math.floor((r.connectTimeout or 30) * 1000)), idle = math.floor((r.idleTimeout or 60) * 1000), maxsize = r.maxSize, cablob = ca, insecure = insecure,
+      connecttimeout = math.max(1, math.floor((r.connectTimeout or 30) * 1000)), idle = math.floor((r.idleTimeout or 60) * 1000), maxsize = r.maxSize,
+          cablob = ca, insecure = insecure,
       proxy = proxy, encoding = r.compressed ~= false and "gzip, zstd" or nil, stream = stream, hook = hook})
     take(x, key)
     return x, uh, f end
@@ -147,7 +172,14 @@ return function(M)
     local first = true
     for line in raw:gmatch("([^\r\n]*)\r?\n") do
       if first then reason = line:match("^HTTP/%S+%s+%d+%s*(.*)$") or "" first = false
-      elseif line ~= "" then local n, v = line:match("^([^:]+):%s*(.*)$") if n then v = v:sub(1, (v:find("%S%s*$")) or 0) local p = newlist() p.n = 2 p[1] = n:lower() p[2] = v l.n = l.n + 1 l[l.n] = p end end end
+    elseif line ~= "" then
+      local n, v = line:match("^([^:]+):%s*(.*)$")
+      if n then
+        v = v:sub(1, (v:find("%S%s*$")) or 0)
+        local p = newlist() p.n = 2 p[1] = n:lower() p[2] = v l.n = l.n + 1 l[l.n] = p
+      end
+    end
+  end
     return l, reason end
   local function header(l, name) for i = 1, l.n do if l[i][1] == name then return l[i][2] end end end
   -- the headers of the final response are in (streamed transfers stop there)
@@ -199,7 +231,9 @@ return function(M)
         -- a wait before a retry, inside the deadline
         local function backoff(wait, what)
           local tl = left(dl.t)
-          if tl and wait >= tl then return fail("timeout", method .. " " .. shown(url) .. ": " .. what .. "; the timeout of " .. tostring(r.timeout) .. " s runs out before a retry") end
+          if tl and wait >= tl then
+            return fail("timeout", method .. " " .. shown(url) .. ": " .. what .. "; the timeout of " .. tostring(r.timeout) .. " s runs out before a retry")
+          end
           nap(wait) end
         -- to the end of the headers first: a redirect or a retry drops the body unread
         local ok, e = pcall(run, x, true)
@@ -215,8 +249,13 @@ return function(M)
           redir = r.follow ~= false and (status == 301 or status == 302 or status == 303 or status == 307 or status == 308) and header(hl, "location") ~= nil
           -- a known length over an explicit maxSize fails when the headers are in, before the body comes;
           -- a coded body's length is not its size, so that one is left to the count
-          local cl = method ~= "HEAD" and status ~= 304 and not again and not redir and r.maxSize and not header(hl, "content-encoding") and tonumber(header(hl, "content-length") or "")
-          if cl and cl > r.maxSize then drop(x) return nil, fail("tooLarge", method .. " " .. shown(url) .. ": the body is " .. string.format("%d", cl) .. " bytes (Content-Length), larger than maxSize = " .. tostring(r.maxSize), status, hl) end
+          local cl = method ~= "HEAD" and status ~= 304 and not again and not redir and r.maxSize and not header(hl,
+              "content-encoding") and tonumber(header(hl, "content-length") or "")
+          if cl and cl > r.maxSize then
+            drop(x)
+            return nil, fail("tooLarge", method .. " " .. shown(url) .. ": the body is " .. string.format("%d", cl)
+                .. " bytes (Content-Length), larger than maxSize = " .. tostring(r.maxSize), status, hl)
+          end
           if not again and not redir and not code then
             ok, e = pcall(run, x, stream)
             if not ok then drop(x) error(e, 0) end
@@ -225,7 +264,12 @@ return function(M)
         if code and code ~= 0 and not again and not redir then
           local why, m = whyof(x, code, msg, r)
           drop(x)
-          if why == "connect" and tries < retries and IDEMPOTENT[method] then tries = tries + 1 local bf = backoff(expwait(tries), m) if bf then return nil, bf end
+          if why == "connect" and tries < retries and IDEMPOTENT[method] then
+            tries = tries + 1
+            local bf = backoff(expwait(tries), m)
+            if bf then
+              return nil, bf
+            end
           else return nil, fail(why, method .. " " .. shown(url) .. ": " .. m, hl and status, hl) end
         elseif again then
           tries = tries + 1
@@ -237,19 +281,42 @@ return function(M)
         else
             local loc = header(hl, "location")
             drop(x)
-            if hop == maxr then return nil, fail("redirects", method .. " " .. shown(r.url) .. ": more than maxRedirects = " .. maxr .. " redirects (followRedirects = false gives the 3xx response itself)", status, hl) end
+            if hop == maxr then
+              return nil, fail("redirects", method .. " " .. shown(r.url) .. ": more than maxRedirects = " .. maxr
+                  .. " redirects (followRedirects = false gives the 3xx response itself)", status, hl)
+            end
             -- RFC 3986 5.2 against the URL this response came from, as curl_url parsed and normalised it
             local nu, ne = dhttp.url(loc, uh)
             if not nu then return nil, fail("redirects", method .. " " .. shown(url) .. ": a bad Location '" .. shown(loc) .. "': " .. tostring(ne), status) end
             local nf = fields(nu)
-            if nf.scheme ~= "http" and nf.scheme ~= "https" then return nil, fail("redirects", method .. " " .. shown(url) .. ": a redirect to the scheme '" .. tostring(nf.scheme) .. "' is refused", status) end
-            if f.scheme == "https" and nf.scheme == "http" then return nil, fail("redirects", method .. " " .. shown(url) .. ": a redirect from https to http (" .. shown(nf.url) .. ") is refused", status) end
+            if nf.scheme ~= "http" and nf.scheme ~= "https" then
+              return nil, fail("redirects", method .. " " .. shown(url) .. ": a redirect to the scheme '" .. tostring(nf.scheme) .. "' is refused", status)
+            end
+            if f.scheme == "https" and nf.scheme == "http" then
+              return nil, fail("redirects", method .. " " .. shown(url) .. ": a redirect from https to http (" .. shown(nf.url) .. ") is refused", status)
+            end
             -- a change of scheme, host or port drops the credentials
             if nf.scheme .. "://" .. nf.host .. ":" .. tostring(nf.port) ~= origin then
-              local kept = newlist() for i = 1, headers.n do local h = headers[i] local n = h:match("^([^:]*)"):lower() if n ~= "authorization" and n ~= "cookie" then kept.n = kept.n + 1 kept[kept.n] = h end end
+              local kept = newlist()
+              for i = 1, headers.n do
+                local h = headers[i]
+                local n = h:match("^([^:]*)"):lower()
+                if n ~= "authorization" and n ~= "cookie" then
+                  kept.n = kept.n + 1 kept[kept.n] = h
+                end
+              end
               headers = kept origin = nf.scheme .. "://" .. nf.host .. ":" .. tostring(nf.port) end
             if (status == 301 or status == 302 or status == 303) and method ~= "HEAD" then
-              if method ~= "GET" then local kept = newlist() for i = 1, headers.n do local h = headers[i] local n = h:match("^([^:]*)"):lower() if n ~= "content-type" then kept.n = kept.n + 1 kept[kept.n] = h end end headers = kept end
+              if method ~= "GET" then
+                local kept = newlist()
+                for i = 1, headers.n do
+                  local h = headers[i]
+                  local n = h:match("^([^:]*)"):lower()
+                  if n ~= "content-type" then
+                    kept.n = kept.n + 1 kept[kept.n] = h
+                  end
+                end headers = kept
+              end
               method, body = "GET", nil end
             url = nu
             break end end end
@@ -266,7 +333,9 @@ return function(M)
     for _, k in ipairs {"method", "url"} do local v = r[k] if v ~= nil and (type(v) ~= "string" or v:find("[\r\n%z]")) then bad = bad or k end end
     for i = 1, r.headers.n do local h = r.headers[i] if type(h) ~= "string" or h:find("[\r\n%z]") then bad = bad or "a header" end end
     if bad then return nil, "http: " .. bad .. " has a CR, LF or NUL byte, which would split the request" end
-    if vp.untrusted() and (r.caFile ~= nil or (r.insecure ~= nil and r.insecure ~= false)) then return nil, "http: caFile and insecure are the policy's in an untrusted script (R.net.ca, R.net.insecure)" end
+    if vp.untrusted() and (r.caFile ~= nil or (r.insecure ~= nil and r.insecure ~= false)) then
+      return nil, "http: caFile and insecure are the policy's in an untrusted script (R.net.ca, R.net.insecure)"
+    end
     -- the cap of a value in memory is for the buffered form; a streamed body (the lambda form: saveTo, lineSequence) has
     -- no default limit, its reads into memory keep their own caps and an untrusted script's writes its write budget
     local cap = MAXSTR
@@ -316,7 +385,17 @@ return function(M)
         return nil end
       local m = pool()
       m:perform()
-      if not x:done() then local fds, ms = m:fds() local ok, e = pcall(M.hostwait, {fds = fds, ms = (ms >= 0 and ms < 1000) and ms or 1000, test = function() return x:pending() > 0 or x:done() ~= nil end}) if not ok then H.close(id) error(e, 0) end end end end
+      if not x:done() then
+        local fds, ms = m:fds()
+        local ok, e = pcall(M.hostwait, {fds = fds, ms = (ms >= 0 and ms < 1000) and ms or 1000, test = function()
+          return x:pending() > 0 or x:done() ~= nil
+        end})
+        if not ok then
+          H.close(id) error(e, 0)
+        end
+      end
+    end
+  end
   function H.close(id) local s = streams[id] if s then streams[id] = nil M.disown(s.reg, s) drop(s.x) end return true end
   -- hashes (spec/16 §6.1): C behind the bridge at level 3
   local dhash = require("dhash")

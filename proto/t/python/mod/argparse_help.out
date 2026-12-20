@@ -1,0 +1,64 @@
+usage: tool [-h] [-v] [--limit {1,2,3}] (-j | --text) [--color | --no-color]
+            [--version]
+            [root]
+
+Run tool on a directory.
+
+positional arguments:
+  root                 source (default: .)
+
+options:
+  -h, --help           show this help message and exit
+  -v, --verbose        increase detail (default: None)
+  --limit {1,2,3}      one of 1, 2, 3 (default: None)
+  --version            show program's version number and exit
+
+output:
+  Choose an output format.
+
+  -j, --json           print json (default: False)
+  --text               plain text (default: False)
+  --color, --no-color  enable colors when the output is a terminal (default:
+                       None)
+
+See also: files
+exit 0
+tool 1.0
+exit 0
+usage: tool [-h] [-v] [--limit {1,2,3}] (-j |
+            --text) [--color | --no-color]
+            [--version]
+            [root]
+usage: cmd [-h] {run,r} ...
+
+one
+  two
+
+options:
+  -h, --help  show this help message and exit
+
+commands:
+  {run,r}     command to run
+    run (r)   run it
+usage: cmd run [-h] --file PATH
+Namespace(command='r', file='f', handler='run')
+usage: sync [+h] [+j {1,2,4}]
+            [++pair KEY VALUE]
+            paths [paths ...]
+
+Copy files between directories.
+
+positional arguments:
+  paths
+
+options:
+  +h, ++help          show this help message
+                      and exit
+  +j, ++jobs {1,2,4}  number of parallel jobs
+  ++pair KEY VALUE
+usage: cli [args]
+
+options:
+  -h, --help   show this help message and exit
+  --text TEXT  first line
+                 second line

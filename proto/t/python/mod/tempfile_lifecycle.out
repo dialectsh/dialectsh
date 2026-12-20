@@ -1,0 +1,11 @@
+True True
+True
+3 True
+b'abc' 384
+4 True
+test
+False
+rb+ 3 0 b'abc'
+3 False
+1 True 0 b'abcd'
+False

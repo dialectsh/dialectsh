@@ -75,7 +75,8 @@ skip:
   if (!unlinkat(fd, try->name, using)) {
     if (FLAG(v)) {
       char *s = dirtree_path(try, 0);
-      printf("%s%s '%s'\n", toys.which->name, dir ? "dir" : "", s);
+      // dialectsh: GNU's words, removed 'X' and removed directory 'X'
+      printf("removed %s'%s'\n", dir ? "directory " : "", s);
       free(s);
     }
   } else {

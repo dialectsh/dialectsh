@@ -443,6 +443,8 @@ end
 -- pluggable order. nofunc: no function; "exec": the exec builtin's (no function or builtin of the shell); "util": a
 -- command a utility starts (env, nohup: as exec, and found on the PATH it has, never through the shell's hash table)
 function R.resolve(S, name, nofunc, assigns)
+  -- (a name with a NUL in it, which zsh's strings can hold, names nothing: not found, never a Lua error)
+  if name:find("\0", 1, true) then return nil end
   local util = nofunc == "util" or nofunc == "exec"
   local off = S.bash and S.bdisabled and S.bdisabled[name]
   -- env can build a separate state for the command, even an empty one with -i.

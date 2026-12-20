@@ -26,7 +26,10 @@ local function experimental(v)
     name = name or item
     local on = true
     if val == "true" then on = true elseif val == "false" then on = false
-    elseif val then vp.write(2, "Warning: nu::experimental_option::invalid_assignment\n\n  ! Invalid assignment for `" .. name .. "`, expected `true` or `false`, got `" .. val .. "`\n\n") on = nil end
+  elseif val then
+    vp.write(2, "Warning: nu::experimental_option::invalid_assignment\n\n  ! Invalid assignment for `" .. name .. "`, expected `true` or `false`, got `"
+        .. val .. "`\n\n") on = nil
+  end
     if name == "all" then
       if on ~= nil then for n, d in pairs(EXPERIMENTAL) do if n ~= "example" and d ~= on then return unsupported("--experimental-options " .. item) end end end
     elseif EXPERIMENTAL[name] == nil then
@@ -63,7 +66,9 @@ function M.cli(S, argv, own)
     if name == "c" or name == "commands" then cmd = val
     elseif name == "stdin" then stdin = true
     elseif name == "error-style" then
-      if val ~= "fancy" and val ~= "plain" and val ~= "short" then return nuerr("nu::shell::error", "Invalid value for `--error-style`", "Valid error style values: fancy, plain, short") end
+      if val ~= "fancy" and val ~= "plain" and val ~= "short" then
+        return nuerr("nu::shell::error", "Invalid value for `--error-style`", "Valid error style values: fancy, plain, short")
+      end
     elseif name == "experimental-options" then return experimental(val)
     elseif IGNORED[name] or IGNORED_VAL[name] then
     elseif KNOWN[name] then return unsupported("the option " .. dash .. name)
@@ -80,7 +85,9 @@ function M.cli(S, argv, own)
       name = name or x:sub(3)
       if TAKES[name] and val == nil then
         val = argv[i + 1] i = i + 1
-        if val == nil then return nuerr("nu::shell::error", "--" .. name .. " expects a value", "Provide a value: `--" .. name .. " <value>` or `--" .. name .. "=<value>`.") end
+        if val == nil then
+          return nuerr("nu::shell::error", "--" .. name .. " expects a value", "Provide a value: `--" .. name .. " <value>` or `--" .. name .. "=<value>`.")
+        end
       end
       local r = opt(name, val, "--") if r then return r end
       i = i + 1
@@ -92,10 +99,15 @@ function M.cli(S, argv, own)
         local c = letters:sub(k, k)
         local v
         if TAKES[c] then
-          if k < #letters then return nuerr("nu::shell::error", "-" .. c .. " expects a value", "Provide a value: `-" .. c .. " <value>` or `-" .. c .. "=<value>`.") end
+          if k < #letters then
+            return nuerr("nu::shell::error", "-" .. c .. " expects a value", "Provide a value: `-" .. c .. " <value>` or `-" .. c .. "=<value>`.")
+          end
           v = val
           if v == nil then v = argv[i + 1] i = i + 1
-            if v == nil then return nuerr("nu::shell::error", "-" .. c .. " expects a value", "Provide a value: `-" .. c .. " <value>` or `-" .. c .. "=<value>`.") end end
+            if v == nil then
+              return nuerr("nu::shell::error", "-" .. c .. " expects a value", "Provide a value: `-" .. c .. " <value>` or `-" .. c .. "=<value>`.")
+            end
+          end
         end
         local r = opt(c, v, "-") if r then return r end
       end

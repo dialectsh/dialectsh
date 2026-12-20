@@ -202,6 +202,18 @@ function R.runexit(S)
   end
   return S.st
 end
+-- the text of an error value no handler knows: its message, its __tostring, else its kind or type, never a raw address
+local function errtext(e)
+  if type(e) == "string" or type(e) == "number" then return tostring(e) end
+  if type(e) == "table" and type(e.msg) == "string" then return e.msg end
+  local mt = getmetatable(e)
+  if type(mt) == "table" and mt.__tostring then
+    local ok, t = pcall(tostring, e)
+    if ok and type(t) == "string" then return t end
+  end
+  if type(e) == "table" and type(e.k) == "string" then return e.k end
+  return "a " .. type(e) .. " error value"
+end
 local function toplevel(S, fn)
   local ok, e = pcall(fn, S)
   if not ok then
@@ -222,7 +234,7 @@ local function toplevel(S, fn)
       elseif e.k == "break" or e.k == "cont" then
       else
         S.st = 2
-        vp.write(2, tostring(e.k) .. "\n")
+        vp.write(2, errtext(e) .. "\n")
       end
     else
       if type(e) == "string" and e:find("^[^\n]*:%d+: not enough memory$") then e = "not enough memory" end
@@ -247,7 +259,7 @@ local function toplevel(S, fn)
       elseif type(e) == "string" and e:find("^not enough memory") and (S.bash or S.dialect == "sh") then
         R.say(S, e)
       else
-        vp.write(2, "dialectsh: " .. tostring(e) .. "\n")
+        vp.write(2, "dialectsh: " .. errtext(e) .. "\n")
       end
       S.st = proc and 2 or 125
     end
@@ -1188,7 +1200,9 @@ function R.bg(S, fn, text, ew, keep0, late)
   end
   if not ok then error(id, 0) end
   S.bang = id
-  R.addjob(S, {id = id, pg = S.opts.monitor or nil, text = text})
+  local n = R.addjob(S, {id = id, pg = S.opts.monitor or nil, text = text})
+  -- an interactive shell names the job it started (POSIX 2.9.3.1: "[%d] %d\n" on standard error); not in a subshell
+  if S.prompt and S.opts.monitor and not S.sub then vp.write(2, "[" .. n .. "] " .. id .. "\n") end
   S.st = 0
   return 0
 end

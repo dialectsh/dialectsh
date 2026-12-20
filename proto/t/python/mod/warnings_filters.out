@@ -1,0 +1,3 @@
+[('hello', 'UserWarning'), ('oops', 'RuntimeWarning')]
+stop
+foo.py 5

@@ -14,7 +14,7 @@ println()
 println([1].let { it.size }, [3, 4].sumOf { it } )
 E
 # Kotlin's destructured lambda parameter names the map's k, v
-t lambda-destructure "s:2: a lambda's parameters have no parentheses (no destructuring): a map's forEach, map, filter … give"\
+t lambda-destructure "s:2:13: a lambda's parameters have no parentheses (no destructuring): a map's forEach, map, filter … give"\
 " the key and the value, { k, v -> … }; for a list of pairs write { p -> val (k, v) = p … } [D2]/2" <<'E'
 val m = [a: 1]
 m.forEach { (k, v) -> println(k) }
@@ -306,11 +306,11 @@ println(try { "10" + (1 / 3) } catch (e) { e.message })
 println(try { "10" + (1 / 4) } catch (e) { e.message })
 println(try { [a: 1].none { true } } catch (e) { e.message })
 E
-tb eq-text-hint-double "s:1: '==' compares text with a number, which are never equal in dialectsh script (text is not read"\
+tb eq-text-hint-double "s:1:16: '==' compares text with a number, which are never equal in dialectsh script (text is not read"\
 " as a number): for the number write s.toDouble() (approximate), for the text n.toString() [D2]/2" <<'E'
 println("1e20" == 1)
 E
-tb eq-text-hint-trim "s:1: '==' compares text with a number, which are never equal in dialectsh script (text is not read as"\
+tb eq-text-hint-trim "s:1:16: '==' compares text with a number, which are never equal in dialectsh script (text is not read as"\
 " a number): for the number write s.trim().toInt(), for the text n.toString() [D2]/2" <<'E'
 println(" 10 " == 1)
 E
@@ -355,9 +355,9 @@ printf 'println(sel { .[? it == 1%se] })\n' "$(cat z.txt)" > bigsel.dsh
 got=$(z=$(cat z.txt)X; timeout 2 "$D" --dialect nu big.nu </dev/null 2>&1; echo "/$?"
   timeout 2 "$D" --dialect bash -c 'read -t "$1" x; echo $?; TMOUT=$1; read x <<< hi; echo $x' bash "$z" </dev/null 2>&1 |
     sed 's/^.*read: 0*X:/read: 0X:/'; echo "/$?"
-  timeout 2 "$D" bigsel.dsh </dev/null 2>&1; echo "/$?")
+  timeout 2 "$D" bigsel.dsh </dev/null > bigsel.out 2>&1; st=$?; sed '/^  [ 0-9]* | /d' bigsel.out; echo "/$st")
 if [ "$(printf %s "$got" | tr '\n' ' ')" = \
-    "no no 40001 40001 /0 read: 0X: invalid timeout specification 1 hi /0 bigsel.dsh:1: sel: a JSON number expected [D1] /2" ]; then
+    "no no 40001 40001 /0 read: 0X: invalid timeout specification 1 hi /0 bigsel.dsh:1:25: sel: a JSON number expected [D1] /2" ]; then
   echo "ok digits-linear-readers"
 else
   echo "BAD digits-linear-readers: $(printf %s "$got" | cut -c1-300)"; bad=1
@@ -383,7 +383,7 @@ t re-empty "s:1: re { } is empty, which matches between every two characters; th
 val r = re { }
 E
 # sh's habits outside a command, and a grep that found nothing
-t sh-habits-hints "s:1: \${x:-default} is x ?: default in dialectsh script (env.NAME ?: default for the environment) [D2]/2" <<'E'
+t sh-habits-hints "s:1:9: \${x:-default} is x ?: default in dialectsh script (env.NAME ?: default for the environment) [D2]/2" <<'E'
 val s = ${SRC:-/tmp}
 E
 t grep-none-hint "s:1: grep: exit status 1 (grep found no line: .ok() tests for one, .allow([grep: 1]) takes none as success)/1" <<'E'
@@ -395,7 +395,7 @@ run { mkdir -p wsrc; touch wsrc/a.txt }
 val j = run { sh -c "sleep 0.5; touch wsrc/b.txt" }.start()
 watch(["wsrc/*.txt"]) { 5 }
 E
-t return-label-hint "s:1: dialectsh script has no labels (return@name): a lambda's value is its last expression; leave it"\
+t return-label-hint "s:1:38: dialectsh script has no labels (return@name): a lambda's value is its last expression; leave it"\
 " early with if/else; return leaves the enclosing fun [D2]/2" <<'E'
 val f = { x: Int -> if (x > 0) return@f 1; 2 }
 E
@@ -478,13 +478,13 @@ for (s in ["[01]", "[1.]", "[1.e2]", "1e", "-", "[-0.0, 1E+2, 0, -0, 0.5e-3]"]) 
   try { println(s.parseJson()) } catch (e) { println(e.message) }
 }
 E
-t json-block-grammar "s:1: a JSON number needs a digit after '.' [J2]/2" <<'E'
+t json-block-grammar "s:1:17: a JSON number needs a digit after '.' [J2]/2" <<'E'
 println(json { [1., 2] })
 E
-t json-block-exponent "s:1: a JSON number needs a digit in its exponent [J2]/2" <<'E'
+t json-block-exponent "s:1:17: a JSON number needs a digit in its exponent [J2]/2" <<'E'
 println(json { [1e, 2] })
 E
-t json-block-bigint "s:1: the integer -12345678901234567890 does not fit in dialectsh's integers (64 bits,"\
+t json-block-bigint "s:1:41: the integer -12345678901234567890 does not fit in dialectsh's integers (64 bits,"\
 " -9223372036854775808 to 9223372036854775807); for an approximate value write a Double: -12345678901234567890.0 [J2]/2" <<'E'
 println(json { [1, -12345678901234567890] })
 E

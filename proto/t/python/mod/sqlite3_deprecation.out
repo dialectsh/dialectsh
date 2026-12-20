@@ -1,0 +1,4 @@
+(datetime.date(2020, 1, 1),)
+(42,)
+(2,)
+['DeprecationWarning', 'DeprecationWarning', 'DeprecationWarning', 'DeprecationWarning', 'DeprecationWarning', 'DeprecationWarning']

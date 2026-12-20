@@ -17,6 +17,7 @@
 #include <time.h>
 #include <stdio.h>
 #include "acct.h"
+#include "lstate.h" // U's collector debt (gcoff, gcon)
 void vp_checkint(lua_State *L);
 int vp_pending_sig(void);
 extern char vp_missing; // vp.MISSING (core/vp_xcopy.c): a table cell the row does not have; crosses both ways as itself
@@ -483,16 +484,37 @@ static int out(Us *u, lua_State *L, int i, int d) {
   lua_remove(L, -2);
   return 0;
 }
-// pass 2 runs with U's collector stopped: no finalizer may release an id between the passes
-static int gcoff(lua_State *L) {
-  int g = lua_gc(L, LUA_GCISRUNNING);
-  if (g)
-    lua_gc(L, LUA_GCSTOP);
-  return g;
+// pass 2 runs with U's collector stopped: no finalizer may release an id between the passes. Restarted, it keeps its
+// pace: the debt it had, plus what U allocated meanwhile. LUA_GCRESTART alone sets the debt to 0, so every crossing
+// would start a step at once, and a new cycle after a finished one (no pause): a script that keeps a large heap and
+// crosses often (readJsonLinesTable at level 3: a crossing for each block) would mark it all again and again
+typedef struct {
+  int on;
+  l_mem debt;
+  lu_mem total;
+} Gcp;
+static void gcoff(lua_State *L, Gcp *p) {
+  global_State *g = G(L);
+  p->on = lua_gc(L, LUA_GCISRUNNING);
+  if (!p->on)
+    return;
+  p->debt = g->GCdebt;
+  p->total = gettotalbytes(g);
+  lua_gc(L, LUA_GCSTOP);
+}
+static void gcon(lua_State *L, Gcp *p) {
+  if (!p->on)
+    return;
+  p->on = 0;
+  global_State *g = G(L);
+  lu_mem now = gettotalbytes(g);
+  lua_gc(L, LUA_GCRESTART);
+  luaE_setdebt(g, p->debt + (l_mem)(now - p->total));
 }
 struct Out {
   Us *u;
-  int from, to, ok, bad, gc, tm;
+  int from, to, ok, bad, tm;
+  Gcp gc;
 };
 // T's own "not enough memory" as the script sees it: the limit it is over is not the script's (dprelude.lua says that
 // one)
@@ -538,10 +560,7 @@ static int ucallin(lua_State *L) {
       o->bad = 1;
       return 0;
     }
-  if (o->gc) {
-    o->gc = 0;
-    lua_gc(L, LUA_GCRESTART);
-  }
+  gcon(L, &o->gc);
   lua_call(L, o->to - o->from + 1, LUA_MULTRET);
   return lua_gettop(L);
 }
@@ -631,7 +650,7 @@ static int bridge(lua_State *L) {
   u->nodes = 0;
   u->nocap = nocap;
   lua_settop(L, n);
-  struct Out o = {u, me + 1, lua_gettop(T), !bad, 0, 0, 0};
+  struct Out o = {u, me + 1, lua_gettop(T), !bad, 0, 0, {0}};
   if (bad && !c.k && !c.e && lua_type(T, -1) == LUA_TSTRING && !strcmp(lua_tostring(T, -1), "not enough memory"))
     o.tm = 1;
   if (c.e)
@@ -643,12 +662,11 @@ static int bridge(lua_State *L) {
     if (bad && !lua_isstring(T, -1) && !lua_istable(T, -1))
       o.bad = 1;
     else {
-      o.gc = gcoff(L);
+      gcoff(L, &o.gc);
       lua_pushcfunction(L, outs);
       lua_pushlightuserdata(L, &o);
       st = lua_pcall(L, 1, LUA_MULTRET, 0) ? 3 : 0;
-      if (o.gc)
-        lua_gc(L, LUA_GCRESTART);
+      gcon(L, &o.gc);
     }
   }
   if (bad || st || o.bad)
@@ -724,7 +742,7 @@ static int ucall(lua_State *T) {
   lua_pop(T, 1);
   for (int i = 7; i <= n + 6; i++)
     ids(T, i, 0, A_OBJS, A_CLASS, &nn);
-  struct Out o = {u, 7, n + 6, 1, 0, 0, 0};
+  struct Out o = {u, 7, n + 6, 1, 0, 0, {0}};
   lua_pushcfunction(L, ucallin);
   lua_pushlightuserdata(L, &o);
   lua_rawgetp(L, LUA_REGISTRYINDEX, &FN);
@@ -736,10 +754,9 @@ static int ucall(lua_State *T) {
     return luaL_error(T, "a function of the script cannot run now");
   }
   u->nodes = 0;
-  o.gc = gcoff(L);
+  gcoff(L, &o.gc);
   int r = lua_pcall(L, 2, LUA_MULTRET, 0);
-  if (o.gc)
-    lua_gc(L, LUA_GCRESTART);
+  gcon(L, &o.gc);
   u->nodes = 0;
   u->bytes = 0;
   if (r || o.bad)

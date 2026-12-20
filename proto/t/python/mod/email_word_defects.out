@@ -1,0 +1,3 @@
+'\udcfe' unknown-8bit []
+'\udcfe' unknown-charset ['CharsetError']
+'\udcfe' us-ascii ['UndecodableBytesDefect']

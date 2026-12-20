@@ -24,6 +24,7 @@ local function q(s) return (string.format("%q", s):gsub("\\\n", "\\n"):gsub("\r"
 local function fn(b) return "function(S) " .. b .. " end" end
 
 local gen, one, frags, strx, rdtarget
+local LINES = {ofr = setmetatable({}, {__mode = "k"})}
 local tailmark
 
 -- ZSH: the text being compiled is zsh (opts.zsh, the zsh dialect of rt/zsh.lua): $name pieces are zvar
@@ -168,6 +169,36 @@ local function aqmark(parts)
   end
   return o
 end
+-- the body of a $( ), ` ` or <( ): bash parses it again as it runs, from the line of the command it is in, so its
+-- first command is at that line ($( ) and <( ) skip blank lines and comments before it; a ` ` text counts from its
+-- start) and the rest follow from there
+local SHIFTF = {line = true, eline = true, sline = true, bline = true, rline = true, l0 = true}
+local function shiftlines(t, d, seen)
+  if seen[t] then return end
+  seen[t] = true
+  for k, v in pairs(t) do
+    if type(v) == "number" and SHIFTF[k] then t[k] = v + d elseif type(v) == "table" then shiftlines(v, d, seen) end
+  end
+end
+local function firstline(t, seen, m)
+  seen = seen or {}
+  if seen[t] then return m end
+  seen[t] = true
+  for k, v in pairs(t) do
+    if k == "line" and type(v) == "number" and (not m or v < m) then m = v
+    elseif type(v) == "table" then m = firstline(v, seen, m) end
+  end
+  return m
+end
+local function subgen(p)
+  local base, first = LINES.base, p.l0 or firstline(p.body)
+  if base and first and not p.shifted and base ~= first then shiftlines(p.body, base - first, {}) end
+  p.shifted = true
+  local lb, fr = LINES.base, LINES.frame
+  local r = plaingen(p.body)
+  LINES.base, LINES.frame = lb, fr
+  return r
+end
 local zfrag
 local function frag(p, ctx)
   if p.t == "zvar" then return zfrag(p, ctx) end
@@ -187,11 +218,11 @@ local function frag(p, ctx)
     end
     -- (an empty one runs nothing: $? stays, bash)
     if #b == 0 and not p.cmt then return "{" .. tag .. ",''}" end
-    return "{" .. tag .. ",R.bx.csub(S," .. fn(plaingen(p.body)) .. ")}"
+    return "{" .. tag .. ",R.bx.csub(S," .. fn(subgen(p)) .. ")}"
   end
   -- (one of no commands is nothing, an unquoted empty expansion; it starts nothing, bash)
   if p.t == "psub" and #p.body == 0 then return "{2,''}" end
-  if p.t == "psub" then return "{3,R.bx.psub(S," .. q(p.dir) .. "," .. fn(plaingen(p.body)) .. ")}" end
+  if p.t == "psub" then return "{3,R.bx.psub(S," .. q(p.dir) .. "," .. fn(subgen(p)) .. ")}" end
   if p.t == "bad" then return "{3,R.bx.bad(S," .. q(p.ctx and p.ctx.text or p.text or "${}") .. ")}" end
   if p.t == "tilde" then return "{3,R.tilde(S," .. q(p.u) .. (p.arg and ",true" or "") .. ")}" end
   if p.t ~= "var" then error("internal: piece " .. tostring(p.t), 0) end
@@ -305,8 +336,10 @@ local function wone(w, gen)
 end
 -- brace expansion is done here, at compile time; set +B (braceexpand off) takes the word as it is, so a word that
 -- expands gets both forms, chosen when it runs
+-- (a word that would make more words than brace.lua's limits is refused when it runs, R.bx.bracemax)
 local function braces(w, one)
-  local x = brace.expand(w)
+  local x, big = brace.expand(w)
+  if big then return "if S.optoff and S.optoff.braceexpand then " .. one(w) .. " else R.bx.bracemax(S," .. big .. ") end" end
   if #x == 1 and x[1] == w then return one(w) end
   local o = {} for _, y in ipairs(x) do o[#o + 1] = one(y, true) end
   return "if S.optoff and S.optoff.braceexpand then " .. one(w) .. " else " .. concat(o, " ") .. " end"
@@ -331,11 +364,13 @@ local function declargs(n)
       o[#o + 1] = "a[#a+1]=R.bx.darr(S," .. q(asg.n) .. "," .. tostring(asg.append or false) .. "," .. fe.arrfn(asg.arr) .. ",a)"
     else
       local a = i > 1 and parse.assignment(w)
-      local bx = a and not a.arr and brace.expand(w)
+      local bx, big
+      if a and not a.arr then bx, big = brace.expand(w) end
       local o0
       -- (the words brace expansion makes are words as any command's: split, globbed, no assignment's ~, bash)
-      if bx and not (#bx == 1 and bx[1] == w) then -- (set +B: the word as it is, below)
+      if bx and (big or not (#bx == 1 and bx[1] == w)) then -- (set +B: the word as it is, below)
         o0 = o o = {}
+        if big then o[1] = "R.bx.bracemax(S," .. big .. ")" bx = {} end
         for _, b in ipairs(bx) do o[#o + 1] = wone(b, true) end
         o0[#o0 + 1] = "if not (S.optoff and S.optoff.braceexpand) then " .. concat(o, " ") .. " else" o = o0
       end
@@ -383,7 +418,9 @@ local function lazy(e, lit) if lit then return e end return "function(S) return 
 -- a redirection's file word: expanded as a command word (braces, splitting, globbing) and it must give one field,
 -- else it is an ambiguous redirect (bash). A plain literal stays a string.
 function rdtarget(w)
-  local bx = brace.expand(w)
+  local bx, big = brace.expand(w)
+  if big then return "function(S) if not (S.optoff and S.optoff.braceexpand) then R.bx.bracemax(S," .. big .. ") end " ..
+    "return R.str(S," .. frags(w) .. ") end", true end
   if #bx == 1 and bx[1] == w then local c = wone(bx[1]) if c:sub(1, 8) == "a[#a+1]=" then return c:sub(9), true end end
   -- posix mode (bash, not interactive): no field splitting or pathname expansion there
   local px = ""
@@ -427,8 +464,17 @@ local function rdl(rd)
   end
   return "{" .. concat(o, ",") .. "}"
 end
--- a compound command's redirections; a failure is reported at the command's line
-local function wrap(n, body, child) if n.rd then local ln = n.rd.rline or n.line return (ln and "S.line=" .. ln .. " " or "") .. "R.bx.with(S," .. rdl(n.rd) .. "," .. fn(body) .. (child and "," .. q(child) or "") .. ")" end return body end
+-- a compound command's redirections; a failure is reported at the command's line. Those of a group, if, while,
+-- until, for, select, case or arithmetic for are expanded at the line of the frame around the command, as bash's
+-- (the unit's last line, a function's body, the for, select or case it is in), not at their own
+local FRAMERD = {group = true, ["if"] = true, ["while"] = true, ["for"] = true, select = true, arithfor = true, case = true}
+local function wrap(n, body, child)
+  if not n.rd then return body end
+  local ln = n.rd.rline or n.line
+  if FRAMERD[n.t] and not n.rd.fn and LINES.ofr[n] then ln = LINES.ofr[n] end
+  LINES.base = ln
+  return (ln and "S.line=" .. ln .. " " or "") .. "R.bx.with(S," .. rdl(n.rd) .. "," .. fn(body) .. (child and "," .. q(child) or "") .. ")"
+end
 
 -- the frame line bash reports a killed command at: for, case and select set their own line while they run
 -- (the unit sets where it ends, a function call where it is defined; rt/bash X.sigreport)
@@ -437,7 +483,20 @@ local function framed(n, body)
   return "do local ofl=S.frameline S.frameline=" .. (n.line or 0) .. " " .. sub(body, 4, -4) .. " S.frameline=ofl end"
 end
 local G = {}
-function one(n, neg) return G[n.t](n, neg) end
+-- the line a command's expansions see (LINES.base) and the frame line around it (LINES.frame), as bash keeps them
+-- while it runs: the frame is the unit's last line, a function's body, or the for, select, case or subshell it is in
+local FRAMESET = {["for"] = true, select = true, case = true}
+function one(n, neg)
+  local lb, fr = LINES.base, LINES.frame
+  LINES.ofr[n] = fr
+  if FRAMESET[n.t] then LINES.frame = n.line or fr
+  elseif n.t == "subshell" then LINES.frame = n.eline or n.line or fr
+  elseif n.t == "func" then LINES.frame = n.bline or n.line or fr end
+  if n.line then LINES.base = n.line end
+  local r = G[n.t](n, neg)
+  LINES.base, LINES.frame = lb, fr
+  return r
+end
 function gen(l)
   local o = {}
   for i, n in ipairs(l) do o[i] = one(n) end
@@ -480,6 +539,12 @@ function G.simple(n, neg)
     -- (its status: the last command substitution's, also one in a redirection; 0 when one redirects the input, which
     -- bash makes in a child)
     -- (a {var} redirection too, bash)
+    -- (zsh: the redirections first, then the assignments in them: the error of one, readonly, goes where 2> says)
+    if n.rd and ZSH then
+      return pre .. "do S.csubst=nil R.bx.with(S," .. rdl(n.rd) .. ",function(S) S.inasg=true local ok,e=pcall(function(S) "
+        .. concat(s, " ") .. " end,S) S.inasg=nil if not ok then error(e,0) end S.st=0 end,'asg')"
+        .. " if S.st==0 then R.bx.astatus(S) end end end"
+    end
     if n.rd then local in0 = false for _, r in ipairs(n.rd) do if r.fdvar or (r.fd or (r.op:sub(1, 1) == "<" and 0 or 1)) == 0 then in0 = true end end
       return pre .. "do S.csubst=nil S.inasg=true local ok,e=pcall(function(S) " .. concat(s, " ") .. " end,S) S.inasg=nil if not ok then error(e,0) end R.bx.with(S," .. rdl(n.rd) .. ",function(S) S.st=0 end,'asg') if S.st==0 then " .. (in0 and "S.csubst=nil " or "") .. "R.bx.astatus(S) end end end" end -- (no words: $_ is empty after; on a failure, before an ERR trap, which leaves its own)
     -- (posix mode: $? there is the previous command's until the assignments are done)
@@ -520,6 +585,12 @@ function G.simple(n, neg)
     while lw(k) == "command" do k = k + 1 end
     if lw(k) and DECL[lw(k)] then args = "if S.opts.posix then " .. declargs(n) .. " else " .. wlist(n.ws) .. " end"
     else args = wlist(n.ws) end
+  elseif h == "noglob" and ZSH and #n.ws > 1 then
+    -- (zsh's precommand modifier: the words after it are not globbed; noglob itself is no word of the command)
+    local rest = table.move(n.ws, 2, #n.ws, 1, {})
+    while #rest > 1 and #rest[1] == 1 and rest[1][1].t == "lit" and not rest[1][1].q and rest[1][1].s == "noglob" do table.remove(rest, 1) end
+    args = "local ng0=S.opts.noglob S.opts.noglob=true local okn,en=pcall(function() " .. wlist(rest)
+      .. " end) S.opts.noglob=ng0 if not okn then error(en,0) end"
   else args = wlist(n.ws) end
   local rd = n.rd and rdl(n.rd) or "nil"
   return pre .. "do S.csubst=nil local a={} " .. args .. " R.bx.simple(S,a," .. as .. "," .. rd .. "," .. (n.line or 0) .. (neg and ",true" or "") .. ") end end"
@@ -705,7 +776,7 @@ end
 function G.bqbad(n) return "R.bx.eval(S," .. q(n.src) .. ",\"command substitution\"," .. (n.line or 0) .. ")" end
 function G.func(n)
   if n.badname then return "R.bx.badfn(S," .. q(n.n) .. "," .. (n.eline or n.line or 0) .. ")" end
-  if n.b.rd then n.b.rd.rline = n.line end -- (a function's redirections: LINENO is where it is defined)
+  if n.b.rd then n.b.rd.rline = n.line n.b.rd.fn = true end -- (a function's redirections: LINENO is where it is defined)
   if n.zdyn then
     return "do local a={} " .. wlist({n.zdyn}) .. " for _,nm in ipairs(a) do R.bx.defun(S,nm," .. fn(one(n.b)) .. "," .. (n.line or 0) .. ",nil,nil," .. (n.eline or n.line or 0) .. "," .. (n.bline or n.line or 0) .. ") end end"
   end
@@ -760,10 +831,14 @@ function G.cond(n)
   return wrap(n, "S.line=" .. sl .. " " .. settext(n) .. "if S.dbg and R.bx.debug(S,nil) then else S.line=" .. l .. " R.bx.condcmd(S," .. fn("return " .. condx(n.e)) .. "," .. sl .. ") end")
 end
 
-function fe.gen(l) return "return function(S)\n" .. gen(l) .. "\nend" end
+function fe.gen(l)
+  LINES.base, LINES.frame = nil, nil
+  return "return function(S)\n" .. gen(l) .. "\nend"
+end
 
 function fe.units(src, o)
   o = o or {}
+  brace.reset()
   local z = o.zsh and true or false
   local p = parse.new(src, {line = o.line, aliases = o.aliases, extglob = o.extglob, extquote = o.extquote, posix = o.posix, more = o.more, zsh = z})
   return function()
@@ -786,6 +861,7 @@ function fe.units(src, o)
     -- (bash looks no further than one newline: a blank line or a comment after it makes it fork)
     if o.tailend then local rest = sub(p.src, p.i) if rest == "" or rest == "\n" and sub(p.src, p.i - 1, p.i - 1) ~= "\n" then l = tailmark(l) end end
     -- (and the text it was read from: set -v shows it; the warnings alone come second, for -n, which runs nothing)
+    LINES.frame, LINES.base, LINES.ofr = last, nil, setmetatable({}, {__mode = "k"})
     return "return function(S)\nS.frameline=" .. last .. " " .. (o.notify and "R.bx.bgnote(S) " or "") .. w .. gen(l) .. "\nend" ..
       (w ~= "" and ", function(S) " .. w .. "end" or ""), sub(p.src, i0, p.i - 1)
   end
@@ -793,12 +869,15 @@ end
 -- an array value given as text: "return function(S) -> elements" (rt/bash_b: X.compoundfn)
 function fe.compound(txt)
   ZSH = false
+  LINES.base, LINES.frame = nil, nil
+  brace.reset()
   local e = parse.new(txt, {}).arrayvalue()
   return e and "return " .. fe.arrfn(e)
 end
 -- a here document or prompt body: one double-quoted word
 function fe.word(txt, o)
   ZSH = o and o.zsh or false
+  LINES.base, LINES.frame = nil, nil
   local p = parse.new(txt, {dq = o and o.dq, zsh = ZSH})
   return "return function(S) return R.str(S," .. frags(p.heredoc()) .. ") end"
 end
@@ -806,6 +885,7 @@ end
 -- assoc: an associative array's key (a leading tilde expanded, bash)
 function fe.subscript(txt, assoc)
   ZSH = false
+  LINES.base, LINES.frame = nil, nil
   local parts = parse.new(txt .. "]", {}).index()
   if parts and assoc then parts = ixtilde(parts) or parts end
   return parts and "return function(S) return R.str(S," .. frags(parts) .. ") end"

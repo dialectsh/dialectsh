@@ -111,7 +111,8 @@ return function(I)
     local v = lookup(n)
     if v then
       if write and v.kind ~= "var" then
-        fail(p, "D4", "'" .. n .. "' is a " .. (v.kind == "fun" and "function" or v.kind == "param" and "parameter" or "val") .. "; only a var can be assigned")
+        fail(p, "D4", "'" .. n .. "' is a " .. (v.what or v.kind == "fun" and "function" or v.kind == "param" and "parameter" or "val")
+          .. "; only a var can be assigned" .. (v.kind == "val" and not v.what and ": declare it var " .. n .. " to change it" or ""))
       end
       -- a script's top-level val or var is known before its line in function bodies (spec/10 "Hoisting"), not in plain code
       if v.pending then
@@ -1022,6 +1023,7 @@ return function(I)
     open()
     for _, n in ipairs(s.names) do
       n.v = declare(n.n, "val", n.at)
+      n.v.what = "loop variable"
     end
     if s.ty then
       s.tyspec = TY.spec(s.ty)
@@ -1088,6 +1090,7 @@ return function(I)
       boundary("try", function()
         open()
         c.v = declare(c.n, "val", c.na)
+        c.v.what = "caught error"
         rxs(c.b.stmts)
         shut()
       end, s)

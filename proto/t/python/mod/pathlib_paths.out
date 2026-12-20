@@ -1,0 +1,19 @@
+PurePosixPath('.') ()     [] . []
+PurePosixPath('/') ('/',) /    [] / []
+PurePosixPath('//a/b') ('//', 'a', 'b') // b b  [] //a [PurePosixPath('//a'), PurePosixPath('//')]
+PurePosixPath('foo/.env') ('foo', '.env')  .env .env  [] foo [PurePosixPath('foo'), PurePosixPath('.')]
+PurePosixPath('foo/a..tar.gz') ('foo', 'a..tar.gz')  a..tar.gz a..tar .gz ['.', '.tar', '.gz'] foo [PurePosixPath('foo'), PurePosixPath('.')]
+PurePosixPath('../a.') ('..', 'a.')  a. a.  [] .. [PurePosixPath('..'), PurePosixPath('.')]
+/foo/x /foo/bar.c /foo/b.txt /foo/bar.txt/a/b
+bar.txt True ../foo/bar.txt
+True False True
+a/b True /foo/bar.txt
+3 hé
+3 b'abc' 3
+b'abc'
+abc
+True sub/a.txt True True
+['link', 'sub'] ['a.txt']
+. ['sub'] ['link']
+sub [] ['a.txt']
+True True False c

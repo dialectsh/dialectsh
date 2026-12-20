@@ -1,0 +1,7 @@
+bar / a b
+Set-Cookie: foo=bar; HttpOnly; Path=/ | Set-Cookie: n="a b"; Secure
+sid=ok
+sid=ok; token=value
+None
+0o600
+[('sid', 'ok', 'example.org', '/a'), ('token', 'value', 'example.org', '/a')]

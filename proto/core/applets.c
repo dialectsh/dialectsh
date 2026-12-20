@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <zlib.h>
 #include <time.h>
+#include <signal.h>
 int awk_main(int, char **);
 static int rd(int f, char *b, int n) {
   int r;
@@ -271,9 +272,29 @@ static int leak_main(int c, char **v) {
   fprintf(vp_stdout(), "leaky\n");
   vp_exit(atoi(v[1] ? v[1] : "0"));
 }
+// xcrash (a child) and xcrasht (a thread of the shell) [segv|abort|bus|fpe|ill|stack|altguard]: the crash report's
+// tests (t/crash.sh). bus, fpe and ill are raised (an integer division by zero does not trap on every CPU); altguard
+// writes the byte below this thread's signal stack, where a handler that outgrew it would write next
+static int deep(volatile char *p) {
+  volatile char b[4096];
+  b[0] = *p;
+  return b[0] == 'x' ? 0 : deep(b) + b[1];
+}
 static int crash_main(int c, char **v) {
-  (void)c;
-  (void)v;
+  const char *m = c > 1 ? v[1] : "segv";
+  if (!strcmp(m, "abort"))
+    abort();
+  if (!strcmp(m, "stack"))
+    return deep("");
+  if (!strcmp(m, "altguard")) {
+    stack_t ss;
+    if (sigaltstack(0, &ss) || (ss.ss_flags & SS_DISABLE))
+      return 3;
+    ((volatile char *)ss.ss_sp)[-1] = 1;
+    return 0;
+  }
+  if (!strcmp(m, "bus") || !strcmp(m, "fpe") || !strcmp(m, "ill"))
+    raise(*m == 'b' ? SIGBUS : *m == 'f' ? SIGFPE : SIGILL);
   *(volatile int *)0 = 1;
   return 0;
 }
@@ -285,7 +306,7 @@ static int env0_main(int c, char **v) {
   return 0;
 }
 // clang-format off: core/appcheck.lua reads the TESTAPPLETS define and vp_applets[]={...} in this shape
-#define TESTAPPLETS {"xleak",leak_main},{"xcrash",crash_main},{"xgetenv",env0_main},
+#define TESTAPPLETS {"xleak",leak_main},{"xcrash",crash_main},{"xcrasht",crash_main},{"xgetenv",env0_main},
 #else
 #define TESTAPPLETS
 #endif

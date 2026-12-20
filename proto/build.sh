@@ -33,6 +33,13 @@ if [ ! -x $HL ] || [ core/hostlua.c -nt $HL ]; then L=; for f in $LS/l*.c; do ca
   $HOSTCC -w -DLUA_USE_POSIX -DHAVE_UNISTD_H -DHAVE_STDARG_H -DZSTD_DISABLE_ASM -I$LS -I$T/zlib-1.3.1 -I$ZD -I$ZD/common -o $t $L $T/zlib-1.3.1/*.c $ZD/common/*.c $ZD/compress/*.c $ZD/decompress/*.c $ZD/dictBuilder/*.c core/hostlua.c -lm
   $t core/files.lua mkdir $O; $t core/files.lua mv $t $HL; fi
 F="$HL core/files.lua"
+# reproducible builds (t/repro.sh): the build directory's absolute path (logical and physical) is written as . in the
+# debug info, so the same commit gives the same binary in any directory. Skipped for a compiler without the flag (tcc)
+# and for a path with a blank (the flags are split on blanks)
+PM=; P2=$(pwd -P); [ "$P2" != "$PWD" ] || P2=; echo 'int dsh_pm;' > $O/pm.c
+for d in "$PWD" ${P2:+"$P2"}; do case $d in *[[:space:]]*) continue;; esac
+  ! $CC -ffile-prefix-map="$d=." -c $O/pm.c -o $O/pm.o 2>/dev/null || PM="$PM -ffile-prefix-map=$d=."; done
+$F rm $O/pm.c $O/pm.o; CF="$CF$PM" XF="$XF$PM"
 # onetrue-awk: its parser (awkgram.tab.[ch]) is committed Bison output (core/regen-awkgram.sh); maketab makes proctab.c
 $F rm $O/awk; $F cp $T/onetrue-awk $O/awk; $HOSTCC -w -o $O/awk/maketab $O/awk/maketab.c; (cd $O/awk && ./maketab awkgram.tab.h > proctab.c)
 $HL core/mkawk.lua $O/awk
@@ -70,7 +77,7 @@ for f in $LS/l*.c; do b=${f##*/}; b=${b%.c}; X="-include core/crmath.h -DDSH_CRM
 # VPF: the flags of the shell's own core objects; written to $O/vp.flags, from which t/fuzz/run.sh compiles core/vp.c again
 VPF="$CF -DDSH_RELEASE=$REL -DDSH_TESTAPPLETS=${DSH_TESTAPPLETS:-0} -DDSH_CHILD=${DSH_CHILD:-1} -DDSH_EMBED=${DSH_EMBED:-1} -Wall -Wextra -Wno-misleading-indentation -Icore -I$RXI -I$LS -I$T/zlib-1.3.1 -I$T/zstd-1.5.7/lib"
 printf '%s\n' "$VPF" > $O/vp.flags
-for f in vp vp_locale vp_xcopy vp_lib vp_match vp_time vp_ccache vp_fsinfo vp_path vp_popw vp_hook applets tz pmatch compat; do $CC $VPF -c core/$f.c -o $O/$f.o || : > $O/failed & done
+for f in vp vp_locale vp_wire vp_mem vp_stdio vp_heap vp_own vp_pathmap vp_open vp_fds vp_env vp_xcopy vp_lib vp_match vp_time vp_ccache vp_fsinfo vp_path vp_popw vp_hook vp_crash vp_proc vp_sock vp_dgram applets tz pmatch pmatch_cc compat; do $CC $VPF -c core/$f.c -o $O/$f.o || : > $O/failed & done
 # the embedded library (core/mkembed.lua: trains the dictionary and compresses, some seconds) beside the other compiles
 $F rm $O/libembed.c $O/libembed.o; if [ $REL != 0 ]; then { $HL core/mkembed.lua core/embed.lst $O/libembed.c && $CC $CF -w -c $O/libembed.c -o $O/libembed.o; } || : > $O/failed & fi
 # CLI libraries (PCRE2 BSD, zlib, zstd BSD): no shim; their malloc family is renamed to libc wrappers kept in core/mods.c
@@ -99,7 +106,7 @@ for b in $MSRC; do $CC $MBF -c $MT/library/$b.c -o $O/lib/mb_$b.o || : > $O/fail
 CUF="$HOPT -w -std=gnu11 -fvisibility=hidden -D_GNU_SOURCE -Dmalloc=dsh_xmalloc -Dfree=dsh_xfree -Dcalloc=dsh_xcalloc -Drealloc=dsh_xrealloc -Dstrdup=dsh_xstrdup -DHAVE_CONFIG_H -DBUILDING_LIBCURL -DCURL_STATICLIB -DMBEDTLS_CONFIG_FILE=<mbedtls_config.h> -Icore -I$CU/include -I$CU/lib -I$MT/include -I$T/zlib-1.3.1 -I$T/zstd-1.5.7/lib$XF"
 if [ $HT = 1 ]; then n=0; for f in $CU/lib/*.c $CU/lib/*/*.c; do o=${f#$CU/lib/}; case $o in */*) o=${o%%/*}_${o#*/};; esac
   $CC $CUF -c $f -o $O/lib/cu_${o%.c}.o || : > $O/failed & n=$((n + 1)); [ $((n % 32)) != 0 ] || wait; done; fi
-for f in mods acct mod_pcre mod_jqm mod_fs mod_fs_held mod_tty mod_gz mod_gzc mod_zstd mod_usand mod_sqlite mod_sort mod_hash mod_http translit iconv; do case $f$ZS$SQ$HT in mod_zstd0??|mod_sqlite?0?|mod_http??0) continue;; esac; [ ! -f core/$f.c ] || $CC $CF -Wall -Wno-misleading-indentation -Wno-unused-result -DDSH_ZSTD=$ZS -DDSH_SQLITE=$SQ -DDSH_HTTP=$HT -DDSH_CRMATH=$CR '-DMBEDTLS_CONFIG_FILE=<mbedtls_config.h>' -DDSH_TLS=$HT -DCURL_STATICLIB -DDSH_CHILD=${DSH_CHILD:-1} -DDSH_EMBED=${DSH_EMBED:-1} -DHAVE_UNISTD_H -DHAVE_STDARG_H -Icore -I$LS -I$T/pcre2-10.45/src -I$T/zlib-1.3.1 -I$T/zstd-1.5.7/lib -I$T/sqlite-3.54.1 -I$MT/include -I$CU/include -c core/$f.c -o $O/$f.o || : > $O/failed & done
+for f in mods acct mod_pcre mod_jqm mod_fs mod_fs_held mod_tty mod_gz mod_gzc mod_zstd mod_usand mod_sqlite mod_sqlite_cb mod_sort mod_hash mod_http translit iconv; do case $f$ZS$SQ$HT in mod_zstd0??|mod_sqlite?0?|mod_sqlite_cb?0?|mod_http??0) continue;; esac; [ ! -f core/$f.c ] || $CC $CF -Wall -Wno-misleading-indentation -Wno-unused-result -DDSH_ZSTD=$ZS -DDSH_SQLITE=$SQ -DDSH_HTTP=$HT -DDSH_CRMATH=$CR '-DMBEDTLS_CONFIG_FILE=<mbedtls_config.h>' -DDSH_TLS=$HT -DCURL_STATICLIB -DDSH_CHILD=${DSH_CHILD:-1} -DDSH_EMBED=${DSH_EMBED:-1} -DHAVE_UNISTD_H -DHAVE_STDARG_H -Icore -I$LS -I$T/pcre2-10.45/src -I$T/zlib-1.3.1 -I$T/zstd-1.5.7/lib -I$T/sqlite-3.54.1 -I$MT/include -I$CU/include -c core/$f.c -o $O/$f.o || : > $O/failed & done
 wait
 [ ! -e $O/failed ] || { echo "build: a compile step failed" >&2; exit 1; }
 # the symbol gates (core/gate.lua reads the objects itself): no writable process-global data and no imports that act on
@@ -124,8 +131,15 @@ if [ "${SIZE:-1}" != 0 ] && [ -z "$*${V:-}" ] && [ "$OPT" = "-O2 -g" ] && [ "$HO
 # The compatibility names (bash, make ...) are made only on request: dialectsh --install-links DIR (build/bash: the test
 # scripts make it)
 NEW="$O/dialectsh-sh $O/dialectsh-bash $O/dialectsh-make $O/dialectsh-just $O/dialectsh-ninja $O/dialectsh-jq $O/dialectsh-task $O/dialectsh-nu $O/dialectsh-zsh"
-# dialectsh-python: the experimental python frontend, which a release build does not embed (core/embed.lst)
-[ $REL != 0 ] || NEW="$NEW $O/dialectsh-python"
+# dialectsh-python: the experimental python frontend
+NEW="$NEW $O/dialectsh-python"
 OLD="$O/dsh-sh $O/dsh-dsh $O/dsh-make $O/dsh-just"
 $F rm $O/dsh-lsh
-if [ $REL = 0 ]; then $F ln $O/dsh $O/dialectsh $NEW $OLD; else $F rm $O/dsh $OLD $O/dialectsh-python; $F ln $O/dialectsh $NEW; fi
+if [ $REL = 0 ]; then $F ln $O/dsh $O/dialectsh $NEW $OLD; else $F rm $O/dsh $OLD; $F ln $O/dialectsh $NEW; fi
+# Development binaries share the live ../lib tree. Record the exclusion
+# beside the binary so different build variants can coexist.
+if [ "$REL" = 0 ] && [ "${DSH_PYEXT:-1}" = 0 ]; then
+  : > "$O/no-pyext"
+else
+  $F rm "$O/no-pyext"
+fi

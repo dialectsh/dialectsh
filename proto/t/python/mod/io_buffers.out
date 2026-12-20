@@ -1,0 +1,7 @@
+locked
+2 bytearray(b'aZ') b'c' b'aZc'
+True True True 5
+b'caf\xc3\xa9\r\n'
+'café\r\n' True
+False True True True
+('\r', '\n', '\r\n') 'a\nb\nc\n'

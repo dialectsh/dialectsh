@@ -1,0 +1,7 @@
+a ['é&', 'tail'] ['r', 'a', 'b', 'a']
+[('x', '2')] 2
+b'<r><a x="1">&#233;&amp;<b />tail</a><a x="2" /><c id="3">ok&gt;</c></r>'
+b'<?xml version=\'1.0\' encoding=\'utf-8\'?>\n<r><a x="1">\xc3\xa9&amp;<b />tail</a><a x="2" /><c id="3">ok&gt;</c></r>'
+[('start', 'r'), ('start', 'a'), ('start', 'b'), ('end', 'b'), ('end', 'a'), ('start', 'a'), ('end', 'a'), ('end', 'r')]
+é&
+<item x="x"></item>

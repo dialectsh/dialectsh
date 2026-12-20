@@ -30,7 +30,10 @@ return function(T)
     if c < 0x300 then return 1 end
     local t = wtable()
     if not t then
-      if c >= 0x1100 and (c <= 0x115F or (c >= 0x2E80 and c <= 0xA4CF) or (c >= 0xAC00 and c <= 0xD7A3) or (c >= 0xF900 and c <= 0xFAFF) or (c >= 0xFF00 and c <= 0xFF60) or (c >= 0xFFE0 and c <= 0xFFE6) or (c >= 0x1F300 and c <= 0x1FAFF) or (c >= 0x20000 and c <= 0x3FFFD) or c == 0x274E) then return 2 end
+      if c >= 0x1100 and (c <= 0x115F or (c >= 0x2E80 and c <= 0xA4CF) or (c >= 0xAC00 and c <= 0xD7A3) or (c >= 0xF900 and c <= 0xFAFF) or (c >= 0xFF00
+          and c <= 0xFF60) or (c >= 0xFFE0 and c <= 0xFFE6) or (c >= 0x1F300 and c <= 0x1FAFF) or (c >= 0x20000 and c <= 0x3FFFD) or c == 0x274E) then
+        return 2
+      end
       return 1
     end
     local lo, hi = 1, #t
@@ -70,7 +73,8 @@ return function(T)
     return (n < 0 and "-" or "") .. (tenths // 10) .. "." .. (tenths % 10) .. " " .. UNITS[u]
   end
   F.fsize = fsize
-  local DUR = {{"wk", 604800 * 10 ^ 9 // 1}, {"day", 86400 * 10 ^ 9 // 1}, {"hr", 3600 * 10 ^ 9 // 1}, {"min", 60 * 10 ^ 9 // 1}, {"sec", 10 ^ 9 // 1}, {"ms", 10 ^ 6 // 1}, {"µs", 1000}, {"ns", 1}}
+  local DUR = {{"wk", 604800 * 10 ^ 9 // 1}, {"day", 86400 * 10 ^ 9 // 1}, {"hr", 3600 * 10 ^ 9 // 1}, {"min", 60 * 10 ^ 9 // 1}, {"sec", 10 ^ 9 // 1},
+      {"ms", 10 ^ 6 // 1}, {"µs", 1000}, {"ns", 1}}
   for _, u in ipairs(DUR) do u[2] = math.tointeger(u[2]) end
   local function dur(n)
     if n == 0 then return "0sec" end
@@ -110,7 +114,17 @@ return function(T)
     if v.n == 0 then return false end
     local k1 = type(v[1]) == "table" and v[1].t == "rec" and v[1].k
     if not k1 then return false end
-    for i = 2, v.n do local r = v[i] if type(r) ~= "table" or r.t ~= "rec" or #r.k ~= #k1 then return false end for q = 1, #k1 do if r.k[q] ~= k1[q] then return false end end end
+    for i = 2, v.n do
+      local r = v[i]
+      if type(r) ~= "table" or r.t ~= "rec" or #r.k ~= #k1 then
+        return false
+      end
+      for q = 1, #k1 do
+        if r.k[q] ~= k1[q] then
+          return false
+        end
+      end
+    end
     return true
   end
   -- F.cell(v, ty, opts) -> text, right-aligned
@@ -173,7 +187,16 @@ return function(T)
   end
 
   -- the box -------------------------------------------------------------------------------------------------------
-  local function lines(s) if not s:find("\n", 1, true) then return {s} end local o = {} for l in (s .. "\n"):gmatch("(.-)\r?\n") do o[#o + 1] = l end return o end
+  local function lines(s)
+    if not s:find("\n", 1, true) then
+      return {s}
+    end
+    local o = {}
+    for l in (s .. "\n"):gmatch("(.-)\r?\n") do
+      o[#o + 1] = l
+    end
+    return o
+  end
   function F.box(head, rows, opts)
     opts = opts or {}
     local cmax = opts.cellmax or F.CELLMAX
@@ -213,7 +236,10 @@ return function(T)
       if total() > W then
         local nat = {} for j = 1, nc do nat[j] = w[j] end
         if opts.kv then
-          if nc ~= 2 or W - w[1] - 7 < math.min(w[2], 10) then error({tstore = "wrap", msg = "unsupported: a record wider than " .. W .. " columns whose keys take most of the width (nu's layout of it is not matched)"}, 0) end
+          if nc ~= 2 or W - w[1] - 7 < math.min(w[2], 10) then
+            error({tstore = "wrap", msg = "unsupported: a record wider than " .. W
+                .. " columns whose keys take most of the width (nu's layout of it is not matched)"}, 0)
+          end
           w[2] = W - w[1] - 7
         else
           local function fits(k, trail) local n = 1 for j = 1, k do n = n + math.min(w[j], 10) + 3 end if trail then n = n + 6 end return n <= W end
@@ -234,7 +260,15 @@ return function(T)
         for j = 1, nc do
           if w[j] < nat[j] then
             local function wrapcell(ls, what)
-              if #ls > 1 then for _, l in ipairs(ls) do if width(l) > w[j] then error({tstore = "wrap", msg = "unsupported: wrapping a multi-line " .. what .. " to fit " .. W .. " columns (nu's wrapping of embedded newlines is not matched)"}, 0) end end return ls end
+              if #ls > 1 then
+                for _, l in ipairs(ls) do
+                  if width(l) > w[j] then
+                    error({tstore = "wrap", msg = "unsupported: wrapping a multi-line " .. what .. " to fit " .. W
+                        .. " columns (nu's wrapping of embedded newlines is not matched)"}, 0)
+                  end
+                end
+                return ls
+              end
               return F.wrap(ls[1], w[j])
             end
             hl[j] = wrapcell({ht[j]}, "column title")
@@ -285,7 +319,9 @@ return function(T)
     local from, nrows = opts.from or 0, math.min(opts.rows or F.PAGE, F.MAXROWS)
     if type(x) == "table" and x.t == "rec" then
       local rows = {}
-      for i, k in ipairs(x.k) do local t = F.cell(x.v[k], nil, opts) rows[i] = {{(opts.expand and type(x.v[k]) == "table" and t:find("^╭") and "\n" or "") .. k}, {t, false}} end
+      for i, k in ipairs(x.k) do
+        local t = F.cell(x.v[k], nil, opts) rows[i] = {{(opts.expand and type(x.v[k]) == "table" and t:find("^╭") and "\n" or "") .. k}, {t, false}}
+      end
       return F.box(nil, rows, {cellmax = opts.cellmax, width = opts.width, wrap = opts.wrap, kv = true}), {from = 0, shown = #rows, more = false}
     end
     if type(x) == "table" and x.t == "list" then
@@ -295,7 +331,8 @@ return function(T)
         local page = {t = "list", n = 0}
         for i = from + 1, stop do page.n = page.n + 1 page[page.n] = x[i] end
         local tb = P.fromrecords(page)
-        local s, info = F.render(tb, {from = 0, rows = nrows, now = opts.now, width = opts.width, wrap = opts.wrap, cellmax = opts.cellmax, index = opts.index, base = from, expand = opts.expand})
+        local s, info = F.render(tb, {from = 0, rows = nrows, now = opts.now, width = opts.width, wrap = opts.wrap, cellmax = opts.cellmax,
+            index = opts.index, base = from, expand = opts.expand})
         info.from, info.more = from, stop < x.n
         return s, info
       end

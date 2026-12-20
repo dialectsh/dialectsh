@@ -1,0 +1,3 @@
+dbm.dumb
+2 b'value' b'\x00' True
+readonly

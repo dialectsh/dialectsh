@@ -67,6 +67,10 @@ void get_optflags(void);
 #define DIRTREE_STATLESS   128
 // Don't look at any more files in this directory.
 #define DIRTREE_ABORT      256
+// dialectsh: with COMEAGAIN, call again also when the directory could not be
+// opened or read (its dirfd then -1), so the callback can close what it opened
+// for the second call (cp's destination directory)
+#define DIRTREE_FAILAGAIN  512
 
 #define DIRTREE_ABORTVAL ((struct dirtree *)1)
 
@@ -76,8 +80,18 @@ struct dirtree {
   char *symlink;
   int dirfd;
   struct stat st;
+  // dialectsh: the device and inode of the directory dirfd was opened on, so
+  // the walk can open it again after closing it (dirtree.c, DIRTREE_FDKEEP);
+  // fino 0: not opened by the walk itself
+  dev_t fdev;
+  ino_t fino;
+  // dialectsh: beside extra, for the user (cp: the destination directory)
+  dev_t xdev;
+  ino_t xino;
   char again, name[];
 };
+// dialectsh: dirfd of a directory the walk closed to stay within its budget
+#define DIRTREE_CLOSED (-2)
 
 int isdotdot(char *name);
 struct dirtree *dirtree_add_node(struct dirtree *p, char *name, int flags);

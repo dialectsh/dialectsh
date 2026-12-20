@@ -1,0 +1,7 @@
+(b'12345678'
+ b'90')
+bytearray(b'\x00\x01\x02\x03'
+          b'\x04\x05\x06\x07'
+          b'\x08\t\n')
+[b'longer s'
+ b'tring']

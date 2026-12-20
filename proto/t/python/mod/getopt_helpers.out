@@ -1,0 +1,4 @@
+(True, 'value') True
+([('-x', 'item')], ['-y'])
+([('--value', '3')], [])
+bad

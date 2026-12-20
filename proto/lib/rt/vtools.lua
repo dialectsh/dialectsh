@@ -147,7 +147,10 @@ local function srcdest(S, a, who, f)
   end
   if #list > 1 then
     local st = vp.stat(dest)
-    if not st or st.type ~= "d" then fail("nu::shell::error", who.."-error-"..(who == "cp" and "target-not-directory" or "not-directory"), who.."-error-"..(who == "cp" and "target-not-directory" or "not-directory")) end
+    if not st or st.type ~= "d" then
+      fail("nu::shell::error", who.."-error-"..(who == "cp" and "target-not-directory" or "not-directory"),
+          who.."-error-"..(who == "cp" and "target-not-directory" or "not-directory"))
+    end
   end
   local ps = paths(list)
   ps[#ps + 1] = dest
@@ -155,7 +158,8 @@ local function srcdest(S, a, who, f)
 end
 -- (a tree keeps its symbolic links, a link named as a source is followed, as in nu; -p is nu's progress bar, not
 -- shown here)
-def("cp", {rest="glob", flags={recursive={short="r"}, ["no-clobber"]={short="n"}, update={short="u"}, force={short="f"}, progress={short="p"}}, out="none"}, function(S, inp, a, f)
+def("cp", {rest="glob", flags={recursive={short="r"}, ["no-clobber"]={short="n"}, update={short="u"}, force={short="f"}, progress={short="p"}},
+    out="none"}, function(S, inp, a, f)
   local ps = srcdest(S, a, "cp", f)
   local argv = {"cp"}
   if f.recursive then argv[#argv + 1] = "-r" end
@@ -182,7 +186,9 @@ local ISODATE = {"^%d%d%d%d%-%d%d%-%d%d$", "^%d%d%d%d%-%d%d%-%d%d[T ]%d%d:%d%d$"
 def("touch", {rest="glob", flags={access={short="a"}, modified={short="m"}, ["no-create"]={short="c"}, ["no-deref"]={short="s"},
     reference={short="r", val="any"}, timestamp={short="t", val="any"}, date={short="d", val="any"}}, out="none"}, function(S, inp, a, f)
   if #a == 0 then missing("requires file paths") end
-  local list = expand(S, a, function(p) fail("nu::shell::error", "No matches found for glob "..p, "No matches found for glob", "Use quotes if you want to create a file named "..p) end)
+  local list = expand(S, a, function(p)
+    fail("nu::shell::error", "No matches found for glob "..p, "No matches found for glob", "Use quotes if you want to create a file named "..p)
+  end)
   local argv = {"touch"}
   if f.access then argv[#argv + 1] = "-a" end
   if f.modified then argv[#argv + 1] = "-m" end
@@ -213,7 +219,8 @@ def("touch", {rest="glob", flags={access={short="a"}, modified={short="m"}, ["no
 end)
 
 -- mktemp: the path it made, absolute; --dry makes none -----------------------------------------------------------------
-def("mktemp", {pos={"any"}, flags={["tmpdir-path"]={short="p", val="any"}, tmpdir={short="t"}, directory={short="d"}, dry={}}, out="value"}, function(S, inp, a, f)
+def("mktemp", {pos={"any"}, flags={["tmpdir-path"]={short="p", val="any"}, tmpdir={short="t"}, directory={short="d"}, dry={}}, out="value"}, function(S,
+    inp, a, f)
   local t = a[1]
   if t ~= nil and t ~= NULL then
     if type(t) ~= "string" then N.noconv(t, "string") end

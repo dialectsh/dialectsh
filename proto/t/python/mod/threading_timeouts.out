@@ -1,0 +1,14 @@
+blocked True True
+False
+True
+False
+False
+invalid
+False
+bounded
+True
+False
+False
+False
+False
+[('oops', 'ValueError')]

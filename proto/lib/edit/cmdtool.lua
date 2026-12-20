@@ -3,9 +3,11 @@
 -- Positions come from the compiler itself (fe_dsh.prompttool); there is no second grammar.
 local M = {}
 local sub, find, match = string.sub, string.find, string.match
-local CLASS = {kw = "keyword", num = "number", str = "string", sq = "string", dq = "string", var = "variable", interp = "interp", redir = "redirect", pipe = "operator", open = "interp", close = "interp",
+local CLASS = {kw = "keyword", num = "number", str = "string", sq = "string", dq = "string", var = "variable", interp = "interp", redir = "redirect",
+    pipe = "operator", open = "interp", close = "interp",
   -- what block languages say inside their blocks (sql, json, sh): already the theme's names
-  keyword = "keyword", comment = "comment", string = "string", number = "number", assign = "assign", option = "option", operator = "operator", sqlq = "variable", escape = "escape", pattern = "pattern"}
+  keyword = "keyword", comment = "comment", string = "string", number = "number", assign = "assign", option = "option", operator = "operator",
+      sqlq = "variable", escape = "escape", pattern = "pattern"}
 local KNOWNLUA = "keyword"
 
 -- fe = the frontend; session = {globals, exports}
@@ -18,9 +20,18 @@ function M.scan(fe, src, cur, session)
     elseif x[1] == "cmd" and x[4] then names[#names + 1] = {kind = "command", text = x[4], a = x[2], b = x[3], touched = cur >= x[2] and cur <= x[3] + 1}
     elseif x[1] == "word" and x[4] and x[4].text then names[#names + 1] = {kind = "path", text = x[4].text, a = x[2], b = x[3]} end
   end
-  for _, d in ipairs(soft) do local e = match(src, "^[$]?[{]?[%a_][%w_]*()", d[1]) if e and not (cur >= d[1] and cur <= e) then spans[#spans + 1] = {"error", d[1], e - 1} end end
+  for _, d in ipairs(soft) do
+    local e = match(src, "^[$]?[{]?[%a_][%w_]*()", d[1])
+    if e and not (cur >= d[1] and cur <= e) then
+      spans[#spans + 1] = {"error", d[1], e - 1}
+    end
+  end
   -- the token that stopped the compiler; not while the cursor is at it
-  if err and not err.eof and err.pos and err.pos <= #src then local e = match(src, "^[%w_]+()", err.pos) or err.pos + 1 if not (cur >= err.pos and cur <= e) then spans[#spans + 1] = {"error", err.pos, e - 1} end
+  if err and not err.eof and err.pos and err.pos <= #src then
+    local e = match(src, "^[%w_]+()", err.pos) or err.pos + 1
+    if not (cur >= err.pos and cur <= e) then
+      spans[#spans + 1] = {"error", err.pos, e - 1}
+    end
     for p, w in src:gmatch("()([%a_][%w_]*)", err.pos) do if fe.keywords[w] and p > err.pos then spans[#spans + 1] = {"keyword", p, p + #w - 1} end end end
   for i = #spans, 1, -1 do local s = spans[i] if s[2] < 1 or s[3] > #src or s[2] > s[3] then table.remove(spans, i) end end
   return {spans = spans, names = names, ctx = M.context(fe, src, cur, session), err = err, soft = soft} end
@@ -58,14 +69,22 @@ function M.context(fe, src, cur, session)
     local first = at or cur
     if redir and at and at > redir and find(sub(pre, redir + 1, at - 1), "^%s*$") then else if at then redir = nil end end
     local raw = sub(pre, first)
-    local v = match(raw, "%$([%a_]?[%w_]*)$") if v and not match(raw, "\\%$[%w_]*$") then return {kind = "variable", first = cur - #v, last = cur - 1, prefix = v} end
+    local v = match(raw, "%$([%a_]?[%w_]*)$")
+    if v and not match(raw, "\\%$[%w_]*$") then local open = match(raw, '^"') and not find(raw, '"', 2, true) or nil
+      return {kind = "variable", first = cur - #v, last = cur - 1, prefix = v, open = open} end
     local text, quote = plain(raw)
     if not text then return nil end
     if #words == 0 and match(raw, "^[%a_][%w_]*=") and not redir then return nil end
-    return {kind = "word", pos = redir and "redirect" or #words == 0 and "command" or "arg", words = words, prefix = text, first = first, last = cur - 1, quote = quote}
+    return {kind = "word", pos = redir and "redirect" or #words == 0 and "command" or "arg", words = words, prefix = text, first = first,
+        last = cur - 1, quote = quote}
   end
   if err and err.code == "E1" and not match(pre, "%${[^}]*$") then return nil end -- inside an unfinished string or comment
-  if word ~= "" then local l = ev[#ev] if not (l and l[3] == #pre) and not (err and err.pos and err.pos <= #pre and err.pos >= #pre - #word + 1) then return nil end end -- a comment
+  if word ~= "" then
+    local l = ev[#ev]
+    if not (l and l[3] == #pre) and not (err and err.pos and err.pos <= #pre and err.pos >= #pre - #word + 1) then
+      return nil
+    end
+  end -- a comment
   return {kind = "lua", first = cur - #word, last = cur - 1, prefix = word, method = match(pre, "%)%s*:([%a_]*)$") ~= nil}
 end
 

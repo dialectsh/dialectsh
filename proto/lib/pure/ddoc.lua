@@ -23,7 +23,14 @@ return function(M)
   -- compares only with one of its own kind, by its fields. The fields are read from the text when first asked for
   local DTM = {__name = "DateTime"}
   local DTI = setmetatable({}, {__mode = "v"})
-  local function datetime(t) t = t:gsub("^(%d%d%d%d%-%d%d%-%d%d)[ tT]", "%1T") t = t:gsub("^(%d%d%d%d%-.*%d)z$", "%1Z") local o = DTI[t] if not o then o = setmetatable({t = t}, DTM) DTI[t] = o end return o end
+  local function datetime(t)
+    t = t:gsub("^(%d%d%d%d%-%d%d%-%d%d)[ tT]", "%1T") t = t:gsub("^(%d%d%d%d%-.*%d)z$", "%1Z")
+    local o = DTI[t]
+    if not o then
+      o = setmetatable({t = t}, DTM) DTI[t] = o
+    end
+    return o
+  end
   local function isdt(x) return getmetatable(x) == DTM end
   -- days since 1970-01-01 of a date of the proleptic Gregorian calendar, and back (H. Hinnant's algorithms)
   local function days(y, m, d)
@@ -61,7 +68,9 @@ return function(M)
     local s = days(tonumber(y), tonumber(mo), tonumber(d)) * 86400 + secs
     if zone == "" then o.k = "ldt" o.s = s o.ns = ns return o end
     local off = 0
-    if not find(zone, "^[Zz]$") then local sg, oh, om = match(zone, "^([+-])(%d%d):(%d%d)$") off = (tonumber(oh) * 3600 + tonumber(om) * 60) * (sg == "-" and -1 or 1) end
+    if not find(zone, "^[Zz]$") then
+      local sg, oh, om = match(zone, "^([+-])(%d%d):(%d%d)$") off = (tonumber(oh) * 3600 + tonumber(om) * 60) * (sg == "-" and -1 or 1)
+    end
     o.k = "dt" o.s = s - off o.ns = ns o.off = off return o end
   local function two(n) return (n < 10 and "0" or "") .. n end
   -- the canonical text (spec/16 §15.5): RFC 3339, the fraction only when it is not zero (up to nine digits), Z for
@@ -88,13 +97,19 @@ return function(M)
   -- a DateTime as a cell: one with an offset only
   local function tocell(o, what)
     fields(o)
-    if o.k ~= "dt" then fail((what or "a cell") .. ": the DateTime " .. o.t .. " is " .. KINDNAME[o.k] .. " (no offset), which a table cell cannot hold; write dt.toString() for its text, or give it an offset") end
+    if o.k ~= "dt" then
+      fail((what or "a cell") .. ": the DateTime " .. o.t .. " is " .. KINDNAME[o.k]
+          .. " (no offset), which a table cell cannot hold; write dt.toString() for its text, or give it an offset")
+    end
     return {t = "date", s = o.s, ns = o.ns, off = o.off} end
   -- -1, 0, 1 by the instant, or by the fields of two local values of one kind; another mix is an error
   local function dcmp(a, b, op)
     fields(a) fields(b)
     if a.k ~= b.k then
-      if a.k == "dt" or b.k == "dt" then fail(op .. " compares " .. a.t .. " (" .. KINDNAME[a.k] .. ") with " .. b.t .. " (" .. KINDNAME[b.k] .. "): a local value cannot be compared with an instant; give both an offset") end
+      if a.k == "dt" or b.k == "dt" then
+        fail(op .. " compares " .. a.t .. " (" .. KINDNAME[a.k] .. ") with " .. b.t .. " (" .. KINDNAME[b.k]
+            .. "): a local value cannot be compared with an instant; give both an offset")
+      end
       fail(op .. " compares " .. a.t .. " (" .. KINDNAME[a.k] .. ") with " .. b.t .. " (" .. KINDNAME[b.k] .. "), two different kinds") end
     if a.s ~= b.s then return a.s < b.s and -1 or 1 end
     if a.ns ~= b.ns then return a.ns < b.ns and -1 or 1 end
@@ -112,7 +127,10 @@ return function(M)
     return i end
   local function shift(o, n, what)
     fields(o)
-    if o.k == "date" or o.k == "time" then fail(what .. ": " .. o.t .. " is " .. KINDNAME[o.k] .. "; seconds are added to a date-time (" .. (o.k == "date" and o.t .. "T00:00:00Z" or "2027-01-01T" .. o.t .. "Z") .. ")") end
+    if o.k == "date" or o.k == "time" then
+      fail(what .. ": " .. o.t .. " is " .. KINDNAME[o.k] .. "; seconds are added to a date-time (" .. (o.k == "date" and o.t
+          .. "T00:00:00Z" or "2027-01-01T" .. o.t .. "Z") .. ")")
+    end
     local s, ns = o.s + n // 1000000000, o.ns + n % 1000000000
     if ns >= 1000000000 then s = s + 1 ns = ns - 1000000000 end
     return make(o.k, s, ns, o.off) end
@@ -128,15 +146,24 @@ return function(M)
       ns = function(o)
         nolocal(o, "ns", "; dt.ns is the nanoseconds since the epoch, as toEpoch() reads its seconds")
         local v = (o.s <= 4611686017 and o.s >= -4611686018) and o.s * 1000000000 + o.ns
-        if not v or not M.isint(v) then fail("ns: " .. o.t .. " is past the nanoseconds an Int holds (the years 1823 to 2116); use toEpoch() for its seconds") end
+        if not v or not M.isint(v) then
+          fail("ns: " .. o.t .. " is past the nanoseconds an Int holds (the years 1823 to 2116); use toEpoch() for its seconds")
+        end
         return v end},
     m = {toEpoch = function(o)
       if not find(o.t, "T") then fail("toEpoch: " .. o.t .. " is a date without a time; write \"" .. o.t .. "T00:00:00Z\".toEpoch()") end
-      if not find(o.t, "[Zz]$") and not find(o.t, "[+-]%d%d:%d%d$") then fail("toEpoch: " .. o.t .. " is a local date-time (no offset); \"" .. o.t .. "\".toEpochLocal(…) reads local time, or add Z for UTC") end
+      if not find(o.t, "[Zz]$") and not find(o.t, "[+-]%d%d:%d%d$") then
+        fail("toEpoch: " .. o.t .. " is a local date-time (no offset); \"" .. o.t .. "\".toEpochLocal(…) reads local time, or add Z for UTC")
+      end
       return M.SM.toEpoch(o.t) end},
     arity = {toEpoch = 0},
     eq = function(a, b) return isdt(b) and dcmp(a, b, "'=='") == 0 end,
-    cmp = function(a, b, op) if not isdt(b) then fail("'" .. op .. "' compares two numbers, two strings or two DateTimes, not a DateTime and " .. M.kind(b)) end return dcmp(a, b, "'" .. op .. "'") end,
+    cmp = function(a, b, op)
+      if not isdt(b) then
+        fail("'" .. op .. "' compares two numbers, two strings or two DateTimes, not a DateTime and " .. M.kind(b))
+      end
+      return dcmp(a, b, "'" .. op .. "'")
+    end,
     add = function(a, b) return shift(a, nanos(b, "'+'"), "'+'") end,
     sub = function(a, b) if isdt(b) then return diff(a, b) end return shift(a, -nanos(b, "'-'"), "'-'") end,
     cross = function(o) return {Dt = o.t} end})
@@ -173,7 +200,9 @@ return function(M)
     B.unsup = function(w, l) M.pfail("yaml", what .. ": line " .. l .. ": YAML " .. w .. " are not read; write plain YAML") end
     B.num = spans and numtok or function(t, x, big)
       if big then M.pfail("yaml", what .. ": " .. M.bigint(t, "yaml")) end
-      if x == math.huge or x == -math.huge then M.pfail("yaml", what .. ": the number " .. t .. " is past a Double's range; quote it to keep it as text, or write .inf") end
+      if x == math.huge or x == -math.huge then
+        M.pfail("yaml", what .. ": the number " .. t .. " is past a Double's range; quote it to keep it as text, or write .inf")
+      end
       return number("yaml", what, t, x) end
     -- 0644, 01234, 012.5: YAML 1.2 reads 644, YAML 1.1 the octal 420, a ZIP code wants the text; dialectsh refuses to
     -- guess unless the script says which (leadingZero = "text", "octal" or "decimal").
@@ -185,7 +214,12 @@ return function(M)
       if lz == "octal" and int and not t:find("[89]") then local sg, d = t:match("^([-+]?)0*(%d-)$")
         local n = #d > 21 and 2.0^63 or (tonumber(d, 8) or 0) return true, number("yaml", what, t, sg == "-" and -n or n) end
       if lz == "octal" then return false, t .. " is not an octal integer (leadingZero = \"octal\"); quote it for text" end
-      return false, t .. " has a leading zero, which YAML readers take differently (" .. (int and "the integer " .. t:gsub("^([-+]?)0+(%d)", "%1%2") .. ", or octal" or "the number " .. t:gsub("^([-+]?)0+(%d)", "%1%2") .. ", or text") .. "); quote it for text (\"" .. t .. "\")" .. (int and ", or write 0o" .. t:gsub("^[-+]?0+", "") .. " for octal" or "") .. "; for a file you do not own: parseYaml(leadingZero = \"text\"), \"octal\" or \"decimal\"" end end
+      return false, t .. " has a leading zero, which YAML readers take differently (" .. (int and "the integer " .. t:gsub("^([-+]?)0+(%d)", "%1%2")
+          .. ", or octal" or "the number " .. t:gsub("^([-+]?)0+(%d)", "%1%2") .. ", or text") .. "); quote it for text (\"" .. t .. "\")"
+          .. (int and ", or write 0o" .. t:gsub("^[-+]?0+", "") .. " for octal" or "")
+          .. "; for a file you do not own: parseYaml(leadingZero = \"text\"), \"octal\" or \"decimal\""
+    end
+  end
     B.key = function(v, raw, quoted)
       if quoted then return v end
       if raw then return raw end
@@ -210,7 +244,9 @@ return function(M)
   -- DateTime(text): a TOML date, time or date-time (RFC 3339 shapes, with or without an offset), checked
   function R.DateTime(t, ...)
     if select("#", ...) > 0 or type(t) ~= "string" then fail("DateTime takes one text: DateTime(\"2027-01-01T00:00:00Z\")") end
-    if not TT.dtvalid(t) then fail("DateTime: '" .. t .. "' is not a date (2027-01-01), a time (12:30:00) or a date-time (2027-01-01T12:30:00Z, an offset optional)") end
+    if not TT.dtvalid(t) then
+      fail("DateTime: '" .. t .. "' is not a date (2027-01-01), a time (12:30:00) or a date-time (2027-01-01T12:30:00Z, an offset optional)")
+    end
     return datetime(t) end
   -- a UTF-8 byte order mark (files saved on Windows) is not part of the text
   local function nobom(s) if sub(s, 1, 3) == "\239\187\191" then return sub(s, 4) end return s end
@@ -219,7 +255,9 @@ return function(M)
   local function lzopt(o, what)
     if o ~= nil and getmetatable(o) ~= M.NBOX then fail(what .. " takes options by name: " .. what .. "(leadingZero = \"text\")") end
     local lz = o and o.leadingZero
-    if lz ~= nil and lz ~= "text" and lz ~= "octal" and lz ~= "decimal" then fail(what .. ": leadingZero is \"text\", \"octal\" or \"decimal\", not " .. M.str(lz)) end
+    if lz ~= nil and lz ~= "text" and lz ~= "octal" and lz ~= "decimal" then
+      fail(what .. ": leadingZero is \"text\", \"octal\" or \"decimal\", not " .. M.str(lz))
+    end
     return lz end
   function R.parseYamlAll(s, o)
     text(s, "parseYamlAll")
@@ -237,14 +275,22 @@ return function(M)
   -- writing ---------------------------------------------------------------------------------------
   local function numtext(v, what)
     if mtype(v) == "integer" and M.isint(v) then return tostring(v) end
-    if M.israt(v) then if not M.finite(v) then fail(what .. ": " .. M.numstr(v) .. " has no decimal form; round it: x.decimal(n), or x.toDouble()") end return M.numstr(v) end
+    if M.israt(v) then
+      if not M.finite(v) then
+        fail(what .. ": " .. M.numstr(v) .. " has no decimal form; round it: x.decimal(n), or x.toDouble()")
+      end
+      return M.numstr(v)
+    end
     local s = M.numstr(v) s = s:gsub("E", "e"):gsub("e(%d)", "e+%1")
     if find(s, "e") and not find(s, "%.") then s = s:gsub("e", ".0e") end
     return s end
   local function lossy(v, o, what, form)
     if o and o.lossy ~= nil and type(o.lossy) ~= "boolean" then fail(what .. ": lossy is true or false") end
     if COMMENTED[v] and not (o and o.lossy) then
-      fail(what .. ": the value was read from text with comments, which " .. what .. "() would drop; edit the text with " .. form .. "(q, v) to keep them, or write " .. what .. "(lossy = true)") end end
+      fail(what .. ": the value was read from text with comments, which " .. what .. "() would drop; edit the text with " .. form
+          .. "(q, v) to keep them, or write " .. what .. "(lossy = true)")
+    end
+  end
   local function opts(what, names, ...)
     if select("#", ...) == 0 then return {} end
     local o = select(select("#", ...), ...)
@@ -273,7 +319,9 @@ return function(M)
         if x ~= x then return ".nan" elseif x == math.huge then return ".inf" elseif x == -math.huge then return "-.inf" end
         return numtext(x, "toYaml") end
       if isdt(x) then return x.t end
-      fail("toYaml: " .. M.kind(x) .. " cannot be YAML" .. (M.objects[getmetatable(x)] and M.objects[getmetatable(x)].name == "Bytes" and "; write b.toBase64()" or "")) end
+      fail("toYaml: " .. M.kind(x) .. " cannot be YAML" .. (M.objects[getmetatable(x)] and M.objects[getmetatable(x)].name == "Bytes"
+          and "; write b.toBase64()" or ""))
+    end
     return utftext(YT.write(v, A), "toYaml") end
   -- several documents: each written by toYaml, with --- between them
   function R.toYamlAll(l, ...)
@@ -285,7 +333,14 @@ return function(M)
     lossy(v, o, "toToml", "tomlSet")
     if getmetatable(v) ~= MAP then fail("toToml: TOML's top level is a table, so toToml takes a map, not " .. M.kind(v)) end
     local A = {kind = kindof, len = function(l) return M.tolist(l).n end, at = function(l, i) return M.tolist(l)[i] end,
-      keys = function(m) for _, k in ipairs(m.k) do if type(k) ~= "string" then fail("toToml: TOML keys are text, and " .. M.str(k) .. " is " .. M.kind(k) .. "; convert the keys first") end end return m.k end,
+      keys = function(m)
+        for _, k in ipairs(m.k) do
+          if type(k) ~= "string" then
+            fail("toToml: TOML keys are text, and " .. M.str(k) .. " is " .. M.kind(k) .. "; convert the keys first")
+          end
+        end
+        return m.k
+      end,
       get = function(m, k) return m.v[k] end, fail = function(m) fail("toToml: " .. m) end, typeof = M.kind, max = M.MAXSTR}
     A.scalar = function(x)
       if x == nil then fail("toToml: TOML has no null; leave the key out") end
@@ -320,10 +375,13 @@ return function(M)
         name = YT.rtrim(sub(name, match(name, "^[ \t]*()")))
         if o.i[name] then M.pfail("ini", "parseIni: line " .. ln .. ": the section [" .. name .. "] is given twice") end
         cur = newmap() mput(o, name, cur)
-      elseif find(line, "^[ \t]") and cur ~= nil then M.pfail("ini", "parseIni: line " .. ln .. ": an indented line (a continuation) is not read; put the value on one line")
+    elseif find(line, "^[ \t]") and cur ~= nil then
+      M.pfail("ini", "parseIni: line " .. ln .. ": an indented line (a continuation) is not read; put the value on one line")
       else
         local eq = find(t, "=", 1, true)
-        if not eq then M.pfail("ini", "parseIni: line " .. ln .. ": '" .. (#t > 40 and sub(t, 1, 37) .. "..." or t) .. "' is not key = value, a [section] or a comment") end
+        if not eq then
+          M.pfail("ini", "parseIni: line " .. ln .. ": '" .. (#t > 40 and sub(t, 1, 37) .. "..." or t) .. "' is not key = value, a [section] or a comment")
+        end
         local k, v = YT.rtrim(sub(t, 1, eq - 1)), sub(t, eq + 1) v = sub(v, match(v, "^[ \t]*()"))
         if k == "" then M.pfail("ini", "parseIni: line " .. ln .. ": a key is missing before '='") end
         if not cur then cur = newmap() mput(o, "", cur) end
@@ -339,19 +397,34 @@ return function(M)
       if type(x) == "string" then if find(x, "[\r\n]") then fail("toIni: the value at " .. where .. " has a line break; INI values are one line") end
         if find(x, "^[ \t]") or find(YT.rtrim(x), "^$") and x ~= "" then fail("toIni: the value at " .. where .. " starts with a blank, which INI drops") end
         if #YT.rtrim(x) < #x then fail("toIni: the value at " .. where .. " ends with a blank, which INI drops") end return x end
-      if M.israt(x) and not M.finite(x) then fail("toIni: the value at " .. where .. ": " .. M.numstr(x) .. " has no decimal form; round it: x.decimal(n), or x.toDouble()") end
+      if M.israt(x) and not M.finite(x) then
+        fail("toIni: the value at " .. where .. ": " .. M.numstr(x) .. " has no decimal form; round it: x.decimal(n), or x.toDouble()")
+      end
       if type(x) == "boolean" or M.isnum(x) then return M.str(x) end
       fail("toIni: the value at " .. where .. " is " .. M.kind(x) .. "; INI values are text, numbers or Booleans") end
-    local function key(k, where) if type(k) ~= "string" or k == "" or find(k, "[=\r\n%[]") or find(k, "^[;#]") or YT.rtrim(k) ~= k or find(k, "^[ \t]") then fail("toIni: " .. M.str(k) .. " cannot be an INI key (" .. where .. ")") end return k end
+    local function key(k, where)
+      if type(k) ~= "string" or k == "" or find(k, "[=\r\n%[]") or find(k, "^[;#]") or YT.rtrim(k) ~= k or find(k, "^[ \t]") then
+        fail("toIni: " .. M.str(k) .. " cannot be an INI key (" .. where .. ")")
+      end
+      return k
+    end
     local first = true
     -- each line and its newline, counted as it is made
     local size = 0
     local function put(s) size = size + #s + 1 M.room(size, "toIni") o[#o + 1] = s end
     for _, sec in ipairs(m.k) do local t = m.v[sec]
-      if getmetatable(t) ~= MAP then fail("toIni: the section " .. M.str(sec) .. " is " .. M.kind(t) .. "; each value of the top map is a map of key = value") end
+      if getmetatable(t) ~= MAP then
+        fail("toIni: the section " .. M.str(sec) .. " is " .. M.kind(t) .. "; each value of the top map is a map of key = value")
+      end
       if type(sec) ~= "string" or find(sec, "[%]\r\n]") then fail("toIni: " .. M.str(sec) .. " cannot be a section name") end
       if find(sec, "^[ \t]") or YT.rtrim(sec) ~= sec then fail("toIni: the section name \"" .. sec .. "\" starts or ends with a blank, which INI drops") end
-      if sec ~= "" then if not first then put("") end put("[" .. sec .. "]") elseif not first then fail("toIni: the section \"\" (keys before any section) must come first") end
+      if sec ~= "" then
+        if not first then
+          put("")
+        end put("[" .. sec .. "]")
+      elseif not first then
+        fail("toIni: the section \"\" (keys before any section) must come first")
+      end
       for _, k in ipairs(t.k) do put(key(k, "[" .. sec .. "]") .. " = " .. val(t.v[k], "[" .. sec .. "] " .. M.str(k))) end
       first = false end
     return concat(o, "\n") .. (#o > 0 and "\n" or "") end
@@ -374,12 +447,26 @@ return function(M)
   local XA = {kind = function(x)
       if type(x) == "string" then return "text" end
       checknode(x, "toXml")
-      if x.name == "#document" then return "doc" elseif x.name == "#comment" then return "comment" elseif x.name == "#pi" then return "pi" end return "elem" end,
+      if x.name == "#document" then
+        return "doc"
+      elseif x.name == "#comment" then
+        return "comment"
+      elseif x.name == "#pi" then
+        return "pi"
+      end
+      return "elem"
+    end,
     name = function(x) return x.name end,
     attrs = function(x) local o = {} if getmetatable(x.attrs) ~= MAP then fail("toXml: attrs of <" .. x.name .. "> is " .. M.kind(x.attrs) .. ", not a map") end
       for i, k in ipairs(x.attrs.k) do local v = x.attrs.v[k] if type(k) ~= "string" then fail("toXml: an attribute name is text") end
-        if type(v) ~= "string" then if v == nil or not (M.isnum(v) or type(v) == "boolean") then fail("toXml: the attribute " .. k .. " of <" .. x.name .. "> is " .. M.kind(v) .. "; attributes are text") end
-          if M.israt(v) and not M.finite(v) then fail("toXml: the attribute " .. k .. " of <" .. x.name .. ">: " .. M.numstr(v) .. " has no decimal form; round it: x.decimal(n), or x.toDouble()") end v = M.str(v) end
+        if type(v) ~= "string" then
+          if v == nil or not (M.isnum(v) or type(v) == "boolean") then
+            fail("toXml: the attribute " .. k .. " of <" .. x.name .. "> is " .. M.kind(v) .. "; attributes are text")
+          end
+          if M.israt(v) and not M.finite(v) then
+            fail("toXml: the attribute " .. k .. " of <" .. x.name .. ">: " .. M.numstr(v) .. " has no decimal form; round it: x.decimal(n), or x.toDouble()")
+          end v = M.str(v)
+        end
         o[i] = {k, v} end return o end,
     kids = function(x)
       if getmetatable(x.children) ~= LIST then fail("toXml: children of <" .. x.name .. "> is " .. M.kind(x.children) .. ", not a list") end
@@ -389,7 +476,17 @@ return function(M)
         if type(c) ~= "string" then checknode(c, "toXml") end
         o[i] = c end
       return o end,
-    data = function(x) if type(x) == "string" then return x end local c = x.children local t = c.n > 0 and c[1] or "" if type(t) ~= "string" then fail("toXml: a " .. x.name .. " node holds text") end return t end,
+    data = function(x)
+      if type(x) == "string" then
+        return x
+      end
+      local c = x.children
+      local t = c.n > 0 and c[1] or ""
+      if type(t) ~= "string" then
+        fail("toXml: a " .. x.name .. " node holds text")
+      end
+      return t
+    end,
     target = function(x) return M.str(x.attrs.v.target or "") end,
     decl = function(x) return x.decl end, doctype = function(x) return x.doctype end,
     fail = function(m) fail("toXml: " .. m) end, max = M.MAXSTR}
@@ -417,9 +514,20 @@ return function(M)
       if x.name == "#document" then for i = 1, x.children.n do local c = x.children[i]
         if isxml(c) and c.name:sub(1, 1) ~= "#" then if c.name == n then return c end
           fail("the document's root element is <" .. c.name .. ">, not <" .. tostring(n) .. ">: doc." .. c.name .. " is it") end end end
-      fail("XmlNode has no property '" .. tostring(n) .. "'; it has name, attrs, children and text; a child element by name is sel { ." .. tostring(n) .. " }.findAll(node)") end,
+      fail("XmlNode has no property '" .. tostring(n) .. "'; it has name, attrs, children and text; a child element by name is sel { ." .. tostring(n)
+          .. " }.findAll(node)")
+    end,
     m = {toXml = toxml, copy = function(x) return xcopy(x) end,
-      elements = function(x, n) local o = newlist() for i = 1, x.children.n do local c = x.children[i] if isxml(c) and c.name:sub(1, 1) ~= "#" and (n == nil or c.name == n) then push(o, c) end end return o end},
+      elements = function(x, n)
+        local o = newlist()
+        for i = 1, x.children.n do
+          local c = x.children[i]
+          if isxml(c) and c.name:sub(1, 1) ~= "#" and (n == nil or c.name == n) then
+            push(o, c)
+          end
+        end
+        return o
+      end},
     opts = {toXml = {"indent"}}, arity = {copy = 0, elements = 1},
     str = function(x) return x.name == "#document" and "XmlNode(#document)" or "<" .. x.name .. (x.children.n == 0 and "/>" or ">…</" .. x.name .. ">") end,
     eq = xeq, json = "; an XmlNode is not JSON: write sel { … }.findAll(node) for the values, or toXml()"})
@@ -440,7 +548,15 @@ return function(M)
         local c = newlist() for _, k in ipairs(kids) do push(c, k) end return node(name, a, c) end,
       comment = function(t) local a = newmap() a.data = nil local c = newlist() push(c, t) return node("#comment", a, c) end,
       pi = function(t, d) local a = newmap() a.data = nil mput(a, "target", t) local c = newlist() push(c, d) return node("#pi", a, c) end,
-      doc = function(kids, decl, doctype) local a = newmap() a.data = nil local c = newlist() for _, k in ipairs(kids) do push(c, k) end local n = node("#document", a, c) n.decl, n.doctype = decl, doctype return n end,
+      doc = function(kids, decl, doctype)
+        local a = newmap() a.data = nil
+        local c = newlist()
+        for _, k in ipairs(kids) do
+          push(c, k)
+        end
+        local n = node("#document", a, c) n.decl, n.doctype = decl, doctype
+        return n
+      end,
       bad = function(m, l, c) M.pfail("xml", "parseXml: line " .. l .. ", column " .. c .. ": " .. m) end}
     return XT.parse(s, B) end
 
@@ -458,7 +574,10 @@ return function(M)
       if getmetatable(cur) == SPAN or getmetatable(cur) == BORROWED then cur = cur.v end
       if ismap(cur) then
         if type(k) ~= "string" then fail(what .. ": " .. (path == "" and "the top" or path) .. " is a map; " .. M.str(k) .. " is not a key") end
-        if cur.i[k] == nil then fail(what .. ": no key '" .. k .. "' at " .. (path == "" and "the top" or path) .. "; keys: " .. concat(cur.k, ", ") .. " (" .. what .. " changes a value; it does not add one)") end
+        if cur.i[k] == nil then
+          fail(what .. ": no key '" .. k .. "' at " .. (path == "" and "the top" or path) .. "; keys: " .. concat(cur.k, ", ") .. " (" .. what
+              .. " changes a value; it does not add one)")
+        end
         cur = cur.v[k] path = path .. "." .. k
       elseif islist(cur) then
         if not M.isint(k) then fail(what .. ": " .. (path == "" and "the top" or path) .. " is a list; " .. M.str(k) .. " is not an index") end
@@ -467,24 +586,39 @@ return function(M)
         cur = cur[i] path = path .. "[" .. k .. "]"
       else fail(what .. ": " .. (path == "" and "the top" or path) .. " is a scalar; the path goes no deeper") end end
     if getmetatable(cur) == BORROWED then
-      fail(what .. ": " .. path .. " comes from the anchor &" .. tostring(cur.anchor) .. (cur.line and " on line " .. cur.line or "") .. " (" .. (cur.direct and "an alias" or "through an alias or a merge key <<") .. "); editing it would change every user of the anchor: edit the anchor's own path, or " ..
-        (cur.direct and "replace the alias *" .. tostring(cur.anchor) .. " in the text" or "add the key under " .. (path:match("^(.*)[%.%[]") or "") .. " in the text")) end
+      fail(what .. ": " .. path .. " comes from the anchor &" .. tostring(cur.anchor) .. (cur.line and " on line " .. cur.line or "") .. " ("
+          .. (cur.direct and "an alias" or "through an alias or a merge key <<")
+          .. "); editing it would change every user of the anchor: edit the anchor's own path, or " ..
+        (cur.direct and "replace the alias *" .. tostring(cur.anchor) .. " in the text" or "add the key under " .. (path:match("^(.*)[%.%[]") or "")
+            .. " in the text"))
+      end
     if getmetatable(cur) ~= SPAN then
-      if ismap(cur) or islist(cur) then fail(what .. ": " .. path .. " is a " .. (ismap(cur) and "map" or "list") .. ", not a scalar; " .. what .. " rewrites one scalar") end
-      fail(what .. ": " .. path .. " cannot be edited in place (a block scalar, | or >, or a string over several lines); edit the text, or parse, change and write it out") end
+      if ismap(cur) or islist(cur) then
+        fail(what .. ": " .. path .. " is a " .. (ismap(cur) and "map" or "list") .. ", not a scalar; " .. what .. " rewrites one scalar")
+      end
+      fail(what .. ": " .. path .. " cannot be edited in place (a block scalar, | or >, or a string over several lines); edit the text, or parse, change and write it out")
+    end
     return cur, path end
   local function newvalue(what, v)
     if type(v) == "string" and what ~= "jsonSet" then
       local _, at = utf8.len(v)
       if at then fail(what .. ": the new value is not UTF-8 (byte " .. at .. "), convert it to UTF-8 first") end end
-    if not (v == nil or type(v) == "string" or type(v) == "boolean" or M.isnum(v)) then fail(what .. ": the new value is a string, number, Boolean or null, not " .. M.kind(v)) end end
+    if not (v == nil or type(v) == "string" or type(v) == "boolean" or M.isnum(v)) then
+      fail(what .. ": the new value is a string, number, Boolean or null, not " .. M.kind(v))
+    end
+  end
   function R.yamlSet(s, q, v, o)
     text(s, "yamlSet") newvalue("yamlSet", v)
     local dn = o and o.document
     if o then for k in pairs(o) do if k ~= "document" then fail("yamlSet has no option '" .. tostring(k) .. "'; its option is document") end end end
     if dn ~= nil and not M.isint(dn) then fail("yamlSet: document is an index (0-based), not " .. M.kind(dn)) end
     local t = target("yaml", "yamlSet", s, q, yamlbuilder("yamlSet", true), function(x, B) local d = YT.parseall(x, B)
-      if dn ~= nil then if dn < 0 or dn >= d.n then fail("yamlSet: document " .. dn .. " is past the text's " .. d.n .. (d.n == 1 and " document" or " documents") .. " (document is 0-based)") end return d[dn + 1] end
+      if dn ~= nil then
+        if dn < 0 or dn >= d.n then
+          fail("yamlSet: document " .. dn .. " is past the text's " .. d.n .. (d.n == 1 and " document" or " documents") .. " (document is 0-based)")
+        end
+        return d[dn + 1]
+      end
       if d.n ~= 1 then fail("yamlSet: the text has " .. d.n .. " documents; name the one to edit: yamlSet(q, v, document = i), 0-based") end return d[1] end)
     local new
     -- in a flow collection a plain scalar also ends at , [ ] { }
@@ -511,13 +645,22 @@ return function(M)
     local t, tpath = target("toml", "tomlSet", s, q, B, function(x, b) return (TT.parse(x, b)) end)
     local new
     -- a date-time target given text would silently become a string: refused, naming DateTime(…)
-    if type(v) == "string" and isdt(t.v) then fail("tomlSet: " .. tpath .. " is a date-time (" .. t.v.t .. "), and the new value is text, which would make it a string; write DateTime(\"" .. v .. "\")") end
+    if type(v) == "string" and isdt(t.v) then
+      fail("tomlSet: " .. tpath .. " is a date-time (" .. t.v.t .. "), and the new value is text, which would make it a string; write DateTime(\"" .. v
+          .. "\")")
+    end
     -- a number or a Boolean over a date-time is refused too (parked codec bug 6): a DateTime(…) replaces it
-    if isdt(t.v) and not isdt(v) then fail("tomlSet: " .. tpath .. " is a date-time (" .. t.v.t .. "), not " .. M.kind(v) .. "; write a new one as DateTime(\"2027-01-01T00:00:00Z\")") end
+    if isdt(t.v) and not isdt(v) then
+      fail("tomlSet: " .. tpath .. " is a date-time (" .. t.v.t .. "), not " .. M.kind(v) .. "; write a new one as DateTime(\"2027-01-01T00:00:00Z\")")
+    end
     if isdt(v) then new = v.t
     elseif type(v) == "string" then
       if t.style == "'" and not find(v, "[%c\127']") then new = "'" .. v .. "'"
-      else new = '"' .. v:gsub('[\\"]', "\\%0"):gsub("[%c\127]", function(c) local e = ({["\n"] = "\\n", ["\t"] = "\\t", ["\r"] = "\\r"})[c] return e or ("\\u%04X"):format(c:byte()) end) .. '"' end
+    else
+      new = '"' .. v:gsub('[\\"]', "\\%0"):gsub("[%c\127]", function(c)
+        local e = ({["\n"] = "\\n", ["\t"] = "\\t", ["\r"] = "\\r"})[c] return e or ("\\u%04X"):format(c:byte())
+      end) .. '"'
+    end
     elseif type(v) == "boolean" then new = tostring(v)
     else
       if v ~= v then new = "nan" elseif v == math.huge then new = "inf" elseif v == -math.huge then new = "-inf"

@@ -282,8 +282,48 @@ static int cp_written(struct stat *st, int add)
   return 0;
 }
 
+// dialectsh: as dirtree keeps its source directories (lib/dirtree.c), cp
+// keeps at most CP_FDKEEP destination directories open: opening one closes
+// the one CP_FDKEEP levels up (never the top's), and the way back up opens it
+// again with ".." from its child, checked against its device and inode.
+#define CP_FDKEEP 16
+
+static void cp_trim(struct dirtree *try)
+{
+  int i;
+
+  for (i = 0; try && i < CP_FDKEEP; i++) try = try->parent;
+  if (try && try->parent && try->xino && try->extra >= 0) {
+    close(try->extra);
+    try->extra = DIRTREE_CLOSED;
+  }
+}
+
+// Back in directory try (its destination open): its parent's destination too
+static int cp_parentdest(struct dirtree *try)
+{
+  struct dirtree *pp = try->parent;
+  struct stat st;
+  int fd;
+
+  if (!pp || pp->extra != DIRTREE_CLOSED) return 0;
+  fd = try->extra < 0 ? -1
+    : openat(try->extra, "..", O_RDONLY|O_DIRECTORY|O_CLOEXEC);
+  if (fd >= 0 && !fstat(fd, &st) && st.st_dev == pp->xdev
+      && st.st_ino == pp->xino) {
+    pp->extra = fd;
+
+    return 0;
+  }
+  if (fd >= 0) close(fd);
+  error_msg("'%s': destination directory moved during the copy",
+    pp->parent ? pp->name : TT.destname);
+
+  return -1;
+}
+
 // traverses two directories in parallel: try->dirfd is source dir,
-// try->extra is dest dir. TODO: filehandle exhaustion?
+// try->extra is dest dir.
 
 static int cp_node(struct dirtree *try)
 {
@@ -323,8 +363,23 @@ static int cp_node(struct dirtree *try)
     return 0;
   }
 
+  // dialectsh: its source could not be opened or read (DIRTREE_FAILAGAIN):
+  // only its destination is closed, which stayed open until the process ended
+  if (S_ISDIR(try->st.st_mode) && (try->again&DIRTREE_COMEAGAIN)
+      && try->dirfd == -1) {
+    if (try->extra >= 0) close(try->extra);
+    try->extra = -1;
+
+    return 0;
+  }
   // If returning from COMEAGAIN, jump straight to -p logic at end.
   if (S_ISDIR(try->st.st_mode) && (try->again&DIRTREE_COMEAGAIN)) {
+    if (cp_parentdest(try)) {
+      if (try->extra >= 0) close(try->extra);
+
+      return DIRTREE_ABORT;
+    }
+    if (try->parent) cfd = try->parent->extra;
     fdout = try->extra;
     err = 0;
 
@@ -462,9 +517,17 @@ static int cp_node(struct dirtree *try)
       }
     }
 
+    // dialectsh: GNU's format, 'a' -> 'b' (mv copying across devices: copied),
+    // a file inside a copied directory by its whole destination path (it was
+    // its name alone)
     if (FLAG(v)) {
-      printf("%s '%s' -> '%s'\n", toys.which->name, s = dirtree_path(try, 0),
-             catch);
+      struct dirtree *top = try;
+      char *rel;
+
+      while (top->parent) top = top->parent;
+      rel = (s = dirtree_path(try, 0)) + strlen(top->name);
+      printf("%s'%s' -> '%s%s%s'\n", *toys.which->name == 'm' ? "copied " : "",
+             s, TT.destname, *rel == '/' || !*rel ? "" : "/", rel);
       free(s);
     }
 
@@ -500,8 +563,14 @@ static int cp_node(struct dirtree *try)
         }
         if (!mkdirat(cfd, catch, try->st.st_mode | 0200) || (!save && errno == EEXIST))
           if (-1 != (try->extra = openat(cfd, catch, O_NOFOLLOW)))
-            if (!fstat(try->extra, &st2) && S_ISDIR(st2.st_mode))
-              return DIRTREE_COMEAGAIN | DIRTREE_SYMFOLLOW*FLAG(L);
+            if (!fstat(try->extra, &st2) && S_ISDIR(st2.st_mode)) {
+              try->xdev = st2.st_dev;
+              try->xino = st2.st_ino;
+              cp_trim(try);
+
+              return DIRTREE_COMEAGAIN | DIRTREE_FAILAGAIN
+                | DIRTREE_SYMFOLLOW*FLAG(L);
+            }
 
       // Hardlink
 
@@ -836,7 +905,10 @@ void cp_main(void)
     if (destdir) {
       char *s = FLAG(D) ? src : getbasename(src);
 
-      TT.destname = xmprintf("%s/%s", destname, s);
+      int sl = *destname && destname[strlen(destname)-1] == '/';
+
+      // dialectsh: DIR/ NAME is DIR/NAME, as GNU says it (it was DIR//NAME)
+      TT.destname = xmprintf("%s%s%s", destname, sl ? "" : "/", s);
       // dialectsh: index earlier operands by their name under destname.
       if (seen) {
         unsigned h = 0;
@@ -940,6 +1012,8 @@ void cp_main(void)
       if (send) {
         send = rename(src, TT.destname);
         if (!send && !S_ISDIR(ss.st_mode)) TT.wrote = 1;
+        // dialectsh: mv -v tells a rename too, as GNU mv (it said nothing)
+        if (!send && FLAG(v)) printf("renamed '%s' -> '%s'\n", src, TT.destname);
       }
       if (trail) trail[1] = '/';
     }

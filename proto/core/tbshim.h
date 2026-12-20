@@ -13,6 +13,8 @@
 #include <fcntl.h>
 #include <dirent.h>
 #include <sys/stat.h>
+// before the access() macro below: fortify-headers 3 (Alpine 3.25) puts __attribute__((access(...))) in it
+#include <sys/socket.h>
 #include <locale.h>
 #include "vpshim.h"
 // the vendored regex (third_party/freebsd-regex/include/regex.h, first on the include path): the same matches on every

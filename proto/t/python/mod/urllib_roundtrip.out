@@ -1,0 +1,6 @@
+http:part
+file:tmp/file
+////dir/file
+scheme:////path
+http://a/b/d
+ftp

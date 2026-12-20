@@ -177,7 +177,7 @@ build_libs() {
       cc $O/cu/${o%.c}.o $f $SAN $COV -w -std=gnu11 $CUF
     done
   fi
-  for m in gz gzc zstd pcre sqlite; do
+  for m in gz gzc zstd pcre sqlite sqlite_cb; do
     cc $O/mod_$m.o core/mod_$m.c $SAN $COV -Wall -Wno-misleading-indentation -Wno-unused-result $GL
   done
 }
@@ -193,6 +193,7 @@ build_harnesses() {
   fi
   has pmatch && {
     cc $O/pmatch.o core/pmatch.c $SAN $COV -Wall
+    cc $O/pmatch_cc.o core/pmatch_cc.c $SAN $COV -Wall
     cc $O/fuzz_pmatch.o $F/fuzz_pmatch.c $SAN $COV -Wall -Icore -I$F
   }
   # regex: a back-reference's budget a hundredth of the shell's and at most 2^12 states (a matcher's step is linear
@@ -227,11 +228,11 @@ link_libs() {
   has pcre2 && { lk ${L}pcre2 $O/fuzz_pcre2.o $O/fz_lua.o $O/acct.o $O/mod_pcre.o $O/pcre/*.o $O/lua/*.o ||
     return 1; }
   has usand && { lk ${L}usand $O/fuzz_usand.o $O/mod_usand.o $O/usand_stub.o $O/acct.o $O/lua/*.o || return 1; }
-  has pmatch && { lk ${L}pmatch $O/fuzz_pmatch.o $O/pmatch.o || return 1; }
+  has pmatch && { lk ${L}pmatch $O/fuzz_pmatch.o $O/pmatch.o $O/pmatch_cc.o || return 1; }
   has regex && { lk ${L}regex $O/fuzz_regex.o $O/rx/*.o || return 1; }
   has tz && { lk ${L}tz $O/fuzz_tz.o || return 1; }
-  has sqlite && { lk ${L}sqlite $O/fuzz_sqlite.o $O/fz_lua.o $O/acct.o $O/mod_sqlite.o $O/sq/*.o $O/lua/*.o ||
-    return 1; }
+  has sqlite && { lk ${L}sqlite $O/fuzz_sqlite.o $O/fz_lua.o $O/acct.o $O/mod_sqlite.o $O/mod_sqlite_cb.o \
+    $O/sq/*.o $O/lua/*.o || return 1; }
   has http && { lk ${L}http $O/fuzz_http.o $O/cu/*.o $O/mb/*.o $O/z/*.o $O/zs/*.o || return 1; }
   return 0
 }

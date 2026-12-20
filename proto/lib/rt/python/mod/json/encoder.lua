@@ -1,0 +1,13 @@
+-- SPDX-License-Identifier: MIT
+-- Python imports json.encoder for JSON string quoting through json.dumps.
+local M = {}
+function M.init(P, G)
+  for _,name in ipairs({"encode_basestring","encode_basestring_ascii"}) do
+    G[name]=P.native(function(a,k)
+      if #a~=1 or #k>0 or type(a[1])~="string" then P.fail("TypeError") end
+      local dumps=P.attr(P.import_module("json",0),"dumps")
+      return P.call(dumps,a,{{"ensure_ascii",name=="encode_basestring_ascii"}})
+    end)
+  end
+end
+return M

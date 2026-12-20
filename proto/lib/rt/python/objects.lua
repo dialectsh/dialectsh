@@ -1,0 +1,953 @@
+-- SPDX-License-Identifier: MIT
+-- Install class lookup, descriptors and callable objects for core.lua and attribute access.
+local M = {}
+
+function M.install(P)
+  local kind, fail = P.kind, P.fail
+  local N, B = P.none, P.builtins
+
+  function P.optional_attr(obj, name)
+    local ok, method = pcall(P.attr, obj, name)
+    if ok then return method end
+    if type(method) == "table" and method.python and P.matches(method, B.AttributeError) then return nil end
+    error(method, 0)
+  end
+
+  local Object, MappingProxy, Super
+  -- nil is uncached, MISSING caches a miss, and false is a valid hit.
+  local MISSING = {}
+  -- Any class write can change inherited hits or misses. A shared generation
+  -- lets each class discard stale entries on its next lookup.
+  local epoch = 0
+
+  local function class_search(cls, name, first)
+    for i = first, #cls.mro do
+      local value = cls.mro[i].namespace[name]
+      if value ~= nil then return value end
+    end
+    return MISSING
+  end
+
+  local function lookup(cls, name)
+    if cls.epoch ~= epoch then
+      cls.cache = {}
+      cls.epoch = epoch
+    end
+    local value = cls.cache[name]
+    if value == nil then
+      value = class_search(cls, name, 1)
+      cls.cache[name] = value
+    end
+    return value
+  end
+
+  local function in_mro(cls, base)
+    for _, candidate in ipairs(cls.mro) do
+      if candidate == base then return true end
+    end
+    return false
+  end
+
+  function P.issubclass(cls, base)
+    if kind(cls) ~= "class" or kind(base) ~= "class" then fail("TypeError") end
+    return in_mro(cls, base)
+  end
+
+  function P.isinstance(obj, cls)
+    if kind(cls) ~= "class" then fail("TypeError") end
+    if kind(obj) == "class" then return in_mro(obj.meta or B.type, cls) end
+    return kind(obj) == "instance" and in_mro(obj.cls, cls)
+  end
+
+  local function instance(cls)
+    return {tag = "instance", cls = cls, class = cls, attrs = {}}
+  end
+
+  P.instance = instance
+
+  -- A builtin function assigned by Python code is not a method descriptor.
+  -- Descriptors installed by the runtime opt into receiver binding.
+  function P.native_method(body)
+    local method = P.native(body)
+    method.descriptor = true
+    return method
+  end
+
+  -- A native body can implement several slots. Keep a stable descriptor per
+  -- spelling without changing the shared implementation or a Python alias.
+  local descriptors = setmetatable({}, {__mode = "k"})
+  function P.named_descriptor(value, name)
+    if kind(value) ~= "native" or not value.descriptor or value.slot_name then return value end
+    local slots = descriptors[value]
+    if not slots then
+      slots = {}
+      descriptors[value] = slots
+    end
+    if not slots[name] then
+      slots[name] = setmetatable({slot_name = name}, {__index = value})
+    end
+    return slots[name]
+  end
+
+  local function bound(fn, receiver)
+    return {tag = "bound", fn = fn, receiver = receiver}
+  end
+
+  local bind
+  local function slot(descriptor, name)
+    if kind(descriptor) == "instance" then
+      return lookup(descriptor.cls, name)
+    elseif kind(descriptor) == "class" and descriptor.meta and descriptor.meta ~= B.type then
+      local value = P.special_raw(descriptor, name)
+      if value ~= nil then return value end
+    end
+    return MISSING
+  end
+
+  bind = function(value, obj, owner)
+    if (kind(value) == "function" or (kind(value) == "native" and value.descriptor)) and obj ~= N then
+      return bound(value, obj)
+    end
+    local getter = slot(value, "__get__")
+    if getter ~= MISSING then
+      return P.call(bind(getter, value, value.cls or value.meta), {obj, owner}, {})
+    end
+    return value
+  end
+
+  local function data_descriptor(value)
+    return slot(value, "__set__") ~= MISSING or slot(value, "__delete__") ~= MISSING
+  end
+
+  local function compute_mro(cls, bases)
+    local mro, sequences, seen = {cls}, {}, {}
+    local layout
+    for _, base in ipairs(bases) do
+      if kind(base) ~= "class" or seen[base] or base.final then fail("TypeError") end
+      if base.layout then
+        if layout and layout ~= base.layout then
+          fail("TypeError", "multiple bases have instance lay-out conflict")
+        end
+        layout = base.layout
+      end
+      seen[base] = true
+      sequences[#sequences + 1] = {values = base.mro, index = 1}
+    end
+    sequences[#sequences + 1] = {values = bases, index = 1}
+    while true do
+      local candidate, remaining
+      for _, seq in ipairs(sequences) do
+        local head = seq.values[seq.index]
+        if head then
+          remaining = true
+          local blocked = false
+          for _, other in ipairs(sequences) do
+            for i = other.index + 1, #other.values do
+              if other.values[i] == head then
+                blocked = true
+                break
+              end
+            end
+            if blocked then break end
+          end
+          if not blocked then
+            candidate = head
+            break
+          end
+        end
+      end
+      if not remaining then break end
+      if candidate == nil then fail("TypeError", "inconsistent MRO") end
+      mro[#mro + 1] = candidate
+      for _, seq in ipairs(sequences) do
+        if seq.values[seq.index] == candidate then
+          seq.index = seq.index + 1
+        end
+      end
+    end
+    return mro, layout
+  end
+
+  local function best_base(bases)
+    local winner, winner_solid
+    for _, base in ipairs(bases) do
+      local s = base.solid or base.layout
+      if s then
+        if not winner_solid or P.issubclass(s, winner_solid) then
+          winner, winner_solid = base, s
+        end
+      end
+    end
+    return winner or bases[1] or N
+  end
+
+  local function register_subclass(cls, bases)
+    for _, base in ipairs(bases) do
+      if not base.subclasses then base.subclasses = setmetatable({}, {__mode = "k"}) end
+      base.subclasses[cls] = true
+    end
+  end
+
+  local function apply_custom_mro(cls, meta)
+    if meta and meta ~= B.type then
+      local custom = P.special_raw(cls, "mro")
+      if custom ~= nil then
+        local raw = {}
+        P.extend(raw, P.call(bind(custom, cls, meta), {}, {}))
+        for _, entry in ipairs(raw) do
+          if kind(entry) ~= "class" then fail("TypeError", "mro() returned a non-class") end
+        end
+        cls.mro = raw
+      end
+    end
+  end
+
+  local function recompute_mro(cls)
+    local mro = compute_mro(cls, cls.bases)
+    cls.mro = mro
+    apply_custom_mro(cls, cls.meta)
+    if cls.subclasses then
+      for sub in pairs(cls.subclasses) do
+        recompute_mro(sub)
+      end
+    end
+  end
+
+  function P.class(name, bases, namespace, ordered_names, meta)
+    if #bases == 0 and Object then bases = {Object} end
+    local dictcell = namespace.__classdictcell__
+    namespace.__classdictcell__ = nil
+    local cell, qualified = namespace.__classcell__, namespace.__qualname__
+    if qualified ~= nil and type(P.payload(qualified)) ~= "string" then fail("TypeError") end
+    namespace.__classcell__, namespace.__qualname__ = nil, nil
+    local cls = {tag = "class", name = name, namespace = namespace, order = ordered_names,
+          meta = meta, qualname = qualified or name,
+          epoch = epoch, cache = {}, bases = bases}
+    local mro, layout = compute_mro(cls, bases)
+    cls.layout = layout
+    cls.mro = mro
+    apply_custom_mro(cls, meta)
+    register_subclass(cls, bases)
+    if ordered_names then
+      if P.generic_class then P.generic_class(cls) end
+      P.define_attributes(cls)
+    end
+    if cell ~= nil then
+      P.cell_write(cell, cls)
+    end
+    if namespace.__eq__ ~= nil and namespace.__hash__ == nil then namespace.__hash__ = N end
+    for _, value in pairs(namespace) do
+      if kind(value) == "function" and not value.qualname and value.name then
+        value.qualname = name .. "." .. value.name
+      end
+    end
+
+    if dictcell ~= nil then
+      P.cell_write(dictcell, P.expose_namespace(cls))
+    end
+    -- __set_name__ may replace or delete descriptors yet to be visited.
+    local pending = {}
+    local function record(key)
+      pending[#pending + 1] = {key, namespace[key]}
+    end
+    if ordered_names then
+      for _, key in ipairs(ordered_names) do record(key) end
+    else
+      for key in pairs(namespace) do record(key) end
+    end
+    for _, pair in ipairs(pending) do
+      local key, value = pair[1], pair[2]
+      local callback = slot(value, "__set_name__")
+      if callback ~= MISSING then
+        local ok, err = pcall(P.call, bind(callback, value, value.cls or value.meta), {cls, key}, {})
+        if not ok then
+          if P.is_exception(err) then
+            local note = "Error calling __set_name__ on '" .. P.typeof(value).name ..
+              "' instance '" .. key .. "' in '" .. cls.name .. "'"
+            pcall(P.call, B.BaseException.namespace.add_note, {err, note}, {})
+          end
+          error(err, 0)
+        end
+      end
+    end
+    return cls
+  end
+
+  function P.special_raw(obj, name)
+    if kind(obj) == "class" and obj.meta and obj.meta ~= B.type then
+      -- Only custom metaclass and mixin slots participate here. The default
+      -- type and object slots implement ordinary class operations below.
+      for _, base in ipairs(obj.meta.mro) do
+        if base ~= B.type and base ~= Object then
+          local value = base.namespace[name]
+          if value ~= nil then return value end
+        end
+      end
+      return nil
+    end
+    if kind(obj) ~= "instance" then return nil end
+    local method = lookup(obj.cls, name)
+    if method ~= MISSING then return method end
+  end
+
+  function P.special(obj, name)
+    local method = P.special_raw(obj, name)
+    if method ~= nil then return bind(method, obj, obj.cls or obj.meta) end
+  end
+
+  local function instance_attr(obj, name)
+    name = P.payload(name)
+    if type(name) ~= "string" then fail("TypeError") end
+    if kind(obj) ~= "instance" then
+      if kind(obj) == "class" then return P.class_attr(obj, name) end
+      return P.attr(obj, name)
+    end
+    local value = lookup(obj.cls, name)
+    if name == "__class__" and value == MISSING then return obj.cls end
+    if data_descriptor(value) and slot(value, "__get__") ~= MISSING then
+      return bind(value, obj, obj.cls)
+    end
+    local own = obj.attrs[name]
+    if own == nil then own = P.read_attribute(obj, name) end
+    if own ~= nil then return own end
+    if value == MISSING then fail("AttributeError", name) end
+    return bind(P.named_descriptor(value, name), obj, obj.cls)
+  end
+
+  local function init_super(self, cls, obj)
+    if cls == nil then
+      local frame = P.current_frame()
+      if not frame or not frame.code then fail("RuntimeError", "super(): no current frame") end
+      local code = frame.code
+      if (code.argcount or 0) == 0 then fail("RuntimeError", "super(): no arguments") end
+      local first_name = code.fields.data[1]
+      obj = frame.env and frame.env[first_name]
+      if obj == nil and frame.free then
+        for i, fname in ipairs(code.free.data) do
+          if fname == first_name and frame.free[i] then
+            obj = frame.free[i][first_name]
+            break
+          end
+        end
+      end
+      if obj == nil then fail("RuntimeError", "super(): arg[0] deleted") end
+      if frame.free then
+        for i, fname in ipairs(code.free.data) do
+          if fname == "__class__" and frame.free[i] then
+            cls = frame.free[i].__class__
+            break
+          end
+        end
+      end
+      if cls == nil and frame.env then cls = frame.env.__class__ end
+      if cls == nil then fail("RuntimeError", "super(): __class__ cell not found") end
+    end
+    if kind(cls) ~= "class" then fail("TypeError", "super() argument 1 must be type") end
+    if obj == nil or obj == N then
+      self.anchor, self.obj, self.owner, self.class_bound = cls, N, N, false
+      return
+    end
+    local owner = kind(obj) == "class" and obj or P.typeof(obj)
+    local class_bound = kind(obj) == "class"
+    if class_bound and not in_mro(obj, cls) then
+      owner, class_bound = obj.meta or B.type, false
+    end
+    if kind(owner) ~= "class" or not in_mro(owner, cls) then
+      fail("TypeError", "super(type, obj): obj must be an instance or subtype of type")
+    end
+    self.anchor, self.obj, self.owner, self.class_bound = cls, obj, owner, class_bound
+  end
+
+  function P.super(cls, obj)
+    local s = instance(Super)
+    init_super(s, cls, obj)
+    return s
+  end
+
+  -- Keep raw descriptor objects in the mapping. Regular attribute lookup
+  -- binds them, while reads through the class namespace must leave them alone.
+  local function class_storage(cls)
+    if not cls.mapping then
+      local mapping = P.dict()
+      local function retain(name)
+        local value = cls.namespace[name]
+        if value ~= nil then P.set(mapping, name, P.named_descriptor(value, name)) end
+      end
+      retain("__module__")
+      for _, name in ipairs(cls.order or {}) do retain(name) end
+      for name in pairs(cls.namespace) do retain(name) end
+      cls.mapping = mapping
+    end
+    return cls.mapping
+  end
+
+  -- Python 3.13 supplies a cell for methods that reference __classdict__.
+  -- Writes to its dictionary must also invalidate cached descriptor lookups.
+  function P.expose_namespace(cls)
+    local mapping = class_storage(cls)
+    mapping.changed = function(key, value)
+      key = P.payload(key)
+      if type(key) == "string" then
+        cls.namespace[key] = value
+        epoch = epoch + 1
+      end
+    end
+    return mapping
+  end
+
+  function P.mapping_proxy(mapping)
+    local proxy = instance(MappingProxy)
+    proxy.mapping = mapping
+    return proxy
+  end
+
+  -- A call made through a primitive, e.g. d.__ior__(x), binds the same
+  -- descriptor that a subclass can reach via super().
+  function P.primitive_method(cls, obj, name)
+    for _, base in ipairs(cls.mro) do
+      if base == Object then break end
+      local item = base.namespace[name]
+      if item ~= nil then
+        if kind(item) == "native" and item.descriptor then return bound(P.named_descriptor(item, name), obj) end
+        if item == N or kind(item) == "native" then return item end
+        if slot(item, "__get__") ~= MISSING then return bind(item, obj, cls) end
+        return nil
+      end
+    end
+  end
+
+  function P.class_attr(obj, name)
+    name = P.payload(name)
+    if type(name) ~= "string" then fail("TypeError") end
+    local meta = obj.meta or B.type
+    local entry = lookup(meta, name)
+    if data_descriptor(entry) and slot(entry, "__get__") ~= MISSING then
+      return bind(entry, obj, meta)
+    end
+    local meta_override = meta ~= B.type and P.special_raw(obj, name) ~= nil
+    if not meta_override then
+      if name == "__name__" then return obj.name_object or obj.name end
+      if name == "__class__" then return meta end
+      if name == "__qualname__" then return obj.qualname end
+      if name == "__mro__" then return P.tuple(obj.mro) end
+      if name == "__type_params__" then return obj.namespace.__type_params__ or P.tuple({}) end
+      if name == "__bases__" then return P.tuple(obj.bases) end
+      if name == "__base__" then return best_base(obj.bases) end
+      if name == "__dict__" then return P.mapping_proxy(class_storage(obj)) end
+      -- A user class gets its own annotation mapping on first access, even
+      -- when a base already has one. Keep existing mapping proxies live.
+      if name == "__annotations__" and obj.order and obj.namespace[name] == nil then
+        local ann = P.dict()
+        obj.namespace[name] = ann
+        if obj.mapping then P.set(obj.mapping, name, ann) end
+        epoch = epoch + 1
+      end
+    end
+    local value = lookup(obj, name)
+    if value ~= MISSING then
+      return bind(P.named_descriptor(value, name), N, obj)
+    end
+    if entry ~= MISSING then return bind(entry, obj, meta) end
+    fail("AttributeError", name)
+  end
+
+  -- Compare against the original descriptors, even if object is later edited.
+  local default_get, default_set, default_delete
+
+  -- Resolve before evaluating arguments. Only a plain function with
+  -- no instance override can be split into function and receiver.
+  function P.load_method(obj, name)
+    if type(obj) == "string" then
+      local method = P.method_tables.string[name]
+      if method then return method, obj end
+    end
+    if type(obj) == "table" and obj.tag == "instance" and not obj.attributes and obj.attrs[name] == nil then
+      local cls = obj.cls
+      if lookup(cls, "__getattribute__") == default_get and lookup(cls, "__getattr__") == MISSING then
+        local fn = lookup(cls, name)
+        if type(fn) == "table" and fn.tag == "function" then return fn, obj end
+      end
+    end
+    return (P.attr(obj, name))
+  end
+
+  -- Only generated dot access supplies an exact string here. A missing
+  -- class entry rules out data descriptors, including slot descriptors.
+  function P.load_field(obj, name)
+    if type(obj) == "table" and obj.tag == "instance" and name ~= "__class__" then
+      local cls = obj.cls
+      if lookup(cls, name) == MISSING and lookup(cls, "__getattribute__") == default_get
+        and lookup(cls, "__getattr__") == MISSING then
+        local value = obj.attrs[name]
+        if value ~= nil then return value end
+        local attrs = obj.attributes
+        if attrs and attrs.tag == "dict" then
+          value = P.read_name(attrs, name)
+          if value == nil then fail("AttributeError", name) end
+          return value
+        end
+      end
+    end
+    return P.attr(obj, name)
+  end
+
+  function P.object_attr(obj, name)
+    local t = kind(obj)
+    if t == "instance" or t == "class" then
+      if t == "instance" and default_get and lookup(obj.cls, "__getattribute__") == default_get
+        and lookup(obj.cls, "__getattr__") == MISSING then
+        return instance_attr(obj, name)
+      end
+      local getter = P.special(obj, "__getattribute__")
+      local fallback = P.special_raw(obj, "__getattr__")
+      local function read()
+        if getter ~= nil then return P.call(getter, {name}, {}) end
+        if t == "class" then return P.class_attr(obj, name) end
+        return instance_attr(obj, name)
+      end
+      if fallback == nil then return read() end
+      local ok, value = pcall(read)
+      if ok then return value end
+      if not (type(value) == "table" and value.python and P.matches(value, B.AttributeError)) then error(value, 0) end
+      return P.call(bind(fallback, obj, obj.cls or obj.meta), {name}, {})
+    end
+    fail("AttributeError", name)
+  end
+
+  local function instance_write(obj, name, value)
+    name = P.payload(name)
+    if kind(obj) ~= "instance" or type(name) ~= "string" then fail("TypeError") end
+    local descriptor = lookup(obj.cls, name)
+    if name == "__class__" and descriptor == MISSING then return P.change_class(obj, value) end
+    if data_descriptor(descriptor) then
+      local setter = slot(descriptor, value == nil and "__delete__" or "__set__")
+      if setter == MISSING then fail("AttributeError", name) end
+      local args = value == nil and {obj} or {obj, value}
+      P.call(bind(setter, descriptor, descriptor.cls or descriptor.meta), args, {})
+    else
+      if not obj.cls.has_dict then fail("AttributeError", name) end
+      P.write_attribute(obj, name, value)
+    end
+    return N
+  end
+
+  local function replace_bases(cls, value)
+    if value == nil then fail("TypeError", "can't delete __bases__ attribute") end
+    local raw = P.payload(value)
+    if kind(raw) ~= "tuple" then fail("TypeError", "can only assign tuple to __bases__") end
+    if raw.n == 0 then fail("TypeError", "can only assign non-empty tuple to " .. cls.name .. ".__bases__, not ()") end
+    local new_bases = raw.data
+    for _, base in ipairs(new_bases) do
+      if kind(base) ~= "class" or base.final then fail("TypeError", "invalid base class") end
+      if P.issubclass(base, cls) then fail("TypeError", "a __bases__ item causes an inheritance cycle") end
+    end
+    local _, layout = compute_mro(cls, new_bases)
+    if layout ~= cls.layout then fail("TypeError", "__bases__ assignment: incompatible object layout") end
+    local old_bases = cls.bases
+    cls.bases = new_bases
+    local ok, err = pcall(recompute_mro, cls)
+    if not ok then
+      cls.bases = old_bases
+      recompute_mro(cls)
+      error(err, 0)
+    end
+    register_subclass(cls, new_bases)
+    epoch = epoch + 1
+  end
+
+  function P.class_write(obj, name, value)
+    name = P.payload(name)
+    if type(name) ~= "string" then fail("TypeError") end
+    local entry = lookup(obj.meta or B.type, name)
+    if data_descriptor(entry) then
+      local setter = slot(entry, value == nil and "__delete__" or "__set__")
+      if setter == MISSING then fail("AttributeError", name) end
+      local args = value == nil and {obj} or {obj, value}
+      P.call(bind(setter, entry, entry.cls or entry.meta), args, {})
+      return N
+    end
+    if name == "__class__" then
+      if value == nil or kind(value) ~= "class" or not P.issubclass(value, B.type) then
+        fail("TypeError", "__class__ must be set to a class")
+      end
+      if not obj.order or not P.issubclass(value, obj.meta or B.type) then
+        fail("TypeError", "__class__ assignment only supported for compatible mutable types")
+      end
+      obj.meta = value
+      epoch = epoch + 1
+      return N
+    end
+    if not obj.order then fail("TypeError", "immutable type") end
+    if name == "__name__" then
+      local text = P.payload(value)
+      if type(text) ~= "string" then fail("TypeError") end
+      if text:find("\0", 1, true) then fail("ValueError") end
+      obj.name, obj.name_object = text, value
+    elseif name == "__qualname__" then
+      if type(P.payload(value)) ~= "string" then fail("TypeError", "can only assign string to __qualname__") end
+      obj.qualname = value
+    elseif name == "__bases__" then
+      replace_bases(obj, value)
+    elseif name == "__mro__" or name == "__dict__" then
+      fail("AttributeError", name)
+    else
+      if value == nil and obj.namespace[name] == nil then fail("AttributeError", name) end
+      local mapping = class_storage(obj)
+      if value == nil then P.delete(mapping, name) else P.set(mapping, name, P.named_descriptor(value, name)) end
+      obj.namespace[name] = value
+      epoch = epoch + 1
+    end
+    return N
+  end
+
+  local function write(obj, name, value)
+    local raw = P.payload(name)
+    if type(raw) ~= "string" then fail("TypeError", "attribute name must be string") end
+    if kind(obj) == "function" then return P.function_write(obj, raw, value) end
+    if kind(obj) == "generator" and (raw == "__name__" or raw == "__qualname__") then
+      if type(P.payload(value)) ~= "string" then fail("TypeError") end
+      if raw == "__name__" then obj.name = value else obj.qualname = value end
+      return N
+    end
+    if kind(obj) ~= "instance" and kind(obj) ~= "class" then fail("AttributeError", raw) end
+    local method = value == nil and "__delattr__" or "__setattr__"
+    local original = value == nil and default_delete or default_set
+    if original and kind(obj) == "instance" and lookup(obj.cls, method) == original then
+      return instance_write(obj, raw, value)
+    end
+    local setter = P.special(obj, method)
+    if setter ~= nil then return P.call(setter, value == nil and {name} or {name, value}, {}) end
+    if kind(obj) == "class" then return P.class_write(obj, raw, value) end
+    return instance_write(obj, raw, value)
+  end
+
+  function P.store_field(obj, name, value)
+    if type(obj) == "table" and obj.tag == "instance" and name ~= "__class__" then
+      local cls = obj.cls
+      if cls.has_dict and lookup(cls, name) == MISSING and lookup(cls, "__setattr__") == default_set then
+        local attrs = obj.attributes or P.attribute_dict(obj)
+        if attrs.tag == "dict" then return P.store_name(attrs, name, value) end
+      end
+    end
+    return write(obj, name, value)
+  end
+
+  function P.setattr(obj, name, value) return write(obj, name, value) end
+  function P.delattr(obj, name) return write(obj, name, nil) end
+
+  local function call_with(fn, first, args, kw)
+    local supplied = {first}
+    for _, arg in ipairs(args) do supplied[#supplied + 1] = arg end
+    return P.call(fn, supplied, kw)
+  end
+
+  local default_new
+  function P.construct(cls, a, b)
+    if not cls.constructor and cls.meta == B.type and not cls.layout
+      and lookup(cls, "__new__") == default_new and Object.namespace.__new__ == default_new
+      and not in_mro(cls, B.type) then
+      local init = lookup(cls, "__init__")
+      if type(init) == "table" and init.tag == "function" and init ~= Object.namespace.__init__ then
+        local obj = instance(cls)
+        if P.positional(init, obj, a, b) ~= N then fail("TypeError", "__init__ must return None") end
+        return obj
+      end
+    end
+    return P.object_call(cls, {a, b}, {})
+  end
+
+  function P.instantiate(f, args, kw)
+    if f.constructor then return P.call(f.constructor, args, kw) end
+    local allocator = lookup(f, "__new__")
+    local obj
+    if allocator == MISSING then
+      obj = instance(f)
+    else
+      obj = call_with(bind(allocator, N, f), f, args, kw)
+    end
+    if P.isinstance(obj, f) then
+      local init = P.special(obj, "__init__")
+      if init ~= nil then
+        if P.call(init, args, kw) ~= N then fail("TypeError", "__init__ must return None") end
+      elseif allocator == MISSING and (#args > 0 or #kw > 0) then
+        fail("TypeError")
+      end
+    end
+    return obj
+  end
+
+  function P.object_call(f, args, kw)
+    local t = kind(f)
+    if t == "type" and f.constructor then return P.call(f.constructor, args, kw) end
+    if t == "bound" then return call_with(f.fn, f.receiver, args, kw) end
+    if t == "class" then
+      local call = P.special(f, "__call__")
+      if call then return P.call(call, args, kw) end
+      return P.instantiate(f, args, kw)
+    elseif t == "instance" then
+      local fn = P.special(f, "__call__")
+      -- An instance used as __call__ dispatches again without a Python frame.
+      local hops = 0
+      while fn ~= nil and kind(fn) == "instance" do
+        hops = hops + 1
+        if hops > P.recursion_limit then fail("RecursionError", "maximum recursion depth exceeded") end
+        fn = P.special(fn, "__call__")
+      end
+      if fn ~= nil then return P.call(fn, args, kw) end
+    end
+    fail("TypeError")
+  end
+
+  local checked_method = P.checked_method
+
+  Object = P.class("object", {}, {
+    __getattribute__ = checked_method(2, instance_attr),
+    __setattr__ = checked_method(3, instance_write),
+    __delattr__ = checked_method(2, function(obj, name) return instance_write(obj, name, nil) end),
+  })
+  -- Direct lookup and super() must see the same defaults as the
+  -- operators. In particular object.__repr__ bypasses user __repr__,
+  -- while object.__str__ dispatches to it.
+  local defaults = Object.namespace
+  default_get, default_set, default_delete = defaults.__getattribute__, defaults.__setattr__, defaults.__delattr__
+  defaults.__repr__ = checked_method(1, function(obj) return P.default_repr(obj) end)
+  defaults.__str__ = checked_method(1, function(obj) return P.repr_object(obj) end)
+  defaults.__hash__ = checked_method(1, function(obj) return P.object_id(obj) end)
+  defaults.__format__ = checked_method(2, function(obj, spec)
+    if P.payload(spec) ~= "" then fail("TypeError", "unsupported format string") end
+    return P.str_object(obj)
+  end)
+  defaults.__eq__ = checked_method(2, function(obj, other)
+    if P.compare("Is", obj, other) then return true end
+    return P.notimpl
+  end)
+  function P.default_ne(obj, other)
+    local method = P.special(obj, "__eq__")
+    if method == nil then
+      local cls = P.typeof(obj)
+      if kind(cls) == "class" then method = P.primitive_method(cls, obj, "__eq__") end
+    end
+    if method ~= nil then
+      local result = P.call(method, {other}, {})
+      if result ~= P.notimpl then return not P.truth(result) end
+    elseif P.compare("Is", obj, other) then
+      return false
+    end
+    return P.notimpl
+  end
+  defaults.__ne__ = checked_method(2, P.default_ne)
+  for _, name in ipairs({"__lt__", "__le__", "__gt__", "__ge__"}) do
+    defaults[name] = checked_method(2, function() return P.notimpl end)
+  end
+
+  Object.namespace.__new__ = P.native(function(args, kw)
+    local cls = args[1]
+    if kind(cls) ~= "class" or cls.layout or (B.type and P.issubclass(cls, B.type)) then
+      fail("TypeError", "unsafe object allocator for class layout")
+    end
+    if (#args > 1 or #kw ~= 0) and (lookup(cls, "__new__") ~= Object.namespace.__new__
+      or lookup(cls, "__init__") == Object.namespace.__init__) then
+      fail("TypeError", "object.__new__() takes exactly one argument")
+    end
+    return instance(cls)
+  end)
+  default_new = Object.namespace.__new__
+  Object.namespace.__init__ = P.native_method(function(args, kw)
+    local obj = args[1]
+    if #args == 0 then fail("TypeError") end
+    if kind(obj) ~= "instance" then
+      if #args > 1 or #kw ~= 0 then fail("TypeError", "object.__init__() takes exactly one argument") end
+      return N
+    end
+    if (#args > 1 or #kw ~= 0) and (lookup(obj.cls, "__init__") ~= Object.namespace.__init__
+      or lookup(obj.cls, "__new__") == Object.namespace.__new__) then
+      fail("TypeError", "object.__init__() takes exactly one argument")
+    end
+    return N
+  end)
+  Object.namespace.__init_subclass__ = P.native(function(args, kw)
+    if #args ~= 0 or #kw ~= 0 then fail("TypeError", "__init_subclass__() takes no keyword arguments") end
+    return N
+  end)
+  -- Build the copyreg tuple exposed by object.__reduce__ and __reduce_ex__.
+  -- pickle_write handles layout payloads, slots and __getnewargs_ex__ separately.
+  local function default_reduce(obj, protocol)
+    local reg = P.import_module("copyreg", 0)
+    local cls = P.typeof(obj)
+    local hook = P.call(B.getattr, {obj, "__getstate__", N}, {})
+    local state = hook ~= N and P.call(hook, {}, {}) or obj.attributes or N
+    if protocol < 2 then
+      return P.tuple({P.attr(reg, "_reconstructor"), P.tuple({cls, Object, N}), state})
+    end
+    local args = {cls}
+    hook = P.call(B.getattr, {obj, "__getnewargs__", N}, {})
+    if hook ~= N then
+      for v in P.iter(P.call(hook, {}, {})) do args[#args + 1] = v end
+    end
+    return P.tuple({P.attr(reg, "__newobj__"), P.tuple(args), state, N, N})
+  end
+  Object.namespace.__reduce__ = P.native_method(function(args, kw)
+    if #args ~= 1 or #kw ~= 0 then fail("TypeError", "__reduce__() takes no arguments") end
+    return default_reduce(args[1], 0)
+  end)
+  Object.namespace.__reduce_ex__ = P.native_method(function(args, kw)
+    if #args ~= 2 or #kw ~= 0 then fail("TypeError", "__reduce_ex__() takes exactly one argument") end
+    local plain = lookup(P.typeof(args[1]), "__reduce__")
+    if plain ~= MISSING and plain ~= Object.namespace.__reduce__ then
+      return P.call(P.attr(args[1], "__reduce__"), {}, {})
+    end
+    return default_reduce(args[1], P.index(args[2]))
+  end)
+  P.builtins.object = Object
+
+  Super = P.class("super", {Object}, {
+    __new__ = P.native(function(args, kw)
+      local cls = args[1]
+      if kind(cls) ~= "class" or not P.issubclass(cls, Super) then fail("TypeError") end
+      local s = instance(cls)
+      s.anchor, s.obj, s.owner, s.class_bound = N, N, N, false
+      return s
+    end),
+    __init__ = P.native_method(function(args, kw)
+      if #kw ~= 0 or #args < 1 or #args > 3 or not P.isinstance(args[1], Super) then fail("TypeError") end
+      init_super(args[1], args[2], args[3])
+      return N
+    end),
+    __get__ = P.native_method(function(args, kw)
+      if #kw ~= 0 or #args < 2 or #args > 3 or not P.isinstance(args[1], Super) then fail("TypeError") end
+      local s, obj = args[1], args[2]
+      if obj == N or s.obj ~= N then return s end
+      if s.cls == Super then return P.super(s.anchor, obj) end
+      return P.call(s.cls, {s.anchor, obj}, {})
+    end),
+    __getattribute__ = checked_method(2, function(s, name)
+      if not P.isinstance(s, Super) then fail("TypeError") end
+      name = P.payload(name)
+      if type(name) ~= "string" then fail("TypeError") end
+      if name == "__thisclass__" then return s.anchor end
+      if name == "__self__" then return s.obj end
+      if name == "__self_class__" then return s.owner end
+      if name == "__class__" then return s.cls end
+      if s.owner ~= N then
+        for i, candidate in ipairs(s.owner.mro) do
+          if candidate == s.anchor then
+            local value = class_search(s.owner, name, i + 1)
+            if value ~= MISSING then
+              local receiver = s.class_bound and N or s.obj
+              return bind(P.named_descriptor(value, name), receiver, s.owner)
+            end
+            break
+          end
+        end
+      end
+      return instance_attr(s, name)
+    end),
+    __repr__ = checked_method(1, function(s)
+      if not P.isinstance(s, Super) then fail("TypeError") end
+      local anchor = s.anchor ~= N and ("<class '" .. s.anchor.name .. "'>") or "None"
+      if s.owner ~= N then
+        return "<super: " .. anchor .. ", <" .. s.owner.name .. " object>>"
+      end
+      return "<super: " .. anchor .. ", NULL>"
+    end),
+  })
+  P.builtins.super = Super
+
+  local function backing(obj)
+    local data = P.mapping_data(obj)
+    if not data then fail("TypeError", "expected mappingproxy") end
+    return data
+  end
+
+  local proxy_methods = {
+    __new__ = checked_method(2, function(cls, mapping)
+      local raw = P.payload(mapping)
+      if cls ~= MappingProxy or kind(raw) ~= "dict" then fail("TypeError") end
+      local proxy = instance(cls)
+      proxy.mapping = raw
+      return proxy
+    end),
+    __len__ = checked_method(1, function(obj) return backing(obj).n end),
+    __iter__ = checked_method(1, function(obj) return P.iter_object(backing(obj)) end),
+    __reversed__ = checked_method(1, function(obj) return P.call(B.reversed, {backing(obj)}, {}) end),
+    __getitem__ = checked_method(2, function(obj, key) return P.get(backing(obj), key) end),
+    __contains__ = checked_method(2, function(obj, key) return P.has(backing(obj), key) end),
+    __eq__ = checked_method(2, function(obj, other)
+      return P.eq(backing(obj), P.mapping_data(other) or other)
+    end),
+    __or__ = checked_method(2, function(obj, other)
+      local rhs = P.mapping_data(other) or P.payload(other)
+      if kind(rhs) ~= "dict" then return P.notimpl end
+      return P.dict_union(backing(obj), rhs)
+    end),
+    __ror__ = checked_method(2, function(obj, other)
+      local lhs = P.mapping_data(other) or P.payload(other)
+      if kind(lhs) ~= "dict" then return P.notimpl end
+      return P.dict_union(lhs, backing(obj))
+    end),
+    __setattr__ = checked_method(3, function() fail("AttributeError") end),
+    __delattr__ = checked_method(2, function() fail("AttributeError") end),
+  }
+  for _, name in ipairs({"get", "keys", "items", "values", "copy"}) do
+    proxy_methods[name] = P.native_method(function(args, kw)
+      local obj = table.remove(args, 1)
+      return P.call(P.method(backing(obj), name), args, kw)
+    end)
+  end
+  MappingProxy = P.class("mappingproxy", {Object}, proxy_methods)
+  function P.mapping_data(obj)
+    if kind(obj) == "instance" and obj.cls == MappingProxy then return obj.mapping end
+  end
+
+  local function descriptor_constructors(class)
+    local new = P.native(function(args, kw)
+      local cls = args[1]
+      if kind(cls) ~= "class" or not P.issubclass(cls, class()) then fail("TypeError") end
+      local obj = instance(cls)
+      obj.callable = N
+      return obj
+    end)
+    local init = checked_method(2, function(obj, callable)
+      if not P.isinstance(obj, class()) then fail("TypeError") end
+      obj.callable = callable
+      return N
+    end)
+    return new, init
+  end
+
+  local StaticMethod, ClassMethod
+  local new_static, init_static = descriptor_constructors(function() return StaticMethod end)
+  StaticMethod = P.class("staticmethod", {Object}, {
+    __new__ = new_static,
+    __init__ = init_static,
+    __get__ = P.native_method(function(args, kw)
+      if #kw ~= 0 or #args < 2 or #args > 3 or not P.isinstance(args[1], StaticMethod) then fail("TypeError") end
+      return args[1].callable
+    end),
+    __call__ = P.native_method(function(args, kw)
+      local obj = args[1]
+      if not P.isinstance(obj, StaticMethod) then fail("TypeError") end
+      return P.call(obj.callable, table.move(args, 2, #args, 1, {}), kw)
+    end),
+  })
+  local new_classmethod, init_classmethod = descriptor_constructors(function() return ClassMethod end)
+  ClassMethod = P.class("classmethod", {Object}, {
+    __new__ = new_classmethod,
+    __init__ = init_classmethod,
+    __get__ = P.native_method(function(args, kw)
+      if #kw ~= 0 or #args < 2 or #args > 3 or not P.isinstance(args[1], ClassMethod) then fail("TypeError") end
+      local obj, inst, owner = args[1], args[2], args[3]
+      if owner == nil or owner == N then
+        if inst == N then fail("TypeError") end
+        owner = P.typeof(inst)
+      end
+      return bound(obj.callable, owner)
+    end),
+  })
+  P.builtins.staticmethod = StaticMethod
+  P.builtins.classmethod = ClassMethod
+
+  R.need("python/properties").install(P, checked_method, Object, StaticMethod, ClassMethod)
+end
+
+return M

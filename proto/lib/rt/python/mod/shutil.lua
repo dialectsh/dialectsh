@@ -1,0 +1,244 @@
+-- SPDX-License-Identifier: MIT
+-- Python imports shutil for file copying, directory operations and archive helpers.
+local dfs=require("dfs")
+local paths=R.need("python/pathglob")
+local guard={__close=function(h) vp.close(h.fd) end}
+local raiseDirect = R.need("python/mod/native-helpers").raiseDirect
+local M = {}
+function M.init(P, G)
+  local H=R.need("python/oshost").new(P,G)
+  local N,define,check=P.none,H.define,H.check
+  R.need("python/shutilarchive")(P,G,check)
+  local os=P.import_name("os",nil,0)
+  local posix=P.attr(os,"path")
+  local stdlib = R.need("python/stdlib")(P)
+  G.Error=P.class("Error",{P.builtins.OSError},{})
+  G.SameFileError=P.class("SameFileError",{G.Error},{})
+  G.SpecialFileError=P.class("SpecialFileError",{P.builtins.OSError},{})
+  define("copyfileobj",2,3,function(a)
+    local n=P.index(a[3] or 0)
+    if n==0 then n=65536 end
+    while true do
+      local data=stdlib.method(a[1],"read",n)
+      if not P.truth(data) then break end
+      stdlib.method(a[2],"write",data)
+    end
+    return N
+  end,{fsrc=1,fdst=2,length=3})
+  local function metadata(src,dst,st,times)
+    if times then
+      local t=check(src,nil,vp.stat(src))
+      local h <close> = check(dst,nil,dfs.hold(dst,true,true))
+      check(dst,nil,dfs.utime(dst,math.floor(t.atime),false))
+      check(dst,nil,h:utime(math.floor(t.mtime),t.mtns%1000000000))
+    end
+    check(dst,nil,dfs.chmod(dst,st.fullmode & 4095))
+  end
+  for _,key in ipairs({"copymode","copystat"}) do
+    define(key,2,2,function(a)
+      local src,dst=H.path(a[1]),H.path(a[2])
+      local follow=a[3]==nil or P.truth(a[3])
+      local links=not follow and stdlib.method(posix,"islink",src) and stdlib.method(posix,"islink",dst)
+      if not links then
+        local st=check(src,nil,dfs.stat(src))
+        metadata(src,dst,st,key=="copystat")
+      end
+      return N
+    end,{src=1,dst=2,follow_symlinks=3})
+  end
+  local function inside(src,dst)
+    local real=stdlib.method(posix,"realpath",src)
+    local dest=stdlib.method(posix,"realpath",dst)
+    return real=="/" or dest==real or dest:sub(1,#real+1)==real.."/"
+  end
+  define("_destinsrc",2,2,function(a)
+    return inside(H.path(a[1]),H.path(a[2]))
+  end,{src=1,dst=2})
+  local function copy(src,dst,kind,follow)
+    local st=check(src,nil,dfs.stat(src,not follow))
+    local target=dfs.stat(dst)
+    if target and target.ino==st.ino and target.dev==st.dev then raiseDirect(P, G.SameFileError,"same file") end
+    if st.type=="l" then
+      return stdlib.method(os,"symlink",stdlib.method(os,"readlink",src),dst)
+    end
+    if st.type=="d" then check(src,nil,nil,vp.strerror(21),21) end
+    if st.type~="f" or (target and target.type~="f" and target.type~="d") then
+      raiseDirect(P, G.SpecialFileError,"special file")
+    end
+    local input <close> = setmetatable({fd=check(src,nil,vp.open(src,"r"))},guard)
+    local output <close> = setmetatable({fd=check(dst,nil,vp.open(dst,"w"))},guard)
+    check(src,dst,dfs.copy(input.fd,output.fd))
+    if kind~="copyfile" then metadata(src,dst,st,kind=="copy2") end
+  end
+  for _,key in ipairs({"copyfile","copy","copy2"}) do
+    define(key,2,2,function(a)
+      local src=H.path(a[1])
+      local dst,b=H.path(a[2])
+      local result=a[2]
+      if key~="copyfile" and stdlib.method(posix,"isdir",dst) then
+        dst=paths.join(dst,stdlib.method(posix,"basename",src))
+        result=H.wrap(dst,b)
+      end
+      copy(src,dst,key,a[3]==nil or P.truth(a[3]))
+      return result
+    end,{src=1,dst=2,follow_symlinks=3})
+  end
+  local function remove(path)
+    local h <close> = check(path,nil,dfs.hold(path,false))
+    local st=check(path,nil,h:stat(true))
+    if st.type=="l" then P.fail("OSError","Cannot stdlib.method rmtree on a symbolic link") end
+    if st.type~="d" then check(path,nil,nil,vp.strerror(20),20) end
+    local real=check(path,nil,vp.realpath(path))
+    local cwd=H.cwd()
+    if real=="/" or real==cwd or cwd:sub(1,#real+1)==real.."/" or path:find("/%.%.?/*$") then
+      P.fail("OSError","unsafe directory")
+    end
+    check(path,nil,h:rmtree())
+  end
+  define("rmtree",1,2,function(a)
+    local path=H.path(a[1])
+    local ok,e=pcall(remove,path)
+    if not ok and not P.truth(a[2] or false) then error(e,0) end
+    return N
+  end,{path=1,ignore_errors=2})
+  local remove_tree=G.rmtree
+  local callable=P.class("rmtree",{}, {avoids_symlink_attacks=true,
+    __call__=P.native_method(function(a,k)
+      table.remove(a,1)
+      return P.call(remove_tree,a,k)
+    end)})
+  G.rmtree=P.instance(callable)
+  local function tree(src,dst,a,seen)
+    local real=check(src,nil,vp.realpath(src))
+    if seen[real] then P.fail("OSError","recursive directory copy") end
+    seen[real]=true
+    local names=stdlib.method(os,"listdir",src)
+    local ignore
+    if a[4] and a[4]~=N then ignore=P.call(a[4],{src,names},{}) end
+    stdlib.method(os,"makedirs",dst,511,a[7] or false)
+    local dest=check(dst,nil,vp.realpath(dst))
+    if dest==real or dest:sub(1,#real+1)==real.."/" then raiseDirect(P, G.Error,"destination inside source") end
+    for name in P.iter(names) do
+      if not ignore or not P.contains(ignore,name) then
+        local from,to=paths.join(src,name),paths.join(dst,name)
+        local ok,err=pcall(function()
+          local link=stdlib.method(posix,"islink",from)
+          if link and P.truth(a[3] or false) then
+            stdlib.method(os,"symlink",stdlib.method(os,"readlink",from),to)
+          elseif stdlib.method(posix,"isdir",from) then
+            tree(from,to,a,seen)
+          elseif not (link and P.truth(a[6] or false) and not dfs.stat(from)) then
+            P.call(a[5] or G.copy2,{from,to},{})
+          end
+        end)
+        if not ok then
+          if not P.is_exception(err) or not P.matches(err,P.builtins.OSError) or P.matches(err,G.Error) then
+            error(err,0)
+          end
+          raiseDirect(P, G.Error,P.list({P.tuple({from,to,P.call(P.builtins.str,{err},{})})}))
+        end
+      end
+    end
+    metadata(src,dst,check(src,nil,dfs.stat(src)),true)
+    seen[real]=nil
+  end
+  define("ignore_patterns",0,math.huge,function(a)
+    local patterns={table.unpack(a)}
+    return P.native(function(b)
+      local filter=P.attr(P.import_name("fnmatch",nil,0),"filter")
+      local ignored={}
+      for _,pat in ipairs(patterns) do
+        for name in P.iter(P.call(filter,{b[2],pat},{})) do ignored[#ignored+1]=name end
+      end
+      return P.call(P.builtins.set,{P.list(ignored)},{})
+    end)
+  end)
+  define("copytree",2,7,function(a)
+    tree(H.path(a[1]),H.path(a[2]),a,{})
+    return a[2]
+  end,{src=1,dst=2,symlinks=3,ignore=4,copy_function=5,ignore_dangling_symlinks=6,dirs_exist_ok=7})
+  define("move",2,3,function(a)
+    local src,dst=H.path(a[1]),H.path(a[2])
+    local result=a[2]
+    if stdlib.method(posix,"isdir",dst) then
+      dst=paths.join(dst,stdlib.method(posix,"basename",(src:gsub("/+$",""))))
+      if dfs.stat(dst,true) then raiseDirect(P, G.Error,"destination already exists") end
+      result=dst
+    end
+    if stdlib.method(posix,"isdir",src) and not stdlib.method(posix,"islink",src) and inside(src,dst) then
+      raiseDirect(P, G.Error,"Cannot move a directory into itself")
+    end
+    local ok,msg,n=dfs.rename(src,dst)
+    if not ok then
+      if n~=18 then check(src,dst,ok,msg,n) end
+      if stdlib.method(posix,"islink",src) then
+        copy(src,dst,"copyfile",false)
+        stdlib.method(os,"unlink",src)
+      elseif stdlib.method(posix,"isdir",src) then
+        tree(src,dst,{[3]=true,[5]=a[3]}, {})
+        remove(src)
+      else
+        P.call(a[3] or G.copy2,{src,dst},{})
+        stdlib.method(os,"unlink",src)
+      end
+    end
+    return result
+  end,{src=1,dst=2,copy_function=3})
+  define("which",1,3,function(a)
+    local cmd,b=H.path(a[1])
+    local function test(s)
+      return stdlib.method(os,"access",s,a[2] or 1) and not stdlib.method(posix,"isdir",s)
+    end
+    if cmd:find("/") then return test(cmd) and a[1] or N end
+    local path=a[3]
+    if not path or path==N then path=stdlib.method(os,"getenv","PATH",P.attr(os,"defpath")) end
+    path=H.path(path)
+    if path=="" then return N end
+    for dir in (path..":"):gmatch("(.-):") do
+      local file=paths.join(dir,cmd)
+      if test(file) then return H.wrap(file,b) end
+    end
+    return N
+  end,{cmd=1,mode=2,path=3})
+  local function record(cls,names,values)
+    local obj=P.instance(cls)
+    obj.storage=P.tuple(values)
+    for i,name in ipairs(names) do P.write_attribute(obj,name,values[i]) end
+    return obj
+  end
+  define("get_terminal_size",0,1,function(a)
+    local ok,term=pcall(stdlib.method,os,"get_terminal_size",1)
+    local fallback=a[1] or P.tuple({80,24})
+    local values={}
+    for i,key in ipairs({"COLUMNS","LINES"}) do
+      local n=math.tointeger(tonumber(stdlib.method(os,"getenv",key,"")) or 0)
+      values[i]=n and n>0 and n or P.get(ok and term or fallback,i-1)
+    end
+    return record(P.attr(os,"terminal_size"),{"columns","lines"},values)
+  end,{fallback=1})
+  local usage
+  define("disk_usage",1,1,function(a)
+    local path=H.path(a[1])
+    check(path,nil,dfs.stat(path))
+    local sh=R.need("sh").P
+    local cmd=sh.cmd("/usr/bin/df","-B1","--output=size,used,avail","--",path)
+    local ok,out=pcall(cmd.text,cmd)
+    local total,used,free
+    if ok then
+      total,used,free=out:match("(%d+)%s+(%d+)%s+(-?%d+)%s*$")
+    else
+      -- no GNU df there (Alpine has BusyBox df in /bin): any df, POSIX columns in KiB
+      cmd=sh.cmd("df","-P","-k","--",path)
+      ok,out=pcall(cmd.text,cmd)
+      if not ok then P.fail("OSError","df unavailable") end
+      total,used,free=out:match("\n%S+%s+(%d+)%s+(%d+)%s+(-?%d+)%s+%d+%%")
+      if total then total,used,free=total*1024,used*1024,free*1024 end
+    end
+    if not total then P.fail("OSError","invalid df output") end
+    if not usage then
+      usage=stdlib.method(P.import_name("collections",nil,0),"namedtuple","usage","total used free")
+    end
+    return P.call(usage,{tonumber(total),tonumber(used),tonumber(free)},{})
+  end,{path=1})
+end
+return M

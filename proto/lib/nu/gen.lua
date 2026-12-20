@@ -340,7 +340,12 @@ function G.compile(ast, specs, RT)
     -- hoist const then def statements of this block
     local order, done = {}, {}
     for i, p in ipairs(list) do local e = p.elems[1] if #p.elems == 1 and e.t == "let" and e.kind == "const" then order[#order + 1] = i done[i] = true end end
-    for i, p in ipairs(list) do local e = p.elems[1] if #p.elems == 1 and e.t == "def" and hoistable(e, declared) then order[#order + 1] = i done[i] = true end end
+    for i, p in ipairs(list) do
+      local e = p.elems[1]
+      if #p.elems == 1 and e.t == "def" and hoistable(e, declared) then
+        order[#order + 1] = i done[i] = true
+      end
+    end
     for i = 1, #list do if not done[i] then order[#order + 1] = i end end
     for _, i in ipairs(order) do
       local m = (i == #list) and mode or "drop"
@@ -553,7 +558,8 @@ function G.compile(ast, specs, RT)
         table.sort(fs)
         fl = "N.fspread("..fl..","..konst("{"..concat(fs, ",").."}")..",{"..concat(fsp, ",").."})"
       end
-      return rdwrap(el, "N.calluser(S,D["..el.decl.."],"..inp..","..(sp and "N.spread({" or "{")..concat(pos, ",").."}"..(sp and ")" or "")..","..fl..")", nextname == "complete", true)
+      return rdwrap(el, "N.calluser(S,D["..el.decl.."],"..inp..","..(sp and "N.spread({" or "{")..concat(pos,
+          ",").."}"..(sp and ")" or "")..","..fl..")", nextname == "complete", true)
     end
     if el.ext then
       local av, defer = {}, {}
@@ -824,7 +830,9 @@ function G.compile(ast, specs, RT)
   local function loopinfo(el)
     local L = cx.loops[#cx.loops]
     if not L then local kw = el.name or el.t or "break"
-      E.raise("nu::compile::not_in_a_loop", "'"..kw.."' can only be used inside a loop", E.span(fid, el.s, type(el.e) == "number" and el.e or el.s), nil, "can't be used outside of a loop") end
+      E.raise("nu::compile::not_in_a_loop", "'"..kw.."' can only be used inside a loop", E.span(fid, el.s, type(el.e) == "number" and el.e or el.s),
+          nil, "can't be used outside of a loop")
+    end
     return L
   end
 
@@ -834,7 +842,14 @@ function G.compile(ast, specs, RT)
     elseif k == "pvar" then return "{k='var',n="..q("v"..pn.var).."}"
     elseif k == "plit" then return "{k='lit',v="..ex(pn.e).."}"
     elseif k == "plist" then
-      local items = {} for i, it in ipairs(pn.items) do if it.t == "prest" then items[i] = "{k='rest',n="..(it.var and q("v"..it.var) or "nil").."}" else items[i] = pat(it) end end
+      local items = {}
+      for i, it in ipairs(pn.items) do
+        if it.t == "prest" then
+          items[i] = "{k='rest',n="..(it.var and q("v"..it.var) or "nil").."}"
+        else
+          items[i] = pat(it)
+        end
+      end
       return "{k='list',"..concat(items, ",").."}"
     elseif k == "prec" then
       local fs = {} for i, f in ipairs(pn.fields) do fs[i] = "{"..q(f[1])..","..pat(f[2]).."}" end
@@ -847,7 +862,16 @@ function G.compile(ast, specs, RT)
   local function patvars(pn, acc, seen)
     local k = pn.t
     if k == "pvar" then if not seen[pn.var] then seen[pn.var] = true acc[#acc + 1] = pn.var end
-    elseif k == "plist" then for _, it in ipairs(pn.items) do if it.t == "prest" then if it.var and not seen[it.var] then seen[it.var] = true acc[#acc + 1] = it.var end else patvars(it, acc, seen) end end
+  elseif k == "plist" then
+    for _, it in ipairs(pn.items) do
+      if it.t == "prest" then
+        if it.var and not seen[it.var] then
+          seen[it.var] = true acc[#acc + 1] = it.var
+        end
+      else
+        patvars(it, acc, seen)
+      end
+    end
     elseif k == "prec" then for _, f in ipairs(pn.fields) do patvars(f[2], acc, seen) end
     elseif k == "por" then for _, a in ipairs(pn.alts) do patvars(a, acc, seen) end end
     return acc
@@ -874,7 +898,8 @@ function G.compile(ast, specs, RT)
     end
     if #ins > 0 and not anyin then
       local tl = {} for i, it in ipairs(ins) do tl[i] = q(it) end
-      pre[#pre + 1] = "IN=N.input(S,IN) if IN~=NULL then IN=N.val(IN) local ok_=false for _,t in ipairs("..konst("{"..concat(tl, ",").."}")..") do if pcall(N.chk,t,IN) then ok_=true break end end"
+      pre[#pre + 1] = "IN=N.input(S,IN) if IN~=NULL then IN=N.val(IN) local ok_=false for _,t in ipairs("..konst("{"..concat(tl,
+          ",").."}")..") do if pcall(N.chk,t,IN) then ok_=true break end end"
         .." if not ok_ then N.badinput(IN,"..q(concat(ins, ", "))..") end end"
     end
     pre[#pre + 1] = "local IN, _guard <close> = N.doinput(S,IN)"
@@ -1018,7 +1043,8 @@ function G.compile(ast, specs, RT)
         return "N.ret("..v..")"
       elseif t == "try" then
         if el.badcall then
-          E.raise("nu::compile::invalid_keyword_call", "Encountered invalid `try` keyword call.", E.span(fid, el.s, el.s + 3), false, "this call is not properly formed")
+          E.raise("nu::compile::invalid_keyword_call", "Encountered invalid `try` keyword call.", E.span(fid, el.s, el.s + 3), false,
+              "this call is not properly formed")
         end
         local id = newlbl()
         cx.fd = cx.fd + 1
@@ -1103,7 +1129,12 @@ function G.compile(ast, specs, RT)
   -- a script that defines `main` (subcommands `main x` alone do not count, as in nu) calls main with the script's
   -- arguments. A file runs its top level first and shows its last value; `-c` runs only the definitions
   local hasmain = false
-  for _, p in ipairs(flat(ast.body, {})) do local e = p.elems[1] if #p.elems == 1 and e.t == "def" and not e.nomain and e.name == "main" then hasmain = true end end
+  for _, p in ipairs(flat(ast.body, {})) do
+    local e = p.elems[1]
+    if #p.elems == 1 and e.t == "def" and not e.nomain and e.name == "main" then
+      hasmain = true
+    end
+  end
   local top
   if not hasmain then top = stmts(ast.body, "emit")
   elseif ast.fromfile then top = stmts(ast.body, "emitraw")
@@ -1111,7 +1142,12 @@ function G.compile(ast, specs, RT)
   if cx.retTag then top = "local ok,r=pcall(function()\n"..top.."\nend) if not ok then N.emit(S,N.retctl(r)) end" end
   -- (with the help of main and its subcommands: `script.nu --help`, `script.nu sub --help`)
   if hasmain then local hs = {}
-    for _, p in ipairs(flat(ast.body, {})) do local e = p.elems[1] if #p.elems == 1 and e.t == "def" and e.decl and (e.name == "main" or e.name:sub(1, 5) == "main ") then hs[#hs + 1] = declinfo(e.decl) end end
+    for _, p in ipairs(flat(ast.body, {})) do
+      local e = p.elems[1]
+      if #p.elems == 1 and e.t == "def" and e.decl and (e.name == "main" or e.name:sub(1, 5) == "main ") then
+        hs[#hs + 1] = declinfo(e.decl)
+      end
+    end
     top = top.."\nN.emit(S,N.runmain(S,D,{"..concat(hs, ",").."}))" end
   -- a runtime error with no span gets the span of the statement that was running (SPN); one without a nu code
   -- (a library's plain message) is nu::shell::error, so it is shown with its source line too

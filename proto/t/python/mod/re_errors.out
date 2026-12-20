@@ -1,0 +1,42 @@
+PatternError missing ), unterminated subpattern at position 0 missing ), unterminated subpattern '(' 0 1 1
+PatternError unbalanced parenthesis at position 0 unbalanced parenthesis ')' 0 1 1
+PatternError unterminated character set at position 0 unterminated character set '[' 0 1 1
+PatternError unterminated character set at position 0 unterminated character set '[^]' 0 1 1
+PatternError bad character range b-a at position 1 bad character range b-a '[b-a]' 1 1 2
+PatternError bad character range a-\d at position 1 bad character range a-\d '[a-\\d]' 1 1 2
+PatternError nothing to repeat at position 0 nothing to repeat '*a' 0 1 1
+PatternError multiple repeat at position 2 multiple repeat 'a**' 2 1 3
+PatternError min repeat greater than max repeat at position 2 min repeat greater than max repeat 'a{3,2}' 2 1 3
+PatternError missing ), unterminated subpattern at position 2 (line 2, column 1) missing ), unterminated subpattern 'a\n(' 2 2 1
+PatternError redefinition of group name 'x' as group 2; was group 1 at position 12 redefinition of group name 'x' as group 2; was group 1 '(?P<x>.)(?P<x>.)' 12 1 13
+PatternError unknown group name 'bad' at position 4 unknown group name 'bad' '(?P=bad)' 4 1 5
+PatternError bad character in group name '1' at position 4 bad character in group name '1' '(?P<1>a)' 4 1 5
+PatternError missing group name at position 4 missing group name '(?P<>x)' 4 1 5
+PatternError missing >, unterminated name at position 4 missing >, unterminated name '(?P<name' 4 1 5
+PatternError unknown extension ?q at position 1 unknown extension ?q '(?q)' 1 1 2
+PatternError missing -, : or ) at position 3 missing -, : or ) '(?i' 3 1 4
+PatternError bad inline flags: flag turned on and off at position 5 bad inline flags: flag turned on and off '(?i-i:a)' 5 1 6
+PatternError global flags not at the start of the expression at position 1 global flags not at the start of the expression 'x(?i)' 1 1 2
+PatternError look-behind requires fixed-width pattern look-behind requires fixed-width pattern None None None None
+PatternError look-behind requires fixed-width pattern look-behind requires fixed-width pattern None None None None
+PatternError invalid group reference 2 at position 3 invalid group reference 2 '(?(2)a|b)' 3 1 4
+PatternError bad group number at position 3 bad group number '(?(0)a)' 3 1 4
+PatternError conditional backref with more than two branches at position 11 conditional backref with more than two branches '(a)(?(1)a|b|c)' 11 1 12
+PatternError invalid group reference 1 at position 1 invalid group reference 1 '\\1' 1 1 2
+PatternError cannot refer to an open group at position 2 cannot refer to an open group '(a\\1)' 2 1 3
+PatternError incomplete escape \x1 at position 0 incomplete escape \x1 '\\x1' 0 1 1
+PatternError octal escape value \400 outside of range 0-0o377 at position 0 octal escape value \400 outside of range 0-0o377 '\\400' 0 1 1
+PatternError bad escape \q at position 0 bad escape \q '\\q' 0 1 1
+PatternError bad escape (end of pattern) at position 0 bad escape (end of pattern) '\\' 0 1 1
+PatternError missing ), unterminated subpattern at position 0 missing ), unterminated subpattern b'(' 0 1 1
+PatternError invalid group reference 2 at position 1
+PatternError invalid group reference 2 at position 3
+PatternError bad escape \q at position 0
+PatternError missing group name at position 3
+IndexError unknown group name 'bad'
+PatternError missing < at position 2
+PatternError bad escape (end of pattern) at position 0
+ValueError ASCII and UNICODE flags are incompatible
+ValueError cannot use UNICODE flag with a bytes pattern
+ValueError cannot use LOCALE flag with a str pattern
+OverflowError the repetition number is too large

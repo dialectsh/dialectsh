@@ -388,6 +388,20 @@ local SIGDESC = {
 for n = 34, 64 do SIGDESC[n] = "Real-time signal " .. (n - 34) end
 -- (glibc's names, as bash shows them)
 R.sigdesc = function(n) return SIGDESC[n] or "Signal " .. n end
+-- bash at its prompt: the jobs that ended since are told of, in the form of its jobs list, and leave the table
+function R.tellended(S)
+  local cur, prev = R.curjobs(S, S.jobs)
+  local ended = {}
+  for _, j in ipairs(S.jobs) do
+    if not j.told and jpoll(S, j) then
+      local m = j == cur and "+" or j == prev and "-" or " "
+      local state = j.sig and (SIGDESC[j.sig] or "Signal " .. j.sig) or j.st == 0 and "Done" or "Exit " .. j.st
+      vp.write(2, "[" .. j.n .. "]" .. m .. "  " .. string.format("%-27s", state) .. (j.text or "") .. "\n")
+      ended[#ended + 1] = j
+    end
+  end
+  for _, j in ipairs(ended) do R.dropjob(S, j) end
+end
 -- a signal that interrupts wait is no status of the job: it can be waited for again
 -- bash: after waiting for all, no pid is known (and the job kept has no mark)
 B.wait = function(S, a)

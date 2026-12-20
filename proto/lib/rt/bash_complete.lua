@@ -587,7 +587,7 @@ local function cgwords(S, w)
   local nm = "__dsh_cgw"
   local ng = S.opts.noglob
   S.opts.noglob = true
-  local ok, e = pcall(X.eval, S, nm .. "=(" .. concat(o) .. ")", "compgen")
+  local ok, e = pcall(X.eval, S, nm .. "=(" .. concat(o) .. ")", "compgen", S.line)
   S.opts.noglob = ng
   local r = S.vars[nm]
   S.vars[nm] = nil

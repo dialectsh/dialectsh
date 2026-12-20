@@ -119,12 +119,27 @@ function F0.funcs(T)
       elseif verb == "d" then if type(v) ~= "number" then return "%!d(" .. T.typename(v) .. "=" .. show(v) .. ")" end return fmt(spec .. "d", int(v))
       elseif verb == "q" then return fmt(spec .. "s", goquote(str(v)))
       elseif verb == "t" then return fmt(spec .. "s", show(v))
-      elseif verb == "x" or verb == "X" then if type(v) == "string" then return (v:gsub(".", function(c) return fmt(verb == "x" and "%02x" or "%02X", byte(c)) end)) end return fmt(spec .. verb, int(v))
-      elseif verb == "f" or verb == "g" or verb == "e" then if prec == "" and verb ~= "g" then spec = spec .. ".6" end return fmt(spec .. verb, tonumber(v) or 0)
+    elseif verb == "x" or verb == "X" then
+      if type(v) == "string" then
+        return (v:gsub(".", function(c)
+          return fmt(verb == "x" and "%02x" or "%02X", byte(c))
+        end))
+      end
+      return fmt(spec .. verb, int(v))
+    elseif verb == "f" or verb == "g" or verb == "e" then
+      if prec == "" and verb ~= "g" then
+        spec = spec .. ".6"
+      end
+      return fmt(spec .. verb, tonumber(v) or 0)
       elseif verb == "c" then return utf8.char(int(v))
       elseif verb == "o" then return fmt(spec .. "o", int(v)) end
       unsup("printf verb %" .. verb) end)
-    if ai < args.n then local extra = {} for k = ai + 1, args.n do extra[#extra + 1] = T.typename(args[k]) .. "=" .. show(args[k]) end o = o .. "%!(EXTRA " .. concat(extra, ", ") .. ")" end
+    if ai < args.n then
+      local extra = {}
+      for k = ai + 1, args.n do
+        extra[#extra + 1] = T.typename(args[k]) .. "=" .. show(args[k])
+      end o = o .. "%!(EXTRA " .. concat(extra, ", ") .. ")"
+    end
     return o end
 
   -- POSIX quoting as mvdan.cc/sh's syntax.Quote writes it (go-task's shellQuote)
@@ -157,7 +172,15 @@ function F0.funcs(T)
   -- and / or are evaluated by gotmpl itself (lazily); these entries only make the names known
   F["and"] = function() end
   F["or"] = function() end
-  F.len = function(v) if type(v) == "string" then return #v elseif islist(v) then return #v elseif ismap(v) then return #v.k end err("template: error calling len: len of type " .. T.typename(v)) end
+  F.len = function(v)
+    if type(v) == "string" then
+      return #v
+    elseif islist(v) then
+      return #v
+    elseif ismap(v) then
+      return #v.k
+    end err("template: error calling len: len of type " .. T.typename(v))
+  end
   F.index = function(v, ...)
     for _, k in ipairs({...}) do
       if islist(v) then local i = int(k) if i < 0 or i >= #v then err("template: error calling index: index out of range: " .. i) end v = v[i + 1]
@@ -167,7 +190,17 @@ function F0.funcs(T)
     return v end
   -- fmt's Sprint: a missing value prints as <nil>
   local function pshow(v) if isnil(v) then return "<nil>" end return show(v) end
-  F.print = function(...) local o = {} local a = table.pack(...) for i = 1, a.n do local s = pshow(a[i]) if i > 1 and type(a[i]) ~= "string" and type(a[i - 1]) ~= "string" then s = " " .. s end o[i] = s end return concat(o) end
+  F.print = function(...)
+    local o = {}
+    local a = table.pack(...)
+    for i = 1, a.n do
+      local s = pshow(a[i])
+      if i > 1 and type(a[i]) ~= "string" and type(a[i - 1]) ~= "string" then
+        s = " " .. s
+      end o[i] = s
+    end
+    return concat(o)
+  end
   F.println = function(...) local o = {} local a = table.pack(...) for i = 1, a.n do o[i] = pshow(a[i]) end return concat(o, " ") .. "\n" end
   F.printf = function(f, ...) return gosprintf(str(f), ...) end
   F.eq = function(a, ...) if select("#", ...) == 0 then err("template: error calling eq: missing argument for comparison") end
@@ -195,14 +228,50 @@ function F0.funcs(T)
   F.title = function(s) return (str(s):gsub("(%a)(%a*)", function(b, c) return b:upper() .. c end)) end
   F.untitle = function(s) return (str(s):gsub("(%a)(%a*)", function(b, c) return b:lower() .. c end)) end
   F["repeat"] = function(n, s) return str(s):rep(int(n)) end
-  F.substr = function(a, b, s) s = str(s) a, b = int(a), int(b) if a < 0 then return sub(s, 1, b) end if b < 0 or b > #s then return sub(s, a + 1) end return sub(s, a + 1, b) end
+  F.substr = function(a, b, s)
+    s = str(s) a, b = int(a), int(b)
+    if a < 0 then
+      return sub(s, 1, b)
+    end
+    if b < 0 or b > #s then
+      return sub(s, a + 1)
+    end
+    return sub(s, a + 1, b)
+  end
   F.trunc = function(n, s) s = str(s) n = int(n) if n < 0 then if -n >= #s then return s end return sub(s, #s + n + 1) end return sub(s, 1, n) end
   F.contains = function(x, s) return find(str(s), str(x), 1, true) ~= nil end
   F.hasPrefix = function(p, s) p = str(p) return sub(str(s), 1, #p) == p end
   F.hasSuffix = function(x, s) x = str(x) return x == "" or sub(str(s), -#x) == x end
-  F.quote = function(...) local o = {} local a = table.pack(...) for i = 1, a.n do if not isnil(a[i]) then o[#o + 1] = goquote(str(a[i])) end end return concat(o, " ") end
-  F.squote = function(...) local o = {} local a = table.pack(...) for i = 1, a.n do if not isnil(a[i]) then o[#o + 1] = "'" .. str(a[i]) .. "'" end end return concat(o, " ") end
-  F.cat = function(...) local o = {} local a = table.pack(...) for i = 1, a.n do if not isnil(a[i]) then o[#o + 1] = show(a[i]) end end return concat(o, " ") end
+  F.quote = function(...)
+    local o = {}
+    local a = table.pack(...)
+    for i = 1, a.n do
+      if not isnil(a[i]) then
+        o[#o + 1] = goquote(str(a[i]))
+      end
+    end
+    return concat(o, " ")
+  end
+  F.squote = function(...)
+    local o = {}
+    local a = table.pack(...)
+    for i = 1, a.n do
+      if not isnil(a[i]) then
+        o[#o + 1] = "'" .. str(a[i]) .. "'"
+      end
+    end
+    return concat(o, " ")
+  end
+  F.cat = function(...)
+    local o = {}
+    local a = table.pack(...)
+    for i = 1, a.n do
+      if not isnil(a[i]) then
+        o[#o + 1] = show(a[i])
+      end
+    end
+    return concat(o, " ")
+  end
   F.indent = function(n, s) local pad = (" "):rep(int(n)) return pad .. str(s):gsub("\n", "\n" .. pad) end
   F.nindent = function(n, s) return "\n" .. F.indent(n, s) end
   F.replace = function(old, new, s) s, old, new = str(s), str(old), str(new)
@@ -230,7 +299,18 @@ function F0.funcs(T)
   F.q = F.shellQuote
   F.splitArgs = function(s) return splitargs(str(s)) end
   -- lists and maps
-  F.list = function(...) local a = table.pack(...) local l = T.list() for i = 1, a.n do if a[i] == nil then l[i] = {t = "null"} else l[i] = a[i] end end return l end
+  F.list = function(...)
+    local a = table.pack(...)
+    local l = T.list()
+    for i = 1, a.n do
+      if a[i] == nil then
+        l[i] = {t = "null"}
+      else
+        l[i] = a[i]
+      end
+    end
+    return l
+  end
   F.first = function(l) l = tolist(l) return l[1] end
   F.last = function(l) l = tolist(l) return l[#l] end
   F.rest = function(l) l = tolist(l) return T.list(table.move(l, 2, #l, 1, {})) end
@@ -240,7 +320,17 @@ function F0.funcs(T)
   F.prepend = function(l, v) l = tolist(l) local r = T.list({v}) table.move(l, 1, #l, 2, r) return r end
   F.concat = function(...) local r = T.list() for _, l in ipairs({...}) do l = tolist(l) for i = 1, #l do r[#r + 1] = l[i] end end return r end
   F.reverse = function(l) l = tolist(l) local r = T.list() for i = #l, 1, -1 do r[#r + 1] = l[i] end return r end
-  F.uniq = function(l) l = tolist(l) local r, seen = T.list(), {} for i = 1, #l do local k = T.typename(l[i]) .. show(l[i]) if not seen[k] then seen[k] = true r[#r + 1] = l[i] end end return r end
+  F.uniq = function(l)
+    l = tolist(l)
+    local r, seen = T.list(), {}
+    for i = 1, #l do
+      local k = T.typename(l[i]) .. show(l[i])
+      if not seen[k] then
+        seen[k] = true r[#r + 1] = l[i]
+      end
+    end
+    return r
+  end
   F.has = function(v, l) l = tolist(l) for i = 1, #l do if type(l[i]) == type(v) and l[i] == v then return true end end return false end
   F.without = function(l, ...) l = tolist(l) local r = T.list() local drop = {...}
     for i = 1, #l do local keep = true for _, d in ipairs(drop) do if l[i] == d then keep = false end end if keep then r[#r + 1] = l[i] end end return r end
@@ -262,8 +352,24 @@ function F0.funcs(T)
   F.add1 = function(v) return int(v) + 1 end
   F.sub = function(a, b) return int(a) - int(b) end
   F.mul = function(...) local n = 1 for _, v in ipairs({...}) do n = n * int(v) end return n end
-  F.div = function(a, b) a, b = int(a), int(b) if b == 0 then err("template: error calling div: runtime error: integer divide by zero") end local q = a // b if q < 0 and a % b ~= 0 then q = q + 1 end return q end
-  F.mod = function(a, b) a, b = int(a), int(b) if b == 0 then err("template: error calling mod: runtime error: integer divide by zero") end return math.fmod(a, b) end
+  F.div = function(a, b)
+    a, b = int(a), int(b)
+    if b == 0 then
+      err("template: error calling div: runtime error: integer divide by zero")
+    end
+    local q = a // b
+    if q < 0 and a % b ~= 0 then
+      q = q + 1
+    end
+    return q
+  end
+  F.mod = function(a, b)
+    a, b = int(a), int(b)
+    if b == 0 then
+      err("template: error calling mod: runtime error: integer divide by zero")
+    end
+    return math.fmod(a, b)
+  end
   F.max = function(a, ...) local n = int(a) for _, v in ipairs({...}) do n = math.max(n, int(v)) end return n end
   F.min = function(a, ...) local n = int(a) for _, v in ipairs({...}) do n = math.min(n, int(v)) end return n end
   -- slash paths (path) and, on Linux, file paths (path/filepath) alike
@@ -275,7 +381,19 @@ function F0.funcs(T)
   F.osBase, F.osDir, F.osExt, F.osClean, F.osIsAbs = F.base, F.dir, F.ext, F.clean, F.isAbs
   F.fromSlash = function(p) return str(p) end
   F.toSlash = F.fromSlash
-  F.joinPath = function(...) local o = {} for _, v in ipairs({...}) do v = str(v) if v ~= "" then o[#o + 1] = v end end if #o == 0 then return "" end return clean(concat(o, "/")) end
+  F.joinPath = function(...)
+    local o = {}
+    for _, v in ipairs({...}) do
+      v = str(v)
+      if v ~= "" then
+        o[#o + 1] = v
+      end
+    end
+    if #o == 0 then
+      return ""
+    end
+    return clean(concat(o, "/"))
+  end
   F.relPath = function(base, targ)
     base, targ = clean(str(base)), clean(str(targ))
     if base == targ then return "." end

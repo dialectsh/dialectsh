@@ -1,0 +1,16 @@
+True True None
+True
+127.0.0.1 True
+timeout TimeoutError timed out
+0.0 False
+would block True
+None True
+127.0.0.1 True True
+True None
+b'hello world\n' b'second line\n'
+b'bye' b''
+in use OSError True
+-1
+v6 ::1 4
+unix True
+b'over unix' ''

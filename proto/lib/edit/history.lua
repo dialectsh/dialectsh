@@ -4,12 +4,21 @@ local M = {} M.__index = M
 local ESC = {['"'] = '\\"', ["\\"] = "\\\\", ["\n"] = "\\n", ["\r"] = "\\r", ["\t"] = "\\t"}
 local function enc(s) return '"' .. s:gsub('[%c"\\\127]', function(c) return ESC[c] or ("\\u%04x"):format(c:byte()) end) .. '"' end
 local UN = {n = "\n", r = "\r", t = "\t", b = "\b", f = "\f"}
-local function dec(s) return (s:gsub("\\(u?)(%x?%x?%x?%x?)(.?)", function(u, h, c) if u == "u" and #h == 4 then return utf8.char(tonumber(h, 16)) .. c end return nil end):gsub("\\(.)", function(c) return UN[c] or c end)) end
+local function dec(s)
+  return (s:gsub("\\(u?)(%x?%x?%x?%x?)(.?)", function(u, h, c)
+    if u == "u" and #h == 4 then
+      return utf8.char(tonumber(h, 16)) .. c
+    end return nil
+  end):gsub("\\(.)", function(c)
+    return UN[c] or c
+  end))
+end
 local function field(l, k) local s = l:match('"' .. k .. '":"(.-[^\\])"') if not s and l:find('"' .. k .. '":""', 1, true) then return "" end return s end
 -- exact reader of the records written below: keys in a fixed order
 local function parse(l) local t, dir, cmd = l:match('^{"v":1,"t":(%d+),"dir":"(.-)","cmd":"(.*)"}$') if not cmd then return nil end
   return {t = tonumber(t), dir = dec(dir), cmd = dec(cmd)} end
-local SECRET = {"[Pp][Aa][Ss][Ss][Ww]?[Oo]?[Rr]?[Dd]?%w*[=:]", "[Tt][Oo][Kk][Ee][Nn]%w*[=:]", "[Ss][Ee][Cc][Rr][Ee][Tt]%w*[=:]", "[Aa]pi_?[Kk]ey[=:]", "API_?KEY[=:]", "Authorization:", "AKIA%w%w%w%w", "gh[pousr]_%w%w%w%w", "%-%-%-%-%-BEGIN", "://[^/%s:]+:[^/%s@]+@", "%-%-password[ =]"}
+local SECRET = {"[Pp][Aa][Ss][Ss][Ww]?[Oo]?[Rr]?[Dd]?%w*[=:]", "[Tt][Oo][Kk][Ee][Nn]%w*[=:]", "[Ss][Ee][Cc][Rr][Ee][Tt]%w*[=:]", "[Aa]pi_?[Kk]ey[=:]",
+    "API_?KEY[=:]", "Authorization:", "AKIA%w%w%w%w", "gh[pousr]_%w%w%w%w", "%-%-%-%-%-BEGIN", "://[^/%s:]+:[^/%s@]+@", "%-%-password[ =]"}
 function M.secret(cmd) if cmd:find("^%s") then return true end for _, p in ipairs(SECRET) do if cmd:find(p) then return true end end return false end
 function M.open(path)
   local self = setmetatable({path = path, list = {}}, M)
@@ -24,6 +33,27 @@ function M:add(cmd, dir)
   if M.secret(cmd) or not self.path or not utf8.len(cmd) then return end -- kept for this session only
   local fd = vp.open(self.path, "a") if not fd then return end
   vp.write(fd, ('{"v":1,"t":%d,"dir":%s,"cmd":%s}\n'):format(h.t, enc(dir), enc(cmd))) vp.close(fd) end
+function M:command(arg, fc)
+  if arg == "-c" and not fc then
+    self.list = {}
+    self:reset()
+    return 0
+  end
+  local last = #self.list
+  local count = arg == "" and last or arg:match("^%d+$") and tonumber(arg)
+  if fc and arg == "-l" then
+    last, count = last - 1, 16
+  elseif fc or not count then
+    vp.write(2, fc and "usage: fc -l\n" or "usage: history [N | -c]\n")
+    return 2
+  end
+  local fmt = fc and "%d\t %s\n" or "%5d  %s\n"
+  for i = math.max(1, last - count + 1), last do
+    vp.write(1, fmt:format(i, self.list[i].cmd))
+  end
+  return 0
+end
+
 function M:suggest(buf) -- rest of the newest entry that starts with buf; this directory first
   local any
   for i = #self.list, math.max(1, #self.list - 20000), -1 do local h = self.list[i]
@@ -37,15 +67,36 @@ function M:matches(pre) local t, o, seen = {{}, {}, {}, {}}, {}, {}
   for _, l in ipairs(t) do for _, x in ipairs(l) do if not seen[x[1]] then seen[x[1]] = true o[#o + 1] = x end end end
   return o end
 -- older/newer -> text, start of the typed text in it (nil for an empty line)
-function M:older(buf) if not self.pos then self.pos = #self.list + 1 self.pre = buf self.cur = buf if buf ~= "" then self.hits = self:matches(buf) self.pos = 0 end end
+function M:older(buf)
+  if not self.pos then
+    self.pos = #self.list + 1 self.pre = buf self.cur = buf
+    if buf ~= "" then
+      self.hits = self:matches(buf) self.pos = 0
+    end
+  end
   if self.hits then local x = self.hits[self.pos + 1] if x then self.pos = self.pos + 1 return x[1], x[2] end return end
   for i = self.pos - 1, 1, -1 do local c = self.list[i].cmd if c ~= self.cur then self.pos = i self.cur = c return c end end end
 function M:newer() if not self.pos then return end
-  if self.hits then if self.pos > 1 then self.pos = self.pos - 1 local x = self.hits[self.pos] return x[1], x[2] end local p = self.pre self:reset() return p end
+  if self.hits then
+    if self.pos > 1 then
+      self.pos = self.pos - 1
+      local x = self.hits[self.pos]
+      return x[1], x[2]
+    end
+    local p = self.pre self:reset()
+    return p
+  end
   for i = self.pos + 1, #self.list do local c = self.list[i].cmd if c ~= self.cur then self.pos = i self.cur = c return c end end
   local p = self.pre self.pos = nil return p end
 function M:search(q) local o, seen = {}, {} local lq = q:lower()
   for i = #self.list, 1, -1 do local h = self.list[i] if not seen[h.cmd] then seen[h.cmd] = true
-    if h.cmd:lower():find(lq, 1, true) then o[#o + 1] = {cmd = h.cmd, where = h.dir:match("[^/]*$") ~= "" and h.dir:match("[^/]*$") or h.dir} if #o >= 200 then break end end end end
+    if h.cmd:lower():find(lq, 1, true) then
+      o[#o + 1] = {cmd = h.cmd, where = h.dir:match("[^/]*$") ~= "" and h.dir:match("[^/]*$") or h.dir}
+      if #o >= 200 then
+        break
+      end
+    end
+  end
+end
   return o end
 return M

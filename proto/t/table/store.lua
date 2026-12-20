@@ -12,7 +12,17 @@ local T = R.pure("tstore").all(R.pure)
 local S, P, O, C, F = T.store, T.stream, T.ops, T.codec, T.fmt
 local A = O.CANON
 
-local function isrecs(v) if type(v) ~= "table" or v.t ~= "list" then return false end for i = 1, v.n do if not P.isrec(v[i]) then return false end end return true end
+local function isrecs(v)
+  if type(v) ~= "table" or v.t ~= "list" then
+    return false
+  end
+  for i = 1, v.n do
+    if not P.isrec(v[i]) then
+      return false
+    end
+  end
+  return true
+end
 local function totable(v)
   if S.istable(v) then return v end
   if P.isstream(v) then return P.collect(v) end
@@ -22,7 +32,13 @@ end
 -- back to canonical values (a Table's rows as records; groups as a record of tables)
 local function canon(v)
   if S.istable(v) or P.isstream(v) then return P.torecords(v) end
-  if type(v) == "table" and v.t == "rec" then local o = {t = "rec", k = {}, v = {}} for i, k in ipairs(v.k) do o.k[i] = k o.v[k] = canon(v.v[k]) end return o end
+  if type(v) == "table" and v.t == "rec" then
+    local o = {t = "rec", k = {}, v = {}}
+    for i, k in ipairs(v.k) do
+      o.k[i] = k o.v[k] = canon(v.v[k])
+    end
+    return o
+  end
   return v
 end
 local function path(s)
@@ -158,7 +174,9 @@ for _, c in ipairs(order) do
   local ok, r = pcall(run, c)
   local name = tostring(n)
   if w.err then
-    if ok then bad = bad + 1 print("BAD " .. name .. ": nu fails ('" .. tostring(w.msg) .. "'), the store gave " .. (type(r) == "table" and r.text or O.nuon(canon(r))) .. "   " .. c)
+    if ok then
+      bad = bad + 1 print("BAD " .. name .. ": nu fails ('" .. tostring(w.msg) .. "'), the store gave "
+          .. (type(r) == "table" and r.text or O.nuon(canon(r))) .. "   " .. c)
     else
       local m = S.errmsg(r)
       if m == w.msg then wording = wording + 1 end

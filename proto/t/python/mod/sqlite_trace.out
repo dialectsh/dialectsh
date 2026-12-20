@@ -1,0 +1,1 @@
+['BEGIN ', "insert into t values('it''s',x'61')", 'COMMIT', 'BEGIN', 'ROLLBACK']

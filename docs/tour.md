@@ -653,12 +653,20 @@ Recipe lines start with a tab, as in any Makefile.
 ## What dialectsh script refuses
 
 Each script below stops with the message shown. Messages with a code in brackets (such as `D22`) come before the script runs; the code identifies the check that fired, for
-searching and for reporting. The others happen at run time and can be caught.
+searching and for reporting. They give the file, line and column, then the line with a caret under the column:
+
+```text
+s.dsh:1:9: unknown name 'nosuch' [D5]
+  1 | println(nosuch)
+    |         ^
+```
+
+The others happen at run time, give the file and line, and can be caught.
 
 | Script | Message |
 | --- | --- |
 | `val y = 1 + "x"` | `'+' cannot join an integer and a string; to join in this order write x.toString() + s or "$x$s"` |
-| `val s = "10"; s + 5` | `'+' joins the text "10" with 5, giving "105"; for the sum, if it fits, write s.toInt() + n; to join write "$s$n" or s + n.toString()` |
+| `val s = "10"; println(s + 5)` | `'+' joins the text "10" with 5, giving "105"; for the sum, if it fits, write s.toInt() + n; to join write "$s$n" or s + n.toString()` |
 | `val m = [size: 3]; m.size` | `'size' is both a key of this map and its count: write m["size"] for the key, m.entries.size for the count` |
 | `[1].size()` | `a list has no method 'size'; it is a property: write .size [D22]` |
 | `run { rm $files }` with `files` empty | `argument 1 of rm is an empty list; for 'maybe nothing' write ${x?}` |

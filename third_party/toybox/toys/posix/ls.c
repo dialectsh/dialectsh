@@ -389,7 +389,51 @@ static void zprint(int zap, char *pat, int len, unsigned long arg)
 // Display a list of dirtree entries, according to current format
 // Output types -1, -l, -C, or stream
 
-static void listfiles(int dirfd, struct dirtree *indir)
+// dialectsh: ls -R keeps at most LS_FDKEEP directory descriptors open, however
+// deep the tree: below that depth a directory's descriptor is closed while
+// a subdirectory is listed, and opened again from it with ".." (by path for
+// a followed link), checked against its device and inode (lib/dirtree.c)
+#define LS_FDKEEP 16
+static int ls_depth;
+
+static int listfiles(int dirfd, struct dirtree *indir, int keep);
+
+static int ls_subdir(int dirfd, struct dirtree *indir, struct dirtree *dt)
+{
+  struct stat st, st2;
+  int fd = openat(dirfd, dt->name, 0), up;
+  char *path;
+
+  if (fd == -1 || ls_depth < LS_FDKEEP || fstat(dirfd, &st)) {
+    listfiles(fd, dt, 0);
+
+    return dirfd;
+  }
+  close(dirfd);
+  if ((fd = listfiles(fd, dt, 1)) == -1) up = -1;
+  else {
+    up = openat(fd, "..", O_RDONLY|O_DIRECTORY);
+    close(fd);
+  }
+  if (up != -1 && (fstat(up, &st2) || st2.st_dev != st.st_dev
+      || st2.st_ino != st.st_ino)) {
+    close(up);
+    up = -1;
+  }
+  path = dirtree_path(indir, 0);
+  if (up == -1 && (up = open(path, O_RDONLY|O_DIRECTORY)) != -1
+      && (fstat(up, &st2) || st2.st_dev != st.st_dev
+      || st2.st_ino != st.st_ino)) {
+    close(up);
+    up = -1;
+  }
+  if (up == -1) error_msg("%s: directory moved during the walk", path);
+  free(path);
+
+  return up;
+}
+
+static int listfiles(int dirfd, struct dirtree *indir, int keep)
 {
   struct dirtree *dt, **sort;
   unsigned long dtlen, ul = 0;
@@ -401,7 +445,7 @@ static void listfiles(int dirfd, struct dirtree *indir)
   if (-1 == dirfd) {
     perror_msg_raw(indir->name);
 
-    return;
+    return -1;
   }
 
   memset(totals, 0, sizeof(totals));
@@ -413,14 +457,14 @@ static void listfiles(int dirfd, struct dirtree *indir)
     // In this case only show dirname/total header when given -R.
     dt = indir->child;
     if (dt && S_ISDIR(dt->st.st_mode) && !dt->next && !(FLAG(d)||FLAG(R))) {
-      listfiles(open(dt->name, 0), TT.singledir = dt);
+      listfiles(open(dt->name, 0), TT.singledir = dt, 0);
 
-      return;
+      return -1;
     }
 
     // Do preprocessing (Dirtree didn't populate, so callback wasn't called.)
     for (;dt; dt = dt->next) filter(dt);
-    if (toys.optflags == (FLAG_1|FLAG_f)) return;
+    if (toys.optflags == (FLAG_1|FLAG_f)) return -1;
   // Read directory contents. We dup() the fd because this will close it.
   // This reads/saves contents to display later, except for in "ls -1f" mode.
   } else dirtree_recurse(indir, filter, dirfd,
@@ -644,17 +688,22 @@ static void listfiles(int dirfd, struct dirtree *indir)
 
   // Free directory entries, recursing first if necessary.
 
+  ls_depth++;
   for (ul = 0; ul<dtlen; free(sort[ul++])) {
-    if (!FLAG(d) && S_ISDIR(sort[ul]->st.st_mode)) {
+    if (!FLAG(d) && S_ISDIR(sort[ul]->st.st_mode) && dirfd != -1) {
 
     // Recurse into dirs if at top of the tree or given -R
     if (!indir->parent || (FLAG(R) && dirtree_notdotdot(sort[ul])))
-      listfiles(openat(dirfd, sort[ul]->name, 0), sort[ul]);
+      dirfd = ls_subdir(dirfd, indir, sort[ul]);
     }
     free((void *)sort[ul]->extra);
   }
+  ls_depth--;
   free(sort);
-  if (dirfd != AT_FDCWD) close(dirfd);
+  if (keep) return dirfd;
+  if (dirfd != AT_FDCWD && dirfd != -1) close(dirfd);
+
+  return -1;
 }
 
 void ls_main(void)
@@ -729,7 +778,7 @@ void ls_main(void)
   for (dt = TT.files->child; dt; dt = dt->next) dt->parent = TT.files;
 
   // Display the files we collected
-  listfiles(AT_FDCWD, TT.files);
+  listfiles(AT_FDCWD, TT.files, 0);
 
   if (CFG_TOYBOX_FREE) free(TT.files);
 }

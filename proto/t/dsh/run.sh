@@ -25,6 +25,7 @@ cd "$T" || exit 1
 . "$H/t/dsh/cases/14-traces.sh"
 . "$H/t/dsh/cases/15-check.sh"
 . "$H/t/dsh/cases/16-templates-and-limits.sh"
+. "$H/t/dsh/cases/17-diagnostics.sh"
 
 rm -rf "$T"
 exit $bad

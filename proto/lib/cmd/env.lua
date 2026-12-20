@@ -26,16 +26,38 @@ return {accepts=function(a) return parse(a)~=nil end,
     local N=S
     -- the command's environment: the one the shell would pass (a function's locals as they hide or not, exported
     -- functions, what names no variable), less what -u names; the shell's variables (readonly ones too) are not its
-    if o.clear or #o.unset>0 or #o.assign>0 then N=o.clear and R.newstate() or R.envstate(S) N.pid=S.pid N.arg0=S.arg0 N.opts=S.opts N.funcs=S.funcs if not o.clear then N.bash=S.bash end
+    if o.clear or #o.unset>0 or #o.assign>0 then
+      N=o.clear and R.newstate() or R.envstate(S) N.pid=S.pid N.arg0=S.arg0 N.opts=S.opts N.funcs=S.funcs
+      if not o.clear then
+        N.bash=S.bash
+      end
       for _,u in ipairs(o.unset) do N.vars[u]=nil local f=u:match("^BASH_FUNC_(.-)%%%%$") if f and N.fenv then N.fenv[f]=nil end
         if N.envraw then for k=#N.envraw,1,-1 do if N.envraw[k]:match("^([^=]*)")==u then table.remove(N.envraw,k) end end end end end
     if #o.cmd==0 then
       local list=R.environ(N) -- the environment a command would get: exported functions too
       table.sort(list)
-      for _,p in ipairs(o.assign) do local f=false for i,l in ipairs(list) do if l:match("^([^=]*)=")==p[1] then list[i]=p[1].."="..p[2] f=true end end if not f then list[#list+1]=p[1].."="..p[2] end end
+      for _,p in ipairs(o.assign) do
+        local f=false
+        for i,l in ipairs(list) do
+          if l:match("^([^=]*)=")==p[1] then
+            list[i]=p[1].."="..p[2] f=true
+          end
+        end
+        if not f then
+          list[#list+1]=p[1].."="..p[2]
+        end
+      end
       -- (what it had sorted; then its assignments in their order, a name given again where it first was)
       local out=table.concat(list,o.null and "\0" or "\n")..((#list>0) and (o.null and "\0" or "\n") or "")
-      if #out>0 then local ok,e=vp.write(1,out) if not ok then vp.write(2,"env: write error: "..tostring(e or "Bad file descriptor").."\n") return 125 end end return 0 end
+      if #out>0 then
+        local ok,e=vp.write(1,out)
+        if not ok then
+          vp.write(2,"env: write error: "..tostring(e or "Bad file descriptor").."\n")
+          return 125
+        end
+      end
+      return 0
+    end
     -- (the command is found with the PATH it is given, env PATH=/usr/sbin cmd, as the system's env execs it)
     for _,p in ipairs(o.assign) do if p[1]=="PATH" then N.vars.PATH={v=p[2],x=true} end end
     -- a utility only: env never runs a shell builtin or function (`env set -e` must not change the shell)
@@ -51,8 +73,30 @@ return {accepts=function(a) return parse(a)~=nil end,
     -- file that is no directory ENOTDIR, 126)
     if not found then local c,why,st=o.cmd[1],"No such file or directory",127
       if c:find("/",1,true) then
-        if vp.stat(c) then why,st="Permission denied",126 else local q=c:sub(1,1)=="/" and "" or "." for x in c:gmatch("[^/]+") do q=q.."/"..x local t=vp.stat(q) if not t then break end if t.type~="d" then why,st="Not a directory",126 break end end end
-      else for d in ((N.vars.PATH and N.vars.PATH.v or "").. ":"):gmatch("([^:]*):") do if vp.stat((d=="" and "." or d).."/"..c) then why,st="Permission denied",126 break end end end
+        if vp.stat(c) then
+          why,st="Permission denied",126
+        else
+          local q=c:sub(1,1)=="/" and "" or "."
+          for x in c:gmatch("[^/]+") do
+            q=q.."/"..x
+            local t=vp.stat(q)
+            if not t then
+              break
+            end
+            if t.type~="d" then
+              why,st="Not a directory",126
+              break
+            end
+          end
+        end
+    else
+      for d in ((N.vars.PATH and N.vars.PATH.v or "").. ":"):gmatch("([^:]*):") do
+        if vp.stat((d=="" and "." or d).."/"..c) then
+          why,st="Permission denied",126
+          break
+        end
+      end
+    end
       N.vars.PATH=op
       vp.write(2,"env: "..R.lquote(S,c)..": "..why.."\n") return st end
     N.vars.PATH=op if not op or not op.x then N.vars.PATH={v="/bin:/usr/bin"} end
@@ -62,6 +106,23 @@ return {accepts=function(a) return parse(a)~=nil end,
     if R.utilproc then N.execreal=true end
     -- (the command's $_ is what env was run by, as the shell gave env; one it sets or unsets is the command's)
     local ocp,onu=N.cmdpath,N.nounder
-    if N~=S then local u=S.cmdpath for _,p in ipairs(o.assign) do if p[1]=="_" then u=p[2] end end for _,x in ipairs(o.unset) do if x=="_" then u=false end end N.cmdpath=u or nil N.nounder=u==false or nil end
+    if N~=S then
+      local u=S.cmdpath
+      for _,p in ipairs(o.assign) do
+        if p[1]=="_" then
+          u=p[2]
+        end
+      end
+      for _,x in ipairs(o.unset) do
+        if x=="_" then
+          u=false
+        end
+      end N.cmdpath=u or nil N.nounder=u==false or nil
+    end
     if S.timeoutcmd==a then N.timeoutcmd=o.cmd end
-    local ok,r=pcall(R.exec,N,o.cmd,#as>0 and as or nil,"util") N.opts.xtrace=xt N.vars.PATH=op N.cmdpath,N.nounder=ocp,onu N.execreal=nil if not ok then error(r,0) end return r end}
+    local ok,r=pcall(R.exec,N,o.cmd,#as>0 and as or nil,"util") N.opts.xtrace=xt N.vars.PATH=op N.cmdpath,N.nounder=ocp,onu N.execreal=nil
+    if not ok then
+      error(r,0)
+    end
+    return r
+  end}

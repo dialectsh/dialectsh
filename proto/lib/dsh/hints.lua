@@ -3,9 +3,20 @@
 return function(I)
   local ASHINT, KOTLINNAME, SHLINE, SHWORDS, fail, is = I.ASHINT, I.KOTLINNAME, I.SHLINE, I.SHWORDS, I.fail, I.is
   local match, peek, set, src, sub = I.match, I.peek, I.set, I.src, I.sub
+  -- "expected a name", "expected ')'": a description takes its article
+  local function article(want)
+    if want and match(want, "^%l") and not match(want, "^an? ") then
+      return (match(want, "^[aeiou]") and "an " or "a ") .. want
+    end
+    return want
+  end
   local function unexpected(T, want)
     if T.t == "eof" then
-      fail(T.a, "D2", (want and want .. " expected" or "unexpected end"), true, true)
+      local z = #src
+      while z > 0 and match(sub(src, z, z), "%s") do
+        z = z - 1
+      end
+      fail(z + 1, "D2", (want and "expected " .. article(want) .. ", found the end of the script" or "unexpected end of the script"), true, true)
     end
     if T.t == "name" and T.v == "to" then
       fail(T.a, "D12", "dialectsh script has no pairs (a to b): a map is written [a: b], two values as a list [a, b]")
@@ -103,7 +114,11 @@ return function(I)
     if is"<" and sub(src, T.a - 2, T.a - 1) == ".." then
       fail(T.a - 2, "D2", "write a until b for a range without its end")
     end
-    fail(T.a, "D2", (want and want .. " expected near '" or "unexpected '") .. (T.v or sub(src, T.a, T.z)) .. "'", nil, true)
+    local shown = sub(src, T.a, T.z)
+    if #shown > 40 or shown:find("\n", 1, true) then
+      shown = match(shown, "^[^\n]*"):sub(1, 30):gsub("[\192-\255][\128-\191]*$", "") .. "…"
+    end
+    fail(T.a, "D2", (want and "expected " .. article(want) .. ", found '" or "unexpected '") .. shown .. "'", nil, true)
   end
   -- Kotlin words dsh does not have, at a statement's start (they would read as a name followed by another statement)
   local KOTLINMOD = set"const private public protected internal lateinit override open abstract final inline suspend \z

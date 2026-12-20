@@ -1,0 +1,10 @@
+True True {'v': 1}
+True (<class '__main__.A'>, <class 'object'>, None) {'v': 1}
+(<class '__main__.B'>, ())
+0 1 B C
+1 1 B C
+2 1 B C
+3 1 B C
+4 1 B C
+5 1 B C
+True True

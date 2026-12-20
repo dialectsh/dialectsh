@@ -197,7 +197,8 @@ struct cp_data {
 };
 
 struct cat_data {
-  int cr;
+  int cr, bol, blank;
+  long line;
 };
 
 struct cpio_data {

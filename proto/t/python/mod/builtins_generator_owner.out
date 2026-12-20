@@ -1,0 +1,9 @@
+after break, next: 2
+finally held
+held continues: [1, 2, 3, 4]
+finally fresh
+after fresh loop
+iter alias continues: 1
+finally iter
+finally named
+end

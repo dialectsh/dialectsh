@@ -543,8 +543,8 @@ B.ulimit = function(S, a)
         ok, e = nil, "Invalid argument"
       else
         local so, ha = get(c)
-        -- (bash: unlimited for the soft limit alone is as far as the hard one goes)
-        if S.bash and n == -1 and soft and not hard and ha ~= -1 then n = ha end
+        -- (bash: unlimited for the soft limit alone is as far as the hard one goes, except for root: EINVAL)
+        if S.bash and n == -1 and soft and not hard and ha ~= -1 and R.get(S, "EUID") ~= "0" then n = ha end
         if hard or not soft then ha = n end
         if soft or not hard then so = n end
         ok, e = vp.rlimit(u[1], so, ha)
@@ -1060,6 +1060,9 @@ function R.main(S)
         .. (rd and tostring(re) or "cannot open" .. (re and ": " .. tostring(re) or "")) .. "\n")
       error({k = "exit", n = 2, err = true}, 0)
     end
+  elseif S.dialect == "python" and (S.interactive_flag or vp.isatty(0)) then
+    S.python_repl = true
+    src = ""
   elseif S.prompt then
     return R.need(S.dialect == "dsh" and "../dsh/prompt" or "../sh/prompt").run(S)
   else

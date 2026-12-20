@@ -1,0 +1,3 @@
+['__class__', '__contains__', '__doc__', '__getitem__', '__init_subclass__', '__iter__', '__len__', '__members__', '__module__', '__name__', '__qualname__', 'red']
+['__class__', '__doc__', '__eq__', '__hash__', '__module__', 'name', 'paint', 'value']
+True True

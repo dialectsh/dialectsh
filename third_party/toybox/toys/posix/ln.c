@@ -156,7 +156,7 @@ void ln_main(void)
     }
     if (rc) perror_msg("cannot create %s link from '%s' to '%s'",
                        FLAG(s) ? "symbolic" : "hard", try, new);
-    else if (FLAG(v)) fprintf(stderr, "'%s' -> '%s'\n", new, try);
+    else if (FLAG(v)) printf("'%s' -> '%s'\n", new, try);
 
     if (try != toys.optargs[i]) free(try);
     if (new != dest) free(new);

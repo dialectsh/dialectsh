@@ -1,0 +1,3 @@
+['a.txt', 'sub/b.txt']
+['.dot', 'a.txt', 'sub', 'sub/b.txt']
+a[[]1][*][?]

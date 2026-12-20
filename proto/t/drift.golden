@@ -578,6 +578,22 @@ getconf: bad 'NZERO'
 undefined
 0
 /0
+== getconf known usr-merge: Fedora 45's glibc answers confstr(_CS_PATH) with /usr/bin
+/usr/bin
+64
+4096
+8
+255
+4096
+200809
+getconf: bad 'GNU_LIBC_VERSION'
+getconf: bad 'GNU_LIBPTHREAD_VERSION'
+2147483647
+getconf: bad 'NZERO'
+100
+2048
+0
+/0
 == env-order
 A=2
 B=1

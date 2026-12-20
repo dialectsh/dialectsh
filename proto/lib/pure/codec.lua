@@ -20,7 +20,10 @@ return function(M)
     for i = 1, full, 3 do local a, b, c = byte(s, i, i + 2) local v = a << 16 | b << 8 | c
       k = k + 1 o[k] = E[v >> 18] .. E[v >> 12 & 63] .. E[v >> 6 & 63] .. E[v & 63] end
     if n - full == 1 then local v = byte(s, n) << 16 k = k + 1 o[k] = E[v >> 18] .. E[v >> 12 & 63] .. (url and "" or "==")
-    elseif n - full == 2 then local a, b = byte(s, n - 1, n) local v = a << 16 | b << 8 k = k + 1 o[k] = E[v >> 18] .. E[v >> 12 & 63] .. E[v >> 6 & 63] .. (url and "" or "=") end
+  elseif n - full == 2 then
+    local a, b = byte(s, n - 1, n)
+    local v = a << 16 | b << 8 k = k + 1 o[k] = E[v >> 18] .. E[v >> 12 & 63] .. E[v >> 6 & 63] .. (url and "" or "=")
+  end
     return concat(o) end
   local function what(c) if c == " " or c == "\t" or c == "\n" or c == "\r" then return "a blank" end
     if c:find("^[%g]$") then return "'" .. c .. "'" end return ("the byte 0x%02X"):format(byte(c)) end
@@ -39,7 +42,10 @@ return function(M)
            not url and (ch == "-" or ch == "_") and "; this is base64url: s.fromBase64Url()" or
            what(ch) == "a blank" and "; remove blanks and line breaks first: s.replace(re { \\s }, \"\")" or "")) end end
     if pad > 0 and n % 4 ~= 0 then M.pfail("base64", name .. ": the padding at offset " .. body .. " does not end a group of 4 characters") end
-    if not url and n % 4 ~= 0 then M.pfail("base64", name .. ": " .. n .. " characters, not a multiple of 4" .. (n % 4 ~= 1 and "; base64 without padding is s.fromBase64Url() (URL alphabet)" or "")) end
+    if not url and n % 4 ~= 0 then
+      M.pfail("base64", name .. ": " .. n .. " characters, not a multiple of 4"
+          .. (n % 4 ~= 1 and "; base64 without padding is s.fromBase64Url() (URL alphabet)" or ""))
+    end
     if body % 4 == 1 then M.pfail("base64", name .. ": a lone character at offset " .. (body - 1) .. " is not a whole byte") end
     if pad > 0 and (4 - body % 4) % 4 ~= pad then M.pfail("base64", name .. ": wrong padding at offset " .. body) end
     M.room(body * 3 // 4, name)
@@ -49,7 +55,9 @@ return function(M)
       k = k + 1 o[k] = char(v >> 16, v >> 8 & 255, v & 255) end
     local r = body - full
     if r == 2 then local a, b = byte(s, full + 1, full + 2) local v = D[a] << 18 | D[b] << 12
-      if v & 0xFFFF ~= 0 then M.pfail("base64", name .. ": the character at offset " .. (full + 1) .. " has bits set past the data (not the canonical text)") end
+      if v & 0xFFFF ~= 0 then
+        M.pfail("base64", name .. ": the character at offset " .. (full + 1) .. " has bits set past the data (not the canonical text)")
+      end
       k = k + 1 o[k] = char(v >> 16)
     elseif r == 3 then local a, b, c = byte(s, full + 1, full + 3) local v = D[a] << 18 | D[b] << 12 | D[c] << 6
       if v & 0xFF ~= 0 then M.pfail("base64", name .. ": the character at offset " .. (full + 2) .. " has bits set past the data (not the canonical text)") end

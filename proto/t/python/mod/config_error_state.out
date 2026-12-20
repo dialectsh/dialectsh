@@ -1,0 +1,4 @@
+('input',) Source contains parsing errors: 'input'
+	[line  7]: 'bad' True
+('foo',) No section: 'foo' True
+('k', 's', '%(x)s', 'x') Bad value substitution: option 'k' in section 's' contains an interpolation key 'x' which is not a valid option name. Raw value: '%(x)s' True

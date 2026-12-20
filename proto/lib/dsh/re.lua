@@ -26,21 +26,35 @@ M.block = {
         local q = p + 1 if sub(src, q, q) == "^" then q = q + 1 end if sub(src, q, q) == "]" then q = q + 1 end
         while true do local d = sub(src, q, q)
           if d == "" or d == "\n" then fail(p, "R1", "unfinished [ ] class", d == "") end
-          if d == "$" and sub(src, q + 1, q + 1) == "{" then fail(q, "R3", "${ } inside a [ ] class would be the characters $ { … } (a class takes no value); for one of a value's characters write (?:${a}|${b}), or build the pattern as text: \"[…]\".toRegex()") end
-          if d == "[" and sub(src, q + 1, q + 1) == ":" then local e = find(src, ":]", q + 2, true) if e then q = e + 2 else q = q + 1 end   -- [[:alpha:]]: a POSIX class
+          if d == "$" and sub(src, q + 1, q + 1) == "{" then
+            fail(q, "R3", "${ } inside a [ ] class would be the characters $ { … } (a class takes no value); for one of a value's characters write (?:${a}|${b}), or build the pattern as text: \"[…]\".toRegex()")
+          end
+          if d == "[" and sub(src, q + 1, q + 1) == ":" then
+            local e = find(src, ":]", q + 2, true)
+            if e then
+              q = e + 2
+            else
+              q = q + 1
+            end   -- [[:alpha:]]: a POSIX class
           elseif d == "\\" then q = q + 2 elseif d == "]" then break else q = q + 1 end end
         p = q + 1
       elseif c == "#" and ext then p = find(src, "\n", p, true) or #src + 1
-      elseif c == "(" and sub(src, p + 1, p + 2) == "?#" then local e = find(src, ")", p, true) if not e then fail(p, "R1", "unfinished (?# comment", true) end p = e + 1
+    elseif c == "(" and sub(src, p + 1, p + 2) == "?#" then
+      local e = find(src, ")", p, true)
+      if not e then
+        fail(p, "R1", "unfinished (?# comment", true)
+      end p = e + 1
       elseif c == "{" then depth = depth + 1 p = p + 1
       elseif c == "}" then if depth == 0 then flush(p - 1) break end depth = depth - 1 p = p + 1
       elseif c == "$" and match(src, "^[%a_]", p + 1) then   -- the anchor before a letter never matches: a value was meant
         local n = match(src, "^[%a_][%w_]*", p + 1)
-        fail(p, "R2", "'$" .. n .. "' in re { } is the end anchor, then '" .. n .. "'; a pattern held in a value is " .. n .. ".toRegex(), and ${" .. n .. "} puts its text in as plain characters")
+        fail(p, "R2", "'$" .. n .. "' in re { } is the end anchor, then '" .. n .. "'; a pattern held in a value is " .. n .. ".toRegex(), and ${" .. n
+            .. "} puts its text in as plain characters")
       elseif c == "$" and sub(src, p + 1, p + 1) == "{" then
         local before = sub(src, math.max(p0, p - 12), p - 1)   -- a value would finish the token before it: \x41, (?i), {3}
         if match(before, "\\[xogkpPNcu]{?$") or match(before, "%(%?[%a%-^<'P]*$") or match(before, "{%d*,?%d*$") then
-          fail(p, "R3", "a value cannot complete the token before it (\\x…, \\p…, (?…), {n}): it goes in as its own characters; for a computed pattern build the text: \"a{${n}}\".toRegex()") end
+          fail(p, "R3", "a value cannot complete the token before it (\\x…, \\p…, (?…), {n}): it goes in as its own characters; for a computed pattern build the text: \"a{${n}}\".toRegex()")
+        end
         flush(p - 1) if span then span("interp", p, p + 1) end
         local fr, e = C.expr(p + 1) parts[#parts + 1] = {t = "val", frag = fr, at = p} p = e a = p
       else p = p + 1 end
@@ -62,7 +76,15 @@ M.block = {
       local f = F(b.line, "__d.B.re.get(" .. b.line .. ", " .. q(pat) .. ", " .. q(flags) .. ")") f.call = true f.kind = "regex" return f end
     local o = F(b.line, "__d.B.re.make(" .. b.line .. ", " .. q(flags))
     for _, x in ipairs(node.parts) do
-      if x.t == "lit" then o[#o + 1] = {0, ", " .. q(x.s)} else o[#o + 1] = {0, ", __d.P("} for _, p in ipairs(x.frag) do o[#o + 1] = p end o[#o + 1] = {0, ")"} end end
+      if x.t == "lit" then
+        o[#o + 1] = {0, ", " .. q(x.s)}
+      else
+        o[#o + 1] = {0, ", __d.P("}
+        for _, p in ipairs(x.frag) do
+          o[#o + 1] = p
+        end o[#o + 1] = {0, ")"}
+      end
+    end
     o[#o + 1] = {0, ")"} o.call = true o.kind = "regex"
     return o end}
 return M

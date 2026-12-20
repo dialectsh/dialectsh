@@ -1,0 +1,17 @@
+'test'
+[] is not true
+1 != 2
+ValueError not raised
+1 not found in []
+Items in the first set but not the second:
+1
+Items in the second set but not the first:
+2
+{'a': 1} != {'a': 2}
+- {'a': 1}
+?       ^
+
++ {'a': 2}
+?       ^
+
+unittest.case.TestCase.runTest

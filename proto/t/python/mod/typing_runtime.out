@@ -1,0 +1,6 @@
+4 False False
+{'x': typing.List[int], 'return': typing.Optional[str]}
+typing.Union[int, str] typing.Callable[[str], bool] typing.Dict[str, typing.Tuple[int, ...]] typing.Literal['x']
+Point(x=4, y=0) 3 {'name': 'abc'}
+Pair(a=1, b='x')
+~T typing.List[~T] P.args P.kwargs

@@ -1,0 +1,212 @@
+-- SPDX-License-Identifier: MIT
+-- Runtime compilation goes through the same sealed Python compiler used for
+-- a file. Only generated text reaches Lua's loader. Each call chooses its own
+-- namespaces, which nested definitions retain even after the caller returns.
+local M = {}
+
+function M.install(P)
+  local B, kind, fail, N = P.builtins, P.kind, P.fail, P.none
+  local builtin_table
+
+  local function defaults()
+    if not builtin_table then
+      builtin_table = P.dict()
+      for key, value in pairs(B) do P.set(builtin_table, key, value) end
+      P.set(builtin_table, "__debug__", true)
+      P.set(builtin_table, "__name__", "builtins")
+      P.set(builtin_table, "None", N)
+      P.set(builtin_table, "True", true)
+      P.set(builtin_table, "False", false)
+    end
+    return builtin_table
+  end
+
+  P.default_builtins = defaults
+
+  -- A module's code writes to locals unless the compiler marked a name
+  -- global. A function created in the module always closes over globals.
+  local function namespace(mapping, builtins)
+    local direct = kind(mapping) == "dict"
+    -- LOAD_GLOBAL honors a dict subclass lookup. STORE_GLOBAL and
+    -- DELETE_GLOBAL operate on the underlying dictionary directly.
+    local storage = builtins ~= nil and P.payload(mapping) or mapping
+    return setmetatable({}, {
+      builtins = builtins, storage = storage,
+      __index = function(_, key)
+        if direct then return P.read_name(mapping, key) end
+        local ok, value = pcall(P.get, mapping, key)
+        if ok then return value end
+        if P.is_exception(value) and P.matches(value, B.KeyError) then return nil end
+        error(value, 0)
+      end,
+      __newindex = function(_, key, value)
+        if value == nil then
+          if kind(storage) == "dict" then P.pop(storage, key, false) else P.delete(storage, key) end
+        else
+          if direct then P.store_name(storage, key, value)
+          else P.set(storage, key, value) end
+        end
+      end,
+    })
+  end
+
+  function P.delete_name(key, global)
+    local frame = P.current_frame()
+    local mapping = global and P.payload(frame.context.globals) or frame.mapping
+    local ok, err = pcall(P.delete, mapping, key)
+    if not ok then
+      if not P.is_exception(err) then error(err, 0) end
+      fail("NameError", "name '" .. key .. "' is not defined")
+    end
+  end
+
+  function P.load_builtin(env, name)
+    local table = getmetatable(env).builtins
+    if table == N then fail("TypeError", "invalid builtins mapping") end
+    if kind(table) == "dict" then return P.read_name(table, name) end
+    return namespace(table)[name]
+  end
+
+  local function prepare(globals, locals)
+    local raw = P.payload(globals)
+    if kind(raw) ~= "dict" then fail("TypeError", "globals must be a dict") end
+    if kind(locals) ~= "dict" and P.special_raw(locals, "__getitem__") == nil then
+      fail("TypeError", "locals must be a mapping")
+    end
+    local builtins = P.lookup(raw, "__builtins__")
+    if builtins == nil then
+      local frame = P.current_frame()
+      if frame then builtins = frame.context.builtins else builtins = defaults() end
+      P.set(raw, "__builtins__", builtins)
+    end
+    if kind(builtins) == "instance" and builtins.module_name then builtins = builtins.attributes end
+    return builtins
+  end
+
+  function P.function_context(globals, builtins)
+    local raw = P.payload(globals)
+    if builtins == nil then builtins = P.lookup(raw, "__builtins__") end
+    if builtins == nil then builtins = P.current_context().builtins end
+    if kind(builtins) == "instance" and builtins.module_name then builtins = builtins.attributes end
+    return namespace(globals, builtins), {globals=globals, builtins=builtins}
+  end
+
+  function P.run_unit(init, globals, locals, filename, builtins, unit)
+    if builtins == nil then builtins = prepare(globals, locals) end
+    local raw = P.payload(globals)
+    local context = {globals=globals, locals=locals, builtins=builtins, filename=filename, unit=unit}
+    local G = namespace(globals, builtins)
+    local L = raw == locals and G or namespace(locals)
+    local value = init(P, G, L, context)
+    if value == nil then return N end
+    return value
+  end
+
+  function P.interactive(value)
+    if value ~= N then P.write(P.repr(value) .. "\n") end
+  end
+
+  local function syntax(err, filename)
+    local indent = err.m and err.m:find("indent")
+    local cls = indent and B.IndentationError or B.SyntaxError
+    local obj = P.make_exception(cls, {err.m, P.tuple({filename, err.line or 1, err.col or 1, N})})
+    obj.attrs.msg, obj.attrs.filename = err.m, filename
+    obj.attrs.lineno, obj.attrs.offset = err.line or 1, err.col or 1
+    obj.attrs.text = N
+    P.raise(obj)
+  end
+
+  local function compile(source, filename, mode, strip, inherited, optimize, interactive)
+    local text = P.payload(source)
+    if P.is_memoryview(text) then text = P.view_bytes(text, "TypeError") end
+    if P.byte_kind(kind(text)) then text = text.raw end
+    if type(text) ~= "string" then fail("TypeError", "expected source text or bytes") end
+    if text:find("\0", 1, true) then fail("SyntaxError", "source code string cannot contain null bytes") end
+    if strip then text = text:gsub("^[ \t]+", "") end
+    if mode ~= "eval" and mode ~= "exec" and mode ~= "single" then fail("ValueError", "invalid compile mode") end
+    if inherited == nil then inherited = P.current_context().future_flags end
+    local ok, code, flags = pcall(R.frontend("python").compile, text, mode, inherited, optimize, interactive)
+    if not ok then
+      if type(code) == "table" and code.k == "syntax" then
+        if interactive and code.incomplete then return nil end
+        syntax(code, filename)
+      end
+      error(code, 0)
+    end
+    local unit = P.code("<module>", 1, {}, {}, {}, {filename=filename, future_flags=flags})
+    local chunk, err = load(code, "=python", "t", {main=function(init) unit.init = init end})
+    if not chunk then syntax({m=err}, filename) end
+    chunk()
+    -- A module code object can also be installed on a zero-argument
+    -- function. In that case both namespaces refer to its globals.
+    unit.qualname = "<module>"
+    unit.template = {names={}, positional_count=0, posonly_count=0, byname={}, body=function(_, fn)
+      local g = fn.context.globals
+      local result = P.run_unit(unit.init, g, g, unit.filename, fn.context.builtins, unit)
+      return {why="return", value=result}
+    end}
+    return unit
+  end
+
+  P.compile_source = compile
+
+  local fill_keywords = P.fill_keywords
+  local function bind(args, kw, names, max_positional)
+    if #args > max_positional then fail("TypeError") end
+    local values = table.move(args, 1, #args, 1, {})
+    fill_keywords(values, kw, function(name) return names[name] end)
+    return values
+  end
+
+  local ACCEPTED_COMPILE_FLAGS = 0x1fe0010
+  local IGNORED_COMPILE_FLAGS = 0x10
+  local INT32_MIN, INT32_MAX = -2147483648, 2147483647
+  local function compiler_int(value)
+    local n = P.index(value)
+    if n < INT32_MIN or n > INT32_MAX then fail("OverflowError", "compiler option out of range") end
+    return n
+  end
+
+  B.compile = P.native(function(args, kw)
+    local values = bind(args, kw, {source=1, filename=2, mode=3, flags=4, dont_inherit=5, optimize=6}, 6)
+    if values[1] == nil or values[2] == nil or values[3] == nil then fail("TypeError") end
+    local filename, mode = P.payload(values[2]), P.payload(values[3])
+    if kind(filename) == "bytes" then filename = filename.raw end
+    if type(filename) ~= "string" or type(mode) ~= "string" then fail("TypeError") end
+    if filename:find("\0", 1, true) then fail("ValueError", "source code string cannot contain null bytes") end
+    local flags = values[4] ~= nil and compiler_int(values[4]) or 0
+    if flags & ~ACCEPTED_COMPILE_FLAGS ~= 0 then fail("ValueError", "unsupported compiler flags") end
+    local isolated = values[5] ~= nil and P.truth(values[5])
+    local optimize = values[6] ~= nil and compiler_int(values[6]) or -1
+    if optimize < -1 or optimize > 2 then fail("ValueError", "invalid optimization level") end
+    -- Filter accepted options before inheriting the caller’s future flags.
+    flags = flags & ~IGNORED_COMPILE_FLAGS
+    if not isolated then flags = flags | (P.current_context().future_flags or 0) end
+    return compile(values[1], filename, mode, false, flags, optimize)
+  end)
+
+  local function execute(mode)
+    return P.native(function(args, kw)
+      if #args == 0 then fail("TypeError") end
+      local values = bind(args, kw, {globals=2, locals=3, closure=mode == "exec" and 4 or nil}, 3)
+      local unit, globals, locals = values[1], values[2], values[3]
+      local caller = globals == nil or globals == N
+      if caller then globals = P.current_context().globals end
+      if locals == nil or locals == N then locals = caller and P.locals() or globals end
+      local builtins = prepare(globals, locals)
+      if kind(unit) ~= "code" then unit = compile(unit, "<string>", mode, mode == "eval") end
+      local value
+      if unit.init then
+        if values[4] ~= nil and values[4] ~= N then fail("TypeError", "unexpected closure") end
+        value = P.run_unit(unit.init, globals, locals, unit.filename, builtins, unit)
+      else
+        value = P.execute_body(unit, globals, builtins, values[4], mode)
+      end
+      if mode == "eval" then return value end
+      return N
+    end)
+  end
+  B.eval, B.exec = execute("eval"), execute("exec")
+end
+
+return M

@@ -1,0 +1,29 @@
+one of the arguments --fast --slow is required
+argument -n/--number: expected one argument
+argument -n/--number: invalid int value: 'bad'
+argument -n/--number: invalid choice: '4' (choose from '0', '1', '2')
+ambiguous option: --n could match --number, --names
+argument --names: expected at least one argument
+argument --point: expected 2 arguments
+argument --slow: not allowed with argument --fast
+unrecognized arguments: --bad
+usage: go [-h] [--flag] file
+go: error: the following arguments are required: file
+status 2
+usage: go [-h] [--flag] file
+go: error: argument --flag: ignored explicit argument 'no'
+status 2
+usage: go [-h] [--flag] file
+go: error: unrecognized arguments: --bad
+status 2
+usage: go [-h] [--flag] file
+go: error: unrecognized arguments: b
+status 2
+usage: go [-h] [--flag] file
+go: error: oops
+status 2
+--size must be positive True
+None unrecognized arguments: --si 1 False
+Namespace(size=2)
+the following arguments are required: cmd
+argument cmd: invalid choice: 'bad' (choose from 'go')

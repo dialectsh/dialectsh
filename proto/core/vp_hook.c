@@ -3,9 +3,10 @@
 // take is pending: the patched VM (core/mklvm.lua) sets it when it sees one, on the OS thread that runs the code,
 // and the hook clears it once nothing is left. Here: which state's code runs on this thread (a stack, as a policy
 // hook's state runs nested inside a strand's), and the clearing. Everything runs on the owning thread; nothing is
-// done from a signal handler. MIT
+// done from a signal handler. Also vp.ccalls, the C calls a state has room for, and vp_errtext. MIT
 #include <stdlib.h>
 #include <string.h>
+#include "lauxlib.h"
 #include "vp_poll.h"
 #include "vp_int.h"
 // the pending word outside strand code: never set (not const: a 64-bit atomic load may write on some 32-bit targets)
@@ -75,4 +76,43 @@ void hk_done(lua_State *L, lua_Hook h, int took) {
   lua_sethook(L, 0, 0, 0);
   if (want() && hk_mine(L))
     lua_sethook(L, h, LUA_MASKCOUNT, 1);
+}
+// vp.ccalls() -> the nested C calls of this Lua state and its limit (LUAI_MAXCCALLS, build.sh): a shell function call
+// deeper than its room ends as bash's FUNCNEST does, where the room runs out, not as Lua's "C stack overflow" at the
+// top
+#include "lstate.h"
+// (the limit Lua was built with)
+int vpl_ccalls(lua_State *L) {
+  lua_pushinteger(L, getCcalls(L));
+  lua_pushinteger(L, lua_setcstacklimit(L, 0));
+  return 2;
+}
+static int errtext1(lua_State *L) {
+  luaL_tolstring(L, 1, 0);
+  return 1;
+}
+const char *vp_errtext(lua_State *L) {
+  int t = lua_type(L, -1);
+  if (t == LUA_TSTRING || t == LUA_TNUMBER)
+    return lua_tostring(L, -1);
+  // (raw: an __index of the value would run unprotected here, where a report is being made)
+  if (t == LUA_TTABLE) {
+    lua_pushliteral(L, "msg");
+    lua_rawget(L, -2);
+  }
+  if (t == LUA_TTABLE && lua_type(L, -1) == LUA_TSTRING) {
+    lua_remove(L, -2);
+    return lua_tostring(L, -1);
+  }
+  if (t == LUA_TTABLE)
+    lua_pop(L, 1);
+  if (luaL_getmetafield(L, -1, "__tostring") != LUA_TNIL) {
+    lua_pop(L, 1);
+    lua_pushcfunction(L, errtext1);
+    lua_insert(L, -2);
+    if (!lua_pcall(L, 1, 1, 0) && lua_type(L, -1) == LUA_TSTRING)
+      return lua_tostring(L, -1);
+  }
+  lua_pop(L, 1);
+  return lua_pushfstring(L, "a %s error value", lua_typename(L, t));
 }

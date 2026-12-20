@@ -7,14 +7,17 @@
 -- Functions of the script cross as callables that run in its state (task bodies, watch). spec/10-dsh.md "Untrusted dsh (level 3)".
 local US = require("usand")
 local R = R
-local type, select, getmetatable, setmetatable, pcall, error, pairs, ipairs, mtype = type, select, getmetatable, setmetatable, pcall, error, pairs, ipairs, math.type
+local type, select, getmetatable, setmetatable, pcall, error, pairs, ipairs, mtype = type, select, getmetatable, setmetatable, pcall, error, pairs,
+    ipairs, math.type
 local pack, unpack = table.pack, table.unpack
 local M = {}
 local MEM, GRACE, DEEP, NODES = 256 << 20, 0, 40, 1000000      -- GRACE 0: after a signal the script gets no more calls, its loops end at once
 local function set(s) local t = {} for w in s:gmatch("%S+") do t[w] = true end return t end
 local BLOCKS = {re = set"check get make from", sh = set"check name", awk = set"cmd", jq = set"run", make = set"check load", task = set"values"}
-local CMDM, SHF = set"pipe add cwd env input allow ignore timeout capture run text lines status ok result start stream", set"cmd block v w wd pat redir env home maybe opts"
-local LIBS = {dshcore = "rt/dshcore.lua", jsontext = "pure/jsontext.lua", numtext = "pure/numtext.lua", ucase = "pure/ucase.lua", dbytes = "pure/dbytes.lua", dseq = "pure/dseq.lua",
+local CMDM, SHF = set"pipe add cwd env input allow ignore timeout capture run text lines status ok result start stream",
+    set"cmd block v w wd pat redir env home maybe opts"
+local LIBS = {dshcore = "rt/dshcore.lua", jsontext = "pure/jsontext.lua", numtext = "pure/numtext.lua", ucase = "pure/ucase.lua",
+    dbytes = "pure/dbytes.lua", dseq = "pure/dseq.lua",
   codec = "pure/codec.lua", drandom = "pure/drandom.lua", dmath = "pure/dmath.lua", dcli = "pure/dcli.lua", dfile = "pure/dfile.lua", dnet = "pure/dnet.lua",
   suggest = "pure/suggest.lua", othername = "pure/othername.lua", dtime = "pure/dtime.lua",
   lamuse = "pure/lamuse.lua",
@@ -37,7 +40,13 @@ function M.run(X, S, code, chunk, args, sh)
   local classes = {[SELF] = "self", [X.W] = "W", [X.PAT] = "W", [X.K] = "closer"}
   for _, m in ipairs(X.opaque) do classes[m] = classes[m] or "X" end
   -- registered types: block halves add theirs
-  local function sync() for mt, s in pairs(OBJ) do if not classes[mt] and not s.cross and not s.anyopts and s.name ~= "Bytes class" then classes[mt] = s.name end end end
+  local function sync()
+    for mt, s in pairs(OBJ) do
+      if not classes[mt] and not s.cross and not s.anyopts and s.name ~= "Bytes class" then
+        classes[mt] = s.name
+      end
+    end
+  end
   sync()
   local FNOK, ITER = setmetatable({}, {__mode = "k"}), setmetatable({}, {__mode = "k"})   -- functions the script may call (a stream, lines); cursors' iterators
   local function enc(x, depth, n)                    -- a value for the script
@@ -52,7 +61,13 @@ function M.run(X, S, code, chunk, args, sh)
     if m == LIST then
       if x.dup then return {L = x.n, S = x.rows, U = x.dup, K = enc(x.columns, depth, n)} end
       local o = {L = x.n, S = x.rows} for i = 1, x.n do o[i] = enc(x[i], depth, n) end return o end
-    if m == MAP then local o = {M = #x.k, K = {}, V = {}, C = x.cls, I = x.cid, W = x.cid and DM.classvars(x.cid), S = x.cols, A = x.data} for i, k in ipairs(x.k) do o.K[i] = enc(k, depth, n) o.V[i] = enc(x.v[k], depth, n) end return o end
+    if m == MAP then
+      local o = {M = #x.k, K = {}, V = {}, C = x.cls, I = x.cid, W = x.cid and DM.classvars(x.cid), S = x.cols, A = x.data}
+      for i, k in ipairs(x.k) do
+        o.K[i] = enc(k, depth, n) o.V[i] = enc(x.v[k], depth, n)
+      end
+      return o
+    end
     if m == RANGE then return {R = true, a = x.a, b = x.b, i = x.incl, s = x.s} end
     if m == THROWN then return {T = true, v = enc(x.value, depth, n), w = x.where, I = x.id} end
     if m == DM.BOX then return {Q = true, n = x[1], p = x[2], q = x[3]} end
@@ -61,7 +76,17 @@ function M.run(X, S, code, chunk, args, sh)
     if m ~= nil and not classes[m] then sync() end
     if m ~= nil and classes[m] then return x end
     error("a runtime value cannot reach the script (" .. DM.kind(x) .. ")", 0) end
-  local function encall(...) local k = select("#", ...) if k == 0 then return end local r = pack(...) for i = 1, k do r[i] = enc(r[i]) end return unpack(r, 1, k) end
+  local function encall(...)
+    local k = select("#", ...)
+    if k == 0 then
+      return
+    end
+    local r = pack(...)
+    for i = 1, k do
+      r[i] = enc(r[i])
+    end
+    return unpack(r, 1, k)
+  end
   local dec
   local function decerr(e) local t = type(e)
     if t ~= "table" then return e end
@@ -80,30 +105,77 @@ function M.run(X, S, code, chunk, args, sh)
     local m = getmetatable(x)
     if m ~= nil then if m ~= OBJMT and classes[m] then return x end error("a value of the script cannot cross", 0) end
     depth = (depth or 0) + 1 if depth > DEEP then error("a value is too deep to cross", 0) end
-    if x.L then local n = int(x.L) local o = DM.newlist(n) for i = 1, n do o[i] = dec(x[i], depth) end if mtype(x.S) == "integer" then o.rows = x.S end if type(x.U) == "string" then o.dup = x.U end return o end
-    if x.M then local n, K, V = int(x.M), x.K, x.V local o = DM.newmap() if type(K) ~= "table" or type(V) ~= "table" then error("a value from the script has a bad form", 0) end
+    if x.L then
+      local n = int(x.L)
+      local o = DM.newlist(n)
+      for i = 1, n do
+        o[i] = dec(x[i], depth)
+      end
+      if mtype(x.S) == "integer" then
+        o.rows = x.S
+      end
+      if type(x.U) == "string" then
+        o.dup = x.U
+      end
+      return o
+    end
+    if x.M then
+      local n, K, V = int(x.M), x.K, x.V
+      local o = DM.newmap()
+      if type(K) ~= "table" or type(V) ~= "table" then
+        error("a value from the script has a bad form", 0)
+      end
       for i = 1, n do DM.put(o, dec(K[i], depth), dec(V[i], depth)) end if type(x.C) == "string" then o.cls = x.C
         if type(x.I) == "string" then o.cid = x.I DM.regclass(x.I, type(x.W) == "string" and x.W or "") end end
       if x.S == true then o.cols = true end if x.A == true then o.data = true end return o end
-    if x.R then if not DM.isint(x.a) or not DM.isint(x.b) then error("a value from the script has a bad form", 0) end if x.s ~= nil and (not DM.isint(x.s) or x.s == 0) then error("a value from the script has a bad form", 0) end
+    if x.R then
+      if not DM.isint(x.a) or not DM.isint(x.b) then
+        error("a value from the script has a bad form", 0)
+      end
+      if x.s ~= nil and (not DM.isint(x.s) or x.s == 0) then
+        error("a value from the script has a bad form", 0)
+      end
       return setmetatable({a = x.a, b = x.b, incl = x.i == true, s = x.s}, RANGE) end
     -- I: the script's number for a thrown value that came from it (lib/rt/dprelude.lua encerr), given back as it was
-    if x.T then return setmetatable({value = dec(x.v, depth), where = type(x.w) == "string" and x.w or nil, id = math.type(x.I) == "integer" and x.I or nil}, THROWN) end
+    if x.T then
+      return setmetatable({value = dec(x.v, depth), where = type(x.w) == "string" and x.w or nil, id = math.type(x.I) == "integer" and x.I or nil}, THROWN)
+    end
     if x.B then return setmetatable({dec(x.v, depth), x.I == true or nil}, PBOX) end
-    if x.N then local o, K, V = setmetatable({}, DM.NBOX), x.K, x.V if type(K) ~= "table" or type(V) ~= "table" or #K > 64 then error("a value from the script has a bad form", 0) end
+    if x.N then
+      local o, K, V = setmetatable({}, DM.NBOX), x.K, x.V
+      if type(K) ~= "table" or type(V) ~= "table" or #K > 64 then
+        error("a value from the script has a bad form", 0)
+      end
       for i, k in ipairs(K) do if type(k) ~= "string" or V[i] == nil then error("a value from the script has a bad form", 0) end o[k] = dec(V[i], depth) end
       if x.Z ~= nil then local Z, z = x.Z, {} if type(Z) ~= "table" or #Z > 64 then error("a value from the script has a bad form", 0) end
-        for _, k in ipairs(Z) do if type(k) ~= "string" or o[k] ~= nil then error("a value from the script has a bad form", 0) end z[k] = true end DM.NNULL[o] = z end
+        for _, k in ipairs(Z) do
+          if type(k) ~= "string" or o[k] ~= nil then
+            error("a value from the script has a bad form", 0)
+          end z[k] = true
+        end DM.NNULL[o] = z
+      end
       return o end
     if x.Q then   -- a Rational, rebuilt through this state's constructor: reduced and interned
-      if type(x.n) ~= "boolean" or mtype(x.p) ~= "integer" or mtype(x.q) ~= "integer" or x.p < 1 or x.q < 2 then error("a value from the script has a bad form", 0) end
+      if type(x.n) ~= "boolean" or mtype(x.p) ~= "integer" or mtype(x.q) ~= "integer" or x.p < 1 or x.q < 2 then
+        error("a value from the script has a bad form", 0)
+      end
       local v = DM.ratio(x.n, x.p, x.q) if v == nil then error("a value from the script has a bad form", 0) end return v end
     if x.Y then if type(x.Y) ~= "string" then error("a value from the script has a bad form", 0) end return DM.ext("dbytes").new(x.Y) end
     if x.F then if type(x.F) ~= "string" then error("a value from the script has a bad form", 0) end return DM.ext("dfile").new(x.F) end
     -- a DateTime (lib/pure/ddoc.lua cross): its text, read again here
     if x.Dt then if type(x.Dt) ~= "string" then error("a value from the script has a bad form", 0) end return DM.ext("ddoc").DateTime(x.Dt) end
     error("a value from the script has no kind", 0) end
-  local function decall(...) local k = select("#", ...) if k == 0 then return end local r = pack(...) for i = 1, k do r[i] = dec(r[i]) end return unpack(r, 1, k) end
+  local function decall(...)
+    local k = select("#", ...)
+    if k == 0 then
+      return
+    end
+    local r = pack(...)
+    for i = 1, k do
+      r[i] = dec(r[i])
+    end
+    return unpack(r, 1, k)
+  end
   local function encerr(e)                           -- an error for the script: control stays as it is, the bridge ends the script with it
     local t = type(e)
     if t == "string" or t == "number" or t == "boolean" then return e end
@@ -130,7 +202,10 @@ function M.run(X, S, code, chunk, args, sh)
   function O.c(o, n, ...)
     local m = getmetatable(o)
     -- the spool files are the runtime's, outside the policy and unbounded until read: not for an untrusted script yet
-    if not (((m == DC and CMDM[n]) or ((m == X.W or m == X.PAT) and n == "add")) or (m == X.J and (n == "wait" or n == "kill" or n == "detach" or n == "text" or n == "lines" or n == "result" or n == "isDone"))) then error("bad object for '" .. tostring(n) .. "'", 0) end
+    if not (((m == DC and CMDM[n]) or ((m == X.W or m == X.PAT) and n == "add")) or (m == X.J and (n == "wait" or n == "kill" or n == "detach"
+        or n == "text" or n == "lines" or n == "result" or n == "isDone"))) then
+      error("bad object for '" .. tostring(n) .. "'", 0)
+    end
     local r = pack(m.__index[n](o, ...))
     if n == "stream" or n == "lines" then FNOK[r[1]] = true
       local k = n == "stream" and DM.STREAMCLOSE[r[1]] or nil
@@ -158,23 +233,48 @@ function M.run(X, S, code, chunk, args, sh)
   TSH.__release = function(h) local st, r = h.st, h.reg h.st, h.reg = nil, nil if r then DM.disown(r, h) end if st then st.cl() end end
   DM.register(TSH, {name = "table stream"})
   sync()
-  local function tstorefail(f, ...) local r = pack(pcall(f, ...)) if not r[1] then local e = r[2] if type(e) == "table" and e.tstore then DM.fail(e.msg) end error(e, 0) end return unpack(r, 2, r.n) end
+  local function tstorefail(f, ...)
+    local r = pack(pcall(f, ...))
+    if not r[1] then
+      local e = r[2]
+      if type(e) == "table" and e.tstore then
+        DM.fail(e.msg)
+      end error(e, 0)
+    end
+    return unpack(r, 2, r.n)
+  end
   local function thandle(st)
     local h = setmetatable({st = st}, TSH)
     h.reg = DM.own(h, function() TSH.__release(h) end)
     local s = st.schema local c, t = {}, {} for j = 1, s.n do c[j] = s.cols[j] t[j] = s.types[j] end
     return h, c, t end
   local function cellcost(v, d) if type(v) ~= "table" then return 1 end local n = 1 d = d or 0 if d > 40 then return n end
-    if v.t == "rec" and type(v.k) == "table" then for _, k in ipairs(v.k) do n = n + 1 + cellcost(v.v[k], d + 1) end elseif v.t == "list" then for i = 1, (mtype(v.n) == "integer" and v.n or 0) do n = n + cellcost(v[i], d + 1) end else n = n + 4 end
+    if v.t == "rec" and type(v.k) == "table" then
+      for _, k in ipairs(v.k) do
+        n = n + 1 + cellcost(v.v[k], d + 1)
+      end
+    elseif v.t == "list" then
+      for i = 1, (mtype(v.n) == "integer" and v.n or 0) do
+        n = n + cellcost(v[i], d + 1)
+      end
+    else
+      n = n + 4
+    end
     return n end
   function O.tsrc(kind, o)
     if (kind ~= "ls" and kind ~= "walk" and kind ~= "ps") or type(o) ~= "table" then error("bad table source", 0) end
-    local oo = {path = type(o.path) == "string" and o.path or nil, all = o.all == true, long = o.long == true, maxDepth = mtype(o.maxDepth) == "integer" and o.maxDepth or nil, type = (o.type == "file" or o.type == "dir") and o.type or nil}
+    local oo = {path = type(o.path) == "string" and o.path or nil, all = o.all == true, long = o.long == true,
+        maxDepth = mtype(o.maxDepth) == "integer" and o.maxDepth or nil, type = (o.type == "file" or o.type == "dir") and o.type or nil}
     -- out of descriptors (EMFILE, ENFILE): the script's dropped handles may hold them; it collects and asks again once
     local ok, st = pcall(DM.hosttsrc, kind, oo)
     if not ok then if type(st) == "table" and (st.errno == 24 or st.errno == 23) then return "EMFILE" end tstorefail(error, st, 0) end
     return thandle(st) end
-  function O.tsql(db, line, types, ...) if mtype(line) ~= "integer" then error("bad line", 0) end return thandle(d.sqlstream(dec(db), line, dec(types), decall(...))) end
+  function O.tsql(db, line, types, ...)
+    if mtype(line) ~= "integer" then
+      error("bad line", 0)
+    end
+    return thandle(d.sqlstream(dec(db), line, dec(types), decall(...)))
+  end
   function O.tmemdb() return enc(getmetatable(d.sqlite).__index.memory()) end
   function O.tnx(h, want)
     if getmetatable(h) ~= TSH then error("not a table stream", 0) end
@@ -224,7 +324,12 @@ function M.run(X, S, code, chunk, args, sh)
   -- the small library (spec/16 §6): random bytes, the script's facts (copied in), 'in' on a handle (env)
   function O.rand(n) if math.type(n) ~= "integer" or n < 0 or n > 65536 then error("rand: a count", 0) end return DM.hostrandom(n) end
   function O.u7(t, r) if math.type(t) ~= "integer" or math.type(r) ~= "integer" then error("u7: integers", 0) end return DM.hostu7(t, r) end
-  function O.toascii(s, r, m) if type(s) ~= "string" or type(r) ~= "string" or math.type(m) ~= "integer" then error("toascii: strings and a length", 0) end return DM.hosttoascii(s, r, m) end
+  function O.toascii(s, r, m)
+    if type(s) ~= "string" or type(r) ~= "string" or math.type(m) ~= "integer" then
+      error("toascii: strings and a length", 0)
+    end
+    return DM.hosttoascii(s, r, m)
+  end
   function O.script() local f = DM.hostscript() return {file = f.file, dir = f.dir, name = f.name, pid = f.pid, ppid = f.ppid} end
   function O.has(o, x) return d.has(o, dec(x)) end
   function O.localoff(t) if math.type(t) ~= "integer" then error("localoff: seconds", 0) end return DM.hostlocaloff(t) end
@@ -233,7 +338,14 @@ function M.run(X, S, code, chunk, args, sh)
   function O.test(...) d.test(decall(...)) end
   function O.watch(...) d.watch(decall(...)) end
   function O.finish(rest) if rest == nil then return d.finish() end rest = dec(rest)
-    if not DM.islist(rest) then error("finish: a list", 0) end for i = 1, rest.n do if type(rest[i]) ~= "string" then error("finish: a list of strings", 0) end end
+    if not DM.islist(rest) then
+      error("finish: a list", 0)
+    end
+    for i = 1, rest.n do
+      if type(rest[i]) ~= "string" then
+        error("finish: a list of strings", 0)
+      end
+    end
     d.finish(rest) end
   function O.owned(n) d.owned(n) end
   -- the File API's effects (lib/rt/dsh_file.lua): plain values both ways; the policy is asked there
@@ -311,7 +423,8 @@ function M.run(X, S, code, chunk, args, sh)
   local function guard(ok, ...) if ok then return ... end local e = ... if DM.control(e) then error(e, 0) end error(encerr(e), 0) end
   local function dispatch(op, ...) local f = O[op] if not f then error("no such call", 0) end return guard(pcall(f, ...)) end
   local prelude = R.readlib("rt/dprelude.lua")
-  local ok, e, control, _, trace = US.run(dispatch, {[0] = 0}, classes, ERRMT, OBJMT, prelude, "return __d.main(function(__top, ...) " .. code .. "\nend, ...)", {}, chunk, MEM, GRACE)
+  local ok, e, control, _, trace = US.run(dispatch, {[0] = 0}, classes, ERRMT, OBJMT, prelude, "return __d.main(function(__top, ...) " .. code
+      .. "\nend, ...)", {}, chunk, MEM, GRACE)
   -- the work of tasks the script did not end (a signal closed the bridge): its jobs end here
   do local l = {} for t in pairs(Y) do l[#l + 1] = t end if #l > 0 then pcall(ycancel, l) end end
   if ok then return end

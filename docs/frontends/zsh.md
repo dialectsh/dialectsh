@@ -10,7 +10,7 @@ $ dialectsh-zsh -c 'files=(a.txt b.log c.txt); print -l ${(o)files:#*.log}'
 a.txt
 c.txt
 $ dialectsh-zsh --version | head -n 1
-dialectsh 0.1.0 (zsh 5.9 compatible script mode, non-interactive)
+dialectsh 0.1.1 (zsh 5.9 compatible script mode, non-interactive)
 ```
 
 A link named `zsh` runs the same mode.
@@ -23,6 +23,8 @@ zsh's script language:
 - parameter flags (`(o)`, `(k)`, `(kv)`, `(U)`, `(s:…:)`, `(j:…:)`, …) and modifiers (`:t`, `:r`, …);
 - `for k v in …` and the short forms of `for`, `if` and `while`;
 - globbing with qualifiers;
+- the glob flags `(#i)`, `(#b)` (`$match`), `(#m)` (`$MATCH`), `(#s)` and `(#e)` in patterns: `[[ ]]`, `case`,
+  `${x#…}`, `${x/…/…}` (the replacement sees each match);
 - `print`, `typeset`, `autoload`, and `emulate sh` and `emulate ksh`;
 - the defaults of `zsh -f`.
 
@@ -66,8 +68,9 @@ zsh:1: bindkey: not supported in zsh script mode (dialectsh runs zsh scripts, no
   (`print -P`, `(%)`), history (`fc`, `history`), `sched`, `add-zsh-hook`.
 - Module commands such as `zpty`, `zsocket`, `ztcp`, `zselect` and `zcurses`, and the builtins `zcompile`, `zformat`,
   `zcalc`, `zargs` and `zmv`.
-- Glob flags other than `(#i)` and `(#I)`, the `:x` and `:c` modifiers, `typeset -T/-L/-R/-Z`, global and suffix
-  aliases, `noglob`, `emulate csh`, and options that change how a script behaves and are not implemented
+- Glob flags other than `(#i)`, `(#b)`, `(#m)`, `(#s)`, `(#e)` and their off forms, the last four in filename
+  generation, the `:x` and `:c` modifiers, `typeset -T/-L/-R/-Z`, global and suffix
+  aliases, `noglob` reached through an expansion, `emulate csh`, and options that change how a script behaves and are not implemented
   (`ksh_glob`, `rc_expand_param`, …).
 
 Loading an unsupported module with `zmodload` prints a diagnostic and returns status 1. This failure can be

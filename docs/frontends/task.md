@@ -49,7 +49,7 @@ Exec hooks see commands inside the recipe, including shell builtins.
   A pattern ending in `**`, such as `src/**`, includes files directly in that directory and in its subdirectories.
   Source and generated-file wildcards match leading dots in file and directory names, excluding `.` and `..`.
   Source wildcards omit Task's saved-state directory (`.task` or `--temp-dir`); explicit paths there still count.
-- `defer:`, `for:` loops and `timeout:`.
+- `defer:`, `for:` loops and `timeout:` on a command or a dependency.
   For a map, `for: {var: APPS}` binds `KEY` to each key and `ITEM` to its value.
   An `as:` name replaces `ITEM`. These bindings also apply in `--summary`, which lists
   scalar commands including unquoted `false` and numbers.

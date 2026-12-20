@@ -1,0 +1,53 @@
+-- SPDX-License-Identifier: MIT
+-- Share Python call and value adapters across native standard library modules.
+local function helpers(P)
+  local H = {}
+  function H.optional(value,fallback)
+    if value == nil then return fallback end
+    return value
+  end
+  function H.enabled(value)
+    return value == nil or P.truth(value)
+  end
+  function H.call(f,...)
+    return P.call(f,{...},{})
+  end
+  function H.method(obj,key,...)
+    return H.call(P.attr(obj,key),...)
+  end
+  function H.array(obj)
+    local a = {}
+    P.extend(a,obj)
+    return a
+  end
+  function H.options(kw,opts)
+    opts = opts or {}
+    for _,pair in ipairs(kw) do opts[pair[1]] = pair[2] end
+    return opts
+  end
+  function H.bind(args, kw, names, extra)
+    if #args > #names then P.fail("TypeError") end
+    local opts = {}
+    for i, v in ipairs(args) do opts[names[i]] = v end
+    for _, pair in ipairs(kw) do
+      local key = pair[1]
+      local valid = extra and extra[key]
+      for _, name in ipairs(names) do
+        if key == name then valid = true end
+      end
+      if not valid or opts[key] ~= nil then P.fail("TypeError") end
+      opts[key] = pair[2]
+    end
+    return opts
+  end
+  function H.get(obj,key)
+    return H.call(P.builtins.getattr,obj,key,P.none)
+  end
+  function H.class(name,ns)
+    local cls = P.class(name,{},ns)
+    cls.has_dict = true
+    return cls
+  end
+  return H
+end
+return helpers

@@ -1,0 +1,7 @@
+b'GET /test HTTP/1.1'
+200 OK 11 [('X', '1'), ('X', '2'), ('Content-Length', '5')] 1, 2
+b'a\n' b'b' b'cd' True
+Not Found
+True b'abcd' b'e'
+b'a\nb' 2
+b'POST /upload HTTP/1.1\r\nHost: example.org\r\nAccept-Encoding: identity\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n1\r\nx\r\n0\r\n\r\n'

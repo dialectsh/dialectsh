@@ -3,14 +3,90 @@
 ## Versions and tags
 
 Releases are tagged `vMAJOR.MINOR.PATCH`; the first one is `v0.1.0`. `dialectsh --version` prints the whole version
-(`dialectsh 0.1.0`; 0.1.0 itself printed the short form, `dialectsh 0.1`).
+(`dialectsh 0.1.1`; 0.1.0 itself printed the short form, `dialectsh 0.1`).
 
 Before 1.0 there is no compatibility promise between minor versions: 0.2 will change names, interfaces and the
 script language. In this repository 0.2 will land as a new commit on top of 0.1. History is never rewritten and
 never force-pushed, so the `v0.1.0` tag and every commit under it stay as they are, and existing clones can pull.
 
-## Unreleased
+## 0.1.1 - 2026-12-20
 
+- **Applets closer to GNU.** A differential run of the bundled utilities against GNU coreutils, findutils, grep and
+  sed (about 1,300 cases) fixed these. `cat -n`, `-b` and `-s`, `xargs -L N` (`-l`, `--max-lines`) and
+  `du --max-depth=N` no longer run the host's program, or fail where there is none. `env echo --`, `xargs echo --`
+  and other calls that reach the `echo` utility print the `--`, as GNU echo. `tr` with one string and no `-d` or
+  `-s` is an error (status 1), not a copy of its input. `ln -v` reports on standard output. `nl` ends a last line
+  that has no newline with one. `date -d` and `touch -d` read `01/02/2020` and `01/02/20` month first, as GNU date
+  (the first was refused, the second gave the year 1).
+- **The Python frontend ships, experimental.** `dialectsh-python` (or `dialectsh --dialect python`) runs a subset of
+  Python 3.13 on the shared runtime, with a standard library written in Lua for dialectsh; it was development-only
+  before. A release build embeds it, and a script loads only the modules it imports: `dialectsh -c` without Python
+  reads no Python file. Threads and asyncio are provisional, it is slower than CPython, and C extensions do not
+  load (`orjson`, `ujson`, `psutil` and `charset_normalizer` have replacements of our own). It is refused under
+  `--untrusted`, and no `python` compatibility name is made. See [docs/frontends/python.md](docs/frontends/python.md).
+  `t/check.sh` runs its smoke and syntax suites, and CI also compares it with CPython 3.13.
+- **Python at the prompt.** With no script, command or module, `dialectsh-python` prompts with `>>>` on a
+  terminal and `...` for a continuation line. Use `-i` to get the prompt on a pipe too.
+- **Python generator cleanup.** When a `for` loop calls a generator function or method directly, leaving
+  the loop early closes the generator and runs its `finally` blocks before the next statement. A loop over
+  a saved iterator leaves it open. At shutdown, suspended generators close in reverse order of creation.
+- **Python libraries.** `codecs` provides incremental encoders and decoders, stream readers and writers,
+  and transcoding streams. An installed `charset_normalizer` 3.5.3 now imports and runs its Python code.
+  Tests from CPython's `Lib/test` drive fixes in `xml.etree`, `pickle`, `email`, `configparser`, `csv`, `json`,
+  `decimal`, `datetime` and `statistics`.
+- **Sockets.** The core has server sockets (TCP over IPv4 and IPv6 and Unix stream: bind, listen, accept, socket
+  options, shutdown) and datagram sockets (UDP over IPv4 and IPv6 and Unix datagram: send, receive, sendto,
+  recvfrom). They are refused under `--untrusted` and under a policy. The Python frontend uses them for `socket`,
+  `socketserver` (UDPServer too), `http.server` and logging's network handlers; a blocked socket wait or `sleep`
+  is interrupted by Ctrl-C.
+- **SQLite callbacks.** A database can call back into the script: functions, aggregates and window functions,
+  collations, an authorizer, a progress handler and a trace, and online backup to another database, in dialectsh
+  script and in Python's `sqlite3` (`create_function`, `create_aggregate`, `create_window_function`,
+  `create_collation`, `set_authorizer`, `set_progress_handler`, `set_trace_callback`, `backup`). A callback cannot
+  use its own connection while it runs. SQLite also refuses a callback's attempt to close the cursor
+  fetching the current row, which could free memory still in use.
+  Under `--untrusted` the built-in authorizer still decides first.
+  See [SQLite callbacks and backup](docs/library.md#sqlite-callbacks-and-backup).
+- **Extended glob patterns** (`*(a)`, `!(x)`, `@(a|b)`) match in one pass
+  without exponential backtracking or stack overflow on a million characters. A pattern past the nesting
+  or work limit gives an error with status 2.
+- **Deep directory trees.** `rm -r`, `du`, `find`, `chmod -R`, `cp -r` and `ls -R` work at a depth of 10,000 and
+  past `PATH_MAX`, holding at most 16 directory descriptors; a directory moved during the walk stops it with
+  status 1. `find -L` through deeply nested links no longer crashes. `cp` retries entries that hit the descriptor
+  limit.
+- **Crashes.** A crash in C code (SIGSEGV, SIGBUS, SIGFPE, SIGILL, SIGABRT) prints the builtin or applet and the
+  strand it happened in before the shell exits.
+- **Stopping jobs.** A process strand that receives a termination signal passes it to its children and
+  kills any still running after two seconds. A hang-up leaves the children running.
+- **Diagnostics.** dialectsh script errors show `FILE:LINE:COLUMN` and the source line with a caret under
+  the error. Syntax errors say "expected X, found Y". Ten diagnostic codes include a suggested fix.
+- **Interactive.** `cd` completes and highlights directories, completion handles directory names with blanks, `$HO<Tab>`
+  offers environment names, a paste of several commands runs them all, sh and bash complete quoted paths, job
+  notices name the job (`[1] PID`, Stopped, Done, Exit), and `$-` contains `m`.
+  At the sh and dialectsh prompts, the `history` builtin and `fc -l` list previous commands. Finished jobs
+  leave the `jobs` list. The completion menu shows matches in columns and pages through long lists. The
+  editor redraws input that takes up more rows than the terminal has.
+- **File utilities.** `cp -v`, `mv -v` and `rm -v` report their work in GNU's format. For a missing file
+  `X`, `chmod`, `chown` and `chgrp` report `cannot access 'X'`.
+- **Command-line errors.** Errors raised with a value other than a string no longer print `main: (null)`.
+  When `--help` or `--version` writes to a closed pipe, dialectsh exits quietly with status 141.
+- **zsh.** Fifteen fixes for installed zsh functions cover `<a-b>` numeric patterns, `1+=value`, `#`
+  in patterns, multi-word patterns `(x *)`, `case ($x)`, the order of redirections for assignment errors, `(z)`
+  splitting and the `:s` glob qualifier.
+- **bash.** `help` lists the options of `hash`, `pushd`, `popd` and `dirs`; `LINENO` is right inside multi-line
+  command substitutions.
+- **Robustness from fuzzing.** Brace expansion stops at 100,000 words; an empty jq program under `--check`, `!!`
+  after a multi-command `run` block, a zsh command name with a NUL and `strftime`'s `%N` no longer fail internally.
+- **Debian and root.** `ulimit -Sn unlimited` as root fails with EINVAL as in bash, and `exec` of a directory
+  names its full path.
+- **Faster under a policy.** The policy check on opening a file costs about 1.1 ms, down from 4.1 ms (`ps` under a
+  policy is 3.5 times faster).
+- **Memory.** Function bodies compiled by `eval` are cached up to 512 per state instead of piling up.
+- **Builds.** Release builds are reproducible: the same commit and toolchain give a byte-identical binary in any
+  directory (glibc, Alpine, clang); `sh t/repro.sh` checks it. The build works with Alpine 3.25's fortify-headers 3.
+  README gains clone and install steps and rows for Fedora 45, Alpine 3.25 and Arch Linux.
+- **Tests.** `t/check.sh` runs 25 suites. They cover every frontend through every entry point, trusted
+  and untrusted, as well as crash reports, sockets, bash job control and Python smoke and syntax tests.
 - **awk's output pipes.** `print | "command"` to a command that has already exited (`true`, `head -1` after its
   line) no longer kills awk with `SIGPIPE` (status 141; in a dialectsh script the whole script stopped). It is a
   write error, as in gawk: awk reports `write error on command` and exits 2. Writing to awk's standard output after
@@ -65,7 +141,7 @@ never force-pushed, so the `v0.1.0` tag and every commit under it stay as they a
   and parsing (`date -d`, `touch -d`) and `date -I` stay locale-free. musl and Bionic builds keep
   English names. awk's `strftime()` without arguments now uses gawk's format, `%a %b %e %H:%M:%S %Z %Y` (it was
   `%c`, without the zone).
-- **Command line.** `--version` and `DIALECTSH_VERSION` give the whole version, `0.1.0`, not `0.1`. An unknown long
+- **Command line.** `--version` and `DIALECTSH_VERSION` give the whole version, `0.1.1`, not `0.1`. An unknown long
   option (`dialectsh --nonsense`) is refused as `--nonsense: invalid option` with the usage, status 2, as bash does;
   it was read as a string of short options (`set: Illegal option -d`). An option refused before `--version` or
   `--help` fails the start with status 2 (`dialectsh -Z --version`), as bash does. `--version` and `--help` after

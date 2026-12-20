@@ -22,7 +22,9 @@ return function(T)
   local STREAM = {}
     P.STREAM = STREAM
   local vp = rawget(_G, "vp")
-  if vp and vp.xtype then vp.xtype(STREAM, false, "a TableStream cannot cross to a strand (it holds an open source): read it into a Table first with toTable()") end
+  if vp and vp.xtype then
+    vp.xtype(STREAM, false, "a TableStream cannot cross to a strand (it holds an open source): read it into a Table first with toTable()")
+  end
 
   -- the closer: cl (the source's own close, or nil) and the closers of the streams it reads
   local CLOSER = {}
@@ -158,7 +160,8 @@ return function(T)
             local v = c[i][j]
             if v ~= nil and v ~= S.MISSING then
               local t = type(v)
-              local k = t == "number" and KIND[math.type(v)] or t == "boolean" and "bool" or t == "string" and "string" or (more and t == "table" and more[v.t]) or false
+              local k = t == "number" and KIND[math.type(v)] or t == "boolean" and "bool" or t == "string" and "string" or (more and t == "table"
+                  and more[v.t]) or false
               if not k or (ty and ty ~= k) then ty = false break end ty = k
             end
           end
@@ -175,7 +178,15 @@ return function(T)
       if #bin == 0 then out[k] = S.reschema(c, s2)
       else
         local rows = {}
-        for i = 1, c.n do local r = S.row(c, i) for _, j in ipairs(bin) do local v = r[j] if type(v) == "table" then r[j] = v[UNBOX[ch[j]]] end end rows[i] = r end
+        for i = 1, c.n do
+          local r = S.row(c, i)
+          for _, j in ipairs(bin) do
+            local v = r[j]
+            if type(v) == "table" then
+              r[j] = v[UNBOX[ch[j]]]
+            end
+          end rows[i] = r
+        end
         out[k] = S.mkchunk(s2, rows, c.n)
       end
     end
@@ -221,7 +232,14 @@ return function(T)
     for i = 1, n do
       local r = list[i]
       if not isrec(r) then S.fail("notrec", "row " .. (i - 1) .. " is not a record") end
-      for _, k in ipairs(r.k) do if not idx[k] then cols[#cols + 1] = k idx[k] = #cols if #cols > S.COLS then S.fail("cols", "a table has at most " .. S.COLS .. " columns") end end end
+      for _, k in ipairs(r.k) do
+        if not idx[k] then
+          cols[#cols + 1] = k idx[k] = #cols
+          if #cols > S.COLS then
+            S.fail("cols", "a table has at most " .. S.COLS .. " columns")
+          end
+        end
+      end
     end
     local ty = {} for j, c in ipairs(cols) do ty[j] = types and types[c] or "any" end
     local schema = S.schema(cols, ty)

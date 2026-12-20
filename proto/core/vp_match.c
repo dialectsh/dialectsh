@@ -15,14 +15,24 @@
 #include "lua.h"
 #include "lauxlib.h"
 #include "vp_int.h"
-// extended patterns: glibc's fnmatch has them (FNM_EXTMATCH); with another C library, or -DDSH_OWN_FNMATCH=1, dsh's own
-// matcher (pmatch.c)
-#if defined(FNM_EXTMATCH) && !DSH_OWN_FNMATCH
-#define FNM_EXT FNM_EXTMATCH
-#define pmatch fnmatch
-#else
+// extended patterns: dsh's own matcher (pmatch.c) takes every pattern with a ?( *( +( @( !( group: glibc's fnmatch
+// recurses for each character such a group takes and overflows the stack on a long string. The C library's fnmatch
+// takes the rest; with a C library without FNM_EXTMATCH, or -DDSH_OWN_FNMATCH=1, pmatch.c takes all
 #include "pmatch.h"
 #define FNM_EXT DSH_FNM_EXTMATCH
+#if defined(FNM_EXTMATCH) && !DSH_OWN_FNMATCH
+static int hasgroup(const char *p) {
+  for (; *p; p++)
+    if (p[1] == '(' && (*p == '?' || *p == '*' || *p == '+' || *p == '@' || *p == '!'))
+      return 1;
+  return 0;
+}
+static int pmatch(const char *p, const char *s, int fl) {
+  if ((fl & FNM_EXT) && hasgroup(p))
+    return dsh_fnmatch(p, s, fl);
+  return fnmatch(p, s, (fl & FNM_EXT ? FNM_EXTMATCH : 0) | (fl & ~FNM_EXT));
+}
+#else
 #define pmatch dsh_fnmatch
 #endif
 /* flags (bash): e extended patterns, i case-insensitive, p a leading dot must match explicitly, / slashes match only
@@ -55,6 +65,19 @@ static locale_t bytes_on(const char *f) {
   pthread_once(&once, mkbyt);
   return bytloc ? uselocale(bytloc) : 0;
 }
+// the answer, or the error of a pattern too deep or too costly for dsh's matcher (never a quiet "no match"): raised,
+// or with flag E returned as nil and the message
+static int fnresult(lua_State *L, int r, const char *fs) {
+  if (r < 0 && strchr(fs, 'E')) {
+    lua_pushnil(L);
+    lua_pushstring(L, dsh_fnmatch_why());
+    return 2;
+  }
+  if (r < 0)
+    return luaL_error(L, "%s", dsh_fnmatch_why());
+  lua_pushboolean(L, !r);
+  return 1;
+}
 int vpl_fnmatch(lua_State *L) {
   size_t n;
   const char *p = luaL_checklstring(L, 1, &n);
@@ -79,14 +102,12 @@ int vpl_fnmatch(lua_State *L) {
     free(q);
     if (old)
       uselocale(old);
-    lua_pushboolean(L, !r);
-    return 1;
+    return fnresult(L, r, fs);
   }
   int r = pmatch(p, s, fl);
   if (old)
     uselocale(old);
-  lua_pushboolean(L, !r);
-  return 1;
+  return fnresult(L, r, fs);
 }
 /* POSIX extended regex: regex(pattern,subject[,icase]) -> {[0]=whole,[1]=group...} | false | nil,error */
 // regex(pattern, string, icase, flags): flags "c" matches bytes (the script's locale is not a multibyte one)

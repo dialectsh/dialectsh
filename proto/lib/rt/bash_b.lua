@@ -831,6 +831,7 @@ function X.interact(S, line)
     if eof then
       return nil
     end
+    if fresh and S.prompt and S.opts.monitor then R.tellended(S) end
     -- PROMPT_COMMAND (a string, or an array's elements in turn) before PS1; $? stays as it was
     local pc = fresh and S.vars.PROMPT_COMMAND
     if pc then

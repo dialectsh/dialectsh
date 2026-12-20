@@ -1319,7 +1319,8 @@ void xparsedate_tz(char *str, time_t *t, unsigned *nano, int endian,
   // Formats with seconds come first. Posix can't agree on whether 12 digits
   // has year before (touch -t) or year after (date), so support both.
   // (dialectsh: then the forms GNU date also reads: openssl's notAfter, RFC 2822,
-  // "Mar 10 2026", "10 Mar", "2026/03/10", "20260310")
+  // "Mar 10 2026", "10 Mar", "03/10/2026" or "03/10/26" (month first),
+  // "2026/03/10", "20260310")
   char *s = str, *p, *oldtz = 0, *zp, *z, fb[32], *formats[] = {"%Y-%m-%d %T", "%Y-%m-%dT%T",
     "%a %b %e %H:%M:%S %Z %Y", // date(1) output format in POSIX/C locale.
     "%H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d", "%H:%M", "%m%d%H%M",
@@ -1328,6 +1329,8 @@ void xparsedate_tz(char *str, time_t *t, unsigned *nano, int endian,
     "%Y-%m-%dT%H:%M", "%b %e %H:%M:%S %Y", "%a, %d %b %Y %T",
     "%a %d %b %Y %T", "%d %b %Y %T", "%a, %d %b %Y %H:%M", "%d %b %Y %H:%M",
     "%b %d, %Y", "%b %d %Y", "%d %b %Y", "%b %d", "%d %b",
+    "%m/%d/%y %T", "%m/%d/%Y %T", "%m/%d/%y %H:%M", "%m/%d/%Y %H:%M",
+    "%m/%d/%y", "%m/%d/%Y",
     "%Y/%m/%d %T", "%Y/%m/%d %H:%M", "%Y/%m/%d", "%Y%m%d",
     "%a %b %e %H:%M:%S %Y"}; // (dialectsh: asctime, local time)
 

@@ -1,0 +1,5 @@
+['a', 'b']
+a True False True
+b True True True
+[False, True]
+['a', 'b'] []

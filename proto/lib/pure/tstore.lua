@@ -108,7 +108,10 @@ local function cellbytes(v, d)
   return 24
 end
 S.cellbytes = cellbytes
-local function isdate(v) return type(v) == "table" and v.t == "date" and mtype(v.s) == "integer" and mtype(v.ns or 0) == "integer" and (v.ns or 0) >= 0 and (v.ns or 0) <= 999999999 and mtype(v.off or 0) == "integer" end
+local function isdate(v)
+  return type(v) == "table" and v.t == "date" and mtype(v.s) == "integer" and mtype(v.ns or 0) == "integer" and (v.ns or 0) >= 0 and (v.ns
+      or 0) <= 999999999 and mtype(v.off or 0) == "integer"
+end
 -- a canonical value of an any column (depth-checked); nil when fine, else why
 local function badany(v, d)
   local t = type(v)
@@ -121,7 +124,15 @@ local function badany(v, d)
   if k == "date" then return not isdate(v) and "a malformed datetime" or nil end
   if k == "rec" then
     if type(v.k) ~= "table" or type(v.v) ~= "table" then return "a malformed record" end
-    for _, kk in ipairs(v.k) do if type(kk) ~= "string" then return "a record key must be a string" end local e = badany(v.v[kk], d + 1) if e then return e end end
+    for _, kk in ipairs(v.k) do
+      if type(kk) ~= "string" then
+        return "a record key must be a string"
+      end
+      local e = badany(v.v[kk], d + 1)
+      if e then
+        return e
+      end
+    end
     return nil end
   if k == "list" then
     if mtype(v.n) ~= "integer" then return "a list box without n" end
@@ -143,7 +154,11 @@ local CHECK = {
 function S.checkcell(v, ty, col)
   if v == nil or v == S.MISSING then return end
   local e
-  if ty == "any" then e = badany(v, 0) else local f = CHECK[ty] e = f(v) e = e and ("column '" .. col .. "' holds " .. e .. ", not " .. (type(v) == "table" and (v.t or "a table") or type(v))) end
+  if ty == "any" then
+    e = badany(v, 0)
+  else
+    local f = CHECK[ty] e = f(v) e = e and ("column '" .. col .. "' holds " .. e .. ", not " .. (type(v) == "table" and (v.t or "a table") or type(v)))
+  end
   if e then fail("cell", ty == "any" and ("column '" .. col .. "': " .. e) or e) end
 end
 
@@ -259,7 +274,11 @@ local FILES = {stream = "tstream", ops = "tableops", codec = "tcodec", fmt = "ta
 local ALL
 function S.all(need)
   if ALL then return ALL end
-  ALL = setmetatable({store = S, need = need}, {__index = function(t, k) local f = FILES[k] if not f then return nil end local m = need(f)(t) rawset(t, k, m) return m end})
+  ALL = setmetatable({store = S, need = need}, {__index = function(t, k)
+    local f = FILES[k] if not f then
+      return nil
+    end local m = need(f)(t) rawset(t, k, m) return m
+  end})
   return ALL
 end
 return S

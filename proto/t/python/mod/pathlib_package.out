@@ -1,0 +1,3 @@
+True a/b
+(b'', b'/', b'//a') ('', 'a') True
+['a', '', 'b'] True

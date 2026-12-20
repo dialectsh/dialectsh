@@ -1,0 +1,8 @@
+['s'] ['a', 'b', 'c', 'x'] [('x', 'abc'), ('a', 'abc!'), ('b', 'yes'), ('c', '12')]
+abc! True 12 False
+'[DEFAULT]\nx=abc\n\n[s]\na=%(x)s!\nb=yes\nc=12\n\n'
+2$
+No option 'no' in section: 'c'
+True True [('a', 'abc!'), ('b', 'yes'), ('c', '12'), ('x', 'abc')]
+[('x', 'abc'), ('a', '%(x)s!'), ('b', 'yes'), ('c', '12')]
+s a

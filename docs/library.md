@@ -328,9 +328,55 @@ Tasks take turns in one thread: a task runs until it waits (a command, a request
 - `sql { }`, `sql(db) { }`: SQLite, in memory by default; `sqlite.open(path)`, `sqlite.memory()`; `.one()`, `.scalar()`.
   If two columns share a name, you can still check `rows.size`, but reading or exporting a row raises an error.
   Give the columns distinct names with `AS`, as in `select a.id as a_id, b.id as b_id from a, b`.
+  See [SQLite callbacks and backup](#sqlite-callbacks-and-backup).
 - `re { }`: a PCRE2 regex value (there is no `regex { }`).
 - `json { }`: a JSON literal, checked when the script compiles.
 - `jq { }`, `jq(x) { }`: a jq filter; gives the list of its outputs.
 - `awk { }`: an awk program; takes the same methods as `run { }`.
 - `make { }`: Makefile rules, added to the script's tasks.
 - `cli(args) { }`: the option parser. `sel { }`: a document query (see Documents).
+
+### SQLite callbacks and backup
+
+Register callbacks on the connection you pass to `sql(db)`. A scalar function runs once per call.
+An aggregate starts each group at the initial value (here `0`). A window function also takes an
+inverse step to remove rows as the frame moves. A collation compares two strings.
+
+```dsh
+val db = sqlite.memory()
+sql(db) { create table items(name text, n integer) }
+sql(db) { insert into items values ('a', 1), ('b', 2), ('c', 3) }
+
+db.function("twice", 1, true) { x -> x * 2 }
+db.aggregate("add_all", 1, 0) { sum, x -> sum + x }
+db.window("rolling", 1, 0, { sum, x -> sum + x }, { sum, x -> sum - x })
+db.collation("rev") { a, b -> b.compareTo(a) }
+
+println(sql(db) { select twice(add_all(n)) from items }.scalar())  // 12
+println(sql(db) {
+    select rolling(n) over (order by name collate rev rows 1 preceding) as total
+    from items order by name collate rev
+}.map { it.total })  // [3, 5, 3]
+```
+
+On the same connection, refuse deletes when SQLite prepares a statement, interrupt a long query
+when the progress callback returns `true`, and print each statement as it starts. Trace output
+includes bound values. The last block copies the database to a second connection one page at a
+time, replacing the target's contents.
+
+```dsh
+db.authorizer { action, a, b, database, trigger -> action != "delete" }
+var checks = 0
+db.progress(1000) { checks += 1; checks >= 100 }
+db.trace { statement -> println(statement) }
+println(sql(db) { select count(*) from items }.scalar())
+db.progress(0)
+db.trace(null)
+sqlite.memory().use { target ->
+    db.backup(target, 1) { remaining, total -> println("$remaining of $total pages left") }
+}
+db.close()
+```
+
+Use a second connection for SQL inside a callback. A callback cannot use or close its own
+connection. The built-in authorizer runs first, so your authorizer can only restrict access further.

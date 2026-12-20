@@ -1,0 +1,9 @@
+(500, 124750)
+True 0 True
+(500,)
+ValueError target cannot be the same connection instance
+TypeError backup() argument 'target' must be sqlite3.Connection, not int
+TypeError progress argument must be a callable
+stop
+unknown database nosuch
+Cannot operate on a closed database.

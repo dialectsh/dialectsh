@@ -69,11 +69,14 @@ N.throw = throw
 local function fail(code, msg, label, help, extra, quiet)
   local v = rec() rset(v, "msg", msg)
   if extra then for _, p in ipairs(extra) do rset(v, p[1], p[2]) end end
-  error({k="err", msg=msg, value=v, status=1, quiet=quiet, code=code, label=label, help=help, unsup=type(msg) == "string" and msg:find("^unsupported:") ~= nil or nil}, 0)
+  error({k="err", msg=msg, value=v, status=1, quiet=quiet, code=code, label=label, help=help,
+      unsup=type(msg) == "string" and msg:find("^unsupported:") ~= nil or nil}, 0)
 end
 N.fail = fail
 function N.noserial(v)
-  if N.typeof(v) == "closure" then fail("nu::shell::unsupported_input", "Unsupported input", "closures are currently not deserializable (use --serialize to serialize as a string)") end
+  if N.typeof(v) == "closure" then
+    fail("nu::shell::unsupported_input", "Unsupported input", "closures are currently not deserializable (use --serialize to serialize as a string)")
+  end
   fail("nu::shell::unsupported_input", "Unsupported input", "cannot serialize "..N.typeof(v))
 end
 
@@ -99,7 +102,17 @@ local function cpvstr(v)
   end
   return table.concat(o)
 end
-local function istable(v) if v.t ~= "list" or #v == 0 then return false end for i = 1, #v do if type(v[i]) ~= "table" or v[i].t ~= "rec" then return false end end return true end
+local function istable(v)
+  if v.t ~= "list" or #v == 0 then
+    return false
+  end
+  for i = 1, #v do
+    if type(v[i]) ~= "table" or v[i].t ~= "rec" then
+      return false
+    end
+  end
+  return true
+end
 
 -- describe-style type strings, after nu's type algebra (nu-protocol ty.rs): a type is a name ("int", "any", ...) or
 -- {k="list", e=T}, {k="rec"|"tab", c={{name, T}, ...}} or {k="oneof", ts={T, ...}}. A list's type is the union of its
@@ -315,7 +328,8 @@ local function fmtfs(b)
   while u < #FSU and a // 1000 >= unit do unit = unit * 1000 u = u + 1 end
   return (b < 0 and "-" or "")..(a // unit).."."..(a % unit // (unit // 10)).." "..FSU[u]
 end
-local DURU = {{"wk", 604800000000000}, {"day", 86400000000000}, {"hr", 3600000000000}, {"min", 60000000000}, {"sec", 1000000000}, {"ms", 1000000}, {"µs", 1000}, {"ns", 1}}
+local DURU = {{"wk", 604800000000000}, {"day", 86400000000000}, {"hr", 3600000000000}, {"min", 60000000000}, {"sec", 1000000000}, {"ms", 1000000},
+    {"µs", 1000}, {"ns", 1}}
 local function fmtdur(n)
   if n == 0 then return "0sec" end
   local sign = n < 0 and "-" or "" n = math.abs(n)
@@ -505,7 +519,14 @@ local function hexdump(s, stream)
 end
 N.hexdump = hexdump
 function N.display(v)
-  if type(v) == "table" then local t = v.t if t == "list" or t == "rec" or t == "range" then return to_nuon(v) elseif t == "bin" then return hexdump(v.s, v.stream) end end
+  if type(v) == "table" then
+    local t = v.t
+    if t == "list" or t == "rec" or t == "range" then
+      return to_nuon(v)
+    elseif t == "bin" then
+      return hexdump(v.s, v.stream)
+    end
+  end
   return to_str(v)
 end
 
@@ -546,7 +567,13 @@ function N.iter(x)
   elseif t == "bytes" then return N.iter(N.val(x)) end
   local done = false return function() if done then return nil end done = true return x end
 end
-function N.close(x) if type(x) == "table" and x.t == "stream" and x.cl then local c = x.cl x.cl = nil c() elseif type(x) == "table" and x.t == "bytes" and x.cl then local c = x.cl x.cl = nil c() end end
+function N.close(x)
+  if type(x) == "table" and x.t == "stream" and x.cl then
+    local c = x.cl x.cl = nil c()
+  elseif type(x) == "table" and x.t == "bytes" and x.cl then
+    local c = x.cl x.cl = nil c()
+  end
+end
 function N.collect(x)
   if type(x) == "table" then
     if x.t == "list" then return x end
@@ -701,7 +728,8 @@ N.cmp = cmp
 local function optype(v) if type(v) == "table" and (v.t == "list" or v.t == "rec") and N.describe then return N.describe(v) end return typeof(v) end
 local function incompat(op, a, b)
   local x, y = optype(a), optype(b)
-  fail("nu::shell::operator_incompatible_types", "Types '"..x.."' and '"..y.."' are not compatible for the '"..op.."' operator.", "does not operate between '"..x.."' and '"..y.."'")
+  fail("nu::shell::operator_incompatible_types", "Types '"..x.."' and '"..y.."' are not compatible for the '"..op.."' operator.",
+      "does not operate between '"..x.."' and '"..y.."'")
 end
 -- an operator that takes one type only (and, or, ++ on a list): nu names the operand it cannot use
 local function unsupported(op, a)
@@ -754,7 +782,13 @@ end
 local function mul(a, b)
   local ta, tb = mtype(a), mtype(b)
   if ta == "integer" and tb == "integer" then
-    if a ~= 0 and b ~= 0 then local r = a * b if r // b ~= a or (a == -1 and b == math.mininteger) or (b == -1 and a == math.mininteger) then ovf("multiply") end return r end
+    if a ~= 0 and b ~= 0 then
+      local r = a * b
+      if r // b ~= a or (a == -1 and b == math.mininteger) or (b == -1 and a == math.mininteger) then
+        ovf("multiply")
+      end
+      return r
+    end
     return 0 end
   if ta and tb then return a * b end
   local x, y = type(a) == "table" and a.t, type(b) == "table" and b.t
@@ -815,7 +849,10 @@ local function bit(op, a, b)
   if op == "bit-and" then return a & b elseif op == "bit-or" then return a | b elseif op == "bit-xor" then return a ~ b
   end
   -- shifts as Rust's checked_shl/checked_shr on i64: a count outside 0..63 overflows, and bit-shr keeps the sign
-  if b < 0 or b > 63 then fail("nu::shell::operator_overflow", "Operator overflow.", "right operand to "..op.." exceeds available bits in underlying data", "Limit operand to 0 <= rhs < 64") end
+  if b < 0 or b > 63 then
+    fail("nu::shell::operator_overflow", "Operator overflow.", "right operand to "..op.." exceeds available bits in underlying data",
+        "Limit operand to 0 <= rhs < 64")
+  end
   if op == "bit-shl" then return a << b end
   if a >= 0 then return a >> b end
   return ~(~a >> b)
@@ -846,10 +883,43 @@ end
 local function inop(a, b)
   if type(b) == "string" then if type(a) ~= "string" then incompat("in", a, b) end return b:find(a, 1, true) ~= nil end
   if type(b) == "table" then
-    if b.t == "list" or b.t == "stream" then local nx, cl = N.iter(b) while true do local v = nx() if v == nil then break end if eq(a, v) then if cl then cl() end return true end end return false end
+    if b.t == "list" or b.t == "stream" then
+      local nx, cl = N.iter(b)
+      while true do
+        local v = nx()
+        if v == nil then
+          break
+        end
+        if eq(a, v) then
+          if cl then
+            cl()
+          end
+          return true
+        end
+      end
+      return false
+    end
     if b.t == "rec" then if type(a) ~= "string" then incompat("in", a, b) end return b.v[a] ~= nil end
     if b.t == "range" and b.fl then return N.fcontains(b, a) end
-    if b.t == "range" then local nx = range_iter(b) while true do local v = nx() if v == nil then return false end if v == a then return true end if type(a) == "number" and ((b.step == nil and ((b.to or math.huge) < (b.from or 0))) and v < a or v > a) then if not b.to or b.to >= (b.from or 0) then if v > a then return false end end end end end
+    if b.t == "range" then
+      local nx = range_iter(b)
+      while true do
+        local v = nx()
+        if v == nil then
+          return false
+        end
+        if v == a then
+          return true
+        end
+        if type(a) == "number" and ((b.step == nil and ((b.to or math.huge) < (b.from or 0))) and v < a or v > a) then
+          if not b.to or b.to >= (b.from or 0) then
+            if v > a then
+              return false
+            end
+          end
+        end
+      end
+    end
   end
   incompat("in", a, b)
 end
@@ -869,7 +939,13 @@ N.OPS = {
   ["not-ends-with"]=function(a, b) need2("not-ends-with", a, b, isstr) return not (b == "" or a:sub(-#b) == b) end,
   xor=function(a, b) needbool("xor", a, b) return a ~= b end,
   ["bit-and"]=function(a, b) return bit("bit-and", a, b) end, ["bit-or"]=function(a, b) return bit("bit-or", a, b) end,
-  ["bit-xor"]=function(a, b) return bit("bit-xor", a, b) end, ["bit-shl"]=function(a, b) return bit("bit-shl", a, b) end, ["bit-shr"]=function(a, b) return bit("bit-shr", a, b) end,
+  ["bit-xor"]=function(a, b)
+    return bit("bit-xor", a, b)
+  end, ["bit-shl"]=function(a, b)
+    return bit("bit-shl", a, b)
+  end, ["bit-shr"]=function(a, b)
+    return bit("bit-shr", a, b)
+  end,
 }
 N.OPS["<<"] = N.OPS["bit-shl"] N.OPS[">>"] = N.OPS["bit-shr"]
 N.OPS.like = N.OPS["=~"] N.OPS["not-like"] = N.OPS["!~"]
@@ -880,7 +956,9 @@ function N.optype(op, a, b)
   local f = N.OPS[op] if not f then return nil end
   if TYPEONLY[op] then if type(a) == "string" and type(b) == "string" then return nil end f = function() need2(op, a, b, isstr) end end
   local ok, e = pcall(f, a, b)
-  if not ok and type(e) == "table" and (e.code == "nu::shell::operator_incompatible_types" or e.code == "nu::shell::operator_unsupported_type") then return e.msg end
+  if not ok and type(e) == "table" and (e.code == "nu::shell::operator_incompatible_types" or e.code == "nu::shell::operator_unsupported_type") then
+    return e.msg
+  end
 end
 function N.neg(a)
   if mtype(a) == "integer" then if a == math.mininteger then ovf("multiply") end return -a elseif mtype(a) == "float" then return -a end
@@ -888,11 +966,21 @@ function N.neg(a)
   -- nu negates by multiplying with -1
   unsupported("*", a)
 end
-function N.not_(a) if type(a) ~= "boolean" then fail("nu::shell::cant_convert", "Can't convert to boolean.", "can't convert "..typeof(a).." to boolean") end return not a end
+function N.not_(a)
+  if type(a) ~= "boolean" then
+    fail("nu::shell::cant_convert", "Can't convert to boolean.", "can't convert "..typeof(a).." to boolean")
+  end
+  return not a
+end
 -- the condition of if and while
 function N.cond(a) if type(a) ~= "boolean" then fail("nu::shell::type_mismatch", "Type mismatch.", "expected bool") end return a end
 -- a match guard
-function N.guard(a) if type(a) ~= "boolean" then fail("nu::shell::match_guard_not_bool", "Match guard not bool", "not a boolean expression", "Match guards should evaluate to a boolean") end return a end
+function N.guard(a)
+  if type(a) ~= "boolean" then
+    fail("nu::shell::match_guard_not_bool", "Match guard not bool", "not a boolean expression", "Match guards should evaluate to a boolean")
+  end
+  return a
+end
 function N.andf(a) if type(a) ~= "boolean" then unsupported("and", a) end return a end
 
 -- cell paths ---------------------------------------------------------------------------------
@@ -910,7 +998,9 @@ end
 N.beyond = beyond
 N.beyond = beyond
 -- an insert past the next free row of a list of n items
-local function badinsert(n) fail("nu::shell::access_beyond_end", "Inserted at wrong row number (should be "..n..").", "can't insert at index (the next available index is "..n..")") end
+local function badinsert(n)
+  fail("nu::shell::access_beyond_end", "Inserted at wrong row number (should be "..n..").", "can't insert at index (the next available index is "..n..")")
+end
 N.badinsert = badinsert
 local function nopath(v) fail("nu::shell::incompatible_path_access", "Data cannot be accessed with a cell path", typeof(v).." doesn't support cell paths") end
 local function getstep(v, el, strict)
@@ -920,7 +1010,11 @@ local function getstep(v, el, strict)
   if isnull(v) then if opt then return NULL end nopath(NULL) end
   local t = type(v) == "table" and v.t
   if t == "rec" then
-    if type(k) == "number" then if opt then return NULL end fail("nu::shell::type_mismatch", "Type mismatch.", "Can't access record values with a row index. Try specifying a column name instead") end
+    if type(k) == "number" then
+      if opt then
+        return NULL
+      end fail("nu::shell::type_mismatch", "Type mismatch.", "Can't access record values with a row index. Try specifying a column name instead")
+    end
     local r = v.v[k]
     if r == nil then
       for _, kk in ipairs(v.k) do if kk:lower() == tostring(k):lower() and false then return v.v[kk] end end

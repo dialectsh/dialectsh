@@ -1,0 +1,8 @@
+C:\A\b.txt ('C:\\', 'A', 'b.txt') C: \ C:\A True C:/A/b.txt
+file:///C:/A/b.txt
+\\host\share\dir ('\\\\host\\share\\', 'dir') \\host\share \ \\host\share\ True //host/share/dir
+file://host/share/dir
+D:foo ('D:', 'foo') D:  D: False D:foo
+\abc ('\\', 'abc')  \ \ False /abc
+True False B
+True

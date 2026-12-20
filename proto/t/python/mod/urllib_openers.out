@@ -1,0 +1,9 @@
+ParseResult(scheme='https', netloc='alice:pwd@Example.org:1234', path='/a/b', params='p', query='t=hello', fragment='hi') example.org 1234 alice pwd https://alice:pwd@Example.org:1234/a/b;p?t=hello#hi
+https://alice:pwd@Example.org:1234/test?a=2
+ParseResult(scheme='http', netloc='[::1]:8000', path='/path', params='', query='', fragment='') ::1 8000 None None http://[::1]:8000/path
+http://[::1]:8000/test?a=2
+https Example.org:80 /a?x=3 example.org [('X-test', '1'), ('User-agent', 'foo')] 1
+POST b'hello'
+OpenerDirector
+400 Bad Request b'bad' HTTP Error 400: Bad Request
+<urlopen error refused>

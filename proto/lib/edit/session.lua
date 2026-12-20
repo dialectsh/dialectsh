@@ -17,9 +17,17 @@ function M.prompt(S, F, mode) local o = {{short(S), "prompt"}} local cwd = vp.ge
 
 -- the history file: DSH_HISTORY, else $XDG_STATE_HOME/dialectsh; an empty or relative XDG_STATE_HOME counts as unset
 local function statefile(name) local h = os.getenv("DSH_HISTORY") if h then return h ~= "" and h or nil end
-  local base = os.getenv("XDG_STATE_HOME") if not base or base:sub(1, 1) ~= "/" then local home = os.getenv("HOME") base = home and home:sub(1, 1) == "/" and home .. "/.local/state" or nil end
+  local base = os.getenv("XDG_STATE_HOME")
+  if not base or base:sub(1, 1) ~= "/" then
+    local home = os.getenv("HOME") base = home and home:sub(1, 1) == "/" and home .. "/.local/state" or nil
+  end
   if not base then return nil end
-  local p = "" for d in base:gmatch("[^/]+") do p = p .. "/" .. d fs.mkdir(p, 448) end fs.mkdir(base .. "/dialectsh", 448) return base .. "/dialectsh/history-" .. name .. ".jsonl" end
+  local p = ""
+  for d in base:gmatch("[^/]+") do
+    p = p .. "/" .. d fs.mkdir(p, 448)
+  end fs.mkdir(base .. "/dialectsh", 448)
+  return base .. "/dialectsh/history-" .. name .. ".jsonl"
+end
 
 -- run one line; whatever it raises ends only the line
 function M.guard(S, fn)
@@ -41,14 +49,46 @@ function M.guard(S, fn)
           else S.st = 125 vp.write(2, "internal error: " .. tostring(err) .. "\n") end end
 end
 function M.run(S, mode)
-  for _, n in ipairs{2, 3, 20} do if S.traps[n] == nil then vp.realtrap(n, n == 2 and "h" or "i") end end -- ours, not the commands': Ctrl-Z stops a foreground command, never the shell
-  if mode.name == "sh" and vp.jobctl() then S.opts.monitor = true end -- (jobs in groups of their own: Ctrl-C and Ctrl-Z at the terminal are not theirs; fg gives one the terminal)
+  for _, n in ipairs{2, 3, 20} do
+    if S.traps[n] == nil then
+      vp.realtrap(n, n == 2 and "h" or "i")
+    end
+  end -- ours, not the commands': Ctrl-Z stops a foreground command, never the shell
+  if mode.name == "sh" and vp.jobctl() then
+    S.opts.monitor = true
+  end -- (jobs in groups of their own: Ctrl-C and Ctrl-Z at the terminal are not theirs; fg gives one the terminal)
   for _, n in ipairs{1, 15} do vp.realtrap(n, "h") end
-  local F = FA.new() mode.facts(F) local path = statefile(mode.name) local um = path and vp.umask(63) local hist = H.open(path) if path then local fd = vp.open(path, "a") if fd then vp.close(fd) end vp.umask(um) end
-  local function complete(b, c) local ok, r = pcall(mode.complete, S, b, c) if ok then return r end if r == FA.PENDING then return nil, "pending" elseif r == FA.REFUSED then return nil, "no answer from that directory" end
+  local F = FA.new() mode.facts(F)
+  local path = statefile(mode.name)
+  local um = path and vp.umask(63)
+  local hist = H.open(path)
+  if path then
+    local fd = vp.open(path, "a")
+    if fd then
+      vp.close(fd)
+    end vp.umask(um)
+  end
+  S.editorhist = hist
+  local function complete(b, c)
+    local ok, r = pcall(mode.complete, S, b, c)
+    if ok then
+      return r
+    end
+    if r == FA.PENDING then
+      return nil, "pending"
+    elseif r == FA.REFUSED then
+      return nil, "no answer from that directory"
+    end
       if type(r) == "table" and r.k == "sig" then error(r, 0) end return nil end
   -- no history for the text: the one completion that continues its last word (a file, a command), from facts already asked
-  local function hint(b) if b:find("%s$") or b:find("\n") then return nil end local r, why = complete(b, #b + 1) if why == "pending" then return nil, "pending" end
+  local function hint(b)
+    if b:find("%s$") or b:find("\n") then
+      return nil
+    end
+    local r, why = complete(b, #b + 1)
+    if why == "pending" then
+      return nil, "pending"
+    end
     if not r or #r.items ~= 1 or r.last ~= #b or r.last < r.first then return nil end
     local t, w = r.items[1].text, b:sub(r.first, r.last) if #t > #w and t:sub(1, #w) == w then return t:sub(#w + 1) end end
   -- directories of this session: a line that changed it pushes the old one; Alt-Left/Right on an empty line walk them (prevd, nextd)
@@ -58,7 +98,13 @@ function M.run(S, mode)
     local d = from[#from] if not d then return end local here = vp.getcwd()
     if pcall(cd, d) then from[#from] = nil to[#to + 1] = here dirs.last = vp.getcwd() hist.dir = dirs.last hist:reset() else from[#from] = nil end end
   local ps -- (this line's prompt of the mode's own, sh's PS1: expanded once a line)
-  local ed = ED.new{hint = hint, dirs = walk, expand = mode.expand and function(b, c) return mode.expand(S, b, c) end,prompt = function() return ps or M.prompt(S, F, mode) end, cont = "… ", history = hist, convert = mode.convert and function(b) return mode.convert(S, b) end,
+  local ed = ED.new{hint = hint, dirs = walk, expand = mode.expand and function(b, c)
+    return mode.expand(S, b, c)
+  end,prompt = function()
+    return ps or M.prompt(S, F, mode)
+  end, cont = "… ", history = hist, convert = mode.convert and function(b)
+    return mode.convert(S, b)
+  end,
     spans = function(b, c) local ok, r = pcall(mode.spans, S, b, c) return ok and r or {} end,
     complete = complete, facts = F,
     enter = function(b) return mode.state(S, b) == "more" and "more" or "run" end}
@@ -71,9 +117,22 @@ function M.run(S, mode)
     -- the shell ends of it), as one that comes while the editor waits
     while true do local n = vp.pending() if n == 0 then break end if n == 1 or n == 15 then __onsignal(n) end end
     if S.trapq then M.guard(S, function() R.runtraps(S) end) end S.trapq = nil S.waitext, S.waitkid, S.gotint = nil, nil, nil
-    for i = #S.jobs, 1, -1 do local j = S.jobs[i] if not j.st and not j.told then local st = vp.wait(j.id, true) if st then j.st = st j.told = true vp.write(2, "[" .. i .. "] done" .. (st ~= 0 and " (status " .. st .. ")" or "") .. "\r\n") end end end
+    for i = #S.jobs, 1, -1 do
+      local j = S.jobs[i]
+      local st = R.jpoll(S, j)
+      if st then
+        local status = st ~= 0 and " (status " .. st .. ")" or ""
+        vp.write(2, "[" .. (j.n or i) .. "] done  " .. (j.text or "") .. status .. "\r\n")
+        R.dropjob(S, j)
+      end
+    end
     hist.dir = vp.getcwd() or "?" hist:reset() F:begin()
-    if dirs.last and dirs.last ~= hist.dir then dirs.back[#dirs.back + 1] = dirs.last dirs.fwd = {} if #dirs.back > 25 then table.remove(dirs.back, 1) end end dirs.last = hist.dir
+    if dirs.last and dirs.last ~= hist.dir then
+      dirs.back[#dirs.back + 1] = dirs.last dirs.fwd = {}
+      if #dirs.back > 25 then
+        table.remove(dirs.back, 1)
+      end
+    end dirs.last = hist.dir
     local cols = tty.size(0)
     if vp.isatty(1) then vp.write(1, ED.style("dim", "⏎") .. (" "):rep(cols - 1) .. "\r\27[K") end -- output without a last line end stays visible
     if mode.ps then ps = mode.ps(S, 1) ed.o.cont = mode.ps(S, 2) or "… " end
@@ -82,8 +141,19 @@ function M.run(S, mode)
     if what == "line" and mode.name == "sh" then R.jobwarnstep(S) end
     if what == "eof" and mode.name == "sh" and R.stoppedjobs(S) then
     elseif what == "eof" then
-      local live = mode.live and mode.live() or 0 for _, j in ipairs(S.jobs) do if not j.st and not (mode.name == "sh" and vp.stopped(j.id)) then live = live + 1 end end
-      if live > 0 and not warned then warned = true vp.write(2, live .. " running jobs; Ctrl-D again ends the shell\r\n") else if mode.finish then mode.finish() end R.throw("exit", S.st) end
+      local live = mode.live and mode.live() or 0
+      for _, j in ipairs(S.jobs) do
+        if not j.st and not (mode.name == "sh" and vp.stopped(j.id)) then
+          live = live + 1
+        end
+      end
+      if live > 0 and not warned then
+        warned = true vp.write(2, live .. (live == 1 and " running job" or " running jobs") .. "; Ctrl-D again ends the shell\r\n")
+      else
+        if mode.finish then
+          mode.finish()
+        end R.throw("exit", S.st)
+      end
     elseif what == "line" and not line:find("^%s*$") then
       warned = nil
       hist:add(line, hist.dir)
@@ -91,6 +161,14 @@ function M.run(S, mode)
         S.loops = 0 S.noerr = 0 S.depth = 0 S.tail = nil
         tty.sane(0) vp.write(1, "\27[?25h\27[0m")
     -- Ctrl-C at the prompt is the terminal's INT: a trap for it runs ($? stays as it was, dash), else $? is 130
-    elseif what == "cancel" then if S.traps[2] and S.traps[2] ~= "" then M.guard(S, function() local q = S.trapq or {} q[#q + 1] = 2 S.trapq = q R.runtraps(S) end) else S.st = 130 end end
+  elseif what == "cancel" then
+    if S.traps[2] and S.traps[2] ~= "" then
+      M.guard(S, function()
+        local q = S.trapq or {} q[#q + 1] = 2 S.trapq = q R.runtraps(S)
+      end)
+    else
+      S.st = 130
+    end
+  end
   end end
 return M

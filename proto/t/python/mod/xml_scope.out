@@ -1,0 +1,2 @@
+['{urn:a}a', 'b', 'c', '{urn:a}d']
+[('start-ns', ('', 'urn:a')), ('start-ns', ('', '')), ('end-ns', None), ('end-ns', None)]

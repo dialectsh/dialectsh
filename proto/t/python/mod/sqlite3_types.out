@@ -1,0 +1,16 @@
+IMMEDIATE
+(datetime.date(2024, 2, 29), datetime.datetime(2025, 1, 2, 3, 4, 5, 600), 'ABC')
+value ('ABC',)
+False
+[(b'2024-02-29', b'2025-01-02 03:04:05.000600', b'abc')]
+attempt to write a readonly database
+True
+True
+False
+ValueError False
+ValueError False
+TypeError False
+TypeError False
+Connection.execute() takes no keyword arguments
+Cursor.execute() takes no keyword arguments
+0

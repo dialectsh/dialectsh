@@ -22,7 +22,9 @@ local function okdate(y, mo, d)
   if mo < 1 or mo > 12 or d < 1 then return false end
   local last = MDAYS[mo] if mo == 2 and y % 4 == 0 and (y % 100 ~= 0 or y % 400 == 0) then last = 29 end
   return d <= last end
-local function oktime(h, mi, se, fr) return tonumber(h) < 24 and tonumber(mi) < 60 and tonumber(se) < 60 and (fr == "" or (fr:match("^%.%d+$") ~= nil and #fr <= 10)) end
+local function oktime(h, mi, se, fr)
+  return tonumber(h) < 24 and tonumber(mi) < 60 and tonumber(se) < 60 and (fr == "" or (fr:match("^%.%d+$") ~= nil and #fr <= 10))
+end
 function T.dtvalid(t)
   local y, mo, d, rest = t:match("^(%d%d%d%d)%-(%d%d)%-(%d%d)(.*)$")
   if y then
@@ -42,8 +44,31 @@ function T.parse(s, B)
   local function ws() i = s:match("^[ \t]*()", i) end
   local function comment() ws() if s:sub(i, i) == "#" then comments = true local e = s:find("\n", i, true) i = e or n + 1 end end
   -- whitespace, newlines and comments (inside arrays)
-  local function wsnl() while true do comment() local c = s:sub(i, i) if c == "\n" then line = line + 1 i = i + 1 elseif c == "\r" then i = i + 1 else break end end end
-  local function eol() comment() local c = s:sub(i, i) if c == "\r" then i = i + 1 c = s:sub(i, i) end if c == "\n" then line = line + 1 i = i + 1 elseif i <= n then bad("expected the end of the line") end end
+  local function wsnl()
+    while true do
+      comment()
+      local c = s:sub(i, i)
+      if c == "\n" then
+        line = line + 1 i = i + 1
+      elseif c == "\r" then
+        i = i + 1
+      else
+        break
+      end
+    end
+  end
+  local function eol()
+    comment()
+    local c = s:sub(i, i)
+    if c == "\r" then
+      i = i + 1 c = s:sub(i, i)
+    end
+    if c == "\n" then
+      line = line + 1 i = i + 1
+    elseif i <= n then
+      bad("expected the end of the line")
+    end
+  end
   local function basic(multi)
     local o = {}
     while true do
@@ -87,8 +112,24 @@ function T.parse(s, B)
     return r
   end
   local function str()
-    if s:sub(i, i + 2) == '"""' then i = i + 3 if s:sub(i, i) == "\n" then i = i + 1 line = line + 1 elseif s:sub(i, i + 1) == "\r\n" then i = i + 2 line = line + 1 end return basic(true), '"""' end
-    if s:sub(i, i + 2) == "'''" then i = i + 3 if s:sub(i, i) == "\n" then i = i + 1 line = line + 1 elseif s:sub(i, i + 1) == "\r\n" then i = i + 2 line = line + 1 end return literal(true), "'''" end
+    if s:sub(i, i + 2) == '"""' then
+      i = i + 3
+      if s:sub(i, i) == "\n" then
+        i = i + 1 line = line + 1
+      elseif s:sub(i, i + 1) == "\r\n" then
+        i = i + 2 line = line + 1
+      end
+      return basic(true), '"""'
+    end
+    if s:sub(i, i + 2) == "'''" then
+      i = i + 3
+      if s:sub(i, i) == "\n" then
+        i = i + 1 line = line + 1
+      elseif s:sub(i, i + 1) == "\r\n" then
+        i = i + 2 line = line + 1
+      end
+      return literal(true), "'''"
+    end
     if s:sub(i, i) == '"' then i = i + 1 return basic(false), '"' end
     i = i + 1 return literal(false), "'"
   end
@@ -114,7 +155,14 @@ function T.parse(s, B)
       if s:sub(i, i) ~= "=" then bad("expected '='") end
       i = i + 1 ws()
       local t = r
-      for j = 1, #k - 1 do local x = B.get(t, k[j]) if x == nil then x = B.map() B.put(t, k[j], x) end if not B.ismap(x) then bad("key "..k[j].." is not a table") end
+      for j = 1, #k - 1 do
+        local x = B.get(t, k[j])
+        if x == nil then
+          x = B.map() B.put(t, k[j], x)
+        end
+        if not B.ismap(x) then
+          bad("key "..k[j].." is not a table")
+        end
         if frozen[x] then bad("key "..k[j].." is an inline table ({ … }), which is complete where it is written") end t = x end
       if B.has(t, k[#k]) then bad("duplicate key "..k[#k]) end
       B.put(t, k[#k], value())
@@ -157,7 +205,10 @@ function T.parse(s, B)
     if isint then local v = tonumber(u) if math.type(v) == "integer" then return B.num(u, v), "bare" end big() end
     if isfrac then local f = tonumber(u) + 0.0
       -- past a Double's range: refused as JSON and YAML refuse it (TOML writes infinity as inf)
-      if f == math.huge or f == -math.huge then bad("the number " .. tok .. " is past the range of a Double (about 1.8e308); it would be " .. (f > 0 and "Infinity" or "-Infinity") .. " (TOML writes infinity as inf)") end
+      if f == math.huge or f == -math.huge then
+        bad("the number " .. tok .. " is past the range of a Double (about 1.8e308); it would be " .. (f > 0 and "Infinity" or "-Infinity")
+            .. " (TOML writes infinity as inf)")
+      end
       return B.num(u, f), "bare" end
     bad("bad value '"..tok.."'")
   end
@@ -230,7 +281,14 @@ function T.parse(s, B)
       if s:sub(i, i) ~= "=" then bad("expected '=' after a key") end
       i = i + 1 ws()
       local t = cur
-      for j = 1, #k - 1 do local x = B.get(t, k[j]) if x == nil then x = B.map() B.put(t, k[j], x) end if not B.ismap(x) then bad("key "..k[j].." is not a table") end
+      for j = 1, #k - 1 do
+        local x = B.get(t, k[j])
+        if x == nil then
+          x = B.map() B.put(t, k[j], x)
+        end
+        if not B.ismap(x) then
+          bad("key "..k[j].." is not a table")
+        end
         if frozen[x] then bad("key "..k[j].." is an inline table ({ … }), which is complete where it is written") end t = x end
       if B.has(t, k[#k]) then bad("duplicate key "..k[#k]) end
       B.put(t, k[#k], value())
@@ -254,7 +312,17 @@ T.qkey, T.qstr = qkey, qstr
 function T.write(r, A)
   if A.kind(r) ~= "map" then A.fail("expected a record, got " .. A.typeof(r)) end
   local function istab(v) return A.kind(v) == "map" end
-  local function isarrtab(v) if A.kind(v) ~= "list" or A.len(v) == 0 then return false end for i = 1, A.len(v) do if not istab(A.at(v, i)) then return false end end return true end
+  local function isarrtab(v)
+    if A.kind(v) ~= "list" or A.len(v) == 0 then
+      return false
+    end
+    for i = 1, A.len(v) do
+      if not istab(A.at(v, i)) then
+        return false
+      end
+    end
+    return true
+  end
   -- the size of the text so far, kept as its parts are made (each value counts its own text), so a text longer than
   -- A.max fails before it is built
   local size, max = 0, A.max

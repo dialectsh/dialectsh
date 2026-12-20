@@ -336,7 +336,7 @@ return function(I)
         return (v.params.what or "fun") .. " " .. (v.params.n or callee.n) .. "(" .. concat(t, ", ") .. ")"
       end
       if npos + (a.trail and 1 or 0) > n then
-        fail(e.at, "D8", "too many arguments: " .. sig())
+        fail(e.at, "D8", "too many arguments: " .. sig() .. " takes " .. n .. ", not " .. (npos + (a.trail and 1 or 0)))
       end
       for i = 1, npos do
         slots[i] = a[i]

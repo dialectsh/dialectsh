@@ -6,6 +6,9 @@
 $ dialectsh-jq [options] FILTER [file...]
 $ echo '{"a":[1,2,3]}' | dialectsh-jq '.a | add'
 6
+$ cat in.jsonl
+{"name":"a","tags":["x","y"]}
+{"name":"b","tags":[]}
 $ dialectsh-jq -c 'select(.tags | length > 0) | {name, n: (.tags | length)}' in.jsonl
 {"name":"a","n":2}
 ```

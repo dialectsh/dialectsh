@@ -9,3 +9,6 @@ proto/lib/nu/sigdata.lua t/nu/gen_sigs.py
 proto/lib/pure/ucase.lua t/ucase/gen.py
 proto/lib/pure/width.lua generated from the Unicode Character Database
 proto/core/translit.h t/translit/gen.py
+proto/lib/rt/python/unicode_data.lua t/python/gen_unicode.py
+proto/lib/python/identifier_data.lua t/python/gen_identifiers.py
+proto/lib/python/unicode_names.lua t/python/gen_unicode_names.py

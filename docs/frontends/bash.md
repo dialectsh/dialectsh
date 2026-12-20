@@ -7,7 +7,7 @@ $ dialectsh-bash script.sh args
 $ dialectsh-bash -c 'declare -A m=([x]=1 [y]=2); echo "${#m[@]} keys, BASH_VERSION=$BASH_VERSION"'
 2 keys, BASH_VERSION=5.3.0(1)-release
 $ dialectsh-bash --version | head -n 1
-dialectsh 0.1.0 (GNU bash 5.3 compatible)
+dialectsh 0.1.1 (GNU bash 5.3 compatible)
 ```
 
 A link named `bash` runs the same mode, and so does `dialectsh --dialect bash`. `BASH_VERSION` and `BASH_VERSINFO`

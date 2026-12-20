@@ -7,4 +7,3 @@
 # Lua library already uses below DSH_LIB, so a development build (files on disk) and a release build read the same names.
 # `exclude NAME` leaves out a file, or every file below a directory, by that name under the library root.
 lib                             .
-# the experimental python frontend (spec/20-python.md): development builds only

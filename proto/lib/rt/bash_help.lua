@@ -192,6 +192,31 @@ local HELPOPTS = {
     u = "Read from this file descriptor."
   },
   printf = {v = "Put the output into a variable, not on standard output."},
+  hash = {
+    d = "Forget where each NAME is.",
+    l = "List the remembered names as commands that remember them again.",
+    p = "Remember this file as NAME (-p FILE NAME).",
+    r = "Forget every remembered name.",
+    t = "Print where each NAME is remembered."
+  },
+  pushd = {
+    n = "Change the stack only; stay in the current directory.",
+    ["+N"] = "Rotate the stack so that entry N, counted from the left of dirs, is on top.",
+    N = "Rotate the stack so that entry N, counted from the right of dirs, is on top."
+  },
+  popd = {
+    n = "Change the stack only; stay in the current directory.",
+    ["+N"] = "Remove entry N, counted from the left of dirs.",
+    N = "Remove entry N, counted from the right of dirs."
+  },
+  dirs = {
+    c = "Empty the stack.",
+    l = "Print directories in full, without ~ for the home directory.",
+    p = "Print one directory per line.",
+    v = "Print one directory per line, numbered.",
+    ["+N"] = "Print only entry N, counted from the left.",
+    N = "Print only entry N, counted from the right."
+  },
   help = {
     d = "Give each topic's one-line description.",
     m = "Show each topic as a manual page.",
@@ -202,7 +227,7 @@ local function helpopts(t)
   local h, text = HELPOPTS[t[1]], {}
   if h then
     for _, c in ipairs(sortedkeys(h)) do
-      text[#text + 1] = "    -" .. c .. "  " .. h[c] .. "\n"
+      text[#text + 1] = "    " .. (sub(c, 1, 1) == "+" and "" or "-") .. c .. "  " .. h[c] .. "\n"
     end
   end
   return concat(text)

@@ -1,0 +1,11 @@
+Namespace(verbose=0, q=True, D=['base'], tags=None, color=None, pair=None, factor=1.25, reset=None, mark=None, src='src', dst=None, other=[])
+Namespace(verbose=2, q=False, D=['base', 'a', 'b'], tags=['x', 'y', 'z'], color=False, pair=[-1, 2], factor=2.5, reset=0, mark=[True, True], src='s', dst='d', other=['e'])
+(Namespace(verbose=0, q=True, D=['base'], tags=None, color=True, pair=None, factor=4.0, reset=None, mark=None, src='src', dst='arg', other=[]), ['--unknown'])
+Namespace(extra='yes', verbose=0, q=True, D=['base'], tags=None, color=None, pair=None, factor=1.25, reset=None, mark=None, src='-x', dst='--color', other=[])
+True True
+Namespace(extra_value='YES', run=True, cmd='echo', tail=['+x', 'two'])
+True
+True
+# SPDX-License-Identifier: MIT
+(Namespace(name=None, source='x', a=True), ['y'])
+send Namespace(name='x', source='y', a=True, command='send')

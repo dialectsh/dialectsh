@@ -60,7 +60,7 @@ local function jkind(v)
   end
   if m == THROWN then return jkind(v.value) end
   if m ~= nil and OBJ[m] and OBJ[m].jtext then return "raw", JT.quote(OBJ[m].jtext(v)) end
-  fail(kind(v) .. " cannot be JSON" .. (m ~= nil and OBJ[m] and OBJ[m].json or ""))
+  error({m = kind(v) .. " cannot be JSON" .. (m ~= nil and OBJ[m] and OBJ[m].json or "")}, 0)
 end
 -- toJson(indent = n) (spec/16 §6.4): 0 to 8 spaces, Python's json.dumps(indent=n) layout
 local function tojson(v, indent)

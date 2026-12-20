@@ -3,6 +3,12 @@
 # untrusted dsh (level 2, spec/10-dsh.md "Untrusted dsh"): under a policy a script runs in this state, with the runtime's allow-list. t/dsh/untrusted.sh [dsh]
 D=${1:-$(dirname "$0")/../../build/dsh}; case $D in /*) ;; *) D=$PWD/$D;; esac; LIB=$(realpath "$(dirname "$0")/../../lib"); T=$(mktemp -d); cd "$T" || exit 1; bad=0
 export DSH_TEST_LUA=1 # the runtime's own dialect, which a release build refuses without it
+if got=$(timeout 10 "$D" --untrusted --dialect bash -c 'echo hi' 2>&1) && [ "$got" = hi ]; then
+  echo "ok bash-startup"
+else
+  echo "BAD bash-startup: $got"
+  bad=1
+fi
 # This probe also works through untrusted3.sh's wrapper, which refuses the Lua dialect.
 if ! buildprobe=$(DSH_OWNED=1 timeout 10 env -u DSH_POLICY -u DSH_UNTRUSTED "$D" --dialect dsh -c 'println("build-probe")' 2>&1); then
   echo "BAD build probe: $buildprobe"; exit 1
@@ -18,7 +24,7 @@ NT=1
 uu() { NT=; u "$@"; NT=1; }
 # a release build has no lua dialect to refuse as trusted code: the name is unknown there (the session's own env is scrubbed, so DSH_TEST_LUA does not reach it)
 LW='*trusted code*'; [ "$(env -u DSH_LIB "${STRANDS_BIN:-$D}" --dialect lua -c 'io.write(tostring(vp.libembedded()))' 2>/dev/null)" = true ] && LW="*unknown dialect 'lua'*"
-u() { n=$1 want=$2; shift 2; cat > s.dsh; got=$(DSH_NOTRACE=$NT timeout 15 "$D" $DF s.dsh "$@" 2>&1 </dev/null); st=$?; got=$(printf %s "$got" | sed 's,[^ ]*s\.dsh:,s:,g' | tr '\n\t' '  ')/$st; case $got in $want) echo "ok $n";; *) echo "BAD $n: want '$want' got '$got'"; bad=1;; esac; }
+u() { n=$1 want=$2; shift 2; cat > s.dsh; got=$(DSH_NOTRACE=$NT timeout 15 "$D" $DF s.dsh "$@" 2>&1 </dev/null); st=$?; got=$(printf %s "$got" | sed '/^  [ 0-9]* | /d'); got=$(printf %s "$got" | sed 's,[^ ]*s\.dsh:,s:,g' | tr '\n\t' '  ')/$st; case $got in $want) echo "ok $n";; *) echo "BAD $n: want '$want' got '$got'"; bad=1;; esac; }
 # k NAME MS: the script on stdin is ended by one TERM within MS milliseconds
 k() { n=$1 want=$2; cat > s.dsh; "$D" s.dsh </dev/null >o 2>&1 & p=$!; sleep 0.6; t0=$(date +%s%N); kill -TERM $p; ( sleep 6; kill -KILL $p 2>/dev/null ) & w=$!; wait $p 2>/dev/null; st=$?; ms=$(( ($(date +%s%N)-t0)/1000000 )); kill $w 2>/dev/null; if [ $st = 143 ] && [ $ms -lt $want ]; then echo "ok $n"; else echo "BAD $n: status $st after $ms ms: $(head -c 200 o)"; bad=1; fi; }
 cat > p.lua <<'E'
@@ -170,7 +176,7 @@ try { j.c.jobs } catch (e) { println("caught") }
 j.wait()
 println("done")
 E
-u no-pool "s:1: '.start()' takes no arguments, not 1 */2" <<'E'
+u no-pool "s:1:13: '.start()' takes no arguments, not 1 */2" <<'E'
 run { true }.start([startjob: { p, c -> println(c) }])
 E
 u one-stream '1 Sequence/0' <<'E'
@@ -198,13 +204,13 @@ E
 u format-text 'database :memory: \[1\] sqlite/0' <<'E'
 println("%s %s %s".format(sqlite.memory(), [1], sqlite))
 E
-u reserved 's:1: names starting with *__* are reserved \[D3\]/2' <<'E'
+u reserved 's:1:5: names starting with *__* are reserved \[D3\]/2' <<'E'
 val __d = 1
 E
-u reserved-use 's:1: unknown name *__d* \[D5\]/2' <<'E'
+u reserved-use 's:1:9: unknown name *__d* \[D5\]/2' <<'E'
 println(__d)
 E
-u reserved-sh 's:1: unknown name *__sh* \[D5\]/2' <<'E'
+u reserved-sh 's:1:12: unknown name *__sh* \[D5\]/2' <<'E'
 println("${__sh}")
 E
 u env-name '1 2/0' <<'E'

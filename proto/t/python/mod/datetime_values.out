@@ -1,0 +1,39 @@
+0001-01-01 9999-12-31 1 day, 0:00:00 datetime.date(1, 1, 1) datetime.date(9999, 12, 31)
+00:00:00 23:59:59.999999 0:00:00.000001 datetime.time(0, 0) datetime.time(23, 59, 59, 999999)
+0001-01-01 00:00:00 9999-12-31 23:59:59.999999 0:00:00.000001 datetime.datetime(1, 1, 1, 0, 0) datetime.datetime(9999, 12, 31, 23, 59, 59, 999999)
+-999999999 days, 0:00:00 999999999 days, 23:59:59.999999 0:00:00.000001 datetime.timedelta(days=-999999999) datetime.timedelta(days=999999999, seconds=86399, microseconds=999999)
+0001-01-01 Mon Jan  1 00:00:00 0001 1 0 1 datetime.IsoCalendarDate(year=1, week=1, weekday=1)
+True
+0001-03-01 Thu Mar  1 00:00:00 0001 60 3 4 datetime.IsoCalendarDate(year=1, week=9, weekday=4)
+True
+0001-12-31 Mon Dec 31 00:00:00 0001 365 0 1 datetime.IsoCalendarDate(year=2, week=1, weekday=1)
+True
+0002-01-01 Tue Jan  1 00:00:00 0002 366 1 2 datetime.IsoCalendarDate(year=2, week=1, weekday=2)
+True
+2000-01-01 Sat Jan  1 00:00:00 2000 730120 5 6 datetime.IsoCalendarDate(year=1999, week=52, weekday=6)
+True
+2024-01-01 Mon Jan  1 00:00:00 2024 738886 0 1 datetime.IsoCalendarDate(year=2024, week=1, weekday=1)
+True
+9999-12-31 Fri Dec 31 00:00:00 9999 3652059 4 5 datetime.IsoCalendarDate(year=9999, week=52, weekday=5)
+True
+5 days, 3:00:17.002345 -1 day, 23:59:59.999997 datetime.timedelta(days=5, seconds=10817, microseconds=2345) datetime.timedelta(days=-1, seconds=86399, microseconds=999997) 442817.002345 True False
+5 days, 3:00:17.002342 5 days, 3:00:17.002348 -6 days, 20:59:42.997655 5 days, 3:00:17.002345 0:00:00.000003 -1 day, 23:59:59.999994 -1 day, 23:59:59.999996 -1 day, 23:59:59.999998 -1 day, 23:59:59.999998 -147605667449 -1 day, 23:59:59.999998 (-147605667449, datetime.timedelta(days=-1, seconds=86399, microseconds=999998)) -147605667448.33334
+2000-02-29 2024-02-04
+UTC datetime.timezone.utc 0:00:00 None UTC True
+1969-12-31 23:59:59.750000+00:00 datetime.datetime(1969, 12, 31, 23, 59, 59, 750000, tzinfo=datetime.timezone.utc) -0.25 1969-12-31 23:59:59.750000+00:00 time.struct_time(tm_year=1969, tm_mon=12, tm_mday=31, tm_hour=23, tm_min=59, tm_sec=59, tm_wday=2, tm_yday=365, tm_isdst=-1) time.struct_time(tm_year=1969, tm_mon=12, tm_mday=31, tm_hour=23, tm_min=59, tm_sec=59, tm_wday=2, tm_yday=365, tm_isdst=0)
+1969-12-31 23:59:59.750000 datetime.time(23, 59, 59, 750000, tzinfo=datetime.timezone.utc) 2020-12-31 23:59:59.750000+00:00
+True 1969-12-31 23:59:59.749997+00:00 1969-12-26 20:59:42.747655+00:00 -6 days, 20:59:42.997655
+True 0:00:00 True
+UTC-03:30 datetime.timezone(datetime.timedelta(days=-1, seconds=73800)) -1 day, 20:30:00 None UTC-03:30 True
+1969-12-31 20:29:59.750000-03:30 datetime.datetime(1969, 12, 31, 20, 29, 59, 750000, tzinfo=datetime.timezone(datetime.timedelta(days=-1, seconds=73800))) -0.25 1969-12-31 23:59:59.750000+00:00 time.struct_time(tm_year=1969, tm_mon=12, tm_mday=31, tm_hour=20, tm_min=29, tm_sec=59, tm_wday=2, tm_yday=365, tm_isdst=-1) time.struct_time(tm_year=1969, tm_mon=12, tm_mday=31, tm_hour=23, tm_min=59, tm_sec=59, tm_wday=2, tm_yday=365, tm_isdst=0)
+1969-12-31 20:29:59.750000 datetime.time(20, 29, 59, 750000, tzinfo=datetime.timezone(datetime.timedelta(days=-1, seconds=73800))) 2020-12-31 20:29:59.750000-03:30
+True 1969-12-31 20:29:59.749997-03:30 1969-12-26 17:29:42.747655-03:30 -6 days, 20:59:42.997655
+True 0:00:00 True
+GMT datetime.timezone(datetime.timedelta(0), 'GMT') 0:00:00 None GMT True
+1969-12-31 23:59:59.750000+00:00 datetime.datetime(1969, 12, 31, 23, 59, 59, 750000, tzinfo=datetime.timezone(datetime.timedelta(0), 'GMT')) -0.25 1969-12-31 23:59:59.750000+00:00 time.struct_time(tm_year=1969, tm_mon=12, tm_mday=31, tm_hour=23, tm_min=59, tm_sec=59, tm_wday=2, tm_yday=365, tm_isdst=-1) time.struct_time(tm_year=1969, tm_mon=12, tm_mday=31, tm_hour=23, tm_min=59, tm_sec=59, tm_wday=2, tm_yday=365, tm_isdst=0)
+1969-12-31 23:59:59.750000 datetime.time(23, 59, 59, 750000, tzinfo=datetime.timezone(datetime.timedelta(0), 'GMT')) 2020-12-31 23:59:59.750000+00:00
+True 1969-12-31 23:59:59.749997+00:00 1969-12-26 20:59:42.747655+00:00 -6 days, 20:59:42.997655
+True 0:00:00 True
+0.0 True
+True True
+0.0

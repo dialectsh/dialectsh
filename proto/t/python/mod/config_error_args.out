@@ -1,0 +1,3 @@
+('missing',) No section: 'missing'
+('a', 'k', 'file', 3) While reading from 'file' [line  3]: option 'k' in section 'a' already exists
+('a', None, None) Section 'a' already exists

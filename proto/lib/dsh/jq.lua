@@ -40,21 +40,41 @@ M.block = {args = true,
       while true do local pat
         if bare:find("^%$[%a_]", q) then pat = bare:match("^%$[%a_][%w_]*", q)
         elseif bare:find("^[%[{]", q) then local open, close = bare:sub(q, q), bare:sub(q, q) == "[" and "]" or "}" local depth, e = 0, q
-          while e <= #bare do local c = bare:sub(e, e) if c == open then depth = depth + 1 elseif c == close then depth = depth - 1 if depth == 0 then break end end e = e + 1 end
+          while e <= #bare do
+            local c = bare:sub(e, e)
+            if c == open then
+              depth = depth + 1
+            elseif c == close then
+              depth = depth - 1
+              if depth == 0 then
+                break
+              end
+            end e = e + 1
+          end
           pat = bare:sub(q, e) end
         if not pat then break end
         for n in pat:gmatch("%$([%a_][%w_]*)") do own[n] = true end
         q = bare:match("^%s*%?//%s*()", q + #pat) if not q then break end end end
     for ps in bare:gmatch("def%s+[%a_][%w_]*%s*%(([^)]*)%)") do for n in ps:gmatch("%$([%a_][%w_]*)") do own[n] = true end end
     for _, u in ipairs(uses) do if not own[u.n] then parts.strays[#parts.strays + 1] = {n = u.n, at = u.at, code = "Q2",
-      hint = "$" .. u.n .. " in jq { } is jq's own variable (not defined here), not the script's " .. u.n .. "; a script value goes in as ${" .. u.n .. "}"} end end
+      hint = "$" .. u.n .. " in jq { } is jq's own variable (not defined here), not the script's " .. u.n .. "; a script value goes in as ${" .. u.n .. "}"}
+    end
+  end
     return parts, p + 1 end,
   -- dialectsh --check: the filter with a value's place held by its variable, as it runs (lib/runtime.lua R.blockcheck)
   verify = function(b, parts) return {lang = "jq", line = b.line, parts = parts} end,
   lower = function(C, b, parts)
     local o = C.J(C.F(b.line, "__d.B.jq.run(" .. b.line .. ", " .. (b.args and "true" or "false") .. ", "), b.args and b.args[1] or "nil")
     for _, x in ipairs(parts) do
-      if x.t == "lit" then o[#o + 1] = {0, ", " .. C.q(x.s)} else o[#o + 1] = {0, ", __d.P("} for _, p in ipairs(x.frag) do o[#o + 1] = p end o[#o + 1] = {0, ")"} end end
+      if x.t == "lit" then
+        o[#o + 1] = {0, ", " .. C.q(x.s)}
+      else
+        o[#o + 1] = {0, ", __d.P("}
+        for _, p in ipairs(x.frag) do
+          o[#o + 1] = p
+        end o[#o + 1] = {0, ")"}
+      end
+    end
     o[#o + 1] = {0, ")"} o.call = true o.kind = "list"
     return o end}
 return M

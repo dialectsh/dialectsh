@@ -131,19 +131,19 @@ done
 
 
 # Groovy's regex operators and habits name dsh's forms; maxBy compares list keys as sortedBy does
-t groovy-find "s:1: dialectsh script has no '=~' (Groovy's find): write re { … }.find(s), or re { … }.containsMatchIn(s) for a Boolean [D2]/2" <<'E'
+t groovy-find "s:1:13: dialectsh script has no '=~' (Groovy's find): write re { … }.find(s), or re { … }.containsMatchIn(s) for a Boolean [D2]/2" <<'E'
 val r = "a" =~ "b"
 E
-t groovy-match "s:1: dialectsh script has no '==~' (Groovy's whole match): write re { … }.matches(s) [D2]/2" <<'E'
+t groovy-match "s:1:13: dialectsh script has no '==~' (Groovy's whole match): write re { … }.matches(s) [D2]/2" <<'E'
 val r = "a" ==~ "b"
 E
-t groovy-slashy "s:1: a regex is re { … } in dialectsh script (Groovy's /…/ is not a string here) [D2]/2" <<'E'
+t groovy-slashy "s:1:9: a regex is re { … } in dialectsh script (Groovy's /…/ is not a string here) [D2]/2" <<'E'
 val r = /abc/
 E
-t groovy-def-fun "s:1: dialectsh script has no 'def': write fun for a function [D2]/2" <<'E'
+t groovy-def-fun "s:1:1: dialectsh script has no 'def': write fun for a function [D2]/2" <<'E'
 def retry(n) { }
 E
-t groovy-thread "s:1: unknown name 'Thread'; sleep(seconds) pauses the script: sleep(0.25) for 250 ms [D5]/2" <<'E'
+t groovy-thread "s:1:1: unknown name 'Thread'; sleep(seconds) pauses the script: sleep(0.25) for 250 ms [D5]/2" <<'E'
 Thread.sleep(100)
 E
 t groovy-maxby-match "[a: 1, b: 3] a condition needs a Boolean, not a Match; test it: x != null/0" <<'E'
@@ -152,36 +152,36 @@ try { if (re { a }.find("a")) println(1) } catch (e) { println(e.message) }
 E
 
 # sh habits in code name dsh's forms
-t sh-in-code-echo "s:2: this looks like a shell command; write run { echo \$i } [D12]/2" <<'E'
+t sh-in-code-echo "s:2:3: this looks like a shell command; write run { echo \$i } [D12]/2" <<'E'
 for (i in 1..3) {
   echo $i
 }
 E
-t sh-in-code-if "s:1: a command in dialectsh script is run { echo … } [D12]/2" <<'E'
+t sh-in-code-if "s:1:12: a command in dialectsh script is run { echo … } [D12]/2" <<'E'
 if (2 > 1) echo yes
 E
-t sh-in-code-ls "s:2: unknown name 'ls'; this looks like a shell command; write run { ls -l } [D5]/2" <<'E'
+t sh-in-code-ls "s:2:3: unknown name 'ls'; this looks like a shell command; write run { ls -l } [D5]/2" <<'E'
 for (i in 1..3) {
   ls -l
 }
 E
 # blind test 171: a line of shell in a script is told with the run { } it wants
-t sh-in-code-line "s:1: this looks like a shell command; write run { head -n 5 app.log } [D12]/2" <<'E'
+t sh-in-code-line "s:1:1: this looks like a shell command; write run { head -n 5 app.log } [D12]/2" <<'E'
 head -n 5 app.log
 println(1)
 E
-t sh-in-code-line2 "s:2: this looks like a shell command; write run { du -sh . } [D12]/2" <<'E'
+t sh-in-code-line2 "s:2:1: this looks like a shell command; write run { du -sh . } [D12]/2" <<'E'
 println(1)
 du -sh .
 E
-t sh-in-code-line3 "s:1: unknown name 'uniq'; this looks like a shell command; write run { uniq -c } [D5]/2" <<'E'
+t sh-in-code-line3 "s:1:1: unknown name 'uniq'; this looks like a shell command; write run { uniq -c } [D5]/2" <<'E'
 uniq -c
 E
-t sh-in-code-long "s:1: this looks like a shell command; write run { grep -c ERROR app.log a-rather-long-file-name.log … } [D12]/2" <<'E'
+t sh-in-code-long "s:1:1: this looks like a shell command; write run { grep -c ERROR app.log a-rather-long-file-name.log … } [D12]/2" <<'E'
 grep -c ERROR app.log a-rather-long-file-name.log another-one.log third.log
 E
 # a declared name is not taken for a command
-t sh-in-code-declared "s:2: one statement per line; put ';' between statements [D12]/2" <<'E'
+t sh-in-code-declared "s:2:9: one statement per line; put ';' between statements [D12]/2" <<'E'
 val head = 3
 head -n 5 app.log
 E
@@ -190,7 +190,7 @@ t run-pipe-in-word "s:1: %s: not found (a '|', ';' or '&' in a word ends the com
 run { echo a|%s }
 E
 # blind test 185: a path on its own line (the write left out)
-t path-dropped "s:2: a path on its own line is dropped: File(…) / name only names the file; to write it: (File(…) / name).writeText(text) [D36]/2" <<'E'
+t path-dropped "s:2:3: a path on its own line is dropped: File(…) / name only names the file; to write it: (File(…) / name).writeText(text) [D36]/2" <<'E'
 for (r in [1]) {
   File("conf") / "x.conf"
 }
@@ -203,16 +203,16 @@ println(bad, "abc" matches re { a.c }, "abcd" matches re { a.c }, "12" matches r
 val matches = 3
 println(matches + 1)
 E
-t sh-env-name "s:1: unknown name 'HOME'; the environment is env.HOME (in a command \${env.HOME}) [D5]/2" <<'E'
+t sh-env-name "s:1:12: unknown name 'HOME'; the environment is env.HOME (in a command \${env.HOME}) [D5]/2" <<'E'
 run { echo $HOME }
 E
-t sh-for "s:1: dialectsh script's loop is for (x in xs) { … }: for (i in [1, 2, 3]), for (f in glob(\"*.txt\")), for (i in 1..3) [D2]/2" <<'E'
+t sh-for "s:1:5: dialectsh script's loop is for (x in xs) { … }: for (i in [1, 2, 3]), for (f in glob(\"*.txt\")), for (i in 1..3) [D2]/2" <<'E'
 for i in 1 2 3; do echo $i; done
 E
-t sh-if-test "s:1: dialectsh script's if is if (condition) { … }; a test of sh is run { test -f x }.ok() [D2]/2" <<'E'
+t sh-if-test "s:1:4: dialectsh script's if is if (condition) { … }; a test of sh is run { test -f x }.ok() [D2]/2" <<'E'
 if [ -f x ]; then echo y; fi
 E
-t sh-jobs "s:1: 'jobs' is not a command here; a job is a value: val j = run { … }.start(), then j.wait() or j.kill() [E19]/2" <<'E'
+t sh-jobs "s:1:7: 'jobs' is not a command here; a job is a value: val j = run { … }.start(), then j.wait() or j.kill() [E19]/2" <<'E'
 run { jobs }
 E
 
@@ -262,21 +262,21 @@ println("plain text".replace("\\*", "*"), "D:\\x".replace("C:\\data\\", "/mnt/")
 println("1.2.3".split(re { \. }), "a\\.b".split("\\."))
 print("a%nb%n%b|%b|%B%n".format(1, null, true))
 E
-t java-dataclass-body "s:1: a data class has no body in dialectsh script: write its functions outside, taking it: fun total(m) = m.a + m.b [D2]/2" <<'E'
+t java-dataclass-body "s:1:32: a data class has no body in dialectsh script: write its functions outside, taking it: fun total(m) = m.a + m.b [D2]/2" <<'E'
 data class Money(val a, val b) {
   fun plus(o) = 1
 }
 E
-t java-for "s:1: dialectsh script's loop is for (l in xs): no type before the name [D2]/2" <<'E'
+t java-for "s:1:6: dialectsh script's loop is for (l in xs): no type before the name [D2]/2" <<'E'
 for (String l : ["a"]) println(l)
 E
-t java-switch "s:3: dialectsh script has no switch/case: write when (x) { 1 -> … ; in 2..3 -> … ; else -> … } [D2]/2" <<'E'
+t java-switch "s:3:1: dialectsh script has no switch/case: write when (x) { 1 -> … ; in 2..3 -> … ; else -> … } [D2]/2" <<'E'
 val x = 1
 switch (x) {
 case 1: println(1)
 }
 E
-t java-date "s:1: unknown name 'LocalDate'; a time in dialectsh script is a number of seconds since 1970 UTC: now(),"\
+t java-date "s:1:9: unknown name 'LocalDate'; a time in dialectsh script is a number of seconds since 1970 UTC: now(),"\
 " \"2026-11-29T10:15:00Z\".toEpoch(), t.utcText(\"%Y-%m-%d\"), t.localText(); a duration is a difference of seconds [D5]/2" <<'E'
 val d = LocalDate.now()
 E
@@ -307,7 +307,7 @@ E
 
 # a used lambda ending in run { } is refused (D29); a / n * n and when (a / b) over whole
 # numbers are Kotlin's integer division habit (D30); ln; split(sep, 1); an entry tested with in; replace takes text
-t tb-lambda-run "s:2: this lambda's value is used, but it ends in run { }, which runs the command and gives null; write run"\
+t tb-lambda-run "s:2:1: this lambda's value is used, but it ends in run { }, which runs the command and gives null; write run"\
 " { … }.ok() for a test, .text() for the output, .status() for the exit status [D29]/2" <<'E'
 val xs = ["a", "b"]
 println(xs.filter { run { test -n $it } })
@@ -390,7 +390,7 @@ t { "{\"key\": \"a\", \"value\": 1}".parseJson() in d }
 t { "a*b".replace("\\*", "*") }
 t { "C:\\Users\\x".replace("\\", "/") }
 E
-t tb-split1 "s:1: split(sep, 1) is the whole string (a limit counts pieces, as in Kotlin); to split once write split(sep, 2) [D30]/2" <<'E'
+t tb-split1 "s:1:17: split(sep, 1) is the whole string (a limit counts pieces, as in Kotlin); to split once write split(sep, 2) [D30]/2" <<'E'
 println("1.2.3".split("\\.", 1))
 E
 t tb-let-run "ok/0" <<'E'
@@ -404,7 +404,7 @@ E
 GP="parentheses do not capture a command's output: write run { … }.text() for the output, or drop the parentheses to run it"
 GV="this lambda's value is used, but it ends in run { }, which runs the command and gives null;"
 GW="write run { … }.ok() for a test, .text() for the output, .status() for the exit status"
-t group-paren-stmt "s:2: $GP [D29]/2" <<'E'
+t group-paren-stmt "s:2:1: $GP [D29]/2" <<'E'
 println("a")
 (run { echo hi })
 E
@@ -423,7 +423,7 @@ println([1].map { try { run { echo hi } } catch (e) { run { echo err } } })
 val v = 1.let { run { echo hi } }
 println([1].map { it.let { run { echo hi } } })
 E
-t group-nested-run "s:1: no brace expansion; quote '{' [E14]/2" <<'E'
+t group-nested-run "s:1:29: no brace expansion; quote '{' [E14]/2" <<'E'
 println([1].map { run { run { echo hi } } })
 E
 # early return inside a grouped block: the operand of return is a value, parentheses or not, as is an initializer and a
@@ -444,7 +444,7 @@ println(1.also { run { echo f } }, [1].map { { run { echo hi } } })
 E
 
 # design note items 5 and 4 (user's go): descending sort keys get a hint; named regex groups
-t sort-desc-hint "s:2: unknown name 'compareByDescending'; sortedBy { [first key, second key] }; a descending text key: sort"\
+t sort-desc-hint "s:2:23: unknown name 'compareByDescending'; sortedBy { [first key, second key] }; a descending text key: sort"\
 " twice, the other key first (sorts are stable): sortedBy { it.name }.sortedByDescending { it.dept }; a descending number:"\
 " sortedBy { [it.dept, -it.n] } [D5]/2" <<'E'
 val xs = [[d: "a", n: "x"]]

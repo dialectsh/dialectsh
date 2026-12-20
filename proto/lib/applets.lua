@@ -149,5 +149,6 @@ zcat       hostile  gates
 gzip       hostile
 # the runtime's own test applets (core/applets.c, DSH_TESTAPPLETS=1): threads, to test a thread's cleanup
 xleak      test
+xcrasht    test
 xgetenv    test
 ]]

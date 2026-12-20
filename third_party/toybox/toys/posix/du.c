@@ -8,7 +8,7 @@
  * 32 bit du -b maxes out at 4 gigs (instead of 2 terabytes via *512 trick)
  * because dirtree->extra is a long.
 
-USE_DU(NEWTOY(du, "d#<0=-1hmlcaHkKLsxb[-HL][-kKmh]", TOYFLAG_USR|TOYFLAG_BIN))
+USE_DU(NEWTOY(du, "d(max-depth)#<0=-1hmlcaHkKLsxb[-HL][-kKmh]", TOYFLAG_USR|TOYFLAG_BIN))
 
 config DU
   bool "du"
@@ -28,7 +28,7 @@ config DU
     What to show:
     -a	All files, not just directories
     -c	Cumulative total
-    -d N	Only depth < N
+    -d N	Only depth < N (--max-depth=N)
     -H	Follow symlinks on cmdline
     -L	Follow all symlinks
     -l	Disable hardlink filter

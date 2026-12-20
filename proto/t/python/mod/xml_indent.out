@@ -1,0 +1,2 @@
+b'<r>\n  <a>one<b />two</a>\n  <c />\n </r>'
+b'<r>\n  <a>one<b />two</a>\n  <c />\n</r>'

@@ -1,0 +1,15 @@
+True None
+5
+word 0 0
+True
+(b'inerr\n', None)
+b'done' True
+['sleep', '10'] 0.01 None None
+(b'', None) -9
+['sleep', '10'] 0.01 None None
+(b'', None) -15
+timeout
+4
+café
+['sleep', '10'] 0 None
+-15

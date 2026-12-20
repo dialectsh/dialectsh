@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: MIT
+print("\N{LATIN SMALL LETTER R WITH CARON}", "\N{greek capital letter delta}")
+print("\N{LEFT CURLY BRACKET}", "\N{RIGHT CURLY BRACKET}", "\N{SNOWMAN}", "\N{SNOWFLAKE}")
+print("\N{MUSICAL SYMBOL G CLEF}", "\N{GRINNING FACE}", "\N{HANGUL SYLLABLE HAN}")
+print("\N{cjk unified ideograph-4e00}", "\N{CJK UNIFIED IDEOGRAPH-31350}")
+print("\N{CJK COMPATIBILITY IDEOGRAPH-2F800}", "\N{NUSHU CHARACTER-1B170}")
+print(repr("\N{NUL}\N{LF}\N{TAB}\N{NBSP}\N{BOM}"))
+print(r"\N{LATIN CAPITAL LETTER A}", rf"\N{42}")
+print(f"\N{LEFT CURLY BRACKET}{42}\N{RIGHT CURLY BRACKET}")
+print(f"{42:\N{LATIN SMALL LETTER D}}")

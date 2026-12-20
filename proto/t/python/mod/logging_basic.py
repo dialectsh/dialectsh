@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: MIT
+import logging as l, io
+out=io.StringIO()
+l.basicConfig(stream=out,level="INFO",force=True)
+x=l.getLogger("a.b")
+print(x.parent.name,x.getEffectiveLevel())
+l.info("hello %s","test")
+x.warning("warn")
+p=l.getLogger("a")
+print(x.parent is p)
+p.setLevel("DEBUG")
+x.debug("val=%d",4)
+l.disable(20)
+x.info("hidden")
+print(repr(out.getvalue()))
+l.basicConfig(stream=out,format="{name} {tag} {levelname} {message}",style="{",force=[1])
+x.error("failed",extra={"tag":42})
+print(repr(out.getvalue()))
+x.propagate=[]
+x.addHandler(l.NullHandler())
+x.error("silent")
+print(x.propagate,repr(out.getvalue()))
+l.basicConfig(stream=io.StringIO(), format="%(message)s", force=True)
+l.captureWarnings(True)
+import warnings
+warnings.warn("test")
+print("UserWarning: test" in l.root.handlers[0].stream.getvalue())
+l.captureWarnings(False)
+r=l.LogRecord('x',20,'a.py',7,'msg %s',('arg',),None)
+print(r.__dict__['name'],r.filename,r.module,r.getMessage())
+try:
+    raise ValueError('bad')
+except ValueError:
+    l.exception('oops')
+print('Traceback' in l.root.handlers[0].stream.getvalue())

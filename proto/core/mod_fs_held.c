@@ -593,83 +593,162 @@ static int mntof(int fd, uint64_t *m) {
   *m = STX_MNT_ID(x);
   return 0;
 }
-static int rmin(int dfd, const char *name, uint64_t mnt, const Held *root, int depth, long long *count, char *where) {
-  if (depth > 1000) {
-    snprintf(where, PATH_MAX, "%s", name);
-    return ELOOP;
-  }
-  int fd = openat(dfd, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-  if (fd < 0) {
-    int e = errno;
-    snprintf(where, PATH_MAX, "%s", name);
-    return e;
-  }
+// rmtree's walk (depth 1000 at most, ELOOP past it, as spec/16 says) needs no recursion and keeps at most RM_FDKEEP
+// directory descriptors open: a directory is read whole before anything in it is removed; entering one closes the
+// descriptor RM_FDKEEP levels up (never the top's), and on the way back that one is opened again with ".." from its
+// child, checked against the device and inode it had, so a directory moved away during the walk ends it (ESTALE)
+// and nothing outside is touched
+#define RM_FDKEEP 16
+typedef struct {
+  char *name, *ents; // ents: the names read, each ended by a NUL
+  size_t len, at;
+  int fd; // -1: closed to keep within RM_FDKEEP
+  dev_t dev;
+  ino_t ino;
+} Rmf;
+typedef struct {
+  Rmf *f;
+  size_t n, cap;
+  int top; // the descriptor the top directory is named from
+  uint64_t mnt;
+  long long *count;
+  char *where;
+} Rmw;
+// where: the path from the top name to frame i's entry e (or to frame i itself), cut at PATH_MAX
+static void rmwhere(Rmw *w, size_t upto, const char *e) {
+  size_t o = 0;
+  w->where[0] = 0;
+  for (size_t i = 0; i <= upto && i < w->n && o < PATH_MAX; i++)
+    o += snprintf(w->where + o, PATH_MAX - o, "%s%s", i ? "/" : "", w->f[i].name);
+  if (e && o < PATH_MAX)
+    snprintf(w->where + o, PATH_MAX - o, "/%s", e);
+}
+// open name below at as the next frame, checked for its mount (and for the top, its identity) and read whole
+static int rmpush(Rmw *w, int at, const char *name, const Held *root) {
+  int fd = openat(at, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC), e = 0, dd = -1;
   uint64_t m;
   struct stat rs;
-  if (mntof(fd, &m)) {
-    int e = errno;
-    close(fd);
-    snprintf(where, PATH_MAX, "%s", name);
-    return e;
-  }
-  if (m != mnt) {
-    close(fd);
-    snprintf(where, PATH_MAX, "%s", name);
-    return EXDEV;
-  }
-  // the root is the directory the policy was asked about
-  if (root && (fstat(fd, &rs) || rs.st_dev != root->dev || rs.st_ino != root->ino)) {
-    close(fd);
-    snprintf(where, PATH_MAX, "%s", name);
-    return ESTALE;
-  }
-  DIR *d = fdopendir(fd);
-  if (!d) {
-    int e = errno;
-    close(fd);
-    snprintf(where, PATH_MAX, "%s", name);
-    return e;
-  }
-  struct dirent *e;
-  int r = 0;
-  while ((e = readdir(d))) {
-    if (e->d_name[0] == '.' && (!e->d_name[1] || (e->d_name[1] == '.' && !e->d_name[2])))
+  DIR *d = 0;
+  if (fd < 0)
+    return errno;
+  if (mntof(fd, &m) || fstat(fd, &rs))
+    e = errno;
+  else if (m != w->mnt)
+    e = EXDEV;
+  else if (root && (rs.st_dev != root->dev || rs.st_ino != root->ino))
+    e = ESTALE; // the root is the directory the policy was asked about
+  else if ((dd = fcntl(fd, F_DUPFD_CLOEXEC, 0)) < 0 || !(d = fdopendir(dd)))
+    e = errno;
+  if (dd >= 0 && !d)
+    close(dd);
+  Rmf f = {strdup(name), 0, 0, 0, fd, rs.st_dev, rs.st_ino};
+  size_t cap = 0;
+  struct dirent *de;
+  while (!e && (errno = 0, de = readdir(d))) {
+    const char *n = de->d_name;
+    size_t l = strlen(n) + 1;
+    if (n[0] == '.' && (!n[1] || (n[1] == '.' && !n[2])))
       continue;
-    if (vp_pending_sig()) {
-      r = EINTR;
-      break;
+    if (f.len + l > cap) {
+      char *t = realloc(f.ents, cap = 2 * cap + l + 1024);
+      if (!t)
+        e = ENOMEM;
+      else
+        f.ents = t;
     }
-    struct stat s;
-    if (fstatat(dirfd(d), e->d_name, &s, AT_SYMLINK_NOFOLLOW)) {
-      r = errno;
-      snprintf(where, PATH_MAX, "%s/%s", name, e->d_name);
-      break;
+    if (!e) {
+      memcpy(f.ents + f.len, n, l);
+      f.len += l;
     }
-    if (S_ISDIR(s.st_mode)) {
-      r = rmin(dirfd(d), e->d_name, mnt, NULL, depth + 1, count, where);
-      if (r) {
-        char t[PATH_MAX];
-        snprintf(t, sizeof t, "%s/%s", name, where);
-        memcpy(where, t, PATH_MAX);
-        break;
-      }
-    } else if (unlinkat(dirfd(d), e->d_name, 0)) {
-      r = errno;
-      snprintf(where, PATH_MAX, "%s/%s", name, e->d_name);
-      break;
-    } else
-      (*count)++;
   }
-  closedir(d);
-  if (r)
-    return r;
-  if (unlinkat(dfd, name, AT_REMOVEDIR)) {
-    int e2 = errno;
-    snprintf(where, PATH_MAX, "%s", name);
-    return e2;
+  if (!e && errno)
+    e = errno;
+  if (d)
+    closedir(d);
+  if (!e && !f.name)
+    e = ENOMEM;
+  if (!e && w->n == w->cap) {
+    Rmf *t = realloc(w->f, (w->cap = 2 * w->cap + 16) * sizeof *t);
+    if (!t)
+      e = ENOMEM;
+    else
+      w->f = t;
   }
-  (*count)++;
+  if (e) {
+    close(fd);
+    free(f.name);
+    free(f.ents);
+    return e;
+  }
+  w->f[w->n++] = f;
+  if (w->n > RM_FDKEEP + 1 && w->f[w->n - 1 - RM_FDKEEP].fd >= 0) {
+    close(w->f[w->n - 1 - RM_FDKEEP].fd);
+    w->f[w->n - 1 - RM_FDKEEP].fd = -1;
+  }
   return 0;
+}
+// leave the last frame, its directory now empty: its parent opened again if need be, then the directory removed
+static int rmpop(Rmw *w) {
+  Rmf *f = &w->f[w->n - 1], *p = w->n > 1 ? f - 1 : 0;
+  int e = 0;
+  if (p && p->fd < 0) {
+    struct stat st;
+    p->fd = openat(f->fd, "..", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (p->fd < 0)
+      e = errno;
+    else if (fstat(p->fd, &st) || st.st_dev != p->dev || st.st_ino != p->ino)
+      e = ESTALE;
+  }
+  close(f->fd);
+  if (!e && unlinkat(p ? p->fd : w->top, f->name, AT_REMOVEDIR))
+    e = errno;
+  if (e)
+    rmwhere(w, w->n - 1, 0);
+  else
+    (*w->count)++;
+  free(f->name);
+  free(f->ents);
+  w->n--;
+  return e;
+}
+static int rmstep(Rmw *w) {
+  Rmf *f = &w->f[w->n - 1];
+  if (f->at >= f->len)
+    return rmpop(w);
+  if (vp_pending_sig())
+    return EINTR;
+  const char *e = f->ents + f->at;
+  f->at += strlen(e) + 1;
+  struct stat s;
+  int r = 0;
+  if (fstatat(f->fd, e, &s, AT_SYMLINK_NOFOLLOW))
+    r = errno;
+  else if (S_ISDIR(s.st_mode))
+    r = w->n > 1000 ? ELOOP : rmpush(w, f->fd, e, NULL); // the bound spec/16 gives (Table.walk has the same)
+  else if (unlinkat(f->fd, e, 0))
+    r = errno;
+  else
+    (*w->count)++;
+  if (r)
+    rmwhere(w, w->n - 1, e);
+  return r;
+}
+static int rmin(int dfd, const char *name, uint64_t mnt, const Held *root, long long *count, char *where) {
+  Rmw w = {0, 0, 0, dfd, mnt, count, where};
+  int r = rmpush(&w, dfd, name, root);
+  if (r)
+    snprintf(where, PATH_MAX, "%s", name);
+  while (!r && w.n)
+    r = rmstep(&w);
+  while (w.n) {
+    Rmf *f = &w.f[--w.n];
+    if (f->fd >= 0)
+      close(f->fd);
+    free(f->name);
+    free(f->ents);
+  }
+  free(w.f);
+  return r;
 }
 static int h_rmtree(lua_State *L) {
   Held *h = dfs_ckheld(L, 1);
@@ -693,7 +772,7 @@ static int h_rmtree(lua_State *L) {
     return dfs_fderr(L, EINVAL); // (a plain hold is for looking only)
   r = mntof(h->fd, &mnt) ? errno : 0;
   if (!r)
-    r = rmin(h->fd, h->name, mnt, h, 0, &count, where);
+    r = rmin(h->fd, h->name, mnt, h, &count, where);
   if (r) {
     if (r == EINTR)
       vp_checkint(L);

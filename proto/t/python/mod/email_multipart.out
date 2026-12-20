@@ -1,0 +1,4 @@
+example <p>html</p>
+['multipart/mixed', 'multipart/alternative', 'text/plain', 'text/html', 'text/plain']
+['attachment']
+invalid

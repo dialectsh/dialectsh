@@ -1,10 +1,11 @@
 -- SPDX-License-Identifier: MIT
--- xargs [-0] [-d DELIM] [-n N] [-I REPL] [-P N] [-r] [-t] [-s SIZE] [-a FILE] [COMMAND [INITIAL-ARGS]...]
+-- xargs [-0] [-d DELIM] [-n N] [-L N] [-I REPL] [-P N] [-r] [-t] [-s SIZE] [-a FILE] [COMMAND [INITIAL-ARGS]...]
 -- Streams stdin (so `yes | xargs -n1 cmd | head` terminates), runs each batch through R.exec (thread or one child; -P N runs batches
 -- concurrently as strands). Commands see EOF on stdin unless -a names a file other than "-".
 -- Exit status as GNU: 123 any status 1-254, 124 status 255, 125 killed by a
--- signal; a command that cannot be found or run (127/126) is told when it first would run. Not supported (-> external xargs): -L/-l,
--- -E/-e, -p, -o, --process-slot-var, -i (deprecated alias is accepted as -I{}). Blanks are space, tab and newline only (GNU).
+-- signal; a command that cannot be found or run (127/126) is told when it first would run. -L N (-l[N], --max-lines) takes N
+-- non-blank input lines a command, a line ending in a blank going on to the next; the last of -L and -n wins (GNU). Not
+-- supported (-> external xargs): -L with -0 or -d, -E/-e, -p, -o, --process-slot-var, -i (deprecated alias is accepted as -I{}). Blanks are space, tab and newline only (GNU).
 -- Gaps: default size limit is 128000 bytes of arguments, not GNU's computed one.
 local R,NAME=...
 local worker=R.worker[[
@@ -28,11 +29,28 @@ local function parse(a)
       if d=="\\n" then d="\n" elseif d=="\\t" then d="\t" elseif d=="\\0" then d="\0" elseif d=="\\\\" then d="\\" end
       if #d~=1 then return nil end o.delim=d
     elseif x=="-n" or x:match("^%-n%d") or x:match("^%-%-max%-args") then
-      local v=x=="-n" and val() or x:match("^%-n(%d+)$") or x:match("=(.*)$") or (x=="--max-args" and val()) o.n=tonumber(v) if not o.n or o.n<1 then return nil end
+      local v=x=="-n" and val() or x:match("^%-n(%d+)$") or x:match("=(.*)$") or (x=="--max-args" and val()) o.n=tonumber(v)
+      if not o.n or o.n<1 then
+        return nil
+      end
+      if o.L then o.L=nil o.warn="--max-lines" end
+    elseif x=="-L" or x:match("^%-L%d") or x:match("^%-l%d*$") or x:match("^%-%-max%-lines") then
+      local v=x=="-L" and val() or x:match("^%-[Ll](%d+)$") or x:match("=(.*)$") or "1" o.L=tonumber(v)
+      if not o.L or o.L<1 then return nil end
+      if o.n then o.n=nil o.warn="--max-args/-n" end
     elseif x=="-P" or x:match("^%-P%d") or x:match("^%-%-max%-procs") then
-      local v=x=="-P" and val() or x:match("^%-P(%d+)$") or x:match("=(.*)$") or (x=="--max-procs" and val()) o.P=tonumber(v) if not o.P or o.P<0 then return nil end if o.P==0 then o.P=64 end
+      local v=x=="-P" and val() or x:match("^%-P(%d+)$") or x:match("=(.*)$") or (x=="--max-procs" and val()) o.P=tonumber(v)
+      if not o.P or o.P<0 then
+        return nil
+      end
+      if o.P==0 then
+        o.P=64
+      end
     elseif x=="-s" or x:match("^%-s%d") or x:match("^%-%-max%-chars") then
-      local v=x=="-s" and val() or x:match("^%-s(%d+)$") or x:match("=(.*)$") or (x=="--max-chars" and val()) o.limit=tonumber(v) if not o.limit then return nil end
+      local v=x=="-s" and val() or x:match("^%-s(%d+)$") or x:match("=(.*)$") or (x=="--max-chars" and val()) o.limit=tonumber(v)
+      if not o.limit then
+        return nil
+      end
     elseif x=="-I" or x:match("^%-I.") or x:match("^%-%-replace") then
       o.I=(x=="-I" and val()) or x:match("^%-I(.+)$") or x:match("^%-%-replace=(.*)$") or (x=="--replace" and "{}") if not o.I or o.I=="" then return nil end
     elseif x=="-i" then o.I="{}"
@@ -40,6 +58,7 @@ local function parse(a)
     elseif x:sub(1,1)=="-" and #x>1 then return nil
     else break end
     i=i+1 end
+  if o.L and (o.delim or o.I) then return nil end
   o.cmd=R.subargv(a,i) if #o.cmd==0 then o.cmd[1]="echo" if o.cmd.ins then o.cmd.ins[1]=false end end
   return o end
 local BL={[" "]=1,["\t"]=1,["\n"]=1}
@@ -48,6 +67,7 @@ return {accepts=function(a) return parse(a)~=nil end,
   run=function(S,a)
     local o=parse(a) if not o then vp.write(2,"xargs: unsupported option\n") return 125 end
     if o.I and o.n then vp.write(2,"xargs: warning: -I replaces one input line at a time, so the earlier -n is dropped\n") o.n=nil end
+    if o.warn then vp.write(2,"xargs: warning: -L and -n are mutually exclusive, the earlier "..o.warn.." is dropped\n") end
     -- Keep the argument stream on an internal descriptor. Restore the caller's stdin even on a failed launch.
     if o.file=="-" then o.file=nil end
     local fd,e
@@ -81,11 +101,21 @@ return {accepts=function(a) return parse(a)~=nil end,
       if stop then return end
       if not found then local kind,impl=R.resolve(S,o.cmd[1],"util")
         if not kind then vp.write(2,"xargs: failed to run command "..R.lquote(S,o.cmd[1])..": No such file or directory\n") status=127 stop=true return end
-        if kind=="external" and type(impl)=="string" and not vp.access(impl,"x") then vp.write(2,"xargs: failed to run command "..R.lquote(S,o.cmd[1])..": Permission denied\n") status=126 stop=true return end
+        if kind=="external" and type(impl)=="string" and not vp.access(impl,"x") then
+          vp.write(2,"xargs: failed to run command "..R.lquote(S,o.cmd[1])..": Permission denied\n") status=126 stop=true
+          return
+        end
         found=true end
       if o.t then local q={} for i,w in ipairs(argv) do q[i]=w end vp.write(2,table.concat(q," ").."\n") end
       nruns=nruns+1
-      if o.P<=1 then S.wsig=nil local oq=S.quietsig S.quietsig=true local ok,st=pcall(R.exec,S,argv,nil,"util") S.quietsig=oq if not ok then error(st,0) end local sg=S.wsig
+      if o.P<=1 then
+        S.wsig=nil
+        local oq=S.quietsig S.quietsig=true
+        local ok,st=pcall(R.exec,S,argv,nil,"util") S.quietsig=oq
+        if not ok then
+          error(st,0)
+        end
+        local sg=S.wsig
         ended(st,sg and sg>0 and st==128+sg and sg or nil,argv[1]) return end
       reap(true) if stop then return end
       running[#running+1]=R.strand(S,worker,nil,false,argv) end
@@ -111,7 +141,10 @@ return {accepts=function(a) return parse(a)~=nil end,
       -- (-x: a batch of -n arguments that does not fit is an error, not two commands)
       if #batch>0 and size+#tok+1>o.limit then if o.x and o.n then vp.write(2,"xargs: argument list too long\n") status=1 stop=true return end flush() end
       -- an argument that fits in no command line ends xargs, as GNU's does (it ran what came before)
-      if base+#tok+1>o.limit then vp.write(2,base>o.limit and "xargs: one argument alone is longer than the command line limit\n" or "xargs: argument line too long\n") status=1 stop=true return end
+      if base+#tok+1>o.limit then
+        vp.write(2,base>o.limit and "xargs: one argument alone is longer than the command line limit\n" or "xargs: argument line too long\n") status=1 stop=true
+        return
+      end
       batch[#batch+1]=tok size=size+#tok+1
       if o.n and #batch>=o.n then flush() end end
     -- tokenizer state across chunks
@@ -119,6 +152,11 @@ return {accepts=function(a) return parse(a)~=nil end,
     -- With -I, skip leading blanks and keep everything up to an unescaped newline.
     local special=o.I and "[\n'\"\\]" or "[ \t\n'\"\\]"
     local any=false
+    -- -L: lines with an argument so far (lhad: the current one), and the last byte of the previous chunk
+    local nl,lhad,lastc=0,false,""
+    local function eol(chunk,e)
+      local pc=e>1 and chunk:sub(e-1,e-1) or lastc
+      if lhad and pc~=" " and pc~="\t" then nl=nl+1 lhad=false if nl>=o.L then nl=0 flush() end end end
     local function feed(chunk,eof)
       if o.delim then
         local pos=1 local d=o.delim
@@ -131,15 +169,25 @@ return {accepts=function(a) return parse(a)~=nil end,
         elseif inq then local e=chunk:find("[\\"..inq.."\n]",i)
           if not e then cur=cur..chunk:sub(i) i=n+1
           else cur=cur..chunk:sub(i,e-1) local c=chunk:sub(e,e)
-            if c==inq then inq=nil i=e+1 elseif c=="\n" then vp.write(2,"xargs: unmatched "..(inq=="'" and "single" or "double")..QERR) flush() stop=true status=1 return else cur=cur..c i=e+1 end end
+            if c==inq then
+              inq=nil i=e+1
+            elseif c=="\n" then
+              vp.write(2,"xargs: unmatched "..(inq=="'" and "single" or "double")..QERR) flush() stop=true status=1
+              return
+            else
+              cur=cur..c i=e+1
+            end
+          end
         else
           if o.I and not cur then i=chunk:find("[^ \t]",i) if not i then return end end
           local e=chunk:find(special,i)
           if not e then cur=(cur or "")..chunk:sub(i) i=n+1
           else if e>i then cur=(cur or "")..chunk:sub(i,e-1) end local c=chunk:sub(e,e)
-            if BL[c] then if cur then item(cur) any=true cur=nil if stop then return end end
+            if BL[c] then if cur then item(cur) any=true cur=nil lhad=true if stop then return end end
+              if o.L and c=="\n" then eol(chunk,e) end
             elseif c=="\\" then esc=true cur=cur or "" else inq=c cur=cur or "" end
             i=e+1 end end end
+      lastc=chunk:sub(-1)
       if eof then if inq then vp.write(2,"xargs: unmatched "..(inq=="'" and "single" or "double")..QERR) flush() stop=true status=1 return end
         if cur then item(cur) any=true cur=nil end end end
     while not stop do

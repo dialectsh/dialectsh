@@ -1,0 +1,17 @@
+(a: int, /, b=False, *args, c: str = 'hi', **kw) -> bool True
+[('a', 'POSITIONAL_ONLY'), ('b', 'POSITIONAL_OR_KEYWORD'), ('args', 'VAR_POSITIONAL'), ('c', 'KEYWORD_ONLY'), ('kw', 'VAR_KEYWORD')]
+{'a': 1, 'b': 2, 'args': (3,), 'c': 'hi', 'kw': {'z': 4}} (1, 2, 3) {'c': 'hi', 'z': 4}
+<BoundArguments (c=False)>
+FullArgSpec(args=['a', 'b'], varargs='args', varkw='kw', defaults=(False,), kwonlyargs=['c'], kwonlydefaults={'c': 'hi'}, annotations={'return': <class 'bool'>, 'a': <class 'int'>, 'c': <class 'str'>})
+Doc
+details True
+__main__ True
+<module> <module>
+(*, y=1) True True
+['g']
+(a, /)
+True (x: int)
+True True
+missing a required positional-only argument: 'a'
+True True True True
+True True False

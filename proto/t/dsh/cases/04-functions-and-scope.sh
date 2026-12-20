@@ -25,10 +25,10 @@ fun f(x) =
 println(f([1]))
 E
 
-t kinds "s:1: a list has no method 'trim' [D22]/2" <<'E'
+t kinds "s:1:26: a list has no method 'trim' [D22]/2" <<'E'
 println(sql { select 1 }.trim())
 E
-t kinds-string "s:2: a string has no method 'size'; its length is .length [D22]/2" <<'E'
+t kinds-string "s:2:14: a string has no method 'size'; its length is .length [D22]/2" <<'E'
 println("ok")
 println("ab".size())
 E
@@ -36,13 +36,13 @@ t kinds-ok "[a, b] [1] X true/0" <<'E'
 println(run { echo a b }.split(" "), sql { select 1 as a }.map { it.a }, "x".uppercase(), re { a }.matches("a"))
 E
 
-t named-block-args "s:1: a block takes its arguments in order, not by name [D8]/2" <<'E'
+t named-block-args "s:1:12: a block takes its arguments in order, not by name [D8]/2" <<'E'
 println(jq(opts = 1) { . })
 E
-t named-sh-special "s:1: IFS is a variable sh itself reads; give the value another name, or set it for the block with .env([IFS: …]) [D8]/2" <<'E'
+t named-sh-special "s:1:4: IFS is a variable sh itself reads; give the value another name, or set it for the block with .env([IFS: …]) [D8]/2" <<'E'
 sh(IFS = ",") { echo }
 E
-t kinds-empty "s:1: a list has no method 'trim' [D22]/2" <<'E'
+t kinds-empty "s:1:20: a list has no method 'trim' [D22]/2" <<'E'
 println("ran"); [].trim()
 E
 t test-once "body ok: 1 tests, 0 failed/0" test:x test <<'E'
@@ -99,7 +99,7 @@ val x = 1
 fun f() = x
 println(saved === f, saved())
 E
-t dup-later "s:2: 'f' is already declared in this block [D3]/2" <<'E'
+t dup-later "s:2:5: 'f' is already declared in this block [D3]/2" <<'E'
 val f = 1
 fun f() = 2
 E
@@ -109,13 +109,13 @@ t block-chain-stmt "f x/0" <<'E'
 run { touch x }
 run { ls x }.lines().forEach { println("f " + it) }
 E
-t block-many-expr "s:3: one pipeline here; end the line above with \\ or | to continue it [E4]/2" <<'E'
+t block-many-expr "s:3:3: one pipeline here; end the line above with \\ or | to continue it [E4]/2" <<'E'
 val x = run {
   echo a
   echo b
 }
 E
-t block-brace-line "s:2: the '{' of a block stands on the line of its name [D14]/2" <<'E'
+t block-brace-line "s:2:1: the '{' of a block stands on the line of its name [D14]/2" <<'E'
 val r = sql(sqlite.memory())
 { select 1 }
 E
@@ -197,12 +197,12 @@ fun f() {
   return a[3]
 }
 E
-t hoist-later-val-nested "s:3: unknown name 'y' [D5]/2" <<'E'
+t hoist-later-val-nested "s:3:11: unknown name 'y' [D5]/2" <<'E'
 fun f() = 1
 if (true) { val y = 1 }
 fun g() = y
 E
-t hoist-twice "s:2: 'f' is already declared in this block [D3]/2" <<'E'
+t hoist-twice "s:2:5: 'f' is already declared in this block [D3]/2" <<'E'
 fun f() = 1
 fun f() = 2
 E
@@ -247,7 +247,7 @@ val l = [3]
 println([l.forEach { }], [println("x")].size)
 println(l, [1, g(), g()].size - 1)
 E
-t no-value-fun "s:4: 'f' gives no value (its { } body has no return with a value); call it as a statement [D24]/2" <<'E'
+t no-value-fun "s:4:10: 'f' gives no value (its { } body has no return with a value); call it as a statement [D24]/2" <<'E'
 fun f() { val a = 1 }
 f()
 [1].forEach { f() }
@@ -261,7 +261,7 @@ t some-return "1 null/0" <<'E'
 fun g(n) { if (n > 0) return n }
 println(g(1), g(0))
 E
-t lost-last-line "s:2: the value of this line is lost: a function with { } gives a value only by return; write 'return …',"\
+t lost-last-line "s:2:3: the value of this line is lost: a function with { } gives a value only by return; write 'return …',"\
 " or 'fun add(…) = …' [D23]/2" <<'E'
 fun add(a, b) {
   a + b
@@ -282,23 +282,23 @@ val c = true
 val z = if (c) { if (c) run { echo nested } else "1" } else "2"
 println(z)
 E
-t value-if-decl "s:1: a branch of an if used as a value ends in a declaration; its value would be null [D25]/2" <<'E'
+t value-if-decl "s:1:1: a branch of an if used as a value ends in a declaration; its value would be null [D25]/2" <<'E'
 val x = if (true) { val a = 1 } else 2
 E
-t value-if-empty "s:1: an empty branch of an if used as a value; its value would be null [D25]/2" <<'E'
+t value-if-empty "s:1:1: an empty branch of an if used as a value; its value would be null [D25]/2" <<'E'
 val x = if (true) { } else 2
 E
-t value-when-assign "s:1: a branch of a when used as a value ends in an assignment; its value would be null [D25]/2" <<'E'
+t value-when-assign "s:1:1: a branch of a when used as a value ends in an assignment; its value would be null [D25]/2" <<'E'
 val x = when (1) { 1 -> { var q = 0; q += 1 }; else -> 2 }
 E
-t value-if-no-else "s:1: an if without else ends a branch of an if used as a value; when no branch runs its value would be null [D25]/2" <<'E'
+t value-if-no-else "s:1:1: an if without else ends a branch of an if used as a value; when no branch runs its value would be null [D25]/2" <<'E'
 val y = if (true) { if (false) 1 } else 2
 E
 t lambda-if-no-else "3 [null, big]/0" <<'E'
 val y = if (true) { if (false) 1 else 3 } else 2
 println(y, [1, 2].map { if (it > 1) "big" })
 E
-t start-no-args "s:1: '.start()' takes no arguments, not 1 [E22]/2" <<'E'
+t start-no-args "s:1:21: '.start()' takes no arguments, not 1 [E22]/2" <<'E'
 val j = run { true }.start(1)
 E
 
@@ -446,11 +446,11 @@ t maybe-dash "s:2: argument 1 of echo starts with '-' (a value is never an optio
 val x = "-n"
 run { echo ${x?} }
 E
-t maybe-bare "s:2: unclear: write \${x?} for 'maybe nothing', or \"\$x\"? for a pattern [E17]/2" <<'E'
+t maybe-bare "s:2:12: unclear: write \${x?} for 'maybe nothing', or \"\$x\"? for a pattern [E17]/2" <<'E'
 val x = "a"
 run { echo $x? }
 E
-t maybe-string-only-run "s:2: \${x?} (nothing when x is null or empty) works in a command, run { … }; in a string write \${x ?: \"\"} [D2]/2" <<'E'
+t maybe-string-only-run "s:2:13: \${x?} (nothing when x is null or empty) works in a command, run { … }; in a string write \${x ?: \"\"} [D2]/2" <<'E'
 val x = null
 println("${x?}")
 E
@@ -466,11 +466,11 @@ var t = [1]
 fun h() { t() }
 h()
 E
-t maybe-redirect "s:2: \${x?} is for arguments; a redirect target is one file name [E12]/2" <<'E'
+t maybe-redirect "s:2:17: \${x?} is for arguments; a redirect target is one file name [E12]/2" <<'E'
 val x = "o.txt"
 run { echo hi > ${x?} }
 E
-t maybe-assign "s:2: \${x?} is for arguments; an assignment always has a value [E13]/2" <<'E'
+t maybe-assign "s:2:9: \${x?} is for arguments; an assignment always has a value [E13]/2" <<'E'
 val x = "v"
 run { A=${x?} true }
 E
@@ -479,23 +479,23 @@ for u in "" 3; do printf 'throw "stack overflow"\n' > th.dsh; got=$(DSH_UNTRUSTE
   if [ "$got" = "th:1: stack overflow" ]; then echo "ok msg-thrown-kept$u"; else echo "BAD msg-thrown-kept$u: got '$got'"; bad=1; fi; done
 
 # arity of declared funs and data classes
-t arity-few "s:2: no argument for 'b': fun f(a, b) [D8]/2" <<'E'
+t arity-few "s:2:10: no argument for 'b': fun f(a, b) [D8]/2" <<'E'
 fun f(a, b) = a
 println(f(1))
 E
-t arity-many "s:2: too many arguments: fun f(a) [D8]/2" <<'E'
+t arity-many "s:2:10: too many arguments: fun f(a) takes 1, not 2 [D8]/2" <<'E'
 fun f(a) = a
 println(f(1, 2))
 E
-t arity-data "s:2: no argument for 'a': data class P(a, b = …) [D8]/2" <<'E'
+t arity-data "s:2:10: no argument for 'a': data class P(a, b = …) [D8]/2" <<'E'
 data class P(val a, val b = 0)
 println(P())
 E
-t arity-hoisted "s:1: too many arguments: fun g(n) [D8]/2" <<'E'
+t arity-hoisted "s:1:10: too many arguments: fun g(n) takes 1, not 2 [D8]/2" <<'E'
 println(g(1, 2))
 fun g(n) = n
 E
-t arity-trail "s:2: no argument for 'a': fun g(a, h); a trailing lambda gives the last parameter [D8]/2" <<'E'
+t arity-trail "s:2:11: no argument for 'a': fun g(a, h); a trailing lambda gives the last parameter [D8]/2" <<'E'
 fun g(a, h) = h(a)
 println(g { it + 1 })
 E

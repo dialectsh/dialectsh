@@ -197,7 +197,7 @@ function M.new(src, opts)
       body = {{t = "bqbad", src = concat(b), line = line}}
     end
     -- (cmt: no commands, but a comment: it runs, bash; $? is then 0)
-    parts[#parts + 1] = {t = "csub", body = body, q = q, bq = true, cmt = #body == 0 and find(concat(b), "%S") and true or nil}
+    parts[#parts + 1] = {t = "csub", body = body, q = q, bq = true, l0 = line, cmt = #body == 0 and find(concat(b), "%S") and true or nil}
   end
 
   -- arithmetic text up to the closing "))" (or "]" for $[ ]): pieces as in double quotes, quotes dropped
@@ -280,6 +280,8 @@ function M.new(src, opts)
         for k = n0 + 1, #parts do parts[k].xdq = true end
       elseif c == "$" and ch(1) == '"' and inq then fl() P.i = P.i + 2 dquote(parts, '"', true)
       elseif (c == "<" or c == ">") and ch(1) == "(" and not inq and not sq then fl() local s0 = P.i P.i = P.i + 2 local body = sub_list() parts[#parts + 1] = {t = "psub", dir = c, body = body, s0 = s0, s1 = P.i - 1}
+      -- (zsh: <-> and <a-b> are numbers in a pattern, its > starts no process substitution: ${x:#<->(a|)})
+      elseif c == "<" and P.zsh and match(src, "^<%d*%-%d*>", P.i) then local m = match(src, "^<%d*%-%d*>", P.i) lit[#lit + 1] = m P.i = P.i + #m
       elseif c == "$" then fl() P.dqdrop = inq and not sq dollar(parts, inq) P.dqdrop = nil
         local f = P.dqflips P.dqflips = nil
         if f and f % 2 == 1 then if dqt then for k = dq0 + 1, #parts do parts[k].xdq = true end end dqt = not dqt dq0 = #parts end
@@ -632,10 +634,11 @@ function M.new(src, opts)
         if a then parts[#parts + 1] = {t = "arith", parts = a, q = q} return end
         P.i, P.line = s, l
       end
-      local s0 = P.i
+      local s0, l0 = P.i, P.line
       P.i = P.i + 2
       local body = sub_list()
-      parts[#parts + 1] = {t = "csub", body = body, q = q, s0 = s0, s1 = P.i - 1}
+      -- (in a here document, its lines count from where it starts, as a ` `'s do, bash)
+      parts[#parts + 1] = {t = "csub", body = body, q = q, s0 = s0, s1 = P.i - 1, l0 = opts.hdfix and l0 or nil}
       return
     end
     if c == "[" then
@@ -845,8 +848,8 @@ function M.new(src, opts)
     local n, rest = match(f.s, "^([%a_][%w_]*)(.*)$")
     -- (zsh: 0=value sets $0)
     if not n and P.zsh then n, rest = match(f.s, "^(0)(=.*)$") end
-    -- (zsh: 1=value sets $1)
-    if not n and P.zsh then n, rest = match(f.s, "^([1-9]%d*)(=.*)$") end
+    -- (zsh: 1=value sets $1, 1+=value appends to it)
+    if not n and P.zsh then n, rest = match(f.s, "^([1-9]%d*)(%+?=.*)$") end
     if not n then return nil end
     local a = {n = n}
     local tail -- pieces after the "="
@@ -1104,7 +1107,7 @@ function M.new(src, opts)
       cont()
       local c = ch()
       if c == " " or c == "\t" then P.i = P.i + 1
-      elseif c == "#" then local e = find(src, "\n", P.i, true) P.i = e or #src + 1
+      elseif c == "#" and not P.zinpat then local e = find(src, "\n", P.i, true) P.i = e or #src + 1
       else break end
     end
     if P.lexd <= 1 then P.ts0 = P.i end
@@ -1203,7 +1206,7 @@ function M.new(src, opts)
         local p0 = P.i
         local raws asg.arr, raws = array_value()
         asg.v = nil
-        t.asg = asg t.v = nil t.raw = sub(src, a, p0 - 1) .. "(" .. table.concat(raws, " ") .. ")" w.raw = t.raw asg.raw = t.raw
+        t.asg = asg t.v = nil t.raw = sub(src, a, p0 - 1) .. "(" .. table.concat(raws, " ") .. ")" w.raw = t.raw asg.raw = t.raw t.l1 = P.line
         -- anything glued after the closing paren is an error in bash
         if not match(ch(), "^[ \t\n;&|)<>]?$") and ch() ~= "" then syntax("syntax error near unexpected token `" .. ch() .. "'", P.line) end
       end
@@ -1703,6 +1706,8 @@ function M.new(src, opts)
       tok = nil
       aliascand()
       local w = nextt()
+      -- (zsh: a word in parentheses, case ($x) in, is that text, the parentheses too)
+      if P.zsh and w.t == "(" and w.s0 then P.i = w.s0 P.zword = true w = {t = "word", w = readword()} P.zword = nil end
       if w.t ~= "word" then tok = w err() end
       if w.asg then syntax("syntax error near unexpected token `('", w.line) end
       -- (zsh: semicolons may stand before in and after it, case x; in; ...)
@@ -1725,11 +1730,17 @@ function M.new(src, opts)
               if c == "\\" then j = j + 1 elseif c == "(" then d = d + 1 elseif c == ")" then d = d - 1 if d == 0 then break end elseif c == "\n" then break end
               j = j + 1
             end
-            if d == 0 and not match(sub(src, j + 1, j + 1), "^[%s)|]?$") then tok = nil P.i = t.s0 P.zword = true zfirst = {t = "word", w = readword()} P.zword = nil end
+            -- ((a|b)) and (a|b)): the group is the pattern, the paren after it ends it)
+            local nx = sub(src, j + 1, j + 1)
+            if d == 0 and (nx == ")" or not match(nx, "^[%s|]?$")) then
+              tok = nil P.i = t.s0 P.zword = true zfirst = {t = "word", w = readword()} P.zword = nil
+            end
           end
           if not zfirst then tok = nil end
         end
         local ps = {}
+        -- (zsh: in a pattern a # is no comment, (#* | x))
+        P.zinpat = P.zsh
         -- (zsh: a pattern that is a group, ((a|b)), and an empty alternative, |a)
         local function zpat()
           if not P.zsh then return nil end
@@ -1742,9 +1753,18 @@ function M.new(src, opts)
           if p.t ~= "word" then tok = p err() end
           if p.asg then syntax("syntax error near unexpected token `('", p.line) end
           ps[#ps + 1] = p.w
+          -- (zsh: words of a pattern apart by blanks are one pattern, a space between them, (x *))
+          while P.zsh and peek().t == "word" do
+            local w2 = nextt().w
+            local jw = {} for _, x in ipairs(p.w) do jw[#jw + 1] = x end
+            jw[#jw + 1] = {t = "lit", s = " ", q = true}
+            for _, x in ipairs(w2) do jw[#jw + 1] = x end
+            p = {t = "word", w = jw} ps[#ps] = jw
+          end
           if peek().t == "|" then tok = nil else break end
         end
         if peek().t ~= ")" then err() end
+        P.zinpat = nil
         P.casepat = cp0 tok = nil
         local b = list({[";;"] = true, [";&"] = true, [";;&"] = true, esac = true})
         local a = {ps = ps, b = b, term = ";;"}

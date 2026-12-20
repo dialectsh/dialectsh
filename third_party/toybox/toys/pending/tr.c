@@ -272,6 +272,10 @@ void tr_main(void)
   char *set1, *set2 = NULL;
   int i = 0;
 
+  // (dialectsh: as GNU tr, translating needs both sets; -d or -s alone take one)
+  if (!toys.optargs[1] && !FLAG(d) && !FLAG(s))
+    error_exit("missing operand after '%s'\nTwo strings must be given when"
+      " translating.", *toys.optargs);
   TT.map = xmalloc(256*sizeof(*TT.map));
   for (; i < 256; i++) TT.map[i] = i; //init map
 

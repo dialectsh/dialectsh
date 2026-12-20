@@ -28,7 +28,10 @@ function M.decode(s, mk)
   local function fail(m) error({pos = p, m = m}, 0) end
   -- JSON text is UTF-8 (RFC 8259 8.1), as toJson writes it: a stray byte is refused where it stands; ASCII needs no check
   if find(s, "[\128-\255]") then local ok, at = utf8.len(s)
-    if not ok then p = at fail(string.format("byte 0x%02X is not UTF-8, and JSON text must be; convert it first: run { iconv -f latin1 -t utf-8 }.input(…)", byte(s, at))) end end
+    if not ok then
+      p = at fail(string.format("byte 0x%02X is not UTF-8, and JSON text must be; convert it first: run { iconv -f latin1 -t utf-8 }.input(…)", byte(s, at)))
+    end
+  end
   local function ws() local b = byte(s, p) if b == 32 or b == 10 or b == 13 or b == 9 then p = match(s, "^[ \t\r\n]*()", p) end end
   local value
   local function str()                            -- p at '"'
@@ -45,7 +48,13 @@ function M.decode(s, mk)
         elseif x == 117 then local h = match(s, "^%x%x%x%x", q + 2) if not h then p = q fail("bad \\u escape") end
           local c1 = tonumber(h, 16) q = q + 6
           if c1 >= 0xD800 and c1 < 0xDC00 then local h2 = match(s, "^\\u(%x%x%x%x)", q)
-            if h2 then local c2 = tonumber(h2, 16) if c2 >= 0xDC00 and c2 < 0xE000 then c1 = 0x10000 + (c1 - 0xD800) * 0x400 + (c2 - 0xDC00) q = q + 6 end end end
+            if h2 then
+              local c2 = tonumber(h2, 16)
+              if c2 >= 0xDC00 and c2 < 0xE000 then
+                c1 = 0x10000 + (c1 - 0xD800) * 0x400 + (c2 - 0xDC00) q = q + 6
+              end
+            end
+          end
           -- half of a surrogate pair is no character, and its UTF-8 form no text toJson writes (as selq and tomltext)
           if c1 >= 0xD800 and c1 < 0xE000 then p = q - 6 fail("\\u" .. h .. " is half of a UTF-16 surrogate pair, not a character") end
           o[#o + 1] = utf8c(c1)
@@ -96,7 +105,8 @@ local function qs(s)
   -- JSON text is UTF-8: a Latin-1 byte would make a file no reader takes; ASCII text needs no check
   local ok, at = true, nil if find(s, "[\128-\255]") then ok, at = utf8.len(s) end
   if not ok then local head = s:sub(1, at - 1) if #head > 30 then head = "…" .. head:sub(-30):gsub("^[\128-\191]+", "") end
-    error({m = string.format("the text \"%s\\x%02X…\" is not UTF-8 (byte %d), and JSON text must be; convert it first: run { iconv -f latin1 -t utf-8 }.input(…)", head, byte(s, at), at)}, 0) end
+    error({m = string.format("the text \"%s\\x%02X…\" is not UTF-8 (byte %d), and JSON text must be; convert it first: run { iconv -f latin1 -t utf-8 }.input(…)", head, byte(s, at), at)}, 0)
+  end
   -- JSON escapes the bytes below 0x20, the quote and the backslash; DEL (0x7f) stays itself, as Python and Kotlin write it
   if not find(s, '[%z\1-\31"\\]') then return '"' .. s .. '"' end
   return '"' .. s:gsub('[%z\1-\31"\\]', ESC) .. '"' end
@@ -114,7 +124,10 @@ function enc(v, kind, depth, c)
   elseif k == "bool" then if c then grow(c, v and 4 or 5) end return v and "true" or "false"
   -- number text the caller made
   elseif k == "raw" then if c then grow(c, #a) end return a
-  elseif k == "number" then if v ~= v or v == math.huge or v == -math.huge then error({m = "JSON has no " .. (v ~= v and "NaN" or v > 0 and "Infinity" or "-Infinity")}, 0) end
+elseif k == "number" then
+  if v ~= v or v == math.huge or v == -math.huge then
+    error({m = "JSON has no " .. (v ~= v and "NaN" or v > 0 and "Infinity" or "-Infinity")}, 0)
+  end
     local s
     if math.type(v) == "integer" then s = tostring(v)
     else
@@ -147,7 +160,13 @@ function enci(v, kind, n, depth, pre, c)
     return "[" .. inner .. concat(o, "," .. inner) .. "\n" .. pre .. "]"
   elseif k == "map" then if #a == 0 then if c then grow(c, 2) end return "{}" end
     if c then grow(c, 3 + #pre + #a * #inner + #a - 1) end
-    local o = {} for i, key in ipairs(a) do local q = qs(tostring(key)) if c then grow(c, #q + 2) end o[i] = q .. ": " .. enci(b(key), kind, n, depth + 1, pre .. (" "):rep(n), c) end
+    local o = {}
+    for i, key in ipairs(a) do
+      local q = qs(tostring(key))
+      if c then
+        grow(c, #q + 2)
+      end o[i] = q .. ": " .. enci(b(key), kind, n, depth + 1, pre .. (" "):rep(n), c)
+    end
     return "{" .. inner .. concat(o, "," .. inner) .. "\n" .. pre .. "}" end
   return enc(v, kind, depth, c) end
 -- encodei(v, kind, n, max): max as for encode

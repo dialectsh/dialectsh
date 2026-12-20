@@ -20,8 +20,12 @@ local function elf(path)
   else shoff, shentsize, shnum, shstrndx = u('I4', 0x20), u('I2', 0x2e), u('I2', 0x30), u('I2', 0x32) end
   local function sh(i)
     local b = shoff + i * shentsize
-    if c64 then return {name = u('I4', b), type = u('I4', b + 4), flags = u('I8', b + 8), addr = u('I8', b + 16), offset = u('I8', b + 24), size = u('I8', b + 32), link = u('I4', b + 40), entsize = u('I8', b + 56)} end
-    return {name = u('I4', b), type = u('I4', b + 4), flags = u('I4', b + 8), addr = u('I4', b + 12), offset = u('I4', b + 16), size = u('I4', b + 20), link = u('I4', b + 24), entsize = u('I4', b + 36)}
+    if c64 then
+      return {name = u('I4', b), type = u('I4', b + 4), flags = u('I8', b + 8), addr = u('I8', b + 16), offset = u('I8', b + 24), size = u('I8',
+          b + 32), link = u('I4', b + 40), entsize = u('I8', b + 56)}
+    end
+    return {name = u('I4', b), type = u('I4', b + 4), flags = u('I4', b + 8), addr = u('I4', b + 12), offset = u('I4', b + 16), size = u('I4', b + 20),
+        link = u('I4', b + 24), entsize = u('I4', b + 36)}
   end
   -- extended numbering: the real count and string table index are in section 0
   if shoff ~= 0 and shnum == 0 then shnum = sh(0).size end
@@ -104,7 +108,8 @@ if arg[1] == '--text' then
   -- exactly the objects mkembed.lua makes, each once: the chunks dsh_libc0 .. dsh_libcN, as many as dsh_libchunk
   -- lists, and none longer than 4094 bytes (a string literal of 4095 with its NUL, C11 5.2.4.1). Any other data
   -- object named dsh_lib* fails the gate. One in a writable section (kefir) was never counted as text
-  local libsym, nc, top, tabn, seen = {dsh_libchunk = true, dsh_libdictlen = true, dsh_libdictn = true, dsh_libindex = true, dsh_libcount = true}, 0, -1, nil, {}
+  local libsym, nc, top, tabn, seen = {dsh_libchunk = true, dsh_libdictlen = true, dsh_libdictn = true, dsh_libindex = true, dsh_libcount = true}, 0,
+      -1, nil, {}
   for _, y in ipairs(syms) do
     if y.type == 1 and y.sec and y.name:sub(1, 7) == 'dsh_lib' then
       local c = y.name:match('^dsh_libc(%d+)$')

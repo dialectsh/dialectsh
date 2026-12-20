@@ -1,0 +1,4 @@
+['ascii', 'utf-8', 'iso8859-1']
+b'a\\t\\u03bb\\\\\\n\\U0001f431'
+True
+ABC

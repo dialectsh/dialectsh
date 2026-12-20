@@ -94,11 +94,11 @@ t ov-toint "s:1: toInt: 1e+30 does not fit in dialectsh's integers (64 bits, -92
 " keep it as text, or x.toDouble()/1" <<'E'
 println(1.0e30.toDouble().toInt())
 E
-t ov-literal "s:1: the integer 9223372036854775808 does not fit in dialectsh's integers (64 bits, the largest is"\
+t ov-literal "s:1:9: the integer 9223372036854775808 does not fit in dialectsh's integers (64 bits, the largest is"\
 " 9223372036854775807); for an approximate value write a Double: 9223372036854775808.0.toDouble() [D2]/2" <<'E'
 println(9223372036854775808)
 E
-t ov-literal-exact "s:1: the number 1e300 has no exact value that fits in 64 bits; for an approximate value write 1e300.toDouble() [D2]/2" <<'E'
+t ov-literal-exact "s:1:9: the number 1e300 has no exact value that fits in 64 bits; for an approximate value write 1e300.toDouble() [D2]/2" <<'E'
 println(1e300)
 E
 t ov-edges "4611686018427387903 -4611686018427387903 -9223372036854775808 9223372036854775807 -4611686018427387904 -7/3 0 5"\
@@ -194,7 +194,7 @@ t int64-min-literal-dec "-9223372036854775808 true -9223372036854775808 -9223372
 val x: Int = -9223372036854775808.0
 println(x, -9223372036854775808e0 is Int, -922337203685477580.8e1, x + 0)
 E
-t int64-min-literal-dec-pos "s:1: the number 9223372036854775808.0 has no exact value that fits in 64 bits; for an"\
+t int64-min-literal-dec-pos "s:1:11: the number 9223372036854775808.0 has no exact value that fits in 64 bits; for an"\
 " approximate value write 9223372036854775808.0.toDouble() [D2]/2" <<'E'
 println(-(9223372036854775808.0))
 E
@@ -299,7 +299,7 @@ data class F(val name)
 val f = F("a")
 f.nope = 1
 E
-t member-list-hint "s:1: a list has no method 'size'; it is a property: write .size [D22]/2" <<'E'
+t member-list-hint "s:1:13: a list has no method 'size'; it is a property: write .size [D22]/2" <<'E'
 println([1].size())
 E
 t member-list-prop-hint "s:2: a list has no property 'isEmpty'; it is a method: write .isEmpty()/1" <<'E'
@@ -346,7 +346,7 @@ fun h() = w
 val w = 5
 println(g())
 E
-t hoist-top-code-still-ordered "s:1: unknown name 'z' [D5]/2" <<'E'
+t hoist-top-code-still-ordered "s:1:9: unknown name 'z' [D5]/2" <<'E'
 println(z)
 val z = 1
 E
@@ -358,7 +358,7 @@ fun outer() {
 }
 println(outer())
 E
-t local-before "s:2: 'a' is used before its definition on line 3; a function in a block exists from its definition on (the"\
+t local-before "s:2:11: 'a' is used before its definition on line 3; a function in a block exists from its definition on (the"\
 " functions of a block may call each other) [D26]/2" <<'E'
 fun outer() {
   println(a())
@@ -366,7 +366,7 @@ fun outer() {
 }
 outer()
 E
-t local-shadow-before "s:2: 'f' is used before its definition on line 3; a function in a block exists from its definition on"\
+t local-shadow-before "s:2:19: 'f' is used before its definition on line 3; a function in a block exists from its definition on"\
 " (the functions of a block may call each other) [D26]/2" <<'E'
 fun f() = 1
 fun g() { println(f())
@@ -407,7 +407,7 @@ fun outer() {
 }
 println(outer())
 E
-t hoist-prelude-shadow "s:3: 'println' is used as the prelude's println in a function above (line 1); a top-level val of"\
+t hoist-prelude-shadow "s:3:5: 'println' is used as the prelude's println in a function above (line 1); a top-level val of"\
 " that name would take its place there: choose another name [D3]/2" <<'E'
 fun f() { println("hi") }
 f()
@@ -417,7 +417,7 @@ t hoist-prelude-plain "a/0" <<'E'
 println("a")
 val println = 3
 E
-t hoist-error-order "s:1: unknown name 'nosuch1' [D5]/2" <<'E'
+t hoist-error-order "s:1:11: unknown name 'nosuch1' [D5]/2" <<'E'
 fun f() = nosuch1
 println(nosuch2)
 E
@@ -552,17 +552,17 @@ println(h())
 fun nested() { for (i in 0..1) { try { for (j in 0..3) { try { if (j == 1) break } catch (e) {} } ; return "r" + i } catch (e) {} }; return "end" }
 println(nested())
 E
-t try-finally-return "s:2: no return inside a finally [D17]/2" <<'E'
+t try-finally-return "s:2:21: no return inside a finally [D17]/2" <<'E'
 fun f() {
   try { } finally { return 1 }
 }
 E
-t try-finally-break "s:2: 'break' outside a loop (a finally is in between) [D16]/2" <<'E'
+t try-finally-break "s:2:21: 'break' outside a loop (a finally is in between) [D16]/2" <<'E'
 for (i in 0..1) {
   try { } finally { break }
 }
 E
-t try-top-return "s:2: no return at the top level; use exit(n) [D17]/2" <<'E'
+t try-top-return "s:2:3: no return at the top level; use exit(n) [D17]/2" <<'E'
 try {
   return 1
 } catch (e) { }

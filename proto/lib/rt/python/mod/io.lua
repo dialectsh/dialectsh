@@ -1,0 +1,309 @@
+-- SPDX-License-Identifier: MIT
+-- Python imports io for file opening, in-memory streams and buffering.
+local streams = R.need("python/streams")
+local raiseConstructed = R.need("python/mod/native-helpers").raiseConstructed
+local M = {}
+
+local function bindStreamArgs(P,args,kw,names)
+  local _,bindArgs = R.need("python/nativeargs")(P)
+  bindArgs(args,kw,names,0)
+  return args
+end
+
+local function newline(P,value,default)
+  if value == nil then return default end
+  if value == P.none then return nil end
+  if type(value) ~= "string" then P.fail("TypeError") end
+  if value ~= "" and value ~= "\n" and value ~= "\r" and value ~= "\r\n" then P.fail("ValueError") end
+  return value
+end
+
+function M.open(P,args,kw,create)
+  streams.install(P)
+  local fd=P.payload(args[1])
+  if not create and math.type(fd)=="integer" and P.tempfds and P.tempfds[fd] then
+    return P.call(P.attr(P.import_module("os",0),"fdopen"),args,kw)
+  end
+  local a = bindStreamArgs(P,args,kw,{"file","mode","buffering","encoding","errors","newline"})
+  local name,mode = P.payload(a[1]),P.payload(a[2])
+  if P.kind(name)=="instance" then name=R.need("python/oshost").new(P,{}).fspath(name) end
+  if mode == nil then mode = "r" end
+  if type(name) ~= "string" or type(mode) ~= "string" then P.fail("TypeError") end
+  if name:find("\0",1,true) then P.fail("ValueError","embedded null character") end
+  if a[3] ~= nil then
+    a[3] = P.index(a[3])
+    if a[3] < -2147483648 or a[3] > 2147483647 then P.fail("OverflowError") end
+  end
+  local flags,base = {}
+  for c in mode:gmatch(".") do
+    if flags[c] or not c:match("[rwaxbt+]") then P.fail("ValueError","invalid mode") end
+    if c:match("[rwax]") then
+      if base then P.fail("ValueError","invalid mode") end
+      base = c
+    end
+    flags[c] = true
+  end
+  if not base or (flags.b and flags.t) then P.fail("ValueError","invalid mode") end
+  local plus = flags["+"]
+  local s = {name=name,mode=mode,binary=flags.b,readable=base=="r" or plus,writable=base~="r" or plus}
+  for i=4,6 do
+    if a[i] ~= nil and a[i] ~= P.none then
+      if type(a[i]) ~= "string" then P.fail("TypeError") end
+      if a[i]:find("%z") then P.fail("ValueError","embedded null character") end
+    end
+  end
+  if flags.b then
+    for i=4,6 do
+      if a[i] ~= nil and a[i] ~= P.none then P.fail("ValueError") end
+    end
+    s.mode = base.."b"..(plus and "+" or "")
+  else
+    if a[3] == 0 then P.fail("ValueError") end
+    if a[4] ~= nil and a[4] ~= P.none then
+      if a[4]:lower() == "ascii" then
+        s.encoding = "ascii"
+      elseif not a[4]:lower():match("^utf[-_]?8$") then P.fail("LookupError","unknown encoding: "..a[4]) end
+    end
+    s.errors = "strict"
+    if a[5] ~= nil and a[5] ~= P.none then s.errors = a[5] end
+    s.newline = newline(P,a[6])
+  end
+  R.need("python/disk").attach(P,s,base,plus,create)
+  return P.stream(s,flags.b and P.Binary or P.Text)
+end
+
+local function memory(P,binary,args,kw)
+  local a = bindStreamArgs(P,args,kw,binary and {"initial_bytes"} or {"initial_value","newline"})
+  local s = {binary=binary,readable=true,writable=true,memory=true}
+  s.newline = newline(P,a[2],"\n")
+  local pos,seen = 0,{}
+  s.storage = P.bytearray("")
+  function s.close() P.require_resizable(s.storage) end
+  local function length(raw)
+    if binary then return #raw end
+    return utf8.len(raw,1,-1,true)
+  end
+  local function byte(n)
+    if binary then return n+1 end
+    return utf8.offset(s.storage.raw,n+1) or #s.storage.raw+1
+  end
+  function s.value() return s.storage.raw end
+  function s.seek(n,where)
+    if where == "end" then n = length(s.storage.raw)+n end
+    if n < 0 then n = 0 end
+    pos = n
+    s.buf,s.at = "",1
+    return pos
+  end
+  function s.pull()
+    if pos >= length(s.storage.raw) then return "" end
+    local raw = s.storage.raw:sub(byte(pos))
+    pos = length(s.storage.raw)
+    return raw
+  end
+  function s.tell()
+    return pos-length(s.buf:sub(s.at))
+  end
+  function s.push(raw)
+    P.require_resizable(s.storage)
+    if raw == "" then return end
+    if not binary and (not s.newline or s.newline == "") then
+      local rest,count = raw:gsub("\r\n","")
+      if count > 0 then seen["\r\n"] = true end
+      for c in rest:gmatch("[\r\n]") do seen[c] = true end
+      local lines = {}
+      for _,nl in ipairs({"\r","\n","\r\n"}) do
+        if seen[nl] then lines[#lines+1] = nl end
+      end
+      s.obj.attrs.newlines = #lines > 1 and P.tuple(lines) or lines[1] or P.none
+      if not s.newline then raw = raw:gsub("\r\n","\n"):gsub("\r","\n") end
+    end
+    pos = s.tell()
+    local gap = math.max(0,pos-length(s.storage.raw))
+    if gap > 67108864 then P.fail("MemoryError") end
+    local stop = pos+length(raw)
+    s.storage.raw = s.storage.raw:sub(1,byte(pos)-1)..string.rep("\0",gap)..raw..s.storage.raw:sub(byte(stop))
+    s.seek(stop)
+  end
+  function s.truncate(n)
+    P.require_resizable(s.storage)
+    pos = s.tell()
+    if n < length(s.storage.raw) then s.storage.raw = s.storage.raw:sub(1,byte(n)-1) end
+    s.seek(pos)
+    return n
+  end
+  local obj = P.stream(s,binary and P.BytesIO or P.StringIO)
+  if not binary then obj.attrs.newlines = P.none end
+  if a[1] ~= nil and a[1] ~= P.none then
+    P.call(P.attr(obj,"write"),{a[1]}, {})
+    s.seek(0)
+  end
+  return obj
+end
+
+local function extras(P)
+  local H = R.need("python/stdlib")(P)
+  local N,nativeMethod = P.none,P.native_method
+  local function state(obj)
+    local s = obj.stream
+    if s.closed then P.fail("ValueError","I/O operation on closed file") end
+    return s
+  end
+  for _,cls in ipairs({P.StringIO,P.BytesIO,P.Text,P.Binary}) do
+    local ns = cls.namespace
+    ns.readable = nativeMethod(function(a) return not not state(a[1]).readable end)
+    ns.writable = nativeMethod(function(a) return not not state(a[1]).writable end)
+    ns.seekable = nativeMethod(function(a) return state(a[1]).seek ~= nil end)
+    ns.isatty = nativeMethod(function(a)
+      state(a[1])
+      return false
+    end)
+    if cls == P.BytesIO or cls == P.StringIO then
+      ns.fileno = nativeMethod(function() raiseConstructed(P,H,P.UnsupportedOperation,"fileno") end)
+    end
+  end
+  local ns = P.BytesIO.namespace
+  ns.getbuffer = nativeMethod(function(a)
+    local s = state(a[1])
+    s.seek(s.tell())
+    return H.call(P.builtins.memoryview,s.storage)
+  end)
+  ns.read1 = nativeMethod(function(a) return H.method(a[1],"read",a[2] or -1) end)
+  ns.readinto = nativeMethod(function(a)
+    local target = P.payload(a[2])
+    if P.kind(target) ~= "bytearray" and not P.is_memoryview(target) then P.fail("TypeError") end
+    local raw = P.buffer(H.method(a[1],"read",H.call(P.builtins.len,target)))
+    for i=1,#raw do P.set(target,i-1,raw:byte(i)) end
+    return #raw
+  end)
+  ns.readinto1 = ns.readinto
+  P.Text.constructor = P.native(function(a,k)
+    bindStreamArgs(P,a,k,{"buffer","encoding","errors","newline","line_buffering","write_through"})
+    local buffer,encoding,errors = a[1],a[2],a[3]
+    if not encoding or encoding == N then encoding = "UTF-8" end
+    if not errors or errors == N then errors = "strict" end
+    if type(encoding) ~= "string" then P.fail("TypeError") end
+    local codecs=P.import_module("codecs",0)
+    local decoder=H.call(H.method(codecs,"getincrementaldecoder",encoding),errors)
+    local encoder=H.call(H.method(codecs,"getincrementalencoder",encoding),errors)
+    if type(buffer) ~= "table" or not buffer.stream or not buffer.stream.binary then P.fail("TypeError") end
+    local base = state(buffer)
+    local s = {readable=base.readable,writable=base.writable,errors=errors,newline=newline(P,a[4])}
+    s.decoded=true
+    function s.pull()
+      while true do
+        local chunk=H.method(buffer,"read",8192)
+        local eof=not P.truth(chunk)
+        local text=H.method(decoder,"decode",chunk,eof)
+        if eof or text~="" then return text end
+      end
+    end
+    function s.encode(text) return P.buffer(H.method(encoder,"encode",text)) end
+    function s.buffer_position() return H.method(buffer,"tell") end
+    function s.push(raw)
+      H.method(buffer,"write",P.bytes(raw))
+      s.buf,s.at = "",1
+    end
+    function s.tell()
+      local pos=H.method(buffer,"tell")
+      local pending=P.get(H.method(decoder,"getstate"),0)
+      local unread=s.buf:sub(s.at)
+      local n=#P.codec.encode(unread,encoding,errors)-#P.codec.encode("",encoding,errors)
+      return pos-#P.buffer(pending)-n
+    end
+    function s.seek(pos,where)
+      s.buf,s.at = "",1
+      local offset=H.method(buffer,"seek",pos,where=="end" and 2 or 0)
+      if offset==0 then
+        H.method(decoder,"reset")
+        H.method(encoder,"reset")
+      else
+        local flag=P.get(H.method(decoder,"getstate"),1)
+        H.method(decoder,"setstate",P.tuple({P.bytes(""),flag==2 and 0 or flag}))
+        H.method(encoder,"setstate",0)
+      end
+      return offset
+    end
+    function s.truncate(n) return H.method(buffer,"truncate",n) end
+    function s.close() H.method(buffer,"close") end
+    local obj = P.stream(s,P.Text)
+    obj.attrs.buffer,obj.attrs.encoding = buffer,encoding
+    obj.attrs.line_buffering,obj.attrs.write_through = a[5] or false,a[6] or false
+    obj.attrs.newlines = N
+    return obj
+  end)
+  P.Text.namespace.__init__=nativeMethod(function(a,k)
+    local self=table.remove(a,1)
+    local obj=P.call(P.Text.constructor,a,k)
+    self.stream=obj.stream
+    self.stream.obj=self
+    for key,v in pairs(obj.attrs) do self.attrs[key]=v end
+    return N
+  end)
+  P.Text.namespace.detach = nativeMethod(function(a)
+    local s = state(a[1])
+    if not a[1].attrs.buffer then raiseConstructed(P,H,P.UnsupportedOperation,"detach") end
+    s.closed = true
+    return a[1].attrs.buffer
+  end)
+end
+
+function M.init(P, G)
+  local H=R.need("python/stdlib")(P)
+  streams.install(P)
+  extras(P)
+  G.DEFAULT_BUFFER_SIZE=8192
+  G.SEEK_SET,G.SEEK_CUR,G.SEEK_END = 0,1,2
+  G.open,G.TextIOWrapper = P.builtins.open,P.Text
+  G.FileIO=P.class("FileIO",{P.Binary},{})
+  G.FileIO.constructor=P.native(function(a,k)
+    bindStreamArgs(P,a,k,{"name","mode","closefd","opener"})
+    local mode=a[2] or "r"
+    if type(mode)~="string" then P.fail("TypeError") end
+    if a[3]~=nil and not P.truth(a[3]) then P.fail("ValueError") end
+    if a[4]~=nil and a[4]~=P.none then P.fail("NotImplementedError") end
+    if not mode:find("b") then mode=mode.."b" end
+    local obj=M.open(P,{a[1],mode,0},{})
+    obj.cls=G.FileIO
+    return obj
+  end)
+  G.StringIO,G.BytesIO = P.StringIO,P.BytesIO
+  G.IOBase=P.class("IOBase",{},{
+    close=P.native_method(function(a)
+      a[1].io_closed=true
+      return P.none
+    end),
+    closed=P.call(P.builtins.property,{P.native(function(a) return a[1].io_closed or false end)},{})
+  })
+  G.BufferedWriter=P.class("BufferedWriter",{P.Binary},{})
+  G.BufferedWriter.constructor=P.native(function(a,k)
+    bindStreamArgs(P,a,k,{"raw","buffer_size"})
+    local raw=a[1]
+    if type(raw)~="table" or not raw.stream or not raw.stream.binary then P.fail("TypeError") end
+    if a[2]~=nil and P.integer(a[2])<=0 then P.fail("ValueError") end
+    if not raw.stream.writable then raiseConstructed(P, H, P.UnsupportedOperation) end
+    local s={binary=true,writable=true}
+    function s.push(bytes) H.method(raw,"write",P.bytes(bytes)) end
+    function s.tell() return H.method(raw,"tell") end
+    function s.close() H.method(raw,"close") end
+    local obj=P.stream(s,G.BufferedWriter)
+    obj.attrs.raw=raw
+    return obj
+  end)
+  G.UnsupportedOperation = P.UnsupportedOperation
+  P.StringIO.constructor = P.native(function(a,kw) return memory(P,false,a,kw) end)
+  P.BytesIO.constructor = P.native(function(a,kw) return memory(P,true,a,kw) end)
+  P.BytesIO.namespace.__init__=P.native_method(function(a,k)
+    local obj=table.remove(a,1)
+    local buf=memory(P,true,a,k)
+    obj.stream=buf.stream
+    obj.stream.obj=obj
+    obj.attrs.closed=false
+    return P.none
+  end)
+  P.BytesIO.namespace.__exit__=P.native_method(function(a)
+    return P.call(P.attr(a[1],"close"),{},{})
+  end)
+end
+
+return M

@@ -43,7 +43,10 @@ function X.parse(s, B)
         -- the digits are checked before they are read, so a long reference cannot wrap around
         local hex, dec = match(ref, "^#x0*(%x+)$"), match(ref, "^#0*(%d+)$")
         local cp = hex and #hex <= 6 and tonumber(hex, 16) or dec and #dec <= 7 and tonumber(dec)
-        if not cp or cp == 0 or cp > 0x10FFFF or (cp >= 0xD800 and cp < 0xE000) or (cp < 32 and cp ~= 9 and cp ~= 10 and cp ~= 13) or cp == 0xFFFE or cp == 0xFFFF then bad("a bad character reference &" .. ref .. ";", q0 + a - 1) end
+        if not cp or cp == 0 or cp > 0x10FFFF or (cp >= 0xD800 and cp < 0xE000) or (cp < 32 and cp ~= 9 and cp ~= 10 and cp ~= 13) or cp == 0xFFFE
+            or cp == 0xFFFF then
+          bad("a bad character reference &" .. ref .. ";", q0 + a - 1)
+        end
         o[#o + 1] = char(cp)
       elseif ENT[ref] then o[#o + 1] = ENT[ref]
       else bad("the entity &" .. ref .. "; is not defined (only &lt; &gt; &amp; &quot; &apos; and character references are; no DTD is read)", q0 + a - 1) end
@@ -68,7 +71,12 @@ function X.parse(s, B)
   local decl, doctype
   local kids = {}
   -- the prolog: declaration, comments, PIs, the DOCTYPE
-  if find(s, "^<%?xml[ \t\n]", p) then local e = find(s, "?>", p, true) if not e then bad("an unfinished XML declaration") end decl = sub(s, p, e + 1) p = e + 2 end
+  if find(s, "^<%?xml[ \t\n]", p) then
+    local e = find(s, "?>", p, true)
+    if not e then
+      bad("an unfinished XML declaration")
+    end decl = sub(s, p, e + 1) p = e + 2
+  end
   local root
   local depth = 0
   local element
@@ -101,7 +109,12 @@ function X.parse(s, B)
     local ks = {}
     while true do
       local a, z = find(s, "^[^<]+", p)
-      if a then local t = sub(s, a, z) if find(t, "]]>", 1, true) then bad("']]>' in text", a + find(t, "]]>", 1, true) - 1) end control(t, a) ks[#ks + 1] = decode(t, a) p = z + 1 end
+      if a then
+        local t = sub(s, a, z)
+        if find(t, "]]>", 1, true) then
+          bad("']]>' in text", a + find(t, "]]>", 1, true) - 1)
+        end control(t, a) ks[#ks + 1] = decode(t, a) p = z + 1
+      end
       if p > n then bad("the element <" .. nm .. "> is not closed", q0) end
       if sub(s, p, p + 1) == "</" then p = p + 2
         local en = name()
@@ -110,7 +123,11 @@ function X.parse(s, B)
       elseif sub(s, p, p + 3) == "<!--" then ks[#ks + 1] = comment()
       elseif sub(s, p, p + 8) == "<![CDATA[" then local e = find(s, "]]>", p + 9, true) if not e then bad("an unfinished CDATA section") end
         local t = sub(s, p + 9, e - 1) control(t, p + 9) ks[#ks + 1] = t p = e + 3
-      elseif sub(s, p, p + 1) == "<?" then local t, d = pi() if t:lower() == "xml" then bad("an XML declaration is only at the start") end ks[#ks + 1] = B.pi(t, d)
+    elseif sub(s, p, p + 1) == "<?" then
+      local t, d = pi()
+      if t:lower() == "xml" then
+        bad("an XML declaration is only at the start")
+      end ks[#ks + 1] = B.pi(t, d)
       elseif sub(s, p, p + 1) == "<!" then bad("a declaration inside an element")
       elseif find(s, NAME, p + 1) then ks[#ks + 1] = element()
       else bad("'<' that starts no tag (write &lt;)") end end
@@ -126,7 +143,11 @@ function X.parse(s, B)
     ws()
     if p > n then break end
     if sub(s, p, p + 3) == "<!--" then kids[#kids + 1] = comment()
-    elseif sub(s, p, p + 1) == "<?" then local t, d = pi() if t:lower() == "xml" then bad("an XML declaration is only at the start") end kids[#kids + 1] = B.pi(t, d)
+  elseif sub(s, p, p + 1) == "<?" then
+    local t, d = pi()
+    if t:lower() == "xml" then
+      bad("an XML declaration is only at the start")
+    end kids[#kids + 1] = B.pi(t, d)
     elseif sub(s, p, p + 8) == "<!DOCTYPE" then
       if root or doctype then bad("a DOCTYPE is before the root element, once") end
       local q0 = p p = p + 9
@@ -138,9 +159,17 @@ function X.parse(s, B)
         if c == ">" then p = a + 1 break end
         if c == "[" then local e = find(s, "]", a, true) if not e then bad("an unfinished DOCTYPE", q0) end sub_ = sub(s, a + 1, e - 1) p = e + 1
         else local e = find(s, c, a + 1, true) if not e then bad("an unfinished DOCTYPE", q0) end p = e + 1 end end
-      if sub_ and find(sub_, "<!ENTITY", 1, true) then bad("a DOCTYPE that declares entities is refused (no entity is expanded: XXE and entity bombs); remove the internal subset", q0) end
+      if sub_ and find(sub_, "<!ENTITY", 1, true) then
+        bad("a DOCTYPE that declares entities is refused (no entity is expanded: XXE and entity bombs); remove the internal subset", q0)
+      end
       -- an attribute default (<!ATTLIST e a CDATA "x">) would add attributes the reader does not add: refused, not dropped
-      if sub_ then for decl in sub_:gmatch("<!ATTLIST[^>]*>") do if find(decl, "[\"']") then bad("a DOCTYPE that declares attribute defaults (<!ATTLIST … \"default\">) is refused: they are not applied; remove the internal subset or write the attributes", q0) end end end
+      if sub_ then
+        for decl in sub_:gmatch("<!ATTLIST[^>]*>") do
+          if find(decl, "[\"']") then
+            bad("a DOCTYPE that declares attribute defaults (<!ATTLIST … \"default\">) is refused: they are not applied; remove the internal subset or write the attributes", q0)
+          end
+        end
+      end
       doctype = sub(s, q0, p - 1)
     elseif sub(s, p, p) == "<" and find(s, NAME, p + 1) then
       if root then bad("a second root element: an XML document has one") end
@@ -172,8 +201,20 @@ function X.write(node, A, indent)
     if depth > MAXDEPTH then A.fail("the XML is nested deeper than " .. MAXDEPTH) end
     local k = A.kind(x)
     if k == "text" then put(text(content(A.data(x)))) return end
-    if k == "comment" then local t = checked(A.data(x)) if find(t, "--", 1, true) or sub(t, -1) == "-" then A.fail("a comment cannot hold '--' or end with '-'") end put("<!--" .. t .. "-->") return end
-    if k == "pi" then local t, d = checked(A.target(x)), checked(A.data(x)) if find(d, "?>", 1, true) then A.fail("a processing instruction cannot hold '?>'") end put("<?" .. t .. (d ~= "" and " " .. d or "") .. "?>") return end
+    if k == "comment" then
+      local t = checked(A.data(x))
+      if find(t, "--", 1, true) or sub(t, -1) == "-" then
+        A.fail("a comment cannot hold '--' or end with '-'")
+      end put("<!--" .. t .. "-->")
+      return
+    end
+    if k == "pi" then
+      local t, d = checked(A.target(x)), checked(A.data(x))
+      if find(d, "?>", 1, true) then
+        A.fail("a processing instruction cannot hold '?>'")
+      end put("<?" .. t .. (d ~= "" and " " .. d or "") .. "?>")
+      return
+    end
     local nm = checked(A.name(x))
     if not find(nm, NAMEOK) then A.fail("'" .. nm .. "' is not an XML name") end
     put("<" .. nm)

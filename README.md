@@ -10,7 +10,7 @@ descriptor table and working directory, not a child process. Programs dialectsh 
 (`&`) and a few utilities not yet cleared to run as threads are still real processes. Each of those languages but jq is a
 frontend that compiles to Lua (jq is an interpreter written in Lua), and all of them share one runtime. On the same
 runtime sits **dialectsh script**, a new shell script language with Kotlin's syntax, in which the shell never
-re-reads a value as command text.
+re-reads a value as command text, and, as an experiment within the experiment, a subset of Python 3.13.
 
 > **Status: 0.1, a research prototype. Linux x86_64 only, built from source.**
 > Every frontend is experimental. dialectsh is not a drop-in replacement for any tool it imitates, and it is not a
@@ -35,7 +35,7 @@ bash makes five.
 - **Fork semantics come from the kernel, not from a rewrite.** `unshare(CLONE_FILES | CLONE_FS)` gives a thread a
   private descriptor table and working directory. So the bundled C utilities keep their ordinary `open`, `read` and
   `chdir`, stages are joined by real kernel pipes, and in-process stages mix freely with external programs.
-- **One runtime serves ten languages.** A frontend is a parser and a compiler to Lua text, and `--dump` prints what
+- **One runtime serves eleven languages.** A frontend is a parser and a compiler to Lua text, and `--dump` prints what
   it produced (jq is the exception: an interpreter written in Lua; zsh does not take `--dump` yet). Words, pipelines, jobs, redirections and the utilities are shared. A Makefile recipe, a justfile
   line and a ninja command all run in the same process on the same sh, and `jq` is the same engine in every shell.
 - **Commands of every language reach the same hooks.** After expansion, the commands of every language, including
@@ -56,24 +56,26 @@ numbers, with the machine and the method, are in [docs/architecture.md](docs/arc
 You need a POSIX sh and a C11 compiler (gcc or clang, with the assembler and linker it uses) and the C library
 headers. No make, no bison and no other interpreter. The build's own tools are written in Lua and run on the bundled Lua.
 
-| Distribution | Packages |
-| --- | --- |
-| Debian 13, Ubuntu 24.04 | `apt install gcc libc6-dev` |
-| Fedora 43 | `dnf install gcc` (brings `glibc-devel`) |
-| Alpine 3.21, 3.22 | `apk add build-base linux-headers` |
+| Distribution | Packages | For the tests, also |
+| --- | --- | --- |
+| Debian 13, Ubuntu 24.04 | `apt install gcc libc6-dev` | `git tzdata` |
+| Fedora 43, 45 | `dnf install gcc` (brings `glibc-devel`) | `git` |
+| Alpine 3.21, 3.22, 3.25 | `apk add build-base linux-headers` | `git tzdata` |
+| Arch Linux | `pacman -S gcc` | `git diffutils` |
 
 At run time, local times need the system's time zone data (`tzdata`, which slim container images leave out).
 Without it, or for a `TZ` it does not know, dialectsh uses UTC without a message, as GNU `date` does. The `strace`
 example above needs `strace`.
 
 ```sh
-cd proto
+git clone https://github.com/dialectsh/dialectsh   # or unpack a source archive from GitHub
+cd dialectsh/proto
 ./build.sh                       # development build: build/dialectsh and the dialectsh-NAME links
 export PATH=$PWD/build:$PATH
 ```
 
-Both kinds of build were checked in fresh Debian 13, Ubuntu 24.04, Fedora 43 and Alpine 3.22 containers with only
-these packages added. Build time depends on the machine and the compiler.
+Both kinds of build were checked in fresh Debian 13, Ubuntu 24.04, Fedora 43 and 45, Alpine 3.22 and 3.25 and Arch
+Linux containers with only these packages added. Build time depends on the machine and the compiler.
 
 **dialectsh script.** Numbers are exact, and commands go inside `run { }`:
 
@@ -130,24 +132,24 @@ $ echo '{"a":[1,2,3]}' | dialectsh-jq '.a | add'
 $ dialectsh-nu -c '[3 1 2] | sort | each {|x| $x * 10 } | to json -r'
 [10,20,30]
 $ dialectsh-make --version | head -n 1
-dialectsh 0.1.0 (GNU make 4.4.1 compatible)
+dialectsh 0.1.1 (GNU make 4.4.1 compatible)
 ```
 
 Next: [a tour of dialectsh script](docs/tour.md), or [how it works](docs/architecture.md).
 
 ### Run the tests
 
-The bundled tests run from `proto/`, against a development or a release build:
+The bundled tests run from `proto/`, the directory you built in, against a development or a release build:
 
 ```sh
-cd proto
 t/check.sh                       # tests build/dialectsh; or t/check.sh path/to/dialectsh
 ```
 
-It runs 16 suites and prints one line for each, then `check: 16 suites, ok=16 bad=0 skip=0`. It takes a few
+It runs 25 suites and prints one line for each, then `check: 25 suites, ok=25 bad=0 skip=0`. It takes a few
 minutes, and a failed suite's log is in `check-logs/` beside the tested binary (`build/check-logs/` for the default `build/dialectsh`), or in the directory named by `CHECK_LOGS`. Besides the build packages, the tests need the usual
-base utilities of a distribution (`timeout`, `mktemp`, `awk`, `sed`), `git` for the interactive-prompt suite, and
-`tzdata` for the time zone cases. They were run on Debian 13 and Ubuntu 24.04 with `git` and `tzdata` added.
+base utilities of a distribution (`timeout`, `mktemp`, `awk`, `sed`, `diff`, `cmp`), `git` for the interactive-prompt suite, and
+`tzdata` for the time zone cases (the table's last column). They were run on Debian 13, Ubuntu 24.04, Fedora 45,
+Alpine 3.25 and Arch Linux with those packages added.
 
 ### Builds and names
 
@@ -169,8 +171,8 @@ systemd-resolved's `nss-resolve`, mDNS (`.local`), LDAP or NIS know do not resol
 `/etc/resolv.conf` points at systemd-resolved's local server, as Ubuntu's does, still resolves through it.)
 
 `./build.sh` makes `build/dialectsh` and hard links to it, one per frontend: `dialectsh-sh`, `dialectsh-bash`,
-`dialectsh-zsh`, `dialectsh-nu`, `dialectsh-make`, `dialectsh-just`, `dialectsh-ninja`, `dialectsh-task` and
-`dialectsh-jq`. The name picks the language; plain `dialectsh` runs dialectsh script, and so does any name that is
+`dialectsh-zsh`, `dialectsh-nu`, `dialectsh-make`, `dialectsh-just`, `dialectsh-ninja`, `dialectsh-task`,
+`dialectsh-jq` and `dialectsh-python`. The name picks the language; plain `dialectsh` runs dialectsh script, and so does any name that is
 neither a frontend's nor a bundled utility's, such as a copy called `dialectsh-0.1`; `dialectsh --dialect NAME` picks a frontend other than jq by name. A
 development build also keeps the old names the tests use, `dsh` (sh), `dsh-sh`, `dsh-dsh` (dialectsh script only), `dsh-make` and
 `dsh-just`; with `build/` early on `PATH`, `dsh` hides Debian's `dsh` package. A release build makes none of them. To experiment with a frontend
@@ -182,9 +184,24 @@ mkdir -p ~/dialectsh-bin && build/dialectsh --install-links ~/dialectsh-bin bash
 
 With no names it makes every compatibility name except `zsh`, which is early and made only when named
 (`--install-links ~/dialectsh-bin zsh`). This never replaces a file that is not already a link to dialectsh. Under most of these names `--version` still
-names dialectsh first (`dialectsh 0.1.0 (GNU bash 5.3 compatible)`); as `jq`, `nu` and `ninja` it prints the reference
+names dialectsh first (`dialectsh 0.1.1 (GNU bash 5.3 compatible)`); as `jq`, `nu` and `ninja` it prints the reference
 tool's version string, which tools that call them parse. `DIALECTSH_VERSION` is set at startup as a shell variable (not exported) in sh, bash, zsh and make, so that a script can
 tell where it runs.
+
+### Install
+
+There is no installer and no `make install`. To install, copy the release build, a single file, into a directory on
+your `PATH` and make the frontend names as links beside it:
+
+```sh
+DSH_RELEASE=1 ./build.sh
+mkdir -p ~/.local/bin && install -m 755 build/dialectsh ~/.local/bin/dialectsh
+for n in sh bash zsh nu make just ninja task jq python; do ln -sf dialectsh ~/.local/bin/dialectsh-$n; done
+```
+
+Do not copy a development build: it reads `lib/` beside its build directory and, copied elsewhere, stops with
+`.../lib/runtime.lua: No such file or directory`. A symbolic link to it works (`ln -s $PWD/build/dialectsh ~/.local/bin/`),
+since links are resolved to find `lib/`.
 
 ## Frontends
 
@@ -199,6 +216,16 @@ the table says how. Three cautions about reading it:
 
 `dialectsh-nu` is experimental in 0.1 and covers a [subset of Nushell](docs/frontends/nu.md).
 
+`dialectsh-python` (or `dialectsh --dialect python`) is the newest frontend and the most experimental: it runs a
+[subset of Python 3.13](docs/frontends/python.md) on the same Lua runtime, with a standard library written in Lua
+for dialectsh (`os`, `subprocess`, `json`, `re`, `sqlite3`, `decimal`, `datetime`, `unittest` and many more, each
+loaded on first import) and pure-Python packages from `PYTHONPATH`. Threads and asyncio are provisional (cooperative
+green threads on one OS thread, and a simple event loop), it is several times slower than CPython, and C extensions
+do not load, except our own optional replacements for `orjson`, `ujson`, `psutil` and `charset_normalizer`. It is
+refused under `--untrusted`, and no `python` compatibility name is made. Try
+`dialectsh-python -c 'import json; print(json.dumps([i * i for i in range(4)]))'`, or run a script with
+`dialectsh-python script.py`.
+
 | Binary | Reference | Measured on the 0.1 code |
 | --- | --- | --- |
 | `dialectsh` | dialectsh script (no reference exists) | 954 of 954 checks of the language's own tests |
@@ -211,6 +238,7 @@ the table says how. Three cautions about reading it:
 | `dialectsh-ninja` | ninja 1.13 | 77 of 77 differential cases, including the `.ninja_log` (each output's command hash) |
 | `dialectsh-task` | go-task 3, a subset | 193 of 193 differential checks |
 | `dialectsh-jq` | jq 1.8 | 595 of the 629 tests in jq's own test files (16 of the 34 failures use modules, which are refused). Of 601 differential cases, 593 match, 6 are refused and 2 are known differences |
+| `dialectsh-python` | CPython 3.13, a subset | 772 of 772 differential programs written for it and 360 of 360 generated ones match CPython 3.13 in output, exit status and an uncaught exception's class and frames; 522 of 522 grammar cases get CPython's accept or reject verdict. Measured after 0.1.0, which did not ship it |
 
 A differential case runs the same input under the reference tool and under dialectsh and compares what comes out.
 Each frontend has a page that says what works, what is refused and what is known to differ:

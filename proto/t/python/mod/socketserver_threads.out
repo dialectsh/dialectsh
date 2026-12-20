@@ -1,0 +1,9 @@
+127.0.0.1 True True
+[b'echo ONE\n']
+['timed out']
+False True
+[(0, b'0cba'), (1, b'1cba'), (2, b'2cba'), (3, b'3cba')]
+-1
+handle_error 127.0.0.1 ValueError
+True
+b'echo UNIX\n'

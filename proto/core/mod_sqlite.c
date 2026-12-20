@@ -1,4 +1,6 @@
 // mod_sqlite.c - Lua module `dsql`: SQLite connections for dsh sql { } blocks. SPDX-License-Identifier: MIT
+// The callbacks into Lua (SQL functions, aggregates, collations, the authorizer, progress, trace) and online backup
+// are core/mod_sqlite_cb.c; core/mod_sqlite.h is what the two share.
 // open(path, mode[, maxlen[, memlimit]]) -> db | nil, message (maxlen: SQLITE_LIMIT_LENGTH, memlimit: the memory
 // account, both when untrusted or under a policy);  db:exec(sql, params, n) -> names, rows, changes | nil, message,
 // offset;  db:close() db:iter(sql, params, n) -> names, cursor | nil, message, offset: every statement but the last
@@ -28,24 +30,12 @@
 #include "lauxlib.h"
 #include "sqlite3.h"
 #include "acct.h"
+#include "mod_sqlite.h"
 int vp_pending_sig(void), vp_restricted(void);
 void vp_checkint(lua_State *L);
 void vp_fdgone(int fd);
 int dfs_budget(long long n, long long lim, long long *used);
 
-// lim: untrusted or under a policy; mem: the main database is in memory (:memory:); a: the memory account (lim) or NULL
-typedef struct {
-  sqlite3 *db;
-  int busyms, lim, mem;
-  struct Acct *a;
-} Db;
-typedef struct {
-  sqlite3_stmt *st;
-  int ncol;
-  struct Acct *a;
-} Cur;
-#define MT "dsql.db"
-#define MTC "dsql.cursor"
 #define HOOK "dsql.hook"
 
 // the VFS ---------------------------------------------------------------------------------
@@ -449,9 +439,7 @@ static int decimal(const char *b, long long *n) {
   *n = *b == '-' ? -v : v;
   return 1;
 }
-static int auth(void *u, int op, const char *a, const char *b, const char *c, const char *d) {
-  (void)d;
-  Db *db = u;
+static int auth0(Db *db, int op, const char *a, const char *b, const char *c) {
   if (op == SQLITE_PRAGMA && a && !sqlite3_stricmp(a, "busy_timeout"))
     return SQLITE_DENY; // it would replace the busy handler that sees Ctrl-C
   if (op == SQLITE_ATTACH || op == SQLITE_DETACH)
@@ -480,9 +468,21 @@ static int auth(void *u, int op, const char *a, const char *b, const char *c, co
     return deny("a setting of the whole process, refused for untrusted code or under a policy", a);
   return SQLITE_OK;
 }
+// the built-in checks first; the script's authorizer (db:authorizer) only after they let the action through, so it
+// may refuse more but never allow what they refuse (ATTACH, the pragmas above)
+static int auth(void *u, int op, const char *a, const char *b, const char *c, const char *e) {
+  Db *db = u;
+  int r = auth0(db, op, a, b, c);
+  if (r != SQLITE_OK || !db->auth)
+    return r;
+  return dsq_userauth(db, op, a, b, c, e);
+}
+// Ctrl-C at every call; the script's progress handler (db:progress) when its period has passed
 static int progress(void *u) {
-  (void)u;
-  return vp_pending_sig();
+  Db *d = u;
+  if (vp_pending_sig())
+    return 1;
+  return d->prog ? dsq_userprog(d) : 0;
 }
 static int busywait(void *u, int n) {
   Db *d = u;
@@ -515,11 +515,26 @@ static void pushmem(lua_State *L) {
       "narrow the query, add an index (an ORDER BY or DISTINCT over many rows sorts them all in memory), or read the rows one at a time (for (row in sql { ... }))",
       n);
 }
-static Db *check(lua_State *L) {
-  Db *d = luaL_checkudata(L, 1, MT);
+// a callback of a connection that calls the connection again would run SQLite under itself (a statement it is in the
+// middle of, a function it is replacing, a close): refused
+#define INCB                                                                                                           \
+  "the database is in use by one of its own callbacks (a SQL function, aggregate, collation, authorizer, progress "   \
+  "handler or trace); use a second connection"
+static void notincb(lua_State *L, Db *d) {
+  if (d && d->incb) {
+    lua_pushliteral(L, INCB);
+    lua_error(L);
+  }
+}
+Db *dsq_check(lua_State *L, int i) {
+  Db *d = luaL_checkudata(L, i, MT);
   if (!d->db)
     luaL_error(L, "the database is closed");
+  notincb(L, d);
   return d;
+}
+static Db *check(lua_State *L) {
+  return dsq_check(L, 1);
 }
 
 static int open_(lua_State *L, Db *d, const char *path, int fl);
@@ -534,13 +549,19 @@ static int l_open(lua_State *L) {
   else
     fl |= SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE;
   lua_Integer ml = luaL_optinteger(L, 4, -1);
-  Db *d = lua_newuserdatauv(L, sizeof *d, 0);
-  d->db = NULL;
+  Db *d = lua_newuserdatauv(L, sizeof *d, 1);
+  memset(d, 0, sizeof *d);
   d->busyms = 5000;
   d->lim = vp_restricted();
-  d->mem = 0;
-  d->a = NULL;
   luaL_setmetatable(L, MT);
+  // the callback table: the connection's user value, and a weak entry of CBT so a callback can find it
+  lua_newtable(L);
+  lua_pushvalue(L, -1);
+  lua_setiuservalue(L, -3, 1);
+  lua_getfield(L, LUA_REGISTRYINDEX, CBT);
+  lua_insert(L, -2);
+  lua_rawsetp(L, -2, d);
+  lua_pop(L, 1);
   if (d->lim && !memok) {
     lua_pushnil(L);
     lua_pushstring(L, "SQLite's memory cannot be bounded in this process (it was started before dsh's allocator)");
@@ -592,7 +613,7 @@ static int open_(lua_State *L, Db *d, const char *path, int fl) {
     }
   }
   sqlite3_set_authorizer(d->db, auth, d);
-  sqlite3_progress_handler(d->db, 1000, progress, NULL);
+  sqlite3_progress_handler(d->db, 1000, progress, d);
   sqlite3_busy_handler(d->db, busywait, d);
   sqlite3_db_config(d->db, SQLITE_DBCONFIG_DEFENSIVE, 1, NULL);
   sqlite3_db_config(d->db, SQLITE_DBCONFIG_TRUSTED_SCHEMA, 0, NULL);
@@ -632,6 +653,35 @@ static void pushwhy(lua_State *L, sqlite3 *db) {
         m, (int)(MAINPG * 4096 >> 20), (int)(TEMPPG * 4096 >> 20));
   else
     lua_pushstring(L, m);
+}
+void dsq_pushwhy(lua_State *L, sqlite3 *db) {
+  pushwhy(L, db);
+}
+void dsq_autherr(const char *msg) {
+  snprintf(autherr, sizeof autherr, "%s", msg);
+}
+// the authorizer set again: SQLite then prepares every statement again, so the script's authorizer sees them all
+void dsq_reauth(Db *d) {
+  sqlite3_set_authorizer(d->db, auth, d);
+}
+void dsq_progress(Db *d, int period) {
+  sqlite3_progress_handler(d->db, period, progress, d);
+}
+// a call of core/mod_sqlite_cb.c that drives the connection (backup): as exec does
+void dsq_enter(lua_State *L, Db *d, DsqSave *s) {
+  s->L = d->runL;
+  s->curl = curL;
+  s->a = curA;
+  d->runL = L;
+  curL = L;
+  curA = d->a;
+  memhit = NULL;
+  lasterr[0] = fullerr[0] = autherr[0] = 0;
+}
+void dsq_leave(Db *d, DsqSave *s) {
+  d->runL = s->L;
+  curL = s->curl;
+  curA = s->a;
 }
 // exec's statement now, finalized if a Lua error leaves exec (exec2); fin finalizes and forgets it
 typedef struct {
@@ -857,7 +907,9 @@ static int exec_(lua_State *L, int stream) {
       Cur *c = lua_newuserdatauv(L, sizeof *c, 1);
       c->st = st;
       c->ncol = ncol;
+      c->busy = 0;
       c->a = d->a;
+      c->d = d;
       if (curX)
         curX->st = NULL;
       luaL_setmetatable(L, MTC);
@@ -948,6 +1000,7 @@ static int execbody(lua_State *L) {
 }
 static int exec2(lua_State *L, int stream) {
   Db *d = check(L);
+  lua_State *rl = d->runL;
   Acct *sa = curA;
   lua_State *sv = curL;
   Ex x = {NULL}, *sx = curX;
@@ -958,12 +1011,15 @@ static int exec2(lua_State *L, int stream) {
   curX = &x;
   curA = d->a;
   memhit = NULL;
+  d->runL = L;
   int r = lua_pcall(L, n, LUA_MULTRET, 0);
+  d->runL = rl;
   if (x.st)
     sqlite3_finalize(x.st);
   curX = sx;
   curA = sa;
   curL = sv;
+  dsq_reraise(L, d);
   if (r != LUA_OK)
     return lua_error(L);
   return lua_gettop(L);
@@ -980,14 +1036,24 @@ static int l_iter(lua_State *L) {
 enum { G_NONE, G_FIN, G_RESET };
 static int sqguard(lua_State *L, lua_CFunction f, int how) {
   Cur *c = how ? luaL_checkudata(L, 1, MTC) : NULL;
+  Db *d = c ? c->d : luaL_checkudata(L, 1, MT);
+  notincb(L, d);
+  lua_State *rl = d->runL;
   Acct *sa = curA;
   lua_State *sv = curL;
   int n = lua_gettop(L);
   luaL_checkstack(L, 2, NULL);
   lua_pushcfunction(L, f);
   lua_insert(L, 1);
+  d->runL = L;
+  if (c)
+    c->busy++;
   int r = lua_pcall(L, n, LUA_MULTRET, 0);
-  if (r != LUA_OK && c && c->st) {
+  if (c)
+    c->busy--;
+  d->runL = rl;
+  // a callback's error (a step that only returned SQLite's error) leaves the statement reset as any other error does
+  if ((r != LUA_OK || dsq_haserr(L, d)) && c && c->st) {
     curA = c->a;
     if (how == G_FIN) {
       sqlite3_finalize(c->st);
@@ -999,6 +1065,7 @@ static int sqguard(lua_State *L, lua_CFunction f, int how) {
   }
   curA = sa;
   curL = sv;
+  dsq_reraise(L, d);
   if (r != LUA_OK)
     return lua_error(L);
   return lua_gettop(L);
@@ -1086,10 +1153,19 @@ static int l_readonly(lua_State *L) {
 }
 static int l_curclose(lua_State *L) {
   Cur *c = luaL_checkudata(L, 1, MTC);
+  // (a busy cursor is on the stack of the step that runs it, so this is never its __gc)
+  if (c->busy)
+    return luaL_error(L, "the statement is running: one of its own callbacks cannot close it");
   if (c->st) {
     Acct *sa = curA;
     curA = c->a;
+    // (an aggregate cut short is finished here: its final function does not run Lua, maybe in a finalizer)
+    lua_State *rl = c->d ? c->d->runL : NULL;
+    if (c->d)
+      c->d->runL = NULL;
     sqlite3_finalize(c->st);
+    if (c->d)
+      c->d->runL = rl;
     c->st = NULL;
     curA = sa;
   }
@@ -1113,8 +1189,9 @@ static int prepbody(lua_State *L) {
   // the cursor first: once the statement is made it is the cursor's, and its __gc finalizes it
   Cur *c = lua_newuserdatauv(L, sizeof *c, 1);
   c->st = NULL;
-  c->ncol = 0;
+  c->ncol = c->busy = 0;
   c->a = d->a;
+  c->d = d;
   luaL_setmetatable(L, MTC);
   lua_pushvalue(L, 1);
   lua_setiuservalue(L, -2, 1);
@@ -1219,7 +1296,9 @@ static int l_run(lua_State *L) {
 
 static int l_close(lua_State *L) {
   Db *d = luaL_checkudata(L, 1, MT);
+  notincb(L, d);
   if (d->db) {
+    d->runL = NULL;
     lua_State *sv = curL;
     curL = L;
     Acct *sa = curA;
@@ -1228,6 +1307,7 @@ static int l_close(lua_State *L) {
     curA = sa;
     curL = sv;
     d->db = NULL;
+    d->auth = d->prog = d->trace = 0;
   }
   return 0;
 }
@@ -1296,6 +1376,7 @@ int luaopen_dsql(lua_State *L) {
       {"step", l_step}, {"run", l_run}, {"close", l_curclose}, {"readonly", l_readonly}, {NULL, NULL}};
   if (luaL_newmetatable(L, MT)) {
     luaL_newlib(L, m);
+    dsq_cbopen(L);
     lua_setfield(L, -2, "__index");
     lua_pushcfunction(L, l_close);
     lua_setfield(L, -2, "__gc");
@@ -1310,6 +1391,16 @@ int luaopen_dsql(lua_State *L) {
     lua_setfield(L, -2, "__gc");
     lua_pushcfunction(L, l_curclose);
     lua_setfield(L, -2, "__close");
+  }
+  lua_pop(L, 1);
+  // CBT: connection -> its callback table, weak so a connection and its callbacks are collected together
+  if (lua_getfield(L, LUA_REGISTRYINDEX, CBT) != LUA_TTABLE) {
+    lua_newtable(L);
+    lua_pushliteral(L, "v");
+    lua_setfield(L, -2, "__mode");
+    lua_pushvalue(L, -1);
+    lua_setmetatable(L, -2);
+    lua_setfield(L, LUA_REGISTRYINDEX, CBT);
   }
   lua_pop(L, 1);
   lua_newtable(L);

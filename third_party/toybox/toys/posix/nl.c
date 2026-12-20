@@ -52,7 +52,9 @@ static void do_nl(char **pline, long len)
     TT.lcount = 0;
     printf(toybuf, TT.w, TT.v++, TT.s);
   } else printf("%*c", (int)(TT.w+TT.slen), ' ');
+  // (dialectsh: as GNU nl, a last line without a newline gets one)
   xprintf("%s", line);
+  if (line[len-1] != '\n') xputc('\n');
 }
 
 void nl_main(void)

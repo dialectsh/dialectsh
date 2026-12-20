@@ -2,7 +2,7 @@
 
 # t and ck compare both streams with the file name shortened and lines joined by spaces.
 check_output() {
-  got=$(printf %s "$got" | sed "s,[^ ]*s\.dsh:,s:,g" | tr '\n\t' '  ' | sed 's, */\([0-9]*\) *$,/\1,')
+  got=$(printf %s "$got" | sed -e '/^  [ 0-9]* | /d' -e "s,[^ ]*s\.dsh:,s:,g" | tr '\n\t' '  ' | sed 's, */\([0-9]*\) *$,/\1,')
   want=$(printf %s "$tw")
   if [ "$got" = "$want" ]; then
     echo "ok $tn"

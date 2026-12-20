@@ -103,10 +103,18 @@ local function components(ps, what)
   close() end
 -- the hint for a value that starts with '-': '--' only where the command takes it
 local function dashhint(what, name, after)
-  if after then return what .. " starts with '-' and looks like an option, after " .. after .. ": if it is " .. after .. "'s value write ${x!} (it may start with '-'), or join them: " .. after .. "=$x or " .. after .. "$x" end
-  if name == "echo" then return what .. " starts with '-' (a value is never an option): echo would take it as one, and prints a '--' too; write printf --\32'%s\\n' $x, or ${x!} to pass it as it is" end
-  if name == "printf" then return what .. " starts with '-' (a value is never an option): a '--' after printf's format is printed; put it first: printf --\32'%s\\n' $x, or write ${x!}" end
-  return what .. " starts with '-' (a value is never an option): write --\32before it for an operand, ${x!} to pass it as it is (options passed on), or the dash in the command for an option: -$x, --name=$x" end
+  if after then
+    return what .. " starts with '-' and looks like an option, after " .. after .. ": if it is " .. after
+        .. "'s value write ${x!} (it may start with '-'), or join them: " .. after .. "=$x or " .. after .. "$x"
+  end
+  if name == "echo" then
+    return what .. " starts with '-' (a value is never an option): echo would take it as one, and prints a '--' too; write printf --\32'%s\\n' $x, or ${x!} to pass it as it is"
+  end
+  if name == "printf" then
+    return what .. " starts with '-' (a value is never an option): a '--' after printf's format is printed; put it first: printf --\32'%s\\n' $x, or write ${x!}"
+  end
+  return what .. " starts with '-' (a value is never an option): write --\32before it for an operand, ${x!} to pass it as it is (options passed on), or the dash in the command for an option: -$x, --name=$x"
+end
 -- after an option word (-m $msg) a value may start with '-' unless it looks like an option itself: a dash and a letter,
 -- no blank (-v, -k2,2, --x=1); a negative number or a text (-5 degrees) passes. An option needs ${x!}
 local function optlike(s) return s:find("^%-%-?%a") ~= nil and not s:find("%s") end
@@ -153,7 +161,9 @@ local function stage(...)
   return st end
 local function additems(st, ...)
   for i = 1, select("#", ...) do local it = (select(i, ...)) local m = type(it) == "table" and mt(it)
-    if type(it) ~= "string" and not (m == V or m == W or m == PAT or m == RD or m == ENV) then bad("sh.cmd: argument " .. i .. " must be a string or sh.v(x)") end
+    if type(it) ~= "string" and not (m == V or m == W or m == PAT or m == RD or m == ENV) then
+      bad("sh.cmd: argument " .. i .. " must be a string or sh.v(x)")
+    end
     st.items[#st.items + 1] = it end end
 function P.cmd(...) local st = stage() additems(st, ...) return setmetatable({stages = {st}, m = {}}, C) end
 -- a dsh `sh { }` block: `sh -c text …` whose $$ is the script's own pid, as a subshell's (lib/dsh/sh.lua). A count
@@ -167,35 +177,77 @@ function C:add(...) additems(self.stages[#self.stages], ...) return self end
 
 function C:cwd(d) self.m.cwd = scalar(d, "cwd") if self.m.cwd == "" then bad("cwd is empty") end return self end
 function C:env(t) if type(t) ~= "table" then bad(".env needs a map: .env([NAME: value])") end local e = self.m.env or {}
-  for k, v in pairs(t) do if type(k) ~= "string" or not k:find("^[%a_][%w_]*$") then bad(".env: " .. (type(k) == "string" and "'" .. k .. "'" or tostring(k)) .. " is not a variable name") end if v == false then e[k] = false else e[k] = scalar(v, ".env " .. k) end end self.m.env = e return self end
+  for k, v in pairs(t) do
+    if type(k) ~= "string" or not k:find("^[%a_][%w_]*$") then
+      bad(".env: " .. (type(k) == "string" and "'" .. k .. "'" or tostring(k)) .. " is not a variable name")
+    end
+    if v == false then
+      e[k] = false
+    else
+      e[k] = scalar(v, ".env " .. k)
+    end
+  end self.m.env = e
+  return self
+end
 function C:input(x)
   if self.m.input ~= nil then bad(".input was given twice") end
-  if type(x) == "table" and mt(x) == nil then local n = listlen(x, "the input") local t = {} for i = 1, n do local v = type(x[i]) == "string" and x[i] or scalar(x[i], "element " .. (i - 1) .. " of the input")
-      if v:find("\n", 1, true) then bad("element " .. (i - 1) .. " of the input holds a line break; give one string: .input(l.joinToString(\"\\n\"))") end t[i] = v .. "\n" end x = table.concat(t)
+  if type(x) == "table" and mt(x) == nil then
+    local n = listlen(x, "the input")
+    local t = {}
+    for i = 1, n do
+      local v = type(x[i]) == "string" and x[i] or scalar(x[i], "element " .. (i - 1) .. " of the input")
+      if v:find("\n", 1, true) then
+        bad("element " .. (i - 1) .. " of the input holds a line break; give one string: .input(l.joinToString(\"\\n\"))")
+      end t[i] = v .. "\n"
+    end x = table.concat(t)
   elseif type(x) ~= "string" then x = scalar(x, "the input") end
   self.m.input = x return self end
 function C:allow(...)
   local a = ...
   if type(a) == "table" then self.m.allow = self.m.allow or {}
     for k, v in pairs(a) do if type(k) ~= "string" then bad(".allow needs command names: .allow([grep: 1])") end local s = self.m.allow[k] or {}
-      for _, c in ipairs(type(v) == "table" and v or {v}) do if math.type(c) ~= "integer" then bad(".allow needs exit codes (integers)") end s[c] = true end self.m.allow[k] = s end
+      for _, c in ipairs(type(v) == "table" and v or {v}) do
+        if math.type(c) ~= "integer" then
+          bad(".allow needs exit codes (integers)")
+        end s[c] = true
+      end self.m.allow[k] = s
+    end
   else if #self.stages > 1 then bad(".allow(n) needs a command name in a pipeline: .allow([grep: 1])") end
-    local s = self.m.codes or {} for i = 1, select("#", ...) do local c = (select(i, ...)) if math.type(c) ~= "integer" then bad(".allow needs exit codes (integers)") end s[c] = true end self.m.codes = s end
+    local s = self.m.codes or {}
+    for i = 1, select("#", ...) do
+      local c = (select(i, ...))
+      if math.type(c) ~= "integer" then
+        bad(".allow needs exit codes (integers)")
+      end s[c] = true
+    end self.m.codes = s
+  end
   return self end
 function C:ignore() self.m.ignore = true return self end
 -- .capture().start(): the job's stdout and stderr go to unlinked files (not pipes: nothing would drain a pipe while the
 -- script does other work), read by job.text(), lines(), result()
 -- a policy session (levels 2 and 3): the spool files are the runtime's, outside the policy and unbounded until read (no per-launch RLIMIT_FSIZE yet)
 function C:capture()
-  if vp.untrusted() then bad(".capture() is not available to an untrusted script yet (its files would grow outside the policy); read the output as it comes: for (line in run { … }), or wait for it: run { … }.result()") end
+  if vp.untrusted() then
+    bad(".capture() is not available to an untrusted script yet (its files would grow outside the policy); read the output as it comes: for (line in run { … }), or wait for it: run { … }.result()")
+  end
   self.m.capture = true return self end
 -- block: the whole budget of a block of several commands, for the message
-function C:timeout(n, block) if type(n) ~= "number" or not (n > 0) then bad(".timeout needs seconds (a number above 0)") end self.m.timeout, self.m.tblock = n, block return self end
+function C:timeout(n, block)
+  if type(n) ~= "number" or not (n > 0) then
+    bad(".timeout needs seconds (a number above 0)")
+  end self.m.timeout, self.m.tblock = n, block
+  return self
+end
 
 -- all checks before anything is launched; returns a list of {name, argv, ins, rd, env, unset}
 local function prepare(self)
   local S, m, o = R.cur, self.m, {}
-  if m.cwd then local st = vp.stat(m.cwd) if not st or st.type ~= "d" then raise{why = "launch", status = 1, msg = "cwd: " .. m.cwd .. ": " .. (st and "Not a directory" or "No such directory")} end end
+  if m.cwd then
+    local st = vp.stat(m.cwd)
+    if not st or st.type ~= "d" then
+      raise{why = "launch", status = 1, msg = "cwd: " .. m.cwd .. ": " .. (st and "Not a directory" or "No such directory")}
+    end
+  end
   for si, st in ipairs(self.stages) do
     local argv, ins, rd, env, dashdash, name, wcmd = {}, {}, {}, {}, false, nil, false
     local count = 0
@@ -211,16 +263,21 @@ local function prepare(self)
         if j == #argv - 1 then dashdash = true base = #argv end end
       do
       local k = type(it) == "table" and mt(it)
-      local what = base and "$" .. dollar(#argv - base) .. " of sh -c" or (name or (count == 0 and "the command word")) and (count == 0 and "the command word" or "argument " .. count .. " of " .. name) or "argument " .. count
+      local what = base and "$" .. dollar(#argv - base) .. " of sh -c" or (name or (count == 0 and "the command word")) and (count == 0
+          and "the command word" or "argument " .. count .. " of " .. name) or "argument " .. count
       local first = #argv == 0 local guarded = dashdash
       if not k then scalar(it, what, true) argv[#argv + 1] = it ins[#argv] = false if it == "--" then dashdash = true end
       elseif k == V then
         local x, opt, opts = it.x, false, false
         if type(x) == "table" and mt(x) == MAYBE then opt = true x = x.x end
         if type(x) == "table" and mt(x) == OPTS then opts = true x = x.x end
-        local function one(y, inlist) local wy = base and "$" .. dollar(#argv - base) .. " of sh -c" or #argv == 0 and "the command word" or "argument " .. #argv .. " of " .. (name or argv[1]:match("[^/]*$"))   -- each element of a list its own place
+        local function one(y, inlist)
+          local wy = base and "$" .. dollar(#argv - base) .. " of sh -c" or #argv == 0 and "the command word" or "argument " .. #argv .. " of " .. (name or argv[1]:match("[^/]*$"))   -- each element of a list its own place
           y = scalar(y, wy, true)
-          if y:byte() == 45 and (first or not dashdash) and not (opts and not first) and not (after and not inlist and not optlike(y)) then bad(first and "the command word starts with '-'" or inlist and wy .. " starts with '-' (a value is never an option, in a list too): a command kept in a list holds no options; write them in the block (run { " .. (y:find("^%-%-?[%w][%w-]*$") and ((type(inlist) == "string" and inlist:byte() ~= 45) and inlist or name or argv[1]):match("[^/]*$") .. " " .. y .. " …" or "cmd -x …") .. " }), or pass the list on as options and all: ${xs!}" or dashhint(wy, name, after)) end
+          if y:byte() == 45 and (first or not dashdash) and not (opts and not first) and not (after and not inlist and not optlike(y)) then
+            bad(first and "the command word starts with '-'" or inlist and wy
+                .. " starts with '-' (a value is never an option, in a list too): a command kept in a list holds no options; write them in the block (run { " .. (y:find("^%-%-?[%w][%w-]*$") and ((type(inlist) == "string" and inlist:byte() ~= 45) and inlist or name or argv[1]):match("[^/]*$") .. " " .. y .. " …" or "cmd -x …") .. " }), or pass the list on as options and all: ${xs!}" or dashhint(wy, name, after))
+          end
           argv[#argv + 1] = y ins[#argv] = true end
         if x == nil and opt then
         elseif type(x) == "table" then local n = listlen(x, what)
@@ -228,10 +285,20 @@ local function prepare(self)
           local head = (first or (WRAP[name] and not wcmd)) and type(x[1]) == "string" and x[1] or true   -- a list at a command's place (also after env, timeout …): its first element is the command
           for i = 1, n do one(x[i], head) first = false if WRAP[name] and not wcmd then dashdash = false end end
         else one(x) end
-      elseif k == W and it.dash and (function() for i = 2, it.n, 2 do if it[i].x ~= nil then return false end end return true end)() then   -- the option is absent
+    elseif k == W and it.dash and (function()
+      for i = 2, it.n, 2 do
+        if it[i].x ~= nil then
+          return false
+        end
+      end return true
+    end)() then
+      -- the option is absent
       elseif k == W then local ps = pieces(it, what)
         if it.dash then local t = "" for _, p in ipairs(ps) do t = t .. p[1] end
-          if not t:find("[^-]") then bad(what .. " is only dashes ('" .. t .. "'): for no option give null, not empty text: --${flag?} with flag = if (v) \"verbose\" else null") end end lead(ps, first and "the command word" or what, dashdash and not first, name, not first and after) components(ps, what)
+          if not t:find("[^-]") then
+            bad(what .. " is only dashes ('" .. t .. "'): for no option give null, not empty text: --${flag?} with flag = if (v) \"verbose\" else null")
+          end
+        end lead(ps, first and "the command word" or what, dashdash and not first, name, not first and after) components(ps, what)
         local t = {} for i, p in ipairs(ps) do t[i] = p[1] end argv[#argv + 1] = table.concat(t) ins[#argv] = true
       elseif k == PAT then
         local ps, t = {}, {}
@@ -239,7 +306,10 @@ local function prepare(self)
         ps = pieces({n = it.n, table.unpack(it, 1, it.n)}, what) components(ps, what) lead(ps, what, true)
         local pt = {} for _, p in ipairs(ps) do pt[#pt + 1] = p[2] and globesc(p[1]) or p[1] end
         local g = expand(table.concat(pt), m.cwd)
-        if #g == 0 then bad(what .. ": no file matches " .. table.concat(pt) .. (table.concat(pt):find("^%-") and "; for the command's own pattern quote it: '" .. table.concat(pt) .. "'" or "")) end
+        if #g == 0 then
+          bad(what .. ": no file matches " .. table.concat(pt) .. (table.concat(pt):find("^%-") and "; for the command's own pattern quote it: '"
+              .. table.concat(pt) .. "'" or ""))
+        end
         for _, f in ipairs(g) do argv[#argv + 1] = f ins[#argv] = true end
       elseif k == RD then
         if type(it[3]) == "number" then rd[#rd + 1] = {it[1], it[2], tostring(it[3])}
@@ -248,10 +318,16 @@ local function prepare(self)
       if not (k == RD or k == ENV) then
         after = not k and not dashdash and type(it) == "string" and #argv > 1 and (it:find("^%-%a[%w]*$") or it:find("^%-%-%a[%w-]*$")) and it or nil
         count = count + 1
-        if count == 1 then name = type(it) == "string" and it:match("[^/]*$") or (argv[1] or ""):match("[^/]*$") st.key = type(it) == "string" and name or nil end
+        if count == 1 then
+          name = type(it) == "string" and it:match("[^/]*$") or (argv[1] or ""):match("[^/]*$") st.key = type(it) == "string" and name or nil
+        end
         if guarded and WRAP[name] and not wcmd then dashdash = false end
         -- the wrapped command is there once a word is no option, assignment or number: then a later -- is the command's own
-        if WRAP[name] and count > 1 and name ~= "chroot" and not (type(it) == "string" and (it:find("^%-") or it:find("=") or it:find("^%d+%.?%d*[smhd]?$"))) and not (guarded) then wcmd = true end end
+        if WRAP[name] and count > 1 and name ~= "chroot" and not (type(it) == "string" and (it:find("^%-") or it:find("=")
+            or it:find("^%d+%.?%d*[smhd]?$"))) and not (guarded) then
+          wcmd = true
+        end
+      end
       end
     end
     if not argv[1] or argv[1] == "" then bad("the command word is empty") end
@@ -270,7 +346,13 @@ local function prepare(self)
     local cmd = st.argv[1]
     -- relative names and PATH entries count from the stage's directory: the script goes there for the lookup and back
     -- through a descriptor (its path may not be walkable); an error in between still brings it back
-    local old if st.cwd then local e old, e = vp.cwdfd() if not old then bad("cwd: the working directory cannot be held: " .. tostring(e)) end vp.chdir(st.cwd) end
+    local old
+    if st.cwd then
+      local e old, e = vp.cwdfd()
+      if not old then
+        bad("cwd: the working directory cannot be held: " .. tostring(e))
+      end vp.chdir(st.cwd)
+    end
     local rok, kind, impl, there, isdir, execok, oneword = pcall(function()
       local kind, impl = R.resolve(S, cmd, true)
       local there, isdir, execok = vp.stat(cmd), nil, true
@@ -283,7 +365,8 @@ local function prepare(self)
     S.vars.PATH = pp
     local function no(msg, code) raise{why = "launch", name = st.name, msg = msg, status = code} end
     if oneword then   -- run { $line }: a value is one word (a missing path with a blank stays "No such file")
-      raise{why = "launch", name = "'" .. cmd .. "'", msg = "not a command: a value is one word, all of its text; give the words as a list (run { $words }), or a command line to sh: run { sh -c $line }", status = 127}
+      raise{why = "launch", name = "'" .. cmd
+          .. "'", msg = "not a command: a value is one word, all of its text; give the words as a list (run { $words }), or a command line to sh: run { sh -c $line }", status = 127}
     elseif not kind then
       -- a name no command has (%s after --format=%h|%s): most likely it followed a '|' meant as text (blind test 198)
       local cut = cmd:find("^[^%w_./~%[]") and " (a '|', ';' or '&' in a word ends the command: quote the word that holds it, as 'a|b')" or ""
@@ -386,7 +469,9 @@ local function launch(self, opt)
     for _, k in ipairs{"out", "err", "w"} do if P0[k] then vp.close(P0[k]) P0[k] = nil end end reapall(P0.ids)
     -- no strand (threads or memory used up): a command failure at the script's line, which a catch takes
     if type(e) == "table" and e.k == "nostrand" then
-      raise{why = "launch", name = st[fi].name, status = 126, msg = tostring(e.msg) .. (opt.fib and not tostring(e.msg):find("refused", 1, true) and "; too many commands at once: give the tasks a lower limit, mapAsync(limit = n) or scope(limit = n)" or "")} end
+      raise{why = "launch", name = st[fi].name, status = 126, msg = tostring(e.msg) .. (opt.fib and not tostring(e.msg):find("refused", 1, true)
+          and "; too many commands at once: give the tasks a lower limit, mapAsync(limit = n) or scope(limit = n)" or "")}
+    end
     error(e, 0) end
   return P0 end
 
@@ -411,7 +496,17 @@ local function finish(P0)
       local ms = -1
       if limit then ms = math.max(0, math.ceil((limit - vp.now()) * 1000)) if ms == 0 then why = "timeout" return end end
       if P0.w and not P0.out and not P0.err then ms = limit and math.min(ms, 100) or 100 -- only feeding: notice that everybody ended
-        local live = false for i = 1, n do if not res[i] then local s, r, sg = vp.wait(P0.ids[i], true) if s then res[i] = {s, r, sg} else live = true end end end
+        local live = false
+        for i = 1, n do
+          if not res[i] then
+            local s, r, sg = vp.wait(P0.ids[i], true)
+            if s then
+              res[i] = {s, r, sg}
+            else
+              live = true
+            end
+          end
+        end
         if not live then shutw() break end end
       local r
       if fw then r = FW.wait{fds = ps, ms = ms} else r = vp.poll(ps, ms) end
@@ -428,7 +523,16 @@ local function finish(P0)
         if s then res[i] = {s, r, sg} elseif r ~= -2 and r ~= -3 then res[i] = {127} elseif limit and vp.now() >= limit then why = "timeout" return
         else FW.wait{jobs = {P0.ids[i]}, ms = limit and math.max(1, math.ceil((limit - vp.now()) * 1000)) or nil, keep = P0.nokill} end
       elseif limit then local s, r, sg = vp.wait(P0.ids[i], true)
-        if s then res[i] = {s, r, sg} elseif r ~= -2 and r ~= -3 then res[i] = {127} elseif vp.now() >= limit then why = "timeout" return else R.checksig(S) vp.sleep(0.005) end
+        if s then
+          res[i] = {s, r, sg}
+        elseif r ~= -2 and r ~= -3 then
+          res[i] = {127}
+        elseif vp.now() >= limit then
+          why = "timeout"
+          return
+        else
+          R.checksig(S) vp.sleep(0.005)
+        end
       else local s, r = R.waitfor(S, P0.ids[i]) res[i] = {s, r, S.wsig} end end end
   end)
   for _, x in ipairs{"out", "err", "w"} do if P0[x] then vp.close(P0[x]) P0[x] = nil end end
@@ -439,9 +543,15 @@ local function finish(P0)
   if why or not ok and not (P0.nokill and ctlc(e)) then reapall(left()) end
   if not ok then error(e, 0) end
   local o = {stdout = P0.hasout and table.concat(buf.out) or nil, stderr = P0.haserr and table.concat(buf.err) or nil}
-  if early then raise{why = early[3].lfail and "launch" or "redirect", name = P0.stages[early[1]].name, stage = early[1], status = early[2], msg = early[3].lfail or early[3].redir} end
+  if early then
+    raise{why = early[3].lfail and "launch" or "redirect", name = P0.stages[early[1]].name, stage = early[1], status = early[2],
+        msg = early[3].lfail or early[3].redir}
+  end
   if why then raise{why = why, name = P0.stages[n].name, status = why == "timeout" and 124 or 1, stdout = o.stdout, stderr = o.stderr,
-    msg = why == "timeout" and (P0.cleanup and budgetmsg or "timed out after " .. (P0.cmd.m.tblock or P0.cmd.m.timeout) .. " s" .. (P0.cmd.m.tblock and ", the block's budget" or "")) or "the output is larger than " .. P.capture_max .. " bytes; read it as it comes: for (line in run { … })"} end
+    msg = why == "timeout" and (P0.cleanup and budgetmsg or "timed out after " .. (P0.cmd.m.tblock or P0.cmd.m.timeout) .. " s"
+        .. (P0.cmd.m.tblock and ", the block's budget" or "")) or "the output is larger than " .. P.capture_max
+        .. " bytes; read it as it comes: for (line in run { … })"}
+  end
   local list = {}
   for i = 1, n do local s, r = res[i][1], res[i][2] r = type(r) == "table" and r or {}
     local sig = r.sig or res[i][3]
@@ -476,8 +586,11 @@ local function ownpipe(st)
 local function fail(P0, o, i, own)
   local x = o.stages[i]
   if own and x.signal == 13 and i == #o.stages and ownpipe(P0.stages[i]) then R.throw("sig", 13) end
-  raise{why = x.signal and "signal" or "exit", name = x.name, stage = i, status = x.status, signal = x.signal, stages = o.stages, stdout = o.stdout, stderr = o.stderr, note = P0.note,
-    msg = x.signal and "killed by signal " .. x.signal or "exit status " .. x.status .. (x.status == 1 and GREPS[x.name] and " (" .. x.name .. " found no line: .ok() tests for one, .allow([" .. x.name .. ": 1]) takes none as success)" or "")} end
+  raise{why = x.signal and "signal" or "exit", name = x.name, stage = i, status = x.status, signal = x.signal, stages = o.stages, stdout = o.stdout,
+      stderr = o.stderr, note = P0.note,
+    msg = x.signal and "killed by signal " .. x.signal or "exit status " .. x.status .. (x.status == 1 and GREPS[x.name] and " (" .. x.name
+        .. " found no line: .ok() tests for one, .allow([" .. x.name .. ": 1]) takes none as success)" or "")}
+  end
 -- bash's rule for Ctrl-C: the script is cancelled when a command died from it, not when the command handled it. Only
 -- for the group's INT (a terminal's, timeout's: vp.inttime's class): one sent to the script's process alone is raised
 -- by __onsignal as TERM is, and finish ends the command (spec/10)
@@ -517,7 +630,20 @@ local function execute(self, opt)
 function C:run() local P0, o = execute(self, {}) local b = failure(self, o.stages) if b then fail(P0, o, b, true) end end
 local function captured(self) local P0, o = execute(self, {out = true}) local b = failure(self, o.stages) if b then fail(P0, o, b) end return o.stdout end
 -- the trailing line ends go, CRLF ones too (a Windows file read with cat), as bash's $( ) drops the newlines
-local function trimnl(t) local n = #t while true do if t:byte(n) == 10 then n = n - 1 if t:byte(n) == 13 then n = n - 1 end else break end end return t:sub(1, n) end
+local function trimnl(t)
+  local n = #t
+  while true do
+    if t:byte(n) == 10 then
+      n = n - 1
+      if t:byte(n) == 13 then
+        n = n - 1
+      end
+    else
+      break
+    end
+  end
+  return t:sub(1, n)
+end
 P.trimnl = trimnl
 function C:text() return trimnl(captured(self)) end
 local function splitter(s, sep, crlf)              -- crlf: the default separator, where a CRLF ends a line too (Kotlin's lines())
@@ -525,7 +651,15 @@ local function splitter(s, sep, crlf)              -- crlf: the default separato
   return function() if p > n then return nil end
     local a, b = s:find(sep, p, true) local l if a then l = s:sub(p, a - 1) p = b + 1 else l = s:sub(p) p = n + 1 end
     if crlf and a and l:byte(-1) == 13 then l = l:sub(1, -2) end return l end end   -- a CR before LF; a lone one stays
-local function checksep(sep) if sep == nil then return "\n" end if type(sep) ~= "string" or sep == "" then bad("the separator must be a non-empty string") end return sep end
+local function checksep(sep)
+  if sep == nil then
+    return "\n"
+  end
+  if type(sep) ~= "string" or sep == "" then
+    bad("the separator must be a non-empty string")
+  end
+  return sep
+end
 function C:lines(sep) local crlf = sep == nil sep = checksep(sep) return splitter(captured(self), sep, crlf) end
 -- a pipeline answers as bash's pipefail does: the rightmost failed stage's status (make | tee log), not only
 -- the last one's; a signal (other than an upstream SIGPIPE) raises
@@ -545,9 +679,18 @@ function C:ok()
   if b then local x = o.stages[b]
     -- a "no" at the right does not hide trouble to its left (grep "[" | grep x): the first such stage raises
     if not x.signal and (x.status == 1 or not TROUBLE[x.name]) then local t = nil
-      for i = 1, #o.stages do local y = o.stages[i] if not y.signal and y.status > 1 and TROUBLE[y.name] and not allowed(self, i, y.status) then t = i break end end
+      for i = 1, #o.stages do
+        local y = o.stages[i]
+        if not y.signal and y.status > 1 and TROUBLE[y.name] and not allowed(self, i, y.status) then
+          t = i
+          break
+        end
+      end
       if not t then return false end b, x = t, o.stages[t] end
-    if not x.signal then P0.note = (P0.note and P0.note .. "\n" or "") .. "for " .. x.name .. " a status above 1 is trouble, not 'no', so .ok() raises; for any failure as false write .status() == 0, or take the status as an answer: .allow([" .. x.name .. ": " .. x.status .. "])" end
+    if not x.signal then
+      P0.note = (P0.note and P0.note .. "\n" or "") .. "for " .. x.name
+          .. " a status above 1 is trouble, not 'no', so .ok() raises; for any failure as false write .status() == 0, or take the status as an answer: .allow([" .. x.name .. ": " .. x.status .. "])"
+    end
     fail(P0, o, b) end
   return o.stages[#o.stages].status == 0 end
 -- the last stage's status and signal, and its stdout when out is true; nothing raises for them (a runtime that reports
@@ -607,7 +750,9 @@ latedetached = function(c)
       else all = false end end end
     if all then table.remove(l, k) end end end
 function J:detach() if self.P.cmd.m.capture then bad("a captured job cannot be detached: its output is read by text(), lines() or result()") end
-  if self.P.cmd.m.timeout then bad("a job with .timeout cannot be detached: nobody would end it; put the timeout command in the block: run { timeout 3 cmd }.start().detach()") end
+  if self.P.cmd.m.timeout then
+    bad("a job with .timeout cannot be detached: nobody would end it; put the timeout command in the block: run { timeout 3 cmd }.start().detach()")
+  end
   if self.detached then return end self.detached = true forget(self)
   local c = self.c c.detached = c.detached or {} c.detached[#c.detached + 1] = self latedetached(c) end
 -- a captured job: waits once (an error there closes the files and comes back on every later call), then reads stderr;
@@ -635,7 +780,17 @@ local function spooled(j, what, out)
     j.o = o o.stderr = slurp(j, "e") if not o.stderr then over() end end
   if out and j.o.stdout == nil then j.o.stdout = slurp(j, "o") if not j.o.stdout then over() end end
   return j.o end
-local function shown(j, quiet) if quiet then j.errshown = true end if not j.errshown then j.errshown = true if j.o.stderr ~= "" then vp.write(2, j.o.stderr) end end end   -- nothing captured is swallowed
+local function shown(j, quiet)
+  if quiet then
+    j.errshown = true
+  end
+  if not j.errshown then
+    j.errshown = true
+    if j.o.stderr ~= "" then
+      vp.write(2, j.o.stderr)
+    end
+  end
+end   -- nothing captured is swallowed
 checked = function(j, what, out) local o = spooled(j, what, out) shown(j) local b = failure(j.P.cmd, o.stages) if b then fail(j.P, o, b) end return o end
 function J:text() return trimnl(checked(self, "text", true).stdout) end
 function J:lines(sep) local crlf = sep == nil sep = checksep(sep) return splitter(checked(self, "lines", true).stdout, sep, crlf) end
@@ -666,7 +821,11 @@ function C:stream(sep)
   local function more()
     local ms
     if limit then ms = math.ceil((limit - vp.now()) * 1000)
-      if ms <= 0 then stop() raise{why = "timeout", name = P0.stages[#P0.stages].name, status = 124, msg = "timed out after " .. (self.m.tblock or self.m.timeout) .. " s" .. (self.m.tblock and ", the block's budget" or "")} end end
+      if ms <= 0 then
+        stop() raise{why = "timeout", name = P0.stages[#P0.stages].name, status = 124, msg = "timed out after " .. (self.m.tblock or self.m.timeout)
+            .. " s" .. (self.m.tblock and ", the block's budget" or "")}
+      end
+    end
     -- a wait cancelled (withTimeout, a failed sibling) or interrupted ends the stream: no pipe or child is left
     if FW and FW.active() then local ok, r = pcall(FW.wait, {fds = {{fd = P0.out}}, ms = ms}) if not ok then stop() error(r, 0) end if not r[1] then return end
     elseif limit then local r = vp.poll({{fd = P0.out}}, ms) if not r then R.checksig(R.cur) return elseif not r[1] then return end end
@@ -674,7 +833,11 @@ function C:stream(sep)
     if d == nil then R.checksig(R.cur) if e ~= "Interrupted system call" then eof = true end
     elseif d == "" then eof = true
     else buf = buf:sub(pos) .. d pos = 1
-      if #buf > P.capture_max and not buf:find(sep, 1, true) then stop() raise{why = "limit", name = P0.stages[#P0.stages].name, status = 1, msg = "a line is larger than " .. P.capture_max .. " bytes"} end end end
+      if #buf > P.capture_max and not buf:find(sep, 1, true) then
+        stop() raise{why = "limit", name = P0.stages[#P0.stages].name, status = 1, msg = "a line is larger than " .. P.capture_max .. " bytes"}
+      end
+    end
+  end
   local function nextpiece()
     if over then return nil end
     while true do
@@ -699,7 +862,9 @@ function P.glob(p) p = scalar(p, "glob: the pattern")
     elseif c == "[" then local j = p:find("]", i + 2, true) if j then plain[#plain + 1] = " " i = j + 1 else plain[#plain + 1] = c i = i + 1 end
     else plain[#plain + 1] = c i = i + 1 end end
   plain = table.concat(plain)
-  if plain:find("**", 1, true) then bad("glob: '**' is not supported (a * matches one level); for a tree: run { find dir -name '*.png' }.lines(); a literal * is \\*") end
+  if plain:find("**", 1, true) then
+    bad("glob: '**' is not supported (a * matches one level); for a tree: run { find dir -name '*.png' }.lines(); a literal * is \\*")
+  end
   if plain:find("{[^}]*,[^}]*}") then bad("glob: no brace expansion; join two globs: glob(\"*.png\") + glob(\"*.jpg\"); a literal brace is \\{") end
   -- a policy that declares look (spec/16 §9.1) is asked before the directory is read; any answer but none refuses
   if R.eventmode("look") == "ask" then local d = R.hook(R.cur, {kind = "look", path = p, op = "glob"})
@@ -714,7 +879,9 @@ function P.sleep(n) if type(n) ~= "number" or n < 0 then bad("sleep needs second
 M.env = setmetatable({}, {
   __index = function(_, k) local v = R.cur.vars[k] return v and v.x and v.v ~= nil and tostring(v.v) or nil end,
   __newindex = function(_, k, v)
-    if type(k) ~= "string" or not k:find("^[%a_][%w_]*$") then bad("env: " .. (type(k) == "string" and "'" .. k .. "'" or tostring(k)) .. " is not a variable name") end
+    if type(k) ~= "string" or not k:find("^[%a_][%w_]*$") then
+      bad("env: " .. (type(k) == "string" and "'" .. k .. "'" or tostring(k)) .. " is not a variable name")
+    end
     if v == nil then R.cur.vars[k] = nil return end
     v = scalar(v, "env." .. k) R.set(R.cur, k, v) R.cur.vars[k].x = true end,
   __pairs = function() local t = {} for k, v in pairs(R.cur.vars) do if v.x and v.v ~= nil then t[k] = tostring(v.v) end end return next, t end})
@@ -722,7 +889,13 @@ M.env = setmetatable({}, {
 -- the environment of a dsh script (lib/rt/dsh.lua builds on it) ---------------------------------
 local function out(fd)
   local f = {}
-  function f:write(...) local t = table.pack(...) for i = 1, t.n do if type(t[i]) ~= "string" and type(t[i]) ~= "number" then error("bad argument #" .. i .. " to 'write'", 2) end t[i] = tostring(t[i]) end
+  function f:write(...)
+    local t = table.pack(...)
+    for i = 1, t.n do
+      if type(t[i]) ~= "string" and type(t[i]) ~= "number" then
+        error("bad argument #" .. i .. " to 'write'", 2)
+      end t[i] = tostring(t[i])
+    end
     local ok, e = vp.write(fd, table.concat(t)) if not ok then R.checksig(R.cur) error("write error: " .. tostring(e), 2) end return f end
   function f:flush() return f end function f:setvbuf() return true end function f:close() return nil, "cannot close standard file" end return f end
 local function guard(ok, ...) if not ok and control((...)) then error((...), 0) end return ok, ... end
@@ -814,7 +987,8 @@ local function tracelines(c, er, code, name)
   local out, named, pend, pkey, pfid = {}, false, nil, nil, nil
   for _, f in ipairs(t.fr) do
     if f.gap then out[#out + 1] = "  ..." pend, pkey = nil, nil
-    elseif f.sep then out[#out + 1] = "  in the task started at " .. name .. ":" .. f.sep .. (f.never and ", never awaited" or ", awaited at:") pend, pkey = nil, nil
+  elseif f.sep then
+    out[#out + 1] = "  in the task started at " .. name .. ":" .. f.sep .. (f.never and ", never awaited" or ", awaited at:") pend, pkey = nil, nil
     elseif f[5] then out[#out + 1] = "  at " .. name .. ":" .. (pend or f[1]) pend, pkey = nil, nil
     else local key = f[2] .. "." .. f[3] .. "." .. (f[3] ~= "v" and f[6] and f[6]:sub(1, 31) or "") local nm = fns[key]
       -- a frame of the compiler's own (an if or when as a value, a try body): its line is the more exact one
@@ -858,8 +1032,12 @@ local function drainend(c, prev) local l = c.atend c.atend = prev local first
   return first end
 -- Lua's refusal to load the generated code (its limits) in dsh words; R.check (--check) says it too
 function M.loaderr(e)
-  if e:find("too many local variables", 1, true) then return (e:match("^(.-:%d+: )") or "") .. "too many names in one function (more than 200); split it into smaller functions" end
-  if e:find("registers", 1, true) then return (e:match("^(.-:%d+: )") or "") .. "this expression is too large with the names around it; move part of it into a val or a function" end
+  if e:find("too many local variables", 1, true) then
+    return (e:match("^(.-:%d+: )") or "") .. "too many names in one function (more than 200); split it into smaller functions"
+  end
+  if e:find("registers", 1, true) then
+    return (e:match("^(.-:%d+: )") or "") .. "this expression is too large with the names around it; move part of it into a val or a function"
+  end
   return e end
 function M.main(S, code, name, args, envname)
   local c = ctx() c.chunk = "@" .. name R.dirty = true
@@ -867,13 +1045,19 @@ function M.main(S, code, name, args, envname)
   -- an environment that is not audited for untrusted code (`untrusted` in its module) is refused; dsh runs in this state (level 2, spec/10-dsh.md)
   -- or, at level 3 (--untrusted=3, or the policy's R.dshlevel = 3), in a state of its own (lib/rt/dsh3.lua)
   envname = envname or "dsh"
-  if vp.untrusted() and not R.need(envname).untrusted then vp.write(2, name .. ": " .. envname .. " scripts cannot run untrusted yet (a policy is set)\n") return 2 end
+  if vp.untrusted() and not R.need(envname).untrusted then
+    vp.write(2, name .. ": " .. envname .. " scripts cannot run untrusted yet (a policy is set)\n")
+    return 2
+  end
   -- for level 3 (lib/rt/dsh3.lua)
   local X = vp.untrusted() and {J = J, W = W, PAT = PAT, K = K, opaque = {K, V, RD, ENV, MAYBE, OPTS}}
   local prevend = c.atend c.atend = {}
   if envname == "dsh" and X and select(2, vp.untrusted()) >= 3 then
     local at = code:match("%-%-dsh:onExit:(%d+)%s*$")   -- the compiler's mark: refused before the script starts, not after its mktemp
-    if at then vp.write(2, name .. ":" .. at .. ": onExit (anywhere in the script) is not available to untrusted scripts (level 3): after a signal they get no more time to run; clean up in try { } finally { } (it runs on exit(), not on a signal)\n") return 2 end
+    if at then
+      vp.write(2, name .. ":" .. at .. ": onExit (anywhere in the script) is not available to untrusted scripts (level 3): after a signal they get no more time to run; clean up in try { } finally { } (it runs on exit(), not on a signal)\n")
+      return 2
+    end
     local list = table.move(args, 1, #args, 1, {[0] = args[0]}) f, e = load(code, c.chunk, "t", {})
     if f then f = function() return R.need("dsh3").run(X, S, code, c.chunk, list, M) end end
   else f, e = load(code, c.chunk, "t", R.need(envname).environment(S, args, M)) end
@@ -887,9 +1071,22 @@ function M.main(S, code, name, args, envname)
   local dsh = envname == "dsh" and not (X and select(2, vp.untrusted()) >= 3)
   local prevexit = c.onexit c.onexit = {}
   -- a stack overflow is raised wherever the stack ran out: the script's line is the place to name
-  local ok, er = xpcall(f, function(e) if dsh and type(e) == "string" and e:find("stack overflow", 1, true) and not e:find("^" .. name:gsub("%p", "%%%0") .. ":%d+: ") then local w = where() if w then e = w .. ": stack overflow" end end
+  local ok, er = xpcall(f, function(e)
+    if dsh and type(e) == "string" and e:find("stack overflow", 1, true) and not e:find("^" .. name:gsub("%p", "%%%0") .. ":%d+: ") then
+      local w = where() if w then
+        e = w .. ": stack overflow"
+      end
+    end
     if dsh then R.need("dsh").traced(e) end return e end, table.unpack(args))
-  if c.bodyend then local l = c.bodyend c.bodyend = nil for i = #l, 1, -1 do local okb, eb = pcall(l[i], ok, er) if not okb and ok then ok, er = false, eb end end end
+  if c.bodyend then
+    local l = c.bodyend c.bodyend = nil
+    for i = #l, 1, -1 do
+      local okb, eb = pcall(l[i], ok, er)
+      if not okb and ok then
+        ok, er = false, eb
+      end
+    end
+  end
   -- the end of the script: the onExit blocks run first, so that onExit { srv.kill() }
   -- ends a server; then the jobs still running are waited for when the body came to its end (a failure counts), and
   -- killed on every other end: exit(n), an error, a signal
@@ -900,12 +1097,22 @@ function M.main(S, code, name, args, envname)
       local shown = dsh and R.need("dsh").luaerr(er, name) or er
       -- Lua's bare "not enough memory" (its handler does not run, so no line is known): the script, and the limit
       -- an account hit, else what ran out
-      if dsh and er == "not enough memory" then collectgarbage() shown = name .. ": " .. (vp.memwhy() or "not enough memory: a value grew past what the process may allocate (its address space limit, ulimit -v)") end
+      if dsh and er == "not enough memory" then
+        collectgarbage() shown = name .. ": "
+            .. (vp.memwhy() or "not enough memory: a value grew past what the process may allocate (its address space limit, ulimit -v)")
+      end
       local okm, text = pcall(tostring, shown) vp.write(2, (okm and text or "error") .. "\n")
       if envname == "dsh" then local okt, tr = pcall(tracelines, c, er, code, name) if okt and tr then vp.write(2, tr .. "\n") end end end end
   -- on exit(n), an error or a signal each job still running is ended and named, one line each
   local function killall(say) for i = #c.jobs, 1, -1 do local j = c.jobs[i]
-    if j then if say and not j.done then local st = j.P.stages and j.P.stages[1] vp.write(2, (j.where or name) .. ": the job " .. (st and st.name and "'" .. st.name .. "' " or "") .. "was still running and is ended, as the script ends\n") end j:kill() end end end
+    if j then
+      if say and not j.done then
+        local st = j.P.stages and j.P.stages[1] vp.write(2, (j.where or name) .. ": the job " .. (st and st.name and "'" .. st.name .. "' " or "")
+            .. "was still running and is ended, as the script ends\n")
+      end j:kill()
+    end
+  end
+end
   tell()
   local hs = c.onexit
   if #hs > 0 then runexit(c, hs, ok, er, name) end
@@ -923,7 +1130,13 @@ function M.main(S, code, name, args, envname)
   else killall(true) end
   if c.caps then for j in pairs(c.caps) do unspool(j.P) end c.caps = nil end   -- waited jobs whose stdout nobody read
   c.onexit = prevexit
-  do local e = drainend(c, prevend) if e ~= nil and ok then ok, er, st = false, e, 1 local okm, text = pcall(tostring, R.need("dsh").luaerr(e, name)) vp.write(2, (okm and text or "error") .. "\n") end end
+  do
+    local e = drainend(c, prevend)
+    if e ~= nil and ok then
+      ok, er, st = false, e, 1
+      local okm, text = pcall(tostring, R.need("dsh").luaerr(e, name)) vp.write(2, (okm and text or "error") .. "\n")
+    end
+  end
   restore(er)
   if ok then return 0 end
   if control(er) then error(er, 0) end
@@ -933,7 +1146,13 @@ function M.unit(S, code, name, E)
   local c = ctx() c.chunk = "@" .. name R.dirty = true
   local f, e = load(code, "@" .. name, "t", E)
   if not f then vp.write(2, e .. "\n") return false, 2 end
-  local r = table.pack(xpcall(f, function(e) if type(e) == "string" and e:find("stack overflow", 1, true) then local w = where() if w then e = w .. ": stack overflow" end end return e end))
+  local r = table.pack(xpcall(f, function(e)
+    if type(e) == "string" and e:find("stack overflow", 1, true) then
+      local w = where() if w then
+        e = w .. ": stack overflow"
+      end
+    end return e
+  end))
   if r[1] then return true, table.pack(table.unpack(r, 2, r.n)) end
   local er = r[2] if control(er) then error(er, 0) end
   er = R.need("dsh").luaerr(er, name)           -- the prompt of dsh is the one caller

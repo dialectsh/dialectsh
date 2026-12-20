@@ -1,0 +1,9 @@
+127.0.0.1 True True 1
+200 text/plain b'GET /a?b=c from 127.0.0.1 via urllib'
+201 b'PAYLOAD'
+error 404
+['"GET /a?b=c HTTP/1.1" 200 -', '"POST /up HTTP/1.1" 201 -', 'code 404, message Not Found', '"GET /missing HTTP/1.1" 404 -']
+True
+/ 200 text/html b'<p>index</p>'
+/data.txt 200 text/plain b'some text'
+['"GET / HTTP/1.1" 200 -', '"GET /data.txt HTTP/1.1" 200 -'] True

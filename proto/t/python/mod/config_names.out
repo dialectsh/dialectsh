@@ -1,0 +1,3 @@
+section names must be strings
+option keys must be strings
+['x'] []

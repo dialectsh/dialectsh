@@ -71,16 +71,18 @@ if [ "${2:-}" = --selftest ]; then
   echo "ok check selftest (pass, assertion, status, empty, crash, timeout, skip)"
   exit 0
 fi
+suite entrymatrix sh "$P"/t/entrymatrix.sh "$D"
 suite dsh sh "$P"/t/dsh/run.sh "$D"
-# the experimental python frontend (spec/20-python.md), in a development tree only; run.sh skips a release build
-if [ -f "$P/t/python/run.sh" ]; then
-  suite python sh "$P"/t/python/run.sh "$D"
-  suite python-syntax sh "$P"/t/python/syntax.sh "$D"  # the accept/reject matrix against CPython's recorded verdicts
-fi
+# the experimental python frontend (spec/20-python.md), in both builds; no CPython needed
+suite python sh "$P"/t/python/run.sh "$D"
+suite python-syntax sh "$P"/t/python/syntax.sh "$D"  # the accept/reject matrix against CPython's recorded verdicts
 suite untrusted sh "$P"/t/dsh/untrusted.sh "$D"
 suite untrusted3 sh "$P"/t/dsh/untrusted3.sh "$D"
 suite hookdemand sh "$P"/t/hookdemand.sh "$D"  # signals reach Lua busy loops (the VM poll, core/vp_hook.c)
 suite values sh "$P"/t/dsh/values.sh "$D"
+mkdir -p "$T/bash-bin" && ln -s "$D" "$T/bash-bin/bash" || exit 2
+suite bash-loop sh "$P"/t/bash/loop.sh "$T/bash-bin/bash"  # a CHLD-trap and jobs case 24 times: no crash, no lost trap
+suite crash sh "$P"/t/crash.sh "$D"  # the crash report (core/vp_crash.c); its crash cases need DSH_TESTAPPLETS=1
 suite membudget sh "$P"/t/membudget.sh "$D"
 suite release sh "$P"/t/release.sh "$D"
 suite usand sh "$P"/t/usand.sh
@@ -88,6 +90,7 @@ suite drift sh "$P"/t/drift.sh "$D"
 suite blocks "$D" --dialect lua "$P"/t/dsh/blocks.lua
 suite sanitize "$D" --dialect lua "$P"/t/dsh/sanitize.lua
 suite prompt env PROTO="$PWD" "$D" --dialect lua "$P"/t/dsh/prompt.lua
+suite sock "$D" --dialect lua "$P"/t/sock.lua  # the server and datagram sockets (core/vp_sock.c, core/vp_dgram.c), loopback only
 suite table-store "$D" --dialect lua "$P"/t/table/store.lua
 suite table-own "$D" --dialect lua "$P"/t/table/own.lua
 suite table-cross "$D" --dialect lua "$P"/t/table/xcross.lua

@@ -5,7 +5,10 @@
 -- H: src, lineof(p), fail(p, code, m, eof), span or nil, name(n, p) -> frag, expr(p) -> frag, position after '}'
 local sub, find, match = string.sub, string.find, string.match
 local M = {}
-local KEY = {} for w in ("select from where and or not null is in like glob between group by order having limit offset insert into values update set delete create table view index drop alter add column primary key unique default references join left inner outer cross on as distinct union all except intersect case when then else end exists begin commit rollback with recursive asc desc pragma integer text real blob if replace returning"):gmatch("%S+") do KEY[w] = true end
+local KEY = {}
+for w in ("select from where and or not null is in like glob between group by order having limit offset insert into values update set delete create table view index drop alter add column primary key unique default references join left inner outer cross on as distinct union all except intersect case when then else end exists begin commit rollback with recursive asc desc pragma integer text real blob if replace returning"):gmatch("%S+") do
+  KEY[w] = true
+end
 function M.new(H)
   local src, lineof, fail, span = H.src, H.lineof, H.fail, H.span
   -- a value where SQLite needs a name: after these words, or next to a '.', a bound value is a
@@ -15,7 +18,11 @@ function M.new(H)
   -- p: the '$'; e: just after the value
   local function namepos(p, e, t1)
     if t1 == "." or NAMEWORD[t1] or sub(src, e, e) == "." then
-      fail(p, "S5", "a value here stands where SQLite needs a name (a table, column or alias" .. (t1 == "by" and "; ordering by a bound value orders by a constant" or "") .. "); values are bound, never pasted into the SQL: write the name in the block") end end
+      fail(p, "S5", "a value here stands where SQLite needs a name (a table, column or alias"
+          .. (t1 == "by" and "; ordering by a bound value orders by a constant" or "")
+          .. "); values are bound, never pasted into the SQL: write the name in the block")
+    end
+  end
   -- the value is the whole of an IN list, `in ($xs)`: a list there becomes one JSON text (lib/rt/dsh.lua sqltext)
   local function inslot(e, t1, t2) return t1 == "(" and t2 == "in" and find(src, "^%s*%)", e) ~= nil end
   local function parse(p0)
@@ -33,12 +40,21 @@ function M.new(H)
       elseif c == "'" then local s0 = p p = quoted(p, "'", "string") tok("'")
         -- '%$name%': text in SQL's quotes, not a value; the host refuses it when name is the script's
         for at, n in sub(src, s0, p - 1):gmatch("()%$([%a_][%w_]*)") do parts.strays[#parts.strays + 1] = {n = n, at = s0 + at - 1, code = "S6",
-          hint = "$" .. n .. " inside SQL quotes is text, not the script's " .. n .. "; values are bound outside the quotes: '%' || $" .. n .. " || '%' (|| joins text in SQL)"} end
+          hint = "$" .. n .. " inside SQL quotes is text, not the script's " .. n .. "; values are bound outside the quotes: '%' || $" .. n
+              .. " || '%' (|| joins text in SQL)"}
+        end
       elseif c == '"' then p = quoted(p, '"', "quoted name") tok('"')
       elseif c == "`" then p = quoted(p, "`", "quoted name") tok('"')
       elseif c == "[" then p = quoted(p, "]", "quoted name") tok('"')
       elseif c == "-" and sub(src, p + 1, p + 1) == "-" then local e = find(src, "\n", p, true) or #src + 1 if span then span("comment", p, e - 1) end p = e
-      elseif c == "/" and sub(src, p + 1, p + 1) == "*" then local _, e = find(src, "*/", p + 2, true) if not e then fail(p, "S1", "unfinished comment", true) end if span then span("comment", p, e) end p = e + 1
+    elseif c == "/" and sub(src, p + 1, p + 1) == "*" then
+      local _, e = find(src, "*/", p + 2, true)
+      if not e then
+        fail(p, "S1", "unfinished comment", true)
+      end
+      if span then
+        span("comment", p, e)
+      end p = e + 1
       elseif c == "{" then depth = depth + 1 p = p + 1 tok("{")
       elseif c == "}" then if depth == 0 then flush(p - 1) return parts, p + 1 end depth = depth - 1 p = p + 1 tok("}")
       elseif c == "$" then
@@ -46,7 +62,8 @@ function M.new(H)
         if sub(src, p + 1, p + 1) == "{" then
           flush(p - 1) if span then span("interp", p, p + 1) end
           if find(src, "^%s*}", p + 2) then fail(p, "S2", "empty ${ }") end
-          local fr, e = H.expr(p + 1) namepos(p, e, t1) parts[#parts + 1] = {t = "val", frag = fr, line = lineof(p), nl = select(2, sub(src, p, e - 1):gsub("\n", "")), inl = inslot(e, t1, t2)} p = e a = p tok("$")
+          local fr, e = H.expr(p + 1) namepos(p, e, t1) parts[#parts + 1] = {t = "val", frag = fr, line = lineof(p), nl = select(2, sub(src, p,
+              e - 1):gsub("\n", "")), inl = inslot(e, t1, t2)} p = e a = p tok("$")
         elseif n then
           flush(p - 1) if span then span("var", p, p + #n, n) end namepos(p, p + 1 + #n, t1)
           parts[#parts + 1] = {t = "val", frag = H.name(n, p), line = lineof(p), inl = inslot(p + 1 + #n, t1, t2)} p = p + 1 + #n a = p tok("$")
@@ -72,11 +89,15 @@ M.block = {args = true, methods = TMETHODS, chainopts = {toTable = {"types"}, to
   named = {check = function(n) if n:find("^__") then return "a table name of sql(name = t) is no internal name" end end},
   parse = function(C, b)
     if b.named then
-      if b.args and #b.args > 0 then C.fail(b.at, "S4", "sql(db, name = t) is refused: SQL over tables runs in a fresh in-memory database, so it takes tables by name only, sql(a = t) { … }; to put a table into db write t.toSqlite(db, \"name\")") end
+      if b.args and #b.args > 0 then
+        C.fail(b.at, "S4", "sql(db, name = t) is refused: SQL over tables runs in a fresh in-memory database, so it takes tables by name only, sql(a = t) { … }; to put a table into db write t.toSqlite(db, \"name\")")
+      end
       -- SQLite ignores case in names: two tables whose names differ only in case would be one
       local low = {}
       for _, x in ipairs(b.named) do local l = x.n:lower()
-        if low[l] and low[l] ~= x.n then C.fail(b.at, "S4", "sql(" .. low[l] .. " = …, " .. x.n .. " = …): the two names are one table to SQLite, which ignores case; rename one") end
+        if low[l] and low[l] ~= x.n then
+          C.fail(b.at, "S4", "sql(" .. low[l] .. " = …, " .. x.n .. " = …): the two names are one table to SQLite, which ignores case; rename one")
+        end
         low[l] = x.n end
     elseif b.args and #b.args ~= 1 then C.fail(b.at, "S4", "sql(db) takes one database") end
     local S = M.new{src = C.src, lineof = C.lineof, fail = C.fail, span = C.span, name = C.name, expr = C.expr}
@@ -94,7 +115,10 @@ M.block = {args = true, methods = TMETHODS, chainopts = {toTable = {"types"}, to
       o = J(o, "}, " .. b.line)
     elseif #chain > 0 then
       local c = chain[1]
-      if #chain > 1 then C.fail(chain[2].at, "S4", "'." .. chain[2].n .. "' after '." .. c.n .. "()': chain it on the result, (sql(db) { … }." .. c.n .. "())." .. chain[2].n .. "(…)") end
+      if #chain > 1 then
+        C.fail(chain[2].at, "S4", "'." .. chain[2].n .. "' after '." .. c.n .. "()': chain it on the result, (sql(db) { … }." .. c.n .. "())."
+            .. chain[2].n .. "(…)")
+      end
       if #c.args > 0 then C.fail(c.at, "S4", "'." .. c.n .. "()' takes only types = …") end
       local ty
       for _, x in ipairs(c.args.named or {}) do if x.n == "types" then ty = x.f end end
@@ -120,7 +144,12 @@ M.block = {args = true, methods = TMETHODS, chainopts = {toTable = {"types"}, to
       local args = {}
       for _, a in ipairs(c.args) do args[#args + 1] = a end
       local box
-      if c.args.named then box = F(0, "__d.N(") for i, x in ipairs(c.args.named) do box = J(box, (i > 1 and ", " or "") .. q(x.n) .. ", ", x.f) end box = J(box, ")") args[#args + 1] = box end
+      if c.args.named then
+        box = F(0, "__d.N(")
+        for i, x in ipairs(c.args.named) do
+          box = J(box, (i > 1 and ", " or "") .. q(x.n) .. ", ", x.f)
+        end box = J(box, ")") args[#args + 1] = box
+      end
       local f = J(F(b.line, "__d.m("), o, ", " .. q(c.n))
       for _, a in ipairs(args) do f = J(f, ", ", a) end
       o = J(f, ")") end end

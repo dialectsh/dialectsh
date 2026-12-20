@@ -4,6 +4,12 @@
 
 ```console
 $ dialectsh-ninja [-C DIR] [-f FILE] [-j N] [-k N] [-n] [-v] [targets]
+$ cat build.ninja
+rule copy
+  command = cp $in $out
+  description = COPY $out
+build out.txt: copy in.txt
+$ echo hi > in.txt
 $ dialectsh-ninja
 [1/1] COPY out.txt
 $ dialectsh-ninja

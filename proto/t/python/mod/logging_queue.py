@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: MIT
+import queue, logging, logging.handlers, io
+q = queue.Queue()
+s = io.StringIO()
+h = logging.StreamHandler(s)
+h.setLevel(logging.WARNING)
+l = logging.handlers.QueueListener(q, h, respect_handler_level=True)
+l.start()
+logger = logging.getLogger("worker")
+logger.setLevel(10)
+logger.addHandler(logging.handlers.QueueHandler(q))
+logger.debug("ignore")
+logger.error("error %d", 3)
+l.stop()
+print(repr(s.getvalue()), q.empty())

@@ -1,0 +1,250 @@
+Decimal('-0.00') DecimalTuple(sign=1, digits=(0,), exponent=-2) -2 -Zero False
+True True False False False False False False True
+0.00 0.00 0.00 -0.00
+ -0.00 |
+f -0.00 |
+.2f -0.00 |
+e -0e-2 |
+.3E -0.000E+1 |
+.3g -0.00 |
+G -0.00 |
++.1% -0.0% |
+015,.2f -000,000,000.00 |
+*^16 *****-0.00****** |
+z.1f 0.0 |
+0 -0.0 0 (0, 1) 0
+-0
+Decimal('1E+8') DecimalTuple(sign=0, digits=(1,), exponent=8) 8 +Normal True
+False True False False False False True False False
+1E+8 -1E+8 1E+8 100E+6
+ 1E+8 |
+f 100000000 |
+.2f 100000000.00 |
+e 1e+8 |
+.3E 1.000E+8 |
+.3g 1e+8 |
+G 1E+8 |
++.1% +10000000000.0% |
+015,.2f 0,100,000,000.00 |
+*^16 ******1E+8****** |
+z.1f 100000000.0 |
+100000000 100000000.0 100000000 (100000000, 1) 100000000
+1E+8
+Decimal('0.00120') DecimalTuple(sign=0, digits=(1, 2, 0), exponent=-5) -3 +Normal True
+False True False False False False True False False
+0.00120 -0.00120 0.00120 0.00120
+ 0.00120 |
+f 0.00120 |
+.2f 0.00 |
+e 1.20e-3 |
+.3E 1.200E-3 |
+.3g 0.00120 |
+G 0.00120 |
++.1% +0.1% |
+015,.2f 0,000,000,000.00 |
+*^16 ****0.00120***** |
+z.1f 0.0 |
+0 0.0012 0 (3, 2500) 1703556815207077091
+1
+Decimal('1.235E-9') DecimalTuple(sign=0, digits=(1, 2, 3, 5), exponent=-12) -9 +Normal True
+False True False False False False True False False
+1.235E-9 -1.235E-9 1.235E-9 1.235E-9
+ 1.235E-9 |
+f 0.000000001235 |
+.2f 0.00 |
+e 1.235e-9 |
+.3E 1.235E-9 |
+.3g 1.24e-9 |
+G 1.235E-9 |
++.1% +0.0% |
+015,.2f 0,000,000,000.00 |
+*^16 ****1.235E-9**** |
+z.1f 0.0 |
+0 1.235e-09 0 (247, 200000000000) 534718801529842029
+1
+Decimal('-999999.50') DecimalTuple(sign=1, digits=(9, 9, 9, 9, 9, 9, 5, 0), exponent=-2) 5 -Normal True
+True True False False False False True False False
+999999.50 999999.50 999999.50 -999999.50
+ -999999.50 |
+f -999999.50 |
+.2f -999999.50 |
+e -9.9999950e+5 |
+.3E -1.000E+6 |
+.3g -1.00e+6 |
+G -999999.50 |
++.1% -99999950.0% |
+015,.2f -000,999,999.50 |
+*^16 ***-999999.50*** |
+z.1f -999999.5 |
+-999999 -999999.5 -1000000 (-1999999, 2) -1152921504607846975
+-1000000
+Decimal('0E+4') DecimalTuple(sign=0, digits=(0,), exponent=4) 4 +Zero False
+False True False False False False False False True
+0E+4 -0E+4 0E+4 0.00E+6
+ 0E+4 |
+f 0 |
+.2f 0.00 |
+e 0e+4 |
+.3E 0.000E+7 |
+.3g 0e+4 |
+G 0E+4 |
++.1% +0.0% |
+015,.2f 0,000,000,000.00 |
+*^16 ******0E+4****** |
+z.1f 0.0 |
+0 0.0 0 (0, 1) 0
+0E+4
+Decimal('1.0000') DecimalTuple(sign=0, digits=(1, 0, 0, 0, 0), exponent=-4) 0 +Normal True
+False True False False False False True False False
+1.0000 -1.0000 1.0000 1.0000
+ 1.0000 |
+f 1.0000 |
+.2f 1.00 |
+e 1.0000e+0 |
+.3E 1.000E+0 |
+.3g 1.00 |
+G 1.0000 |
++.1% +100.0% |
+015,.2f 0,000,000,001.00 |
+*^16 *****1.0000***** |
+z.1f 1.0 |
+1 1.0 1 (1, 1) 1
+1
+Decimal('-Infinity') DecimalTuple(sign=1, digits=(0,), exponent='F') 0 -Infinity True
+True False True False False False False False False
+Infinity Infinity Infinity -Infinity
+ -Infinity |
+f -Infinity |
+.2f -Infinity |
+e -Infinity |
+.3E -Infinity |
+.3g -Infinity |
+G -Infinity |
++.1% -Infinity% |
+015,.2f       -Infinity |
+*^16 ***-Infinity**** |
+z.1f -Infinity |
+Decimal('Infinity') DecimalTuple(sign=0, digits=(0,), exponent='F') 0 +Infinity True
+False False True False False False False False False
+Infinity -Infinity Infinity Infinity
+ Infinity |
+f Infinity |
+.2f Infinity |
+e Infinity |
+.3E Infinity |
+.3g Infinity |
+G Infinity |
++.1% +Infinity% |
+015,.2f        Infinity |
+*^16 ****Infinity**** |
+z.1f Infinity |
+Decimal('-NaN23') DecimalTuple(sign=1, digits=(2, 3), exponent='n') 0 NaN True
+True False False True False True False False False
+NaN23 NaN23 NaN23 -NaN23
+ -NaN23 |
+f -NaN23 |
+.2f -NaN23 |
+e -NaN23 |
+.3E -NaN23 |
+.3g -NaN23 |
+G -NaN23 |
++.1% -NaN23% |
+015,.2f          -NaN23 |
+*^16 *****-NaN23***** |
+z.1f -NaN23 |
+Decimal('sNaN7') DecimalTuple(sign=0, digits=(7,), exponent='N') 0 sNaN True
+False False False True True False False False False
+sNaN7 -sNaN7 sNaN7 sNaN7
+ sNaN7 |
+f sNaN7 |
+.2f sNaN7 |
+e sNaN7 |
+.3E sNaN7 |
+.3g sNaN7 |
+G sNaN7 |
++.1% +sNaN7% |
+015,.2f           sNaN7 |
+*^16 *****sNaN7****** |
+z.1f sNaN7 |
+Decimal('-1.20') DecimalTuple(sign=1, digits=(1, 2, 0), exponent=-2) 0 -Normal True
+True True False False False False True False False
+1.20 1.20 1.20 -1.20
+ -1.20 |
+f -1.20 |
+.2f -1.20 |
+e -1.20e+0 |
+.3E -1.200E+0 |
+.3g -1.20 |
+G -1.20 |
++.1% -120.0% |
+015,.2f -000,000,001.20 |
+*^16 *****-1.20****** |
+z.1f -1.2 |
+-1 -1.2 -1 (-6, 5) -1844674407370955162
+-2
+Decimal('-132') DecimalTuple(sign=1, digits=(1, 3, 2), exponent=0) 2 -Normal True
+True True False False False False True False False
+132 132 132 -132
+ -132 |
+f -132 |
+.2f -132.00 |
+e -1.32e+2 |
+.3E -1.320E+2 |
+.3g -132 |
+G -132 |
++.1% -13200.0% |
+015,.2f -000,000,132.00 |
+*^16 ******-132****** |
+z.1f -132.0 |
+-132 -132.0 -132 (-132, 1) -132
+-132
+Decimal('1') DecimalTuple(sign=0, digits=(1,), exponent=0) 0 +Normal True
+False True False False False False True False False
+1 -1 1 1
+ 1 |
+f 1 |
+.2f 1.00 |
+e 1e+0 |
+.3E 1.000E+0 |
+.3g 1 |
+G 1 |
++.1% +100.0% |
+015,.2f 0,000,000,001.00 |
+*^16 *******1******** |
+z.1f 1.0 |
+1 1.0 1 (1, 1) 1
+1
+Decimal('0.1000000000000000055511151231257827021181583404541015625') DecimalTuple(sign=0, digits=(1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 5, 5, 1, 1, 1, 5, 1, 2, 3, 1, 2, 5, 7, 8, 2, 7, 0, 2, 1, 1, 8, 1, 5, 8, 3, 4, 0, 4, 5, 4, 1, 0, 1, 5, 6, 2, 5), exponent=-55) -1 +Normal True
+False True False False False False True False False
+0.1000000000000000055511151231257827021181583404541015625 -0.1000000000000000055511151231257827021181583404541015625 0.1000000000000000055511151231257827021181583404541015625 0.1000000000000000055511151231257827021181583404541015625
+ 0.1000000000000000055511151231257827021181583404541015625 |
+f 0.1000000000000000055511151231257827021181583404541015625 |
+.2f 0.10 |
+e 1.000000000000000055511151231257827021181583404541015625e-1 |
+.3E 1.000E-1 |
+.3g 0.100 |
+G 0.1000000000000000055511151231257827021181583404541015625 |
++.1% +10.0% |
+015,.2f 0,000,000,000.10 |
+*^16 0.1000000000000000055511151231257827021181583404541015625 |
+z.1f 0.1 |
+0 0.1 0 (3602879701896397, 36028797018963968) 230584300921369408
+1
+[Decimal('1.23'), Decimal('-4.560'), Decimal('1E-8')]
+False False False True True False False
+False False True False False True False
+True True False False True True True
+False False False True True False False
+True True False False True True True
+False False True False False True False
+0.1000000000000000055511151231257827021181583404541015625 -0
+1.414213562373095048801688724 2.000000000000000000000000000
+1
+1e-7 1.4142135623730950488016887242096980785696718753769 0.69314718055994530941723212145817656807550013436026 0.30102999566398119521373889472449302676818988146211 2.7182818284590452353602874713526624977572470937000
+1E+20000 1E-20000
+1.00000E+20000 1E-20000
+1.00000E-60000 1E+60000
+1 1
+2.26168E+17 4.42150E-18
+1.00000E+1000 -1.00000
+1.5 1.00000E-17

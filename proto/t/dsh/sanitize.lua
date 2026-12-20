@@ -52,7 +52,8 @@ local NAMES = {"x", "y", "it", "end", "local", "function", "nil", "goto", "and",
   "_ENV", "_G", "__d", "__sh", "__s", "__x", "__index", "load", "require", "os", "io", "debug", "string", "self", "arg", "print", "setmetatable",
   "rawset", "getfenv", "package", "__v_end", "__h1", "__b", "__k1", "__a1", "error", "pcall", "type", "next", "_", "a_b", "ünï"}
 local STRS = {'"a"', '"]]"', '"]=]"', '"\\u0000"', '"a\\"b"', '"\\r\\n"', '"\\\\"', '"${x}"', '"${ "]]" }"', '"$y z"', '"--[["', '"\\t"',
-  '"""raw ]] "q" ${x}"""', '"%s %d"', '"\\u00e9"', '"]] .. os.exit() .. [["', "'single'", '"${__d}"', '"${ _ENV }"', '"\\" .. os.exit() .. \\""', '"\\"); os.exit(); (\\""'}
+  '"""raw ]] "q" ${x}"""', '"%s %d"', '"\\u00e9"', '"]] .. os.exit() .. [["', "'single'", '"${__d}"', '"${ _ENV }"', '"\\" .. os.exit() .. \\""',
+      '"\\"); os.exit(); (\\""'}
 local NUMS = {"0", "1", "-1", "9223372036854775807", "0x10", "1.5e3", "2.5", "1_000"}
 local MEMBERS = {"size", "length", "add", "keys", "map", "filter", "end", "_ENV", "__index", "toJson", "copy", "nope", "x"}
 local depth = 0
@@ -120,11 +121,18 @@ local BAD, compiled, refused = 0, 0, 0
 local function bad(what, src, detail) BAD = BAD + 1 if BAD <= 10 then print("BAD " .. what .. ": " .. detail) print(src) print("----") end end
 local function check(src, how, code_or_err, ok)
   if not ok then
-    if type(code_or_err) ~= "table" or (code_or_err.m == nil and code_or_err.msg == nil) then bad("compiler error (" .. how .. ")", src, tostring(code_or_err)) end
+    if type(code_or_err) ~= "table" or (code_or_err.m == nil and code_or_err.msg == nil) then
+      bad("compiler error (" .. how .. ")", src, tostring(code_or_err))
+    end
     refused = refused + 1 return end
   compiled = compiled + 1
   local free, e = freenames(code_or_err)
-  if not free then if not (e:find("too many local", 1, true) or e:find("registers", 1, true) or e:find("upvalues", 1, true)) then bad("Lua that does not load (" .. how .. ")", src, e .. "\n" .. code_or_err) end return end
+  if not free then
+    if not (e:find("too many local", 1, true) or e:find("registers", 1, true) or e:find("upvalues", 1, true)) then
+      bad("Lua that does not load (" .. how .. ")", src, e .. "\n" .. code_or_err)
+    end
+    return
+  end
   for n in pairs(free) do if not ALLOWED[n] then bad("free name '" .. tostring(n) .. "' (" .. how .. ")", src, code_or_err) end end
   if #e > 0 then bad(e[1] .. " (" .. how .. ")", src, code_or_err) end end
 local sesnames = {x = "var", y = "val", f = "fun"}

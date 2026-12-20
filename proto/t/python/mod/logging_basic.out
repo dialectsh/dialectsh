@@ -1,0 +1,8 @@
+root 20
+True
+'INFO:root:hello test\nWARNING:a.b:warn\nDEBUG:a.b:val=4\n'
+'INFO:root:hello test\nWARNING:a.b:warn\nDEBUG:a.b:val=4\na.b 42 ERROR failed\n'
+[] 'INFO:root:hello test\nWARNING:a.b:warn\nDEBUG:a.b:val=4\na.b 42 ERROR failed\n'
+True
+x a.py a msg arg
+True

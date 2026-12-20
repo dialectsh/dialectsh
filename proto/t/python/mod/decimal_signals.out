@@ -1,0 +1,103 @@
+InvalidOperation [<class 'decimal.ConversionSyntax'>]
+DivisionByZero [<class 'decimal.DivisionByZero'>]
+InvalidOperation [<class 'decimal.DivisionUndefined'>]
+Overflow [<class 'decimal.Overflow'>]
+InvalidOperation [<class 'decimal.InvalidOperation'>]
+Context(prec=4, rounding=ROUND_HALF_EVEN, Emin=-2, Emax=2, capitals=1, clamp=0, flags=[InvalidOperation, DivisionByZero, Inexact, Overflow, Rounded], traps=[InvalidOperation, DivisionByZero, Overflow])
+True True
+float trapped
+-5 -1 1.235 0.1000
+5 0.1429 1.414 0.04
+-NaN1 -NaN1 -NaN1 0 -NaN1 -NaN1 -NaN1 -NaN1 -NaN1 -NaN1 -NaN1 -NaN1 -NaN1 False False
+-NaN1 -Infinity -NaN1 -1 -Infinity -Infinity -NaN1 -NaN1 -NaN1 -NaN1 -NaN1 -NaN1 -NaN1 False False
+-NaN1 -0.0 -NaN1 -1 -0.0 -0.0 -NaN1 -NaN1 -NaN1 -NaN1 -NaN1 -NaN1 -NaN1 False False
+-NaN1 0 -NaN1 -1 0 0 -NaN1 -NaN1 -NaN1 -NaN1 -NaN1 -NaN1 -NaN1 False False
+-NaN1 1.00 -NaN1 -1 1.00 1.00 -NaN1 -NaN1 -NaN1 -NaN1 -NaN1 -NaN1 -NaN1 False False
+-NaN1 1 -NaN1 -1 1 1 -NaN1 -NaN1 -NaN1 -NaN1 -NaN1 -NaN1 -NaN1 False False
+-NaN1 Infinity -NaN1 -1 Infinity Infinity -NaN1 -NaN1 -NaN1 -NaN1 -NaN1 -NaN1 -NaN1 False False
+-NaN1 NaN2 -NaN1 -1 -NaN1 -NaN1 -NaN1 -NaN1 -NaN1 -NaN1 -NaN1 -NaN1 -NaN1 False False
+-NaN1 sNaN7 NaN7 -1 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 False False
+-Infinity -NaN1 -NaN1 1 -Infinity -Infinity -NaN1 -NaN1 -NaN1 -NaN1 -NaN1 -NaN1 -NaN1 False False
+-Infinity -Infinity 0 0 -Infinity -Infinity -Infinity Infinity NaN NaN NaN NaN -Infinity True False
+-Infinity -0.0 -1 -1 -Infinity -0.0 -Infinity NaN Infinity Infinity NaN 1 NaN False True
+-Infinity 0 -1 -1 -Infinity 0 -Infinity NaN -Infinity -Infinity NaN 1 NaN False True
+-Infinity 1.00 -1 -1 -Infinity 1.00 -Infinity -Infinity -Infinity -Infinity NaN -Infinity NaN False True
+-Infinity 1 -1 -1 -Infinity 1 -Infinity -Infinity -Infinity -Infinity NaN -Infinity NaN False True
+-Infinity Infinity -1 -1 -Infinity Infinity NaN -Infinity NaN NaN NaN NaN -Infinity False True
+-Infinity NaN2 NaN2 -1 -Infinity -Infinity NaN2 NaN2 NaN2 NaN2 NaN2 NaN2 NaN2 False False
+-Infinity sNaN7 NaN7 -1 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 False False
+-0.0 -NaN1 -NaN1 1 -0.0 -0.0 -NaN1 -NaN1 -NaN1 -NaN1 -NaN1 -NaN1 -NaN1 False False
+-0.0 -Infinity 1 1 -Infinity -0.0 -Infinity NaN 0.00000 0 -0.0 Infinity NaN False False
+-0.0 -0.0 0 0 -0.0 -0.0 -0.0 0.00 NaN NaN NaN NaN -0.0 True False
+-0.0 0 0 -1 -0.0 0 0.0 -0.0 NaN NaN NaN NaN -0 True False
+-0.0 1.00 -1 -1 -0.0 1.00 1.00 -0.000 -0E+1 -0 -0.00 -0 -0.00 False True
+-0.0 1 -1 -1 -0.0 1 1.0 -0.0 -0.0 -0 -0.0 -0 -0 False True
+-0.0 Infinity -1 -1 -0.0 Infinity Infinity NaN -0.00000 -0 -0.0 0 NaN False True
+-0.0 NaN2 NaN2 -1 -0.0 -0.0 NaN2 NaN2 NaN2 NaN2 NaN2 NaN2 NaN2 False False
+-0.0 sNaN7 NaN7 -1 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 False False
+0 -NaN1 -NaN1 1 0 0 -NaN1 -NaN1 -NaN1 -NaN1 -NaN1 -NaN1 -NaN1 False False
+0 -Infinity 1 1 -Infinity 0 -Infinity NaN -0.00000 -0 0 Infinity NaN False False
+0 -0.0 0 1 -0.0 0 0.0 -0.0 NaN NaN NaN NaN 0.0 True False
+0 0 0 0 0 0 0 0 NaN NaN NaN NaN 0 True False
+0 1.00 -1 -1 0 1.00 1.00 0.00 0E+2 0 0.00 0 0.00 False True
+0 1 -1 -1 0 1 1 0 0 0 0 0 0 False True
+0 Infinity -1 -1 0 Infinity Infinity NaN 0.00000 0 0 0 NaN False True
+0 NaN2 NaN2 -1 0 0 NaN2 NaN2 NaN2 NaN2 NaN2 NaN2 NaN2 False False
+0 sNaN7 NaN7 -1 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 False False
+1.00 -NaN1 -NaN1 1 1.00 1.00 -NaN1 -NaN1 -NaN1 -NaN1 -NaN1 -NaN1 -NaN1 False False
+1.00 -Infinity 1 1 -Infinity 1.00 -Infinity -Infinity -0.00000 -0 1.00 1.000 NaN False False
+1.00 -0.0 1 1 -0.0 1.00 1.00 -0.000 -Infinity -Infinity NaN 1 1.0 False False
+1.00 0 1 1 0 1.00 1.00 0.00 Infinity Infinity NaN 1 1 False False
+1.00 1.00 0 0 1.00 1.00 2.00 1.000 1 1 0.00 1.00 1.00 True False
+1.00 1 0 -1 1.00 1 2.00 1.00 1.00 1 0.00 1.00 1 True False
+1.00 Infinity -1 -1 1.00 Infinity Infinity Infinity 0.00000 0 1.00 1.000 NaN False True
+1.00 NaN2 NaN2 -1 1.00 1.00 NaN2 NaN2 NaN2 NaN2 NaN2 NaN2 NaN2 False False
+1.00 sNaN7 NaN7 -1 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 False False
+1 -NaN1 -NaN1 1 1 1 -NaN1 -NaN1 -NaN1 -NaN1 -NaN1 -NaN1 -NaN1 False False
+1 -Infinity 1 1 -Infinity 1 -Infinity -Infinity -0.00000 -0 1 1.000 NaN False False
+1 -0.0 1 1 -0.0 1 1.0 -0.0 -Infinity -Infinity NaN 1 1.0 False False
+1 0 1 1 0 1 1 0 Infinity Infinity NaN 1 1 False False
+1 1.00 0 1 1.00 1 2.00 1.00 1 1 0.00 1 1.00 True False
+1 1 0 0 1 1 2 1 1 1 0 1 1 True False
+1 Infinity -1 -1 1 Infinity Infinity Infinity 0.00000 0 1 1.000 NaN False True
+1 NaN2 NaN2 -1 1 1 NaN2 NaN2 NaN2 NaN2 NaN2 NaN2 NaN2 False False
+1 sNaN7 NaN7 -1 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 False False
+Infinity -NaN1 -NaN1 1 Infinity Infinity -NaN1 -NaN1 -NaN1 -NaN1 -NaN1 -NaN1 -NaN1 False False
+Infinity -Infinity 1 1 -Infinity Infinity NaN -Infinity NaN NaN NaN 0 Infinity False False
+Infinity -0.0 1 1 -0.0 Infinity Infinity NaN -Infinity -Infinity NaN 1 NaN False False
+Infinity 0 1 1 0 Infinity Infinity NaN Infinity Infinity NaN 1 NaN False False
+Infinity 1.00 1 1 1.00 Infinity Infinity Infinity Infinity Infinity NaN Infinity NaN False False
+Infinity 1 1 1 1 Infinity Infinity Infinity Infinity Infinity NaN Infinity NaN False False
+Infinity Infinity 0 0 Infinity Infinity Infinity Infinity NaN NaN NaN Infinity Infinity True False
+Infinity NaN2 NaN2 -1 Infinity Infinity NaN2 NaN2 NaN2 NaN2 NaN2 NaN2 NaN2 False False
+Infinity sNaN7 NaN7 -1 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 False False
+NaN2 -NaN1 NaN2 1 NaN2 NaN2 NaN2 NaN2 NaN2 NaN2 NaN2 NaN2 NaN2 False False
+NaN2 -Infinity NaN2 1 -Infinity -Infinity NaN2 NaN2 NaN2 NaN2 NaN2 NaN2 NaN2 False False
+NaN2 -0.0 NaN2 1 -0.0 -0.0 NaN2 NaN2 NaN2 NaN2 NaN2 NaN2 NaN2 False False
+NaN2 0 NaN2 1 0 0 NaN2 NaN2 NaN2 NaN2 NaN2 NaN2 NaN2 False False
+NaN2 1.00 NaN2 1 1.00 1.00 NaN2 NaN2 NaN2 NaN2 NaN2 NaN2 NaN2 False False
+NaN2 1 NaN2 1 1 1 NaN2 NaN2 NaN2 NaN2 NaN2 NaN2 NaN2 False False
+NaN2 Infinity NaN2 1 Infinity Infinity NaN2 NaN2 NaN2 NaN2 NaN2 NaN2 NaN2 False False
+NaN2 NaN2 NaN2 0 NaN2 NaN2 NaN2 NaN2 NaN2 NaN2 NaN2 NaN2 NaN2 False False
+NaN2 sNaN7 NaN7 1 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 False False
+sNaN7 -NaN1 NaN7 1 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 False False
+sNaN7 -Infinity NaN7 1 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 False False
+sNaN7 -0.0 NaN7 1 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 False False
+sNaN7 0 NaN7 1 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 False False
+sNaN7 1.00 NaN7 1 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 False False
+sNaN7 1 NaN7 1 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 False False
+sNaN7 Infinity NaN7 1 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 False False
+sNaN7 NaN2 NaN7 -1 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 False False
+sNaN7 sNaN7 NaN7 0 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 NaN7 False False
+Context(prec=4, rounding=ROUND_HALF_EVEN, Emin=-2, Emax=2, capitals=1, clamp=0, flags=[InvalidOperation], traps=[])
+Context(prec=4, rounding=ROUND_HALF_EVEN, Emin=-2, Emax=2, capitals=1, clamp=0, flags=[InvalidOperation, DivisionByZero, Inexact, Overflow, Rounded], traps=[InvalidOperation, DivisionByZero, Overflow])
+True
+False
+True
+False
+True
+TypeError False
+TypeError False
+TypeError False
+ValueError False
+(Decimal('Infinity'), Decimal('NaN')) Context(prec=28, rounding=ROUND_HALF_EVEN, Emin=-999999, Emax=999999, capitals=1, clamp=0, flags=[DivisionByZero, InvalidOperation], traps=[])

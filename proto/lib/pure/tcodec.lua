@@ -256,7 +256,12 @@ return function(T)
         if cv then
           local s = f[j]
           if s == "" then f[j] = nil
-          else local v = cv(s) if v == nil then fail("celltype", "line " .. lineof() .. ", column " .. cols[j] .. ": '" .. s .. "' is not " .. (types[j] == "int" and "an int" or "a " .. types[j])) end f[j] = v end
+        else
+          local v = cv(s)
+          if v == nil then
+            fail("celltype", "line " .. lineof() .. ", column " .. cols[j] .. ": '" .. s .. "' is not " .. (types[j] == "int" and "an int" or "a " .. types[j]))
+          end f[j] = v
+        end
         elseif inf then f[j] = infer(f[j]) end
       end
       return f
@@ -282,7 +287,20 @@ return function(T)
     list = function() return {t = "list", n = 0} end,
     push = function(l, v) local n = l.n + 1 l.n = n l[n] = v end,
     map = function() return {t = "rec", k = {}, v = {}} end,
-    put = function(m, k, v) if m.v[k] == nil then local had = false for _, x in ipairs(m.k) do if x == k then had = true break end end if not had then m.k[#m.k + 1] = k end end m.v[k] = v end,
+    put = function(m, k, v)
+      if m.v[k] == nil then
+        local had = false
+        for _, x in ipairs(m.k) do
+          if x == k then
+            had = true
+            break
+          end
+        end
+        if not had then
+          m.k[#m.k + 1] = k
+        end
+      end m.v[k] = v
+    end,
     null = nil,
     num = function(t) local i = tonumber(t) if math.type(i) == "integer" then return i end return i + 0.0 end,
     -- a row is an object (level 1), so a cell's own levels start at 2; the store's cap (S.DEPTH levels) holds as it is read
@@ -297,10 +315,23 @@ return function(T)
     local function nextline()
       while true do
         local e = find(buf, "\n", p, true)
-        if e then local l = sub(buf, p, e - 1) p = e + 1 line = line + 1 if #l > S.MAXSTR then fail("linesize", "line " .. line .. " is longer than " .. S.MAXSTR .. " bytes") end if find(l, "%S") then return l end
+        if e then
+          local l = sub(buf, p, e - 1) p = e + 1 line = line + 1
+          if #l > S.MAXSTR then
+            fail("linesize", "line " .. line .. " is longer than " .. S.MAXSTR .. " bytes")
+          end
+          if find(l, "%S") then
+            return l
+          end
         elseif eof then
           if p > #buf then return nil end
-          local l = sub(buf, p) p = #buf + 1 line = line + 1 if #l > S.MAXSTR then fail("linesize", "line " .. line .. " is longer than " .. S.MAXSTR .. " bytes") end if find(l, "%S") then return l end
+          local l = sub(buf, p) p = #buf + 1 line = line + 1
+          if #l > S.MAXSTR then
+            fail("linesize", "line " .. line .. " is longer than " .. S.MAXSTR .. " bytes")
+          end
+          if find(l, "%S") then
+            return l
+          end
         else
           local b = rd()
           if b == nil then eof = true else
@@ -327,7 +358,10 @@ return function(T)
       local o = {} for j = 1, w do o[j] = M end
       for _, k in ipairs(r.k) do
         local j = idx[k]
-        if not j then fail("jsonkey", "line " .. line .. " has the key '" .. k .. "', which the first row did not have; give every column with columns = (or read the whole file into a Table)") end
+        if not j then
+          fail("jsonkey", "line " .. line .. " has the key '" .. k
+              .. "', which the first row did not have; give every column with columns = (or read the whole file into a Table)")
+        end
         o[j] = r.v[k]
       end
       return o
@@ -385,7 +419,16 @@ return function(T)
   -- bytes, text that is not UTF-8 (a value or a key), nesting past S.DEPTH levels (d: the cell's own level, 0)
   local function jbad(v, d)
     local t = type(v)
-    if t == "number" then if v ~= v then return "NaN" elseif v == math.huge then return "Infinity" elseif v == -math.huge then return "-Infinity" end return nil end
+    if t == "number" then
+      if v ~= v then
+        return "NaN"
+      elseif v == math.huge then
+        return "Infinity"
+      elseif v == -math.huge then
+        return "-Infinity"
+      end
+      return nil
+    end
     if t == "string" then if not utf8.len(v) then return "text that is not UTF-8" end return nil end
     if t ~= "table" then return nil end
     local k = v.t
@@ -393,7 +436,16 @@ return function(T)
     if k ~= "rec" and k ~= "list" then return nil end
     d = d or 0
     if d >= S.DEPTH then return "a cell nests deeper than " .. S.DEPTH .. " levels" end
-    if k == "rec" then for _, kk in ipairs(v.k) do if not utf8.len(kk) then return "a key that is not UTF-8" end local e = jbad(v.v[kk], d + 1) if e then return e end end
+    if k == "rec" then
+      for _, kk in ipairs(v.k) do
+        if not utf8.len(kk) then
+          return "a key that is not UTF-8"
+        end
+        local e = jbad(v.v[kk], d + 1)
+        if e then
+          return e
+        end
+      end
     else for i = 1, v.n do local e = jbad(v[i], d + 1) if e then return e end end end
     return nil
   end
@@ -409,7 +461,13 @@ return function(T)
           local o = {}
           for i = 1, c.n do
             local r = c[i] local k, v = {}, {}
-            for j = 1, s.n do local x = r[j] if x ~= S.MISSING then k[#k + 1] = s.cols[j] local ty = s.types[j] v[s.cols[j]] = (ty == "bytes" and type(x) == "string") and {t = "bin", s = x} or x end end
+            for j = 1, s.n do
+              local x = r[j]
+              if x ~= S.MISSING then
+                k[#k + 1] = s.cols[j]
+                local ty = s.types[j] v[s.cols[j]] = (ty == "bytes" and type(x) == "string") and {t = "bin", s = x} or x
+              end
+            end
             local ok2, t = pcall(J.encode, {t = "rec", k = k, v = v}, jkind)
             if not ok2 then fail("json", type(t) == "table" and t.m or tostring(t)) end
             o[i] = t
@@ -447,7 +505,11 @@ return function(T)
   function C.text(kind, x, opts, max)
     max = max or S.MAXSTR
     local o, n = {}, 0
-    C.write(kind, x, function(t) n = n + #t if n > max then fail("textsize", "the text would be longer than " .. max .. " bytes; write it to a file") end o[#o + 1] = t end, opts)
+    C.write(kind, x, function(t)
+      n = n + #t if n > max then
+        fail("textsize", "the text would be longer than " .. max .. " bytes; write it to a file")
+      end o[#o + 1] = t
+    end, opts)
     return concat(o)
   end
   -- from text: C.fromtext(kind, s, opts) -> a Table

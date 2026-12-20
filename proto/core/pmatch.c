@@ -1,385 +1,590 @@
 // SPDX-License-Identifier: MIT
-// pmatch.c - shell pattern matching with ksh extended patterns, as glibc's fnmatch(3) with FNM_EXTMATCH does it,
-// for a C library without that flag (musl). vp.c uses it there, or anywhere when built with -DDSH_OWN_FNMATCH=1. MIT
+// pmatch.c - shell pattern matching with ksh extended patterns, read as glibc's fnmatch(3) with FNM_EXTMATCH and
+// bash's own matcher read them. vp_match.c uses it for every pattern with an extended group (glibc's recursion
+// overflows the stack on a long string: *(a) over some thousands of characters), and for all patterns where the C
+// library has no FNM_EXTMATCH (musl) or with -DDSH_OWN_FNMATCH=1. MIT
 // Characters are UTF-8 sequences when the thread's locale is a multibyte one and both strings are valid in it
 // (glibc does the same: an invalid string is matched by bytes). Ranges compare code points.
-#ifndef _GNU_SOURCE
-#define _GNU_SOURCE
-#endif
-#include <fnmatch.h>
-#include <stdlib.h>
-#include <string.h>
-#include <wchar.h>
-#include <wctype.h>
-#include <ctype.h>
-#include "pmatch.h"
+//
+// How: the pattern is compiled into a graph of nodes (pmatch_cc.c) and the string is read once, from left to right,
+// with the set of nodes reached so far (a Thompson simulation): time is the string's length times the pattern's
+// size, and neither the stack nor the heap grows with the string. A !( ) group is a watcher: the alternatives run
+// alongside from where the group began, and wherever none of them has just matched, the rest of the pattern may go
+// on. Equal watchers are kept once. A pattern nested too deeply, or one that needs too much memory or work, is an
+// error (-1, dsh_fnmatch_why() says which), never a crash and never a quiet "no match".
+#include <pthread.h>
+#include "pmatch_int.h"
 
-// depth: the matcher's recursion (a group, a star's rest), bounded so that a pattern made of thousands of nested
-// groups or stars is no match rather than the end of the stack
-typedef struct {
-  int fl, mb, depth;
-} Pm;
-#ifndef PMDEPTH
-#define PMDEPTH 10000
-#endif
-// one character at *s (before e): its code, and *s moves past it
-static int ch(const Pm *m, const char **s, const char *e) {
-  const unsigned char *u = (const unsigned char *)*s;
-  if (!m->mb || *u < 128) {
-    (*s)++;
-    return *u;
-  }
-  wchar_t w;
-  mbstate_t st;
-  memset(&st, 0, sizeof st);
-  size_t n = mbrtowc(&w, *s, (size_t)(e - *s), &st);
-  if (n == (size_t)-1 || n == (size_t)-2 || n == 0) {
-    (*s)++;
-    return *u;
-  }
-  *s += n;
-  return (int)w;
-}
-static int lower(const Pm *m, int c) {
-  return m->mb ? (int)towlower((wint_t)c) : c < 128 ? tolower(c) : c;
-}
-static int upper(const Pm *m, int c) {
-  return m->mb ? (int)towupper((wint_t)c) : c < 128 ? toupper(c) : c;
-}
-static int same(const Pm *m, int a, int b) {
-  return a == b || ((m->fl & FNM_CASEFOLD) && lower(m, a) == lower(m, b));
+static __thread const char *why;
+const char *dsh_fnmatch_why(void) {
+  return why ? why : "pattern error";
 }
 // a leading period that must be matched by a period in the pattern
-static int guarded(const Pm *m, const char *s, const char *s0) {
-  return (m->fl & FNM_PERIOD) && *s == '.' && (s == s0 || ((m->fl & FNM_PATHNAME) && s[-1] == '/'));
+static int guarded(const Pm *m, const char *s, size_t k) {
+  return (m->fl & FNM_PERIOD) && s[k] == '.' && (k == 0 || ((m->fl & FNM_PATHNAME) && s[k - 1] == '/'));
 }
-static int inclass(const Pm *m, const char *name, size_t n, int c) {
-  char b[16];
-  if (n >= sizeof b)
-    return 0;
-  memcpy(b, name, n);
-  b[n] = 0;
-  wctype_t t = wctype(b);
-  if (!t)
-    return 0;
-  // a lone byte above 127 is no character of any class (glibc, matching by bytes in a UTF-8 locale)
-  if (!m->mb && c >= 128 && MB_CUR_MAX > 1)
-    return 0;
-  return iswctype((wint_t)c, t) != 0;
+
+// The run. An item set is the threads (node and pending level, one int: node * K + pending + 1) and the watchers
+// reached at one place in the string. A watcher is a !( ) group's node, the pending level of the thread that
+// entered it, and the set its alternatives have reached (interned, so that equal watchers and sets are one id).
+typedef struct {
+  int g, pend, set;
+} Watch;
+typedef struct {
+  size_t off;
+  int nt, nw, sub;
+} Set;
+typedef struct {
+  int *v;
+  int n, cap;
+} Vec;
+typedef struct {
+  int *stamp, *wstamp, gen, wcap;
+  Vec work, th, wa, seedt, seedw;
+} Depth;
+typedef struct {
+  Prog *P;
+  const char *s;
+  size_t n;
+  int K, B;
+  Depth *dp[PMDEPTH + 2];
+  Watch *w;
+  int nw, wcap, *wh, whcap;
+  Set *st;
+  int nst, stcap, *sh, shcap;
+  int *pool;
+  size_t npool, poolcap;
+  int *memo, *memopos, memocap, pos;
+  size_t stampbytes;
+  long long work, budget;
+  int err;
+  Vec curt, curw;
+} Run;
+
+static int fail(Run *R, const char *w) {
+  if (!R->err)
+    why = w;
+  R->err = 1;
+  return -1;
 }
-// the end of the bracket expression at p ('['), or 0 when it has no ']'
-static const char *brend(const Pm *m, const char *p, const char *pe) {
-  const char *q = p + 1;
-  if (q < pe && (*q == '!' || *q == '^'))
-    q++;
-  if (q < pe && *q == ']')
-    q++;
-  while (q < pe && *q != ']') {
-    if (*q == '[' && q + 1 < pe && (q[1] == ':' || q[1] == '=' || q[1] == '.')) {
-      const char *k = q + 2;
-      while (k + 1 < pe && !(k[0] == q[1] && k[1] == ']'))
-        k++;
-      if (k + 1 < pe) {
-        q = k + 2;
-        continue;
-      }
-    }
-    if (*q == '\\' && !(m->fl & FNM_NOESCAPE) && q + 1 < pe)
-      q++;
-    q++;
+static int vpush(Run *R, Vec *v, int x) {
+  if (v->n == v->cap) {
+    int nc = v->cap ? v->cap * 2 : 16;
+    int *q = realloc(v->v, (size_t)nc * sizeof *q);
+    if (!q)
+      return fail(R, "out of memory");
+    v->v = q;
+    v->cap = nc;
   }
-  return q < pe ? q : 0;
-}
-// does the bracket expression p..e (e at its ']') take c?
-static int bracket(const Pm *m, const char *p, const char *e, int c) {
-  const char *q = p + 1;
-  int neg = 0, hit = 0;
-  if (*q == '!' || *q == '^') {
-    neg = 1;
-    q++;
-  }
-  int first = 1;
-  while (q < e) {
-    int lo;
-    if (*q == '[' && q + 1 < e && (q[1] == ':' || q[1] == '=' || q[1] == '.')) {
-      const char *k = q + 2;
-      while (k + 1 < e + 1 && !(k[0] == q[1] && k[1] == ']'))
-        k++;
-      if (q[1] == ':') {
-        if (inclass(m, q + 2, (size_t)(k - q - 2), c))
-          hit = 1;
-        q = k + 2;
-        first = 0;
-        continue;
-      }
-      // [=c=] and [.c.]: that one character
-      const char *x = q + 2;
-      lo = ch(m, &x, k);
-      q = k + 2;
-    } else {
-      if (*q == ']' && !first)
-        break;
-      if (*q == '\\' && !(m->fl & FNM_NOESCAPE) && q + 1 < e)
-        q++;
-      lo = ch(m, &q, e);
-    }
-    first = 0;
-    if (q + 1 < e && *q == '-' && q[1] != ']') {
-      q++;
-      int hi;
-      if (*q == '[' && q + 1 < e && (q[1] == '=' || q[1] == '.')) {
-        const char *k = q + 2;
-        while (k + 1 < e + 1 && !(k[0] == q[1] && k[1] == ']'))
-          k++;
-        const char *x = q + 2;
-        hi = ch(m, &x, k);
-        q = k + 2;
-      } else {
-        if (*q == '\\' && !(m->fl & FNM_NOESCAPE) && q + 1 < e)
-          q++;
-        hi = ch(m, &q, e);
-      }
-      if ((lo <= c && c <= hi) || ((m->fl & FNM_CASEFOLD) && ((lo <= lower(m, c) && lower(m, c) <= hi) ||
-                                                              (lo <= upper(m, c) && upper(m, c) <= hi))))
-        hit = 1;
-    } else if (same(m, lo, c))
-      hit = 1;
-  }
-  return hit != neg;
-}
-// a group is scanned as glibc scans it: a bracket runs to the first ']' (classes and backslashes are not looked
-// at), only a ( after one of ?*+@! nests, and | separates at the group's own level. bash.lua writes patterns so
-// (egesc). Returns the ')' that closes the group whose '(' is at p, or 0
-// (a count of the groups open inside it, not a recursion: any depth of nesting)
-static const char *grend(const char *p, const char *pe) {
-  size_t d = 0;
-  for (const char *q = p + 1; q < pe; q++) {
-    if (*q == '[') {
-      q++;
-      if (q < pe && (*q == '!' || *q == '^'))
-        q++;
-      if (q < pe && *q == ']')
-        q++;
-      while (q < pe && *q != ']')
-        q++;
-      if (q >= pe)
-        return 0;
-    } else if (strchr("?*+@!", *q) && q + 1 < pe && q[1] == '(') {
-      d++;
-      q++;
-    } else if (*q == ')') {
-      if (!d)
-        return q;
-      d--;
-    }
-  }
+  v->v[v->n++] = x;
   return 0;
 }
-static int pm1(Pm *m, const char *p, const char *pe, const char *s, const char *se, const char *s0);
-// pm: does p..pe take s..se whole (pm1's "no, nor from any later start" is a no here)
-static int pm(Pm *m, const char *p, const char *pe, const char *s, const char *se, const char *s0) {
-  if (m->depth >= PMDEPTH)
+static Depth *depth(Run *R, int d) {
+  if (d > PMDEPTH + 1) {
+    fail(R, "extended pattern nested too deeply");
     return 0;
-  m->depth++;
-  int r = pm1(m, p, pe, s, se, s0);
-  m->depth--;
-  return r > 0;
-}
-// does one of the |-separated patterns in a..b (inside a group) take s..se whole?
-static int alts(Pm *m, const char *a, const char *b, const char *s, const char *se, const char *s0) {
-  const char *x = a;
-  for (const char *q = a; q <= b; q++) {
-    if (q == b || *q == '|') {
-      if (pm(m, x, q, s, se, s0))
-        return 1;
-      x = q + 1;
-      continue;
-    }
-    if (*q == '[') {
-      q++;
-      if (q < b && (*q == '!' || *q == '^'))
-        q++;
-      if (q < b && *q == ']')
-        q++;
-      while (q < b && *q != ']')
-        q++;
-    } else if (strchr("?*+@!", *q) && q + 1 < b && q[1] == '(')
-      q = grend(q + 1, b);
   }
-  return 0;
+  if (!R->dp[d]) {
+    // (a table of every thread state per depth of !( ) groups: their sum is bounded too, or a deep nesting over a
+    // long pattern would hold gigabytes of address space, kept with the pattern in the thread's cache)
+    size_t nk = (size_t)R->P->nn * (size_t)R->K;
+    if (R->stampbytes + (nk ? nk : 1) * sizeof(int) > PMSTAMPS) {
+      fail(R, "extended pattern too complex");
+      return 0;
+    }
+    Depth *D = calloc(1, sizeof *D);
+    if (D)
+      D->stamp = calloc(nk ? nk : 1, sizeof *D->stamp);
+    if (!D || !D->stamp) {
+      free(D);
+      fail(R, "out of memory");
+      return 0;
+    }
+    R->dp[d] = D;
+    R->stampbytes += (nk ? nk : 1) * sizeof(int);
+  }
+  return R->dp[d];
 }
-// the group op(a..b) followed by the pattern r..pe, against s..se
-static int group1(Pm *m, int op, const char *a, const char *b, const char *r, const char *pe, const char *s,
-                  const char *se, const char *s0);
-static int group(Pm *m, int op, const char *a, const char *b, const char *r, const char *pe, const char *s,
-                 const char *se, const char *s0) {
-  if (m->depth >= PMDEPTH)
-    return 0;
-  m->depth++;
-  int h = group1(m, op, a, b, r, pe, s, se, s0);
-  m->depth--;
+static void push(Run *R, Depth *D, int key) {
+  if (D->stamp[key] == D->gen)
+    return;
+  D->stamp[key] = D->gen;
+  vpush(R, &D->work, key);
+}
+static unsigned mix(unsigned h, unsigned x) {
+  return (h ^ x) * 16777619u;
+}
+// the id of watcher (g, pend, set), made when new
+static int watch(Run *R, int g, int pend, int set) {
+  if (R->nw * 2 >= R->whcap) {
+    int nc = R->whcap ? R->whcap * 2 : 64;
+    int *h = malloc((size_t)nc * sizeof *h);
+    if (!h)
+      return fail(R, "out of memory");
+    memset(h, -1, (size_t)nc * sizeof *h);
+    for (int i = 0; i < R->nw; i++) {
+      unsigned x = mix(mix(mix(2166136261u, (unsigned)R->w[i].g), (unsigned)R->w[i].pend), (unsigned)R->w[i].set);
+      size_t j = x & (unsigned)(nc - 1);
+      while (h[j] >= 0)
+        j = (j + 1) & (size_t)(nc - 1);
+      h[j] = i;
+    }
+    free(R->wh);
+    R->wh = h;
+    R->whcap = nc;
+  }
+  unsigned x = mix(mix(mix(2166136261u, (unsigned)g), (unsigned)pend), (unsigned)set);
+  size_t j = x & (unsigned)(R->whcap - 1);
+  for (; R->wh[j] >= 0; j = (j + 1) & (size_t)(R->whcap - 1)) {
+    Watch *o = &R->w[R->wh[j]];
+    if (o->g == g && o->pend == pend && o->set == set)
+      return R->wh[j];
+  }
+  if (R->nw == R->wcap) {
+    int nc = R->wcap ? R->wcap * 2 : 16;
+    Watch *q = realloc(R->w, (size_t)nc * sizeof *q);
+    if (!q)
+      return fail(R, "out of memory");
+    R->w = q;
+    R->wcap = nc;
+  }
+  if (R->nw >= PMSETS)
+    return fail(R, "extended pattern too complex");
+  R->w[R->nw] = (Watch){g, pend, set};
+  R->wh[j] = R->nw;
+  return R->nw++;
+}
+static unsigned sethash(const int *v, int n, int sub) {
+  unsigned h = mix(2166136261u, (unsigned)sub);
+  for (int i = 0; i < n; i++)
+    h = mix(h, (unsigned)v[i]);
   return h;
 }
-static int group1(Pm *m, int op, const char *a, const char *b, const char *r, const char *pe, const char *s,
-                  const char *se, const char *s0) {
-  if ((op == '?' || op == '*') && pm(m, r, pe, s, se, s0))
-    return 1;
-  if (op == '!') {
-    for (const char *k = s; k <= se; k++) {
-      if (m->mb && k < se && ((unsigned char)*k & 0xC0) == 0x80)
-        continue;
-      if (!alts(m, a, b, s, k, s0) && pm(m, r, pe, k, se, s0))
-        return 1;
-    }
-    return 0;
+static int cmpint(const void *a, const void *b) {
+  int x = *(const int *)a, y = *(const int *)b;
+  return x < y ? -1 : x > y;
+}
+static int rehash(Run *R) {
+  int nc = R->shcap ? R->shcap * 2 : 64;
+  int *h = malloc((size_t)nc * sizeof *h);
+  if (!h)
+    return fail(R, "out of memory");
+  memset(h, -1, (size_t)nc * sizeof *h);
+  for (int i = 0; i < R->nst; i++) {
+    Set *o = &R->st[i];
+    size_t j = sethash(R->pool + o->off, o->nt + o->nw, o->sub) & (unsigned)(nc - 1);
+    while (h[j] >= 0)
+      j = (j + 1) & (size_t)(nc - 1);
+    h[j] = i;
   }
-  // @ and ?: each pattern with the rest after it, as one pattern (glibc: a \ that ends one escapes the rest)
-  if (op == '@' || op == '?') {
-    char *buf = malloc((size_t)(b - a) + (size_t)(pe - r) + 1);
-    if (!buf)
-      return 0;
-    const char *x = a;
-    int hit = 0;
-    for (const char *q = a; q <= b && !hit; q++) {
-      if (q == b || *q == '|') {
-        size_t n = (size_t)(q - x);
-        memcpy(buf, x, n);
-        memcpy(buf + n, r, (size_t)(pe - r));
-        hit = pm(m, buf, buf + n + (size_t)(pe - r), s, se, s0);
-        x = q + 1;
-        continue;
-      }
-      if (*q == '[') {
-        q++;
-        if (q < b && (*q == '!' || *q == '^'))
-          q++;
-        if (q < b && *q == ']')
-          q++;
-        while (q < b && *q != ']')
-          q++;
-      } else if (strchr("?*+@!", *q) && q + 1 < b && q[1] == '(')
-        q = grend(q + 1, b);
-    }
-    free(buf);
-    return hit;
+  free(R->sh);
+  R->sh = h;
+  R->shcap = nc;
+  return 0;
+}
+static int grow(Run *R, size_t need) {
+  if (R->nst == R->stcap) {
+    int nc = R->stcap ? R->stcap * 2 : 16;
+    Set *q = realloc(R->st, (size_t)nc * sizeof *q);
+    int *a = realloc(R->memo, (size_t)nc * sizeof *a);
+    if (a)
+      R->memo = a;
+    int *b = a ? realloc(R->memopos, (size_t)nc * sizeof *b) : 0;
+    if (b)
+      R->memopos = b;
+    if (q)
+      R->st = q;
+    if (!q || !a || !b)
+      return fail(R, "out of memory");
+    R->stcap = nc;
   }
-  // + and *: a round that takes nothing ends them
-  if (op == '+' && alts(m, a, b, s, s, s0) && pm(m, r, pe, s, se, s0))
-    return 1;
-  for (const char *k = s + 1; k <= se; k++) {
-    if (m->mb && k < se && ((unsigned char)*k & 0xC0) == 0x80)
-      continue;
-    if (!alts(m, a, b, s, k, s0))
-      continue;
-    // one more round of the group, or the rest
-    if (group(m, '*', a, b, r, pe, k, se, s0))
-      return 1;
+  // (also when nothing is needed yet: an empty set's items still point into the pool)
+  if (R->npool + need > R->poolcap || !R->pool) {
+    size_t nc = R->poolcap ? R->poolcap * 2 : 256;
+    while (nc < R->npool + need)
+      nc *= 2;
+    int *q = realloc(R->pool, nc * sizeof *q);
+    if (!q)
+      return fail(R, "out of memory");
+    R->pool = q;
+    R->poolcap = nc;
   }
   return 0;
 }
-// 1: p..pe takes s..se; 0: it does not; -1: it does not, nor would it from any later s. A star tries each start for
-// the rest; when the rest reaches a later star through characters of fixed width (no group) and that star has tried
-// every start to the end, an earlier start is no better: -1 ends the earlier star's loop too, so that *a*a*a…*b
-// costs a product of lengths, not a power (the plain loop below; a group's matches stay 0 or 1)
-static int pm1(Pm *m, const char *p, const char *pe, const char *s, const char *se, const char *s0) {
-  while (p < pe) {
-    if ((m->fl & DSH_FNM_EXTMATCH) && p + 1 < pe && p[1] == '(' && strchr("?*+@!", *p)) {
-      const char *c = grend(p + 1, pe);
-      if (c)
-        return group(m, *p, p + 2, c, c + 1, pe, s, se, s0);
-    }
-    switch (*p) {
-    case '?':
-      if (s >= se || ((m->fl & FNM_PATHNAME) && *s == '/') || guarded(m, s, s0))
-        return 0;
-      ch(m, &s, se);
-      p++;
-      continue;
-    case '*': {
-      // as glibc: a leading period is never matched by a star; stars and ? after it go together, and a ?( ) or
-      // *( ) group among them is passed over; a [ ] or a @( ) +( ) !( ) group after them starts before the end
-      if (guarded(m, s, s0))
-        return 0;
-      p++;
-      while (p < pe && (*p == '*' || *p == '?')) {
-        const char *c = (m->fl & DSH_FNM_EXTMATCH) && p + 1 < pe && p[1] == '(' ? grend(p + 1, pe) : 0;
-        if (c) {
-          p = c + 1;
-          continue;
-        }
-        if (*p == '?') {
-          if (s >= se || ((m->fl & FNM_PATHNAME) && *s == '/'))
-            return 0;
-          ch(m, &s, se);
-        }
-        p++;
-      }
-      if (p == pe)
-        return !(m->fl & FNM_PATHNAME) || !memchr(s, '/', (size_t)(se - s));
-      if (*p == '[' || ((m->fl & DSH_FNM_EXTMATCH) && p + 1 < pe && p[1] == '(' && strchr("@+!", *p))) {
-        const char *end = se;
-        if (m->fl & FNM_PATHNAME) {
-          const char *sl = memchr(s, '/', (size_t)(se - s));
-          if (sl)
-            end = sl;
-        }
-        for (const char *k = s; k < end; ch(m, &k, se))
-          if (pm(m, p, pe, k, se, s0))
-            return 1;
-        return 0;
-      }
-      if (m->depth >= PMDEPTH)
-        return 0;
-      m->depth++;
-      for (const char *k = s;;) {
-        int r = pm1(m, p, pe, k, se, s0);
-        if (r) {
-          m->depth--;
-          return r;
-        }
-        if (k >= se) {
-          m->depth--;
-          return -1;
-        }
-        if ((m->fl & FNM_PATHNAME) && *k == '/') {
-          m->depth--;
-          return 0;
-        }
-        ch(m, &k, se);
-      }
-    }
-    case '[': {
-      const char *e = brend(m, p, pe);
-      if (e) {
-        if (s >= se || ((m->fl & FNM_PATHNAME) && *s == '/') || guarded(m, s, s0))
-          return 0;
-        int c = ch(m, &s, se);
-        if (!bracket(m, p, e, c))
-          return 0;
-        p = e + 1;
-        continue;
-      }
-      break;
-    }
-    case '\\':
-      if (!(m->fl & FNM_NOESCAPE)) {
-        if (p + 1 == pe)
-          return 0;
-        p++;
-      }
-      break;
-    }
-    if (s >= se)
-      return 0;
-    int a = ch(m, &p, pe), b = ch(m, &s, se);
-    if (!same(m, a, b))
-      return 0;
+// the id of the set depth d's closure has just made (its threads and watchers sorted: one id for equal sets)
+static int intern(Run *R, Depth *D, int sub) {
+  // (an empty vector may have no buffer yet: qsort and memcpy take no null pointer, not even for 0 items)
+  if (D->th.n)
+    qsort(D->th.v, (size_t)D->th.n, sizeof(int), cmpint);
+  if (D->wa.n)
+    qsort(D->wa.v, (size_t)D->wa.n, sizeof(int), cmpint);
+  size_t n = (size_t)D->th.n + (size_t)D->wa.n;
+  // (sorting, hashing and comparing the set: a step per item)
+  R->work += (long long)n;
+  if (R->nst >= PMSETS || R->npool + n > PMPOOL)
+    return fail(R, "extended pattern too complex");
+  if ((R->nst + 1) * 2 >= R->shcap && rehash(R) < 0)
+    return -1;
+  if (grow(R, n) < 0)
+    return -1;
+  int *v = R->pool + R->npool;
+  if (D->th.n)
+    memcpy(v, D->th.v, (size_t)D->th.n * sizeof *v);
+  if (D->wa.n)
+    memcpy(v + D->th.n, D->wa.v, (size_t)D->wa.n * sizeof *v);
+  size_t j = sethash(v, (int)n, sub) & (unsigned)(R->shcap - 1);
+  for (; R->sh[j] >= 0; j = (j + 1) & (size_t)(R->shcap - 1)) {
+    Set *o = &R->st[R->sh[j]];
+    if (o->sub == sub && o->nt == D->th.n && o->nw == D->wa.n && !memcmp(R->pool + o->off, v, n * sizeof *v))
+      return R->sh[j];
   }
-  return s == se;
+  R->st[R->nst] = (Set){R->npool, D->th.n, D->wa.n, sub};
+  R->memopos[R->nst] = -1;
+  R->npool += n;
+  R->sh[j] = R->nst;
+  return R->nst++;
+}
+static int addwatch(Run *R, Depth *D, int wid) {
+  if (wid >= D->wcap) {
+    int nc = D->wcap ? D->wcap * 2 : 16;
+    while (nc <= wid)
+      nc *= 2;
+    int *q = realloc(D->wstamp, (size_t)nc * sizeof *q);
+    if (!q)
+      return fail(R, "out of memory");
+    memset(q + D->wcap, 0, (size_t)(nc - D->wcap) * sizeof *q);
+    D->wstamp = q;
+    D->wcap = nc;
+  }
+  if (D->wstamp[wid] == D->gen)
+    return 0;
+  D->wstamp[wid] = D->gen;
+  vpush(R, &D->wa, wid);
+  // where none of the alternatives matches what the group has taken, the rest may begin
+  Watch w = R->w[wid];
+  if (!R->st[w.set].sub)
+    push(R, D, R->P->nd[w.g].next * R->K + w.pend + 1);
+  return 0;
+}
+static int closure(Run *R, int d, size_t k, int *sub, int *acc);
+// a !( ) group entered at k by a thread with pending level p: its watcher, the set of its alternatives started here
+static void negate(Run *R, Depth *D, int d, int n, int p, size_t k) {
+  Depth *E = depth(R, d + 1);
+  if (!E)
+    return;
+  Node *nd = &R->P->nd[n];
+  E->seedt.n = E->seedw.n = 0;
+  for (int i = 0; i < nd->nt; i++)
+    vpush(R, &E->seedt, R->P->tg[nd->t0 + i] * R->K);
+  int sub, acc;
+  if (closure(R, d + 1, k, &sub, &acc) < 0)
+    return;
+  int set = intern(R, E, sub);
+  int wid = set < 0 ? -1 : watch(R, n, p, set);
+  if (wid >= 0)
+    addwatch(R, D, wid);
+}
+// the closure at k of depth d's seeds: every node reached without taking a character, into D->th and D->wa
+static int closure(Run *R, int d, size_t k, int *sub, int *acc) {
+  Depth *D = depth(R, d);
+  if (!D)
+    return -1;
+  const Prog *P = R->P;
+  int K = R->K, path = P->m.fl & FNM_PATHNAME;
+  if (++D->gen == 0x7fffffff) {
+    memset(D->stamp, 0, (size_t)P->nn * (size_t)K * sizeof *D->stamp);
+    if (D->wstamp)
+      memset(D->wstamp, 0, (size_t)D->wcap * sizeof *D->wstamp);
+    D->gen = 1;
+  }
+  D->th.n = D->wa.n = D->work.n = 0;
+  *sub = *acc = 0;
+  // (a closure costs a step of its own: deeply nested !( ) groups make many small ones)
+  R->work++;
+  for (int i = 0; i < D->seedw.n; i++)
+    addwatch(R, D, D->seedw.v[i]);
+  for (int i = 0; i < D->seedt.n; i++)
+    push(R, D, D->seedt.v[i]);
+  while (D->work.n && !R->err) {
+    int x = D->work.v[--D->work.n], n = x >> R->B, p = (x & (K - 1)) - 1;
+    const Node *nd = &P->nd[n];
+    if (++R->work > R->budget)
+      return fail(R, "extended pattern too complex for this string");
+    switch (nd->t) {
+    case N_LIT:
+    case N_ANY:
+    case N_QANY:
+    case N_BRK:
+      if (k < R->n)
+        vpush(R, &D->th, x);
+      break;
+    case N_STAR:
+      if (k < R->n)
+        vpush(R, &D->th, x);
+      // (an exit before a [ or a @( +( !( group must be followed by a character of the star's text, before a /)
+      if (!nd->a)
+        push(R, D, nd->next * K + p + 1);
+      else if (!(path && k < R->n && R->s[k] == '/'))
+        push(R, D, nd->next * K + nd->lvl + 1);
+      break;
+    case N_STARG:
+      if (!guarded(&P->m, R->s, k))
+        push(R, D, nd->next * K + p + 1);
+      break;
+    case N_SPLIT:
+      for (int i = 0; i < nd->nt; i++)
+        push(R, D, P->tg[nd->t0 + i] * K + p + 1);
+      break;
+    case N_NEG:
+      negate(R, D, d, n, p, k);
+      break;
+    case N_END:
+      if (p == nd->lvl)
+        break;
+      if (nd->a == A_ACCEPT)
+        *acc |= k == R->n;
+      else if (nd->a == A_LOOP)
+        push(R, D, nd->next * K + p + 1);
+      else
+        *sub = 1;
+      break;
+    }
+  }
+  return R->err ? -1 : 0;
+}
+// where thread x goes on taking character c at k (-1: nowhere); its pending level is resolved
+static int take(const Run *R, int x, size_t k, int c) {
+  const Prog *P = R->P;
+  int n = x >> R->B, slash = (P->m.fl & FNM_PATHNAME) && R->s[k] == '/';
+  const Node *nd = &P->nd[n];
+  switch (nd->t) {
+  case N_LIT:
+    return same(&P->m, nd->c, c) ? nd->next * R->K : -1;
+  case N_ANY:
+    return slash || guarded(&P->m, R->s, k) ? -1 : nd->next * R->K;
+  case N_QANY:
+    return slash ? -1 : nd->next * R->K;
+  case N_BRK:
+    return slash || guarded(&P->m, R->s, k) || !bracket(&P->m, nd->bp, nd->be, c) ? -1 : nd->next * R->K;
+  case N_STAR:
+    return slash ? -1 : n * R->K;
+  }
+  return -1;
+}
+static int stepset(Run *R, int d, int sid, size_t k, int c, size_t k1);
+// depth d's seeds for k1 from the threads ts and watchers ws at k (c the character there)
+static int seeds(Run *R, int d, const int *ts, int nt, size_t wo, int nw, const int *wv, size_t k, int c, size_t k1) {
+  Depth *D = depth(R, d);
+  if (!D)
+    return -1;
+  D->seedt.n = D->seedw.n = 0;
+  R->work += nt;
+  for (int i = 0; i < nt; i++) {
+    int y = take(R, ts ? ts[i] : R->pool[wo + (size_t)i], k, c);
+    if (y >= 0)
+      vpush(R, &D->seedt, y);
+  }
+  for (int i = 0; i < nw && !R->err; i++) {
+    Watch w = R->w[wv ? wv[i] : R->pool[wo + (size_t)nt + (size_t)i]];
+    int ns = stepset(R, d + 1, w.set, k, c, k1);
+    int wid = ns < 0 ? -1 : watch(R, w.g, -1, ns);
+    if (wid < 0)
+      return -1;
+    vpush(R, &D->seedw, wid);
+  }
+  return R->err ? -1 : 0;
+}
+// the set that set sid becomes on taking c at k (once per place: watchers that share a set share the step)
+static int stepset(Run *R, int d, int sid, size_t k, int c, size_t k1) {
+  if (R->memopos[sid] == R->pos)
+    return R->memo[sid];
+  Set S = R->st[sid];
+  if (seeds(R, d, 0, S.nt, S.off, S.nw, 0, k, c, k1) < 0)
+    return -1;
+  int sub, acc;
+  if (closure(R, d, k1, &sub, &acc) < 0)
+    return -1;
+  int ns = intern(R, R->dp[d], sub);
+  if (ns < 0)
+    return -1;
+  R->memo[sid] = ns;
+  R->memopos[sid] = R->pos;
+  return ns;
+}
+static void vswap(Vec *a, Vec *b) {
+  Vec t = *a;
+  *a = *b;
+  *b = t;
+}
+// 1: a match, 0: none, -1: an error
+static int run(Run *R) {
+  Depth *D = depth(R, 0);
+  if (!D)
+    return -1;
+  int sub, acc;
+  vpush(R, &D->seedt, R->P->start * R->K);
+  if (closure(R, 0, 0, &sub, &acc) < 0)
+    return -1;
+  for (size_t k = 0; k < R->n;) {
+    if (!D->th.n && !D->wa.n)
+      return 0;
+    const char *q = R->s + k;
+    int c = ch(&R->P->m, &q, R->s + R->n);
+    size_t k1 = (size_t)(q - R->s);
+    R->pos++;
+    vswap(&R->curt, &D->th);
+    vswap(&R->curw, &D->wa);
+    if (seeds(R, 0, R->curt.v, R->curt.n, 0, R->curw.n, R->curw.v, k, c, k1) < 0)
+      return -1;
+    if (closure(R, 0, k1, &sub, &acc) < 0)
+      return -1;
+    k = k1;
+  }
+  return acc;
+}
+static void vfree(Vec *v) {
+  free(v->v);
+}
+static void runfree(Run *R) {
+  for (int d = 0; d < PMDEPTH + 2; d++) {
+    Depth *D = R->dp[d];
+    if (!D)
+      continue;
+    free(D->stamp);
+    free(D->wstamp);
+    vfree(&D->work);
+    vfree(&D->th);
+    vfree(&D->wa);
+    vfree(&D->seedt);
+    vfree(&D->seedw);
+    free(D);
+  }
+  free(R->w);
+  free(R->wh);
+  free(R->st);
+  free(R->sh);
+  free(R->pool);
+  free(R->memo);
+  free(R->memopos);
+  vfree(&R->curt);
+  vfree(&R->curw);
+}
+// Each thread keeps its last PMCACHE patterns compiled, with their run's buffers: a loop that matches one pattern
+// against many strings (${v#pat}, a glob over a directory) compiles it once. Freed when the thread ends.
+#define PMCACHE 8
+typedef struct {
+  char *pat;
+  int fl, mb;
+  Prog P;
+  Run R;
+} Entry;
+typedef struct {
+  Entry e[PMCACHE];
+  int next;
+} Cache;
+static pthread_key_t ckey;
+static pthread_once_t conce = PTHREAD_ONCE_INIT;
+static void entfree(Entry *e) {
+  if (!e->pat)
+    return;
+  runfree(&e->R);
+  pm_free(&e->P);
+  free(e->pat);
+  memset(e, 0, sizeof *e);
+}
+static void cfree(void *v) {
+  Cache *c = v;
+  for (int i = 0; i < PMCACHE; i++)
+    entfree(&c->e[i]);
+  free(c);
+}
+static void ckmake(void) {
+  pthread_key_create(&ckey, cfree);
+}
+static Cache *cache(void) {
+  pthread_once(&conce, ckmake);
+  Cache *c = pthread_getspecific(ckey);
+  if (!c && (c = calloc(1, sizeof *c)) && pthread_setspecific(ckey, c)) {
+    free(c);
+    c = 0;
+  }
+  return c;
+}
+// the compiled pattern (from the cache, or compiled into it), or 0 with why set
+static Entry *entry(Cache *c, const char *p, int fl, int mb) {
+  for (int i = 0; i < PMCACHE; i++)
+    if (c->e[i].pat && c->e[i].fl == fl && c->e[i].mb == mb && !strcmp(c->e[i].pat, p))
+      return &c->e[i];
+  Entry *e = &c->e[c->next];
+  c->next = (c->next + 1) % PMCACHE;
+  entfree(e);
+  e->pat = strdup(p);
+  if (!e->pat) {
+    why = "out of memory";
+    return 0;
+  }
+  e->fl = fl;
+  e->mb = mb;
+  e->P.m.fl = fl;
+  e->P.m.mb = mb;
+  // (a thread is node << B | pending level + 1: B bits for the levels)
+  int B = 1, cc = pm_compile(&e->P, e->pat);
+  while (B < 20 && (1 << B) < e->P.maxlvl + 2)
+    B++;
+  if (cc < 0 || ((size_t)e->P.nn << B) > PMKEYS) {
+    why = e->P.why ? e->P.why : "extended pattern too complex";
+    entfree(e);
+    return 0;
+  }
+  e->R.P = &e->P;
+  e->R.B = B;
+  e->R.K = 1 << B;
+  return e;
+}
+// a run's state that does not outlive it: the watchers and sets interned, the budget
+static void reset(Run *R, const char *s) {
+  R->s = s;
+  R->n = strlen(s);
+  R->work = 0;
+  R->budget = PMWORK + PMWORKCH * (long long)R->n;
+  R->err = 0;
+  if (R->nw && R->wh)
+    memset(R->wh, -1, (size_t)R->whcap * sizeof *R->wh);
+  if (R->nst && R->sh)
+    memset(R->sh, -1, (size_t)R->shcap * sizeof *R->sh);
+  R->nw = R->nst = 0;
+  R->npool = 0;
+  R->pos = 0;
+  // (what one long !( ) run interned is not kept in the thread for the next: past a million items, let go)
+  if (R->poolcap > ((size_t)1 << 20)) {
+    free(R->pool);
+    R->pool = 0;
+    R->poolcap = 0;
+  }
+  if (R->dp[0])
+    R->dp[0]->seedt.n = R->dp[0]->seedw.n = 0;
 }
 int dsh_fnmatch(const char *p, const char *s, int fl) {
-  Pm m = {fl, MB_CUR_MAX > 1, 0};
-  if (m.mb && (mbstowcs(0, p, 0) == (size_t)-1 || mbstowcs(0, s, 0) == (size_t)-1))
-    m.mb = 0;
-  return pm(&m, p, p + strlen(p), s, s + strlen(s), s) ? 0 : FNM_NOMATCH;
+  int mb = MB_CUR_MAX > 1;
+  if (mb && (mbstowcs(0, p, 0) == (size_t)-1 || mbstowcs(0, s, 0) == (size_t)-1))
+    mb = 0;
+  why = 0;
+  Cache *c = cache();
+  Entry *e = c ? entry(c, p, fl, mb) : 0;
+  if (!c)
+    why = "out of memory";
+  if (!e)
+    return -1;
+  reset(&e->R, s);
+  int r = run(&e->R);
+  // (after an error the run's buffers may be half made: dropped, the compiled pattern kept for the next call)
+  if (r < 0) {
+    int B = e->R.B;
+    runfree(&e->R);
+    memset(&e->R, 0, sizeof e->R);
+    e->R.P = &e->P;
+    e->R.B = B;
+    e->R.K = 1 << B;
+  }
+  return r < 0 ? -1 : r ? 0 : FNM_NOMATCH;
 }

@@ -1,0 +1,45 @@
+start
+ValueError
+hello
+'a\nb\n' != 'a\nc\n'
+  a
+- b
++ c
+
+down
+cleanup
+down
+cleanup
+end
+.sx
+----------------------------------------------------------------------
+Ran 3 tests in Xs
+
+OK (skipped=1, expected failures=1)
+
+3 True 0 1
+start
+ValueError
+hello
+'a\nb\n' != 'a\nc\n'
+  a
+- b
++ c
+
+down
+cleanup
+down
+cleanup
+end
+test_good (__main__.Cases.test_good) ... ok
+test_skip (__main__.Cases.test_skip) ... skipped 'later'
+test_x (__main__.Cases.test_x) ... expected failure
+
+----------------------------------------------------------------------
+Ran 3 tests in Xs
+
+OK (skipped=1, expected failures=1)
+
+3 True 0 1
+2 False 1 1
+__main__.Bad.test_sub (i=0)

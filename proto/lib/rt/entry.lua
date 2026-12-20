@@ -22,11 +22,11 @@ local FRONTS = {
 local DIALECTS = {
   sh = true, dsh = true, bash = true, nu = true, make = true, just = true, ninja = true, task = true, python = true, lua = true
 }
--- python (experimental, spec/20-python.md) is in a development tree only: a release build does not embed it and the
--- public export leaves it out. Decided once, when this file loads: where it is absent, neither --dialect python nor
--- the name dialectsh-python is known, so both follow the rules for an unknown name. A plain `python` name is never
--- ours: only dialectsh-python and --dialect python select it
-local HASPY = (pcall(R.readlib, "fe_python.lua"))
+-- python (experimental, spec/20-python.md) ships in both builds. Decided once, when this file loads, by the library's
+-- existence check (nothing is read): a library without fe_python.lua knows neither --dialect python nor the name
+-- dialectsh-python, so both follow the rules for an unknown name. A plain `python` name is never ours: only
+-- dialectsh-python and --dialect python select it
+local HASPY = vp.libhas((DSH_LIB or ".") .. "/fe_python.lua")
 if not HASPY then
   NAMES["dialectsh-python"], FRONTS["dialectsh-python"], DIALECTS.python = nil, nil, nil
 end
@@ -105,10 +105,10 @@ function __main(argv)
   -- a name that is neither a frontend nor a utility (a renamed copy: dialectsh-0.1, mytool) is the main binary, plain
   -- dialectsh, never sh (spec/00-naming.md)
   if not FRONTS[base] and not (R.luacmd[base] or vp.isapplet(base) or util[base]) then base = "dialectsh" end
-  -- --untrusted[=2|3] may come first on dialectsh: the level is set as DSH_UNTRUSTED sets it, and a --dialect after
+  -- --untrusted[=2|3] may come first: the level is set as DSH_UNTRUSTED sets it, and a --dialect after
   -- it still selects the frontend (it refuses what cannot run untrusted)
   local lead = 1
-  if base == "dialectsh" then
+  if base == "dialectsh" or base == "dsh" then
     while argv[lead] == "--untrusted" or argv[lead] == "--untrusted=2" or argv[lead] == "--untrusted=3" do
       lead = lead + 1
     end
@@ -120,11 +120,14 @@ function __main(argv)
     argv[lead] = "--dialect"
   end
   -- A leading --dialect on dialectsh selects the named frontend before it parses its options.
-  -- The old dsh keeps its file-first form for build tools.
-  if argv[lead] == "--dialect" and argv[lead + 1] and (base == "dialectsh" or base == "dsh" and argv[lead + 1] == "zsh") then
-    local name = "dialectsh-" .. argv[lead + 1]
+  -- The old dsh keeps its file-first form for build tools. Bash needs its own option and state initialization.
+  local dialect = argv[lead + 1]
+  -- Keep plain dsh --dialect bash on its original path below (it sets $0 to bash).
+  local early = base == "dsh" and (lead == 1 and dialect == "zsh" or lead > 1 and dialect == "bash")
+  if argv[lead] == "--dialect" and dialect and (base == "dialectsh" or early) then
+    local name = "dialectsh-" .. dialect
     local front = NAMES[name]
-    if argv[lead + 1] == "dsh" then name, front = "dialectsh", "dialectsh" end
+    if dialect == "dsh" then name, front = "dialectsh", "dialectsh" end
     -- Keep --dump TEXT with the compiler option parser. Zsh has its own entry.
     if front and (argv[lead + 2] ~= "--dump" or front == "zsh") then
       for k = 1, lead - 1 do vp.untrusted(argv[k] == "--untrusted=3" and 3 or true) end
@@ -294,6 +297,16 @@ function __main(argv)
       elseif x:match("^%-%-dialect=") then
         S.dialect = x:sub(11)
         i = i + 1
+      elseif x == "-m" and S.dialect == "python" then
+        if not argv[i+1] then
+          vp.write(2, "python: -m requires a module name\n")
+          return 2
+        end
+        S.python_module = argv[i+1]
+        argv[i+1] = ""
+        dashc = true
+        i = i+1
+        break
       elseif x == "--dump" then
         break
       elseif x == "--" or x == "-" then
@@ -332,6 +345,7 @@ function __main(argv)
           elseif c == "l" then
             if on then S.shlogin = true end
           elseif c == "i" then
+            S.interactive_flag = on
           else
             cliset({"set", x:sub(1, 1) .. c})
           end
@@ -368,6 +382,8 @@ function __main(argv)
       end
       S.dialect = "dsh"
     end
+    -- A later --dialect bash (after shell options) also needs the bash runtime state.
+    if S.dialect == "bash" then R.bx.init(S) end
     -- --check takes files (dsh-dsh reads each as dialectsh script, as it runs one); -c text is not one
     if S.check then
       if dashc then
@@ -398,8 +414,12 @@ function __main(argv)
         return 2
       end
       S.script = argv[i]
-      if argv[i + 1] then S.arg0 = argv[i + 1] end
-      S.pos = table.move(argv, i + 2, #argv, 1, {})
+      if S.dialect == "python" then
+        S.pos = table.move(argv, i + 1, #argv, 1, {})
+      else
+        if argv[i + 1] then S.arg0 = argv[i + 1] end
+        S.pos = table.move(argv, i + 2, #argv, 1, {})
+      end
     elseif S.forcestdin then
       S.pos = table.move(argv, i, #argv, 1, {})
     elseif argv[i] then

@@ -183,10 +183,10 @@ E
 t run-input "a b/0" <<'E'
 println(run { sort }.input("b\na\n").lines().joinToString(" "))
 E
-t run-ignored-answer "s:1: the answer of .ok() is ignored [E24]/2" <<'E'
+t run-ignored-answer "s:1:1: the answer of .ok() is ignored [E24]/2" <<'E'
 run { true }.ok()
 E
-t run-refused "s:1: 'cd' is not a command here; use .cwd(dir) on the block [E19]/2" <<'E'
+t run-refused "s:1:7: 'cd' is not a command here; use .cwd(dir) on the block [E19]/2" <<'E'
 run { cd /tmp }
 E
 t run-catch "caught 1/0" <<'E'

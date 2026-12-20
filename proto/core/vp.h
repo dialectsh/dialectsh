@@ -32,7 +32,7 @@ int vp_ownobj(int fd), vp_isown(int fd);
 size_t vp_stackleft(void);
 // regcomp with a bound on group nesting: glibc compiles nested groups by recursion, 60000 of them overrun a stack
 struct re_pattern_buffer; int vp_regcomp(struct re_pattern_buffer *re, const char *p, int fl);
-// a utility's compiled expressions and iconv descriptors are released when it ends, if it has not (core/vp.c)
+// a utility's compiled expressions and iconv descriptors are released when it ends, if it has not (core/vp_own.c)
 void vp_regfree(struct re_pattern_buffer *re);
 void *vp_iconv_open(const char *to, const char *from); int vp_iconv_close(void *cd);
 // iconv on them: the C library's conversion, //TRANSLIT done the same on every C library (core/iconv.c, which also

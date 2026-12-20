@@ -1,0 +1,7 @@
+('start-ns', ('', 'u')) {u}r
+start None a&b
+end None a&b
+comment ok None
+pi p hi None
+end None None
+end-ns None None

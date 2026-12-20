@@ -8,6 +8,12 @@ local throw, environ, utilenv, checksig = R.throw, R.environ, R.utilenv, R.check
 local POL = R.need("policy")
 local hooks, hook, fbenv, undoall, rdpush, rdpop = POL.hooks, POL.hook, POL.fbenv, POL.undoall, POL.rdpush, POL.rdpop
 local ttyreader = R.need("resolve").ttyreader
+-- bash's exec names a relative path that fails as a whole one, made from where the shell is (cd /; exec ../x: /../x)
+local function wholepath(S, p)
+  if p:sub(1, 1) == "/" then return p end
+  local c = S.cwd or vp.getcwd()
+  return (c == "/" and "" or c) .. "/" .. p:gsub("^%./", "")
+end
 local function say(S, m)
   if S.bash then return R.bx.say(S, m) end
   vp.write(2, R.shpfx(S) .. m .. "\n")
@@ -36,7 +42,23 @@ local function lfail(S, n, m)
     say(S, (n and n .. ": " or "") .. m)
   end
 end
+-- the loaded functions, by code-store handle (R.defun). A session that keeps defining new bodies (eval "f() { echo
+-- $i; }" in a loop, a long interactive one) would grow it without end, so past FNMAX entries it starts again empty:
+-- a function is then loaded again from the store at its next call
+local FNMAX, fnn = 512, 0
 R.fncache = {}
+function R.fnload(f)
+  local fn = R.fncache[f]
+  if not fn then
+    fn = load(vp.code(f), "=fn", "b", R.genv)
+    if fnn >= FNMAX then
+      R.fncache, fnn = {}, 0
+    end
+    fnn = fnn + 1
+    R.fncache[f] = fn
+  end
+  return fn
+end
 function R.callfn(S, f, argv)
   if S.bash then return R.bx.callfn(S, f, argv) end
   S.depth = S.depth + 1
@@ -45,11 +67,7 @@ function R.callfn(S, f, argv)
     S.depth = 0
     R.die(S, "function nesting too deep", 2)
   end
-  local fn = R.fncache[f]
-  if not fn then
-    fn = load(vp.code(f), "=fn", "b", R.genv)
-    R.fncache[f] = fn
-  end
+  local fn = R.fnload(f)
   local sp = S.pos
   S.pos = table.move(argv, 2, #argv, 1, {})
   S.frames[#S.frames + 1] = {}
@@ -267,7 +285,9 @@ function R.launch(S, kind, impl, argv, envx, direct, rec)
         return 127
       end
       if (st0 and st0.type ~= "f") or not vp.access(impl, "x") then
-        lfail(S, S.bash and impl or argv[1], (st0 and st0.type == "d") and "Is a directory" or "Permission denied")
+        local n = S.bash and impl or argv[1]
+        if S.execreal and S.bash and impl:find("/", 1, true) then n = wholepath(S, impl) end
+        lfail(S, n, (st0 and st0.type == "d") and "Is a directory" or "Permission denied")
         return 126
       end
     end
@@ -513,7 +533,8 @@ function R.fgwait(S, pid, argv, job, rdl)
   else
     R.curjobs(S, S.jobs)
   end
-  vp.write(2, "\n[" .. job.n .. "] stopped  " .. (job.text or "") .. "\n")
+  -- (bash: in the form of its jobs list, the stopped job is the current one)
+  vp.write(2, "\n[" .. job.n .. (S.bash and "]+  " .. string.format("%-27s", "Stopped") or "] stopped  ") .. (job.text or "") .. "\n")
   return 148
 end
 -- launch record: the file is opened once; hooks see where it is (and its interpreter) and exactly that file is executed
@@ -846,12 +867,7 @@ function R.exec(S, argv, assigns, nofunc, force, lookup)
   if not kind then
     S.execmiss = true
     if S.execreal and S.bash and name:find("/", 1, true) then
-      -- (bash: a path, made whole from where the shell is)
-      local p = name
-      if p:sub(1, 1) ~= "/" then
-        local c = S.cwd or vp.getcwd()
-        p = (c == "/" and "" or c) .. "/" .. p:gsub("^%./", "")
-      end
+      local p = wholepath(S, name)
       local _, e, no = vp.stat(name)
       say(S, p .. ": " .. (e or "No such file or directory"))
       return (no and no ~= 2) and 126 or 127
@@ -1097,16 +1113,19 @@ function R.exec(S, argv, assigns, nofunc, force, lookup)
     end
     local ws = not S.bash and S.dialect == "sh" and kind == "builtin"
     if ws then S.wfail = nil end
-    local ob = S.bltn
-    -- (the builtin running: an assignment it makes reports under its name)
+    local ob, obk = S.bltn, S.bltnk
+    -- (the builtin running: an assignment it makes reports under its name; a crash names it too, core/vp_crash.c)
     S.bltn = kind ~= "function" and name or nil
+    S.bltnk = kind == "lua" and "u" or "b"
+    vp.crashtag(S.bltn, S.bltnk)
     local ok, r
     if kind == "function" then
       ok, r = pcall(R.callfn, S, impl, argv)
     else
       ok, r = pcall(impl, S, argv)
     end
-    S.bltn = ob
+    S.bltn, S.bltnk = ob, obk
+    vp.crashtag(ob, obk)
     S.asexec = ox
     S.aslast = ol
     S.cmdpath = ocp

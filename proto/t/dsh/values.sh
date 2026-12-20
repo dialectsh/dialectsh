@@ -12,7 +12,7 @@ t() { tn=$1 tw=$2; shift 2; cat > s.dsh
   case $embedded:$tn in true:seq-owned-*) echo "skip $tn (DSH_OWNED is a development diagnostic)"; return;; esac
   case $pipeign:$tn in true:ok-upstream-signal) echo "skip $tn (SIGPIPE ignored on entry)"; return;; esac
   for lv in 2 3; do if [ $lv = 3 ]; then F=--untrusted=3; else F=--untrusted; fi
-    got=$(timeout 15 "$D" $F s.dsh "$@" </dev/null 2>&1; echo "/$?"); got=$(printf %s "$got" | sed "s,[^ ]*s\.dsh:,s:,g" | tr '\n\t' '  ' | sed 's, */\([0-9]*\) *$,/\1,')
+    got=$(timeout 15 "$D" $F s.dsh "$@" </dev/null 2>&1; echo "/$?"); got=$(printf %s "$got" | sed -e '/^  [ 0-9]* | /d' -e "s,[^ ]*s\.dsh:,s:,g" | tr '\n\t' '  ' | sed 's, */\([0-9]*\) *$,/\1,')
     if [ "$got" = "$tw" ]; then echo "ok $tn/$lv"; else echo "BAD $tn/$lv: want '$tw' got '$got'"; bad=1; fi; done; }
 
 # Bytes (L2)
@@ -39,7 +39,7 @@ t bytes-cmd-word "s:2: Bytes is not a command argument; write b.toText() for its
 val b = "x".toBytes()
 run { echo $b }
 E
-t bytes-json "s:1: toJson: s:1: a Bytes cannot be JSON; write b.toBase64() for its text/1" <<'E'
+t bytes-json "s:1: toJson: a Bytes cannot be JSON; write b.toBase64() for its text/1" <<'E'
 println(["x".toBytes()].toJson())
 E
 t bytes-map-key "s:2: a map key is a string, number or Boolean, not a Bytes/1" <<'E'
@@ -243,7 +243,7 @@ fun g(x): Unit = x
 try { println(g(42)) } catch (e) { println(e.message) }
 println(g(null))
 E
-t unit-literal "s:1: the value of g is declared Unit, which is no value, but it gives an integer; drop ': Unit' to give a value [D33]/2" <<'E'
+t unit-literal "s:1:17: the value of g is declared Unit, which is no value, but it gives an integer; drop ': Unit' to give a value [D33]/2" <<'E'
 fun g(): Unit = 42
 E
 # json { } objects are data maps, nested and long ones too, and jq's results keep it across level 3
@@ -258,7 +258,7 @@ w { big.count() }
 w { jq(json { "a": { "b": 1 } }) { .a }[0].size }
 E
 # $n in awk is awk's variable n, so the script's n is refused there as anywhere in the program
-t awk-field-var "s:2: n in awk { } is awk's own variable (empty unless the program sets it), not the script's n; give it to awk: awk(n = n) { … } [A2]/2" <<'E'
+t awk-field-var "s:2:24: n in awk { } is awk's own variable (empty unless the program sets it), not the script's n; give it to awk: awk(n = n) { … } [A2]/2" <<'E'
 val n = 2
 println(awk { { print $n } }.input("a b\n").text())
 E
@@ -274,7 +274,7 @@ E
 t glob-root "true/0" <<'E'
 println(run { printf '%s\n' /*/*/bin }.lines().all { it.startsWith("/") })
 E
-t block-comment "s:1: a comment needs its own line in a command block; here /* and the words after it would be arguments of the command; for the text quote it: '/*' [E7]/2" <<'E'
+t block-comment "s:1:14: a comment needs its own line in a command block; here /* and the words after it would be arguments of the command; for the text quote it: '/*' [E7]/2" <<'E'
 run { echo a /* note */ }
 E
 
@@ -343,7 +343,7 @@ fun h(x = fb()) = x
 h(null)
 println(t(null), t(), f(1), f(1, null), f(1, null, 9), f(1, c = 9), f(c = 9, a = 1, b = null), g(1, null), g(1), k(f), P(null), P(), calls)
 E
-t default-typed-null-load "s:2: parameter t of f is declared Int, but its value is null; declare it Int? if null is meant, or omit the argument for the default [D33]/2" <<'E'
+t default-typed-null-load "s:2:10: parameter t of f is declared Int, but its value is null; declare it Int? if null is meant, or omit the argument for the default [D33]/2" <<'E'
 fun f(t: Int = 30) = t
 println(f(null))
 E
@@ -387,13 +387,13 @@ val g = f
 println(g(null, 1, 2, 3))
 E
 # a literal null for a non-null parameter is D33 also in parentheses and for a function type; (() -> R)? takes it
-t default-null-d33 "s:3: parameter cb of f is declared Function<Int>, $DT Function<Int>? if null is meant, or omit the argument\
+t default-null-d33 "s:3:10: parameter cb of f is declared Function<Int>, $DT Function<Int>? if null is meant, or omit the argument\
  for the default [D33]/2" <<'E'
 println("before")
 fun f(cb: () -> Int = { 1 }) = cb()
 println(f(null))
 E
-t default-null-paren "s:3: parameter x of g is declared Int, $DT Int? if null is meant, or omit the argument for the default [D33]/2" <<'E'
+t default-null-paren "s:3:10: parameter x of g is declared Int, $DT Int? if null is meant, or omit the argument for the default [D33]/2" <<'E'
 println("before")
 fun g(x: Int = 1) = x
 println(g((null)))
@@ -413,11 +413,11 @@ val c = 1
 E
 GV="this lambda's value is used, but it ends in run { }, which runs the command and gives null;"
 GW="write run { … }.ok() for a test, .text() for the output, .status() for the exit status"
-t group-compound-lambda "s:2: $GV $GW [D29]/2" <<'E'
+t group-compound-lambda "s:2:1: $GV $GW [D29]/2" <<'E'
 println("before")
 println([1].map { (if (true) run { echo hit } else "oops") })
 E
-t group-try-lambda "s:2: $GV $GW [D29]/2" <<'E'
+t group-try-lambda "s:2:1: $GV $GW [D29]/2" <<'E'
 println("before")
 println([1].map { (try { run { echo hit } } catch (e) { run { echo err } }) })
 E
@@ -428,28 +428,28 @@ println([1].fold({ run { echo no } }) { a, b -> b })
 E
 # a command block as a condition is D29 before the script runs: in parentheses, in an if used as a value, in a when
 GC="a condition needs a Boolean, and run { … } gives the command's output as text: to test whether the command succeeds"
-t group-cond "s:2: $GC write run { … }.ok() [D29]/2" <<'E'
+t group-cond "s:2:6: $GC write run { … }.ok() [D29]/2" <<'E'
 println("before")
 if ((run { echo hi })) println("yes")
 E
-t group-cond-value "s:2: $GC write run { … }.ok() [D29]/2" <<'E'
+t group-cond-value "s:2:13: $GC write run { … }.ok() [D29]/2" <<'E'
 println("before")
 val x = if (run { echo hi }) 1 else 2
 E
-t group-cond-when "s:2: $GC write run { … }.ok() [D29]/2" <<'E'
+t group-cond-when "s:2:9: $GC write run { … }.ok() [D29]/2" <<'E'
 println("before")
 when { (run { echo hi }) -> println(1); else -> println(2) }
 E
 # every library method that uses the lambda's value refuses one ending in a command: inline before the script runs
-t cmd-consumer-join "s:2: $GV $GW [D29]/2" <<'E'
+t cmd-consumer-join "s:2:1: $GV $GW [D29]/2" <<'E'
 println("before")
 println([1].joinToString { run { echo hit } })
 E
-t cmd-consumer-assoc "s:2: $GV $GW [D29]/2" <<'E'
+t cmd-consumer-assoc "s:2:1: $GV $GW [D29]/2" <<'E'
 println("before")
 println([1].associate { run { echo hit } })
 E
-t cmd-consumer-distinct "s:2: $GV $GW [D29]/2" <<'E'
+t cmd-consumer-distinct "s:2:1: $GV $GW [D29]/2" <<'E'
 println("before")
 println([].distinctBy { run { echo hit } })
 E
@@ -474,7 +474,7 @@ t cmd-dropped-try "1 1/0" <<'E'
 1.let { try { println(1) } catch (e) { 2 } }
 E
 # a grouped if's last branch, unbraced, at the end of a lambda whose value is used: D29, as without the parentheses
-t group-else-lambda "s:2: $GV $GW [D29]/2" <<'E'
+t group-else-lambda "s:2:1: $GV $GW [D29]/2" <<'E'
 println("before")
 println([1].map { (if (false) 1 else run { echo hit }) })
 E
@@ -493,7 +493,7 @@ val one = { 1 }
 val h = { it.let(one) }
 println([1].map(h), [2, 1].sortedWith { a, b -> a - b })
 E
-t cmd-consumer-cmp "s:2: $GV $GW [D29]/2" <<'E'
+t cmd-consumer-cmp "s:2:1: $GV $GW [D29]/2" <<'E'
 println("before")
 println([2, 1].sortedWith { a, b -> run { echo hit } })
 E

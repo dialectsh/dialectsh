@@ -65,3 +65,11 @@ a policy's `R.net.proxy` takes precedence over both proxy and bypass variables.
 `TZ` and local times need the system's time zone data (`/usr/share/zoneinfo`,
 the `tzdata` package). An unknown zone falls back to UTC without a message, as
 GNU `date` does.
+
+## Prompt history
+
+At the sh and dialectsh prompts, `history` lists commands including the current
+entry. Each line starts with a right-aligned number (minimum five columns)
+and two spaces, as in bash. `history N` shows the last N entries. `history -c`
+clears the session list and restarts numbering, leaving the append-only file
+alone. In sh, `fc -l` lists up to 16 previous commands.

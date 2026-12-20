@@ -6,8 +6,8 @@
  *
  * Deviations from posix: we parse command line options, as Linux has
  * consistently done since 1992. Posix defaults -e to on, we require -e.
- * We also honor -- to _stop_ option parsing (bash doesn't, we go with
- * consistency over compatibility here).
+ * An argument -- is printed, as GNU echo and the shells' echo do (a call
+ * through env, nice or xargs reaches this applet).
 
 USE_ECHO(NEWTOY(echo, "^?Een[-eE]", TOYFLAG_BIN|TOYFLAG_MAYFORK|TOYFLAG_LINEBUF))
 
@@ -33,11 +33,17 @@ config ECHO
 
 void echo_main(void)
 {
-  int i = 0;
+  int i = 0, n = 0, dash = 0;
   char *arg, *c, out[8];
 
+  // lib/args.c took a -- that ended the options: it is an operand here
+  while (toys.argv[n]) n++;
+  if (n-1>toys.optc && !strcmp(toys.argv[n-1-toys.optc], "--")) {
+    xprintf("--");
+    dash = 1;
+  }
   while ((arg = toys.optargs[i])) {
-    if (i++) putchar(' ');
+    if (i++ || dash) putchar(' ');
 
     // Should we output arg verbatim?
 

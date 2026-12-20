@@ -1,0 +1,4 @@
+b'.' b'\x80' b'M'
+PROTO 3 0
+BININT2 513 2
+STOP None 5

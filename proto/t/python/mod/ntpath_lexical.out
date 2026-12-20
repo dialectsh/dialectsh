@@ -1,0 +1,4 @@
+C:\def d:\foo
+('//host/share', '/name') ('d:', '/', 'x')
+c:/a\b\file (b'C:/dir', b'file')
+False ('a/.file', '')

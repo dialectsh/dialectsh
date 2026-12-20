@@ -3,9 +3,9 @@
 // used where the C library has none), coverage-guided under ASan and UBSan, each input's time bounded by the driver
 // (-T). t/pmatch/fuzz.c stays: it compares the answers with glibc's. Input: a flag byte (FNM_PERIOD, FNM_PATHNAME,
 // FNM_CASEFOLD, FNM_NOESCAPE, FNM_LEADING_DIR, extended patterns; bit 6: the C locale instead of C.UTF-8), the
-// pattern, a NUL, the string. Each input runs in a child and a timeout is not a finding: extended patterns
-// backtrack exponentially, here and in glibc's fnmatch alike (+(ab|*)*x on 30 characters: seconds; recorded in
-// spec/06, reproducer t/fuzz/known/pmatch-extmatch-exponential), and the target looks for memory errors. MIT
+// pattern, a NUL, the string. Each input runs in a child. The matcher runs over the string once (time: the string's
+// length times the pattern's size), so a timeout is a finding: +(ab|*)*x on 30 characters, which took seconds when
+// it backtracked (and still does in glibc's fnmatch), is t/fuzz/known/pmatch-extmatch-exponential. MIT
 #define _GNU_SOURCE
 #include <fnmatch.h>
 #include <locale.h>
@@ -13,7 +13,7 @@
 #include <string.h>
 #include "pmatch.h"
 #include "fz.h"
-int fuzz_fork = 1, fuzz_timeouts_ok = 1;
+int fuzz_fork = 1, fuzz_timeouts_ok = 0;
 int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n) {
   static locale_t u, c;
   if (!c) {

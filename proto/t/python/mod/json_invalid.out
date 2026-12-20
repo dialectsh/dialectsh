@@ -1,0 +1,3 @@
+the JSON object must be str, bytes or bytearray, not NoneType
+the JSON object must be str, bytes or bytearray, not dict
+the JSON object must be str, bytes or bytearray, not memoryview

@@ -1,0 +1,15 @@
+127.0.0.1 4 127.0.0.1 True False True 2130706433
+8.8.8.8 4 8.8.8.8 False True False 134744072
+2001:db8::1 6 2001:0db8:0000:0000:0000:0000:0000:0001 True False False 42540766411282592856903984951653826561
+::1 6 0000:0000:0000:0000:0000:0000:0000:0001 True False True 1
+::ffff:192.0.2.1 6 0000:0000:0000:0000:0000:ffff:192.0.2.1 True False False 281473902969345
+192.168.0.3/30 192.168.0.3 192.168.0.0/30 255.255.255.252 4 True
+[IPv4Address('192.168.0.1'), IPv4Address('192.168.0.2')] [IPv4Network('192.168.0.0/31'), IPv4Network('192.168.0.2/31')] 192.168.0.3
+2001:db8::1/126 2001:db8::1 2001:db8::/126 ffff:ffff:ffff:ffff:ffff:ffff:ffff:fffc 4 True
+[IPv6Address('2001:db8::1'), IPv6Address('2001:db8::2'), IPv6Address('2001:db8::3')] [IPv6Network('2001:db8::/127'), IPv6Network('2001:db8::2/127')] 2001:db8::3
+2001:db8::/125 True True
+False True False
+True False False
+True False True
+False True False
+False False False

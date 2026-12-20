@@ -133,7 +133,7 @@ function R.get(S, n)
     local o = {}
     for k, f in pairs({
           errexit = "e", nounset = "u", noglob = "f", xtrace = "x", noexec = "n", allexport = "a", noclobber = "C",
-          verbose = "v"
+          verbose = "v", monitor = "m"
         }) do
       if S.opts[k] then o[#o + 1] = f end
     end
@@ -1100,7 +1100,7 @@ R.need("utilbuiltins")
 -- the version (spec/00-naming.md): dialectsh first, then what it is compatible with. DIALECTSH_VERSION holds it in
 -- every
 -- dialect; BASH_VERSION, BASH_VERSINFO and MAKE_VERSION keep the values scripts test
-R.VERSION="0.1.0"
+R.VERSION="0.1.1"
 local COMPAT = {
   sh = "POSIX sh", ["dsh-sh"] = "POSIX sh", nu = "nu 0.117 compatible subset", bash = "GNU bash 5.3 compatible",
   make = "GNU make 4.4.1 compatible", just = "just 1.59.0 compatible subset", task = "go-task 3.55.0 compatible subset",

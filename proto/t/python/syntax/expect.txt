@@ -1,0 +1,533 @@
+# SPDX-License-Identifier: MIT
+# written by record.py with CPython 3.13.16: VERDICT<TAB>NAME<TAB>SOURCE (\\ \n \t)
+accept	pair/binding/parameter/good	def f(a, /, b): pass
+reject	pair/binding/parameter/bad	def f(a, /, a): pass
+accept	pair/binding/global-read/good	def f():\n global a\n return a
+reject	pair/binding/global-read/bad	def f():\n print(a)\n global a
+accept	pair/binding/global-write/good	global a\na = 0
+reject	pair/binding/global-write/bad	a = 0\nglobal a
+accept	pair/binding/nonlocal/good	def f():\n a = 0\n def g(): nonlocal a
+reject	pair/binding/nonlocal/bad	def f():\n a = 0\n def g(): nonlocal b
+accept	pair/binding/class-nonlocal/good	def f():\n x = 1\n class C: nonlocal x
+reject	pair/binding/class-nonlocal/bad	class C:\n x = 1\n def f(): nonlocal x
+accept	pair/binding/class-cell/good	class C:\n def f(): nonlocal __classdict__
+reject	pair/binding/class-cell/bad	class C:\n def f(): nonlocal __unknown__
+accept	pair/binding/walrus/good	if x := 1: pass
+reject	pair/binding/walrus/bad	if obj.x := 1: pass
+accept	pair/annotations/parentheses/good	(x): int = 0
+reject	pair/annotations/parentheses/bad	(x,): int = 0
+accept	pair/annotations/attribute/good	obj.x: int
+reject	pair/annotations/attribute/bad	obj.x, y: int
+accept	pair/annotations/subscript/good	obj[0]: int = 1
+reject	pair/annotations/subscript/bad	obj[0]: int = x = 1
+accept	pair/annotations/global/good	x: int
+reject	pair/annotations/global/bad	def f():\n global x\n x: int
+accept	pair/annotations/nonlocal/good	def f():\n x: int\n def g(): nonlocal x
+reject	pair/annotations/nonlocal/bad	def f():\n x = 1\n def g():\n  nonlocal x\n  x: int
+accept	pair/annotations/args/good	def f(*args: *Ts): pass
+reject	pair/annotations/args/bad	def f(**kw: *Ts): pass
+accept	pair/annotations/return/good	def f() -> tuple[int, str]: pass
+reject	pair/annotations/return/bad	def f() -> int, str: pass
+accept	pair/comprehensions/capture/good	[(y := x) for x in xs]
+reject	pair/comprehensions/capture/bad	[(x := x) for x in xs]
+accept	pair/comprehensions/iterable/good	[x for x in xs]
+reject	pair/comprehensions/iterable/bad	[x for x in (xs := items)]
+accept	pair/comprehensions/nested/good	[[(z := y) for y in ys] for x in xs]
+reject	pair/comprehensions/nested/bad	[[(x := y) for y in ys] for x in xs]
+accept	pair/comprehensions/later-target/good	[y for x in xs if (z := x) for y in ys]
+reject	pair/comprehensions/later-target/bad	[y for x in xs if (y := x) for y in ys]
+accept	pair/comprehensions/class/good	class C: xs = [x for x in ys]
+reject	pair/comprehensions/class/bad	class C: xs = [(z := x) for x in ys]
+accept	pair/comprehensions/lambda-scope/good	[(lambda: (x := 1))() for x in xs]
+reject	pair/comprehensions/lambda-scope/bad	[(x := 1) for x in xs]
+accept	pair/comprehensions/star/good	[(*x,) for x in xs]
+reject	pair/comprehensions/star/bad	[*x for x in xs]
+accept	pair/comprehensions/mapping/good	{k: v for k, v in xs}
+reject	pair/comprehensions/mapping/bad	{**d for d in xs}
+accept	pair/generators/scope/good	def f(): yield 1
+reject	pair/generators/scope/bad	yield 1
+accept	pair/generators/lambda/good	f = lambda: (yield 1)
+reject	pair/generators/lambda/bad	f = lambda: yield 1
+accept	pair/generators/from/good	def f(): yield from xs
+reject	pair/generators/from/bad	def f(): yield from xs, ys
+accept	pair/generators/comp-body/good	def f(): yield [x for x in xs]
+reject	pair/generators/comp-body/bad	def f(): [(yield x) for x in xs]
+accept	pair/generators/comp-iterable/good	def f(): return [x for x in (yield xs)]
+reject	pair/generators/comp-iterable/bad	def f(): return [x for x in xs if (yield x)]
+accept	pair/generators/argument/good	def f(): g((yield 1))
+reject	pair/generators/argument/bad	def f(): g(yield 1)
+accept	pair/calls/generator/good	f((x for x in xs), 1)
+reject	pair/calls/generator/bad	f(x for x in xs, 1)
+accept	pair/calls/generator-comma/good	f(x for x in xs)
+reject	pair/calls/generator-comma/bad	f(x for x in xs,)
+accept	pair/calls/keyword/good	f(a=1, b=2)
+reject	pair/calls/keyword/bad	f(a=1, a=2)
+accept	pair/calls/keyword-star/good	f(a=1, *xs)
+reject	pair/calls/keyword-star/bad	f(a=1, 2)
+accept	pair/calls/unpack/good	f(*xs, **kw)
+reject	pair/calls/unpack/bad	f(**kw, *xs)
+accept	pair/calls/walrus/good	f(x := 1)
+reject	pair/calls/walrus/bad	f(x = y := 1)
+accept	pair/calls/parenthesized/good	f(x=1)
+reject	pair/calls/parenthesized/bad	f((x)=1)
+accept	pair/calls/keyword-only/good	def f(*, x): pass
+reject	pair/calls/keyword-only/bad	def f(*, **kw): pass
+accept	pair/calls/defaults/good	def f(x=0, /, y=1): pass
+reject	pair/calls/defaults/bad	def f(x=0, /, y): pass
+accept	pair/fstrings/conversion/good	f"{x!r}"
+reject	pair/fstrings/conversion/bad	f"{x!q}"
+accept	pair/fstrings/braces/good	f"{{}}"
+reject	pair/fstrings/braces/bad	f"{{}"
+accept	pair/fstrings/depth/good	f"{x:{y:{z}}}"
+reject	pair/fstrings/depth/bad	f"{x:{y:{z:{w}}}}"
+accept	pair/fstrings/debug/good	f"{x = !s}"
+reject	pair/fstrings/debug/bad	f"{x = y}"
+accept	pair/fstrings/quote-reuse/good	f"{d["x"]}"
+reject	pair/fstrings/quote-reuse/bad	f"{d["x"}"
+accept	pair/fstrings/comment/good	f"{x # note\n}"
+reject	pair/fstrings/comment/bad	f"{x # note}"
+accept	pair/fstrings/nesting/good	f"{x:{width}.{precision}f}"
+reject	pair/fstrings/nesting/bad	f"{x:{width}.{precision}f"
+accept	pair/fstrings/lambda/good	f"{(lambda: 1)()}"
+reject	pair/fstrings/lambda/bad	f"{lambda: 1}"
+accept	pair/fstrings/backslash/good	f"{"\\n".join(xs)}"
+reject	pair/fstrings/backslash/bad	f"{x\\y}"
+accept	pair/exceptions/bare-order/good	try: pass\nexcept E: pass\nexcept: pass
+reject	pair/exceptions/bare-order/bad	try: pass\nexcept: pass\nexcept E: pass
+accept	pair/exceptions/star-bare/good	try: pass\nexcept* E: pass
+reject	pair/exceptions/star-bare/bad	try: pass\nexcept*: pass
+accept	pair/exceptions/finally/good	try: pass\nfinally: pass
+reject	pair/exceptions/finally/bad	try: pass\nelse: pass
+accept	pair/exceptions/alias/good	try: pass\nexcept E as e: pass
+reject	pair/exceptions/alias/bad	try: pass\nexcept E as obj.e: pass
+accept	pair/exceptions/types/good	try: pass\nexcept (E, F): pass
+reject	pair/exceptions/types/bad	try: pass\nexcept E, F: pass
+accept	pair/assignments/star/good	x, *y = xs
+reject	pair/assignments/star/bad	*x, *y = xs
+accept	pair/assignments/bare-star/good	*x, = xs
+reject	pair/assignments/bare-star/bad	*x = xs
+accept	pair/assignments/nested/good	x, [y, z] = xs
+reject	pair/assignments/nested/bad	x, [y, 1] = xs
+accept	pair/assignments/augment/good	(x) += 1
+reject	pair/assignments/augment/bad	(x,) += 1
+accept	pair/assignments/delete/good	del x, obj.y
+reject	pair/assignments/delete/bad	del x, *y
+accept	pair/assignments/with/good	with cm as (a, b): pass
+reject	pair/assignments/with/bad	with cm as (a, 1): pass
+accept	pair/assignments/for/good	for a, *b in xs: pass
+reject	pair/assignments/for/bad	for *a, *b in xs: pass
+accept	pair/assignments/debug/good	obj.debug = 1
+reject	pair/assignments/debug/bad	obj.__debug__ = 1
+accept	pair/assignments/debug-delete/good	del obj.__debug__
+reject	pair/assignments/debug-delete/bad	del __debug__
+accept	pair/assignments/debug-augment/good	obj.__debug__ += 1
+reject	pair/assignments/debug-augment/bad	__debug__ += 1
+accept	pair/patterns/duplicate/good	match v:\n case [x, y]: pass
+reject	pair/patterns/duplicate/bad	match v:\n case [x, x]: pass
+accept	pair/patterns/or-binds/good	match v:\n case [x] | (x,): pass
+reject	pair/patterns/or-binds/bad	match v:\n case [x] | [y]: pass
+accept	pair/patterns/capture/good	match v:\n case x if x: pass\n case _: pass
+reject	pair/patterns/capture/bad	match v:\n case x: pass\n case _: pass
+accept	pair/patterns/wildcard/good	match v:\n case 1 | _: pass
+reject	pair/patterns/wildcard/bad	match v:\n case _ | 1: pass
+accept	pair/patterns/keys/good	match v:\n case {1: _, False: _}: pass
+reject	pair/patterns/keys/bad	match v:\n case {1: _, True: _}: pass
+accept	pair/patterns/mapping-rest/good	match v:\n case {**rest}: pass
+reject	pair/patterns/mapping-rest/bad	match v:\n case {**_}: pass
+accept	pair/patterns/sequence-star/good	match v:\n case [*x, y]: pass
+reject	pair/patterns/sequence-star/bad	match v:\n case [*x, *y]: pass
+accept	pair/patterns/class-keyword/good	match v:\n case C(x=a, y=b): pass
+reject	pair/patterns/class-keyword/bad	match v:\n case C(x=a, x=b): pass
+accept	pair/patterns/alias/good	match v:\n case [x] as y: pass
+reject	pair/patterns/alias/bad	match v:\n case [x] as x: pass
+reject	edges/001	def f():\n global x\n x = 1\n global x
+reject	edges/002	def f():\n global x\n x: int = 1
+reject	edges/003	def f(x):\n global x
+reject	edges/004	def f(_):\n global _
+reject	edges/005	def f():\n x: int\n global x
+reject	edges/006	def f():\n x: y\n global y
+accept	edges/007	def f():\n (x): int\n global x
+accept	edges/008	def f():\n global x\n (x): int
+accept	edges/009	def f():\n x = 1\n def g():\n  nonlocal x\n  (x): int
+reject	edges/010	def f():\n x = 1\n def g():\n  nonlocal x\n  x = 2\n  nonlocal x
+reject	edges/011	def f():\n x = 1\n def g():\n  global x\n  def h(): nonlocal x
+accept	edges/012	def f():\n x = 1\n class C:\n  global x\n  def h(): nonlocal x
+accept	edges/013	class C:\n def h(): nonlocal __class__
+reject	edges/014	class C:\n def h(self, __x, _C__x): pass
+reject	edges/015	class C:\n def h(self):\n  __x = 0\n  global _C__x
+accept	edges/016	class C:\n f(__x=0, _C__x=1)
+accept	edges/017	class C:\n match v:\n  case C(__x=a, _C__x=b): pass
+accept	edges/018	class C:\n match v:\n  case [__x, _C__x]: pass
+reject	edges/019	class C:\n [(__x := 1) for x in xs]
+reject	edges/020	class C:\n def f(): [(__x := 1) for _C__x in xs]
+reject	edges/021	class C:\n def f(): return (lambda __x, _C__x: 1)
+accept	edges/022	class C:\n def f():\n  __x = 1\n  def g(): nonlocal _C__x
+accept	edges/023	class __:\n def f(__x, ___x): pass
+reject	edges/024	try: pass\nexcept E as __debug__: pass
+reject	edges/025	try: pass\nexcept (E as x): pass
+reject	edges/026	while True:\n pass\nelse:\n break
+reject	edges/027	while True:\n pass\nelse:\n continue
+reject	edges/028	while True:\n class C: break
+reject	edges/029	while True:\n def f(): continue
+reject	edges/030	def f():\n class C: return 1
+reject	edges/031	def f():\n class C: yield 1
+accept	edges/032	def f():\n def g(a=(yield 1)): return a
+accept	edges/033	def f():\n def g(a: (yield 1)): return a
+accept	edges/034	def f():\n def g() -> (yield 1): pass
+accept	edges/035	def f():\n x: (yield 1)
+reject	edges/036	x: (yield 1)
+accept	edges/037	def f():\n class C((yield 1)): pass
+accept	edges/038	def f():\n @(yield 1)\n def g(): pass
+accept	edges/039	def f():\n return (yield from (yield xs))
+reject	edges/040	def f():\n return yield 1
+accept	edges/041	def f():\n x = y = yield 1
+accept	edges/042	def f():\n x: int = yield 1
+accept	edges/043	def f():\n x += yield 1
+accept	edges/044	def f():\n yield *x,
+reject	edges/045	def f():\n yield *x
+accept	edges/046	def f():\n yield from (x for x in xs)
+accept	edges/047	def f():\n return *x,
+reject	edges/048	def f():\n return *x
+accept	edges/049	def f():\n return [x for x in (yield from xs)]
+reject	edges/050	def f():\n return ((yield x) for x in xs)
+reject	edges/051	def f():\n return [x for x in xs for y in (yield x)]
+accept	edges/052	def f():\n return [lambda: (yield x) for x in xs]
+accept	edges/053	def f():\n return [(lambda: (yield x))() for x in xs]
+reject	edges/054	[x for x in (lambda: (a := 0))()]
+reject	edges/055	[x for x in [y for y in xs if (z := y)]]
+reject	edges/056	[x for x in [(z := y) for y in xs]]
+reject	edges/057	[x for x in (y for y in xs if (z := y))]
+reject	edges/058	[x for x in (ys if (a := 1) else zs)]
+reject	edges/059	[x for x in xs if a := x]
+accept	edges/060	[a := x for x in xs if (a := x)]
+reject	edges/061	{a := x: y for x in xs}
+reject	edges/062	{x: a := y for x in xs}
+accept	edges/063	[(x := 1) for obj.x in xs]
+accept	edges/064	[(x := 1) for x.a in xs]
+accept	edges/065	[(x := 1) for obj[x] in xs]
+reject	edges/066	[(x := 1) for a, (*x,) in xs]
+reject	edges/067	[(x := 1) for a, b in xs if True for *x, in ys]
+reject	edges/068	[[(x := 1) for y in ys] for x in xs if True]
+reject	edges/069	[(lambda x=(x := 1): x)() for x in xs]
+accept	edges/070	[[y for y in ys if (z := y)] for x in xs if (z := x)]
+reject	edges/071	def f():\n [(y := x) for x in xs]\n global y
+reject	edges/072	def f():\n global y\n [(y := x) for x in xs]\n global y
+accept	edges/073	def f():\n [(y := x) for x in xs]\n def g(): nonlocal y
+accept	edges/074	class C:\n xs = [lambda: (x := 1) for x in ys]
+reject	edges/075	class C:\n xs = [(lambda y=(a := 1): 0)() for x in ys]
+reject	edges/076	class C:\n xs = [[(a := x) for x in ys] for z in zs]
+reject	edges/077	class C:\n xs = [x for x in ys if (z := x)]
+reject	edges/078	class C:\n xs = ((a := x) for x in ys)
+accept	edges/079	def f():\n [x for x in xs]\n global x
+accept	edges/080	x: (a := 1)
+accept	edges/081	def f(x: (a := int)): pass
+accept	edges/082	def f() -> (a := int): pass
+reject	edges/083	def f(x: *Ts): pass
+accept	edges/084	def f(*args: *Ts, **kw: dict): pass
+accept	edges/085	def f(*args: (*Ts,)): pass
+accept	edges/086	def f():\n x: [y for y in ys if (a := y)]
+accept	edges/087	f(*a, b=1, *b, **kw, c=2)
+reject	edges/088	f(x=1, **kw, x=2)
+reject	edges/089	f(**kw, x:=1)
+reject	edges/090	f(*x for x in xs)
+reject	edges/091	f(*x, y for y in ys)
+accept	edges/092	f(*x, a:=1)
+reject	edges/093	f(x=yield 1)
+reject	edges/094	def f(): g(x=yield 1)
+reject	edges/095	f(__debug__=1)
+reject	edges/096	class C(__debug__=1): pass
+reject	edges/097	class C(x for x in xs): pass
+reject	edges/098	class C(a=1, a=2): pass
+accept	edges/099	class C(a=1, *xs): pass
+reject	edges/100	def f(__debug__=1): pass
+reject	edges/101	def __debug__(): pass
+reject	edges/102	class __debug__: pass
+accept	edges/104	del x.__debug__
+reject	edges/106	match x:\n case __debug__: pass
+reject	edges/107	match x:\n case _ as __debug__: pass
+reject	edges/108	match x:\n case {**__debug__}: pass
+reject	edges/109	match x:\n case C(__debug__=x): pass
+reject	edges/110	match x:\n case C(a=x, y): pass
+accept	edges/111	match x:\n case [x] | [x] if (z := x): pass
+reject	edges/112	match x:\n case {1: _, 1.0: _}: pass
+reject	edges/113	match x:\n case {0: _, -0.0: _}: pass
+reject	edges/114	match x:\n case {0: _, False: _}: pass
+accept	edges/115	match x:\n case {A.x: _, A.x: _}: pass
+reject	edges/116	match x:\n case {**r, "a": a}: pass
+reject	edges/117	match x:\n case {1: x, **x}: pass
+reject	edges/118	match x:\n case -True: pass
+reject	edges/119	match x:\n case +1: pass
+reject	edges/120	match x:\n case - -1: pass
+accept	edges/121	match x:\n case -0xFF: pass
+reject	edges/122	match x:\n case (x): pass\n case _: pass
+reject	edges/123	match x:\n case 1 | (2 as y): pass
+accept	edges/124	match x:\n case (1 as y) | (2 as y): pass
+reject	edges/125	match x:\n case (y as y): pass
+accept	edges/126	match x:\n case [*x] | (*x,): pass
+accept	edges/127	match x:\n case x, *y: pass
+accept	edges/128	match x:\n case *x,: pass
+accept	edges/129	match *xs,:\n case _: pass
+accept	edges/130	match x := v:\n case _: pass
+accept	edges/131	match x, y := v:\n case _: pass
+accept	edges/132	match x:\n case 1 if y := 1: pass
+accept	edges/133	match x:\n case x if False: pass\n case 1: pass
+accept	edges/134	match x:\n case 1 | _ if False: pass\n case 2: pass
+reject	edges/135	match x:\n case _ | 1 if False: pass
+reject	edges/136	match x:\n case C(x=a, y=a): pass
+reject	edges/137	match x:\n case C(*a): pass
+reject	edges/138	match x:\n case (C)(a): pass
+accept	edges/139	match x:\n case "a" "b": pass
+reject	edges/140	match x:\n case f"a": pass
+reject	edges/141	match x:\n case f"{v}": pass
+accept	edges/142	match x:\n case {"a" "b": _}: pass
+reject	edges/143	match x:\n case {f"{v}": _}: pass
+accept	edges/144	match x:\n case {1: x, 2: y, **rest,}: pass
+reject	edges/145	match x:\n case {"a": (x | x)}: pass
+accept	edges/146	match=1\ncase=2
+accept	edges/147	match [x]: int = 1
+accept	edges/148	match.x: int = 0
+accept	edges/149	match [x]:\n case _: pass
+reject	edges/150	match (x): int = 0
+accept	edges/151	with (cm as x,): pass
+accept	edges/152	with (cm) as (a, b): pass
+accept	edges/153	with (cm,) as xs: pass
+accept	edges/154	with (cm1, cm2) as xs: pass
+reject	edges/155	with (cm as x), cm2: pass
+reject	edges/156	with cm as x, : pass
+accept	edges/157	with (cm as x, cm2 as y,): pass
+accept	edges/158	for (a, *b), c in xs: pass
+accept	edges/159	for x in *xs,: pass
+reject	edges/160	for x in *xs: pass
+reject	edges/161	*a = *xs,
+accept	edges/162	*a, = *xs,
+accept	edges/163	del ()
+accept	edges/164	del []
+accept	edges/165	() = xs
+accept	edges/166	[] = xs
+accept	edges/167	a[b:=0] = 1
+reject	edges/168	a[b:=0:c] = 1
+accept	edges/169	a[(b:=0):c] = 1
+accept	edges/170	a[*xs] = 1
+accept	edges/171	a[*xs,1:2] = 1
+accept	edges/172	a[1:2,*xs] = 1
+accept	edges/173	a[lambda: 1] = 1
+accept	edges/174	x = *xs, 1
+accept	edges/175	x += *xs, 1
+accept	edges/176	x: int = *xs, 1
+reject	edges/177	x += *xs
+reject	edges/178	x: int = *xs
+reject	edges/179	if y := 1, 2: pass
+accept	edges/180	if (y := 1, 2): pass
+reject	edges/181	assert x := 1
+reject	edges/182	x = y := 1
+reject	edges/183	if (x) := 1: pass
+reject	edges/184	(x) := 1
+reject	edges/185	with x := cm: pass
+accept	edges/186	with (x := cm): pass
+accept	edges/187	@x := deco\ndef f(): pass
+accept	edges/188	f"{x:=10}"
+reject	edges/189	f"{x! r}"
+accept	edges/190	f"{x!r }"
+accept	edges/191	f"{x!r:}"
+accept	edges/194	f"{x:{1}{2}}"
+reject	edges/195	f"{x:{y:}}}"
+accept	edges/196	f"{x:{{}}}"
+accept	edges/197	f"{x:}}}"
+accept	edges/198	f"{x:{y!r}}"
+accept	edges/199	f"{x:#}"
+reject	edges/200	f"{lambda x: x}"
+accept	edges/201	f"{x if cond else y:foo}"
+accept	edges/202	f"{x,y}"
+accept	edges/203	f"{*xs,}"
+reject	edges/204	f"{*xs}"
+accept	edges/205	f"{(x:=1)=}"
+accept	edges/206	f"{x # newline\n=}"
+accept	edges/207	f"{x # }\n}"
+accept	edges/208	f"{x # }\n!r}"
+accept	edges/209	f"{x= # note\n}"
+accept	edges/210	fr"{x:\\}"
+accept	edges/211	f"{f"{x}"}"
+accept	edges/212	def f(): return f"{yield 1}"
+accept	edges/213	def f(): return f"{yield from xs}"
+accept	edges/214	def f(): yield f"{(yield 1)}"
+reject	more/001	__debug__ = 1
+reject	more/003	__debug__: int
+reject	more/004	__debug__: int = 0
+accept	more/005	__debug__[0] = 1
+accept	more/006	__debug__()
+reject	more/007	x.__debug__ = 1
+accept	more/008	x.__debug__ += 1
+reject	more/009	x.__debug__: int
+reject	more/010	x.__debug__: int = 0
+accept	more/011	x.__debug__[0] = 1
+accept	more/012	x.__debug__()
+reject	more/013	(x).__debug__ = 1
+accept	more/014	(x).__debug__ += 1
+reject	more/015	(x).__debug__: int
+reject	more/016	(x).__debug__: int = 0
+accept	more/017	(x).__debug__[0] = 1
+accept	more/018	(x).__debug__()
+reject	more/019	for obj.__debug__ in xs: pass
+reject	more/020	with cm as obj.__debug__: pass
+reject	more/021	obj.__debug__, = xs
+reject	more/022	obj.__debug__, y = xs
+accept	more/023	del obj.__debug__, x
+accept	more/024	def f(): global __debug__
+accept	more/027	class C:\n def f(): nonlocal __class__
+reject	more/028	class C:\n nonlocal __class__
+accept	more/029	def f():\n x = 1\n class C:\n  x = 2\n  def g(): nonlocal x
+reject	more/030	def f():\n [x for x in xs]\n def g(): nonlocal x
+reject	more/032	def f():\n [(lambda: (y := x))() for x in xs]\n def g(): nonlocal y
+accept	more/033	def f():\n x: (y := int)\n def g(): nonlocal y
+reject	more/034	def f():\n x: (a := 0)\n global a
+reject	more/035	def f():\n (x): int\n def g(): nonlocal x
+reject	more/037	a = (b:=1)\nglobal b
+accept	more/038	x = [y for y in xs]\nglobal y
+reject	more/039	def f():\n match v:\n  case x: pass\n global x
+accept	more/040	def f():\n match v:\n  case C(x=a): pass\n global x
+reject	more/041	def f():\n y = f"{x}"\n global x
+reject	more/042	def f():\n y = f"{x:{z}}"\n global z
+reject	more/043	def f():\n match v:\n  case A.x: pass\n global A
+reject	more/044	def f():\n match v:\n  case C(): pass\n global C
+reject	more/045	def f():\n match v:\n  case {A.x: x}: pass\n global A
+reject	more/046	class C:\n def f():\n  global __a\n  __a: int
+reject	more/047	class C:\n def f():\n  global _C__a\n  __a: int
+reject	more/048	def f():\n del x\n global x
+reject	more/049	def f():\n a += 1\n global a
+reject	more/050	def f():\n def g(x: x): pass\n global x
+accept	more/051	def f():\n x: int = 0\n x: float = 1.0
+accept	more/052	def f(a: int = 1, /, b=2, *, c): pass
+reject	more/053	def f(a, /, *,): pass
+accept	more/054	def f(a, /, *, x): pass
+reject	more/055	def f(/, a): pass
+reject	more/056	def f(*,): pass
+accept	more/057	def f(**a,): pass
+reject	more/058	def f(a=1, /, b): pass
+reject	more/059	def f(a, /, b, /): pass
+accept	more/060	def f(a, /, *args, **kw): pass
+reject	more/061	def f(a, /, /): pass
+reject	more/062	def f(a, /, *args, /): pass
+reject	more/063	def f(a, /, **kw, b): pass
+accept	more/064	def f(a=1, /, b=2, *args, c, **kw): pass
+accept	more/065	def f(a=1, /, b=2, *, c, d=0, e, **kw): pass
+reject	more/066	match v:\n case _: pass\n case _: pass
+accept	more/068	match v:\n case [_]: pass\n case _: pass
+accept	more/069	match v:\n case [_, *rest]: pass\n case _: pass
+reject	more/070	match v:\n case (x | _): pass\n case _: pass
+reject	more/071	match v:\n case y as x: pass\n case _: pass
+reject	more/072	match v:\n case (y | _) as x: pass\n case _: pass
+reject	more/073	match v:\n case _ as _: pass\n case _: pass
+reject	more/074	match v:\n case _ as x: pass\n case _: pass
+accept	more/075	match v:\n case C(x=_): pass\n case _: pass
+reject	more/076	match v:\n case {**_}: pass\n case _: pass
+accept	more/077	match v:\n case {0:x, **r}: pass\n case _: pass
+accept	more/078	match v:\n case x,: pass\n case _: pass
+reject	more/079	match v:\n case x | _: pass\n case _: pass
+reject	more/080	match v:\n case x | x: pass\n case _: pass
+accept	more/081	f"{x}"
+accept	more/082	f"{x,}"
+accept	more/083	f"{x+y}"
+accept	more/084	f"{x := y}"
+accept	more/085	f"{x if True else y}"
+accept	more/086	f"{(x:=y)}"
+accept	more/087	f"{x # here\n}"
+accept	more/088	f"{x=}"
+accept	more/089	f"{x= }"
+accept	more/090	f"{x== y}"
+accept	more/091	f"{x!a}"
+accept	more/092	f"{x!a:}"
+accept	more/093	f"{x !a}"
+reject	more/094	f"{x! a}"
+accept	more/096	f"{x!r# here\n}"
+accept	more/097	f"{x!r # here\n}"
+accept	more/098	f"{x!r\n}"
+accept	more/099	f"{x\n!r}"
+accept	more/100	f"{x\n:3}"
+accept	more/101	f"{x\n=}"
+accept	more/102	f"{x # c\n=}"
+accept	more/103	f"{x\n}"
+reject	more/104	f"{x \\n}"
+accept	more/107	f"{x:{y:{z:3}}}"
+accept	more/108	f"{x:{y:{z!s}}}"
+accept	more/109	f"{x:{y:{z:}}}"
+accept	more/110	f"{x:{y:{z}{w}}}"
+reject	more/111	f"{x:{y:{z:{w:}}}}"
+accept	more/112	f"{x:{y!r:{z!r}}}"
+accept	more/113	f"{x:{{hi}}}"
+reject	more/115	f"{x:{{}"
+reject	more/117	f"{x:{}"
+reject	more/118	f"{x:}}"
+accept	more/119	f(x := y)
+accept	more/120	a[x := y]
+reject	more/121	with x := y: pass
+accept	more/122	if x := y: pass
+accept	more/123	match x := y:\n case _: pass
+reject	more/124	return x := y
+accept	more/125	f((x:=y))
+accept	more/126	a[(x:=y)]
+accept	more/127	with (x:=y): pass
+accept	more/128	if (x:=y): pass
+accept	more/129	match (x:=y):\n case _: pass
+reject	more/130	return (x:=y)
+accept	more/131	f(lambda: x)
+accept	more/132	a[lambda: x]
+accept	more/133	with lambda: x: pass
+accept	more/134	if lambda: x: pass
+accept	more/135	match lambda: x:\n case _: pass
+reject	more/136	return lambda: x
+accept	more/137	f(*xs)
+accept	more/138	a[*xs]
+reject	more/139	with *xs: pass
+reject	more/140	if *xs: pass
+reject	more/141	match *xs:\n case _: pass
+reject	more/142	return *xs
+accept	more/143	f(*xs,)
+accept	more/144	a[*xs,]
+reject	more/145	with *xs,: pass
+reject	more/146	if *xs,: pass
+reject	more/148	return *xs,
+accept	more/149	f(x, y)
+accept	more/150	a[x, y]
+accept	more/151	with x, y: pass
+reject	more/152	if x, y: pass
+accept	more/153	match x, y:\n case _: pass
+reject	more/154	return x, y
+accept	more/155	f((x,y))
+accept	more/156	a[(x,y)]
+accept	more/157	with (x,y): pass
+accept	more/158	if (x,y): pass
+accept	more/159	match (x,y):\n case _: pass
+reject	more/160	return (x,y)
+reject	more/162	a[x for x in xs]
+reject	more/163	with x for x in xs: pass
+reject	more/164	if x for x in xs: pass
+reject	more/165	match x for x in xs:\n case _: pass
+reject	more/166	return x for x in xs
+reject	more/167	if True:\n\tpass\n        pass
+accept	more/168	a=1\\\n + 2
+accept	more/169	x = \\\n 1
+accept	more/170	\\\npass
+reject	more/171	if True:\n \\n  pass
+reject	more/172	x = 1__0
+reject	more/173	x = 0_01
+accept	more/174	x = 0_0
+reject	more/175	x = 1e_1
+reject	more/176	x = 1._0
+reject	more/177	x = ._0
+reject	more/178	x = 1e+_1
+accept	more/179	x = 0b_1
+accept	more/180	x = 0o_1
+accept	more/181	x = 0x_A
+reject	more/182	x = 0xf__f
+reject	more/183	x = 0x_f_
+accept	more/184	x = 0_0.0
+accept	more/185	x = 0_0e1
+accept	control/control_concat	boundaries/control_concat.py
+accept	control/control_conds	boundaries/control_conds.py
+reject	control/control_forloop	boundaries/control_forloop.py
+accept	control/control_function	boundaries/control_function.py
+accept	control/control_large	boundaries/control_large.py
+accept	control/control_nested	boundaries/control_nested.py
+accept	control/control_no_run	boundaries/control_no_run.py
+accept	control/control_vm	boundaries/control_vm.py
+reject	control/control_with	boundaries/control_with.py

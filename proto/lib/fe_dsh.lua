@@ -593,6 +593,56 @@ end
 local function translate(src, opts)
   return compile(src, opts or {})
 end
+-- where an error is (spec/10 "Error messages"): its line, its column in characters (UTF-8 lead bytes, from 1, as an
+-- editor counts them), and the bytes where its line starts and where it points. An error of a whole line points at
+-- the line's first character that is not a blank
+local function locate(src, starts, e)
+  local l = e.line or 1
+  local s0 = starts[l] or 1
+  local p = e.pos or s0
+  if p == s0 then
+    p = src:match("^[ \t]*()", s0)
+  end
+  local col = p > s0 and select(2, src:sub(s0, p - 1):gsub("[^\128-\191]", "")) + 1 or 1
+  return l, col, s0, p
+end
+local function linestarts(src)
+  local starts = {1}
+  for p in src:gmatch("\n()") do
+    starts[#starts + 1] = p
+  end
+  return starts
+end
+-- the excerpt under a compile error's first line: the script's line and a caret under the column,
+--   12 | val x = foo + 1
+--      |         ^
+-- nil when the line is not UTF-8 text. A long line is cut to the part around the column
+local function excerpt(src, e)
+  local l, _, s0, p = locate(src, linestarts(src), e)
+  local z = (src:find("\n", s0, true) or #src + 1) - 1
+  local text = src:sub(s0, z):gsub("\r$", "")
+  if not utf8.len(text) then
+    return nil
+  end
+  local a, cut = 1, p - s0
+  if #text > 150 then
+    a = math.max(1, cut - 60)
+    while a > 1 and text:byte(a) >= 0x80 and text:byte(a) < 0xC0 do
+      a = a - 1
+    end
+    local b = a + 140
+    while b < #text and text:byte(b + 1) >= 0x80 and text:byte(b + 1) < 0xC0 do
+      b = b + 1
+    end
+    text = (a > 1 and "…" or "") .. text:sub(a, b) .. (b < #text and "…" or "")
+    cut = cut - a + 1 + (a > 1 and 3 or 0)
+  end
+  local before = text:sub(1, math.min(cut, #text)):gsub("[\0-\8\10-\31\127]", "?")
+  local pad = before:gsub("[^\t\128-\191]", " "):gsub("[\128-\191]", "")
+  local num = tostring(l)
+  return "  " .. num .. " | " .. text:gsub("[\0-\8\10-\31\127]", "?") .. "\n"
+    .. "  " .. (" "):rep(#num) .. " | " .. pad .. "^\n"
+end
 -- dialectsh --check (spec/10 "Checking a script"): every error of the names and kinds in one run, or the first syntax
 -- error (the parse does not go on after one); nothing runs. -> list of {line, col (characters, from 1), m}, sorted; the
 -- code when clean. opts.verify(item) checks a block's own text (sh, re, make, jq: lib/runtime.lua R.blockcheck) and
@@ -611,10 +661,7 @@ local function check(src, opts)
     o.check[#o.check + 1] = code
     code = nil
   end
-  local starts = {1}
-  for p in src:gmatch("\n()") do
-    starts[#starts + 1] = p
-  end
+  local starts = linestarts(src)
   -- the blocks' own text, when the parse got through (a syntax error is the only error told)
   -- (one error a place: the script's own, as Q2's $name in jq { }, before the block's)
   if ok and o.verify and o.check.blocks then
@@ -643,13 +690,7 @@ local function check(src, opts)
   -- an error of a whole line points at its first character that is not a blank; the column counts characters (UTF-8
   -- lead bytes), as an editor does
   for i, e in ipairs(o.check) do
-    local l = e.line or 1
-    local s0 = starts[l] or 1
-    local p = e.pos or s0
-    if p == s0 then
-      p = src:match("^[ \t]*()", s0)
-    end
-    local col = p > s0 and select(2, src:sub(s0, p - 1):gsub("[^\128-\191]", "")) + 1 or 1
+    local l, col = locate(src, starts, e)
     local m = tostring(e.m or e.msg)
     local key = l .. ":" .. col .. ":" .. m
     if not seen[key] then
@@ -820,10 +861,20 @@ return {
         return nil
       end
       done = true
-      return translate(src, opts)
+      local ok, r = pcall(translate, src, opts)
+      if ok then
+        return r
+      end
+      if type(r) == "table" and r.k == "syntax" and r.line and not r.col then
+        r.col = select(2, locate(src, linestarts(src), r))
+        r.excerpt = excerpt(src, r)
+      end
+      error(r, 0)
     end
   end,
+  -- FILE:LINE:COLUMN: MESSAGE [Dn], as --check says it, then the excerpt
   message = function(e)
-    return (e.name and e.name .. ":" or "") .. (e.line and e.line .. ": " or "") .. tostring(e.m or e.msg) .. "\n"
+    local at = e.line and e.line .. (e.col and ":" .. e.col or "") .. ": " or ""
+    return (e.name and e.name .. ":" or "") .. at .. tostring(e.m or e.msg) .. "\n" .. (e.excerpt or "")
   end,
 }

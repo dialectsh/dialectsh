@@ -1,0 +1,4 @@
+ParseResultBytes b'https://User@EXAMPLE.org/x#t' True
+SplitResultBytes b'https://User@EXAMPLE.org/x#t' True
+DefragResultBytes b'https://User@EXAMPLE.org/x#t' True
+b'example.org'

@@ -1,0 +1,16 @@
+True <class 'list'> (<class 'int'>,)
+<class 'list'> (<class 'int'>,)
+True typing.ClassVar (<class 'str'>,)
+typing.ClassVar (<class 'str'>,)
+True <class 'dict'> (<class 'str'>, ForwardRef('Node'))
+<class 'dict'> (<class 'str'>, ForwardRef('Node'))
+True typing.Annotated (<class 'int'>, 'id')
+<class 'int'> (<class 'int'>,)
+(1, 2)
+Node
+True True
+True True
+True False
+True False
+False False
+True

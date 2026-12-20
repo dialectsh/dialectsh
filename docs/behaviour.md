@@ -1,8 +1,8 @@
 # How dialectsh behaves
 
-dialectsh runs dialectsh script and nine other languages on one runtime. This page states the rules they share,
+dialectsh runs dialectsh script and ten other languages on one runtime. This page states the rules they share,
 why, and where 0.1 does not keep them yet. Everything in 0.1 is experimental; `dialectsh-nu` covers a subset of
-Nushell.
+Nushell, and `dialectsh-python`, the most experimental, a subset of Python 3.13.
 
 ## Unsupported input is refused
 
@@ -95,7 +95,9 @@ A message points at the source and, where there is a usual fix, names it in the 
 
 ```console
 $ dialectsh -c 'val xs = [1,2]; println(len(xs))'
-eval:1: unknown name 'len'; write xs.size for a list or map, s.length for a string [D5]
+eval:1:25: unknown name 'len'; write xs.size for a list or map, s.length for a string [D5]
+  1 | val xs = [1,2]; println(len(xs))
+    |                         ^
 ```
 
 Some refusals name no way out, bundled utilities word errors differently from GNU's, and a few known issues show

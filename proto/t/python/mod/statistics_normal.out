@@ -1,0 +1,5 @@
+NormalDist(mu=2.0, sigma=1.0) 1.0 2.0 0.5 0.39894
+[1.32551, 2.0, 2.67449]
+NormalDist(mu=2.0, sigma=1.0) NormalDist(mu=-4.0, sigma=2.0) NormalDist(mu=3.0, sigma=1.0)
+0.317311 4
+zero spread

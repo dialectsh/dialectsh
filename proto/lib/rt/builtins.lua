@@ -10,6 +10,8 @@ local say, throw = R.say, R.throw
 B[":"] = function() return 0 end
 B["true"] = B[":"]
 B["false"] = function() return 1 end
+-- xcrashb [segv|abort]: a builtin that crashes, for the crash report's test (t/crash.sh); DSH_TESTAPPLETS=1 builds only
+if vp.xcrash then B.xcrashb = function(S, a) return vp.xcrash(a[2]) end end
 -- ($? in the text: the status before eval)
 B.eval = function(S, a)
   if a[2] == "--" then table.remove(a, 2) end

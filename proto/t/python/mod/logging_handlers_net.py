@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: MIT
+import logging, logging.handlers, pickle, socket, struct, os, tempfile
+r = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+r.bind(("127.0.0.1", 0))
+r.settimeout(5)
+log = logging.getLogger("net")
+log.propagate = False
+log.setLevel(logging.DEBUG)
+h = logging.handlers.DatagramHandler("127.0.0.1", r.getsockname()[1])
+log.addHandler(h)
+log.info("hello %s", "udp")
+data = r.recv(65536)
+n = struct.unpack(">L", data[:4])[0]
+d = pickle.loads(data[4:])
+print(n == len(data) - 4, d["msg"], d["args"], d["levelname"], d["name"])
+log.removeHandler(h)
+h.close()
+s = logging.handlers.SysLogHandler(("127.0.0.1", r.getsockname()[1]), facility=logging.handlers.SysLogHandler.LOG_LOCAL3)
+s.setFormatter(logging.Formatter("%(name)s: %(message)s"))
+log.addHandler(s)
+log.warning("disk %d%%", 91)
+print(r.recv(1000))
+print(s.encodePriority("user", "info"), s.mapPriority("NOPE"))
+s.close()
+log.removeHandler(s)
+with tempfile.TemporaryDirectory() as t:
+    p = os.path.join(t, "log")
+    u = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    u.bind(p)
+    u.settimeout(5)
+    s = logging.handlers.SysLogHandler(p)
+    s.ident = "app: "
+    log.addHandler(s)
+    log.error("boom")
+    print(s.socktype == socket.SOCK_DGRAM, u.recv(100))
+    s.close()
+    u.close()
+r.close()

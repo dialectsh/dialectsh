@@ -7,13 +7,19 @@
 --    name(n, p) -> frag of the value, expr(p) -> frag, position after the closing '}'  (p at the '{' of '${')
 local sub, find, match, rep = string.sub, string.find, string.match, string.rep
 local M = {}
-local REFUSED = {cd = "use .cwd(dir) on the block", read = "use a dialectsh script value and .input(x)", export = "use env.NAME = v", set = "a failure already stops the script",
-  source = "not in this version", ["."] = "not in this version", eval = "not in this version", exec = "not in this version", exit = "write exit(n) outside run { }; at the prompt, a bare exit", unset = "use env.NAME = null",
-  alias = "use a dialectsh script function", trap = "use onExit { } for the end of the script, or try { } finally { } around the code", wait = "use val j = run { … }.start() and j.wait()", shift = "use args", ["return"] = "use dialectsh script", ["break"] = "use dialectsh script",
+local REFUSED = {cd = "use .cwd(dir) on the block", read = "use a dialectsh script value and .input(x)", export = "use env.NAME = v",
+    set = "a failure already stops the script",
+  source = "not in this version", ["."] = "not in this version", eval = "not in this version", exec = "not in this version",
+      exit = "write exit(n) outside run { }; at the prompt, a bare exit", unset = "use env.NAME = null",
+  alias = 'use a dialectsh script function; at the prompt, abbr("ll", "ls -l")',
+  trap = "use onExit { } for the end of the script, or try { } finally { } around the code", wait = "use val j = run { … }.start() and j.wait()",
+      shift = "use args", ["return"] = "use dialectsh script", ["break"] = "use dialectsh script",
   continue = "use dialectsh script", time = "not in this version",
   jobs = "a job is a value: val j = run { … }.start(), then j.wait() or j.kill()", fg = "a job is a value: val j = run { … }.start(), then j.wait()",
   bg = "a job is a value: val j = run { … }.start()"}
-for w in ("if then else elif fi for while until do done case esac function val var fun try throw when"):gmatch("%S+") do REFUSED[w] = "use the dialectsh script statement" end
+for w in ("if then else elif fi for while until do done case esac function val var fun try throw when"):gmatch("%S+") do
+  REFUSED[w] = "use the dialectsh script statement"
+end
 M.MAXARGS = 16
 local function q(s) return (string.format("%q", s):gsub("\\\n", "\\n"):gsub("\r", "\\13")) end
 M.q = q
@@ -44,17 +50,28 @@ function M.new(H)
       if span then span("var", p, p + #n, n) end
       local e = p + 1 + #n
       if ch(e) == "?" and not quoted then fail(p, "E17", "unclear: write ${" .. n .. "?} for 'maybe nothing', or \"$" .. n .. "\"? for a pattern") end
-      if find(src, "^%.[%w_]", e) or ch(e) == "[" then fail(p, "E17", "unclear where the name ends: write ${" .. n .. "}" .. (match(src, "^%.[%w_]+", e) or "[…]") .. " or ${" .. n .. (match(src, "^%.[%w_]+", e) or "[…]") .. "}") end
+      if find(src, "^%.[%w_]", e) or ch(e) == "[" then
+        fail(p, "E17", "unclear where the name ends: write ${" .. n .. "}" .. (match(src, "^%.[%w_]+", e) or "[…]") .. " or ${" .. n
+            .. (match(src, "^%.[%w_]+", e) or "[…]") .. "}")
+      end
       parts[#parts + 1] = {t = "val", frag = H.name(n, p), line = lineof(p), quoted = quoted}
       return e
     end
     if p >= #src then fail(p, "E1", "unfinished command", true) end
     if quoted then fail(p, "E16", "'$' needs a name, '(' or '{'; a plain dollar is \\$") end
-    fail(p, "E16", c == "?" and "no $? here: the prompt shows a failed status ([1] ▷); in code ask the block: run { … }.status()" or find(c, "[%d@*#$!]") and "no $" .. c .. " here; use args and .status()" or "'$' needs a name, '(' or '{'; a plain dollar is '$' in single quotes")
+    fail(p, "E16", c == "?" and "no $? here: the prompt shows a failed status ([1] ▷); in code ask the block: run { … }.status()" or find(c,
+        "[%d@*#$!]") and "no $" .. c .. " here; use args and .status()" or "'$' needs a name, '(' or '{'; a plain dollar is '$' in single quotes")
   end
 
   local function maybeat(w) for _, x in ipairs(w) do if x.maybe then return x.maybe end end end   -- where a word has ${x?}
-  local function lit(parts, s, quoted) local l = parts[#parts] if l and l.t == "lit" then l.s = l.s .. s l.bare = l.bare and not quoted else parts[#parts + 1] = {t = "lit", s = s, bare = not quoted} end end
+  local function lit(parts, s, quoted)
+    local l = parts[#parts]
+    if l and l.t == "lit" then
+      l.s = l.s .. s l.bare = l.bare and not quoted
+    else
+      parts[#parts + 1] = {t = "lit", s = s, bare = not quoted}
+    end
+  end
   -- one word at p; returns {parts}, next position
   local function word(p, literalPath)
     local w, start = {line = lineof(p), at = p}, p
@@ -83,7 +100,10 @@ function M.new(H)
             if x == "" then fail(q0, "E1", "unfinished quote", true) end
             if find(x, '[\\"$`]') then lit(w, x, true) elseif find(x, "%p") or x == " " then lit(w, "\\" .. x, true)
             else fail(p, "E15", "'\\' before " .. (x == "\n" and "a line end" or "'" .. x .. "'") .. "; write \\\\ for a backslash or use single quotes"
-              .. ((x == "n" or x == "t") and ": printf '…\\" .. x .. "' passes \\" .. x .. " to printf as typed (in \"…\" dialectsh would read it as a " .. (x == "n" and "line end" or "tab") .. ", sh as a backslash and " .. x .. ")" or "")) end
+              .. ((x == "n" or x == "t") and ": printf '…\\" .. x .. "' passes \\" .. x
+                  .. " to printf as typed (in \"…\" dialectsh would read it as a " .. (x == "n" and "line end" or "tab") .. ", sh as a backslash and "
+                  .. x .. ")" or ""))
+            end
             p = p + 2
           else fail(p, "E14", "NUL byte") end
         end
@@ -115,7 +135,11 @@ function M.new(H)
       else fail(p, "E14", "unexpected character; quote it") end
     end
     if p == start then return nil, p end
-    for _, x in ipairs(w) do if x.opts and (#w > 1 or w.quoted) then fail(x.opts, "E17", "${x!} passes a value or a list as whole words that may be options; it stands alone, not in quotes or with other text") end end
+    for _, x in ipairs(w) do
+      if x.opts and (#w > 1 or w.quoted) then
+        fail(x.opts, "E17", "${x!} passes a value or a list as whole words that may be options; it stands alone, not in quotes or with other text")
+      end
+    end
     if #w == 1 and w[1].t == "lit" then w.text = w[1].s w.plain = not w.quoted and w.text or nil end
     return w, p
   end
@@ -156,9 +180,20 @@ function M.new(H)
             local op = ch(p) p = p + 1 local n = ch(p)
             if span then span("redir", at, p - 1) end
             if op == "<" then
-              if n == "<" then fail(at, "E11", "no here-documents; use .input(text)") elseif n == "(" then fail(at, "E11", "no process substitution") elseif n == "&" or n == ">" then fail(at, "E11", "'<" .. n .. "' is not supported") end
+              if n == "<" then
+                fail(at, "E11", "no here-documents; use .input(text)")
+              elseif n == "(" then
+                fail(at, "E11", "no process substitution")
+              elseif n == "&" or n == ">" then
+                fail(at, "E11", "'<" .. n .. "' is not supported")
+              end
             else
-              if n == ">" and not both then op = ">>" p = p + 1 elseif n == "(" then fail(at, "E11", "no process substitution") elseif n == "|" then fail(at, "E11", "'>|' is not supported; write >")
+              if n == ">" and not both then
+                op = ">>" p = p + 1
+              elseif n == "(" then
+                fail(at, "E11", "no process substitution")
+              elseif n == "|" then
+                fail(at, "E11", "'>|' is not supported; write >")
               elseif n == "&" and not both then
                 local d = match(src, "^(%d)", p + 1)
                 if not d or find(src, "^[^ \t\r\v\f\n|;&<>()}]", p + 2) then fail(at, "E11", "after >& a descriptor is expected; for a file write &> file") end
@@ -171,20 +206,24 @@ function M.new(H)
             if w.pat then fail(w.pat, "E12", "a redirect target cannot be a pattern") end
             if maybeat(w) then fail(maybeat(w), "E12", "${x?} is for arguments; a redirect target is one file name") end
             if w.plain and find(w.plain, "^%d+$") then fail(at, "E12", "'" .. w.plain .. "' is a file name here; for a descriptor write >&" .. w.plain) end
-            if op == "<" and (w.text == "/dev/stdin" or w.text == "/dev/fd/0") then fail(at, "E20", "reopening standard input starts files again; use .input(...)") end
+            if op == "<" and (w.text == "/dev/stdin" or w.text == "/dev/fd/0") then
+              fail(at, "E20", "reopening standard input starts files again; use .input(...)")
+            end
             if op == "<" then st.stdin = true end
             add{redir = true, fd = fd or (op == "<" and 0 or 1), op = op, target = w, line = lineof(at)}
             if both then add{redir = true, fd = 2, op = ">&", target = 1, line = lineof(at)} end
             p = e
           elseif c == "&" then fail(p, "E10", ch(p + 1) == "&" and "no &&; use separate commands or: if (run { … }.ok())" or "no &; use run { … }.start()")
           elseif c == "(" then local w = cmdend == p and cmd.plain and match(cmd.plain, "^[%a_][%w_]*$")   -- println("x"): dsh code in a command block
-            fail(p, "E14", w and "'" .. w .. "(' is not a command: commands take no '('. dialectsh script goes outside run { } (which is not Kotlin's scope function); at the prompt, start it with ':'" or "unexpected '('; quote it")
+            fail(p, "E14", w and "'" .. w
+                .. "(' is not a command: commands take no '('. dialectsh script goes outside run { } (which is not Kotlin's scope function); at the prompt, start it with ':'" or "unexpected '('; quote it")
           elseif c == "#" then fail(p, "E7", "a comment needs its own line; quote the # if it is text")
           -- `// note` after a command: the dialectsh script comment, which a command would
           -- get as arguments; refused as '#' is there (a line of its own that starts with // or # is a comment)
           -- a /* … */ comment has a blank before its */; a word without one (/*/*/bin) is a glob, as sh reads it
           elseif sub(src, p, p + 1) == "//" or (sub(src, p, p + 1) == "/*" and find(match(src, "^[^\n]*", p), "^/%*.-%s.-%*/")) then
-            fail(p, "E7", "a comment needs its own line in a command block; here " .. sub(src, p, p + 1) .. " and the words after it would be arguments of the command; for the text quote it: '" .. sub(src, p, p + 1) .. "'")
+            fail(p, "E7", "a comment needs its own line in a command block; here " .. sub(src, p, p + 1)
+                .. " and the words after it would be arguments of the command; for the text quote it: '" .. sub(src, p, p + 1) .. "'")
           else
             local n = not cmd and match(src, "^([%a_][%w_]*)=", p)
             if n then
@@ -199,7 +238,9 @@ function M.new(H)
                 local f = w[1]
                 if w.plain == "!" then fail(p, "E10", "no !; use: if (!run { … }.ok())") end
                 if w.pat then fail(p, "E8", "the command word cannot be a pattern") end
-                if f.t == "lit" and find(src, "^[-=]", p) then fail(p, "E8", "a command cannot start with '" .. ch(p) .. "'; to continue the line above, end it with \\") end
+                if f.t == "lit" and find(src, "^[-=]", p) then
+                  fail(p, "E8", "a command cannot start with '" .. ch(p) .. "'; to continue the line above, end it with \\")
+                end
                 if w.plain and REFUSED[w.plain] then fail(p, "E19", "'" .. w.plain .. "' is not a command here; " .. REFUSED[w.plain]) end
                 cmd, cmdend = w, e if span then span("cmd", p, e - 1, w.text) end st.name = w.text and match(w.text, "[^/]*$")
               end
@@ -261,11 +302,17 @@ function M.new(H)
         crossed = true
         if ch(p) == CL then break end
         if ch(p) == "|" then fail(p, "E9", "put the '|' at the end of the line above") end
-        if not form then fail(nl, "E3", "the line ends the command; end it with \\ or | to continue, or start the block with a line end for several commands") end
+        if not form then
+          fail(nl, "E3", "the line ends the command; end it with \\ or | to continue, or start the block with a line end for several commands")
+        end
         if not stmt then fail(p, "E4", "one pipeline here; end the line above with \\ or | to continue it") end
       end
     end
-    for _, d in ipairs(dashes) do if d[2] ~= lineof(p) then fail(d[1], "E6", "'--' is not a comment here; quote it as '--' or put a # comment on its own line") end end
+    for _, d in ipairs(dashes) do
+      if d[2] ~= lineof(p) then
+        fail(d[1], "E6", "'--' is not a comment here; quote it as '--' or put a # comment on its own line")
+      end
+    end
     B.close = p
     CL = saved
     return B, p + 1
@@ -302,7 +349,14 @@ function M.new(H)
   local function emititem(w, it)
     if it.word then w.sync(it.word.line) emitword(w, it.word)
     elseif it.env then w.sync(it.line) w.put("__sh.env(" .. q(it.env) .. ", ") if it.value then emitword(w, it.value) else w.put('""') end w.put(")")
-    else w.sync(it.line) w.put("__sh.redir(" .. it.fd .. ", " .. q(it.op) .. ", ") if type(it.target) == "number" then w.put(tostring(it.target)) else w.sync(it.target.line) emitword(w, it.target) end w.put(")") end
+  else
+    w.sync(it.line) w.put("__sh.redir(" .. it.fd .. ", " .. q(it.op) .. ", ")
+    if type(it.target) == "number" then
+      w.put(tostring(it.target))
+    else
+      w.sync(it.target.line) emitword(w, it.target)
+    end w.put(")")
+  end
   end
   local function emitcmd(w, c)
     for i, st in ipairs(c) do list(w, #st.items, i == 1 and "__sh.cmd(" or ":pipe(", function(k) emititem(w, st.items[k]) end) end
@@ -319,7 +373,8 @@ M.METHODS = {detach = "job", run = "null", text = "string", lines = "list of str
   result = "map: status, out, err", start = "job"}
 for k in pairs(MOD) do M.METHODS[k] = "the block, changed" end
 -- how many arguments each takes (nil: any, as allow(codes…)); more is E22 when compiled
-local ARGS = {capture = 0, detach = 0, run = 0, text = 0, lines = 1, stream = 1, status = 0, ok = 0, result = 0, start = 0, cwd = 1, env = 1, input = 1, ignore = 0, timeout = 1}
+local ARGS = {capture = 0, detach = 0, run = 0, text = 0, lines = 1, stream = 1, status = 0, ok = 0, result = 0, start = 0, cwd = 1, env = 1, input = 1,
+    ignore = 0, timeout = 1}
 -- w holds the command; info: many (several commands), stdin (the first reads '<'). Returns the fragment.
 function M.chain(C, b, w, chain, info)
   local fail, J, F = C.fail, C.J, C.F
@@ -337,11 +392,15 @@ function M.chain(C, b, w, chain, info)
     local wrapped = {} for i, x in ipairs(a) do wrapped[i] = J(text and "__d.lua(__d.textnums(" or "__d.lua(", x, text and "))" or ")") end
     w.put(":" .. n .. "(") w.put(C.joinargs(wrapped)) w.put(")")
   end
-  if mods.capture and verb ~= "start" then fail(b.at, "E22", ".capture() goes with .start(): val j = " .. b.name .. " { … }.capture().start(), then j.text()") end
+  if mods.capture and verb ~= "start" then
+    fail(b.at, "E22", ".capture() goes with .start(): val j = " .. b.name .. " { … }.capture().start(), then j.text()")
+  end
   if mods.capture and mods.detach then fail(b.at, "E22", "a captured job cannot be detached: its output is read by text(), lines() or result()") end
   if b.stmt then
     if verb and verb ~= "run" and not (verb == "start" and mods.detach) then
-      fail(b.at, "E24", verb == "start" and "the job is lost: val j = " .. b.name .. " { … }.start(), or add .detach()" or "the answer of ." .. verb .. "() is ignored") end
+      fail(b.at, "E24", verb == "start" and "the job is lost: val j = " .. b.name .. " { … }.start(), or add .detach()" or "the answer of ." .. verb
+          .. "() is ignored")
+    end
     if not verb and not info.many then w.put(":run()") end
   elseif not verb then w.put(b.ctx == "iterate" and ":stream()" or ":text()") end   -- a for loop reads the lines as they come
   local f = w.frag()
@@ -350,7 +409,10 @@ function M.chain(C, b, w, chain, info)
   if verb == "stream" then f = J(F(b.line, "__d.streamseq("), f, ")") end
   f.call = true f.bool = isbool f.runstmt = b.stmt
   f.capture = not b.stmt and (verb == nil or verb == "text") and b.ctx ~= "iterate" or nil
-  if not b.stmt then f.kind = (verb == nil or verb == "text") and b.ctx ~= "iterate" and "string" or verb == "lines" and "list" or verb == "status" and "integer" or verb == "ok" and "Boolean" or nil end
+  if not b.stmt then
+    f.kind = (verb == nil or verb == "text") and b.ctx ~= "iterate" and "string" or verb == "lines" and "list" or verb == "status" and "integer"
+        or verb == "ok" and "Boolean" or nil
+  end
   return f
 end
 
@@ -376,7 +438,9 @@ M.block = {methods = M.METHODS, commands = true,
         elseif c.n == "input" then
           C.fail(c.at, "E23", "a block of several commands has no one standard input: give .input(…) to the command that reads it, in a block of its own (" .. b.name .. " { cmd }.input(text)), or pipe it in the block (printf … | cmd)")
         elseif c.n ~= "run" then
-          C.fail(c.at, "E23", "a block of several commands takes .cwd(dir), .env(map) and .timeout(seconds), which apply to each command in it (the timeout to the whole block); ." .. c.n .. "() could mean the block or its last command: give that command a block of its own, " .. b.name .. " { … }." .. c.n .. "(…)") end end
+          C.fail(c.at, "E23", "a block of several commands takes .cwd(dir), .env(map) and .timeout(seconds), which apply to each command in it (the timeout to the whole block); ." .. c.n .. "() could mean the block or its last command: give that command a block of its own, " .. b.name .. " { … }." .. c.n .. "(…)")
+        end
+      end
       w.put("do ")
       for i, c in ipairs(mods) do w.put("local __bm" .. i .. " = ") w.put(C.J("__d.lua(__d.textnums(", c.args[1], "))")) w.put("; ") end
       if tmo then w.put("local __bdl = __d.bdeadline(") w.put(C.J("__d.lua(", tmo.args[1], ")")) w.put("); ") end

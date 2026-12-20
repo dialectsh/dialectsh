@@ -1,0 +1,18 @@
+@bxBhHiIlLqQ?efdc3s5p0q 80 ff000200fdff0400fbffffff06000000f9ffffffffffffff0800000000000000f7ffffffffffffffffffffffffffffff0100003e000020c0000000000000104078790000046162636400000000000000 (-1, 2, -3, 4, -5, 6, -7, 8, -9, 18446744073709551615, True, 1.5, -2.5, 4.0, b'x', b'y\x00\x00', b'abcd')
+=bxBhHiIlLqQ?efdc3s5p0q 63 ff0002fdff0400fbffffff06000000f9ffffff08000000f7ffffffffffffffffffffffffffffff01003e000020c00000000000001040787900000461626364 (-1, 2, -3, 4, -5, 6, -7, 8, -9, 18446744073709551615, True, 1.5, -2.5, 4.0, b'x', b'y\x00\x00', b'abcd')
+<bxBhHiIlLqQ?efdc3s5p0q 63 ff0002fdff0400fbffffff06000000f9ffffff08000000f7ffffffffffffffffffffffffffffff01003e000020c00000000000001040787900000461626364 (-1, 2, -3, 4, -5, 6, -7, 8, -9, 18446744073709551615, True, 1.5, -2.5, 4.0, b'x', b'y\x00\x00', b'abcd')
+>bxBhHiIlLqQ?efdc3s5p0q 63 ff0002fffd0004fffffffb00000006fffffff900000008fffffffffffffff7ffffffffffffffff013e00c02000004010000000000000787900000461626364 (-1, 2, -3, 4, -5, 6, -7, 8, -9, 18446744073709551615, True, 1.5, -2.5, 4.0, b'x', b'y\x00\x00', b'abcd')
+!bxBhHiIlLqQ?efdc3s5p0q 63 ff0002fffd0004fffffffb00000006fffffff900000008fffffffffffffff7ffffffffffffffff013e00c02000004010000000000000787900000461626364 (-1, 2, -3, 4, -5, 6, -7, 8, -9, 18446744073709551615, True, 1.5, -2.5, 4.0, b'x', b'y\x00\x00', b'abcd')
+(-1, 18446744073709551615, 18446744073709551615)
+bytearray(b'\x00\x00\x00\x00\x00\x00\x01\x00\x00') (65536,) [(0,), (0,), (1,), (0,)]
+bad char in struct format
+'B' format requires 0 <= number <= 255
+unpack requires a buffer of 4 bytes
+pack expected 2 items for packing (got 1)
+(b'',)
+pack_into expected 1 items for packing (got 0)
+no space to pack 2 bytes at offset -1
+argument must be read-write bytes-like object, not bytes
+locked
+[(b'a',), (b'd',), (b'c',)]
+bytearray(b'adc\x01')

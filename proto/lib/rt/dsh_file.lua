@@ -11,9 +11,11 @@ local R, vp = R, vp
 local type, tostring, pcall, setmetatable, concat = type, tostring, pcall, setmetatable, table.concat
 local byte = string.byte
 local dfs = require("dfs")
-local ENOENT, EEXIST, EACCES, EPERM, ENOTDIR, EISDIR, ENOTEMPTY, EXDEV, ETXTBSY, ENXIO, EINVAL, EBUSY, ELOOP, ENOSPC = 2, 17, 13, 1, 20, 21, 39, 18, 26, 6, 22, 16, 40, 28
+local ENOENT, EEXIST, EACCES, EPERM, ENOTDIR, EISDIR, ENOTEMPTY, EXDEV, ETXTBSY, ENXIO, EINVAL, EBUSY, ELOOP, ENOSPC = 2, 17, 13, 1, 20, 21, 39, 18, 26,
+    6, 22, 16, 40, 28
 local ENAMETOOLONG = 36
-local WHY = {[ENOENT] = "missing", [EEXIST] = "exists", [EACCES] = "denied", [EPERM] = "denied", [ENOTDIR] = "notDirectory", [ENOTEMPTY] = "notEmpty", [EXDEV] = "crossDevice"}
+local WHY = {[ENOENT] = "missing", [EEXIST] = "exists", [EACCES] = "denied", [EPERM] = "denied", [ENOTDIR] = "notDirectory", [ENOTEMPTY] = "notEmpty",
+    [EXDEV] = "crossDevice"}
 local BATCH = 65536
 local CODECS = {zstd = "dzs", gzip = "dgzc"}
 return function(M)
@@ -56,7 +58,11 @@ return function(M)
       if #path > 1 and byte(path, -1) == 47 then
         local st = h:stat(false)
         if st and st.type ~= "d" then h:close() return bad(path, "Not a directory", ENOTDIR) end
-        if not st and ev and ev.kind == "open" and ev.mode ~= "<" then h:close() return why("other", path, "a path that ends in '/' names a directory, not a file to write", EISDIR) end end
+        if not st and ev and ev.kind == "open" and ev.mode ~= "<" then
+          h:close()
+          return why("other", path, "a path that ends in '/' names a directory, not a file to write", EISDIR)
+        end
+      end
       return h end
     local w, m, n = lexask(path, no, ev) if w then return nil, w, m, n end
     return bad(path, msg, no) end
@@ -66,7 +72,9 @@ return function(M)
     if not vp.untrusted() then return true end
     local ok, used = dfs.budget(n, R.writelimit())
     if ok then return true end
-    return why("tooLarge", path, "the library write budget of " .. R.writelimit() .. " bytes is used up (" .. used .. " written so far; R.limits.write in the policy)", ENOSPC) end
+    return why("tooLarge", path, "the library write budget of " .. R.writelimit() .. " bytes is used up (" .. used
+        .. " written so far; R.limits.write in the policy)", ENOSPC)
+  end
   local function cap(max) local m = max or MAXSTR if vp.untrusted() and m > MAXSTR then m = MAXSTR end return m end
   local function codec(name, mode, arg)
     local mod = CODECS[name] if not mod then return nil, "the codec is \"zstd\" or \"gzip\", not " .. tostring(name) end
@@ -98,7 +106,8 @@ return function(M)
   function fs.stat(path, follow)
     local st, w, m, no = statof(path, follow ~= false) if not st then return nil, w, m, no end
     local o = newmap()
-    put(o, "type", T[st.type] or "other") put(o, "size", st.size) put(o, "mode", ("%o"):format(st.mode)) put(o, "mtime", st.mtime) put(o, "mtimeNs", st.mtime_ns)
+    put(o, "type", T[st.type] or "other") put(o, "size", st.size) put(o, "mode", ("%o"):format(st.mode)) put(o, "mtime", st.mtime) put(o, "mtimeNs",
+        st.mtime_ns)
     put(o, "uid", st.uid) put(o, "gid", st.gid) put(o, "ino", st.ino) put(o, "dev", st.dev) put(o, "nlink", st.nlink) return o end
   -- exists and the type tests: a missing file (a dangling link too) is false; other failures are failures
   function fs.test(path, what)
@@ -107,7 +116,13 @@ return function(M)
     if what == "exists" then return true end
     return st.type == (what == "file" and "f" or what == "dir" and "d" or "l") end
   function fs.access(path, how)
-    local h, w, m, no = hold(path, true, "look", {kind = "look", op = "stat"}) if not h then if no == ENOENT or no == ENOTDIR then return false end return nil, w, m, no end
+    local h, w, m, no = hold(path, true, "look", {kind = "look", op = "stat"})
+    if not h then
+      if no == ENOENT or no == ENOTDIR then
+        return false
+      end
+      return nil, w, m, no
+    end
     local w2, m2, n2 = ask("look", {op = "stat", path = path, real = real(h)}, path) if w2 then h:close() return nil, w2, m2, n2 end
     local ok = h:access(how == "read" and 4 or 2) h:close() return ok end
   -- realpath: the absolute path with every symlink, '.' and '..' resolved (the entry must be there); one look event,
@@ -136,12 +151,21 @@ return function(M)
       if st.type ~= "f" then h:close() return why("other", path, "copyRecursively accepts regular files, directories and symlinks", EINVAL) end end
     local fd, msg, en = h:open("r") h:close()
     if not fd then return bad(path, msg, en) end
-    local st = dfs.fstat2(fd) if st and st.type == "d" then dfs.closefd(fd) return why("other", path, "is a directory; listFiles() or walk() read one", EISDIR) end
+    local st = dfs.fstat2(fd)
+    if st and st.type == "d" then
+      dfs.closefd(fd)
+      return why("other", path, "is a directory; listFiles() or walk() read one", EISDIR)
+    end
     return fd, st end
   function fs.read(path, max)
     local fd, w, m, no = ropen(path) if not fd then return nil, w, m, no end
     local lim = cap(max) local s, msg, en = dfs.readall(fd, lim) dfs.closefd(fd)
-    if s == nil then if msg == "tooLarge" then return why("tooLarge", path, "the file is larger than " .. lim .. " bytes; read it as lines (lineSequence()), or raise the cap: maxSize = n", nil) end return bad(path, msg, en) end
+    if s == nil then
+      if msg == "tooLarge" then
+        return why("tooLarge", path, "the file is larger than " .. lim .. " bytes; read it as lines (lineSequence()), or raise the cap: maxSize = n", nil)
+      end
+      return bad(path, msg, en)
+    end
     return s end
   -- readers: lineSequence's source, a batch of lines a call; each also an owned object of this side
   local readers, nr = {}, 0
@@ -225,9 +249,18 @@ return function(M)
       h, w, m, no = hold(path, not excl, nil, {kind = "open", mode = mode == "a" and ">>" or ">", excl = excl or nil})
       if not h then return nil, w, m, no end end
     w0.h = h own()
-    local w2, m2, n2 = ask("open", {path = path, real = real(h), mode = mode == "a" and ">>" or ">", excl = excl or nil}, path) if w2 then return fail(nil, w2, m2, n2) end
+    local w2, m2, n2 = ask("open", {path = path, real = real(h), mode = mode == "a" and ">>" or ">", excl = excl or nil}, path)
+    if w2 then
+      return fail(nil, w2, m2, n2)
+    end
     if mode == "a" then local fd, msg, en = h:open("wac", 438) if not fd then return fail(bad(path, msg, en)) end w0.fd, w0.inplace = fd, true return w0 end
-    if o.atomic == false then local fd, msg, en = h:open(excl and "wx" or "wct", 438) if not fd then return fail(bad(path, msg, en)) end w0.fd, w0.inplace = fd, true return w0 end
+    if o.atomic == false then
+      local fd, msg, en = h:open(excl and "wx" or "wct", 438)
+      if not fd then
+        return fail(bad(path, msg, en))
+      end w0.fd, w0.inplace = fd, true
+      return w0
+    end
     -- atomic (spec/16 §3.3): the target is opened first, without truncating it: its errors are >'s. An exclusive
     -- write never opens what is there, a FIFO or device included (an open and close would end a FIFO's reader)
     if excl and h:stat(true) then return fail(bad(path, "File exists; to replace it: overwrite = true", EEXIST)) end
@@ -244,7 +277,9 @@ return function(M)
     if st and st.nlink > 1 then return fail(notatomic(path, "the file has " .. st.nlink .. " hard links, which a rename would break")) end
     local tfd, th, td = h:temp(old and 384 or 438)
     if not tfd then
-      if old and (td == EACCES or td == EPERM) then return fail(notatomic(path, "the directory does not let a new file be made beside it (" .. tostring(th) .. "), though the file is writable")) end
+      if old and (td == EACCES or td == EPERM) then
+        return fail(notatomic(path, "the directory does not let a new file be made beside it (" .. tostring(th) .. "), though the file is writable"))
+      end
       return fail(bad(path, th, td)) end
     w0.fd, w0.th, w0.td, w0.excl, w0.durable = tfd, th, td, excl, o.durable
     return w0 end
@@ -276,14 +311,29 @@ return function(M)
     local function fail(w, m, no) self:abort() return nil, w, m, no end
     -- the replaced file's owner, extended attributes and mode (spec/16 §3.3 step 5), then the sync: the data and,
     -- durable, the metadata just set too
-    if self.old then local k, kmsg = dfs.keepid(self.fd, self.old) if not k then local _, w, m = notatomic(path, kmsg) return fail(w, m) end dfs.closefd(self.old) self.old = nil end
+    if self.old then
+      local k, kmsg = dfs.keepid(self.fd, self.old)
+      if not k then
+        local _, w, m = notatomic(path, kmsg)
+        return fail(w, m)
+      end dfs.closefd(self.old) self.old = nil
+    end
     if self.mode then dfs.fchmod(self.fd, self.mode) end
-    local ok, msg, en = (self.durable and dfs.fsync or dfs.fdatasync)(self.fd) if not ok then return fail(WHY[en] or "other", path .. ": " .. tostring(msg), en) end
+    local ok, msg, en = (self.durable and dfs.fsync or dfs.fdatasync)(self.fd)
+    if not ok then
+      return fail(WHY[en] or "other", path .. ": " .. tostring(msg), en)
+    end
     local fd = self.fd self.fd = nil ok, msg, en = dfs.closefd(fd) if not ok then return fail(WHY[en] or "other", path .. ": " .. tostring(msg), en) end
     if self.excl then
       ok, msg, en = dfs.renameh(self.th, self.h, true)
       if not ok and en == EINVAL then ok, msg, en = dfs.linkh(self.th, self.h)
-        if ok then self.th:unlink() elseif en ~= EEXIST then local _, w, m = notatomic(path, "the file system can neither rename without replacing nor link (" .. tostring(msg) .. ")") return fail(w, m) end end
+        if ok then
+          self.th:unlink()
+        elseif en ~= EEXIST then
+          local _, w, m = notatomic(path, "the file system can neither rename without replacing nor link (" .. tostring(msg) .. ")")
+          return fail(w, m)
+        end
+      end
     else ok, msg, en = dfs.renameh(self.th, self.h, false) end
     if not ok then
       if en == EBUSY then local _, w, m = notatomic(path, "the file cannot be replaced by a rename (a bind mount?)") return fail(w, m) end
@@ -294,7 +344,11 @@ return function(M)
     self.td:unlink(true) self.td:close() self.td = nil
     -- durable: the rename is on disk only when the directory is synced; a failure there is said, not hidden
     if self.durable then ok, msg, en = self.h:fsyncdir()
-      if not ok then self.h:close() self.h = nil return why("other", path, "it was replaced, but the directory could not be synced, so the change may not survive a crash (" .. tostring(msg) .. ")", en) end end
+      if not ok then
+        self.h:close() self.h = nil
+        return why("other", path, "it was replaced, but the directory could not be synced, so the change may not survive a crash (" .. tostring(msg) .. ")", en)
+      end
+    end
     self.h:close() self.h = nil
     return self.n end
   -- write(path, text, mode, atomic, durable, overwrite) -> bytes written. The budget for the text is taken first,
@@ -302,7 +356,11 @@ return function(M)
   function fs.write(path, s, mode, atomic, durable, overwrite)
     if type(s) ~= "string" then return nil, "other", path .. ": the text to write is " .. type(s) .. ", not text", nil end
     local ok0, a0, b0, c0 = budget(#s, path) if not ok0 then return nil, a0, b0, c0 end
-    local w, a, b, c = begin(path, mode, {atomic = atomic, durable = durable, overwrite = overwrite, prepaid = #s}) if not w then refund(#s) return nil, a, b, c end
+    local w, a, b, c = begin(path, mode, {atomic = atomic, durable = durable, overwrite = overwrite, prepaid = #s})
+    if not w then
+      refund(#s)
+      return nil, a, b, c
+    end
     local ok, e1, e2, e3 = w:put(s) if not ok then w:abort() return nil, e1, e2, e3 end
     return w:commit() end
   -- useWriter: an open writer by number, through a codec or not
@@ -310,16 +368,32 @@ return function(M)
   function fs.wopen(path, cname, atomic, durable, level, append, overwrite)
     if cname ~= nil and not CODECS[cname] then return nil, "other", "useWriter: the codec is \"zstd\" or \"gzip\", not " .. tostring(cname), nil end
     local ctx if cname then local e ctx, e = codec(cname, "c", level) if not ctx then return nil, "other", path .. ": " .. tostring(e) end end
-    local w, a, b, c = begin(path, append and "a" or "w", {atomic = atomic, durable = durable, overwrite = overwrite}) if not w then if ctx then ctx:close() end return nil, a, b, c end
+    local w, a, b, c = begin(path, append and "a" or "w", {atomic = atomic, durable = durable, overwrite = overwrite})
+    if not w then
+      if ctx then
+        ctx:close()
+      end
+      return nil, a, b, c
+    end
     nw = nw + 1 writers[nw] = {w = w, ctx = ctx, cname = cname, path = path} return nw end
   -- a failed write ends the writer: the target is left as it was, the codec closed
   local function wfail(id, x, ...) writers[id] = nil x.w:abort() if x.ctx then x.ctx:close() end return nil, ... end
   function fs.wput(id, s) local x = writers[id] if not x then return nil, "other", "the writer is closed" end
-    if x.ctx then local t, w2, m2 = x.ctx:feed(s) if t == nil then return wfail(id, x, "other", x.path .. ": " .. x.cname .. ": " .. tostring(m2 or w2), nil) end s = t end
+    if x.ctx then
+      local t, w2, m2 = x.ctx:feed(s)
+      if t == nil then
+        return wfail(id, x, "other", x.path .. ": " .. x.cname .. ": " .. tostring(m2 or w2), nil)
+      end s = t
+    end
     local ok, a, b, c = x.w:put(s) if not ok then return wfail(id, x, a, b, c) end return true end
   function fs.wclose(id, commit) local x = writers[id] if not x then return true end writers[id] = nil
     if not commit then x.w:abort() if x.ctx then x.ctx:close() end return true end
-    if x.ctx then local t, w2, m2 = x.ctx:finish() x.ctx:close() if t == nil then x.w:abort() return nil, "other", x.path .. ": " .. x.cname .. ": " .. tostring(m2 or w2), nil end
+    if x.ctx then
+      local t, w2, m2 = x.ctx:finish() x.ctx:close()
+      if t == nil then
+        x.w:abort()
+        return nil, "other", x.path .. ": " .. x.cname .. ": " .. tostring(m2 or w2), nil
+      end
       local ok, a, b, c = x.w:put(t) if not ok then x.w:abort() return nil, a, b, c end end
     return x.w:commit() end
   -- from a file to a file, streamed; the target is written as any write is (atomic)
@@ -387,7 +461,12 @@ return function(M)
     local op = st.type == "d" and "rmdir" or "unlink"
     local w2, m2, n2 = ask("fs", {op = op, path = path, real = real(h)}, path) if w2 then h:close() return nil, w2, m2, n2 end
     local ok ok, msg, en = h:unlink(op == "rmdir") h:close()
-    if not ok then if en == ENOTEMPTY or en == EEXIST then return why("notEmpty", path, "the directory is not empty; deleteRecursively() removes a tree", ENOTEMPTY) end return bad(path, msg, en) end
+    if not ok then
+      if en == ENOTEMPTY or en == EEXIST then
+        return why("notEmpty", path, "the directory is not empty; deleteRecursively() removes a tree", ENOTEMPTY)
+      end
+      return bad(path, msg, en)
+    end
     return true end
   -- deleteRecursively: never /, the cwd or one of its parents; false when there was nothing. rmheld removes what h
   -- holds (r: its real path), now or at the end (deleteOnExit), with the same guards
@@ -396,10 +475,16 @@ return function(M)
     if st.type ~= "d" and #path > 1 and byte(path, -1) == 47 then return bad(path, "Not a directory", ENOTDIR) end
     if st.type == "d" then
       local c = vp.getcwd() or ""
-      if r == "/" or c == r or c:sub(1, #r + 1) == r .. "/" then return why("other", path, "deleteRecursively refuses " .. (r == "/" and "the root directory" or "the current directory and its parents"), nil) end end
+      if r == "/" or c == r or c:sub(1, #r + 1) == r .. "/" then
+        return why("other", path, "deleteRecursively refuses " .. (r == "/" and "the root directory" or "the current directory and its parents"), nil)
+      end
+    end
     local n, msg2, en2, where = h:rmtree()
     if not n then if en2 == ENOENT and (where == nil or where == "") then return false end
-      return why(en2 == EXDEV and "crossDevice" or WHY[en2] or "other", path, (where and where ~= "" and "at " .. where .. ": " or "") .. (en2 == ESTALE and "it was replaced while the policy was asked; nothing more was removed" or tostring(msg2)) .. (en2 == EXDEV and "; deleteRecursively does not cross into another file system" or ""), en2) end
+      return why(en2 == EXDEV and "crossDevice" or WHY[en2] or "other", path, (where and where ~= "" and "at " .. where .. ": " or "")
+          .. (en2 == ESTALE and "it was replaced while the policy was asked; nothing more was removed" or tostring(msg2))
+          .. (en2 == EXDEV and "; deleteRecursively does not cross into another file system" or ""), en2)
+    end
     return true end
   -- A final dot component resolves the preceding link before the entry can be held.
   local function rmhold(path)
@@ -452,16 +537,26 @@ return function(M)
     local b, msg1, n1 = dfs.hold(dst, false)
     if not b then local w3, m3, n3 = lexask(dst, n1, {kind = "fs", op = "rename", path = src, real = real(a), to = dst}, "toReal") a:close()
       if w3 then return nil, w3, m3, n3 end return bad(dst, msg1, n1) end
-    local w2, m2, n2 = ask("fs", {op = "rename", path = src, real = real(a), to = dst, toReal = real(b)}, src) if w2 then a:close() b:close() return nil, w2, m2, n2 end
+    local w2, m2, n2 = ask("fs", {op = "rename", path = src, real = real(a), to = dst, toReal = real(b)}, src)
+    if w2 then
+      a:close() b:close()
+      return nil, w2, m2, n2
+    end
     local ok, msg, en = dfs.renameh(a, b, not overwrite)
     -- no RENAME_NOREPLACE here: a link and an unlink, which never replace (not for a directory)
     if not ok and not overwrite and en == EINVAL then
       ok, msg, en = dfs.linkh(a, b)
       if ok then a:unlink()
-      elseif en ~= EEXIST then a:close() b:close() return why("other", src, "the file system cannot move without replacing (" .. tostring(msg) .. "); to replace: overwrite = true", en) end end
+    elseif en ~= EEXIST then
+      a:close() b:close()
+      return why("other", src, "the file system cannot move without replacing (" .. tostring(msg) .. "); to replace: overwrite = true", en)
+    end
+  end
     a:close() b:close()
     if not ok then
-      if en == EXDEV then return why("crossDevice", src, "moveTo cannot cross file systems; copy it, then delete it: f.copyTo(dst) and f.delete() (or write a temporary beside the target: File.createTemp(dir = target.parent))", EXDEV) end
+      if en == EXDEV then
+        return why("crossDevice", src, "moveTo cannot cross file systems; copy it, then delete it: f.copyTo(dst) and f.delete() (or write a temporary beside the target: File.createTemp(dir = target.parent))", EXDEV)
+      end
       if en == EEXIST then return bad(dst, "File exists; to replace it: overwrite = true", EEXIST) end
       return bad(src, msg, en) end
     return true end
@@ -495,12 +590,17 @@ return function(M)
     else ok, msg, en = h:symlink(target) end
     if not ok then return bad(dst, msg, en) end return true end
   -- Hold each destination directory across its children. Only the root has a path to resolve.
+  -- Below CPDEEP levels a directory lets go of its own while a subdirectory is copied, and that one hands it back,
+  -- held again through ".." and checked to be the same directory: the descriptors in use stay bounded however deep.
+  local CPDEEP = 16
+  local box = {__close = function(b) if b.h then b.h:close() end end}
   function fs.copytree(src, dst, typ, overwrite, root)
-    local function one(from, to, kind, parent, name)
+    local function one(from, to, kind, parent, name, depth, pid)
       local entry, w, m, no
       if parent then
         entry, m, no = dfs.hold(name, false, false, parent)
         if not entry then return bad(to, m, no) end
+        if pid then parent:close() end
       else
         -- A final /. must leave the copy root itself visible to the no-follow check.
         local path = to
@@ -522,15 +622,24 @@ return function(M)
         local ok, e, n = h:mkdir(511, true) if not ok then return bad(to, e, n) end
       elseif st.type ~= "d" then return bad(to, "File exists", EEXIST) end
       -- Keep only the directory itself while visiting its children.
-      local dir <close>, err, num = h:dir(true)
-      if not dir then return bad(to, err, num) end
+      local held, err, num = h:dir(true)
+      if not held then return bad(to, err, num) end
+      local dir <close> = setmetatable({h = held}, box)
       h:close()
+      depth = depth or 0
+      local me = depth >= CPDEEP and held:stat(true)
       local list, a, b, c = fs.list(from) if not list then return nil, a, b, c, from end
       for i = 1, list.n do
         local child, t = list[i]:match("^(.*)%z(.)$")
         local dest = to:gsub("/+$", "") .. "/" .. child
-        local ok, e, text, n, path = one(from:gsub("/+$", "") .. "/" .. child, dest, t, dir, child)
-        if not ok then return nil, e, text, n, path or dest end end
+        local id = me and t == "d" and me or nil
+        local ok, e, text, n, path = one(from:gsub("/+$", "") .. "/" .. child, dest, t, dir.h, child, depth + 1, id)
+        if not ok then return nil, e, text, n, path or dest end
+        if id then dir.h = e end end
+      if pid then
+        local up, e, n = dir.h:sub("..", pid.dev, pid.ino)
+        if not up then return bad(to, "the directory above moved during the copy: " .. tostring(e), n) end
+        return true, up end
       return true end
     return one(src, dst, typ) end
   -- temporary files and directories: owned objects of this side, removed however the script ends
@@ -564,7 +673,10 @@ return function(M)
     dir = dir or tmpdir()
     for _ = 1, 50 do
       local p = dir .. "/" .. prefix .. rnd() .. suffix
-      local h, w, m, no = hold(p, false, nil, isdir and {kind = "fs", op = "mkdir", mode = "700"} or {kind = "open", mode = ">", excl = true}) if not h then return nil, w, m, no end
+      local h, w, m, no = hold(p, false, nil, isdir and {kind = "fs", op = "mkdir", mode = "700"} or {kind = "open", mode = ">", excl = true})
+      if not h then
+        return nil, w, m, no
+      end
       local ok, msg, en, fd
       if isdir then
         local w2, m2, n2 = ask("fs", {op = "mkdir", path = p, real = real(h), mode = "700"}, p) if w2 then h:close() return nil, w2, m2, n2 end
@@ -583,12 +695,24 @@ return function(M)
         -- held with its identity for the removal; a file is still open, so the hold must be the file made here
         local h2, w3, m3, n3 = hold(p, false) if not h2 then if fd then dfs.closefd(fd) end return nil, w3, m3, n3 end
         if fd then local a, b = dfs.fstat2(fd), h2:stat(true) dfs.closefd(fd)
-          if not (a and b and a.ino == b.ino and a.dev == b.dev) then h2:close() return why("other", p, "the new temporary file was replaced before it was held; it is left there", ESTALE) end end
+          if not (a and b and a.ino == b.ino and a.dev == b.dev) then
+            h2:close()
+            return why("other", p, "the new temporary file was replaced before it was held; it is left there", ESTALE)
+          end
+        end
         owndelete(h2, p) return p end
       if en ~= EEXIST then return bad(p, msg, en) end end
     return why("other", dir, "no free name for a temporary file", EEXIST) end
   -- f.sha256(): the hex digest of the file's bytes
-  function fs.sha256(path) local s, w, m, no = fs.digest(path, "sha256") if not s then return nil, w, m, no end return (s:gsub(".", function(c) return ("%02x"):format(c:byte()) end)) end
+  function fs.sha256(path)
+    local s, w, m, no = fs.digest(path, "sha256")
+    if not s then
+      return nil, w, m, no
+    end
+    return (s:gsub(".", function(c)
+      return ("%02x"):format(c:byte())
+    end))
+  end
   -- digest(alg, File) and hmac's message (spec/16 §6.1): the file streamed through dhash, any size; the open is an
   -- open event (mode <) as for any read. -> raw bytes, or nil, why, message, errno
   function fs.digest(path, alg, key)

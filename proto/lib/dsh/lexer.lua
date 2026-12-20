@@ -280,7 +280,7 @@ return function(I, subexpr)
           buf[#buf + 1] = utf8.char(cp)
           p = p + 6
         else
-          fail(p, "D7", "unknown escape '\\" .. x .. "'")
+          fail(p, "D7", "unknown escape '\\" .. x .. "'; the escapes are \\n \\t \\r \\b \\0 \\\\ \\\" \\' \\$ and \\uXXXX (a backslash itself is \\\\)")
         end
       elseif c == "$" and kind ~= "sq" and sub(src, p + 1, p + 1) == "{" then
         flush()

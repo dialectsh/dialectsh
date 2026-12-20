@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: MIT
 # CI for the public release repository: build as the README says, then run the curated checks (proto/t/check.sh).
-# The checks need no network, no reference tools and no Python. They use unshare(CLONE_FILES | CLONE_FS) on threads,
+# The checks need no network, no reference tools and no Python (t/check.sh runs the python frontend's smoke and syntax
+# suites against recorded CPython results); the "Python differential" step compares the python frontend with CPython
+# 3.13 where the runner has one and prints "skip" otherwise (this workflow installs no Python). They use unshare(CLONE_FILES | CLONE_FS) on threads,
 # which GitHub's hosted Ubuntu runners allow (it creates no namespace). Where a seccomp filter refuses unshare (some
 # container runners), dialectsh runs its strands as processes instead, and the cases that need a thread strand
 # print "skip NAME (unshare refused: ...)" rather than fail (sh-pid in t/dsh/run.sh, the strand-nomem and stream-nomem cases
@@ -89,6 +91,14 @@ jobs:
         run: |
           ulimit -u 9000
           sh t/check.sh build/dialectsh
+      - name: Python differential
+        # the python frontend against CPython 3.13 (python3.13, or a python3 that is 3.13): the first-party fixtures,
+        # then 360 generated programs; no network, no packages. Without CPython 3.13 it prints "skip" and passes
+        working-directory: proto
+        timeout-minutes: 20
+        run: |
+          ulimit -u 9000
+          sh t/python/diff.sh build/dialectsh
       - name: Keep the check logs
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

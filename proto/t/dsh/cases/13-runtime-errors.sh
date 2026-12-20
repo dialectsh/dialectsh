@@ -12,7 +12,7 @@ t r2-tmpl-null-name 's:2: ${x} is null, and a template does not turn null into t
 val x = null
 println("a $x b")
 E
-t r2-tmpl-null-lit 's:1: null in a template: a template does not turn null into the text null; to show the word write it as text [D2]/2' <<'E'
+t r2-tmpl-null-lit 's:1:9: null in a template: a template does not turn null into the text null; to show the word write it as text [D2]/2' <<'E'
 println("a ${null}")
 E
 # . and .. never come from a wildcard, in glob() and in a command word
@@ -72,18 +72,18 @@ E
 
 # a pure value dropped as a statement is D36 when compiled; a try body,
 # a call of the script's own and an effectful method stay; the line's own error (D22) comes first
-t r2-dropped-trim "s:2: the value of .trim() is dropped: it gives a new value and changes nothing; keep it (x = x.trim(…)) or use it [D36]/2" <<'E'
+t r2-dropped-trim "s:2:1: the value of .trim() is dropped: it gives a new value and changes nothing; keep it (x = x.trim(…)) or use it [D36]/2" <<'E'
 var s = " a "
 s.trim()
 E
-t r2-dropped-eq "s:2: the answer of '==' is dropped; to assign write =; for a check write assert(…) or if (…) [D36]/2" <<'E'
+t r2-dropped-eq "s:2:1: the answer of '==' is dropped; to assign write =; for a check write assert(…) or if (…) [D36]/2" <<'E'
 var n = 1
 n == 2
 E
-t r2-dropped-map "s:1: the value of .map() is dropped: it gives a new value and changes nothing; for its effects write forEach { } [D36]/2" <<'E'
+t r2-dropped-map "s:1:1: the value of .map() is dropped: it gives a new value and changes nothing; for its effects write forEach { } [D36]/2" <<'E'
 [1, 2].map { println(it) }
 E
-t r2-dropped-arith "s:2: arithmetic on its own line is dropped: its value is never used [D36]/2" <<'E'
+t r2-dropped-arith "s:2:1: arithmetic on its own line is dropped: its value is never used [D36]/2" <<'E'
 val n = 1
 n + 1
 E
@@ -95,7 +95,7 @@ try { "x".toInt() } catch (e) { println("bad") }
 xs.add(2)
 println(xs[0])
 E
-t r2-dropped-d22 "s:1: a list has no method 'trim' [D22]/2" <<'E'
+t r2-dropped-d22 "s:1:4: a list has no method 'trim' [D22]/2" <<'E'
 [].trim()
 E
 
@@ -132,7 +132,7 @@ run {
   sleep 0.7
 }.timeout(1)
 E
-t r2-block-input "s:4: a block of several commands has no one standard input: give .input(…) to the command that reads it,"\
+t r2-block-input "s:4:2: a block of several commands has no one standard input: give .input(…) to the command that reads it,"\
 " in a block of its own (run { cmd }.input(text)), or pipe it in the block (printf … | cmd) [E23]/2" <<'E'
 run {
   cat
@@ -153,14 +153,14 @@ try { println([n].toJson()) } catch (e) { println(e.message) }
 E
 
 # a bare command block as a condition is D29 naming .ok(); capitalize gets a spelling
-t r2-if-run "s:1: a condition needs a Boolean, and run { … } gives the command's output as text: to test whether the command"\
+t r2-if-run "s:1:5: a condition needs a Boolean, and run { … } gives the command's output as text: to test whether the command"\
 " succeeds write run { … }.ok() [D29]/2" <<'E'
 if (run { test -d / }) println("dir")
 E
 t r2-if-run-ok "dir/0" <<'E'
 if (run { test -d / }.ok()) println("dir")
 E
-t r2-capitalize "s:1: a string has no method 'capitalize'; dialectsh script says s.take(1).uppercase() + s.drop(1) [D22]/2" <<'E'
+t r2-capitalize "s:1:14: a string has no method 'capitalize'; dialectsh script says s.take(1).uppercase() + s.drop(1) [D22]/2" <<'E'
 println("ab".capitalize())
 E
 

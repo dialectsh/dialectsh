@@ -1,0 +1,19 @@
+2
+True 2
+4
+b'ping' True
+4 b'po'
+b'back'
+blocking 11
+timeout timed out
+True 2
+4
+b'ping' True
+4 b'po'
+b'back'
+blocking 11
+timeout timed out
+1
+True
+(b'anon', None)
+True

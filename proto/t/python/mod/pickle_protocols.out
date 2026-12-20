@@ -1,0 +1,21 @@
+0 True
+True True
+[7, 8, 9, 0, 10]
+1 True
+True True
+[7, 8, 9, 1, 10]
+2 True
+True True
+[7, 8, 9, 2, 10]
+3 True
+True True
+[7, 8, 9, 3, 10]
+4 True
+True True
+[7, 8, 9, 4, 10]
+5 True
+True True
+[7, 8, 9, 5, 10]
+80049514000000000000007d948c0178945d94284b01884e43017a9465732e
+UnpicklingError
+PicklingError

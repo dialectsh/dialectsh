@@ -1,0 +1,2 @@
+Entry(key: str, valid: bool = False, *, data: list = <factory>)
+(key: str, valid: bool = False, *, data: list = <factory>) -> None (self, key: str, valid: bool = False, *, data: list = <factory>) -> None

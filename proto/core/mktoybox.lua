@@ -53,7 +53,8 @@ ed('lib/lib.c', {'static void (*do_lines_bridge', 'static _Thread_local void (*d
 ed('toys/posix/ls.c', {'  if (!ret && (flags&FLAG_a)) ret = strcmp(s1, s2);', '  if (!ret && (flags&FLAG_a)) ret = tb_collate(s1, s2);', 'bol'},
   {'#include "toys.h"', '#include "toys.h"\nint tb_collate(const char *, const char *);', 'bol'})
 -- (FLAG(L)?stat:lstat)(...) takes the functions' addresses past tbshim.h's function-like macros: call each by name
-ed('toys/other/stat.c', {'(FLAG(L) ? stat : lstat)(TT.file, (void *)&TT.stat)', '(FLAG(L) ? stat(TT.file, (void *)&TT.stat) : lstat(TT.file, (void *)&TT.stat))'})
+ed('toys/other/stat.c', {'(FLAG(L) ? stat : lstat)(TT.file, (void *)&TT.stat)',
+    '(FLAG(L) ? stat(TT.file, (void *)&TT.stat) : lstat(TT.file, (void *)&TT.stat))'})
 -- sort: a NUL byte inside a line ended its string, and the rest of the line was lost without a word (GNU sort keeps
 -- it); the input is refused instead
 ed('toys/posix/sort.c', {"  if (!FLAG(z) && len && line[len-1]=='\\n') line[--len] = 0;",
@@ -61,7 +62,8 @@ ed('toys/posix/sort.c', {"  if (!FLAG(z) && len && line[len-1]=='\\n') line[--le
 -- ls: a command-line argument it cannot reach or a directory named there it cannot read is GNU's status 2 (serious
 -- trouble); one met below them stays 1
 ed('toys/posix/ls.c', {'        perror_msg_raw(*s);\n        free(dt);', '        perror_msg_raw(*s); toys.exitval = 2;\n        free(dt);'},
-  {'  if (-1 == dirfd) {\n    perror_msg_raw(indir->name);\n', '  if (-1 == dirfd) {\n    perror_msg_raw(indir->name); if (indir->parent && !indir->parent->parent) toys.exitval = 2;\n'})
+  {'  if (-1 == dirfd) {\n    perror_msg_raw(indir->name);\n',
+      '  if (-1 == dirfd) {\n    perror_msg_raw(indir->name); if (indir->parent && !indir->parent->parent) toys.exitval = 2;\n'})
 ed('toys/posix/cpio.c', {'(FLAG(L)?stat:lstat)(name, &st)', '(FLAG(L)?stat(name, &st):lstat(name, &st))'})
 
 local cfg = {}

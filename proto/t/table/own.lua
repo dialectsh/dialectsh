@@ -68,7 +68,13 @@ do
   local opened, closed = 0, 0
   local function open()
     local fd = assert(P.openfd(vp.open, path, "r")) opened = opened + 1
-    return C.csv(function() local b = vp.read(fd, 1024) if b == "" then return nil end return b end, function() closed = closed + 1 vp.close(fd) end, {header = false})
+    return C.csv(function()
+      local b = vp.read(fd, 1024) if b == "" then
+        return nil
+      end return b
+    end, function()
+      closed = closed + 1 vp.close(fd)
+    end, {header = false})
   end
   local good, e = pcall(function() for i = 1, 2000 do local s = open() if i % 2 == 0 then s.nx(3) end end end)
   collectgarbage() collectgarbage()
@@ -89,7 +95,13 @@ end
 do
   local total, tokens = 0, 0
   local saved = S.budget
-  S.budget = function(n) tokens = tokens + 1 total = total + (n or 0) return {add = function(_, k) total = total + k return true end, release = function() end} end
+  S.budget = function(n)
+    tokens = tokens + 1 total = total + (n or 0)
+    return {add = function(_, k)
+      total = total + k return true
+    end, release = function()
+    end}
+  end
   local rows = {} for i = 1, 10000 do rows[i] = {i, string.rep("x", 100)} end
   local t = S.fromrows(S.schema({"a", "b"}), rows)
   local full = total
@@ -144,12 +156,14 @@ do
   local i = 0
   local s = C.csv(function() i = i + 1 if i > #text then return nil end return text:sub(i, i) end)
   local t = P.collect(s)
-  ok("csv-blocks", t.n == 3 and t.chunks[1][1][1] == "x,1" and t.chunks[1][1][2] == "l1\nl2" and t.chunks[1][2][1] == 'q"q' and t.chunks[1][2][2] == "" and t.chunks[1][3][2] == "last", t.n)
+  ok("csv-blocks", t.n == 3 and t.chunks[1][1][1] == "x,1" and t.chunks[1][1][2] == "l1\nl2" and t.chunks[1][2][1] == 'q"q' and t.chunks[1][2][2] == ""
+      and t.chunks[1][3][2] == "last", t.n)
   ok("csv-fields", raises(function() C.fromtext("csv", "a,b\n1,2\n3\n") end, "line 3 has 1 fields"))
   ok("csv-quote-line", raises(function() C.fromtext("csv", 'a,b\n1,"x\ny"\n2\n') end, "line 4 has 1"))
   local ty = C.fromtext("csv", "a,b,c\n1,2.5,true\n,x,false\n", {types = {a = "int", c = "bool"}})
   local r = ty.chunks[1]
-  ok("csv-types", r[1][1] == 1 and math.type(r[1][1]) == "integer" and r[2][1] == nil and r[1][3] == true and r[2][2] == "x" and ty.schema.types[1] == "int", ty.schema.types[1])
+  ok("csv-types", r[1][1] == 1 and math.type(r[1][1]) == "integer" and r[2][1] == nil and r[1][3] == true and r[2][2] == "x"
+      and ty.schema.types[1] == "int", ty.schema.types[1])
   ok("csv-type-bad", raises(function() C.fromtext("csv", "a\nzz\n", {types = {a = "int"}}) end, "line 2, column a: 'zz' is not an int"))
   local cols = C.fromtext("csv", "1,2\n3,4\n", {header = false})
   ok("csv-header-check", raises(function() C.fromtext("csv", "a,b\n1,2\n", {columns = {"a", "c"}}) end, "not the columns given"))
@@ -183,7 +197,13 @@ do
   S.MAXSTR = 2000
   local long = "a\n" .. string.rep("z", 5000) .. "\n"
   local p2 = 1
-  ok("cap-line", raises(function() P.collect(C.csv(function() if p2 > #long then return nil end local b = long:sub(p2, p2 + 999) p2 = p2 + 1000 return b end)) end, "longer than 2000"))
+  ok("cap-line", raises(function()
+    P.collect(C.csv(function()
+      if p2 > #long then
+        return nil
+      end local b = long:sub(p2, p2 + 999) p2 = p2 + 1000 return b
+    end))
+  end, "longer than 2000"))
   S.MAXSTR = saved
   ok("text-cap", raises(function() C.text("csv", S.fromrows(S.schema({"a"}), {{string.rep("w", 100)}}), nil, 50) end, "longer than 50"))
 end
@@ -205,8 +225,11 @@ do
   ok("join-nulls-default", nj.n == 0, nj.n)
   local nn = P.collect(O.join(nl, nr, "k", nil, "inner", {nulls = true}))
   ok("join-nulls-nu", nn.n == 2, nn.n)
-  ok("join-clash", raises(function() O.join(S.fromrows(S.schema({"k", "a"}), {}), S.fromrows(S.schema({"k", "a"}), {}), "k") end, "both tables have a column 'a'"))
-  local cl = P.collect(O.join(S.fromrows(S.schema({"k", "a", "a_"}), {{1, 2, 3}}), S.fromrows(S.schema({"k", "a"}), {{1, 9}}), "k", nil, "inner", {clash = "suffix"}))
+  ok("join-clash", raises(function()
+    O.join(S.fromrows(S.schema({"k", "a"}), {}), S.fromrows(S.schema({"k", "a"}), {}), "k")
+  end, "both tables have a column 'a'"))
+  local cl = P.collect(O.join(S.fromrows(S.schema({"k", "a", "a_"}), {{1, 2, 3}}), S.fromrows(S.schema({"k", "a"}), {{1, 9}}), "k", nil, "inner",
+      {clash = "suffix"}))
   ok("join-clash-nu", cl.schema.cols[4] == "a__" and cl.chunks[1][1][4] == 9, cl.schema.cols[4])
   -- a schema of 0 columns is legal (map over an empty input, whose schema is marked unknown)
   local z = P.collect(O.map(S.fromrows(S.schema({"a"}), {}), function() return P.rec({"b"}, {b = 1}) end))
@@ -254,7 +277,11 @@ do
   ok("transpose", tr.n == 2 and tr.schema.cols[4] == "column3" and tr.chunks[1][1][1] == "a", tr.n)
   local mp = P.collect(O.map(g, function(c, i) return P.rec({"b2"}, {b2 = c[i][2] * 2}) end))
   ok("map", mp.n == 3 and mp.chunks[1][3][1] == 6, mp.n)
-  ok("map-keys", raises(function() P.collect(O.map(g, function(c, i) return i == 1 and P.rec({"a"}, {a = 1}) or P.rec({"z"}, {z = 1}) end)) end, "first result"))
+  ok("map-keys", raises(function()
+    P.collect(O.map(g, function(c, i)
+      return i == 1 and P.rec({"a"}, {a = 1}) or P.rec({"z"}, {z = 1})
+    end))
+  end, "first result"))
   local up = P.collect(O.setcol(g, "b", function(old) return old + 100 end, "update", true))
   ok("update", up.chunks[1][1][2] == 101 and g.chunks[1][1][2] == 1, up.chunks[1][1][2])
   local ins = P.collect(O.setcol(g, "c", 0, "insert"))
@@ -280,7 +307,8 @@ do
     local rs = {}
     for i = 1, 3000 do
       local x = rnd(20)
-      local v = x == 0 and nil or x == 1 and M or (kind == "num" and (x == 2 and 0.0 / 0.0 or x == 3 and math.huge or (x % 2 == 0 and rnd(50) or rnd(50) + 0.0)) or "s" .. rnd(40))
+      local v = x == 0 and nil or x == 1 and M or (kind == "num" and (x == 2 and 0.0 / 0.0 or x == 3 and math.huge or (x % 2 == 0 and rnd(50)
+          or rnd(50) + 0.0)) or "s" .. rnd(40))
       rs[i] = {v, i}
     end
     local tt = S.fromrows(S.schema({"v", "i"}), rs)

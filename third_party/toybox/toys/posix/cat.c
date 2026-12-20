@@ -4,13 +4,13 @@
  *
  * See http://opengroup.org/onlinepubs/9699919799/utilities/cat.html
 
-USE_CAT(NEWTOY(cat, "A(show-all)E(show-ends)T(show-tabs)uv(show-nonprinting)te", TOYFLAG_BIN))
+USE_CAT(NEWTOY(cat, "n(number)b(number-nonblank)s(squeeze-blank)A(show-all)E(show-ends)T(show-tabs)uv(show-nonprinting)te", TOYFLAG_BIN))
 
 config CAT
   bool "cat"
   default y
   help
-    usage: cat [-AETetuv] [FILE...]
+    usage: cat [-AETbenstuv] [FILE...]
 
     Copy (concatenate) files to stdout.  If no files listed, copy from stdin.
     Filename "-" is a synonym for stdin.
@@ -18,7 +18,10 @@ config CAT
     -A	Same as -vET (--show-all)
     -E	Mark each newline with $, a CR before it as ^M (--show-ends)
     -T	Show tabs as ^I (--show-tabs)
+    -b	Number nonblank lines (--number-nonblank), overrides -n
     -e	Same as -vE
+    -n	Number all lines, %6d and a tab (--number)
+    -s	Squeeze repeated blank lines into one (--squeeze-blank)
     -t	Same as -vT
     -u	Copy one byte at a time (slow)
     -v	Display nonprinting characters as escape sequences with M-x for
@@ -31,8 +34,11 @@ config CAT
 #include "toys.h"
 
 // cr: a carriage return held back, which -E shows as ^M before a newline (GNU)
+// line, bol, blank: -n/-b/-s state that goes on across files (GNU): the last
+// line number, at the start of a line, the previous line was empty
 GLOBALS(
-  int cr;
+  int cr, bol, blank;
+  long line;
 )
 
 // Return the extra bytes needed for this character, optionally writing it.
@@ -81,6 +87,23 @@ static int cat_byte(unsigned char c, int emit, int *cr)
   return extra;
 }
 
+// -n, -b and -s act at the start of each line, then the byte goes on to cat_byte
+static void cat_line_byte(unsigned char c)
+{
+  if (TT.bol) {
+    if (c=='\n') {
+      if (FLAG(s) && TT.blank) return;
+      TT.blank = 1;
+      if (FLAG(n) && !FLAG(b)) printf("%6ld\t", ++TT.line);
+    } else {
+      TT.blank = 0;
+      if (FLAG(n) || FLAG(b)) printf("%6ld\t", ++TT.line);
+    }
+  }
+  TT.bol = c=='\n';
+  cat_byte(c, 1, &TT.cr);
+}
+
 static void do_cat(int fd, char *name)
 {
   int size = FLAG(u) ? 1 : sizeof(toybuf);
@@ -97,6 +120,8 @@ static void do_cat(int fd, char *name)
     off_t pos;
 
     if (!in.st_size) return;
+    // (the room check below cannot count line numbers or squeezed lines)
+    if (FLAG(n) || FLAG(b) || FLAG(s)) goto alias;
     if ((convert && fflush(stdout))
         || (flags = fcntl(1, F_GETFL))<0
         || (flags&O_APPEND) || (pos = lseek(1, 0, SEEK_CUR))<0
@@ -133,7 +158,7 @@ static void do_cat(int fd, char *name)
     if (len<0) perror_msg_raw(name);
     if (len<1) break;
     if (convert) {
-      for (i = 0; i<len; i++) cat_byte(buf[i], 1, &TT.cr);
+      for (i = 0; i<len; i++) cat_line_byte(buf[i]);
       if (buf!=toybuf) {
         free(buf);
         return;
@@ -156,7 +181,8 @@ void cat_main(void)
   if (FLAG(A)) toys.optflags |= FLAG_v|FLAG_E|FLAG_T;
   if (FLAG(e)) toys.optflags |= FLAG_v|FLAG_E;
   if (FLAG(t)) toys.optflags |= FLAG_v|FLAG_T;
-  TT.cr = 0;
+  TT.cr = TT.blank = TT.line = 0;
+  TT.bol = 1;
   loopfiles(toys.optargs, do_cat);
   if (TT.cr) xputc('\r');
 }

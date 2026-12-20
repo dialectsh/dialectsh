@@ -71,7 +71,8 @@ end
 Y.resolve = resolve
 
 -- the double-quoted escapes
-local DQ = {n = "\n", t = "\t", r = "\r", ["0"] = "\0", a = "\a", b = "\b", e = "\27", f = "\f", v = "\v", ['"'] = '"', ["\\"] = "\\", ["/"] = "/", [" "] = " ", ["\t"] = "\t", N = "\u{85}", _ = "\u{a0}"}
+local DQ = {n = "\n", t = "\t", r = "\r", ["0"] = "\0", a = "\a", b = "\b", e = "\27", f = "\f", v = "\v", ['"'] = '"', ["\\"] = "\\", ["/"] = "/",
+    [" "] = " ", ["\t"] = "\t", N = "\u{85}", _ = "\u{a0}"}
 
 -- A hexadecimal escape at p. Only adjacent \u escapes form a UTF-16 pair; every other
 -- escape must name a Unicode scalar itself. Shared by flow and multiline quoted scalars.
@@ -302,7 +303,12 @@ function Y.parseall(src, B)
           while true do ws()
             if sub(s, p, p) == "}" then p = p + 1 break end
             local k, kq, kr = item() ws() local v = B.null
-            if sub(s, p, p) == ":" then p = p + 1 ws() if not find(sub(s, p, p), "[,}]") then local x, _, _, s0, s1, sty = item() v = wrap(x, s0, s1, sty) end end
+            if sub(s, p, p) == ":" then
+              p = p + 1 ws()
+              if not find(sub(s, p, p), "[,}]") then
+                local x, _, _, s0, s1, sty = item() v = wrap(x, s0, s1, sty)
+              end
+            end
             -- a plain << is a merge key; a quoted "<<" is a key like any other
             if k == "<<" and not kq then merges[#merges + 1] = v
             else local kk = B.key(k, not kq and kr or nil, kq) if B.has(r, kk) then bad("duplicate key " .. tostring(kk)) end B.put(r, kk, v) end
@@ -320,7 +326,17 @@ function Y.parseall(src, B)
     local function blockscalar(head, ind)
       local style, rest = sub(head, 1, 1), sub(head, 2)
       local chomp, explicit = "clip", nil
-      for c in rest:gmatch(".") do if c == "-" then chomp = "strip" elseif c == "+" then chomp = "keep" elseif find(c, "%d") then explicit = tonumber(c) else bad("bad block scalar header") end end
+      for c in rest:gmatch(".") do
+        if c == "-" then
+          chomp = "strip"
+        elseif c == "+" then
+          chomp = "keep"
+        elseif find(c, "%d") then
+          explicit = tonumber(c)
+        else
+          bad("bad block scalar header")
+        end
+      end
       i = i + 1
       -- an indentation indicator counts from column 0 at the root (libyaml reads |2 there as two spaces)
       local bi = explicit and math.max(ind, 0) + explicit or nil
@@ -453,7 +469,20 @@ function Y.parseall(src, B)
       if c == "?" and find(t, "^%?%s") then unsup("complex keys (?)") end
       if c == '"' or c == "'" then
         local e
-        if c == "'" then e = 2 while true do local x = find(t, "'", e, true) if not x then return nil end if sub(t, x + 1, x + 1) == "'" then e = x + 2 else e = x break end end
+        if c == "'" then
+          e = 2
+          while true do
+            local x = find(t, "'", e, true)
+            if not x then
+              return nil
+            end
+            if sub(t, x + 1, x + 1) == "'" then
+              e = x + 2
+            else
+              e = x
+              break
+            end
+          end
         else e = 2 while true do local x = find(t, '["\\]', e) if not x then return nil end if sub(t, x, x) == "\\" then e = x + 2 else e = x break end end end
         local after = sub(t, e + 1)
         local rest = match(after, "^%s*:%s+(.*)$") or (match(after, "^%s*:$") and "")
@@ -554,8 +583,25 @@ Y.numeric = numeric
 -- U+FEFF is escaped too: at the start of a stream a reader takes it for a byte order mark
 local function dq(s)
   return '"' .. s:gsub('[%c"\\\127]', function(c)
-    if c == '"' then return '\\"' elseif c == "\\" then return "\\\\" elseif c == "\t" then return "\\t" elseif c == "\r" then return "\\r" elseif c == "\n" then return "\\n"
-    elseif c == "\0" then return "\\0" elseif c == "\27" then return "\\e" else return string.format("\\x%02X", c:byte()) end end):gsub("\239\187\191", "\\uFEFF") .. '"' end
+    if c == '"' then
+      return '\\"'
+    elseif c == "\\" then
+      return "\\\\"
+    elseif c == "\t" then
+      return "\\t"
+    elseif c == "\r" then
+      return "\\r"
+    elseif c == "\n" then
+      return "\\n"
+  elseif c == "\0" then
+    return "\\0"
+  elseif c == "\27" then
+    return "\\e"
+  else
+    return string.format("\\x%02X", c:byte())
+  end
+end):gsub("\239\187\191", "\\uFEFF") .. '"'
+end
 Y.dq = dq
 -- a string as one scalar on a line (no line break in it)
 local function flat(s, y11)
@@ -593,7 +639,9 @@ function Y.write(v, A)
     return A.scalar(x) end
   local function block(x) local k = A.kind(x) return (k == "map" and #A.keys(x) > 0) or (k == "list" and A.len(x) > 0) end
   -- a multi-line string: a literal block when its lines allow one (no trailing blanks, no control characters)
-  local function multi(x) return A.kind(x) == "string" and find(x, "\n") and not (A.strict and (find(x, " \n") or find(x, "[\0-\9\11-\31\127]") or find(x, "^\n"))) end
+  local function multi(x)
+    return A.kind(x) == "string" and find(x, "\n") and not (A.strict and (find(x, " \n") or find(x, "[\0-\9\11-\31\127]") or find(x, "^\n")))
+  end
   local emit
   function emit(x, ind, ctx, depth)
     if depth > MAXDEPTH then A.fail("the value is nested deeper than " .. MAXDEPTH) end

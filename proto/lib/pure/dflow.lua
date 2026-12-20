@@ -172,7 +172,7 @@ function D.each(x, ...)
       return i, v
     end
   end
-  fail("a for loop needs a list, map, range, string or lines(), not " .. kind(x))
+  fail("a for loop needs a list, map, range, string or a stream of lines (stdin.lines(), run { … }.stream()), not " .. kind(x))
 end
 local function eachn(n)
   return function(x)

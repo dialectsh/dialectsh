@@ -13,13 +13,40 @@ local USW, cursoriter
 local HALVES = {}
 -- the script's line, for messages raised here: while a separate state (level 3) runs the script, its line; else this state's
 local function where()
-  if untrusted() then USW = USW or require("usand").where local w = USW() if w then local s, l = w:match("^(.*):(%d+)$") if s then return s, math.tointeger(l) end end end
+  if untrusted() then
+    USW = USW or require("usand").where
+    local w = USW()
+    if w then
+      local s, l = w:match("^(.*):(%d+)$")
+      if s then
+        return s, math.tointeger(l)
+      end
+    end
+  end
   for l = 2, 60 do local i = debug.getinfo(l, "Sl") if not i then return nil end
     if i.what ~= "C" and i.source ~= MYSRC and i.currentline > 0 and not i.source:find("/lib/rt/", 1, true) and not HALVES[i.source] then
       -- the whole name (short_src cuts a long one to "...tail")
       local c = i.source:sub(1, 1) return (c == "@" or c == "=") and i.source:sub(2) or i.short_src, i.currentline end end end
 local CORESRC = assert(vp.libread(DSH_LIB .. "/rt/dshcore.lua"))
-local M = assert(load(CORESRC, "@" .. DSH_LIB .. "/rt/dshcore.lua", "t"))({where = where, untrusted = untrusted, arity = function(f) local i = debug.getinfo(f, "Su") if i.what ~= "Lua" or i.isvararg then return nil end local n = 0 for j = 1, i.nparams do if not debug.getlocal(f, j):find("^__tr%d*$") then n = n + 1 end end return n end, json = function() return R.pure("jsontext") end, lib = function(n) return R.pure(n) end, numtext = function() return R.pure("numtext") end, ucase = function() return R.pure("ucase") end, source = CORESRC, trace = function(e, ...) local fr = R.need("sh").capture(e, ...) return fr end,
+local M = assert(load(CORESRC, "@" .. DSH_LIB .. "/rt/dshcore.lua", "t"))({where = where, untrusted = untrusted, arity = function(f)
+  local i = debug.getinfo(f, "Su") if i.what ~= "Lua" or i.isvararg then
+    return nil
+  end local n = 0 for j = 1, i.nparams do
+    if not debug.getlocal(f, j):find("^__tr%d*$") then
+      n = n + 1
+    end
+  end return n
+end, json = function()
+  return R.pure("jsontext")
+end, lib = function(n)
+  return R.pure(n)
+end, numtext = function()
+  return R.pure("numtext")
+end, ucase = function()
+  return R.pure("ucase")
+end, source = CORESRC, trace = function(e, ...)
+  local fr = R.need("sh").capture(e, ...) return fr
+end,
   libtext = function(n) return R.readlib("pure/" .. n .. ".lua") end,
   libchunk = function(n, t) return R.loadmain(assert(load(t, "@" .. DSH_LIB .. "/rt/../pure/" .. n .. ".lua", "t"))) end,
   iter = function(_, m) if m == CURSOR then return cursoriter end end})
@@ -28,7 +55,8 @@ local M = assert(load(CORESRC, "@" .. DSH_LIB .. "/rt/dshcore.lua", "t"))({where
 if vp.xtype then vp.xtype(M.BOX, "dshnum.Rational") end
 -- sh.main runs dsh under a policy in this state, or in a state of its own (level 3): spec/10-dsh.md "Untrusted dialectsh"
 M.untrusted = "level 2"
-local D, kind, str, fail, failat, newlist, newmap, put, tolist, PBOX, MAXSTR, STREAMCLOSE = M.D, M.kind, M.str, M.fail, M.failat, M.newlist, M.newmap, M.put, M.tolist, M.PBOX, M.MAXSTR, M.STREAMCLOSE
+local D, kind, str, fail, failat, newlist, newmap, put, tolist, PBOX, MAXSTR, STREAMCLOSE = M.D, M.kind, M.str, M.fail, M.failat, M.newlist, M.newmap,
+    M.put, M.tolist, M.PBOX, M.MAXSTR, M.STREAMCLOSE
 local MM, lua = D.M, D.lua
 M.DB, M.CURSOR = DB, CURSOR
 -- the File API's effects and the codecs (spec/16 §3, §4): lib/rt/dsh_file.lua, loaded on first use
@@ -45,7 +73,12 @@ local SCH
 M.YCO = setmetatable({}, {__mode = "k"})
 local YCO = M.YCO
 M.hostschedio = function() return {waitset = vp.waitset, now = vp.now, onsignal = function() R.checksig(R.cur) end,
-  reap = function(ids) R.reap(ids, 15, 2) end, mask = vp.mask, control = function(e) return M.control(e) and not (type(e) == "table" and e.k == "cancel") end} end
+  reap = function(ids)
+    R.reap(ids, 15, 2)
+  end, mask = vp.mask, control = function(e)
+    return M.control(e) and not (type(e) == "table" and e.k == "cancel")
+  end}
+end
 function M.onsched(s) SCH = s end
 M.YCANCEL = {}
 function M.hostwait(c)
@@ -57,7 +90,16 @@ function M.hostcanwait() return YCO[coroutine.running()] ~= nil or (SCH ~= nil a
 local FW = {wait = M.hostwait,
   active = function() return YCO[coroutine.running()] ~= nil or (SCH ~= nil and SCH.active()) end,
   infiber = function() local y = YCO[coroutine.running()] if y ~= nil then return y.fiber end return SCH ~= nil and SCH.current() ~= nil end,
-  own = function(close) local y = YCO[coroutine.running()] if y then y.owned = y.owned or {} y.owned[#y.owned + 1] = close return end if SCH then SCH.own(close) end end}
+  own = function(close)
+    local y = YCO[coroutine.running()]
+    if y then
+      y.owned = y.owned or {} y.owned[#y.owned + 1] = close
+      return
+    end
+    if SCH then
+      SCH.own(close)
+    end
+  end}
 
 -- sqlite ----------------------------------------------------------------------------------
 -- SQLite opens every file (database and journal) through hook(): the runtime's open, so a policy sees each one,
@@ -68,20 +110,43 @@ local function sq() if not SQ then SQ = require("dsql")
     SQ.hook(function(path, mode, ask)
       -- ask: the file will not be opened (it is missing, or a link), but the policy is asked first, so its
       -- answer comes before what is there shows
-      if ask then local ok, e = R.askopen(R.cur, path, mode == "r" and "<" or "<>") if e == true then return nil, path .. ": denied by policy" end return true end
+      if ask then
+        local ok, e = R.askopen(R.cur, path, mode == "r" and "<" or "<>")
+        if e == true then
+          return nil, path .. ": denied by policy"
+        end
+        return true
+      end
       local fd, e = R.open(R.cur, path, mode, mode == "r" and "<" or "<>")
       if e == true then return nil, path .. ": denied by policy" end
       if not fd then return nil, path .. ": " .. tostring(e) end
       -- untrusted: the file's writes (database and journal) count against the library write budget (spec/16 §1)
       return fd, untrusted() and R.writelimit() or nil end) end
   return SQ end
+function M.hostsqlite(path, mode) return sq().open(path, mode, MAXSTR, R.sqlmemory()) end
 local DBM = {}
 DB.__index = DBM
 DB.__close = function(d) if d.h then d.h:close() d.h = nil end if d.reg then M.disown(d.reg, d) d.reg = nil end end
 function DBM.close(d) DB.__close(d) end
-function DBM.busyTimeout(d, s) if not M.isnum(s) then fail("busyTimeout needs seconds") end s = M.todouble(s) if s < 0 then fail("busyTimeout needs seconds") end if not d.h then fail("the database is closed") end d.h:busy(math.floor(math.min(s, 3600) * 1000)) end   -- the native side clamps to an hour too
+function DBM.busyTimeout(d, s)
+  if not M.isnum(s) then
+    fail("busyTimeout needs seconds")
+  end s = M.todouble(s)
+  if s < 0 then
+    fail("busyTimeout needs seconds")
+  end
+  if not d.h then
+    fail("the database is closed")
+  end d.h:busy(math.floor(math.min(s, 3600) * 1000))
+end   -- the native side clamps to an hour too
 local function intx(d) if not d.h then fail("the database is closed") end return d.h:intx() end
-M.register(DB, {name = "database", m = DBM, arity = {close = 0, busyTimeout = 1, use = 1, transaction = 1}, get = {path = function(d) return d.path end, inTransaction = intx}, str = function(d) return "database " .. d.path end})
+M.register(DB, {name = "database", m = DBM, arity = {close = 0, busyTimeout = 1, use = 1, transaction = 1}, get = {path = function(d)
+  return d.path
+end, inTransaction = intx}, str = function(d)
+  return "database " .. d.path
+end})
+-- db.function, db.aggregate, db.collation and the other callbacks, db.backup (spec/16 §6.7 "Callbacks")
+R.need("dsh_sqlcb")(M, DBM, DB, M.objects[DB].arity)
 M.register(CURSOR, {name = "sql cursor"})
 local function opendb(path, mode)
   if type(path) ~= "string" then fail("sqlite.open needs a file name") end
@@ -99,16 +164,33 @@ local function inlist(l, line)
   -- at least this many bytes of JSON text (3 a text with its quotes and comma, 24 another value): past the
   -- connection's length limit SQLite would refuse it, so it is refused before it is made
   local size, lim = 2, sq().restricted() and MAXSTR or 1000000000
-  if l.n > INMAX then failat(line, "sql: a list of " .. l.n .. " values in IN ( ) is more than " .. INMAX .. "; put them in a table (a temp table) and join it") end
+  if l.n > INMAX then
+    failat(line, "sql: a list of " .. l.n .. " values in IN ( ) is more than " .. INMAX .. "; put them in a table (a temp table) and join it")
+  end
   local o = newlist(l.n)
   for i = 1, l.n do local v = l[i] local t = type(v)
-    if M.israt(v) then if not M.finite(v) then failat(line, "sql: IN ( ): element " .. (i - 1) .. ", the fraction " .. M.numstr(v) .. ", has no decimal form; write x.decimal(n) or x.toDouble()") end v = M.todouble(v) t = type(v) end
-    if t == "number" and (v ~= v or v == math.huge or v == -math.huge) then failat(line, "sql: IN ( ): element " .. (i - 1) .. " is " .. str(v) .. ", which SQLite cannot hold") end
-    if not (v == nil or t == "string" or t == "number" or t == "boolean") then failat(line, "sql: IN ( ): element " .. (i - 1) .. " is " .. kind(v) .. "; the list holds values (text, numbers, Booleans, null)") end
-    -- the list goes to SQLite as one JSON text, which holds only UTF-8 text
-    if t == "string" and v:find("[\128-\255]") and not utf8.len(v) then failat(line, "sql: IN ( ): element " .. (i - 1) .. " is text that is not UTF-8, which the list (one JSON text) cannot carry; bind it alone (x = $v), or convert it first") end
+    if M.israt(v) then
+      if not M.finite(v) then
+        failat(line, "sql: IN ( ): element " .. (i - 1) .. ", the fraction " .. M.numstr(v) .. ", has no decimal form; write x.decimal(n) or x.toDouble()")
+      end v = M.todouble(v) t = type(v)
+    end
+    if t == "number" and (v ~= v or v == math.huge or v == -math.huge) then
+      failat(line, "sql: IN ( ): element " .. (i - 1) .. " is " .. str(v) .. ", which SQLite cannot hold")
+    end
+    if not (v == nil or t == "string" or t == "number" or t == "boolean") then
+      failat(line, "sql: IN ( ): element " .. (i - 1) .. " is " .. kind(v) .. "; the list holds values (text, numbers, Booleans, null)")
+    end
     size = size + (t == "string" and #v + 3 or 24)
-    if size > lim then failat(line, "sql: the list in IN ( ) is more than " .. (lim % (1 << 20) == 0 and (lim >> 20) .. " MiB" or lim .. " bytes") .. " as one JSON text, the most SQLite takes here; put the values in a table (a temp table) and join it") end
+    if size > lim then
+      failat(line, "sql: the list in IN ( ) is more than " .. (lim % (1 << 20) == 0 and (lim >> 20) .. " MiB" or lim .. " bytes")
+          .. " as one JSON text, the most SQLite takes here; put the values in a table (a temp table) and join it")
+    end
+    -- the list goes to SQLite as one JSON text, which holds only UTF-8 text. utf8.len alone: a pattern scan for
+    -- non-ASCII bytes first took five times as long (0.45 s for 60 MB)
+    if t == "string" and not utf8.len(v) then
+      failat(line, "sql: IN ( ): element " .. (i - 1)
+          .. " is text that is not UTF-8, which the list (one JSON text) cannot carry; bind it alone (x = $v), or convert it first")
+    end
     o[i] = v end
   return M.tojson(o) end
 -- the text of a block: pieces and __d.P(value) boxes -> sql with '?', the values
@@ -119,25 +201,47 @@ local function sqltext(db, line, ...)
   for i = 1, n do local x = select(i, ...)
     if getmetatable(x) == PBOX then local v = x[1] local t = type(v)
       -- a decimal (0.1, as a REAL reads back) is REAL; a fraction with no decimal form would be rounded quietly
-      if M.israt(v) and not M.finite(v) then failat(line, "sql: the fraction " .. M.numstr(v) .. " has no decimal form, so it cannot be a parameter (SQLite has integers and REAL); write x.decimal(n), x.toDouble(), or x.toString() for TEXT") end
+      if M.israt(v) and not M.finite(v) then
+        failat(line, "sql: the fraction " .. M.numstr(v)
+            .. " has no decimal form, so it cannot be a parameter (SQLite has integers and REAL); write x.decimal(n), x.toDouble(), or x.toString() for TEXT")
+      end
       if M.israt(v) then v = M.todouble(v) t = type(v) end
       -- SQLite has no NaN: it would be stored as NULL and read back as null
-      if v ~= v then failat(line, "sql: parameter " .. (np + 1) .. " is NaN, which SQLite stores as NULL (it reads back as null); write null for no value (x != x is true for NaN only)") end
+      if v ~= v then
+        failat(line, "sql: parameter " .. (np + 1)
+            .. " is NaN, which SQLite stores as NULL (it reads back as null); write null for no value (x != x is true for NaN only)")
+      end
       -- x in ($xs): the list is one JSON text, read back by json_each, so the SQL text does not grow with it (spec/16 §6.7)
       if x[2] and M.islist(v) then np = np + 1 params[np] = inlist(v, line) text[#text + 1] = "SELECT value FROM json_each(?)"
       else
-        if not (v == nil or t == "string" or t == "number" or t == "boolean") then failat(line, "sql: " .. kind(v) .. " cannot be a parameter" .. (M.islist(v) and "; a list is a parameter only as the whole of an IN list: x in ($xs)" or "")) end
+        if not (v == nil or t == "string" or t == "number" or t == "boolean") then
+          failat(line, "sql: " .. kind(v) .. " cannot be a parameter"
+              .. (M.islist(v) and "; a list is a parameter only as the whole of an IN list: x in ($xs)" or ""))
+        end
         np = np + 1 params[np] = v text[#text + 1] = "?" end
     else text[#text + 1] = x end end
   return concat(text), params, np end
 local function sqlfail(sql, line, msg, off)
-  local l = line if mtype(off) == "integer" and off >= 0 then off = sql:match("^%s*()", off + 1) - 1 local _, c = sql:sub(1, off):gsub("\n", "") l = line + c end
+  local l = line
+  if mtype(off) == "integer" and off >= 0 then
+    off = sql:match("^%s*()", off + 1) - 1
+    local _, c = sql:sub(1, off):gsub("\n", "") l = line + c
+  end
   failat(l, "sql: " .. tostring(msg)) end
 -- an INTEGER is an Int (both have 64 bits); a REAL is the exact number of its shortest decimal
 -- text (0.1 is the literal 0.1), a Double when that does not fit
 local function real(v) if v ~= v or v == math.huge or v == -math.huge then return v end return M.parse(M.numstr(v)) or v end
 -- a row: r.name of a missing column is an error
-local function rowmap(names, row) local m = newmap() for c = 1, names.n do local v = row[c] if mtype(v) == "float" then v = real(v) end put(m, names[c], v) end m.cols = true return m end
+local function rowmap(names, row)
+  local m = newmap()
+  for c = 1, names.n do
+    local v = row[c]
+    if mtype(v) == "float" then
+      v = real(v)
+    end put(m, names[c], v)
+  end m.cols = true
+  return m
+end
 local function dupname(names) local seen = {} for c = 1, names.n do local k = names[c] if seen[k] then return k end seen[k] = true end end
 local function sqlrun(db, line, ...)
   local sql, params, np = sqltext(db, line, ...)
@@ -246,7 +350,9 @@ function M.hosttsrc(kind0, o)
   local ok, st = pcall(X.ps, o.long == true)
   if not ok and type(st) == "table" and st.tstore == "status" and M.CMDERR then
     local f, l = where()
-    error(setmetatable({k = "cmd", why = "exit", name = "ps", status = st.status, msg = "the policy answered status " .. tostring(st.status), where = f and f .. ":" .. l or nil}, M.CMDERR), 0) end
+    error(setmetatable({k = "cmd", why = "exit", name = "ps", status = st.status, msg = "the policy answered status "
+        .. tostring(st.status), where = f and f .. ":" .. l or nil}, M.CMDERR), 0)
+  end
   if not ok then error(st, 0) end
   return st end
 -- the rows of a block's last statement as a stream (tsrc's cursor); types: a List or a map, as for CSV
@@ -278,13 +384,25 @@ function cursoriter(c)
 local DC, SQLITE
 -- a pipeline's status as bash's pipefail gives it: the stage run() raises for (an earlier one too: make | tee log), else the last one's
 local function rstatus(r) local f = r.failed and r.stages and r.stages[r.failed] if f then return f.status, f.signal end return r.status, r.signal end
-local function stagesof(l) local o = newlist() if type(l) == "table" then for i, x in ipairs(l) do o.n = i o[i] = MM("name", x.name, "status", x.status, "signal", x.signal) end end return o end
+local function stagesof(l)
+  local o = newlist()
+  if type(l) == "table" then
+    for i, x in ipairs(l) do
+      o.n = i o[i] = MM("name", x.name, "status", x.status, "signal", x.signal)
+    end
+  end
+  return o
+end
 local function shtypes(sh)
   if DC then return end
   local T = sh.types local C, J, ERR = T.C, T.J, T.err
   M.CMDERR = ERR
   local CM = setmetatable({}, {__index = C})
-  function CM.result(c) local r = C.result(c) local st, sg = rstatus(r) return MM("stdout", r.stdout, "stderr", r.stderr, "status", st, "signal", sg, "stages", stagesof(r.stages)) end
+  function CM.result(c)
+    local r = C.result(c)
+    local st, sg = rstatus(r)
+    return MM("stdout", r.stdout, "stderr", r.stderr, "status", st, "signal", sg, "stages", stagesof(r.stages))
+  end
   function CM.start(c, pool) if pool ~= nil then fail("start() takes no pool in dialectsh script") end return C.start(c) end
   -- .timeout(null) is no limit, as timeout = null is for http: a cli option left out passes straight in
   function CM.timeout(c, x, b) if x == nil then c.m.timeout = nil return c end return C.timeout(c, x, b) end
@@ -298,14 +416,42 @@ local function shtypes(sh)
   function verbs.stream(c, x) return M.streamseq(CM.stream(c, lua(x))) end
   function verbs.lines(c, x) return D.collect(CM.lines(c, lua(x))) end
   M.register(DC, {name = "command", m = verbs})
-  local JR = function(j) local r = J.result(j) local st, sg = rstatus(r) return MM("stdout", r.stdout, "stderr", r.stderr, "status", st, "signal", sg, "stages", stagesof(r.stages)) end
-  M.register(J, {name = "job", hint = function(n) if n == "await" or n == "join" or n == "cancel" or n == "get" then return "; a job's verbs are wait(), kill(), isDone(), detach(); await() and join() are a task's (async { … })" end return "" end,
-    m = {wait = J.wait, kill = J.kill, detach = J.detach, text = J.text, isDone = J.isDone, lines = function(j, x) return D.collect(J.lines(j, lua(x))) end, result = JR},
+  local JR = function(j)
+    local r = J.result(j)
+    local st, sg = rstatus(r)
+    return MM("stdout", r.stdout, "stderr", r.stderr, "status", st, "signal", sg, "stages", stagesof(r.stages))
+  end
+  M.register(J, {name = "job", hint = function(n)
+    if n == "await" or n == "join" or n == "cancel" or n == "get" then
+      return "; a job's verbs are wait(), kill(), isDone(), detach(); await() and join() are a task's (async { … })"
+    end return ""
+  end,
+    m = {wait = J.wait, kill = J.kill, detach = J.detach, text = J.text, isDone = J.isDone, lines = function(j, x)
+      return D.collect(J.lines(j, lua(x)))
+    end, result = JR},
     arity = {wait = 0, kill = 0, detach = 0, text = 0, lines = 1, result = 0, isDone = 0}})
-  local function data(k) return function(e) local v = rawget(e, k) local t = type(v) if t == "string" or t == "number" or t == "boolean" then return v end end end
+  local function data(k)
+    return function(e)
+      local v = rawget(e, k)
+      local t = type(v)
+      if t == "string" or t == "number" or t == "boolean" then
+        return v
+      end
+    end
+  end
   local get = {stages = function(e) return stagesof(rawget(e, "stages")) end,
     message = function(e) local nm, msg = rawget(e, "name"), rawget(e, "msg") return (type(nm) == "string" and nm .. ": " or "") .. str(msg) end,
-    failures = function(e) local f, o = rawget(e, "failures"), newlist() if type(f) == "table" then for i, x in ipairs(f) do if getmetatable(x) == ERR then o.n = i o[i] = x end end end return o end}
+    failures = function(e)
+      local f, o = rawget(e, "failures"), newlist()
+      if type(f) == "table" then
+        for i, x in ipairs(f) do
+          if getmetatable(x) == ERR then
+            o.n = i o[i] = x
+          end
+        end
+      end
+      return o
+    end}
   for k in ("status signal name why stage stdout stderr note where"):gmatch("%S+") do get[k] = data(k) end
   get.kind = function() return "command" end   -- like an Error's (spec/10 "Errors"): kind, file, line
   local function at(e) local w = rawget(e, "where") if type(w) == "string" then return w:match("^(.-):(%d+)$") end end
@@ -359,27 +505,75 @@ function M.environment(S, args, sh)
     return setmetatable(c, DC) end
   -- the sh library as generated code (and block runtimes) see it
   E.sh = setmetatable({cmd = function(...) return command(P.cmd(...)) end, block = function(...) return command(P.block(...)) end}, {__index = P})
-  M.register(getmetatable(E.env), {name = "env", any = function(o, n) return o[n] end, setany = function(o, n, v) if M.isnum(v) then v = M.argtext(v, "an environment value") end o[n] = v end, str = function() return "env" end,
-    member = function(o, n) if M.envmethods[n] then return "()" end if o[n] ~= nil then return "" end end, m = M.envmethods, arity = {toMap = 0, remove = 1, toTable = 0}, has = M.envhas, each = M.enveach,
-    hint = function(n) return (n == "get" or n == "getOrDefault") and "; read a variable as env.NAME or env[\"NAME\"] (null when unset): env[\"X\"] ?: default" or n == "keys" and "; write env.toMap().keys" or "; env has toMap() and remove(name), and 'in': \"X\" in env" end})
+  M.register(getmetatable(E.env), {name = "env", any = function(o, n)
+    return o[n]
+  end, setany = function(o, n, v)
+    if M.isnum(v) then
+      v = M.argtext(v, "an environment value")
+    end o[n] = v
+  end, str = function()
+    return "env"
+  end,
+    member = function(o, n)
+      if M.envmethods[n] then
+        return "()"
+      end
+      if o[n] ~= nil then
+        return ""
+      end
+    end, m = M.envmethods, arity = {toMap = 0, remove = 1, toTable = 0}, has = M.envhas, each = M.enveach,
+    hint = function(n)
+      return (n == "get" or n == "getOrDefault") and "; read a variable as env.NAME or env[\"NAME\"] (null when unset): env[\"X\"] ?: default"
+          or n == "keys" and "; write env.toMap().keys" or "; env has toMap() and remove(name), and 'in': \"X\" in env"
+    end})
   local d = {} for k, v in pairs(D) do d[k] = v end
   local o = E.io.stdout
   M.hostflush = function() o:flush() end
   local defaultdb
   M.hostwrite = function(t) o:write(t) end
   -- a failed write (a full disk, a closed stdout) is the script's error at its line; a signal passes as it is
-  local function owrite(...) local ok, e = pcall(o.write, o, ...) if not ok then if type(e) == "string" then M.fail((e:gsub("^.-:%d+: ", ""))) end error(e, 0) end end
+  local function owrite(...)
+    local ok, e = pcall(o.write, o, ...)
+    if not ok then
+      if type(e) == "string" then
+        M.fail((e:gsub("^.-:%d+: ", "")))
+      end error(e, 0)
+    end
+  end
   function d.println(...) local n = select("#", ...) local t = {} for i = 1, n do t[i] = M.shown((select(i, ...))) end owrite(concat(t, " "), "\n") end
   function d.print(...) local n = select("#", ...) local t = {} for i = 1, n do t[i] = M.shown((select(i, ...))) end owrite(concat(t, " ")) end
   local probed   -- the prompt's line that is only a value (xs.size): once per session, how to see it
   function d.probe(v, text) if v ~= nil and type(v) ~= "boolean" and not probed then probed = true o:flush()
-      E.io.stderr:write("hint: a line at the prompt does not show its value; " .. (text == "" and "= before an expression shows it (this line has run)" or "write = " .. text) .. "\n") end end
+      E.io.stderr:write("hint: a line at the prompt does not show its value; " .. (text == "" and "= before an expression shows it (this line has run)"
+          or "write = " .. text) .. "\n")
+    end
+  end
   -- to standard error
-  function d.eprintln(...) local n = select("#", ...) local t = {} for i = 1, n do t[i] = M.shown((select(i, ...))) end o:flush() E.io.stderr:write(concat(t, " "), "\n") end
-  function d.eprint(...) local n = select("#", ...) local t = {} for i = 1, n do t[i] = M.shown((select(i, ...))) end o:flush() E.io.stderr:write(concat(t, " ")) end
+  function d.eprintln(...)
+    local n = select("#", ...)
+    local t = {}
+    for i = 1, n do
+      t[i] = M.shown((select(i, ...)))
+    end o:flush() E.io.stderr:write(concat(t, " "), "\n")
+  end
+  function d.eprint(...)
+    local n = select("#", ...)
+    local t = {}
+    for i = 1, n do
+      t[i] = M.shown((select(i, ...)))
+    end o:flush() E.io.stderr:write(concat(t, " "))
+  end
   d.env = E.env
   local a = newlist(#args) for i = 1, #args do a[i] = args[i] end d.args = a
-  function d.exit(n) if n ~= nil and (not M.isint(n) or n < 0 or n > 255) then fail("exit needs a status from 0 to 255, not " .. (M.isnum(n) and M.numstr(n) or kind(n))) end if sh.ending() then fail("exit() inside onExit: the script is already ending, with its own status") end return E.os.exit(n) end
+  function d.exit(n)
+    if n ~= nil and (not M.isint(n) or n < 0 or n > 255) then
+      fail("exit needs a status from 0 to 255, not " .. (M.isnum(n) and M.numstr(n) or kind(n)))
+    end
+    if sh.ending() then
+      fail("exit() inside onExit: the script is already ending, with its own status")
+    end
+    return E.os.exit(n)
+  end
   M.unwinding, M.cleanstate = sh.unwinding, sh.cleanstate
   M.hostewrite = function(t) o:flush() E.io.stderr:write(t) end
   function d.onExit(f)
@@ -404,7 +598,11 @@ function M.environment(S, args, sh)
   -- waitAny(jobs): the first of them to end (design note item 7); polls isDone, sleeping a little longer each round
   function d.waitAny(l)
     if not M.islist(l) or l.n == 0 then fail("waitAny takes a list of jobs: waitAny([a, b])") end
-    for i = 1, l.n do if getmetatable(l[i]) ~= sh.types.J then fail("waitAny: element " .. i .. " is " .. kind(l[i]) .. ", not a job (val j = run { … }.start())") end end
+    for i = 1, l.n do
+      if getmetatable(l[i]) ~= sh.types.J then
+        fail("waitAny: element " .. i .. " is " .. kind(l[i]) .. ", not a job (val j = run { … }.start())")
+      end
+    end
     local step = 0.002
     for i = 1, l.n do if l[i].detached then fail("waitAny: element " .. i .. " is a detached job: nobody watches it any more") end end
     -- in a task (or main code with tasks) the sleep suspends, so the other tasks go on
@@ -421,7 +619,9 @@ function M.environment(S, args, sh)
     -- as a line, or reaches the history; nothing of the read is kept for later either
     if op == "secret" then
       local atprompt = not sh.inscript()
-      if not vp.isatty(0) then fail("readSecret reads from a terminal, and standard input is not one; give the script its secret another way (env.NAME, or a file only you can read), or read a line of the input: stdin.readLine()") end
+      if not vp.isatty(0) then
+        fail("readSecret reads from a terminal, and standard input is not one; give the script its secret another way (env.NAME, or a file only you can read), or read a line of the input: stdin.readLine()")
+      end
       -- one task at a time holds the terminal for a secret: another readSecret waits until it is done, so the modes
       -- each one saves and restores are the terminal's own, and its prompt shows when its turn comes
       if secretheld and not M.hostcanwait() then fail("readSecret: another readSecret is reading from the terminal") end
@@ -487,7 +687,11 @@ function M.environment(S, args, sh)
   M.hostwall = vp.wall
   M.hostlocaloff = function(t)
     local v = R.cur.vars.TZ local z = v and v.x and v.v ~= nil and tostring(v.v) or nil
-    if z ~= TZ0 then M.fail("local time (localText, toEpochLocal) is in the zone dialectsh started in (" .. (TZ0 and "TZ=" .. TZ0 or "no TZ") .. "), but the script set " .. (z and "env.TZ = \"" .. z .. "\"" or "env.TZ to null") .. ", which its commands see; for that zone ask a command (run { date … }), or work in UTC (utcText, toEpoch with a zone); set env.TZ back for the local zone") end
+    if z ~= TZ0 then
+      M.fail("local time (localText, toEpochLocal) is in the zone dialectsh started in (" .. (TZ0 and "TZ=" .. TZ0 or "no TZ")
+          .. "), but the script set " .. (z and "env.TZ = \"" .. z .. "\"" or "env.TZ to null")
+          .. ", which its commands see; for that zone ask a command (run { date … }), or work in UTC (utcText, toEpoch with a zone); set env.TZ back for the local zone")
+    end
     return vp.localoff(t) end                       -- the offset and the zone's abbreviation (%Z)
   M.hostrandom = M.hostrandomof
   M.hostu7 = require("dsort").u7
@@ -495,7 +699,15 @@ function M.environment(S, args, sh)
   M.hostscript = function() facts = facts or M.scriptfacts(S, args, sfile) return facts end
   d.sqlite = setmetatable({}, SQLITE)
   -- the default database lives as long as the script's state, so it is not an owned object
-  local function dbof(db) if db == nil then if not defaultdb then defaultdb = opendb(":memory:") M.disown(defaultdb.reg, defaultdb) defaultdb.reg = nil end return defaultdb end return db end
+  local function dbof(db)
+    if db == nil then
+      if not defaultdb then
+        defaultdb = opendb(":memory:") M.disown(defaultdb.reg, defaultdb) defaultdb.reg = nil
+      end
+      return defaultdb
+    end
+    return db
+  end
   function d.sql(db, line, ...) return sqlrun(dbof(db), line, ...) end
   function d.sqlrows(db, line, ...) return sqlrows(dbof(db), line, ...) end
   -- sql(db) { … }.toTable(types = …), .toStream(…) (spec/16 §15.8)
@@ -528,7 +740,14 @@ function M.environment(S, args, sh)
       r[i] = function(...) d.intask = (d.intask or 0) + 1 local res = table.pack(M.tpcall(f, ...)) d.intask = d.intask - 1
         if not res[1] then error(res[2], 0) end return table.unpack(res, 2, res.n) end end end return table.unpack(r, 1, r.n) end
   function d.task(name, ...) return d.task0(name, intask(...)) end
-  function d.task0(name, o, ...) if getmetatable(o) == M.NBOX then local m = newmap() for _, k in ipairs{"deps", "inputs", "outputs", "desc"} do if o[k] ~= nil then put(m, k, o[k]) end end
+  function d.task0(name, o, ...)
+    if getmetatable(o) == M.NBOX then
+      local m = newmap()
+      for _, k in ipairs{"deps", "inputs", "outputs", "desc"} do
+        if o[k] ~= nil then
+          put(m, k, o[k])
+        end
+      end
       for k in pairs(o) do if m.i[k] == nil then fail("task " .. str(name) .. ": unknown option '" .. str(k) .. "'") end end o = m end
     return d.B.task.define(name, o, ...) end
   function d.watch(...) return d.B.task.watch(...) end

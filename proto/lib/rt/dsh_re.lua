@@ -36,7 +36,9 @@ function M.new(d, E, DM, S)
     if cached >= 500 then cache, cached = {}, 0 end cache[key] = r cached = cached + 1 return r end
   local o = {}
   function o.check(line, pat, flags)
-    if pat == "" then failat(line, "re { } is empty, which matches between every two characters; the blanks at its ends are not part of it: a space is [ ] or \\x20") end
+    if pat == "" then
+      failat(line, "re { } is empty, which matches between every two characters; the blanks at its ends are not part of it: a space is [ ] or \\x20")
+    end
     compile(line, pat, flags) end
   o.get = compile
   function o.from(pat) if type(pat) ~= "string" then fail("toRegex needs a string") end return compile(nil, pat, "") end
@@ -48,7 +50,8 @@ function M.new(d, E, DM, S)
       local boxed, v = DM.unbox(x)
       if not boxed then t[#t + 1] = x
       elseif v == nil then failat(line, "re: null in ${ }")
-      elseif getmetatable(v) == REX then t[#t + 1] = v.flags:find("x") and "(?x:" .. v.pattern .. "\n)" or "(?-x:" .. v.pattern .. ")"   -- a regex goes in as pattern
+    elseif getmetatable(v) == REX then
+      t[#t + 1] = v.flags:find("x") and "(?x:" .. v.pattern .. "\n)" or "(?-x:" .. v.pattern .. ")"   -- a regex goes in as pattern
       else local s = str(v):gsub(META, "\\%0")
         -- '#' and blanks always (an inline (?x) is not known here, and there they are syntax), and the whole
         -- value in (?:…), so it never joins the token before it (\1 then 1, not \11) or gives a quantifier to it
@@ -96,7 +99,13 @@ function M.new(d, E, DM, S)
     if not fn then text(with, how)
       -- Kotlin reads $1 / ${name} (a group) and \ (an escape) in a regex replacement; dsh puts the text in as it is: refused
       local c = with:match("%$[%d{]") or with:match("\\.?") or with:match("%$")
-      if c then fail(how .. "(re, text) puts the text in as it is, but Kotlin (and sed) would read '" .. c .. "' in it" .. (c:find("^%$[%d{]") and " as a group" or c:find("^\\%d") and " (a group in sed, an escape in Kotlin)" or c:sub(1, 1) == "\\" and " as an escape" or " (a lone $ is an error there)") .. "; for a group write a lambda: " .. how .. "(re) { it.groups[1] }; for the text as it is, give it from a lambda: " .. how .. "(re) { text }") end end
+      if c then
+        fail(how .. "(re, text) puts the text in as it is, but Kotlin (and sed) would read '" .. c .. "' in it"
+            .. (c:find("^%$[%d{]") and " as a group" or c:find("^\\%d") and " (a group in sed, an escape in Kotlin)" or c:sub(1,
+            1) == "\\" and " as an escape" or " (a lone $ is an error there)") .. "; for a group write a lambda: " .. how
+            .. "(re) { it.groups[1] }; for the text as it is, give it from a lambda: " .. how .. "(re) { text }")
+      end
+    end
     local o, last, size = {}, 1, #s
     each(r, s, function(res) local w = fn and str(fn(result(r, s, res))) or with size = size + #w - (res[2] - res[1] + 1) DM.room(size, how)
       o[#o + 1] = s:sub(last, res[1] - 1) o[#o + 1] = w last = res[2] + 1 if once then return false end end)
@@ -113,6 +122,11 @@ function M.new(d, E, DM, S)
     return l end
   function RM.toString(r) return r.pattern end
   -- the members a script sees: not h, whole, flags
-  DM.register(REX, {name = "regex", m = RM, arity = {find = 2, findAll = 1, containsMatchIn = 1, matches = 1, replace = 2, replaceFirst = 2, split = 2, toString = 0}, get = {pattern = function(r) return r.pattern end}, str = function(r) return r.pattern end})
+  DM.register(REX, {name = "regex", m = RM, arity = {find = 2, findAll = 1, containsMatchIn = 1, matches = 1, replace = 2, replaceFirst = 2, split = 2,
+      toString = 0}, get = {pattern = function(r)
+    return r.pattern
+  end}, str = function(r)
+    return r.pattern
+  end})
   return o end
 return M

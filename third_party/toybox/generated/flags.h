@@ -237,9 +237,9 @@
 #undef FLAG_h
 #endif
 
-// cat A(show-all)E(show-ends)T(show-tabs)uv(show-nonprinting)te A(show-all)E(show-ends)T(show-tabs)uv(show-nonprinting)te
+// cat n(number)b(number-nonblank)s(squeeze-blank)A(show-all)E(show-ends)T(show-tabs)uv(show-nonprinting)te n(number)b(number-nonblank)s(squeeze-blank)A(show-all)E(show-ends)T(show-tabs)uv(show-nonprinting)te
 #undef OPTSTR_cat
-#define OPTSTR_cat "A(show-all)E(show-ends)T(show-tabs)uv(show-nonprinting)te"
+#define OPTSTR_cat "n(number)b(number-nonblank)s(squeeze-blank)A(show-all)E(show-ends)T(show-tabs)uv(show-nonprinting)te"
 #ifdef CLEANUP_cat
 #undef CLEANUP_cat
 #undef FOR_cat
@@ -250,6 +250,9 @@
 #undef FLAG_T
 #undef FLAG_E
 #undef FLAG_A
+#undef FLAG_s
+#undef FLAG_b
+#undef FLAG_n
 #endif
 
 // cd   >1LP[-LP]
@@ -849,9 +852,9 @@
 #undef FOR_dos2unix
 #endif
 
-// du d#<0=-1hmlcaHkKLsxb[-HL][-kKmh] d#<0=-1hmlcaHkKLsxb[-HL][-kKmh]
+// du d(max-depth)#<0=-1hmlcaHkKLsxb[-HL][-kKmh] d(max-depth)#<0=-1hmlcaHkKLsxb[-HL][-kKmh]
 #undef OPTSTR_du
-#define OPTSTR_du "d#<0=-1hmlcaHkKLsxb[-HL][-kKmh]"
+#define OPTSTR_du "d(max-depth)#<0=-1hmlcaHkKLsxb[-HL][-kKmh]"
 #ifdef CLEANUP_du
 #undef CLEANUP_du
 #undef FOR_du
@@ -4285,6 +4288,9 @@
 #define FLAG_T (1LL<<4)
 #define FLAG_E (1LL<<5)
 #define FLAG_A (1LL<<6)
+#define FLAG_s (1LL<<7)
+#define FLAG_b (1LL<<8)
+#define FLAG_n (1LL<<9)
 #endif
 
 #ifdef FOR_cd

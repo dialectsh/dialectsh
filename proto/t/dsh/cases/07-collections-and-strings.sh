@@ -29,15 +29,15 @@ val r = repeat
 r(1) { println("v") }
 try { repeat(-1) { } } catch (e) { println(e.message) }
 E
-t hint-listof "s:1: unknown name 'listOf'; a list is written [1, 2] (or [] when empty), and can always be changed [D5]/2" <<'E'
+t hint-listof "s:1:9: unknown name 'listOf'; a list is written [1, 2] (or [] when empty), and can always be changed [D5]/2" <<'E'
 println(listOf(1))
 E
-t hint-to "s:1: dialectsh script has no pairs (a to b): a map is written [a: b], two values as a list [a, b] [D12]/2" <<'E'
+t hint-to "s:1:19: dialectsh script has no pairs (a to b): a map is written [a: b], two values as a list [a, b] [D12]/2" <<'E'
 val m = mapOf("a" to 1)
 E
 
 # D28: a lambda's last try with one body that gives a value and one that gives none; not for consumers that drop the value
-t d28-mixed "s:2: this lambda ends in a try where the try gives a value and the catch gives none, so the lambda's value"\
+t d28-mixed "s:2:1: this lambda ends in a try where the try gives a value and the catch gives none, so the lambda's value"\
 " would be a quiet null when it fails; end the catch with a value (null if that is meant) [D28]/2" <<'E'
 fun log(m) { println("log " + m) }
 val r = ["1", "x"].map { try { it.toInt() } catch (e) { log(e.message) } }
@@ -87,7 +87,7 @@ fun f(x, k) { val v = x[k] ?: return "none"; return "got $v" }
 println(f([a: 1], "a"), f([a: 1], "b"))
 val z = null ?: throw "boom"
 E
-t elvis-jump-value "s:1: 'return' as a value only after ?: that gives a val, a var or a name its value: val x = a ?: return [D2]/2" <<'E'
+t elvis-jump-value "s:1:27: 'return' as a value only after ?: that gives a val, a var or a name its value: val x = a ?: return [D2]/2" <<'E'
 fun f(m) = println(m.a ?: return 1)
 E
 # x = a ?: break keeps x; val x = a ?: return x sees the outer x; D28 only where the value is used
@@ -105,7 +105,7 @@ println(g([:]), g([a: 1]))
 fun each(xs, f) { for (x in xs) f(x) }
 each([1, 2]) { try { println(10 / it) } catch (e) { 0 } }
 E
-t d28-if-catch "s:1: this lambda ends in a try where the try gives a value and the catch gives none, so the lambda's value"\
+t d28-if-catch "s:1:1: this lambda ends in a try where the try gives a value and the catch gives none, so the lambda's value"\
 " would be a quiet null when it fails; end the catch with a value (null if that is meant) [D28]/2" <<'E'
 val r = ["1", "x"].map { try { it.toInt() } catch (e) { if (true) println("bad") } }
 E
@@ -139,30 +139,30 @@ t string-trims "12 a x q a | hé lo lo h ab/0" <<'E'
 println("v12".removePrefix("v"), "a.txt".removeSuffix(".txt"), "(x)".removeSurrounding("(", ")"), "\"q\"".removeSurrounding("\""), "  a ".trimStart() + "|", "héllo".take(2), "héllo".drop(3), "héllo".takeLast(2), "héllo".dropLast(4), "ab".take(9))
 E
 # Kotlin words dsh does not have: a message that names them, not "one statement per line"
-t kt-modifier "s:1: dialectsh script has no 'private': write the declaration without it [D2]/2" <<'E'
+t kt-modifier "s:1:1: dialectsh script has no 'private': write the declaration without it [D2]/2" <<'E'
 private fun f() = 1
 E
-t kt-label "s:2: dialectsh script has no labels: break and continue act on the innermost loop; for an outer one move the"\
+t kt-label "s:2:3: dialectsh script has no labels: break and continue act on the innermost loop; for an outer one move the"\
 " loops into a function and return [D2]/2" <<'E'
 for (i in 0..2) {
   loop@ while (true) { break }
 }
 E
-t kt-run-scope "s:2: 'println(' is not a command: commands take no '('. dialectsh script goes outside run { } (which is not"\
+t kt-run-scope "s:2:40: 'println(' is not a command: commands take no '('. dialectsh script goes outside run { } (which is not"\
 " Kotlin's scope function); at the prompt, start it with ':' [E14]/2" <<'E'
 val x = null
 x?.let { println(it) } ?: run { println("none") }
 E
-t kt-generic-call "s:1: unknown name 'mutableMapOf'; a map is written [a: 1, \"b c\": 2] (or [:] when empty), and can always be changed [D5]/2" <<'E'
+t kt-generic-call "s:1:9: unknown name 'mutableMapOf'; a map is written [a: 1, \"b c\": 2] (or [:] when empty), and can always be changed [D5]/2" <<'E'
 val m = mutableMapOf<String, Int>()
 E
-t kt-vararg "s:1: dialectsh script has no vararg: take a list, and call f([a, b]) [D2]/2" <<'E'
+t kt-vararg "s:1:7: dialectsh script has no vararg: take a list, and call f([a, b]) [D2]/2" <<'E'
 fun f(vararg xs) = xs.size
 E
-t kt-extension "s:1: dialectsh script has no extension functions: write fun name(s: String, …) and call name(x, …) [D2]/2" <<'E'
+t kt-extension "s:1:5: dialectsh script has no extension functions: write fun name(s: String, …) and call name(x, …) [D2]/2" <<'E'
 fun String.shout() = this.uppercase()
 E
-t kt-enum "s:1: dialectsh script has no enum classes: use strings, or a map from names to values [D2]/2" <<'E'
+t kt-enum "s:1:1: dialectsh script has no enum classes: use strings, or a map from names to values [D2]/2" <<'E'
 enum class Color { RED, GREEN }
 E
 t also "[1, 2] 2/0" <<'E'
@@ -170,24 +170,24 @@ val n = [1, 2].also { println(it) }.size
 println(n)
 E
 # Groovy words: def, calls without parentheses, collect/findAll/…, <<, ..<, as, typed declarations
-t gv-def "s:1: dialectsh script has no 'def': write val (var when it changes) [D2]/2" <<'E'
+t gv-def "s:1:1: dialectsh script has no 'def': write val (var when it changes) [D2]/2" <<'E'
 def x = 1
 E
-t gv-noparen "s:1: a call needs parentheses: println(…) [D12]/2" <<'E'
+t gv-noparen "s:1:23: a call needs parentheses: println(…) [D12]/2" <<'E'
 [1, 2].each { println it }
 E
 t gv-collect "s:2: a list has no method 'findAll'; dialectsh script says filter { }/1" <<'E'
 val r = [1, 2]
 println(r.findAll { it > 1 })
 E
-t gv-shift "s:2: dialectsh script has no '<<': l.add(x) appends to a list; there are no bit operators [D2]/2" <<'E'
+t gv-shift "s:2:3: dialectsh script has no '<<': l.add(x) appends to a list; there are no bit operators [D2]/2" <<'E'
 val l = [1]
 l << 2
 E
-t gv-as "s:1: dialectsh script has no 'as': x.toInt(), x.toDouble() or x.toString() convert, and 'is' tests [D2]/2" <<'E'
+t gv-as "s:1:13: dialectsh script has no 'as': x.toInt(), x.toDouble() or x.toString() convert, and 'is' tests [D2]/2" <<'E'
 println("5" as Integer)
 E
-t gv-int "s:1: a declaration is val x: Int = … (or var) [D2]/2" <<'E'
+t gv-int "s:1:1: a declaration is val x: Int = … (or var) [D2]/2" <<'E'
 int x = 1
 E
 t gv-strmul "s:1: '*' needs numbers, not a string; a repeated string is s.repeat(n)/1" <<'E'
@@ -213,11 +213,11 @@ println(5.coerceIn(1, 3), 5.coerceAtLeast(7), 5.coerceAtMost(2), "abc".first { i
 try { 5.coerceAtMost("x") } catch (e) { println(e.message) }
 try { 5.coerceIn(1) } catch (e) { println(e.message) }
 E
-t r11-as "s:2: dialectsh script has no 'as': x.toInt(), x.toDouble() or x.toString() convert, and 'is' tests [D2]/2" <<'E'
+t r11-as "s:2:11: dialectsh script has no 'as': x.toInt(), x.toDouble() or x.toString() convert, and 'is' tests [D2]/2" <<'E'
 val y = "5"
 val x = y as String
 E
-t r11-e14-arg "s:2: unexpected '('; quote it [E14]/2" <<'E'
+t r11-e14-arg "s:2:14: unexpected '('; quote it [E14]/2" <<'E'
 val x = 1
 run { echo $x(1) }
 E
@@ -230,7 +230,7 @@ task("b", desc = "builds") { println("building") }
 task("default") { println("def") }
 E
 # .input on a jq result: jq takes its input as an argument
-t jq-input-hint "s:1: a list has no method 'input'; .input(…) feeds commands: jq takes its input as jq(value) { … }, awk as"\
+t jq-input-hint "s:1:23: a list has no method 'input'; .input(…) feeds commands: jq takes its input as jq(value) { … }, awk as"\
 " awk(files) { … } or a command's .input [D22]/2" <<'E'
 val names = jq { .a }.input("{}")
 E
@@ -273,7 +273,7 @@ try { l.addAll(0, [2], [3]) } catch (e) { println(e.message) }
 try { P(0, 0).copy([x: 1], [y: 2]) } catch (e) { println(e.message) }
 println(l, P(0, 0).copy(x = 1, y = 2))
 E
-t prelude-arity "s:1: pow takes 2 arguments, not 3 [D8]/2" <<'E'
+t prelude-arity "s:1:19: pow takes 2 arguments, not 3 [D8]/2" <<'E'
 println(pow(2, 3, 4))
 E
 t cond-list-cmp "-1 1 0 s:2: a condition needs a Boolean, not a list; test it: x.isEmpty()/1" <<'E'
@@ -281,7 +281,7 @@ println("a".compareTo("b"), "b".compareTo("a"), "a".compareTo("a"))
 if ([]) println(1)
 E
 # a command block's methods with too many arguments: E22 when compiled
-t chain-arity "s:1: '.input()' takes one argument, not 2 [E22]/2" <<'E'
+t chain-arity "s:1:20: '.input()' takes one argument, not 2 [E22]/2" <<'E'
 println(run { cat }.input("a", "b").text())
 E
 t object-arity "matches takes one argument, not 2 wait takes no arguments, not 1/0" <<'E'
@@ -332,17 +332,17 @@ println("out")
 try { val j = run { sleep 1 }.timeout(3).start() } catch (e) { println(e.message) }
 E
 # Python habits: each names the dsh way
-t py-len "s:1: unknown name 'len'; write xs.size for a list or map, s.length for a string [D5]/2" <<'E'
+t py-len "s:1:9: unknown name 'len'; write xs.size for a list or map, s.length for a string [D5]/2" <<'E'
 println(len([1, 2]))
 E
-t py-slice "s:2: a part of a list is xs.subList(a, b) or xs.slice(a until b); of a string, s.substring(a, b) [D2]/2" <<'E'
+t py-slice "s:2:12: a part of a list is xs.subList(a, b) or xs.slice(a until b); of a string, s.substring(a, b) [D2]/2" <<'E'
 val l = [1, 2, 3]
 println(l[1:2])
 E
-t py-and "s:1: write && and || (and ! for not) for Booleans; dialectsh script has no bitwise operators [D2]/2" <<'E'
+t py-and "s:1:14: write && and || (and ! for not) for Booleans; dialectsh script has no bitwise operators [D2]/2" <<'E'
 println(true and false)
 E
-t py-comprehension "s:1: a list from a list is xs.map { … } (or filter { … }); for is a statement [D2]/2" <<'E'
+t py-comprehension "s:1:16: a list from a list is xs.map { … } (or filter { … }); for is a statement [D2]/2" <<'E'
 println([x * 2 for x in [1, 2]])
 E
 t py-append "s:2: a list has no method 'append'; dialectsh script says add(x)/1" <<'E'
@@ -414,29 +414,29 @@ println(run { find tt/x/d -type f }.lines().map { it.removePrefix("tt/x/") }.joi
 run { rm -rf tt }
 E
 # re { $p } is the end anchor then 'p', which never matches: refused, naming toRegex()
-t re-dollar-name "s:2: '\$p' in re { } is the end anchor, then 'p'; a pattern held in a value is p.toRegex(), and \${p} puts"\
+t re-dollar-name "s:2:34: '\$p' in re { } is the end anchor, then 'p'; a pattern held in a value is p.toRegex(), and \${p} puts"\
 " its text in as plain characters [R2]/2" <<'E'
 val p = ".*\\.md"
 println("README.md".matches(re { $p }))
 E
 # Groovy habits: ternary, new, catch (Type e), name: value, sum { }, keySet, String.format, *., <=>, annotations
-t groovy-ternary "s:2: dialectsh script has no ?: ternary: write if (c) a else b [D2]/2" <<'E'
+t groovy-ternary "s:2:15: dialectsh script has no ?: ternary: write if (c) a else b [D2]/2" <<'E'
 val x = 3
 val y = x > 2 ? "big" : "small"
 E
-t groovy-new "s:1: dialectsh script has no 'new': a data class is called as P(…); a file is read with run { cat f }, JSON with s.parseJson() [D2]/2" <<'E'
+t groovy-new "s:1:13: dialectsh script has no 'new': a data class is called as P(…); a file is read with run { cat f }, JSON with s.parseJson() [D2]/2" <<'E'
 val d = new File("x")
 E
-t groovy-catch "s:1: a catch is written catch (e: Exception), or catch (e) for any [D2]/2" <<'E'
+t groovy-catch "s:1:16: a catch is written catch (e: Exception), or catch (e) for any [D2]/2" <<'E'
 try { } catch (Exception e) { }
 E
-t groovy-named "s:1: a named argument is written name = value [D2]/2" <<'E'
+t groovy-named "s:1:15: a named argument is written name = value [D2]/2" <<'E'
 task("x", desc: "y") { }
 E
 t groovy-sum-block "s:1: sum takes no arguments, not 1; with a block it is sumOf { … }/1" <<'E'
 println([1, 2].sum { it })
 E
-t groovy-spread "s:2: dialectsh script has no spread '*.': write xs.map { it.name } [D2]/2" <<'E'
+t groovy-spread "s:2:10: dialectsh script has no spread '*.': write xs.map { it.name } [D2]/2" <<'E'
 val l = [1]
 println(l*.toString())
 E

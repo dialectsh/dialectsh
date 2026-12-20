@@ -97,7 +97,9 @@ local function builtin(name)
       if name == "error make" and f[1] == "unspanned" then desc = "Accepted without effect; source labels are still shown." end
       if name == "into duration" and f[1] == "unit" then desc = "Unit to scale integer or float input, or numeric text without a unit." end
       if name == "into datetime" and f[1] == "format" then desc = "Parse text with the given format string." end
-      if name == "into datetime" and f[1] == "timezone" then desc = "Use UTC (u), local (l) or a zone name such as Europe/Prague for timestamps and formatted input." end
+      if name == "into datetime" and f[1] == "timezone" then
+        desc = "Use UTC (u), local (l) or a zone name such as Europe/Prague for timestamps and formatted input."
+      end
       if name == "table" and f[1] == "theme" then choices, desc = "rounded", "Use the rounded theme." end
       if name == "table" and f[1] == "index" then choices, ty, desc = "<true|false>", "bool", "Show or hide the index column." end
       ps[#ps + 1] = {n=f[1], k=f[3] and "named" or "switch", ty=ty, choices=choices, short=f[2] ~= "" and f[2] or nil, req=f[4] == 1, d=desc}
@@ -420,7 +422,8 @@ def("scope aliases", {ins="none"}, function(S, inp, a, f)
     if u.kind == "alias" then
       local tg = u.target
       local tid = type(tg) == "table" and userid(tg) or (type(tg) == "string" and ids[tg]) or NULL
-      o[#o + 1] = N.recof{{"name", u.name}, {"expansion", u.exp}, {"description", "Alias for `"..u.exp.."`"}, {"decl_id", userid(u)}, {"aliased_decl_id", tid or NULL}}
+      o[#o + 1] = N.recof{{"name", u.name}, {"expansion", u.exp}, {"description", "Alias for `"..u.exp.."`"}, {"decl_id", userid(u)},
+          {"aliased_decl_id", tid or NULL}}
     end
   end
   return o

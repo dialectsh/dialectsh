@@ -19,7 +19,18 @@ function M.new(d, E, DM, S)
   -- a dsh pattern is glob()'s, so ** works; make's prerequisites keep sh's globbing
   local function matches(p, dsh) if not dsh then return E.sh.glob(p) end local g, t = d.glob(p), {} for i = 1, g.n do t[i] = g[i] end return t end
   local function files(l, dsh) local t = {}
-    for _, p in ipairs(l) do if p:find("[*?[]") then local g = matches(p, dsh) for _, f in ipairs(g) do t[#t + 1] = f end else t[#t + 1] = p end end return t end
+    for _, p in ipairs(l) do
+      if p:find("[*?[]") then
+        local g = matches(p, dsh)
+        for _, f in ipairs(g) do
+          t[#t + 1] = f
+        end
+      else
+        t[#t + 1] = p
+      end
+    end
+    return t
+  end
   -- a file's facts: under a look policy asked as File.stat asks (lib/rt/dsh_file.lua); a denial is an error, not a missing file
   local function stat(f)
     if not (DM.hostfs and R.eventmode("look") ~= "allow") then return vp.stat(f) end
@@ -42,7 +53,16 @@ function M.new(d, E, DM, S)
   local depfail = {}
   function o.depfailed(name) return depfail[name] == true end
   -- forget the tasks that failed or were cut short (make: what an optional makefile needed may be asked for again)
-  function o.forget(keep) for n, s in pairs(state) do if s ~= "done" and not (keep and keep[n]) then state[n] = nil depfail[n] = nil if tasks[n] then tasks[n].via = nil end end end end
+  function o.forget(keep)
+    for n, s in pairs(state) do
+      if s ~= "done" and not (keep and keep[n]) then
+        state[n] = nil depfail[n] = nil
+        if tasks[n] then
+          tasks[n].via = nil
+        end
+      end
+    end
+  end
   -- oncycle(name, from): a cycle is dropped (make warns and goes on) instead of failing
   o.oncycle = nil
   local dropped = {}
@@ -57,24 +77,45 @@ function M.new(d, E, DM, S)
     if body == nil and deps0 and #strings(deps0, "deps") > 0 then body = function() end end   -- an aggregate task: its deps only
     if type(body) ~= "function" then fail("task " .. name .. " needs a body: task(\"" .. name .. "\") { … }") end
     if tasks[name] then fail("task " .. name .. " is defined twice") end
-    if opts ~= nil and not DM.ismap(opts) then fail("task " .. name .. ": options are named: task(\"" .. name .. "\", deps = […], inputs = […], outputs = […]) { … }") end
+    if opts ~= nil and not DM.ismap(opts) then
+      fail("task " .. name .. ": options are named: task(\"" .. name .. "\", deps = […], inputs = […], outputs = […]) { … }")
+    end
     local get = function(k) return opts and opts.v[k] end
-    if opts then for _, k in ipairs(opts.k) do if not (k == "deps" or k == "inputs" or k == "outputs" or k == "desc") then fail("task " .. name .. ": unknown option '" .. str(k) .. "'") end end end
-    o.add{name = name, body = body, deps = strings(get("deps"), "deps"), inputs = strings(get("inputs"), "inputs"), outputs = strings(get("outputs"), "outputs"), desc = get("desc"), dsh = true} end
+    if opts then
+      for _, k in ipairs(opts.k) do
+        if not (k == "deps" or k == "inputs" or k == "outputs" or k == "desc") then
+          fail("task " .. name .. ": unknown option '" .. str(k) .. "'")
+        end
+      end
+    end
+    o.add{name = name, body = body, deps = strings(get("deps"), "deps"), inputs = strings(get("inputs"), "inputs"), outputs = strings(get("outputs"),
+        "outputs"), desc = get("desc"), dsh = true}
+  end
   -- make's rule: no outputs: always runs; outputs and no inputs: runs when one is missing; else when an input is newer or missing
   local function uptodate(t)
     -- the task decides (make: lib/rt/make.lua)
     if t.stale then return not t.stale(t) end
     if #t.outputs == 0 then return false end
     if t.native or t.start then   -- make: a phony prerequisite forces, across a normal edge only. A dsh task goes by its own files (spec/10)
-      for _, dep in ipairs(t.deps) do local d = tasks[dep] if d and d.ran and #d.outputs == 0 and not (t.orderonly and t.orderonly[dep]) then return false end end end
+      for _, dep in ipairs(t.deps) do
+        local d = tasks[dep]
+        if d and d.ran and #d.outputs == 0 and not (t.orderonly and t.orderonly[dep]) then
+          return false
+        end
+      end
+    end
     local newest = -math.huge
     -- make's "no rule to make": a missing input file, or inputs that match no file at all, are errors, not a quiet rerun
     -- or "up to date"; a glob that matches nothing beside others that match is an optional part
     if t.dsh and #t.inputs > 0 then local any = false
       for _, p in ipairs(t.inputs) do
         if p:find("[*?[]") then if #matches(p, true) > 0 then any = true end
-        elseif not mtime(p) then fail("task " .. t.name .. ": the input " .. p .. " does not exist; a task that makes it goes in deps = [\"…\"]") else any = true end end
+      elseif not mtime(p) then
+        fail("task " .. t.name .. ": the input " .. p .. " does not exist; a task that makes it goes in deps = [\"…\"]")
+      else
+        any = true
+      end
+    end
       if not any then fail("task " .. t.name .. ": the inputs " .. table.concat(t.inputs, ", ") .. " match no file") end end
     for _, f in ipairs(files(t.inputs, t.dsh)) do local m = mtime(f) if not m then return false end if m > newest then newest = m end end
     for _, f in ipairs(t.outputs) do local m = mtime(f) if not m or m < newest then return false end end
@@ -96,7 +137,15 @@ function M.new(d, E, DM, S)
     state[name] = "running" path[#path + 1] = name
     local bad = false
     for _, dep in ipairs(t.deps) do
-      if o.keep then local ok, r = pcall(run, dep, path) if not ok then if fatal(r) then path[#path] = nil state[name] = nil error(r, 0) end o.err = o.err or r bad = true elseif r == false then bad = true end
+      if o.keep then
+        local ok, r = pcall(run, dep, path)
+        if not ok then
+          if fatal(r) then
+            path[#path] = nil state[name] = nil error(r, 0)
+          end o.err = o.err or r bad = true
+        elseif r == false then
+          bad = true
+        end
       else run(dep, path) end end
     path[#path] = nil
     if bad then state[name] = "failed" depfail[name] = true return false end
@@ -120,7 +169,10 @@ function M.new(d, E, DM, S)
         if o.oncycle and path[1] then dropped[path[#path] .. "\0" .. name] = true o.oncycle(name, path[#path]) return end
         local c = {} for _, p in ipairs(path) do c[#c + 1] = p end c[#c + 1] = name fail("task cycle: " .. table.concat(c, " -> ")) end
       if not tasks[name] and o.resolver then o.resolver(name, path) end
-      local t = tasks[name] if not t then fail("no task " .. name .. (path[1] and " (needed by " .. path[#path] .. ")" or "") .. "; tasks: " .. table.concat(order, ", ")) end
+      local t = tasks[name]
+      if not t then
+        fail("no task " .. name .. (path[1] and " (needed by " .. path[#path] .. ")" or "") .. "; tasks: " .. table.concat(order, ", "))
+      end
       if t.via == nil then t.via = path[#path] or false end
       seen[name] = "walking" path[#path + 1] = name
       -- A make barrier delays rule selection too. Other paths can still reach a shared prerequisite.
@@ -160,9 +212,24 @@ function M.new(d, E, DM, S)
               t.ran = true local ok, j = pcall(t.start, t)
               -- nil: not now (ninja: its pool is full)
               if ok and j == nil then t.ran = nil if token then gate.release() end
-              elseif ok then state[t.name] = "running" running[#running + 1] = {t = t, j = j, token = token} started = true else if token then gate.release() end failure(t, j) started = true end end
+            elseif ok then
+              state[t.name] = "running" running[#running + 1] = {t = t, j = j, token = token} started = true
+            else
+              if token then
+                gate.release()
+              end failure(t, j) started = true
+            end
+          end
             if first then break end
-          else state[t.name] = "running" t.ran = true o.running = o.running + 1 local ok, e = pcall(function() if t.native then t.body(t) else t.body() end end) o.running = o.running - 1
+        else
+          state[t.name] = "running" t.ran = true o.running = o.running + 1
+          local ok, e = pcall(function()
+            if t.native then
+              t.body(t)
+            else
+              t.body()
+            end
+          end) o.running = o.running - 1
             if ok then state[t.name] = "done" else failure(t, e) end started = true if first then break end end end end end
       -- A skipped or failed prerequisite can also release a wait during the scan.
       -- Walk again from the goals to keep dependency order and cycle detection across the barrier.
@@ -177,7 +244,13 @@ function M.new(d, E, DM, S)
       if not left and #running == 0 then if first then error(first, 0) end return end
       if o.halt and #running == 0 and o.halt() then return end
       if #running == 0 and not started then if first then error(first, 0) end
-        local l = {} for _, t in ipairs(need) do if state[t.name] ~= "done" then l[#l + 1] = t.name end end fail("tasks cannot start: " .. table.concat(l, ", ")) end
+        local l = {}
+        for _, t in ipairs(need) do
+          if state[t.name] ~= "done" then
+            l[#l + 1] = t.name
+          end
+        end fail("tasks cannot start: " .. table.concat(l, ", "))
+      end
       if #running > 0 and not started then E.sh.sleep(0.005) end
       if gate and #running == 0 and not started and left then E.sh.sleep(0.005) end
       for i = #running, 1, -1 do local r = running[i]
@@ -223,19 +296,37 @@ function M.new(d, E, DM, S)
         values.n = values.n + 1 values[values.n] = a
       else names[#names + 1] = a end end
     local function list() for _, n in ipairs(order) do d.println(n .. (tasks[n].desc and "  " .. str(tasks[n].desc) or "")) end end
-    for _, a in ipairs(names) do if (a == "--help" or a == "-h" or a == "--tasks") and not tasks[a] then list() return end end   -- the list, as with no default; nothing runs
+    for _, a in ipairs(names) do
+      if (a == "--help" or a == "-h" or a == "--tasks") and not tasks[a] then
+        list()
+        return
+      end
+    end   -- the list, as with no default; nothing runs
     if #names == 0 then
       if tasks.default then names = {"default"}
-      elseif values.n > 0 then fail("the arguments name no task (a value for a task goes after its name: dialectsh f.dsh release -- minor); tasks: " .. table.concat(order, ", "))
+    elseif values.n > 0 then
+      fail("the arguments name no task (a value for a task goes after its name: dialectsh f.dsh release -- minor); tasks: " .. table.concat(order, ", "))
       else list() return end end
     for _, n in ipairs(names) do if not tasks[n] and not o.resolver then   -- make { } decides its goals as they come
-        fail("no task " .. str(n) .. "; tasks: " .. table.concat(order, ", ") .. "; a value for a task goes after -- (dialectsh f.dsh release -- minor) or as name=value, and the task reads it from args") end end
+        fail("no task " .. str(n) .. "; tasks: " .. table.concat(order, ", ")
+            .. "; a value for a task goes after -- (dialectsh f.dsh release -- minor) or as name=value, and the task reads it from args")
+      end
+    end
     o.run(names) end
   -- watch(patterns) { changed -> }: the body runs with the list of files that changed, appeared or went; until Ctrl-C
   function o.watch(pats, body, every)
     local l = strings(pats, "watch patterns") every = every or 0.3
     if type(body) ~= "function" then fail("watch needs a body: watch([\"*.c\"]) { changed -> … }") end
-    local function snap() local s = {} for _, f in ipairs(files(l, true)) do local st = stat(f) if st then s[f] = (st.mtns or st.mtime) .. "/" .. st.size end end return s end
+    local function snap()
+      local s = {}
+      for _, f in ipairs(files(l, true)) do
+        local st = stat(f)
+        if st then
+          s[f] = (st.mtns or st.mtime) .. "/" .. st.size
+        end
+      end
+      return s
+    end
     local last = snap()
     while true do
       E.sh.sleep(every)
@@ -244,7 +335,11 @@ function M.new(d, E, DM, S)
       for f in pairs(last) do if not now[f] then ch.n = ch.n + 1 ch[ch.n] = f end end
       if ch.n > 0 then table.sort(ch, function(a, b) return a < b end) last = now
         local r = body(ch) if r == false then return end
-        if r ~= nil and r ~= true then fail("the watch body's value decides: false stops watching, true or nothing goes on; it gave " .. DM.str(r) .. " (end the body with a Boolean, or a statement)") end end
+        if r ~= nil and r ~= true then
+          fail("the watch body's value decides: false stops watching, true or nothing goes on; it gave " .. DM.str(r)
+              .. " (end the body with a Boolean, or a statement)")
+        end
+      end
     end end
   return o end
 return M

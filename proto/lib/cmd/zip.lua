@@ -14,7 +14,18 @@ local function parse(a)
       if x=="-x" then mode="x"
       elseif x=="-i" or x=="-d" or x=="-u" or x=="-f" or x=="-m" or x=="-e" or x=="-y" or x=="-T" or x=="-FS" then return nil
       else mode="files" for k=2,#x do local c=x:sub(k,k)
-          if c=="r" then o.r=true elseif c=="q" then o.q=true elseif c=="j" then o.j=true elseif c=="D" then o.D=true elseif c=="X" then o.X=true elseif c=="@" then o.stdin=true
+          if c=="r" then
+            o.r=true
+          elseif c=="q" then
+            o.q=true
+          elseif c=="j" then
+            o.j=true
+          elseif c=="D" then
+            o.D=true
+          elseif c=="X" then
+            o.X=true
+          elseif c=="@" then
+            o.stdin=true
           elseif c:match("%d") then o.level=tonumber(c) else return nil end end end
     else if mode=="x" then o.x[#o.x+1]=x else o.files[#o.files+1]=x end end
     i=i+1 end
@@ -24,13 +35,36 @@ local function le(n,w) return string.pack("<I"..w,n&((1<<(8*w))-1)) end
 return {accepts=function(a) return parse(a)~=nil end,
   run=function(S,a)
     local o=parse(a) if not o then vp.write(2,"zip: unsupported option\n") return 16 end
-    local out={} local function w(s) out[#out+1]=s end local function flush() if #out>0 then local d=table.concat(out) out={} local ok=vp.write(1,d) if not ok then error({k="exit",n=141},0) end end end
+    local out={}
+    local function w(s)
+      out[#out+1]=s
+    end
+    local function flush()
+      if #out>0 then
+        local d=table.concat(out) out={}
+        local ok=vp.write(1,d)
+        if not ok then
+          error({k="exit",n=141},0)
+        end
+      end
+    end
     local function warn(s) flush() vp.write(2,s) end
     -- an archive named - is streamed to standard output, as Info-ZIP does; its progress lines then go to standard error
     local stream=o.zip=="-"
     if stream then w=function(s) vp.write(2,s) end end
     local zipname=o.zip if not stream and not zipname:match("[^/]*%.[^/]*$") then zipname=zipname..".zip" end
-    if o.stdin then local b={} while true do local d=vp.read(0) if not d or d=="" then break end b[#b+1]=d end for l in table.concat(b):gmatch("[^\n]+") do o.files[#o.files+1]=l end end
+    if o.stdin then
+      local b={}
+      while true do
+        local d=vp.read(0)
+        if not d or d=="" then
+          break
+        end b[#b+1]=d
+      end
+      for l in table.concat(b):gmatch("[^\n]+") do
+        o.files[#o.files+1]=l
+      end
+    end
     local old,olddata,comment={},nil,""
     local ENOENT=2
     local d0,why,no if not stream then d0,why,no=Z.readfile(zipname) end
@@ -39,7 +73,13 @@ return {accepts=function(a) return parse(a)~=nil end,
       if no==ENOENT then local _,_,staterr=dfs.stat(zipname,true) no=staterr end
       if no~=ENOENT then warn("zip error: Could not read archive "..zipname.." ("..why..")\n") return 11 end
     end
-    if d0 then local ents,c=Z.parse(d0) if not ents then warn("\nzip error: Zip file structure invalid ("..zipname..")\n") return 3 end old=ents olddata=d0 comment=c end
+    if d0 then
+      local ents,c=Z.parse(d0)
+      if not ents then
+        warn("\nzip error: Zip file structure invalid ("..zipname..")\n")
+        return 3
+      end old=ents olddata=d0 comment=c
+    end
     if #o.files==0 then warn("zip error: Nothing to do! ("..zipname..")\n") return 15 end
     local function excluded(name) for _,p in ipairs(o.x) do if Z.glob(p,name) then return true end end return false end
     local archive=d0 and not stream and dfs.stat(zipname)
@@ -57,7 +97,20 @@ return {accepts=function(a) return parse(a)~=nil end,
         local dn=name:gsub("/+$","").."/"
         if not excluded(dn) and not excluded(dn:sub(1,-2)) then
           if not o.D and not (o.j) and dn~="/" then list[#list+1]={path=path,name=dn,st=st,dir=true} end
-          if o.r then local ents=dfs.readdir((path:gsub("/+$",""))) if ents then table.sort(ents,function(x,y) return x[1]<y[1] end) for _,e in ipairs(ents) do add((path:gsub("/+$","")).."/"..e[1]) end else warn("\tzip warning: could not open for reading: "..path:gsub("/+$","").."\n") rc=18 end end end
+          if o.r then
+            local ents=dfs.readdir((path:gsub("/+$","")))
+            if ents then
+              table.sort(ents,function(x,y)
+                return x[1]<y[1]
+              end)
+              for _,e in ipairs(ents) do
+                add((path:gsub("/+$","")).."/"..e[1])
+              end
+            else
+              warn("\tzip warning: could not open for reading: "..path:gsub("/+$","").."\n") rc=18
+            end
+          end
+        end
       elseif st.type=="f" then if not excluded(name) then list[#list+1]={path=path,name=name,st=st} end
       else warn("\tzip warning: ignoring special file: "..path.."\n") end end
     for _,f in ipairs(o.files) do add(f) end
@@ -100,7 +153,9 @@ return {accepts=function(a) return parse(a)~=nil end,
         local flags=e.name:find("[\128-\255]") and 0x800 or 0
         local need=method==8 and 20 or 10 if e.dir then need=10 end
         local extra_l,extra_c="",""
-        if not o.X then extra_l="UT"..le(9,2)..string.char(3)..le(mt,4)..le(mt,4) extra_c="UT"..le(5,2)..string.char(1)..le(mt,4) extra_l=extra_l:gsub("^UT",string.char(0x55,0x54)) extra_c=extra_c:gsub("^UT",string.char(0x55,0x54)) end
+        if not o.X then
+          extra_l="UT"..le(9,2)..string.char(3)..le(mt,4)..le(mt,4) extra_c="UT"..le(5,2)..string.char(1)..le(mt,4) extra_l=extra_l:gsub("^UT",string.char(0x55,0x54)) extra_c=extra_c:gsub("^UT",string.char(0x55,0x54))
+        end
         local hdr="PK\3\4"..le(need,2)..le(flags,2)..le(method,2)..le(tm,2)..le(dt,2)..le(crc,4)..le(#data,4)..le(#content,4)..le(#e.name,2)..le(#extra_l,2)..e.name..extra_l
         local lho=off push(hdr..data)
         local ea=(unixmode<<16)|(e.dir and 0x10 or 0)
@@ -119,15 +174,35 @@ return {accepts=function(a) return parse(a)~=nil end,
     push("PK\5\6"..le(0,2)..le(0,2)..le(count,2)..le(count,2)..le(#cdbytes,4)..le(cdstart,4)..le(#comment,2)..comment)
     if stream then
       flush() local all=table.concat(parts) local pos=1
-      while pos<=#all do local ok=vp.write(1,all:sub(pos,pos+(1<<20)-1)) if not ok then warn("zip error: Output file write failure (write error on zip file)\n") return 14 end pos=pos+(1<<20) end
+      while pos<=#all do
+        local ok=vp.write(1,all:sub(pos,pos+(1<<20)-1))
+        if not ok then
+          warn("zip error: Output file write failure (write error on zip file)\n")
+          return 14
+        end pos=pos+(1<<20)
+      end
       return rc end
     -- the new archive is renamed over zipname: with a policy, asked first as a write of that name
-    if vp.askreplace then local ok,ae=vp.askreplace(zipname) if not ok then warn("zip error: Could not create output file ("..tostring(ae)..")\n") return 15 end end
+    if vp.askreplace then
+      local ok,ae=vp.askreplace(zipname)
+      if not ok then
+        warn("zip error: Could not create output file ("..tostring(ae)..")\n")
+        return 15
+      end
+    end
     local tmp=zipname..".dsh"..tostring(math.random(1e6))..".tmp"
     local fd,e=vp.open(tmp,"x") if not fd then warn("zip error: Could not create output file ("..tostring(e)..")\n") return 15 end
     -- a failure removes the new file by its name: with a policy, asked first as a write of that name
     local function rmtmp() if not vp.askreplace or vp.askreplace(tmp) then os.remove(tmp) end end
-    local all=table.concat(parts) local pos=1 while pos<=#all do local ok,we=vp.write(fd,all:sub(pos,pos+(1<<20)-1)) if not ok then vp.close(fd) rmtmp() warn("zip error: Output file write failure (write error on zip file)\n") return 14 end pos=pos+(1<<20) end
+    local all=table.concat(parts)
+    local pos=1
+    while pos<=#all do
+      local ok,we=vp.write(fd,all:sub(pos,pos+(1<<20)-1))
+      if not ok then
+        vp.close(fd) rmtmp() warn("zip error: Output file write failure (write error on zip file)\n")
+        return 14
+      end pos=pos+(1<<20)
+    end
     vp.close(fd)
     local um=vp.umask(0) vp.umask(um) dfs.chmod(tmp,438&~(um or 18))
     local r,er=dfs.rename(tmp,zipname) if not r then rmtmp() warn("zip error: Could not replace archive\n") return 15 end

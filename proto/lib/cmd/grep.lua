@@ -65,15 +65,43 @@ function M.ttyreader(a)
   for _,file in ipairs(o.pos) do if file=="-" then return true end end
   return false
 end
-local function utf8loc(S) for _,k in ipairs{"LC_ALL","LC_CTYPE","LANG"} do local v=R.get(S,k) if v and v~="" then return v:lower():find("utf%-?8")~=nil end end return false end
+local function utf8loc(S)
+  for _,k in ipairs{"LC_ALL","LC_CTYPE","LANG"} do
+    local v=R.get(S,k)
+    if v and v~="" then
+      return v:lower():find("utf%-?8")~=nil
+    end
+  end
+  return false
+end
 -- (path "-": standard input, left open)
 local function readall(path) local fd,err if path=="-" then fd=0 else fd,err=vp.open(path,"r") end if not fd then return nil,err end
   local function done() if fd~=0 then vp.close(fd) end end
-  local t={} while true do local d,e=vp.read(fd,1<<20) if not d then done() return nil,e end if d=="" then break end t[#t+1]=d end done() return table.concat(t) end
+  local t={}
+  while true do
+    local d,e=vp.read(fd,1<<20)
+    if not d then
+      done()
+      return nil,e
+    end
+    if d=="" then
+      break
+    end t[#t+1]=d
+  end done()
+  return table.concat(t)
+end
 function M.run(S,a)
   local o=M.parse(a)
   if o==nil then -- no -P: the toybox applet, in this strand's fd table
-    if not getmetatable(R.accepts).__index(R.accepts,"grep")(a) then local p=R.which(S,"grep",true) if p and R.nohost(S,"grep",a) then return 2 end if p then return R.exec(S,a,nil,"util",{"external",p,fallback=true}) end end
+    if not getmetatable(R.accepts).__index(R.accepts,"grep")(a) then
+      local p=R.which(S,"grep",true)
+      if p and R.nohost(S,"grep",a) then
+        return 2
+      end
+      if p then
+        return R.exec(S,a,nil,"util",{"external",p,fallback=true})
+      end
+    end
     return R.exec(S,a,nil,"util",{"applet"}) end -- (authorized as the applet that runs)
   local say=function(m) vp.write(2,"grep: "..m.."\n") end
   if not o then say("unsupported option combination for -P and no external grep") return 2 end
@@ -85,7 +113,17 @@ function M.run(S,a)
     if t=="" and not o.v and not o.L then return 1 end
     src=t=="" and "(?!)" or t:gsub("\n$","")
   else src=o.pats[1] or table.remove(o.pos,1) end
-  if src:find("\n",1,true) then local p=R.which(S,"grep",true) if not p then say("needs the real grep, which is not on PATH") return 127 end if R.nohost(S,"grep",a,"-P-newline-pattern") then return 2 end return R.exec(S,a,nil,"util",{"external",p,fallback=true}) end
+  if src:find("\n",1,true) then
+    local p=R.which(S,"grep",true)
+    if not p then
+      say("needs the real grep, which is not on PATH")
+      return 127
+    end
+    if R.nohost(S,"grep",a,"-P-newline-pattern") then
+      return 2
+    end
+    return R.exec(S,a,nil,"util",{"external",p,fallback=true})
+  end
   if o.w then src="(?<!\\w)(?:"..src..")(?!\\w)" end if o.x then src="^(?:"..src..")$" end
   local u=utf8loc(S)
   local re,e=pcre.compile(src,(u and "u" or "")..((o.i or o.y) and not o.noi and "i" or ""))
@@ -96,7 +134,17 @@ function M.run(S,a)
   local withfn=o.H if o.h then withfn=false end if withfn==nil then withfn=(#files>1) or o.r and true or false end
   if o.r and o.h==nil and o.H==nil and #files==1 then local st=files[1]~="-" and vp.stat(files[1]) withfn=st and st.type=="d" or false end
   local ob,on,osz={},0,0
-  local function flush() if on>0 then local d=table.concat(ob,"",1,on) ob={} on=0 osz=0 local ok,er,en=vp.write(1,d) if not ok then if en==32 then error({k="exit",n=141},0) end say("write error: "..tostring(er)) error({k="exit",n=2},0) end end end
+  local function flush()
+    if on>0 then
+      local d=table.concat(ob,"",1,on) ob={} on=0 osz=0
+      local ok,er,en=vp.write(1,d)
+      if not ok then
+        if en==32 then
+          error({k="exit",n=141},0)
+        end say("write error: "..tostring(er)) error({k="exit",n=2},0)
+      end
+    end
+  end
   local function out(s)
     on=on+1 ob[on]=s osz=osz+#s
     if osz>65536 or (o.lb and s:sub(-1)=="\n") then flush() end
@@ -128,7 +176,16 @@ function M.run(S,a)
       local quiet=o.c or o.l or o.L or o.q
       local printed_upto,after=0,st.after local ctx=(A>0 or B>0) and not quiet and not binary and not o.o
       local function eol(p) local e=buf:find("\n",p+1,true) return e and e-1 or n end
-      local function prefix(ls,sc) local b={} if withfn then b[#b+1]=disp b[#b+1]=o.Z and "\0" or sc end if o.n then b[#b+1]=lineno(ls) b[#b+1]=sc end return table.concat(b) end
+      local function prefix(ls,sc)
+        local b={}
+        if withfn then
+          b[#b+1]=disp b[#b+1]=o.Z and "\0" or sc
+        end
+        if o.n then
+          b[#b+1]=lineno(ls) b[#b+1]=sc
+        end
+        return table.concat(b)
+      end
       local function pctx(p,t,left)
         while p<t and left>0 do
           local le=eol(p) out(prefix(p,"-")) out(buf:sub(p+1,le)) out("\n")
@@ -153,7 +210,17 @@ function M.run(S,a)
               pctx(ws,ls,B)
             end
             if o.o then local line=buf:sub(ls+1,le) local init=1
-              while not o.v and init<=#line do local s,e2=re:find(line,init) if not s then break end if e2<s then init=s+1 else out(prefix(ls,":")) out(line:sub(s,e2)) out("\n") init=e2+1 end end
+              while not o.v and init<=#line do
+                local s,e2=re:find(line,init)
+                if not s then
+                  break
+                end
+                if e2<s then
+                  init=s+1
+                else
+                  out(prefix(ls,":")) out(line:sub(s,e2)) out("\n") init=e2+1
+                end
+              end
             else out(prefix(ls,":")) out(buf:sub(ls+1,le)) out("\n") end
             printed_any=true filehas=true
             if ctx then printed_upto=math.min(n,le+1) after=A end end
@@ -242,7 +309,12 @@ function M.run(S,a)
       end
       local ents,er=dfs.readdir(dir) if not ents then if not o.s then say(disp..": "..tostring(er)) end haserr=true return end
       table.sort(ents,function(x,y) return x[1]<y[1] end)
-      for _,e in ipairs(ents) do if stop then return end local nm,ty=e[1],e[2] local p=(dir=="." and disp=="") and nm or (disp:sub(-1)=="/" and disp or disp.."/")..nm
+      for _,e in ipairs(ents) do
+        if stop then
+          return
+        end
+        local nm,ty=e[1],e[2]
+        local p=(dir=="." and disp=="") and nm or (disp:sub(-1)=="/" and disp or disp.."/")..nm
         local real=dir.."/"..nm
         local target
         if ty=="l" then if o.R then target=vp.stat(real) ty=target and target.type or "?" else goto nxt end end

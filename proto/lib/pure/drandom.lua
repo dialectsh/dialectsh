@@ -11,7 +11,10 @@ return function(M)
   local function rotl(x, k) return (x << k) | (x >> (64 - k)) end
   -- splitmix64: the state from one 64-bit seed (never all zero)
   local function seeded(seed) local s, x = {}, seed
-    for i = 1, 4 do x = x + 0x9E3779B97F4A7C15 local z = x z = (z ~ (z >> 30)) * 0xBF58476D1CE4E5B9 z = (z ~ (z >> 27)) * 0x94D049BB133111EB s[i] = z ~ (z >> 31) end
+    for i = 1, 4 do
+      x = x + 0x9E3779B97F4A7C15
+      local z = x z = (z ~ (z >> 30)) * 0xBF58476D1CE4E5B9 z = (z ~ (z >> 27)) * 0x94D049BB133111EB s[i] = z ~ (z >> 31)
+    end
     return setmetatable({s1 = s[1], s2 = s[2], s3 = s[3], s4 = s[4]}, RND) end
   local function next64(r)
     local s1, s2, s3, s4 = r.s1, r.s2, r.s3, r.s4
@@ -40,7 +43,15 @@ return function(M)
     if b <= a then fail(what .. "(" .. str(a) .. ", " .. str(b) .. "): the range is empty (b is excluded, so it must be larger than a)") end
     return between(src, a, b) end
   local function gen(r) return function() return next64(r) end end
-  local function rand(r, what) if r == nil then return dflt() end if getmetatable(r) ~= RND then fail(what .. " takes a Random (Random(seed)), not " .. kind(r)) end return r end
+  local function rand(r, what)
+    if r == nil then
+      return dflt()
+    end
+    if getmetatable(r) ~= RND then
+      fail(what .. " takes a Random (Random(seed)), not " .. kind(r))
+    end
+    return r
+  end
   local m = {}
   function m.nextInt(r, a, b) return range(gen(r), a, b, "nextInt") end
   function m.nextDouble(r) return (next64(r) >> 11) * 0x1p-53 end
@@ -69,7 +80,10 @@ return function(M)
     codec = codec or M.ext("codec") return codec.enc64(hostbytes(n), true) end
   M.register(SEC, {name = "SecureRandom", m = sm, arity = {bytes = 1, nextInt = 2, token = 1}, str = function() return "SecureRandom" end})
   -- UUIDs (RFC 9562): the text form, lower case
-  local function text(b) local h = M.ext("codec").tohex(b) return h:sub(1, 8) .. "-" .. h:sub(9, 12) .. "-" .. h:sub(13, 16) .. "-" .. h:sub(17, 20) .. "-" .. h:sub(21) end
+  local function text(b)
+    local h = M.ext("codec").tohex(b)
+    return h:sub(1, 8) .. "-" .. h:sub(9, 12) .. "-" .. h:sub(13, 16) .. "-" .. h:sub(17, 20) .. "-" .. h:sub(21)
+  end
   local function uuid4() local b = hostbytes(16)
     return text(b:sub(1, 6) .. char(byte(b, 7) & 15 | 0x40) .. b:sub(8, 8) .. char(byte(b, 9) & 63 | 0x80) .. b:sub(10)) end
   -- version 7: 48 bits of Unix milliseconds, then 12 bits that count up within one millisecond (RFC 9562 6.2 method 1),
@@ -82,8 +96,15 @@ return function(M)
     local head = char(t >> 40 & 255, t >> 32 & 255, t >> 24 & 255, t >> 16 & 255, t >> 8 & 255, t & 255, 0x70 | seq >> 8, seq & 255)
     return text(head .. char(byte(b, 3) & 63 | 0x80) .. b:sub(4, 10)) end
   -- xs.random(), xs.shuffled(), xs.shuffle(): Kotlin's, with an optional Random
-  local function lrandom(l, r) r = rand(r, "random") if l.n == 0 then fail("random() of an empty list; check isEmpty() first") end return l[below(gen(r), l.n) + 1] end
+  local function lrandom(l, r)
+    r = rand(r, "random")
+    if l.n == 0 then
+      fail("random() of an empty list; check isEmpty() first")
+    end
+    return l[below(gen(r), l.n) + 1]
+  end
   local function shuffle(o, r) r = rand(r, "shuffle") local g = gen(r)
     for i = o.n, 2, -1 do local j = below(g, i) + 1 o[i], o[j] = o[j], o[i] end return o end
-  return {Random = setmetatable({}, CLS), SecureRandom = setmetatable({}, SEC), uuid = uuid4, uuid7 = uuid7, random = lrandom, shuffle = shuffle, RND = RND, between = between}
+  return {Random = setmetatable({}, CLS), SecureRandom = setmetatable({}, SEC), uuid = uuid4, uuid7 = uuid7, random = lrandom, shuffle = shuffle,
+      RND = RND, between = between}
 end

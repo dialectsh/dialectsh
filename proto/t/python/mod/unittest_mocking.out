@@ -1,0 +1,23 @@
+0 True 1 call(1, x=False)
+(1,) {'x': False}
+data [call(1, x=False), call.fetch('url')] [call.fetch('url')]
+True
+False 0
+oops
+11
+0 True []
+here
+False
+2
+{'a': 1, 'b': 2}
+{'a': 1}
+10
+2
+4 [1, 2]
+[call.__enter__().write('hello'), call.__exit__(None, None, None)]
+{'c': 3}
+{'a': 1}
+1
+3
+2
+False

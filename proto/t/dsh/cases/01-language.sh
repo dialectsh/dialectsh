@@ -38,13 +38,13 @@ val s = "😀|é"
 println(s, s.length, run { printf %s ${s} | wc -c }.trim())
 println(sel { ."😀" }.get([("😀"): 1]))
 E
-t u-surrogate-lone "s:1: \\uD800 is half of a UTF-16 surrogate pair, not a character; write the pair (\\uD83D\\uDE00) or the character itself [D7]/2" <<'E'
+t u-surrogate-lone "s:1:11: \\uD800 is half of a UTF-16 surrogate pair, not a character; write the pair (\\uD83D\\uDE00) or the character itself [D7]/2" <<'E'
 println("a\uD800b")
 E
-t u-surrogate-lone-low "s:1: \\uDE00 is half of a UTF-16 surrogate pair, not a character; write the pair (\\uD83D\\uDE00) or the character itself [D7]/2" <<'E'
+t u-surrogate-lone-low "s:1:10: \\uDE00 is half of a UTF-16 surrogate pair, not a character; write the pair (\\uD83D\\uDE00) or the character itself [D7]/2" <<'E'
 println("\uDE00\uD83D")
 E
-t u-surrogate-sel "s:1: sel: \\uD83D is half of a UTF-16 surrogate pair, not a character [D1]/2" <<'E'
+t u-surrogate-sel "s:1:17: sel: \\uD83D is half of a UTF-16 surrogate pair, not a character [D1]/2" <<'E'
 println(sel { ."\uD83D" })
 E
 # x++ takes the literal path of x += 1 (same results); the generic-function hint is current
@@ -65,10 +65,10 @@ n--
 n++
 println(i, d, m, n < 0)
 E
-t run-trap "s:1: 'trap' is not a command here; use onExit { } for the end of the script, or try { } finally { } around the code [E19]/2" <<'E'
+t run-trap "s:1:7: 'trap' is not a command here; use onExit { } for the end of the script, or try { } finally { } around the code [E19]/2" <<'E'
 run { trap "echo x" EXIT }
 E
-t generic-fun "s:1: dialectsh script has no generic functions: write fun name(x) without <T>: a parameter without a type"\
+t generic-fun "s:1:5: dialectsh script has no generic functions: write fun name(x) without <T>: a parameter without a type"\
 " takes any value, and one with a type (x: Number) is checked [D2]/2" <<'E'
 fun <T> g(x: T) = x
 E
@@ -169,18 +169,18 @@ println("a\tb \"q\" \$")
 E
 
 # declarations, functions, lambdas
-t val-assign "s:2: 'x' is a val; only a var can be assigned [D4]/2" <<'E'
+t val-assign "s:2:1: 'x' is a val; only a var can be assigned: declare it var x to change it [D4]/2" <<'E'
 val x = 1
 x = 2
 E
-t unknown "s:2: unknown name 'y' [D5]/2" <<'E'
+t unknown "s:2:9: unknown name 'y' [D5]/2" <<'E'
 val x = 1
 println(y)
 E
-t reserved "s:1: names starting with '__' are reserved [D3]/2" <<'E'
+t reserved "s:1:5: names starting with '__' are reserved [D3]/2" <<'E'
 val __d = 1
 E
-t block-name "s:1: 'run' is a block language and cannot be a name [D3]/2" <<'E'
+t block-name "s:1:5: 'run' is a block language and cannot be a name [D3]/2" <<'E'
 val run = 1
 E
 t fun "120 6 hi/0" <<'E'
@@ -205,7 +205,7 @@ var out = ""
 each([1, 2]) { out += (if (it == 1) "a" else " b") + it }
 println(out)
 E
-t return-lambda "s:1: no return in a lambda; its last expression is its value [D17]/2" <<'E'
+t return-lambda "s:1:11: no return in a lambda; its last expression is its value [D17]/2" <<'E'
 val f = { return 1 }
 E
 t ifexpr "big small/0" <<'E'
@@ -225,7 +225,7 @@ t destructure "1 2/0" <<'E'
 val (a, b) = [1, 2]
 println(a, b)
 E
-t break-outside "s:1: 'break' outside a loop [D16]/2" <<'E'
+t break-outside "s:1:1: 'break' outside a loop [D16]/2" <<'E'
 break
 E
 t try-catch "caught: boom fin 3/0" <<'E'
@@ -249,7 +249,7 @@ E
 t semicolons "1 2/0" <<'E'
 val a = 1; val b = 2; println(a, b)
 E
-t one-per-line "s:1: one statement per line; put ';' between statements [D12]/2" <<'E'
+t one-per-line "s:1:11: one statement per line; put ';' between statements [D12]/2" <<'E'
 val a = 1 val b = 2
 E
 t continuation "6 true/0" <<'E'
@@ -284,7 +284,7 @@ for (i in 0 until 6) {
 val s = "b"
 when (s) { "a" -> println("A"); "b" -> println("B") }
 E
-t when-else "s:3: a when used as a value needs an else [D13]/2" <<'E'
+t when-else "s:1:9: a when used as a value needs an else [D13]/2" <<'E'
 val v = when (1) {
   1 -> 2
 }
@@ -307,11 +307,11 @@ each(xs = [1, 2]) { print(it) }
 println()
 task("default", desc = "named", deps = []) { println("task ran") }
 E
-t named-unknown "s:2: no parameter 'b' [D8]/2" <<'E'
+t named-unknown "s:2:3: no parameter 'b' [D8]/2" <<'E'
 fun f(a) = a
 f(b = 1)
 E
-t named-method "s:1: a string's trim takes no options (no name = value) [D8]/2" <<'E'
+t named-method "s:1:18: a string's trim takes no options (no name = value) [D8]/2" <<'E'
 println("x".trim(a = 1))
 E
 t early-call "s:1: 'f' is called before line 2 has run: it uses 'x', which gets its value there/1" <<'E'

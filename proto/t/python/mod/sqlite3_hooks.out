@@ -1,0 +1,18 @@
+[('a',), ('b',), ('C',)]
+[('b',), ('a',), ('C',)]
+ValueError collation failed
+3
+no such collation sequence: rev
+parameter must be callable
+[(None,), (None,), (None,)]
+[(20, 't', 'a', 'main', None), (21, None, None, None, None)]
+DatabaseError access to t.secret is prohibited
+DatabaseError not authorized
+(3,)
+True
+interrupted
+interrupted
+(3,)
+(42,)
+[('ValueError', 'broken_trace')]
+['COMMIT', 'select 1;', ' select 2;', 'select 3']

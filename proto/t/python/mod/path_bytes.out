@@ -1,0 +1,4 @@
+PureWindowsPath('a/b') b'a\\b'
+argument should be a str or an os.PathLike object where __fspath__ returns a str, not 'bytes'
+PurePosixPath('a/b') b'a/b'
+argument should be a str or an os.PathLike object where __fspath__ returns a str, not 'bytes'

@@ -1,0 +1,10 @@
+'' 'a'"'"'b' 'a b' 'a#b' 'é' a/b+=@:% 'x
+y'
+['', "a'b", 'a b', 'a#b', 'é', 'a/b+=@:%', 'x\ny']
+['a', 'c', 'x#y']
+['a', '"b c"', 'd']
+['a b', 'a\\$x', 'foobar']
+No closing quotation
+No escaped character
+a.b
+['again', '&&', 'x y', '|', 'cat'] None

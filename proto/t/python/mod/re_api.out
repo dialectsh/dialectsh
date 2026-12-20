@@ -1,0 +1,23 @@
+re.compile('(?P<key>\\w+)(?:=(?P<value>\\d+))?', re.IGNORECASE|re.MULTILINE) (?P<key>\w+)(?:=(?P<value>\d+))? 42 2 {'key': 1, 'value': 2} {'key': 1, 'value': 2} mappingproxy({'key': 1, 'value': 2})
+True True 1
+re.IGNORECASE re.ASCII|re.IGNORECASE re.NOFLAG DOTALL|VERBOSE 2 True
+<re.Match object; span=(1, 6), match='α=123'> α=123 α ('α=123', 'α', '123') ('α', '123') {'key': 'α', 'value': '123'}
+((1, 6), (1, 2), (3, 6)) (1, 6) 1 6 2 value 1 9 @α=123 xyz! True
+123:α:α=123
+<re.Match object; span=(7, 9), match='xy'> xy xy ('xy', 'xy', None) ('xy', False) {'key': 'xy', 'value': '?'}
+((7, 9), (7, 9), (-1, -1)) (7, 9) 7 -1 1 key 1 9 @α=123 xyz! True
+:xy:xy
+@Α xyz!
+('@123-α -xyz!', 2)
+['a', '-', None, 'b', None, ',', 'c-d']
+\[\]\(\)\+\?\^\$\.\|\*\{\}\-\\\ \#\&\~:\	! b'a\xff\\ \\+'
+['a', 'A']
+(1, 6) <re.Match object; span=(1, 6), match='α=123'> [<re.Match object; span=(7, 8), match='x'>]
+0
+2 2 True
+read-only
+512 False
+None
+(4, 5)
+éÉ
+éÉ

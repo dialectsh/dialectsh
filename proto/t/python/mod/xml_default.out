@@ -1,0 +1,2 @@
+b'<ns0:r xmlns:ns0="urn:x" xmlns:ns1="urn:y"><ns0:c ns1:t="1" /></ns0:r>'
+<r xmlns="urn:x" xmlns:ns1="urn:y"><c ns1:t="1" /></r>

@@ -1,0 +1,25 @@
+['a', 'b'] text/plain UTF-8 hello
+[('X', 'a'), ('X', 'b'), ('Content-Type', 'Text/Plain; charset="UTF-8"')]
+EmailMessage b'hello'
+X: a
+X: b
+Content-Type: Text/Plain; charset="UTF-8"
+Subject: Test
+
+hello
+Content-Type: multipart/mixed; boundary="test"
+MIME-Version: 1.0
+
+--test
+Content-Type: text/plain; charset="us-ascii"
+MIME-Version: 1.0
+Content-Transfer-Encoding: 7bit
+
+hello
+--test--
+
+hello
+[(b'Hi you', 'utf-8')]
+Thu, 01 Jan 1970 00:00:00 GMT 1970-01-01 00:00:00
+('Joe', 'joe@example.org') "Joe, Jr" <joe@example.org>
+True

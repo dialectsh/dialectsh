@@ -48,7 +48,7 @@ t check-clean-ran-nothing "no/0" <<'E'
 println(if (File("ran2").exists() || File("ran3").exists()) "ran" else "no")
 E
 # a syntax error: the first one only (the parse does not go on after it)
-ck check-syntax "s:2:13: expression expected near ')' [D2]/1" <<'E'
+ck check-syntax "s:2:13: expected an expression, found ')' [D2]/1" <<'E'
 val a = nope
 println(1 + )
 val b = alsoNope
@@ -173,3 +173,15 @@ ck check-blocks-clean/3 "/0" --untrusted=3 < blk.dsh
 # O3: the findings are on stdout, stderr stays empty
 printf 'val a = nope\n' > so.dsh; got=$(timeout 15 "$D" --check so.dsh 2>err.txt; echo "/$?"); [ "$got" = "so.dsh:1:9: unknown name 'nope' [D5]
 /1" ] && [ ! -s err.txt ] && echo "ok check-stdout" || { echo "BAD check-stdout: $got $(cat err.txt)"; bad=1; }
+# an empty jq { } is told as jq tells it, not an internal error (t/fuzz/frontends.sh)
+ck check-jq-empty "s:1:20: jq: Top-level program not given (try \".\")/1" <<'E'
+println(jq([a:1]) { })
+E
+# !! at the start of a line is no postfix of the line above: it made a block of several commands an expression whose
+# Lua did not load (t/fuzz/frontends.sh)
+ck check-nn-newline "s:4:1: expected an expression, found '!!' [D2]/1" <<'E'
+run {
+  echo a
+  echo b }
+!!
+E

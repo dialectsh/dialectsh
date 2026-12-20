@@ -1,0 +1,7 @@
+104 True
+0 3
+<class 'int'> 4
+Expected code to be unreachable, but got: False
+1
+[]
+True

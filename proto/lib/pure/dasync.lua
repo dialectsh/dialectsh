@@ -12,7 +12,13 @@ return function(M)
   M.SCHED = S
   if M.onsched then M.onsched(S) end
   local DEF = {__name = "Deferred"}
-  local function line() local ok, e = pcall(fail, "") if type(e) == "string" then local f, l = e:match("^(.-):(%d+): $") return f, l and math.tointeger(tonumber(l)) end end
+  local function line()
+    local ok, e = pcall(fail, "")
+    if type(e) == "string" then
+      local f, l = e:match("^(.-):(%d+): $")
+      return f, l and math.tointeger(tonumber(l))
+    end
+  end
   local function isdef(x) return getmetatable(x) == DEF end
   -- call traces across await (spec/10 "Call traces"): M.taskerr is the error raised last for a task's failure (by an
   -- await, awaitAll, scope, withTimeout or the script's end) and M.taskof that task (dsched f); a task that fails with
@@ -26,18 +32,29 @@ return function(M)
     local e = f.val
     -- another task's cancellation: a Cancelled that a catch may take (the caller's own cannot be caught); uncaught, it
     -- cancels the caller, as kotlinx's CancellationException
-    if DS.iscancel(e) then local w = io.where() local c = DS.cancelled((w and w .. ": " or "") .. "the task started on line " .. tostring(f.line) .. " was cancelled (t.join() waits for a task without its result)") c.foreign = true error(c, 0) end
-    if type(e) == "string" and f.line and not e:find(" (in the task started on line", 1, true) then e = e .. " (in the task started on line " .. f.line .. ")" end
+    if DS.iscancel(e) then
+      local w = io.where()
+      local c = DS.cancelled((w and w .. ": " or "") .. "the task started on line " .. tostring(f.line)
+          .. " was cancelled (t.join() waits for a task without its result)") c.foreign = true error(c, 0)
+    end
+    if type(e) == "string" and f.line and not e:find(" (in the task started on line", 1, true) then
+      e = e .. " (in the task started on line " .. f.line .. ")"
+    end
     rethrow(f, e) end
   local function what(f) return function() local sc = f.scope
-      return "an await of the task started on line " .. tostring(f.line) .. (f.state == "queued" and " (queued behind its scope's limit of " .. tostring(sc.limit) .. ")" or "") end end
+      return "an await of the task started on line " .. tostring(f.line) .. (f.state == "queued" and " (queued behind its scope's limit of "
+          .. tostring(sc.limit) .. ")" or "")
+    end
+  end
   local function waitdone(f)
     if f.state == "done" then return end
     S.wait{test = function() return f.state == "done" end, what = what(f)} end
   local function await(d)
     local f = d.f
     if f.state ~= "done" then
-      if S.current() and not coroutine.isyieldable() then fail("await() cannot suspend here: this callback runs inside the runtime (a sort comparator, a task body, a callable of level 3); await before it, or outside") end
+      if S.current() and not coroutine.isyieldable() then
+        fail("await() cannot suspend here: this callback runs inside the runtime (a sort comparator, a task body, a callable of level 3); await before it, or outside")
+      end
       waitdone(f) end
     -- observed only when the answer is delivered: an await abandoned (its caller cancelled) leaves a failure to its scope
     f.awaited = true
@@ -48,13 +65,34 @@ return function(M)
   local function join(d)
     local f = d.f
     if f.state ~= "done" then
-      if S.current() and not coroutine.isyieldable() then fail("join() cannot suspend here: this callback runs inside the runtime; join before it, or outside") end
+      if S.current() and not coroutine.isyieldable() then
+        fail("join() cannot suspend here: this callback runs inside the runtime; join before it, or outside")
+      end
       waitdone(f) end end
   local function cancelandjoin(d) if d.f.state ~= "done" then S.cancel({d.f}) end join(d) end
-  M.register(DEF, {name = "Deferred", m = {await = await, join = join, cancelAndJoin = cancelandjoin, isDone = function(d) return d.f.state == "done" end, isCancelled = function(d) local f = d.f return f.cancelreq == true or (f.state == "done" and DS.iscancel(f.val)) end, cancel = function(d) if d.f.state ~= "done" then S.cancel({d.f}) end end},
-    arity = {await = 0, join = 0, cancelAndJoin = 0, isDone = 0, isCancelled = 0, cancel = 0}, str = function(d) return "Deferred(" .. (d.f.state == "done" and (d.f.ok and "done" or DS.iscancel(d.f.val) and "cancelled" or "failed") or "running") .. ")" end,
-    any = function(_, n) fail("a Deferred has no property '" .. tostring(n) .. "'" .. ((n == "isCompleted" or n == "isActive") and "; dialectsh script says t.isDone() (a call; isActive is !t.isDone())" or n == "isCancelled" and "; it is a call: t.isCancelled()" or "")) end,
-    hint = function(n) return (n == "get" or n == "wait" or n == "result") and "; a task's verbs are await(), join(), cancel(), cancelAndJoin(), isDone(); wait() and kill() are a job's (run { … }.start())" or (n == "isCompleted" or n == "isActive") and "; dialectsh script says t.isDone() (a call; isActive is !t.isDone())" or n == "getCompleted" and "; dialectsh script says t.await() once t.isDone()" or "" end})
+  M.register(DEF, {name = "Deferred", m = {await = await, join = join, cancelAndJoin = cancelandjoin, isDone = function(d)
+    return d.f.state == "done"
+  end, isCancelled = function(d)
+    local f = d.f return f.cancelreq == true or (f.state == "done" and DS.iscancel(f.val))
+  end, cancel = function(d)
+    if d.f.state ~= "done" then
+      S.cancel({d.f})
+    end
+  end},
+    arity = {await = 0, join = 0, cancelAndJoin = 0, isDone = 0, isCancelled = 0, cancel = 0}, str = function(d)
+      return "Deferred(" .. (d.f.state == "done" and (d.f.ok and "done" or DS.iscancel(d.f.val) and "cancelled" or "failed") or "running") .. ")"
+    end,
+    any = function(_, n)
+      fail("a Deferred has no property '" .. tostring(n) .. "'"
+          .. ((n == "isCompleted" or n == "isActive") and "; dialectsh script says t.isDone() (a call; isActive is !t.isDone())" or n == "isCancelled"
+          and "; it is a call: t.isCancelled()" or ""))
+    end,
+    hint = function(n)
+      return (n == "get" or n == "wait" or n == "result")
+          and "; a task's verbs are await(), join(), cancel(), cancelAndJoin(), isDone(); wait() and kill() are a job's (run { … }.start())"
+          or (n == "isCompleted" or n == "isActive") and "; dialectsh script says t.isDone() (a call; isActive is !t.isDone())" or n == "getCompleted"
+          and "; dialectsh script says t.await() once t.isDone()" or ""
+    end})
   local A = {DEF = DEF, S = S, MAPLIMIT = 16}
   function A.async(body, ...)
     if select("#", ...) > 0 then fail("async takes one block: async { … }") end
@@ -66,8 +104,20 @@ return function(M)
   -- the values of the tasks, in order; on the first failure the rest are cancelled and its error raised
   local function all(l)
     local fs = {}
-    for i = 1, l.n do if not isdef(l[i]) then fail("awaitAll: element " .. (i - 1) .. " is " .. kind(l[i]) .. ", not a task (val t = async { … })") end fs[i] = l[i].f end
-    local function failed() local first for _, f in ipairs(fs) do if f.state == "done" and not f.ok and (not first or (f.failseq or math.maxinteger) < (first.failseq or math.maxinteger)) then first = f end end return first end
+    for i = 1, l.n do
+      if not isdef(l[i]) then
+        fail("awaitAll: element " .. (i - 1) .. " is " .. kind(l[i]) .. ", not a task (val t = async { … })")
+      end fs[i] = l[i].f
+    end
+    local function failed()
+      local first
+      for _, f in ipairs(fs) do
+        if f.state == "done" and not f.ok and (not first or (f.failseq or math.maxinteger) < (first.failseq or math.maxinteger)) then
+          first = f
+        end
+      end
+      return first
+    end
     local function over() if failed() then return true end for _, f in ipairs(fs) do if f.state ~= "done" then return false end end return true end
     if not over() then S.wait{test = over, what = "awaitAll of " .. #fs .. " tasks"} end
     local bad = failed()

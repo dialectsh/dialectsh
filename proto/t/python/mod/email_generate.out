@@ -1,0 +1,2 @@
+b'Subject: one two\r\n three four\r\n\r\nFrom sender\r\n'
+b'Subject: one two three four\n\nFrom sender\n'

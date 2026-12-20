@@ -1,0 +1,6 @@
+3 count(5, 2) 5 5
+ok repeat('ok', 1) ok ok
+False repeat(False) False False
+repeat(None, 0)
+2j
+non-number

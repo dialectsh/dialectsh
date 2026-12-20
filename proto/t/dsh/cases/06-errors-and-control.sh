@@ -29,7 +29,7 @@ E
 t error-rethrow-parse-uncaught "s:1: parseJson: line 1, column 1: unexpected 'x'/1" <<'E'
 try { "x".parseJson() } catch (e) { throw e }
 E
-t sealed-class-hint "s:1: dialectsh script has no 'sealed class': its only classes are data classes (data class P(val x:"\
+t sealed-class-hint "s:1:1: dialectsh script has no 'sealed class': its only classes are data classes (data class P(val x:"\
 " Int)); for variants give one a field naming its kind and branch with when [D2]/2" <<'E'
 sealed class X
 E
@@ -83,15 +83,15 @@ println(mk() is P)
 fun mk() = P(1)
 data class P(val x)
 E
-t is-unknown "s:1: 'Foo' is not a kind; is takes String, Int, Rational, Double, Number, Boolean, List, Map, Range, Function,"\
+t is-unknown "s:1:14: 'Foo' is not a kind; is takes String, Int, Rational, Double, Number, Boolean, List, Map, Range, Function,"\
 " Error, CommandFailure, ParseFailure, IOFailure, HttpFailure, Timeout, Cancelled, Deferred, Response, Bytes, Sequence,"\
 " File, Table, TableStream, Row, Any or a data class [D5]/2" <<'E'
 println(1 is Foo)
 E
-t is-generic "s:1: is checks the kind only: write is List [D2]/2" <<'E'
+t is-generic "s:1:18: is checks the kind only: write is List [D2]/2" <<'E'
 println(1 is List<Int>)
 E
-t catch-unreached "s:1: this catch is never reached: the catch above it has no kind and takes every error [D27]/2" <<'E'
+t catch-unreached "s:1:23: this catch is never reached: the catch above it has no kind and takes every error [D27]/2" <<'E'
 try { } catch (e) { } catch (e: Error) { }
 E
 t is-local-class "true false/0" <<'E'
@@ -116,7 +116,7 @@ t is-chain "true/0" <<'E'
 data class P(val x)
 println(P(1) is P is Boolean)
 E
-t is-local-before "s:3: 'Q' is used before its definition on line 4; a class in a block exists from its definition on [D26]/2" <<'E'
+t is-local-before "s:3:16: 'Q' is used before its definition on line 4; a class in a block exists from its definition on [D26]/2" <<'E'
 data class Q(val a)
 fun f(v) {
   val r = v is Q
@@ -128,11 +128,11 @@ t is-later-val-plain "caught/0" <<'E'
 try { val z = 1 / 0 } catch (e: Error) { println("caught") }
 val Error = "x"
 E
-t is-later-val-body "s:2: 'Int' is used as a kind above (line 1); a top-level val of that name would take its place there: choose another name [D3]/2" <<'E'
+t is-later-val-body "s:2:5: 'Int' is used as a kind above (line 1); a top-level val of that name would take its place there: choose another name [D3]/2" <<'E'
 fun g() = 1 is Int
 val Int = 2
 E
-t is-shadowed-kind "s:2: 'Int' is a val here, not the kind Int; choose another name for it [D5]/2" <<'E'
+t is-shadowed-kind "s:2:14: 'Int' is a val here, not the kind Int; choose another name for it [D5]/2" <<'E'
 val Int = 2
 println(1 is Int)
 E
@@ -157,7 +157,7 @@ try { f() } catch (e) {
   throw e
 }
 E
-t return-in-value-if "s:3: no return inside an if used as a value; write it as a statement whose branches return, or give"\
+t return-in-value-if "s:3:18: no return inside an if used as a value; write it as a statement whose branches return, or give"\
 " null and test it: val x = (if (…) … else null) ?: return [D17]/2" <<'E'
 fun f(c) {
   val x = if (c) {
@@ -213,11 +213,11 @@ val t = sh {{{{ printf '%s' '}}}' }}}}.text()
 println(t)
 println(sh {{ echo a }}.text().trim())
 E
-t fence-early "s:1: the sh {{ … }} ended here, at the first }}, and another follows on this line; the text holds }}: write"\
+t fence-early "s:1:19: the sh {{ … }} ended here, at the first }}, and another follows on this line; the text holds }}: write"\
 " {{{ … }}} (one brace more than the text has in a row) [D1]/2" <<'E'
 sh {{ echo "${HOME}}" }}
 E
-t fence-unfinished "s:1: unfinished sh {{{ … }}} [D1]/2" <<'E'
+t fence-unfinished "s:1:4: unfinished sh {{{ … }}} [D1]/2" <<'E'
 sh {{{ echo a
 E
 
@@ -238,23 +238,23 @@ print("  return v0 }")
 print("println(big())")' | t many-names-function "s:201: too many names in one function (more than 200); split it into smaller functions/2"
 
 # task options by name, checked when compiled
-t task-opt-typo "s:1: task has no option 'dpes'; its options are deps, inputs, outputs, desc [D8]/2" <<'E'
+t task-opt-typo "s:1:11: task has no option 'dpes'; its options are deps, inputs, outputs, desc [D8]/2" <<'E'
 task("b", dpes = ["a"]) { }
 E
-t task-opt-map "s:1: task takes 1 argument and its options by name: task(\"name\", deps = [\"a\"]) { … } [D8]/2" <<'E'
+t task-opt-map "s:1:5: task takes 1 argument and its options by name: task(\"name\", deps = [\"a\"]) { … } [D8]/2" <<'E'
 task("b", [deps: ["a"]]) { }
 E
-t test-opt "s:1: test has no option 'desc'; it takes none [D8]/2" <<'E'
+t test-opt "s:1:11: test has no option 'desc'; it takes none [D8]/2" <<'E'
 test("x", desc = "y") { }
 E
 
 # a value where SQLite needs a name
-t sql-name-from "s:2: a value here stands where SQLite needs a name (a table, column or alias); values are bound, never"\
+t sql-name-from "s:2:29: a value here stands where SQLite needs a name (a table, column or alias); values are bound, never"\
 " pasted into the SQL: write the name in the block [S5]/2" <<'E'
 val t = "x"
 println(sql { select * from $t })
 E
-t sql-name-order "s:2: a value here stands where SQLite needs a name (a table, column or alias; ordering by a bound value"\
+t sql-name-order "s:2:38: a value here stands where SQLite needs a name (a table, column or alias; ordering by a bound value"\
 " orders by a constant); values are bound, never pasted into the SQL: write the name in the block [S5]/2" <<'E'
 val c = "a"
 println(sql { select 2 as a order by ${c} })
@@ -321,7 +321,7 @@ m.b = m
 val s = [1]
 println(l, m, [s, s], "$l")
 E
-t e15-printf "s:1: '\\' before 'n'; write \\\\ for a backslash or use single quotes: printf '…\\n' passes \\n to printf as"\
+t e15-printf "s:1:16: '\\' before 'n'; write \\\\ for a backslash or use single quotes: printf '…\\n' passes \\n to printf as"\
 " typed (in \"…\" dialectsh would read it as a line end, sh as a backslash and n) [E15]/2" <<'E'
 run { printf "a\n" }
 E
@@ -449,11 +449,11 @@ println([1, 2].map { try { if (it == 2) throw "two" else it } catch (e) { e } })
 val nested = try { try { throw "in" } catch (e) { throw "out " + e } } catch (e) { e }
 println(nested)
 E
-t try-value-return "s:1: no return inside a try used as a value; write a statement try that assigns a var, or returns, in its bodies [D17]/2" <<'E'
+t try-value-return "s:1:25: no return inside a try used as a value; write a statement try that assigns a var, or returns, in its bodies [D17]/2" <<'E'
 fun f() { val x = try { return 1 } catch (e) { 2 }
 return x }
 E
-t try-value-decl "s:1: a branch of a try used as a value ends in a declaration; its value would be null [D25]/2" <<'E'
+t try-value-decl "s:1:1: a branch of a try used as a value ends in a declaration; its value would be null [D25]/2" <<'E'
 val x = try { val y = 1 } catch (e) { 0 }
 E
 # exit passes try without catch, and runs finally; a thrown false is caught

@@ -139,7 +139,7 @@ return function(I)
     seek(p + 1)
     nest = 1
     if is"}" then
-      fail(p, "D6", "empty ${ }")
+      fail(p, "D6", "empty ${ }: put a name or an expression inside it, as in ${x}")
     end
     local e = expr()
     local q = maybe and is"?"
@@ -300,7 +300,7 @@ return function(I)
       end
       if is":" then
         if ismap == false then
-          fail(T.a, "D9", "a list cannot hold 'key: value'")
+          fail(T.a, "D9", "a list cannot hold 'key: value'; a map is written [a: 1, b: 2], a list [1, 2]")
         end
         ismap = true
         advance()
@@ -495,7 +495,7 @@ return function(I)
         nest = nest - 1
         expect"]"
         e = {k = "idx", o = e, i = i}
-      elseif is"!!" then
+      elseif is"!!" and not T.nl then
         advance()
         e = {k = "nn", e = e}
       else
@@ -525,7 +525,7 @@ return function(I)
       return {k = "not", x = unary(), l = l}
     end
     if is"++" or is"--" then
-      fail(T.a, "D11", "'" .. T.v .. "' only as a statement after a name: x" .. T.v)
+      fail(T.a, "D11", "'" .. T.v .. "' goes after a name, as a statement of its own: x" .. T.v .. " (or x " .. sub(T.v, 1, 1) .. "= 1)")
     end
     return postfix(primary())
   end
@@ -805,7 +805,7 @@ return function(I)
       s.fin = {l = fl, b = block()}
     end
     if not s.catch and not s.fin then
-      fail(t.a, "D18", "try needs catch or finally")
+      fail(t.a, "D18", "try needs catch or finally: try { … } catch (e) { … }")
     end
     return s
   end
@@ -908,7 +908,7 @@ return function(I)
         break
       end
       if w.haselse then
-        fail(T.a, "D21", "else is the last branch of a when")
+        fail(T.a, "D21", "else must be the last branch of a when")
       end
       local arm = {l = line(), conds = {}}
       if accept"else" then
@@ -954,14 +954,14 @@ return function(I)
     end
     w.close = line()
     if valued and not w.haselse then
-      fail(T.a, "D13", "a when used as a value needs an else")
+      fail(a0, "D13", "a when used as a value needs an else")
     end
     advance()
     nest = s0
     return w
   end
   function ifexpr()
-    local l0 = line()
+    local l0, a0 = line(), T.a
     advance()
     expect"("
     nest = nest + 1
@@ -975,7 +975,7 @@ return function(I)
     local a = body()
     local el = line()
     if not accept"else" then
-      fail(T.a, "D13", "an if used as a value needs an else")
+      fail(a0, "D13", "an if used as a value needs an else: if (c) a else b")
     end
     return {k = "ifx", c = c, a = a, el = el, b = is"if" and ifexpr() or body(), l = l0}
   end
@@ -1267,7 +1267,7 @@ return function(I)
           unexpected()
         end
         if kind == "val" then
-          fail(na, "D15", "a val needs a value")
+          fail(na, "D15", "a val needs a value: val x = …")
         end
         bind(n, na)
         return {k = "decl", kind = kind, n = n, na = na, l = l0, at = t.a, top = top, ty = ty}

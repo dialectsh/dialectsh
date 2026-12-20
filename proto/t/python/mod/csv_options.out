@@ -1,0 +1,26 @@
+{'delimiter': ';'} 'a b;"c;d";e\'f;"g""h";i|j;;3\r\n'
+{'quoting': 1} '"a b","c;d","e\'f","g""h","i|j","","3"\r\n'
+{'quoting': True} TypeError "quoting" must be an integer
+{'quotechar': "'"} 'a b,c;d,\'e\'\'f\',g"h,i|j,,3\r\n'
+{'doublequote': 1} 'a b,c;d,e\'f,"g""h",i|j,,3\r\n'
+{'skipinitialspace': 0} 'a b,c;d,e\'f,"g""h",i|j,,3\r\n'
+{'strict': 0} 'a b,c;d,e\'f,"g""h",i|j,,3\r\n'
+{'strict': None} 'a b,c;d,e\'f,"g""h",i|j,,3\r\n'
+{'lineterminator': '|'} 'a b,c;d,e\'f,"g""h","i|j",,3|'
+{'delimiter': ''} TypeError "delimiter" must be a 1-character string
+{'delimiter': ';;'} TypeError "delimiter" must be a 1-character string
+{'delimiter': 1} TypeError "delimiter" must be string, not int
+{'lineterminator': 5} TypeError "lineterminator" must be a string
+{'quoting': 9} TypeError bad "quoting" value
+{'bogus': 1} TypeError this function got an unexpected keyword argument 'bogus'
+{'delimiter': ';'} [{'x': '1', 'y, z': '2, "3"'}, {'x': '4', 'y, z': None}, {'x': '5,6,7,8', 'y, z': None}]
+{'skipinitialspace': 1} [{'x;y': '1;2', 'z': '3'}, {'x;y': '4', 'z': None}, {'x;y': '5', 'z': '6', None: ['7', '8']}]
+{'skipinitialspace': ''} [{'x;y': '1;2', ' z': ' "3"'}, {'x;y': '4', ' z': None}, {'x;y': '5', ' z': '6', None: ['7', '8']}]
+{'skipinitialspace': []} [{'x;y': '1;2', ' z': ' "3"'}, {'x;y': '4', ' z': None}, {'x;y': '5', ' z': '6', None: ['7', '8']}]
+{'skipinitialspace': None} [{'x;y': '1;2', ' z': ' "3"'}, {'x;y': '4', ' z': None}, {'x;y': '5', ' z': '6', None: ['7', '8']}]
+{'restval': '-'} [{'x;y': '1;2', ' z': ' "3"'}, {'x;y': '4', ' z': '-'}, {'x;y': '5', ' z': '6', None: ['7', '8']}]
+{'restkey': 'rest'} [{'x;y': '1;2', ' z': ' "3"'}, {'x;y': '4', ' z': None}, {'x;y': '5', ' z': '6', 'rest': ['7', '8']}]
+{'restkey': None} [{'x;y': '1;2', ' z': ' "3"'}, {'x;y': '4', ' z': None}, {'x;y': '5', ' z': '6', None: ['7', '8']}]
+{'quotechar': "'"} [{'x;y': '1;2', ' z': ' "3"'}, {'x;y': '4', ' z': None}, {'x;y': '5', ' z': '6', None: ['7', '8']}]
+{'delimiter': ''} TypeError "delimiter" must be a 1-character string
+[{'a': '1,2', 'b': '3'}]

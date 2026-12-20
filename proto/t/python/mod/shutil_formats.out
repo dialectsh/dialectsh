@@ -1,0 +1,4 @@
+zip b'contents'
+tar b'contents'
+gztar b'contents'
+True False

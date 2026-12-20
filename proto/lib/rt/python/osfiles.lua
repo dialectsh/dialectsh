@@ -1,0 +1,179 @@
+-- SPDX-License-Identifier: MIT
+-- Install file metadata and path operations for os.
+local dfs = require("dfs")
+local function install(P,G,H)
+  local define,check,N = H.define,H.check,P.none
+  local pathkey = {path=1}
+  define("truncate",2,2,function(a)
+    local path,_,obj = H.path(a[1])
+    local n = P.index(a[2])
+    if n < 0 then check(obj,nil,nil,vp.strerror(22),22) end
+    local h <close> = check(obj,nil,dfs.hold(path,true,true))
+    local stream = R.need("python/mod/io").open(P,{path,"wb"},{},function()
+      return check(obj,nil,h:open("wn")),path
+    end)
+    local s = stream.stream
+    local guard <close> = setmetatable({},{__close=s.close})
+    s.truncate(n)
+    return P.none
+  end,{path=1,length=2})
+  local function held(path,obj)
+    return check(obj,nil,dfs.hold(path,false,true))
+  end
+  local U=R.need("python/stdlib")(P)
+  local extra={"atime","mtime","ctime","atime_ns","mtime_ns","ctime_ns","blksize","blocks","rdev"}
+  local stat={__module__="os"}
+  stat.__reduce__=P.native_method(function(a)
+    local obj=a[1]
+    local attrs=P.dict()
+    for _,key in ipairs(extra) do
+      local field="st_"..key
+      P.set(attrs,field,U.get(obj,field))
+    end
+    return P.tuple({G.stat_result,P.tuple({obj.storage,attrs})})
+  end)
+  stat.__reduce_ex__=stat.__reduce__
+  G.stat_result=P.class("stat_result",{P.builtins.tuple},stat)
+  G.stat_result.constructor=P.native(function(a,k)
+    local v=U.bind(a,k,{"sequence","dict"})
+    if v.sequence==nil or v.dict~=nil and P.kind(v.dict)~="dict" then P.fail("TypeError") end
+    local values=U.array(v.sequence)
+    if #values<10 or #values>19 then P.fail("TypeError") end
+    local obj=P.instance(G.stat_result)
+    obj.storage=P.tuple({table.unpack(values,1,10)})
+    for i,key in ipairs({"mode","ino","dev","nlink","uid","gid","size"}) do
+      P.write_attribute(obj,"st_"..key,values[i])
+    end
+    for i,key in ipairs(extra) do
+      local field="st_"..key
+      local value=values[10+i]
+      if value==nil and v.dict then value=P.lookup(v.dict,field) end
+      if i<=3 and (value==nil or value==N) then value=values[7+i] end
+      P.write_attribute(obj,field,U.optional(value,N))
+    end
+    return obj
+  end)
+  function H.stat(x,nofollow)
+    local path,_,obj = H.path(x)
+    local s = check(obj,nil,dfs.stat(path,nofollow))
+    local t = check(obj,nil,vp.stat(path,nofollow))
+    local result = P.instance(G.stat_result)
+    local values = {s.fullmode,s.ino,s.dev,s.nlink,s.uid,s.gid,s.size}
+    s.mode,s.blocks = s.fullmode,t.blocks
+    s.st_rdev = (s.rdev_major << 8) | (s.rdev_minor & 255) | ((s.rdev_minor & ~255) << 12)
+    P.write_attribute(result,"st_rdev",s.st_rdev)
+    for _,key in ipairs({"mode","ino","dev","nlink","uid","gid","size","blocks"}) do
+      P.write_attribute(result,"st_"..key,s[key])
+    end
+    for _,key in ipairs({"atime","mtime","ctime"}) do
+      values[#values+1] = math.floor(t[key])
+      P.write_attribute(result,"st_"..key,t[key])
+      local ns = key == "mtime" and t.mtns or math.floor(t[key]*1e9)
+      P.write_attribute(result,"st_"..key.."_ns",ns)
+    end
+    result.storage = P.tuple(values)
+    return result
+  end
+  define("stat",1,1,function(a)
+    return H.stat(a[1],a[2] ~= nil and not P.truth(a[2]))
+  end,{path=1,follow_symlinks=2})
+  define("lstat",1,1,function(a) return H.stat(a[1],true) end,pathkey)
+  G.F_OK,G.X_OK,G.W_OK,G.R_OK = 0,1,2,4
+  define("access",2,2,function(a)
+    local path = H.path(a[1])
+    local mode = P.index(a[2])
+    if mode & ~7 ~= 0 then return false end
+    if mode == 0 then return vp.access(path,"f") end
+    for bit,c in pairs({[1]="x",[2]="w",[4]="r"}) do
+      if mode & bit ~= 0 and not vp.access(path,c) then return false end
+    end
+    return true
+  end,{path=1,mode=2})
+  define("chmod",2,2,function(a)
+    local path,_,obj = H.path(a[1])
+    local mode=P.index(a[2])
+    if a[3]~=nil and not P.truth(a[3]) then P.fail("NotImplementedError","chmod without following symlinks") end
+    check(obj,nil,dfs.chmod(path,mode))
+    return N
+  end,{path=1,mode=2,follow_symlinks=3})
+  define("utime",1,2,function(a)
+    local path,_,obj = H.path(a[1])
+    local nf = a[4] ~= nil and not P.truth(a[4])
+    local sec,ns = vp.wall()
+    ns = 0
+    if a[3] ~= nil and a[2] ~= nil and a[2] ~= N then P.fail("ValueError") end
+    local times = a[3] or a[2]
+    local first
+    if times ~= nil and times ~= N then
+      local pair = P.payload(times)
+      if P.kind(pair) ~= "tuple" or pair.n ~= 2 then P.fail("TypeError") end
+      first,sec = P.payload(pair.data[1]),P.payload(pair.data[2])
+      if a[3] then
+        local n = P.index(sec)
+        first,sec,ns = P.index(first)//1000000000,n//1000000000,n%1000000000
+      else
+        if type(first) ~= "number" or type(sec) ~= "number" then P.fail("TypeError") end
+        ns = math.floor((sec-math.floor(sec))*1e9)
+        sec = math.floor(sec)
+      end
+    end
+    check(obj,nil,dfs.utime(path,nf and sec or first or sec,nf))
+    if not nf and (first ~= sec or ns ~= 0) then
+      local h <close> = held(path,obj)
+      check(obj,nil,h:utime(first and sec or nil,ns))
+    end
+    return N
+  end,{path=1,times=2,ns=3,follow_symlinks=4})
+  for name,fn in pairs({rename=dfs.rename,replace=dfs.rename,symlink=dfs.symlink}) do
+    define(name,2,name == "symlink" and 3 or 2,function(a)
+      local src,_,x = H.path(a[1])
+      local dst,_,y = H.path(a[2])
+      if a[3]~=nil then P.truth(a[3]) end
+      check(x,y,fn(src,dst))
+      return N
+    end,{src=1,dst=2,target_is_directory=name=="symlink" and 3 or nil})
+  end
+  define("readlink",1,1,function(a)
+    local path,b,obj = H.path(a[1])
+    return H.wrap(check(obj,nil,dfs.readlink(path)),b)
+  end,pathkey)
+  local function mkdir(a,parents)
+    local path,b,obj = H.path(a[1])
+    local mode = a[2] == nil and 511 or P.index(a[2])
+    if parents then
+      local prefix = ""
+      for part,slashes in path:gmatch("([^/]*)(/*)") do
+        prefix = prefix .. part .. slashes
+        if prefix ~= "" and #prefix < #path and not dfs.stat(prefix) then
+          local dir = prefix:gsub("/+$","")
+          local ok,msg,n = dfs.mkdir(dir,511)
+          if not ok and n ~= 17 then check(H.wrap(dir,b),nil,ok,msg,n) end
+        end
+      end
+    end
+    local ok,msg,n = dfs.mkdir(path,mode)
+    if not ok and P.truth(a[3] or false) and (dfs.stat(path) or {}).type == "d" then return N end
+    check(obj,nil,ok,msg,n)
+    return N
+  end
+  define("mkdir",1,2,mkdir,{path=1,mode=2})
+  define("makedirs",1,3,function(a) return mkdir(a,true) end,{name=1,mode=2,exist_ok=3})
+  for _,name in ipairs({"unlink","remove","rmdir","removedirs"}) do
+    define(name,1,1,function(a)
+      local path,_,obj = H.path(a[1])
+      local h <close> = held(path,obj)
+      check(obj,nil,h:unlink(name == "rmdir" or name == "removedirs"))
+      if name == "removedirs" then
+        path = path:gsub("/+$","")
+        while true do
+          path = (path:match("^(.*)/") or ""):gsub("/+$","")
+          if path == "" then break end
+          local parent <close> = held(path,obj)
+          if not parent:unlink(true) then break end
+        end
+      end
+      return N
+    end,pathkey)
+  end
+end
+return {install=install}

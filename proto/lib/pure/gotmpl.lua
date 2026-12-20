@@ -46,7 +46,13 @@ local function show(v)
   if ty == "boolean" then return v and "true" or "false" end
   if ty == "number" then if math.type(v) == "integer" then return tostring(v) end return gofloat(v) end
   if islist(v) then local o = {} for i = 1, #v do o[i] = isnil(v[i]) and "<nil>" or show(v[i]) end return "[" .. concat(o, " ") .. "]" end
-  if ismap(v) then local o = {} for _, k in ipairs(sortedkeys(v)) do local x = v.v[k] o[#o + 1] = k .. ":" .. (isnil(x) and "<nil>" or show(x)) end return "map[" .. concat(o, " ") .. "]" end
+  if ismap(v) then
+    local o = {}
+    for _, k in ipairs(sortedkeys(v)) do
+      local x = v.v[k] o[#o + 1] = k .. ":" .. (isnil(x) and "<nil>" or show(x))
+    end
+    return "map[" .. concat(o, " ") .. "]"
+  end
   if ty == "table" and v.t == "time" then return v.text or tostring(v.s) end
   return tostring(v) end
 M.show = show
@@ -64,7 +70,8 @@ local function truth(v)
 M.truth = truth
 
 -- ------------------------------------------------------------------------------------------ lexing an action
-local KEYWORDS = {["if"] = true, ["else"] = true, ["end"] = true, range = true, with = true, define = true, template = true, block = true, ["break"] = true, ["continue"] = true}
+local KEYWORDS = {["if"] = true, ["else"] = true, ["end"] = true, range = true, with = true, define = true, template = true, block = true,
+    ["break"] = true, ["continue"] = true}
 local ESC = {n = "\n", t = "\t", r = "\r", ["\\"] = "\\", ['"'] = '"', ["'"] = "'", a = "\a", b = "\b", f = "\f", v = "\v", ["0"] = "\0"}
 
 -- tokens of one action's text: {k = kind, v = value}; kinds: str num bool nil dot field var ident ( ) | , := =
@@ -100,7 +107,8 @@ local function lexaction(s, line)
       local v = body:sub(1, 1) == "\\" and (ESC[body:sub(2)] or bad("invalid syntax")) or body
       toks[#toks + 1] = {k = "num", v = utf8.codepoint(v)} p = e + 1
     elseif find(c, "[%d]") or ((c == "-" or c == "+") and find(sub(s, p + 1, p + 1), "%d")) then
-      local t = match(s, "^[-+]?0[xX]%x+", p) or match(s, "^[-+]?%d[%d_]*%.?%d*[eE][-+]?%d+", p) or match(s, "^[-+]?%d[%d_]*%.%d*", p) or match(s, "^[-+]?%d[%d_]*", p)
+      local t = match(s, "^[-+]?0[xX]%x+", p) or match(s, "^[-+]?%d[%d_]*%.?%d*[eE][-+]?%d+", p) or match(s, "^[-+]?%d[%d_]*%.%d*", p) or match(s,
+          "^[-+]?%d[%d_]*", p)
       local v = math.tointeger(tonumber((t:gsub("_", "")))) or tonumber((t:gsub("_", "")))
       if v == nil then bad("bad number syntax: \"" .. t .. "\"") end
       toks[#toks + 1] = {k = "num", v = v} p = p + #t
@@ -145,7 +153,15 @@ function M.parse(src, funcs)
     local cs = match(src, "^%s*()/%*", q)
     if cs then local ce = find(src, "*/", cs + 2, true) if not ce then err("template: :" .. line .. ": unclosed comment") end
       z = ce + 2 body = nil
-      local tail = match(src, "^%s*%-}}()", z) if tail then rtrim = true z = tail else tail = match(src, "^}}()", z) if not tail then err("template: :" .. line .. ": comment ends before closing delimiter") end z = tail end
+      local tail = match(src, "^%s*%-}}()", z)
+      if tail then
+        rtrim = true z = tail
+      else
+        tail = match(src, "^}}()", z)
+        if not tail then
+          err("template: :" .. line .. ": comment ends before closing delimiter")
+        end z = tail
+      end
       items[#items + 1] = {t = "comment", line = line}
     else
       -- find the closing }} outside quotes
@@ -192,7 +208,13 @@ function M.parse(src, funcs)
       if t.k == "str" or t.k == "num" or t.k == "bool" then return {t = "lit", v = t.v} end
       if t.k == "nil" then return {t = "nil"} end
       if t.k == "dot" then return {t = "dot"} end
-      if t.k == "field" then local ch = {t.v} while toks[i] and toks[i].k == "field" and toks[i].adj do ch[#ch + 1] = toks[i].v i = i + 1 end return {t = "field", chain = ch} end
+      if t.k == "field" then
+        local ch = {t.v}
+        while toks[i] and toks[i].k == "field" and toks[i].adj do
+          ch[#ch + 1] = toks[i].v i = i + 1
+        end
+        return {t = "field", chain = ch}
+      end
       if t.k == "var" then return {t = "var", name = t.v, chain = chainof()} end
       if t.k == "ident" then
         if KEYWORDS[t.v] then bad("unexpected <" .. t.v .. "> in command") end
@@ -203,7 +225,16 @@ function M.parse(src, funcs)
       if t.k == "(" then
         -- a parenthesised pipeline: up to the matching )
         local depth, j = 1, i
-        while toks[j] do if toks[j].k == "(" then depth = depth + 1 elseif toks[j].k == ")" then depth = depth - 1 if depth == 0 then break end end j = j + 1 end
+        while toks[j] do
+          if toks[j].k == "(" then
+            depth = depth + 1
+          elseif toks[j].k == ")" then
+            depth = depth - 1
+            if depth == 0 then
+              break
+            end
+          end j = j + 1
+        end
         if not toks[j] then bad("unclosed left paren") end
         local inner = table.move(toks, i, j - 1, 1, {})
         i = j + 1
@@ -217,7 +248,14 @@ function M.parse(src, funcs)
       elseif t.k == ")" then bad("unexpected right paren")
       elseif t.k == "," or t.k == ":=" or t.k == "=" then bad("unexpected \"" .. t.k .. "\" in operand")
       else cmd.args[#cmd.args + 1] = operand() end end
-    if #cmd.args == 0 then if #pipe.cmds > 0 then bad("missing command") end if not pipe.decl then bad("missing value for " .. (ctx or "command")) end bad("missing value for command") end
+    if #cmd.args == 0 then
+      if #pipe.cmds > 0 then
+        bad("missing command")
+      end
+      if not pipe.decl then
+        bad("missing value for " .. (ctx or "command"))
+      end bad("missing value for command")
+    end
     pipe.cmds[#pipe.cmds + 1] = cmd
     return pipe end
 
@@ -359,9 +397,39 @@ function M.exec(tree, dot, funcs)
           return r end
         local any = false
         local stop
-        if islist(v) then for k = 1, #v do any = true local r = each(k - 1, v[k]) if r == BREAK then break elseif r and r ~= CONTINUE then stop = r break end end
-        elseif ismap(v) then for _, k in ipairs(sortedkeys(v)) do any = true local r = each(k, v.v[k]) if r == BREAK then break elseif r and r ~= CONTINUE then stop = r break end end
-        elseif math.type(v) == "integer" then for k = 0, v - 1 do any = true local r = each(k, k) if r == BREAK then break elseif r and r ~= CONTINUE then stop = r break end end
+        if islist(v) then
+          for k = 1, #v do
+            any = true
+            local r = each(k - 1, v[k])
+            if r == BREAK then
+              break
+            elseif r and r ~= CONTINUE then
+              stop = r
+              break
+            end
+          end
+      elseif ismap(v) then
+        for _, k in ipairs(sortedkeys(v)) do
+          any = true
+          local r = each(k, v.v[k])
+          if r == BREAK then
+            break
+          elseif r and r ~= CONTINUE then
+            stop = r
+            break
+          end
+        end
+      elseif math.type(v) == "integer" then
+        for k = 0, v - 1 do
+          any = true
+          local r = each(k, k)
+          if r == BREAK then
+            break
+          elseif r and r ~= CONTINUE then
+            stop = r
+            break
+          end
+        end
         elseif not isnil(v) then err("template: range can't iterate over " .. show(v)) end
         if not any and node.alt then scoped(node.alt, d) end
         for k = #vars, mark + 1, -1 do vars[k] = nil end

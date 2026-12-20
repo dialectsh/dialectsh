@@ -13,14 +13,13 @@ mkdir fake; printf '%s\n' 'io.stdout:write("FAKE-RUNTIME\n") os.exit(0)' > fake/
 rel=$(env -u DSH_LIB "$D" --dialect lua -c 'io.write(tostring(vp.libembedded()))' 2>&1)
 case $rel in true) echo "release build: $D";; false) echo "development build: $D";; *) echo "BAD embedded: $rel"; exit 1;; esac
 tail=" and task"
-# the experimental python frontend: a development tree has it, a release build never embeds it (core/embed.lst)
-if [ "$rel" = false ] && [ -f "$L/fe_python.lua" ]; then tail=", task and python"; fi
+# the experimental python frontend: both builds of a tree that has it (a release build embeds it, core/embed.lst)
+if [ -f "$L/fe_python.lua" ]; then tail=", task and python"; fi
 DL="the dialects are sh, dsh (dialectsh script), bash, zsh, nu, make, just, ninja$tail; jq is dialectsh-jq"
 # the lua dialect is the runtime's own: a release build refuses it like any unknown name (DSH_TEST_LUA, set above, is for these tests)
 if [ "$rel" = true ]; then
   c lua-dialect-refused "dsh: unknown dialect 'lua'; $DL/2" env -u DSH_TEST_LUA "$D" --dialect lua -c 'print(1)'
   c lua-dialect-refused-eq "dsh: unknown dialect 'lua'; $DL/2" env -u DSH_TEST_LUA "$D" --dialect=lua -c 'print(1)'
-  c python-dialect-refused "dsh: unknown dialect 'python'; $DL/2" "$D" --dialect python -c 'print(1)'
 fi
 c lua-dialect-test-env "1/0" env DSH_TEST_LUA=1 "$D" --dialect lua -c 'print(1)'
 # Startup diagnostics use the public binary name in both builds.
@@ -48,12 +47,11 @@ for mode in sh dsh bash zsh nu make just ninja task; do
   c "dialect-$mode-help" "$("$named" --help 2>&1)/$("$named" --help >/dev/null 2>&1; echo $?)" "$B/dialectsh" --dialect "$mode" --help
 done
 c dialect-unknown-help "dialectsh: unknown dialect 'foo'; $DL/2" "$B/dialectsh" --dialect foo --help
-# python (experimental): a release build knows neither --dialect python (with --help and --version too) nor the name
-# dialectsh-python, which then runs as plain dialectsh; neither does a development build of a tree without it (the
-# public export); a development build with it answers for it
+# python (experimental): both builds answer for --dialect python and the name dialectsh-python; a tree without it
+# knows neither (with --help and --version too), and dialectsh-python then runs as plain dialectsh
 ln -s "$B/dialectsh" dialectsh-python
 V=$("$B/dialectsh" --version)
-if [ "$rel" = true ] || [ ! -f "$L/fe_python.lua" ]; then
+if [ ! -f "$L/fe_python.lua" ]; then
   for o in --help --version; do
     c "python-refused$o" "dialectsh: unknown dialect 'python'; $DL/2" "$B/dialectsh" --dialect python $o
     c "python-refused-eq$o" "dialectsh: unknown dialect 'python'; $DL/2" "$B/dialectsh" --dialect=python $o
@@ -64,6 +62,7 @@ if [ "$rel" = true ] || [ ! -f "$L/fe_python.lua" ]; then
 else
   c python-version "$V (Python 3.13 subset, experimental)/0" "$B/dialectsh" --dialect python --version
   c python-name-version "${V} (Python 3.13 subset, experimental)/0" ./dialectsh-python --version
+  c python-untrusted-refused "eval: python scripts cannot run untrusted yet (a policy is set)/2" "$B/dialectsh" --untrusted=3 --dialect python -c 'print(1)'
 fi
 dump() {
   got=$(timeout 20 "$B/dialectsh" --dialect "$1" --dump "$2" 2>&1 </dev/null); st=$?
@@ -185,7 +184,7 @@ io.write(n == want and #bad == 0 and "same" or (n .. " files, not " .. want .. "
 c rel-help "1/0" sh -c "'$D' --help | grep -c 'inside the binary'"
 # the binary alone in a directory of its own (no ../lib), stripped when a strip is there, DSH_LIB a trojan
 mkdir -p solo/bin; cp "$D" solo/bin/dialectsh; command -v strip >/dev/null && strip solo/bin/dialectsh
-for n in bash sh dialectsh-make dialectsh-jq dialectsh-nu dialectsh-just dialectsh-ninja dialectsh-task dialectsh-zsh; do ln -s dialectsh solo/bin/$n; done
+for n in bash sh dialectsh-make dialectsh-jq dialectsh-nu dialectsh-just dialectsh-ninja dialectsh-task dialectsh-zsh dialectsh-python; do ln -s dialectsh solo/bin/$n; done
 B=$T/solo/bin; export DSH_LIB="$T/fake"
 c alone-sh "a 3/0" "$B/sh" -c 'x=$((1+2)); echo a $x'
 c alone-bash "3 b/0" "$B/bash" -c 'a=(1 2 3); declare -A m=([k]=b); echo ${#a[@]} ${m[k]}'
@@ -205,6 +204,10 @@ c alone-ninja "built/0" sh -c "cd fe && '$B/dialectsh-ninja' >/dev/null && cat o
 printf 'version: "3"\ntasks:\n  hi:\n    cmds:\n      - echo task ok\n' > fe/Taskfile.yml
 c alone-task "task ok/0" sh -c "cd fe && '$B/dialectsh-task' hi 2>/dev/null"
 c alone-zsh "y 3/0" "$B/dialectsh-zsh" -c 'a=(x y z); echo $a[2] ${#a}'
+# python from the embedded library: native modules (rt/python/mod, a dotted one too) and an ext/ module
+c alone-python "[1, 2] True 3.0 True/0" "$B/dialectsh-python" -c 'import json, collections.abc, decimal, orjson
+print(json.loads("[1,2]"), issubclass(list, collections.abc.Sequence), decimal.Decimal("1.5") * 2, orjson.loads(b"1") == 1)'
+c alone-python-untrusted "eval: python scripts cannot run untrusted yet (a policy is set)/2" "$B/dialectsh-python" --untrusted=3 -c 'print(1)'
 # utilities written in Lua, from lib/cmd and the third-party scripts (no external program on PATH)
 c alone-luacmd "x/0" env PATH="$B" "$B/sh" -c 'echo x | gzip | zcat'
 c alone-no-column "127/0" env PATH="$B" "$B/sh" -c 'column -t 2>/dev/null; echo $?'

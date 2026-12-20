@@ -1,0 +1,3 @@
+before []
+after [b'wake'] False
+b'main' True

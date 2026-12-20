@@ -229,6 +229,7 @@ The frontends in 0.1:
 | nu | typed values: lists, records, tables and closures, as lazy pull streams inside one strand |
 | make, just, ninja, task | a parser plus a small runtime each; targets and recipes become tasks of one shared task engine; recipes run through dialectsh's own sh or bash, in-process |
 | jq | an engine in Lua, used by the `jq` command in every shell and by the `jq { }` block |
+| python | experimental: a subset of Python 3.13 compiled to Lua, with its own object model and a standard library written in Lua, each module loaded on first import (see [the python page](frontends/python.md)) |
 | dialectsh script | a typed, Kotlin-like language; commands only inside blocks (see [the tour](tour.md)) |
 
 ## Bytes and values

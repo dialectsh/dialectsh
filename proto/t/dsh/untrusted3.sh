@@ -15,11 +15,36 @@ NT=1
 uu() { NT=; u "$@"; NT=1; }
 # a release build has no lua dialect to refuse as trusted code: the name is unknown there (the session's own env is scrubbed, so DSH_TEST_LUA does not reach it)
 LW='*trusted code*'; [ "$(env -u DSH_LIB "$D" --dialect lua -c 'io.write(tostring(vp.libembedded()))' 2>/dev/null)" = true ] && LW="*unknown dialect 'lua'*"
-u() { n=$1 want=$2; shift 2; cat > s.dsh; got=$(DSH_NOTRACE=$NT timeout 20 "$D" $DF s.dsh "$@" 2>&1 </dev/null); st=$?; got=$(printf %s "$got" | sed 's,[^ ]*s\.dsh:,s:,g' | tr '\n\t' '  ')/$st; case $got in $want) echo "ok $n";; *) echo "BAD $n: want '$want' got '$got'"; bad=1;; esac; }
+u() { n=$1 want=$2; shift 2; cat > s.dsh; got=$(DSH_NOTRACE=$NT timeout 20 "$D" $DF s.dsh "$@" 2>&1 </dev/null); st=$?; got=$(printf %s "$got" | sed '/^  [ 0-9]* | /d'); got=$(printf %s "$got" | sed 's,[^ ]*s\.dsh:,s:,g' | tr '\n\t' '  ')/$st; case $got in $want) echo "ok $n";; *) echo "BAD $n: want '$want' got '$got'"; bad=1;; esac; }
 # zu ZONE NAME WANT: u in the named zone, skipped where the system has no zone database for it (no tzdata)
 zu() { tz=$1; shift; if [ -f "/usr/share/zoneinfo/$tz" ]; then TZ=$tz u "$@"; else cat > /dev/null; echo "skip $1 (no /usr/share/zoneinfo/$tz: install tzdata)"; fi; }
 # k NAME MS [SIG STATUS]: the script on stdin is ended by one signal (TERM) within MS milliseconds
-k() { n=$1 want=$2 sig=${3:-TERM} wst=${4:-143}; cat > s.dsh; [ "$sig" = INT ] && { set -m; } 2>/dev/null; "$D" $DF s.dsh </dev/null >o 2>&1 & p=$!; set +m; sleep 0.6; t0=$(date +%s%N); kill -$sig $p; ( sleep 6; kill -KILL $p 2>/dev/null ) & w=$!; wait $p 2>/dev/null; st=$?; ms=$(( ($(date +%s%N)-t0)/1000000 )); kill $w 2>/dev/null; if [ $st = $wst ] && [ $ms -lt $want ]; then echo "ok $n"; else echo "BAD $n: status $st after $ms ms: $(head -c 200 o)"; bad=1; fi; }
+. "$H/t/signals.sh"
+k() {
+  n=$1 want=$2 sig=${3:-TERM} wst=${4:-143}
+  cat > s.dsh
+  # Reset INT after the shell puts the command in the background.
+  prefix=
+  if [ "$sig" = INT ]; then
+    have_signals "$n" || return 0
+    prefix=$test_signals
+  fi
+  $prefix "$D" $DF s.dsh </dev/null >o 2>&1 & p=$!
+  sleep 0.6
+  t0=$(date +%s%N)
+  kill -$sig $p
+  ( sleep 6; kill -KILL $p 2>/dev/null ) & w=$!
+  wait $p 2>/dev/null
+  st=$?
+  ms=$(( ($(date +%s%N)-t0)/1000000 ))
+  kill $w 2>/dev/null
+  if [ $st = $wst ] && [ $ms -lt $want ]; then
+    echo "ok $n"
+  else
+    echo "BAD $n: status $st after $ms ms: $(head -c 200 o)"
+    bad=1
+  fi
+}
 # which level ran: a cycle cannot cross the bridge (level 3); level 2 finds it in toJson
 cat > probe.dsh <<'E'
 val l = [1]
@@ -186,9 +211,7 @@ make {
 task("m", deps = ["x"]) { }
 E
 
-# cancellation: a signal ends loops in the script, in its callbacks and in the runtime's work for it. (SIGINT: the
-# script starts with job control on, as from a terminal; an & job of a plain sh starts with it ignored, and a
-# signal ignored at start stays so)
+# cancellation: a signal ends loops in the script, in its callbacks and in the runtime's work for it.
 k loop 1000 <<'E'
 while (true) { }
 E
@@ -197,6 +220,11 @@ while (true) { }
 E
 k task-loop 1000 <<'E'
 task("default") { while (true) { } }
+E
+k sql-callback-loop 1000 <<'E'
+val db = sqlite.memory()
+db.function("spin", 0) { while (true) { } }
+sql(db) { select spin() }
 E
 k task-command 1500 <<'E'
 task("default") { while (true) { try { run { sleep 5 } } catch (e) { } } }
@@ -412,7 +440,7 @@ E
 u l3-options-run '<1|2>/0' <<'E'
 println([1, 2].joinToString(separator = "|", prefix = "<", postfix = ">"))
 E
-u l3-task-unknown "s:1: task has no option 'after'; its options are deps, inputs, outputs, desc [[]D8]/2" <<'E'
+u l3-task-unknown "s:1:11: task has no option 'after'; its options are deps, inputs, outputs, desc [[]D8]/2" <<'E'
 task("a", after = ["b"]) { }
 E
 u l3-bytes 'héllo 6 Bytes(size=6)/0' <<'E'

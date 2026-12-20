@@ -1,0 +1,6 @@
+p [('id', 'a&b'), ('checked', None)] (1, 0)
+Hello & world
+br [] (1, 41)
+/ br
+! ' hi '
+/ p

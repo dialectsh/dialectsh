@@ -21,31 +21,96 @@ N=N+1 do local k=fe.linekind("sel { .a }",{sel="val"}) if k~="run" then bad("sof
 -- inside ${ }: the same line with another name gives as many
 for _,src in ipairs{"println(cli(xs, 1))\nfun cli(a, b) = a","val o = cli(args) { -v }\nprintln(o)","println(sel(1))\nfun sel(x) = x",
     'println(cli("a", re { a+ }, 3))\nfun cli(a, b, c) = a','println(cli("a ${xs.size + 1} b", 2))\nfun cli(a, b) = a'} do N=N+1
-  local ev=fe.tool(src) local seen={} for _,x in ipairs(ev) do local k=x[1].."@"..x[2].."-"..tostring(x[3]) if seen[k] then bad("span twice",("%q"):format(src),k) end seen[k]=true end
-  if not src:find("cli(args)",1,true) then local ev2=fe.tool((src:gsub("cli","clj"))) if #ev2~=#ev then bad("spans lost",("%q"):format(src),#ev,#ev2) end end end
+  local ev=fe.tool(src)
+  local seen={}
+  for _,x in ipairs(ev) do
+    local k=x[1].."@"..x[2].."-"..tostring(x[3])
+    if seen[k] then
+      bad("span twice",("%q"):format(src),k)
+    end seen[k]=true
+  end
+  if not src:find("cli(args)",1,true) then
+    local ev2=fe.tool((src:gsub("cli","clj")))
+    if #ev2~=#ev then
+      bad("spans lost",("%q"):format(src),#ev,#ev2)
+    end
+  end
+end
 -- owned objects: only a source with a close is owned; a drain is linear and runs
 -- every close; a terminal operation and a for loop with two names close theirs
 do local DM=R.need("dsh") local q=DM.ext("dseq") local r=DM.newowner() local was=DM.owner DM.owner=r
   local closed=0 local function src(k) local i=0 return q.seq(q.source(function() if i<k then i=i+1 return true,i end end,function() closed=closed+1 end)) end
   N=N+1 local plain=q.oflist(DM.newlist()) if r.n~=0 then bad("a list source is owned",r.n) end
-  N=N+1 for _=1,20000 do src(1) end local t0=os.clock() local k=DM.drain(r) if k~=20000 or closed~=20000 or r.n~=0 then bad("drain",k,closed,r.n) end if os.clock()-t0>1 then bad("drain is slow",os.clock()-t0) end
+  N=N+1
+  for _=1,20000 do
+    src(1)
+  end
+  local t0=os.clock()
+  local k=DM.drain(r)
+  if k~=20000 or closed~=20000 or r.n~=0 then
+    bad("drain",k,closed,r.n)
+  end
+  if os.clock()-t0>1 then
+    bad("drain is slow",os.clock()-t0)
+  end
   N=N+1 closed=0 local s=src(3) DM.D.m(s,"toList") if closed~=1 or r.n~=0 then bad("toList closes",closed,r.n) end
   N=N+1 closed=0 s=src(3) local ok=pcall(DM.D.m,s,"forEach",function() error("x") end) if ok or closed~=1 then bad("forEach error closes",closed) end
-  N=N+1 closed=0 s=DM.D.m(src(3),"map",function(x) return DM.newlist() end) for _,a,b in DM.D.eachn(2,DM.D.m(src(2),"map",function(x) local l=DM.newlist() l.n=2 l[1],l[2]=x,x return l end)) do break end if closed~=1 then bad("eachn forwards the closer",closed) end
+  N=N+1 closed=0 s=DM.D.m(src(3),"map",function(x)
+    return DM.newlist()
+  end)
+  for _,a,b in DM.D.eachn(2,DM.D.m(src(2),"map",function(x)
+    local l=DM.newlist() l.n=2 l[1],l[2]=x,x return l
+  end)) do
+    break
+  end
+  if closed~=1 then
+    bad("eachn forwards the closer",closed)
+  end
   DM.drain(r) DM.owner=was end
 -- the options box is checked where the call arrives: a forged one through the plain method call
 do local DM=R.need("dsh") local d=DM.D
   N=N+1 local ok,e=pcall(d.m,"x","trim",d.N("a",1)) if ok or not tostring(e):find("trim takes no options",1,true) then bad("forged box on trim",ok,e) end
-  N=N+1 local l=DM.newlist() ok,e=pcall(d.m,l,"joinToString",d.N("sep",",")) if ok or not tostring(e):find("no option 'sep'",1,true) then bad("forged box on joinToString",ok,e) end end
+  N=N+1
+  local l=DM.newlist() ok,e=pcall(d.m,l,"joinToString",d.N("sep",","))
+  if ok or not tostring(e):find("no option 'sep'",1,true) then
+    bad("forged box on joinToString",ok,e)
+  end
+end
 -- refused in run { }: the statement words
-for _,w in ipairs{"val","var","fun","try","throw","if","for","while"} do N=N+1 local ok,e=pcall(fe.runline,w.." x") if ok or not tostring(e.m):find("E19") then bad("refused",w,ok and "ran" or e.m) end end
+for _,w in ipairs{"val","var","fun","try","throw","if","for","while"} do
+  N=N+1
+  local ok,e=pcall(fe.runline,w.." x")
+  if ok or not tostring(e.m):find("E19") then
+    bad("refused",w,ok and "ran" or e.m)
+  end
+end
 -- states
-for b,w in pairs{["fun f() {"]="more",["val l = [1,"]="more",["val s = \"\"\"a"]="more",["val x = 1"]="ok",["= 1 +"]="more",["="]="error",["= 1 2"]="error",["val x ="]="more",["ls"]="ok",["echo 'a"]="more",["val 1"]="error"} do N=N+1 local s=P.state(S,b) if s~=w then bad("state",("%q"):format(b),"want "..w,s) end end
+for b,w in pairs{["fun f() {"]="more",["val l = [1,"]="more",["val s = \"\"\"a"]="more",["val x = 1"]="ok",["= 1 +"]="more",["="]="error",["= 1 2"]="error",["val x ="]="more",["ls"]="ok",["echo 'a"]="more",["val 1"]="error"} do
+  N=N+1
+  local s=P.state(S,b)
+  if s~=w then
+    bad("state",("%q"):format(b),"want "..w,s)
+  end
+end
 -- one output line per source line, also with session names
-for _,src in ipairs{"fun f(a) {\n  val b = a\n  return b\n}","val (p, q) = [1,\n 2]","= [1,\n 2].map {\n it }","xs.add(\n1)","for (i in xs) {\n run { echo $i }\n}","echo ${xs\n.size}","fun tr(a) {\n  for (i in xs) {\n    try {\n      if (i == a) continue\n      return i\n    } catch (e) {\n      break\n    }\n  }\n  return 0\n}"} do N=N+1
-  local ok,code=pcall(fe.promptline,src,names) if not ok then bad("lines compile",("%q"):format(src),code.m) elseif select(2,code:gsub("\n",""))>select(2,src:gsub("\n",""))+1 then bad("lines",("%q"):format(src),("%q"):format(code)) end end
+for _,src in ipairs{"fun f(a) {\n  val b = a\n  return b\n}","val (p, q) = [1,\n 2]","= [1,\n 2].map {\n it }","xs.add(\n1)","for (i in xs) {\n run { echo $i }\n}","echo ${xs\n.size}","fun tr(a) {\n  for (i in xs) {\n    try {\n      if (i == a) continue\n      return i\n    } catch (e) {\n      break\n    }\n  }\n  return 0\n}"} do
+  N=N+1
+  local ok,code=pcall(fe.promptline,src,names)
+  if not ok then
+    bad("lines compile",("%q"):format(src),code.m)
+  elseif select(2,code:gsub("\n",""))>select(2,src:gsub("\n",""))+1 then
+    bad("lines",("%q"):format(src),("%q"):format(code))
+  end
+end
 -- running lines: names and values live on
-local out={} local d=ses.E.__d local pl=d.println d.println=function(...) local t={} for i=1,select("#",...) do t[i]=R.need("dsh").str((select(i,...))) end out[#out+1]=table.concat(t," ") end
+local out={}
+local d=ses.E.__d
+local pl=d.println d.println=function(...)
+  local t={}
+  for i=1,select("#",...) do
+    t[i]=R.need("dsh").str((select(i,...)))
+  end out[#out+1]=table.concat(t," ")
+end
 local function run(l) S.st=0 P.execute(S,l) return S.st end
 -- Prompt cd uses command-word quoting, including adjacent pieces and escaped punctuation.
 do local base=vp.getcwd()
@@ -73,18 +138,31 @@ do local base=vp.getcwd()
   for _,line in ipairs{[[cd "my dir"]], [[cd my\ dir]], [[cd 'my dir']]} do
     N=N+1 local ok,e=pcall(fe.runline,line)
     if ok or not tostring(e.m):find("[E19]",1,true) then bad("script cd stays refused",line) end end end
-local function want(what,l,v) N=N+1 out={} local st=run(l) local got=table.concat(out,"|") if got~=v then bad(what,("%q"):format(l),"want "..("%q"):format(v),"got "..("%q"):format(got),"status "..st) end end
+local function want(what,l,v)
+  N=N+1 out={}
+  local st=run(l)
+  local got=table.concat(out,"|")
+  if got~=v then
+    bad(what,("%q"):format(l),"want "..("%q"):format(v),"got "..("%q"):format(got),"status "..st)
+  end
+end
 run("val xs = [1, 2]") run("var n = 10") run("fun twice(x) = x * 2") run("val m = [a: 1, bee: \"b\"]")
 want("persist","= xs","[1, 2]") want("call","= twice(n)","20") want("assign","n += 5","") want("assigned","= n","15") want("method","xs.add(3)","") want("list","= xs.size","3")
 want("in ${ }","echo ${twice(xs.size)} > o","") want("file",'= run { cat o }',"6") want("$name in run","echo $n > o2","") want("file2","= run { cat o2 }","15")
-N=N+1 if run("fun add(a, b) {\n  a + b\n}")~=2 then bad("multi-line fun: a lost value is D23") end run("fun add2(a, b) {\n  return a + b\n}") want("use it 2","= add2(1, 2)","3")
+N=N+1
+if run("fun add(a, b) {\n  a + b\n}")~=2 then
+  bad("multi-line fun: a lost value is D23")
+end run("fun add2(a, b) {\n  return a + b\n}") want("use it 2","= add2(1, 2)","3")
 run("fun ar(a, b = 1) = a + b") N=N+1 if run("= ar(1, 2, 3)")~=2 then bad("arity on a later line: D8") end want("arity ok","= ar(4)","5")
 -- hoisting at the prompt: a line runs in order; a function named before its definition is D26,
 -- one named in another function's body before it is a stub that says so when called too early
 N=N+1 if run("println(hz()); fun hz() = 1")~=2 then bad("same-line use before definition: D26") end
 N=N+1 if run("fun ha() = hb(); println(ha()); fun hb() = 1")==0 then bad("same-line call through a body before the definition") end
 run("fun hc() = hd(); fun hd() = 7") want("same-line mutual ok","= hc()","7")
-run("fun hk() = 1") N=N+1 if run('fun hj() = hk(); throw "boom"; fun hk() = 2')==0 then bad("throw before a redefinition") end want("an earlier line's function stays","= hk()","1")
+run("fun hk() = 1") N=N+1
+if run('fun hj() = hk(); throw "boom"; fun hk() = 2')==0 then
+  bad("throw before a redefinition")
+end want("an earlier line's function stays","= hk()","1")
 want("an earlier line's function until redefined","fun hm() = hk(); println(hm()); fun hk() = 3","1") want("redefined","= hk()","3")
 run("data class PQ(val a)") want("is: a data class of an earlier line","= PQ(1) is PQ","true") want("is: a kind","= [1] is List","true")
 run("data class PR(val x)") run("fun mkr() = PR(1); fun chkr(v) = v is PR") run("data class PR(val x, val y = 2)") want("is follows a redefined class","= chkr(mkr())","true")
@@ -92,11 +170,18 @@ run("data class PR(val x)") run("fun mkr() = PR(1); fun chkr(v) = v is PR") run(
 do local w2, said = vp.write, {} vp.write = function(fd, t, ...) if fd == 2 then said[#said + 1] = t end return w2(fd, t, ...) end
   run("val nn = 1") run("nn == 1") run("then x") run("nosuchcmd-x")
   vp.write = w2 local all = table.concat(said)
-  N=N+1 if not all:find("hint: 'nn' is a dialectsh script name here", 1, true) or not all:find("For its value write = nn == 1", 1, true) then bad("hint for a session name", all) end
+  N=N+1
+  if not all:find("hint: 'nn' is a dialectsh script name here", 1, true) or not all:find("For its value write = nn == 1", 1, true) then
+    bad("hint for a session name", all)
+  end
   N=N+1 if select(2, all:gsub("hint:", "")) ~= 1 then bad("no hint for other commands", all) end end
 -- a line that is only a value says once how to see it; a number first is not a command
 for l, w in pairs{["xs.size"]=true, ["xs[0]"]=true, ["xs.sum()"]=true, [": xs.size"]=false, ["n = 1"]=false, ["f(1)"]=false} do N=N+1
-  local ok, code = pcall(fe.promptline, l, names) if not ok or (code:find("__d.probe(", 1, true) ~= nil) ~= w then bad("probe", l, ok and code or code.m) end end
+  local ok, code = pcall(fe.promptline, l, names)
+  if not ok or (code:find("__d.probe(", 1, true) ~= nil) ~= w then
+    bad("probe", l, ok and code or code.m)
+  end
+end
 do local w2, said = vp.write, {} vp.write = function(fd, t, ...) if fd == 2 then said[#said + 1] = t end return w2(fd, t, ...) end
   run("2 + 3") vp.write = w2 local all = table.concat(said)
   N=N+1 if not all:find("hint: for a value write = 2 + 3", 1, true) then bad("hint for a number first", all) end end
@@ -111,12 +196,29 @@ want("destructure","val (a1, b1) = [7, 8]","") want("destructured","= a1 + b1","
 want("keyword name","val end = 3","") want("keyword name used","= end + 1","4")
 -- completion
 local function comp(b) local r=P.complete(S,b,#b+1) local o={} if r then for i,x in ipairs(r.items) do o[i]=x.text end end return o,r end
-local function has(b,w) N=N+1 for _,x in ipairs((comp(b))) do if x==w then return end end bad("complete",("%q"):format(b),"no "..w,table.concat(comp(b)," ",1,math.min(8,#comp(b)))) end
+local function has(b,w)
+  N=N+1
+  for _,x in ipairs((comp(b))) do
+    if x==w then
+      return
+    end
+  end bad("complete",("%q"):format(b),"no "..w,table.concat(comp(b)," ",1,math.min(8,#comp(b))))
+end
 local function hasnt(b,w) N=N+1 for _,x in ipairs((comp(b))) do if x==w then bad("complete",("%q"):format(b),"has "..w) end end end
 run("val ys = [1]") run("val re1 = re { a+ }") run("val mp = [alpha: 1]") run('sql { create table pets (name text, legs integer) }')
 has("ys.","add(") has("ys.joi","joinToString(") has("ys.","size") hasnt("ys.","trim(") has("xs.","trim(") has("xs.","length") has("mp.","alpha") has("mp.","containsKey(") has("re1.","findAll(") has("re { x }.","matches(")
-has("run { ls }.","lines(") has("= ys.","map(") has("= tw","twice") has("val z = tw","twice") has("= pri","println") has("echo ${ys.","size") has("echo ${tw","twice") has("echo $ys","ys") has("= \"abc\".","uppercase(") do local r = P.complete(S, 'ys.joi(", ")', 7) N=N+1 if not (r and r.items[1] and r.items[1].text == "joinToString") then bad("complete", "before (", r and r.items[1] and r.items[1].text) end end hasnt("mp.","alpha(") hasnt("ys.","size(") has("ys.","size") has("= ys.","let(") has("= ys.","windowed(")
-has("= env.HO","HOME") has("= sqlite.","open(") has("val r = sql { select * from p","pets") has("val r = sql { select le","legs") if vp.access("/usr/bin/git","x") or vp.access("/bin/git","x") then has("val t = run { gi","git") else print("skip dsh prompt: completing a command name to git needs git installed") end hasnt('= "ys.',"add") has("for (i in y","ys") has("y","ys")
+has("run { ls }.","lines(") has("= ys.","map(") has("= tw","twice") has("val z = tw","twice") has("= pri","println") has("echo ${ys.","size") has("echo ${tw","twice") has("echo $ys","ys") has("= \"abc\".","uppercase(") do
+  local r = P.complete(S, 'ys.joi(", ")', 7) N=N+1
+  if not (r and r.items[1] and r.items[1].text == "joinToString") then
+    bad("complete", "before (", r and r.items[1] and r.items[1].text)
+  end
+end hasnt("mp.","alpha(") hasnt("ys.","size(") has("ys.","size") has("= ys.","let(") has("= ys.","windowed(")
+has("= env.HO","HOME") has("= sqlite.","open(") has("val r = sql { select * from p","pets") has("val r = sql { select le","legs")
+if vp.access("/usr/bin/git","x") or vp.access("/bin/git","x") then
+  has("val t = run { gi","git")
+else
+  print("skip dsh prompt: completing a command name to git needs git installed")
+end hasnt('= "ys.',"add") has("for (i in y","ys") has("y","ys")
 do local _,r=comp("= env.API") N=N+1 if not r or r.items[1].desc~="(hidden)" then bad("secret shown") end end
 -- spec/16 objects: registered types, lazy prelude objects, a constructor call before '.'
 has("= math.","sqrt(") has("= math.","PI") has("= http.","get(") has("= http.","client(") has('= File(".").',"readText(") has('= File(".").',"name") has('val f = File("a/b").',"parent")
@@ -140,27 +242,64 @@ do local DM=R.need("dsh")
   N=N+1 if not (kw["do"] and kw.when and kw.is and kw.class) then bad("keyword sample: the compiler marks other words now") end
   local _,r=comp("= nn.") local o={} for _,x in ipairs(r.items) do o[x.text:gsub("%($","")]=true end
   for n in pairs(DM.NUMM) do N=N+1 if not o[n] then bad("number method not completed",n) end end
-  local l=DM.newlist() for _,x in ipairs(({comp("= ys.")})[2].items) do if x.desc=="property" then N=N+1 if not pcall(DM.D.get,l,x.text) then bad("list property completed but refused",x.text) end end end
+  local l=DM.newlist()
+  for _,x in ipairs(({comp("= ys.")})[2].items) do
+    if x.desc=="property" then
+      N=N+1
+      if not pcall(DM.D.get,l,x.text) then
+        bad("list property completed but refused",x.text)
+      end
+    end
+  end
   for _,n in ipairs{"size","lastIndex","indices","first","last","isEmpty","length","count"} do if pcall(DM.D.get,l,n) then has("= ys.",n) end end end
 -- startup file: statements and run lines in the session; a bad statement ends only itself
-do local f=io.open("init.dsh","w") f:write('// c\n#!x\nval ivar = 4\nfun ifun(x) {\n  return x + ivar\n}\n= nosuch\nval bad1 = [1].get(4)\necho ran > io\nabbr("gco", "git checkout")\nval after = ifun(1)\n') f:close() P.init(S,"init.dsh")
+do
+  local f=io.open("init.dsh","w") f:write('// c\n#!x\nval ivar = 4\nfun ifun(x) {\n  return x + ivar\n}\n= nosuch\nval bad1 = [1].get(4)\necho ran > io\nabbr("gco", "git checkout")\nval after = ifun(1)\n') f:close() P.init(S,"init.dsh")
   want("init val","= after","5") want("init run line",'= run { cat io }',"ran") N=N+1 if ses.names.bad1 then bad("init: failed val declared") end
   P.init(S,"no-such-init.dsh") N=N+1 if S.st~=0 then bad("init: missing file") end end
 -- abbreviations: first word of a run line, at the cursor
-for b,w in pairs{["gco"]="git checkout",["  gco x"]="  git checkout x",["gcox"]=false,["echo gco"]=false,["val gco = 1"]=false} do N=N+1 local c=b:find("gco",1,true)+3 if b=="gcox" then c=5 end local got=P.expand(S,b,c) or false if got~=w then bad("expand",("%q"):format(b),w,got) end end
+for b,w in pairs{["gco"]="git checkout",["  gco x"]="  git checkout x",["gcox"]=false,["echo gco"]=false,["val gco = 1"]=false} do
+  N=N+1
+  local c=b:find("gco",1,true)+3
+  if b=="gcox" then
+    c=5
+  end
+  local got=P.expand(S,b,c) or false
+  if got~=w then
+    bad("expand",("%q"):format(b),w,got)
+  end
+end
 run('abbr("gco")') N=N+1 if P.expand(S,"gco",4) then bad("abbr erased") end
 N=N+1 if run('abbr("two words", "x")')==0 then bad("abbr name checked") end
 -- history: Up with text typed holds it; starting with it first, this directory first; newest first; one of each
 do local H=R.need("../edit/history") local h=H.open(nil) h.dir="/here"
-  for _,x in ipairs{{"make test","/here"},{"xmake","/here"},{"make all","/else"},{"make test","/else"},{"cmake ..","/else"},{"ls","/here"}} do h:add(x[1],x[2]) end
+  for _,x in ipairs{{"make test","/here"},{"xmake","/here"},{"make all","/else"},{"make test","/else"},{"cmake ..","/else"},{"ls","/here"}} do
+    h:add(x[1],x[2])
+  end
   local o={} for _,x in ipairs(h:matches("make")) do o[#o+1]=x[1].."@"..x[2] end N=N+1
   if table.concat(o,",")~="make test@1,make all@1,xmake@2,cmake ..@2" then bad("history matches",table.concat(o,",")) end
-  N=N+1 local a,at=h:older("make") local b=h:older("?") local c=h:newer() local z=h:newer() if a~="make test" or at~=1 or b~="make all" or c~="make test" or z~="make" then bad("older/newer",a,at,b,c,z) end
+  N=N+1
+  local a,at=h:older("make")
+  local b=h:older("?")
+  local c=h:newer()
+  local z=h:newer()
+  if a~="make test" or at~=1 or b~="make all" or c~="make test" or z~="make" then
+    bad("older/newer",a,at,b,c,z)
+  end
   h:reset() N=N+1 if h:older("")~="ls" or h:older("")~="cmake .." then bad("empty line: newest first") end end
 -- never raises
 math.randomseed(3) local ch={"val ","= ","xs",".","(",")","{","}","[","]","\"","${","$","run {","sql {"," ","\n","1","+","=","ys","re {","'"}
 for k=1,3000 do local t={} for i=1,math.random(10) do t[i]=ch[math.random(#ch)] end local x=table.concat(t) local c=math.random(1,#x+1) N=N+2
-  local ok,r=pcall(P.spans,S,x,c) if not ok then bad("spans",("%q"):format(x),r) break end for _,sp in ipairs(r) do if sp[2]<1 or sp[3]>#x or sp[2]>sp[3] then bad("span",("%q"):format(x),sp[1],sp[2],sp[3]) end end
+  local ok,r=pcall(P.spans,S,x,c)
+  if not ok then
+    bad("spans",("%q"):format(x),r)
+    break
+  end
+  for _,sp in ipairs(r) do
+    if sp[2]<1 or sp[3]>#x or sp[2]>sp[3] then
+      bad("span",("%q"):format(x),sp[1],sp[2],sp[3])
+    end
+  end
   ok,r=pcall(P.complete,S,x,c) if not ok then bad("complete",("%q"):format(x),r) break end end
 d.println=pl
 print((BAD==0 and "ok" or "BAD").." dsh prompt "..N.." checks, "..BAD.." bad")

@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: MIT
+# Known gaps of the python frontend against CPython 3.13 in syntax.sh: NAME REASON
+control/control_with one with statement of more than 20 context managers: CPython's "too many statically nested blocks", not checked here

@@ -1,0 +1,17 @@
+é 'a\r\n' ['á\n', 'b']
+['éa', 'á', 'b']
+'éa' '\r\ná\nb'
+é 'a\r\n' ['á\n', 'b']
+['éa', 'á', 'b']
+'éa' '\r\ná\nb'
+é 'a\r\n' ['á\n', 'b']
+['éa', 'á', 'b']
+'éa' '\r\ná\nb'
+b'\xe9t\xe9'
+b'\xc3\xa9t\xc3\xa9'
+search my_utf
+True my_utf True
+é
+unregistered
+True
+šť

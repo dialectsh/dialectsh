@@ -1,0 +1,4 @@
+['<module>', 'fail']
+ValueError: bad ['ValueError: bad\n']
+True
+NoneType: None

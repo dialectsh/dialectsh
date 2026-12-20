@@ -1,0 +1,16 @@
+CompletedProcess(args=['printf', '%s', 'a b'], returncode=0, stdout=b'a b', stderr=b'')
+CompletedProcess(args="printf 'a\\r\\nb'; printf error >&2", returncode=0, stdout='a\nb', stderr='error')
+hé
+b'/:ok'
+(7, 'hello\nerr')
+['hi']
+143 0
+x "" "a b" a\"b "c d\\" a\\\"
+Command 'printf out; printf err >&2; exit 5' returned non-zero exit status 5. printf out; printf err >&2; exit 5 5 b'out' b'out' b'err'
+Command 'printf out; printf err >&2; exit 5' returned non-zero exit status 5. printf out; printf err >&2; exit 5 5 b'out' b'out' b'err'
+2 /no/such/dsh-program
+b'ok\n'
+-15
+(1, 'echo failed; exit 1') b'failed\n' None
+stdout and stderr arguments may not be used with capture_output.
+stdin and input arguments may not both be used.

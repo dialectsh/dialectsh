@@ -9,8 +9,14 @@ local sub, find = string.sub, string.find
 local match = string.match
 local RUN = require("run")
 local M = {}
-local KEY = {} for w in ("BEGIN END BEGINFILE ENDFILE if else while for do in break continue next nextfile exit return delete function func getline print printf"):gmatch("%S+") do KEY[w] = true end
-local BUILTIN = {} for w in ("length substr index split sub gsub match sprintf tolower toupper int sqrt exp log sin cos atan2 rand srand system close fflush and or xor compl lshift rshift mktime strftime strtonum systime NR NF FS OFS RS ORS FILENAME FNR SUBSEP RSTART RLENGTH ENVIRON ARGC ARGV CONVFMT OFMT"):gmatch("%S+") do BUILTIN[w] = true end
+local KEY = {}
+for w in ("BEGIN END BEGINFILE ENDFILE if else while for do in break continue next nextfile exit return delete function func getline print printf"):gmatch("%S+") do
+  KEY[w] = true
+end
+local BUILTIN = {}
+for w in ("length substr index split sub gsub match sprintf tolower toupper int sqrt exp log sin cos atan2 rand srand system close fflush and or xor compl lshift rshift mktime strftime strtonum systime NR NF FS OFS RS ORS FILENAME FNR SUBSEP RSTART RLENGTH ENVIRON ARGC ARGV CONVFMT OFMT"):gmatch("%S+") do
+  BUILTIN[w] = true
+end
 -- the names an awk program sets itself (x = …, x++, for (x in a), getline x, a[…], a function's parameters): awk's own
 local function awkown(text)
   local own = {}
@@ -48,11 +54,22 @@ M.block = {args = true, named = {map = true, check = notvar}, methods = RUN.METH
           if d == "\\" then q = q + 2 elseif d == '"' then break else q = q + 1 end end
         span("string", p, q) p = q + 1
       elseif c == "\\" then p = p + 2
-      elseif c == "/" and find(sub(src, b.open, p - 1), "[%(,~!&|{};=\n%s]%s*$") and not find(sub(src, b.open, p - 1), "[%w_%)%]$]%s+$") and not find(sub(src, b.open, p - 1), "[%w_%)%]]%s*[%+%-][%+%-]%s*$") then   -- x++ / 2 divides
+    elseif c == "/" and find(sub(src, b.open, p - 1), "[%(,~!&|{};=\n%s]%s*$") and not find(sub(src, b.open, p - 1),
+        "[%w_%)%]$]%s+$") and not find(sub(src, b.open, p - 1), "[%w_%)%]]%s*[%+%-][%+%-]%s*$") then
+      -- x++ / 2 divides
         local q = p + 1                           -- a regex: after an operator or at the start (awk's own rule, roughly)
         while true do local d = sub(src, q, q)
           if d == "" or d == "\n" then q = nil break end
-          if d == "\\" then q = q + 2 elseif d == "[" then local e = find(src, "]", q + 2, true) q = e and e + 1 or q + 1 elseif d == "/" then break else q = q + 1 end end
+          if d == "\\" then
+            q = q + 2
+          elseif d == "[" then
+            local e = find(src, "]", q + 2, true) q = e and e + 1 or q + 1
+          elseif d == "/" then
+            break
+          else
+            q = q + 1
+          end
+        end
         if q then span("pattern", p, q) end
         p = q and q + 1 or p + 1                  -- no closing / on the line: a division after all
       elseif c == "#" then local e = find(src, "\n", p, true) or #src + 1 span("comment", p, e - 1) p = e
@@ -65,7 +82,10 @@ M.block = {args = true, named = {map = true, check = notvar}, methods = RUN.METH
     local text = b.fence and sub(src, b.fence.a, b.fence.z) or sub(src, b.open + 1, p - 1)
     local own, strays = awkown(text), {}
     for _, u in ipairs(names) do if not own[u.n] then strays[#strays + 1] = {n = u.n, at = u.at, code = "A2", awk = true,
-      hint = u.n .. " in awk { } is awk's own variable (empty unless the program sets it), not the script's " .. u.n .. "; give it to awk: awk(" .. u.n .. " = " .. u.n .. ") { … }"} end end
+      hint = u.n .. " in awk { } is awk's own variable (empty unless the program sets it), not the script's " .. u.n .. "; give it to awk: awk(" .. u.n
+          .. " = " .. u.n .. ") { … }"}
+    end
+  end
     if b.fence then return {text = text, line = C.lineof(b.open), strays = strays}, b.fence.e + 1 end
     if C.span then C.span("awk", b.open + 1, p - 1) end
     return {text = text, line = C.lineof(b.open), strays = strays}, p + 1 end,

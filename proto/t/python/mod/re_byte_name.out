@@ -1,0 +1,2 @@
+bad character in group name '\xc3\xa9' 4
+bad character in group name 'a\xff' 4

@@ -44,7 +44,8 @@ local function expand(t, f)
     local x = t[i]
     if type(x) == "table" and x.t == "spread" then
       if type(x.v) ~= "table" or x.v.t ~= "list" then
-        fail("nu::shell::cannot_spread_as_list", "Not a list", "cannot spread value", "Only lists can be spread inside lists and command calls. Try converting the value to a list before spreading.")
+        fail("nu::shell::cannot_spread_as_list", "Not a list", "cannot spread value",
+            "Only lists can be spread inside lists and command calls. Try converting the value to a list before spreading.")
       end
       for j = 1, #x.v do n = n + 1 o[n] = f and f(x.v[j]) or x.v[j] end
     else n = n + 1 o[n] = f and f(x) or x end
@@ -56,10 +57,13 @@ function N.listsp(t) return N.list(expand(t)) end
 function N.argstr(v)
   v = N.val(v)
   if type(v) == "table" and v.t == "list" then
-    fail("nu::shell::cannot_pass_list_to_external", "Lists are not automatically spread when calling external commands", "Spread operator (...) is necessary to spread lists",
+    fail("nu::shell::cannot_pass_list_to_external", "Lists are not automatically spread when calling external commands",
+        "Spread operator (...) is necessary to spread lists",
       "Either convert the list to a string or use the spread operator, like so: ...$list")
   end
-  if type(v) == "table" and (v.t == "rec" or v.t == "closure") then fail("nu::shell::cant_convert", "Can't convert to string.", "can't convert "..N.describe(v).." to string") end
+  if type(v) == "table" and (v.t == "rec" or v.t == "closure") then
+    fail("nu::shell::cant_convert", "Can't convert to string.", "can't convert "..N.describe(v).." to string")
+  end
   return N.to_str(v)
 end
 function N.argv(t)
@@ -80,7 +84,8 @@ function N.recmk(pairs_)
   local r = rec()
   for _, p in ipairs(pairs_) do
     if r.v[p[1]] ~= nil then
-      fail("nu::shell::column_defined_twice", "Record field or table column used twice: "..p[1], "field redefined here", "A record literal can't contain the same key twice, including keys from spread records.")
+      fail("nu::shell::column_defined_twice", "Record field or table column used twice: "..p[1], "field redefined here",
+          "A record literal can't contain the same key twice, including keys from spread records.")
     end
     rset(r, p[1], p[2])
   end
@@ -95,7 +100,11 @@ function N.tablemk(cols, rows)
   return o
 end
 function N.range(from, step, to, excl)
-  for _, x in ipairs({from or 0, step or 0, to or 0}) do if type(x) ~= "number" then fail("nu::shell::cant_convert", "Can't convert to int.", "can't convert "..N.typeof(x).." to int") end end
+  for _, x in ipairs({from or 0, step or 0, to or 0}) do
+    if type(x) ~= "number" then
+      fail("nu::shell::cant_convert", "Can't convert to int.", "can't convert "..N.typeof(x).." to int")
+    end
+  end
   -- `a..next..end`: a step of zero, or one that moves away from the end, has no values (nu refuses it when it is made)
   if step ~= nil then
     local inc = step - (from or 0)
@@ -118,7 +127,9 @@ local function hooked(S, c, a, f, kind)
   if #R.hooks == 0 then return end
   local name = c.name
   local argv = {name}
-  for i = 1, #a do local x = a[i] argv[#argv + 1] = type(x) == "table" and (x.t == "closure" and "{closure}" or x.t == "glob" and x.p or N.to_nuon(x)) or N.to_str(x) end
+  for i = 1, #a do
+    local x = a[i] argv[#argv + 1] = type(x) == "table" and (x.t == "closure" and "{closure}" or x.t == "glob" and x.p or N.to_nuon(x)) or N.to_str(x)
+  end
   -- a hidden flag ("\0scope", "\0par") is the parser's own data for the command, not an argument the policy sees
   if type(f) == "table" then
     for k, x in pairs(f) do
@@ -145,7 +156,8 @@ local function bytesin(c, inp)
   local n = c.name
   if NOBYTES[n] or (inp.asstring and n == "chunks") then
     N.drain(inp)
-    fail("nu::shell::only_supports_this_input_type", "Input type not supported.", "only record or list input data is supported", nil, {{"input_type", "string"}})
+    fail("nu::shell::only_supports_this_input_type", "Input type not supported.", "only record or list input data is supported", nil, {{"input_type",
+        "string"}})
   end
   if n == "flatten" then local v = N.val(inp) if type(v) == "string" then return list({v}) end return v end
   -- Byte consumers need the entire payload, including a final LF or CRLF.
@@ -293,7 +305,9 @@ function N.call(S, c, inp, a, f, o)
     if c.name == "compact" then return N.val(inp) end
     inp = bytesin(c, inp)
   end
-  if c.norange and type(inp) == "table" and inp.t == "range" then fail("nu::shell::only_supports_this_input_type", "Input type not supported.", "input type: range") end
+  if c.norange and type(inp) == "table" and inp.t == "range" then
+    fail("nu::shell::only_supports_this_input_type", "Input type not supported.", "input type: range")
+  end
   if ins == "list" then inp = N.collect(N.val(inp)) elseif ins == "value" then inp = N.val(inp) end
   return c.fn(S, inp, a, f, o)
 end
@@ -373,7 +387,8 @@ function N.runmain(S, D, helps)
     if next(byflag) then u[#u + 1] = "{flags}" end
     for _, p in ipairs(posp) do u[#u + 1] = p.opt and "("..p.name..")" or "<"..p.name..">" end
     if rest then u[#u + 1] = "...("..rest.name..")" end
-    fail("nu::parser::missing_positional", "Missing required positional argument.", "missing "..miss.name, "Usage: "..table.concat(u, " ").." . Use `--help` for more information.")
+    fail("nu::parser::missing_positional", "Missing required positional argument.", "missing "..miss.name, "Usage: "..table.concat(u,
+        " ").." . Use `--help` for more information.")
   end
   return N.calluser(S, d, NULL, pos, flags)
 end

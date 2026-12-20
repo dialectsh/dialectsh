@@ -1,0 +1,4 @@
+True hello udp None INFO net
+b'<156>net: disk 91%\x00'
+14 warning
+True b'<11>app: boom\x00'

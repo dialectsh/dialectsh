@@ -1,0 +1,5 @@
+https://host/
+('a@b', 'host') ('host', 8)
+('/a', ['x', 'y']) ('x', 'a=b')
+('a?b', 'c')
+DeprecationWarning

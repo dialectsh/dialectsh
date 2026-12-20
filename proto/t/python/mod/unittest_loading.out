@@ -1,0 +1,10 @@
+['test_other', 'test_selected', 'test_skipped']
+3
+1
+1 ['selected', 'down', 'second', 'first']
+test_selected (__main__.TestLifecycle.test_selected) ... ok
+
+----------------------------------------------------------------------
+Ran 1 test in Xs
+
+OK

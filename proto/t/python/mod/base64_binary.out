@@ -1,0 +1,16 @@
+b'FBFF68656C6C6F0000' b'\xfb\xffhello\x00\x00'
+b'7P7WQZLMNRXQAAA=' b'\xfb\xffhello\x00\x00'
+b'VFVMGPBCDHNG000=' b'\xfb\xffhello\x00\x00'
+b'+/9oZWxsbwAA' b'\xfb\xffhello\x00\x00'
+b'-_9oZWxsbwAA' b'\xfb\xffhello\x00\x00'
+b'qu:>@Ci""i!!' b'\xfb\xffhello\x00\x00'
+b'`~PTVY;11;00' b'\xfb\xffhello\x00\x00'
+b'+/9oZWxsbwAA+/9oZWxsbwAA+/9oZWxsbwAA+/9oZWxsbwAA+/9oZWxsbwAA+/9oZWxsbwAA+/9o\nZWxsbwAA\n' b'\xfb\xffhello\x00\x00'
+b'\xfb\xffhello\x00\x00'
+Only base64 data is allowed
+b'<~zy~>'
+Invalid base64-encoded string: number of data characters (1) cannot be 1 more than a multiple of 4
+Excess padding not allowed
+Only base64 data is allowed
+Excess data after padding
+Excess padding not allowed

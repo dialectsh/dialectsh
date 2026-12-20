@@ -9,7 +9,12 @@ return function(M)
   local BYTES = {__name = "Bytes"}
   local function new(s) return setmetatable({s = s}, BYTES) end
   local function isb(x) return getmetatable(x) == BYTES end
-  local function want(x, what) if not isb(x) then fail(what .. " takes Bytes, not " .. kind(x) .. (type(x) == "string" and "; for text write s.toBytes()" or "")) end return x.s end
+  local function want(x, what)
+    if not isb(x) then
+      fail(what .. " takes Bytes, not " .. kind(x) .. (type(x) == "string" and "; for text write s.toBytes()" or ""))
+    end
+    return x.s
+  end
   local m = {}
   -- slice(r): the bytes at the range's indexes in its order, as a list's slice takes them (a step, downTo too)
   function m.slice(b, r)
@@ -50,11 +55,15 @@ return function(M)
   function m.gunzip(b, ...) return M.ext("dfile").unpack(b, "gzip", ...) end
   M.register(BYTES, {name = "Bytes", m = m, get = {size = function(b) return #b.s end},
     opts = {zstd = {"level", "ultra"}, gzip = {"level"}, unzstd = {"maxSize", "maxWindow"}, gunzip = {"maxSize"}},
-    arity = {slice = 1, indexOf = 1, startsWith = 1, toList = 0, toHex = 0, toBase64 = 0, toBase64Url = 0, crc32 = 0, md5 = 0, sha1 = 0, sha256 = 0, sha512 = 0, equalsConstantTime = 1, toText = 0, isZstd = 0, isGzip = 0},
+    arity = {slice = 1, indexOf = 1, startsWith = 1, toList = 0, toHex = 0, toBase64 = 0, toBase64Url = 0, crc32 = 0, md5 = 0, sha1 = 0, sha256 = 0,
+        sha512 = 0, equalsConstantTime = 1, toText = 0, isZstd = 0, isGzip = 0},
     str = function(b) return "Bytes(size=" .. #b.s .. ")" end,
     idx = function(b, i) if not isint(i) then fail("a Bytes index is an integer, not " .. kind(i)) end
       local n = #b.s if i < 0 or i >= n then fail("index " .. i .. " is out of range (size " .. n .. ")") end return byte(b.s, i + 1) end,
-    add = function(a, x) if not isb(x) then fail("'+' joins Bytes with Bytes, not " .. kind(x) .. (type(x) == "string" and "; write s.toBytes(), or b.toText() + s for text" or "")) end
+    add = function(a, x)
+      if not isb(x) then
+        fail("'+' joins Bytes with Bytes, not " .. kind(x) .. (type(x) == "string" and "; write s.toBytes(), or b.toText() + s for text" or ""))
+      end
       M.room(#a.s + #x.s, "+") return new(a.s .. x.s) end,
     eq = function(a, x) return a.s == x.s end,
     noarg = "Bytes is not a command argument; write b.toText() for its text, or give it to the command's input: run { … }.input(b)",

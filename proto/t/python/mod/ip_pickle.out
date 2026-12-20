@@ -1,0 +1,3 @@
+IPv6Address ::1%lo True
+IPv4Network 10.0.0.0/8 True
+IPv6Interface ::1/32 True

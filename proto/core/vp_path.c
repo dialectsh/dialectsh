@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // vp_path.c - where a path leads, for core/vp.c's opening under a policy: vp_fdpath (the path a descriptor names),
 // vp_orec (the open record: the file held open, or its directory and last name) and vp_lexreal (where a path that
-// does not resolve would lead). MIT
+// does not resolve would lead); for core/vp.c's helper threads, vp_closefds and vp_proctid. MIT
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -9,7 +9,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include "vp_int.h"
 // a full buffer may be a path cut short: ENAMETOOLONG
 int vp_fdpath(int fd, char *b) {
@@ -187,4 +189,30 @@ int vp_lexreal(int at, const char *p, char *out) {
     strcpy(cur, "/");
   strcpy(out, cur);
   return 0;
+}
+// close lo..hi in this thread's table. close_range may be refused (a seccomp filter) or refuse ~0 as its end (gVisor
+// 2024: EINVAL): then one at a time, up to the descriptor limit. A helper thread that unshared its table and kept a
+// copy of a pipe's write end would hold the pipe open: a $( ) would never see its end
+void vp_closefds(unsigned lo, unsigned hi) {
+  if (!syscall(SYS_close_range, lo, hi, 0u))
+    return;
+  if (hi > (unsigned)INT_MAX && !syscall(SYS_close_range, lo, (unsigned)INT_MAX, 0u))
+    return;
+  struct rlimit r;
+  unsigned top = !getrlimit(RLIMIT_NOFILE, &r) && r.rlim_cur < (1u << 20) ? (unsigned)r.rlim_cur : (1u << 20);
+  for (unsigned i = lo; i <= hi && i < top; i++)
+    close((int)i);
+}
+// this thread's id as /proc names it: a /proc mounted for another pid namespace (bwrap --unshare-pid without --proc,
+// nsjail without its own) numbers threads its own way, and gettid's number is not there
+pid_t vp_proctid(void) {
+  char l[64];
+  ssize_t n = readlink("/proc/thread-self", l, sizeof l - 1);
+  if (n > 0) {
+    l[n] = 0;
+    const char *t = strstr(l, "/task/");
+    if (t && atoi(t + 6) > 0)
+      return atoi(t + 6);
+  }
+  return (pid_t)syscall(SYS_gettid);
 }

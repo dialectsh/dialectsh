@@ -1,0 +1,7 @@
+[IPv4Network('10.0.0.0/29'), IPv4Network('10.0.0.12/30')]
+[IPv4Network('10.0.0.0/28'), IPv4Network('10.0.0.16/32')]
+[IPv6Network('::1/128'), IPv6Network('::2/127'), IPv6Network('::4/126')]
+b'\x00\x00\x01\x00' 255
+deferred
+[IPv6Network('2001::%eth0/96')]
+[(IPv4Address('10.0.0.1'), IPv4Address('10.0.0.2')), (IPv4Address('10.0.0.4'), IPv4Address('10.0.0.4'))]

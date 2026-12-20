@@ -426,7 +426,9 @@ end
 -- types = (spec/16 §15.3): a list in column order, or a map from column name to type ------------------------------
 local NAMES = "int float bool string bytes filesize duration datetime any"
 local function tyname(t, where)
-  if not S.TYPES[t] then fail("coltype", where .. ": unknown type " .. (type(t) == "string" and "'" .. t .. "'" or tostring(t)) .. "; the types are " .. NAMES) end
+  if not S.TYPES[t] then
+    fail("coltype", where .. ": unknown type " .. (type(t) == "string" and "'" .. t .. "'" or tostring(t)) .. "; the types are " .. NAMES)
+  end
   return t
 end
 -- -> types[j] for every column: the given type, else dflt
@@ -494,7 +496,15 @@ end
 
 -- the SQLite cursor (spec/16 §15.8): the rows of the text's last statement, n a pull ------------------------------
 -- What a typed column takes from SQLite (dsh's forms; opts.conv[type] replaces one: fn(v, isblob) -> cell or nil, why)
-local function whole(v) if mtype(v) == "integer" then return v end if mtype(v) == "float" and v == floor(v) and v >= -2^63 and v < 2^63 then return math.tointeger(v) end return nil end
+local function whole(v)
+  if mtype(v) == "integer" then
+    return v
+  end
+  if mtype(v) == "float" and v == floor(v) and v >= -2^63 and v < 2^63 then
+    return math.tointeger(v)
+  end
+  return nil
+end
 local FROMSQL = {
   int = function(v) return whole(v) end,
   float = function(v) if type(v) == "number" then return v + 0.0 end return nil end,
@@ -507,7 +517,13 @@ local FROMSQL = {
   datetime = function(v, blob) if blob then return nil end return M.parsedate(v) end,
 }
 M.FROMSQL = FROMSQL
-local function sqlkind(v, blob) if blob then return "a BLOB" end local t = mtype(v) return t == "integer" and "an INTEGER" or t == "float" and "a REAL" or "a TEXT" end
+local function sqlkind(v, blob)
+  if blob then
+    return "a BLOB"
+  end
+  local t = mtype(v)
+  return t == "integer" and "an INTEGER" or t == "float" and "a REAL" or "a TEXT"
+end
 local function shown(v) local s = tostring(v) if #s > 40 then s = s:sub(1, 40) .. "…" end return s end
 function M.sqlcursor(h, sql, params, np, opts)
   opts = opts or {}
@@ -541,10 +557,12 @@ function M.sqlcursor(h, sql, params, np, opts)
           if f then
             local x = f(v, blob)
             if x == nil then
-              local m = "sql: row " .. (row - 1) .. ", column " .. cols[j] .. ": " .. sqlkind(v, blob) .. " value (" .. (blob and #v .. " bytes" or shown(v)) .. ") is not " .. (ty[j] == "int" and "an int" or "a " .. ty[j])
+              local m = "sql: row " .. (row - 1) .. ", column " .. cols[j] .. ": " .. sqlkind(v, blob) .. " value (" .. (blob and #v
+                  .. " bytes" or shown(v)) .. ") is not " .. (ty[j] == "int" and "an int" or "a " .. ty[j])
               -- a date-time text with no offset (SQLite's CURRENT_TIMESTAMP, datetime('now')): name the fix if it is UTC
               if ty[j] == "datetime" and not blob and M.parsedate(v, true) then
-                m = m .. " (it has no offset; if it is UTC, as SQLite's CURRENT_TIMESTAMP writes it, add one in the query: select " .. cols[j] .. " || 'Z' as " .. cols[j] .. ")"
+                m = m .. " (it has no offset; if it is UTC, as SQLite's CURRENT_TIMESTAMP writes it, add one in the query: select " .. cols[j]
+                    .. " || 'Z' as " .. cols[j] .. ")"
               end
               fail("celltype", m)
             end
@@ -568,7 +586,8 @@ end
 -- One transaction (a savepoint inside one already open), one prepared statement; the table is made on the first
 -- rows (or at the end), so an any column can be declared from them. sink:add(chunk), sink:finish() -> rows written,
 -- sink:close() (rolls back what was not finished; never raises). Level 3 feeds it in several calls.
-local DECL = {int = "INTEGER", float = "REAL", bool = "BOOLEAN", string = "TEXT", bytes = "BLOB", filesize = "INTEGER", duration = "REAL", datetime = "DATETIME"}
+local DECL = {int = "INTEGER", float = "REAL", bool = "BOOLEAN", string = "TEXT", bytes = "BLOB", filesize = "INTEGER", duration = "REAL",
+    datetime = "DATETIME"}
 M.DECL = DECL
 local function quote(id) return '"' .. id:gsub('"', '""') .. '"' end
 M.quote = quote
@@ -596,7 +615,17 @@ local function anydecl(v)
   if t == "boolean" then return "BOOLEAN" elseif t == "string" then return "TEXT" end
   if t == "number" then return mtype(v) == "integer" and "INTEGER" or "REAL" end
   local k = v.t
-  if k == "rec" or k == "list" then return "JSONB" elseif k == "bin" then return "BLOB" elseif k == "fs" then return "INTEGER" elseif k == "dur" then return "REAL" elseif k == "date" then return "DATETIME" end
+  if k == "rec" or k == "list" then
+    return "JSONB"
+  elseif k == "bin" then
+    return "BLOB"
+  elseif k == "fs" then
+    return "INTEGER"
+  elseif k == "dur" then
+    return "REAL"
+  elseif k == "date" then
+    return "DATETIME"
+  end
   return ""
 end
 local function run(h, sql) local names, e = h:exec(sql, {}, 0) if not names then fail("sql", "sql: " .. tostring(e)) end end
@@ -604,13 +633,17 @@ local function run(h, sql) local names, e = h:exec(sql, {}, 0) if not names then
 function M.sqlsink(h, name, schema, opts)
   opts = opts or {}
   local ife = opts.ifExists or "fail"
-  if ife ~= "fail" and ife ~= "replace" and ife ~= "append" then fail("arg", "toSqlite: ifExists is \"fail\", \"replace\" or \"append\", not " .. tostring(ife)) end
+  if ife ~= "fail" and ife ~= "replace" and ife ~= "append" then
+    fail("arg", "toSqlite: ifExists is \"fail\", \"replace\" or \"append\", not " .. tostring(ife))
+  end
   if type(name) ~= "string" or name == "" then fail("arg", "toSqlite: the table name is a non-empty string") end
   if name:find("\0", 1, true) then fail("arg", "toSqlite: the table name holds a NUL byte") end
   local w, low = schema.n, {}
   for j = 1, w do
     local l = schema.cols[j]:lower()
-    if low[l] then fail("sqlcol", "toSqlite: the columns '" .. low[l] .. "' and '" .. schema.cols[j] .. "' are one name to SQLite, which ignores case; rename one") end
+    if low[l] then
+      fail("sqlcol", "toSqlite: the columns '" .. low[l] .. "' and '" .. schema.cols[j] .. "' are one name to SQLite, which ignores case; rename one")
+    end
     low[l] = schema.cols[j]
   end
   local conv, decl = {}, {}
@@ -649,7 +682,8 @@ function M.sqlsink(h, name, schema, opts)
     local qs, ph = {}, {}
     for j = 1, w do qs[j] = quote(schema.cols[j]) ph[j] = "?" end
     local e
-    st, e = h:prepare(w == 0 and "INSERT INTO " .. qn .. " DEFAULT VALUES" or "INSERT INTO " .. qn .. " (" .. concat(qs, ", ") .. ") VALUES (" .. concat(ph, ", ") .. ")")
+    st, e = h:prepare(w == 0 and "INSERT INTO " .. qn .. " DEFAULT VALUES" or "INSERT INTO " .. qn .. " (" .. concat(qs, ", ") .. ") VALUES ("
+        .. concat(ph, ", ") .. ")")
     if not st then fail("sql", "sql: " .. tostring(e)) end
   end
   function sink.close()
@@ -674,12 +708,19 @@ function M.sqlsink(h, name, schema, opts)
         if v == S.MISSING then v = nil end
         local ad = anyd[j]
         if ad and ad ~= "" and v ~= nil then local d2 = anydecl(v)
-          if d2 ~= ad and not (ad == "INTEGER" and d2 == "REAL") and not (ad == "BOOLEAN" and d2 == "INTEGER") and not (ad == "REAL" and d2 == "INTEGER" and v <= 9007199254740992 and v >= -9007199254740992) then
-            fail("cellsql", "toSqlite: row " .. sink.n .. ", column " .. s.cols[j] .. ": " .. (d2 == "" and "this value" or "a " .. d2 .. " value") .. " in a column whose first rows made it " .. ad .. ", which SQLite would convert; give the column one kind first (update(\"" .. s.cols[j] .. "\") { … })") end end
+          if d2 ~= ad and not (ad == "INTEGER" and d2 == "REAL") and not (ad == "BOOLEAN" and d2 == "INTEGER") and not (ad == "REAL" and d2 == "INTEGER"
+              and v <= 9007199254740992 and v >= -9007199254740992) then
+            fail("cellsql", "toSqlite: row " .. sink.n .. ", column " .. s.cols[j] .. ": " .. (d2 == "" and "this value" or "a " .. d2 .. " value")
+                .. " in a column whose first rows made it " .. ad .. ", which SQLite would convert; give the column one kind first (update(\""
+                .. s.cols[j] .. "\") { … })")
+          end
+        end
         local b = false
         if v ~= nil and conv[j] then
           local ok, x, isb = pcall(conv[j], v)
-          if not ok then fail("cellsql", "toSqlite: row " .. sink.n .. ", column " .. s.cols[j] .. ": " .. S.errmsg(type(x) == "table" and (x.msg or x.m) or x)) end
+          if not ok then
+            fail("cellsql", "toSqlite: row " .. sink.n .. ", column " .. s.cols[j] .. ": " .. S.errmsg(type(x) == "table" and (x.msg or x.m) or x))
+          end
           v, b = x, isb
         end
         vals[j] = v mask[j] = b and "b" or "."

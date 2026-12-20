@@ -1,0 +1,7 @@
+201/2
+2/3
+Invalid literal for Fraction: '_3'
+Invalid literal for Fraction: '2__3'
+Invalid literal for Fraction: '4._3'
+Invalid literal for Fraction: '5e_2'
+Invalid literal for Fraction: '1_/2'

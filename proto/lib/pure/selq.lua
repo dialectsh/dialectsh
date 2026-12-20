@@ -30,7 +30,10 @@ function Q.parse(text)
       local a, z = find(text, '^[^"\\%z\1-\31$]+', q) if a then o[#o + 1] = sub(text, a, z) q = z + 1 end
       local c = sub(text, q, q)
       if c == '"' then p = q + 1 return table.concat(o) end
-      if c == "$" then if sub(text, q + 1, q + 1) == "{" then fail("\"${\" inside a query string: a hole stands alone (.${x}, == ${x}), not inside quotes", q) end o[#o + 1] = "$" q = q + 1
+      if c == "$" then
+        if sub(text, q + 1, q + 1) == "{" then
+          fail("\"${\" inside a query string: a hole stands alone (.${x}, == ${x}), not inside quotes", q)
+        end o[#o + 1] = "$" q = q + 1
       elseif c == "\\" then local e = sub(text, q + 1, q + 1)
         local map = {b = "\b", f = "\f", n = "\n", r = "\r", t = "\t", ['"'] = '"', ["\\"] = "\\", ["/"] = "/"}
         if map[e] then o[#o + 1] = map[e] q = q + 2
@@ -61,7 +64,9 @@ function Q.parse(text)
     while true do
       local c = sub(text, p, p)
       if c == "." then
-        if sub(text, p + 1, p + 1) == "." then fail("'..' is not allowed in a filter operand: an operand is a single path (it.a.b, it.@x, it.x.text(), it[0])") end
+        if sub(text, p + 1, p + 1) == "." then
+          fail("'..' is not allowed in a filter operand: an operand is a single path (it.a.b, it.@x, it.x.text(), it[0])")
+        end
         p = p + 1
         local c2 = sub(text, p, p)
         if c2 == "@" then p = p + 1 local n = name() if not n then fail("an attribute name expected after .@") end steps[#steps + 1] = {k = "attr", name = n}
@@ -73,7 +78,12 @@ function Q.parse(text)
         local st
         if c2 == '"' then st = {k = "key", key = str()}
         elseif c2 == "$" and sub(text, p + 1, p + 1) == "{" then st = {k = "sub", t = "hole", n = hole()}
-        else local i = int() if not i then fail("an operand takes [index], [\"key\"] or [${…}] only: an operand is a single path") end st = {k = "sub", t = "idx", i = i} end
+      else
+        local i = int()
+        if not i then
+          fail("an operand takes [index], [\"key\"] or [${…}] only: an operand is a single path")
+        end st = {k = "sub", t = "idx", i = i}
+      end
         ws() if sub(text, p, p) ~= "]" then fail("']' expected (an operand takes [index], [\"key\"] or [${…}] only)") end p = p + 1
         steps[#steps + 1] = st
       else return steps end end end
@@ -133,14 +143,26 @@ function Q.parse(text)
     local c = sub(text, p, p)
     local st
     if c == "]" then st = {k = "sub", t = "every"}
-    elseif c == "?" then p = p + 1 depth = depth + 1 if depth > 64 then fail("filters nested too deep") end st = {k = "sub", t = "filter", c = cond()} depth = depth - 1
+  elseif c == "?" then
+    p = p + 1 depth = depth + 1
+    if depth > 64 then
+      fail("filters nested too deep")
+    end st = {k = "sub", t = "filter", c = cond()} depth = depth - 1
     elseif c == '"' then st = {k = "sub", t = "str", s = str()}
     elseif c == "$" and sub(text, p + 1, p + 1) == "{" then st = {k = "sub", t = "hole", n = hole()}
     else
       local a = int() ws()
       if sub(text, p, p) == ":" then p = p + 1 ws()
         local b = int() ws() local s
-        if sub(text, p, p) == ":" then p = p + 1 ws() s = int() if not s then fail("a slice step is an integer") end if s == 0 then fail("a slice step cannot be 0") end end
+        if sub(text, p, p) == ":" then
+          p = p + 1 ws() s = int()
+          if not s then
+            fail("a slice step is an integer")
+          end
+          if s == 0 then
+            fail("a slice step cannot be 0")
+          end
+        end
         st = {k = "sub", t = "slice", a = a, b = b, s = s or 1}
       elseif a then st = {k = "sub", t = "idx", i = a}
       else fail("inside [ ]: an index, a slice a:b, a \"key\", ${…}, ?filter or nothing") end end

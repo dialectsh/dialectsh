@@ -26,10 +26,21 @@ return function(M)
     local q = CACHE[text]
     if q then return q end
     local ok, r = pcall(SQ.parse, text)
-    if not ok then if type(r) == "table" and r.m then M.pfail("sel", "sel: " .. r.m .. " (at offset " .. (r.pos - 1) .. " of " .. text:gsub("%z(%d+)", "%1") .. ")") end error(r, 0) end
+    if not ok then
+      if type(r) == "table" and r.m then
+        M.pfail("sel", "sel: " .. r.m .. " (at offset " .. (r.pos - 1) .. " of " .. text:gsub("%z(%d+)", "%1") .. ")")
+      end error(r, 0)
+    end
     CACHE[text] = r return r end
   -- (trimmed with two scans: "^%s*(.-)%s*$" retries the end at every space of a long inner run)
-  local function shown(q) local t = q.text:gsub("%${%z(%d+)}", "${…}") local a = t:find("%S") if not a then return "" end return t:sub(a, (t:find("%S%s*$"))) end
+  local function shown(q)
+    local t = q.text:gsub("%${%z(%d+)}", "${…}")
+    local a = t:find("%S")
+    if not a then
+      return ""
+    end
+    return t:sub(a, (t:find("%S%s*$")))
+  end
   local function new(text, holes) return setmetatable({q = compile(text), h = holes or {}}, QV) end
   -- a query argument: a Query, or a string literal (the compiler checks it); text from elsewhere is s.toQuery()
   local function query(x, what)
@@ -39,7 +50,16 @@ return function(M)
 
   -- evaluation ------------------------------------------------------------------------------------
   local function holeval(Q, n) return Q.h[n] end
-  local function keyof(Q, st) if st.hole then local k = holeval(Q, st.hole) if type(k) ~= "string" then fail("sel " .. shown(Q.q) .. ": the hole after '.' is a key, a String, not " .. M.kind(k) .. (M.isint(k) and "; for an index write [${…}]" or "")) end return k end return st.key end
+  local function keyof(Q, st)
+    if st.hole then
+      local k = holeval(Q, st.hole)
+      if type(k) ~= "string" then
+        fail("sel " .. shown(Q.q) .. ": the hole after '.' is a key, a String, not " .. M.kind(k) .. (M.isint(k) and "; for an index write [${…}]" or ""))
+      end
+      return k
+    end
+    return st.key
+  end
   local function children(x)
     local o = {} local c = x.children
     for i = 1, c.n do if iselem(c[i]) then o[#o + 1] = {p = c, k = i, v = c[i]} end end return o end
@@ -86,11 +106,20 @@ return function(M)
     elseif st.k == "attr" then
       if iselem(v) then
         if st.all then local g = {} for _, k in ipairs(v.attrs.k) do g[#g + 1] = {p = v.attrs, k = k, v = v.attrs.v[k], attr = true} end out[#out + 1] = g
-        elseif v.attrs.i[st.name] ~= nil then out[#out + 1] = {{p = v.attrs, k = st.name, v = v.attrs.v[st.name], attr = true}} else miss(R, si, pl, "@" .. st.name) end
+      elseif v.attrs.i[st.name] ~= nil then
+        out[#out + 1] = {{p = v.attrs, k = st.name, v = v.attrs.v[st.name], attr = true}}
+      else
+        miss(R, si, pl, "@" .. st.name)
+      end
       elseif v ~= nil and not ismap(v) and not islist(v) and not isxml(v) then
-      elseif not isxml(v) then fail("sel " .. shown(Q.q) .. ": .@" .. (st.name or "*") .. " is an XML attribute, and the value is " .. M.kind(v) .. "; a key is ." .. (st.name or "*")) end
+    elseif not isxml(v) then
+      fail("sel " .. shown(Q.q) .. ": .@" .. (st.name or "*") .. " is an XML attribute, and the value is " .. M.kind(v) .. "; a key is ." .. (st.name or "*"))
+    end
     elseif st.k == "text" then
-      if not isxml(v) then fail("sel " .. shown(Q.q) .. ": .text() is the text of an XML element, and the value is " .. M.kind(v) .. "; a value's own path has no .text() (write .name, not .name.text())") end
+      if not isxml(v) then
+        fail("sel " .. shown(Q.q) .. ": .text() is the text of an XML element, and the value is " .. M.kind(v)
+            .. "; a value's own path has no .text() (write .name, not .name.text())")
+      end
       out[#out + 1] = {{x = v, text = true, v = xtext(v)}}
     end end
   local function cmpval(Q, o, it)
@@ -105,14 +134,30 @@ return function(M)
         elseif isxml(x) then local f, nf = nil, 0
           for i = 1, x.children.n do local c = x.children[i] if iselem(c) and c.name == k then nf = nf + 1 if not f then f = c end end end
           if nf == 0 then return false end
-          if nf > 1 then fail("sel " .. shown(Q.q) .. ": it." .. k .. " matches " .. nf .. " elements, and a filter operand is one value; write it." .. k .. "[0] for the first") end
+          if nf > 1 then
+            fail("sel " .. shown(Q.q) .. ": it." .. k .. " matches " .. nf .. " elements, and a filter operand is one value; write it." .. k
+                .. "[0] for the first")
+          end
           x = f
         else return false end
       elseif st.k == "attr" then if not iselem(x) or x.attrs.i[st.name] == nil then return false end x = x.attrs.v[st.name]
-      elseif st.k == "text" then if not isxml(x) then fail("sel " .. shown(Q.q) .. ": .text() in a filter is the text of an XML element, and the value is " .. M.kind(x)) end x = xtext(x)
+    elseif st.k == "text" then
+      if not isxml(x) then
+        fail("sel " .. shown(Q.q) .. ": .text() in a filter is the text of an XML element, and the value is " .. M.kind(x))
+      end x = xtext(x)
       elseif st.k == "sub" then
         local i = st.i
-        if st.t == "hole" then i = holeval(Q, st.n) if type(i) == "string" then if not ismap(x) then return false end if x.i[i] == nil then return false end x = x.v[i] goto next end
+        if st.t == "hole" then
+          i = holeval(Q, st.n)
+          if type(i) == "string" then
+            if not ismap(x) then
+              return false
+            end
+            if x.i[i] == nil then
+              return false
+            end x = x.v[i]
+            goto next
+          end
           if not M.isint(i) then fail("sel: a hole in [ ] is a String (a key) or an Int (an index), not " .. M.kind(i)) end end
         if islist(x) then local j = i < 0 and x.n + i + 1 or i + 1 if j < 1 or j > x.n then return false end x = x[j]
         elseif isxml(x) and x.name ~= "#document" then
@@ -134,7 +179,10 @@ return function(M)
           local j = n < 0 and #g + n + 1 or n + 1 if j < 1 or j > #g then return false end x = g[j] i = i + 2
         else
           if #g == 0 then return false end
-          if #g > 1 then fail("sel " .. shown(Q.q) .. ": it." .. k .. " matches " .. #g .. " elements, and a filter operand is one value; write it." .. k .. "[0] for the first") end
+          if #g > 1 then
+            fail("sel " .. shown(Q.q) .. ": it." .. k .. " matches " .. #g .. " elements, and a filter operand is one value; write it." .. k
+                .. "[0] for the first")
+          end
           x = g[1] i = i + 1 end
       else local rest = {} for j = i, #steps do rest[#rest + 1] = steps[j] end return cmpval(Q, {t = "path", p = rest}, x) end end
     return true, x end
@@ -165,13 +213,21 @@ return function(M)
       if M.isnum(other) then
         if not isn then
           if op == "==" then return false elseif op == "!=" then return true end
-          fail("sel " .. shown(Q.q) .. ": '" .. op .. "' with a number, and the XML text is '" .. tx:sub(1, 40) .. "', not a number; filter in dialectsh script for other tests: .findAll(doc).filter { … }") end
+          fail("sel " .. shown(Q.q) .. ": '" .. op .. "' with a number, and the XML text is '" .. tx:sub(1, 40)
+              .. "', not a number; filter in dialectsh script for other tests: .findAll(doc).filter { … }")
+        end
         -- past dsh's integers or a Double's range: refused, not read as null
         local n, why = M.jnum((tx:gsub("^%s+", ""):gsub("%s+$", ""):gsub("^%+", "")))
-        if n == nil then fail("sel " .. shown(Q.q) .. ": the XML text '" .. tx:sub(1, 40) .. "' is read as a number, and " .. why:match("^[^;]*") .. "; filter in dialectsh script for other tests: .findAll(doc).filter { … }") end
+        if n == nil then
+          fail("sel " .. shown(Q.q) .. ": the XML text '" .. tx:sub(1, 40) .. "' is read as a number, and " .. why:match("^[^;]*")
+              .. "; filter in dialectsh script for other tests: .findAll(doc).filter { … }")
+        end
         if xl then l = n else r = n end
       elseif type(other) == "string" and lit.t == "lit" and op ~= "==" and op ~= "!=" and isn and M.numshape(other) and tonumber(other) ~= nil then
-        fail("sel " .. shown(Q.q) .. ": '" .. op .. "' between XML text and the string \"" .. other .. "\" compares text (\"10.0\" < \"2\"); compare with a number: write " .. other .. " without quotes") end end
+        fail("sel " .. shown(Q.q) .. ": '" .. op .. "' between XML text and the string \"" .. other
+            .. "\" compares text (\"10.0\" < \"2\"); compare with a number: write " .. other .. " without quotes")
+      end
+    end
     if op == "==" then return D.eq(l, r, "'==' in sel") end
     if op == "!=" then return not D.eq(l, r, "'!=' in sel") end
     if l == nil or r == nil then return false end
@@ -198,20 +254,31 @@ return function(M)
       else return false end
       return true end
     if g.xml then
-      if st.t == "str" or (st.t == "hole" and type(holeval(Q, st.n)) == "string") then fail("sel " .. shown(Q.q) .. ": [\"key\"] after XML elements; a child is .name, an attribute .@name") end
+      if st.t == "str" or (st.t == "hole" and type(holeval(Q, st.n)) == "string") then
+        fail("sel " .. shown(Q.q) .. ": [\"key\"] after XML elements; a child is .name, an attribute .@name")
+      end
       pick(g, #g, function(j) return g[j] end) return end
     -- the values of .* and ..*: an index, slice, [] or filter selects among them; a key applies to each
     if g.grp and not (st.t == "str" or (st.t == "hole" and type(holeval(Q, st.n)) == "string")) then
-      if st.t == "hole" and not M.isint(holeval(Q, st.n)) then fail("sel: a hole in [ ] is a String (a key) or an Int (an index), not " .. M.kind(holeval(Q, st.n))) end
+      if st.t == "hole" and not M.isint(holeval(Q, st.n)) then
+        fail("sel: a hole in [ ] is a String (a key) or an Int (an index), not " .. M.kind(holeval(Q, st.n)))
+      end
       pick(g, #g, function(j) return g[j] end) return end
     for _, pl in ipairs(g) do local v = pl.v
       if islist(v) then
         if st.t == "str" or (st.t == "hole" and type(holeval(Q, st.n)) == "string") then
-        elseif not pick(v, v.n, function(j) return {p = v, k = j, v = v[j]} end) then fail("sel: a hole in [ ] is a String (a key) or an Int (an index), not " .. M.kind(holeval(Q, st.n))) end
+      elseif not pick(v, v.n, function(j)
+        return {p = v, k = j, v = v[j]}
+      end) then
+        fail("sel: a hole in [ ] is a String (a key) or an Int (an index), not " .. M.kind(holeval(Q, st.n)))
+      end
       elseif ismap(v) then
         local k = st.t == "str" and st.s or st.t == "hole" and holeval(Q, st.n)
         if type(k) == "string" then if v.i[k] ~= nil then out[#out + 1] = {{p = v, k = k, v = v.v[k]}} end
-        else fail("sel " .. shown(Q.q) .. ": " .. (st.t == "filter" and "a filter [? ]" or st.t == "every" and "[]" or st.t == "slice" and "a slice" or "an index") .. " on a map; its values are .*" .. (st.t == "filter" and ", so .*[? …] filters them" or "")) end
+      else
+        fail("sel " .. shown(Q.q) .. ": " .. (st.t == "filter" and "a filter [? ]" or st.t == "every" and "[]" or st.t == "slice" and "a slice"
+            or "an index") .. " on a map; its values are .*" .. (st.t == "filter" and ", so .*[? …] filters them" or ""))
+      end
       elseif isxml(v) and st.t ~= "str" then
         -- a single element (from .*, ..*, an index): [ ] selects among its child elements
         local c = children(v) pick(c, #c, function(j) return c[j] end)
@@ -241,7 +308,10 @@ return function(M)
     local o = {}
     for i = 1, si - 1 do local st = Q.q[i]
       if st.k == "key" then o[#o + 1] = "." .. (st.hole and "${…}" or st.key) elseif st.k == "all" then o[#o + 1] = ".*"
-      elseif st.k == "desc" then o[#o + 1] = ".." .. (st.all and "*" or st.hole and "${…}" or st.key) elseif st.k == "attr" then o[#o + 1] = ".@" .. (st.name or "*")
+    elseif st.k == "desc" then
+      o[#o + 1] = ".." .. (st.all and "*" or st.hole and "${…}" or st.key)
+    elseif st.k == "attr" then
+      o[#o + 1] = ".@" .. (st.name or "*")
       elseif st.k == "text" then o[#o + 1] = ".text()" else o[#o + 1] = "[…]" end end
     return #o == 0 and "the top" or concat(o) end
   local function nomatch(Q, first)
@@ -251,9 +321,18 @@ return function(M)
     local where = prefix(Q, first.si)
     if ismap(v) then local ks = {} for i, x in ipairs(v.k) do if i > 20 then ks[#ks + 1] = "…" break end ks[i] = M.str(x) end
       return q .. ": no key '" .. k .. "' at " .. where .. "; keys: " .. (#ks == 0 and "(none)" or concat(ks, ", ")) end
-    if isxml(v) then local seen, ks = {}, {} for i = 1, v.children.n do local c = v.children[i] if iselem(c) and not seen[c.name] then seen[c.name] = true ks[#ks + 1] = c.name end end
+    if isxml(v) then
+      local seen, ks = {}, {}
+      for i = 1, v.children.n do
+        local c = v.children[i]
+        if iselem(c) and not seen[c.name] then
+          seen[c.name] = true ks[#ks + 1] = c.name
+        end
+      end
       if k:sub(1, 1) == "@" then ks = {} for _, a in ipairs(v.attrs.k) do ks[#ks + 1] = "@" .. a end end
-      return q .. ": no " .. (k:sub(1, 1) == "@" and "attribute " or "element ") .. k .. " at " .. where .. "; " .. (#ks == 0 and "it has none" or "it has " .. concat(ks, ", ")) end
+      return q .. ": no " .. (k:sub(1, 1) == "@" and "attribute " or "element ") .. k .. " at " .. where .. "; "
+          .. (#ks == 0 and "it has none" or "it has " .. concat(ks, ", "))
+    end
     return q .. ": no key '" .. k .. "' at " .. where .. ", which is " .. M.kind(v) end
 
   local QM = {}
@@ -273,7 +352,15 @@ return function(M)
     for _, p in ipairs(ps) do if p.p then writable(p.p) end end end
   -- writing a place
   local function setplace(Q, p, v)
-    if p.text then local c = newlist() if v ~= nil then if type(v) ~= "string" then fail("sel: .text() is set to text, not " .. M.kind(v)) end push(c, v) end p.x.children = c return end
+    if p.text then
+      local c = newlist()
+      if v ~= nil then
+        if type(v) ~= "string" then
+          fail("sel: .text() is set to text, not " .. M.kind(v))
+        end push(c, v)
+      end p.x.children = c
+      return
+    end
     if p.p == nil then fail("sel: the query names the document itself; set its parts") end
     if ismap(p.p) then
       mput(p.p, p.k, v)
@@ -281,13 +368,26 @@ return function(M)
       local old = p.p[p.k]
       if iselem(old) and not isxml(v) then
         -- an element set to text: its children become that text
-        if v ~= nil and type(v) ~= "string" then if M.isnum(v) or type(v) == "boolean" then v = M.shown(v) else fail("sel: an XML element is set to text or an XmlNode, not " .. M.kind(v)) end end
+        if v ~= nil and type(v) ~= "string" then
+          if M.isnum(v) or type(v) == "boolean" then
+            v = M.shown(v)
+          else
+            fail("sel: an XML element is set to text or an XmlNode, not " .. M.kind(v))
+          end
+        end
         local c = newlist() if v ~= nil then push(c, v) end old.children = c return end
       p.p[p.k] = v end end
   local function attrok(p, v) if p.attr and type(v) ~= "string" then
       if M.isnum(v) or type(v) == "boolean" then return M.shown(v) end fail("sel: an XML attribute is text, not " .. M.kind(v)) end return v end
   -- a plain key path that matched nothing: create the last key (or every key, with create = true)
-  local function plain(Q) for _, st in ipairs(Q.q) do if st.k ~= "key" and not (st.k == "sub" and (st.t == "str" or (st.t == "hole" and type(holeval(Q, st.n)) == "string"))) then return false end end return true end
+  local function plain(Q)
+    for _, st in ipairs(Q.q) do
+      if st.k ~= "key" and not (st.k == "sub" and (st.t == "str" or (st.t == "hole" and type(holeval(Q, st.n)) == "string"))) then
+        return false
+      end
+    end
+    return true
+  end
   local function create(Q, doc, v, all)
     local cur = doc
     for i, st in ipairs(Q.q) do local k = st.k == "key" and keyof(Q, st) or st.t == "str" and st.s or holeval(Q, st.n)
@@ -315,7 +415,10 @@ return function(M)
       ps = attrs end
     if #ps == 0 then if plain(Q) then return create(Q, doc, v, all) end
       -- create = true makes maps along keys only; a single path that matches nothing is an error, as for get()
-      if all then fail(shown(Q.q) .. ": set(…, create = true) makes maps along a path of keys (.a.b), and this path has an index, [], .., * or a filter; " .. nomatch(Q, first)) end
+      if all then
+        fail(shown(Q.q) .. ": set(…, create = true) makes maps along a path of keys (.a.b), and this path has an index, [], .., * or a filter; "
+            .. nomatch(Q, first))
+      end
       if SQ.singular(Q.q) then fail(nomatch(Q, first) .. "; set() changes what a single path names") end
       return 0 end
     checkplaces(ps)
@@ -350,13 +453,20 @@ return function(M)
     return n end
   -- the names a reader tries first (the compiler gives the same hints: lib/fe_dsh.lua OTHERNAME.query)
   local QHINT = {find = "getOrNull(doc) for one match, findAll(doc) for all", first = "findAll(doc).firstOrNull() (or get(doc) for exactly one)",
-    firstOrNull = "getOrNull(doc)", findall = "findAll(doc)", exists = "getOrNull(doc) != null", all = "findAll(doc)", select = "findAll(doc)", remove = "delete(doc)", put = "set(doc, v)"}
+    firstOrNull = "getOrNull(doc)", findall = "findAll(doc)", exists = "getOrNull(doc) != null", all = "findAll(doc)", select = "findAll(doc)",
+        remove = "delete(doc)", put = "set(doc, v)"}
   M.register(QV, {name = "Query", m = QM, arity = {findAll = 1, get = 1, getOrNull = 1, delete = 1},
     opts = {set = {"create"}},
     str = function(Q) return "sel { " .. shown(Q.q) .. " }" end,
     eq = function(a, b) if getmetatable(b) ~= QV or a.q ~= b.q then return false end
       for k, x in pairs(a.h) do if not M.eqv(x, b.h[k]) then return false end end
       for k, x in pairs(b.h) do if a.h[k] == nil and x ~= nil then return false end end return true end,
-    hint = function(n) local h = QHINT[n] if h then return "; dialectsh script says " .. h end return (n == "query") and "; a query's methods are findAll, get, getOrNull, set, update and delete" or "" end,
+    hint = function(n)
+      local h = QHINT[n]
+      if h then
+        return "; dialectsh script says " .. h
+      end
+      return (n == "query") and "; a query's methods are findAll, get, getOrNull, set, update and delete" or ""
+    end,
     json = "; a query is not data: q.toString() gives its text"})
   return {new = new, query = query, compile = compile, QV = QV} end

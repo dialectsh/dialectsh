@@ -1,0 +1,6 @@
+fe80::1%eth0 eth0 False True
+fe80::%eth0/64
+fe80::1%eth0/64 eth0 fe80::1 fe80::1/64
+invalid
+invalid
+invalid

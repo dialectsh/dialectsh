@@ -1,0 +1,11 @@
+b'abc'
+416
+True
+['a', 'b', 'c', 'd']
+b'abc'
+None /bin/sh
+True ('total', 'used', 'free')
+os.terminal_size(columns=94, lines=33)
+b'12345'
+False
+['a.log', 'tmp1']

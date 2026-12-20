@@ -4,7 +4,8 @@
 -- sent when made; every effect goes to M.hosthttp(op, …) (lib/rt/dsh_http.lua; at level 3 through the bridge), which
 -- answers plain values or nil, why, message, status: the HttpFailure record is made here, so a catch sees it the same
 -- at both levels. Also digest(alg, x), hmac(alg, key, msg) and the hash methods of String and Bytes (§6.1).
-local type, select, getmetatable, setmetatable, pcall, error, concat, pack, unpack, tostring = type, select, getmetatable, setmetatable, pcall, error, table.concat, table.pack, table.unpack, tostring
+local type, select, getmetatable, setmetatable, pcall, error, concat, pack, unpack, tostring = type, select, getmetatable, setmetatable, pcall, error,
+    table.concat, table.pack, table.unpack, tostring
 return function(M)
   local fail, kind, str, isint, put, newlist, newmap = M.fail, M.kind, M.str, M.isint, M.put, M.newlist, M.newmap
   local HTTP, CLIENT, RESP = {__name = "http"}, {__name = "http client"}, {__name = "Response"}
@@ -30,7 +31,10 @@ return function(M)
     local n = select("#", ...) local a = pack(...) local fn, box
     if n > 0 and type(a[n]) == "function" then fn = a[n] n = n - 1 end
     if n > 0 and getmetatable(a[n]) == M.NBOX then box = a[n] n = n - 1 end
-    if n > npos then fail(name .. " takes " .. (npos == 1 and "one argument" or npos .. " arguments") .. " and named options (" .. name .. "(url, timeout = 10)), not " .. n .. " arguments") end
+    if n > npos then
+      fail(name .. " takes " .. (npos == 1 and "one argument" or npos .. " arguments") .. " and named options (" .. name .. "(url, timeout = 10)), not "
+          .. n .. " arguments")
+    end
     for i = n + 1, npos do a[i] = nil end
     return box or {}, fn, unpack(a, 1, npos) end
   local function text(v, what) if v ~= nil and type(v) ~= "string" then fail(what .. " is text, not " .. kind(v)) end return v end
@@ -67,9 +71,11 @@ return function(M)
   local FORBIDDEN = {host = "the URL's host", ["content-length"] = "the body", ["transfer-encoding"] = "the body", connection = "the client",
     ["accept-encoding"] = "compressed = true (gzip, zstd, decoded; false asks for none)"}
   -- the options built (multipart, cookies and HTTP versions are not: their names are refused as unknown)
-  local OPTS = {"query", "headers", "body", "json", "form", "contentType", "accept", "bearer", "basic", "expectSuccess", "followRedirects", "timeout", "connectTimeout",
+  local OPTS = {"query", "headers", "body", "json", "form", "contentType", "accept", "bearer", "basic", "expectSuccess", "followRedirects", "timeout",
+      "connectTimeout",
     "idleTimeout", "maxSize", "maxRedirects", "retries", "caFile", "insecure", "compressed"}
-  local COPTS = {"baseUrl", "headers", "accept", "bearer", "basic", "expectSuccess", "followRedirects", "timeout", "connectTimeout", "idleTimeout", "maxSize", "maxRedirects", "retries", "caFile", "insecure", "compressed"}
+  local COPTS = {"baseUrl", "headers", "accept", "bearer", "basic", "expectSuccess", "followRedirects", "timeout", "connectTimeout", "idleTimeout",
+      "maxSize", "maxRedirects", "retries", "caFile", "insecure", "compressed"}
   -- a request as the host takes it, from the options (client defaults first); checks every input, always
   local function build(method, url, o, c)
     c = c or {}
@@ -80,8 +86,12 @@ return function(M)
     if not method:match("^[A-Z]+$") then fail("the method is upper-case letters, not '" .. method .. "'") end
     local sc = url:match("^(%a[%w+.-]*)://")
     if not sc then fail("the URL needs a scheme: http:// or https://, not '" .. shown(url) .. "'") end
-    if sc:lower() ~= "http" and sc:lower() ~= "https" then fail("the scheme '" .. sc .. "' is not HTTP or HTTPS; dialectsh scripts reach only http:// and https://") end
-    if url:match("^%a[%w+.-]*://[^/?#]*@") then fail("the URL has a user name or password; give them with basic = [user, password] (a password in a URL ends up in logs)") end
+    if sc:lower() ~= "http" and sc:lower() ~= "https" then
+      fail("the scheme '" .. sc .. "' is not HTTP or HTTPS; dialectsh scripts reach only http:// and https://")
+    end
+    if url:match("^%a[%w+.-]*://[^/?#]*@") then
+      fail("the URL has a user name or password; give them with basic = [user, password] (a password in a URL ends up in logs)")
+    end
     -- the query goes before a #fragment, not into it
     if o.query ~= nil then local q = encodemap(o.query, "query")
       if q ~= "" then local base, frag = url:match("^([^#]*)(.*)$") url = base .. (base:find("?", 1, true) and "&" or "?") .. q .. frag end end
@@ -99,10 +109,27 @@ return function(M)
         names[l] = true hs[#hs + 1] = {l, n .. ": " .. v} end
       if src then
         if not M.ismap(src) then fail("headers is a map: headers = [Accept: \"text/plain\"]") end
-        for _, k in ipairs(src.k) do local v = src.v[k] if M.islist(v) then for i = 1, v.n do addh(k, v[i], "headers") end elseif v ~= nil then addh(k, v, "headers") end end end
-      if acc ~= nil then text(acc, "accept") if names.accept then fail("accept = and an Accept header in headers: give one") end addh("Accept", acc, "accept") end
+        for _, k in ipairs(src.k) do
+          local v = src.v[k]
+          if M.islist(v) then
+            for i = 1, v.n do
+              addh(k, v[i], "headers")
+            end
+          elseif v ~= nil then
+            addh(k, v, "headers")
+          end
+        end
+      end
+      if acc ~= nil then
+        text(acc, "accept")
+        if names.accept then
+          fail("accept = and an Accept header in headers: give one")
+        end addh("Accept", acc, "accept")
+      end
       if bearer ~= nil and basic ~= nil then fail("bearer and basic together: give one") end
-      if (bearer ~= nil or basic ~= nil) and names.authorization then fail((bearer ~= nil and "bearer" or "basic") .. " = and an Authorization header in headers: give one") end
+      if (bearer ~= nil or basic ~= nil) and names.authorization then
+        fail((bearer ~= nil and "bearer" or "basic") .. " = and an Authorization header in headers: give one")
+      end
       if bearer ~= nil then text(bearer, "bearer") addh("Authorization", "Bearer " .. bearer, "bearer") end
       if basic ~= nil then
         if not M.islist(basic) or basic.n ~= 2 or type(basic[1]) ~= "string" or type(basic[2]) ~= "string" then fail("basic is [user, password], two texts") end
@@ -124,23 +151,36 @@ return function(M)
     if o.body ~= nil then
       if type(o.body) == "string" then body = o.body ctype = "text/plain; charset=utf-8"
       elseif isbytes(o.body) then body = o.body.s ctype = "application/octet-stream"
-      elseif M.EXT.dfile and M.EXT.dfile.isfile(o.body) then fail("body = a File is not streamed yet; body = f.readBytes() sends it from memory (up to " .. M.MAXSTR .. " bytes)")
+    elseif M.EXT.dfile and M.EXT.dfile.isfile(o.body) then
+      fail("body = a File is not streamed yet; body = f.readBytes() sends it from memory (up to " .. M.MAXSTR .. " bytes)")
       else fail("body is text or Bytes, not " .. kind(o.body) .. "; for a value as JSON write json = x") end
     elseif o.json ~= nil then body = M.tojson(o.json) ctype = "application/json"
     -- json = null is the JSON value null (for a body, null is a value, not an absent option)
     elseif M.NNULL[o] and M.NNULL[o].json then body = "null" ctype = "application/json"
     elseif o.form ~= nil then body = encodemap(o.form, "form") ctype = "application/x-www-form-urlencoded" end
-    if o.contentType ~= nil then text(o.contentType, "contentType") clean(o.contentType, "contentType") if body == nil then fail("contentType without a body: give body =, json = or form =") end ctype = o.contentType end
+    if o.contentType ~= nil then
+      text(o.contentType, "contentType") clean(o.contentType, "contentType")
+      if body == nil then
+        fail("contentType without a body: give body =, json = or form =")
+      end ctype = o.contentType
+    end
     if body ~= nil and method == "GET" or body ~= nil and method == "HEAD" then fail(method .. " has no body; send it with post, put or patch") end
     if ctype and body ~= nil and not seen["content-type"] then hs.n = hs.n + 1 hs[hs.n] = "Content-Type: " .. ctype end
     local r = newmap()
     put(r, "method", method) put(r, "url", url) put(r, "headers", hs) put(r, "body", body)
-    put(r, "timeout", num(opt("timeout"), "timeout")) put(r, "connectTimeout", num(opt("connectTimeout"), "connectTimeout")) put(r, "idleTimeout", num(opt("idleTimeout"), "idleTimeout"))
-    put(r, "maxSize", int(opt("maxSize"), "maxSize")) put(r, "maxRedirects", int(opt("maxRedirects"), "maxRedirects")) put(r, "retries", int(opt("retries"), "retries"))
+    put(r, "timeout", num(opt("timeout"), "timeout")) put(r, "connectTimeout", num(opt("connectTimeout"), "connectTimeout")) put(r, "idleTimeout",
+        num(opt("idleTimeout"), "idleTimeout"))
+    put(r, "maxSize", int(opt("maxSize"), "maxSize")) put(r, "maxRedirects", int(opt("maxRedirects"), "maxRedirects")) put(r, "retries",
+        int(opt("retries"), "retries"))
     if r.v.retries and r.v.retries > 10 then fail("retries is at most 10 (the waits are 1, 2, 4 … 30 s), not " .. r.v.retries) end
     local ca = opt("caFile") if ca ~= nil then if M.EXT.dfile and M.EXT.dfile.isfile(ca) then ca = ca.p end text(ca, "caFile") put(r, "caFile", ca) end
     put(r, "insecure", bool(opt("insecure"), "insecure")) put(r, "compressed", bool(opt("compressed"), "compressed"))
-    local fr = opt("followRedirects") bool(fr, "followRedirects") if fr == false then if o.maxRedirects ~= nil then fail("followRedirects = false and maxRedirects: give one") end put(r, "follow", false) end
+    local fr = opt("followRedirects") bool(fr, "followRedirects")
+    if fr == false then
+      if o.maxRedirects ~= nil then
+        fail("followRedirects = false and maxRedirects: give one")
+      end put(r, "follow", false)
+    end
     local es = opt("expectSuccess") bool(es, "expectSuccess")
     return r, es ~= false end
   -- the response headers as a map: keys lower-case, repeats joined with ", ", set-cookie a list; a lookup ([], get,
@@ -155,14 +195,30 @@ return function(M)
   local function statusfail(method, url, status, reason, hm, body)
     local b = body and body:sub(1, 65536) or nil
     local fl = b and firstline(b) or ""
-    httpfail("status", method .. " " .. shown(url) .. ": " .. status .. (reason ~= "" and " " .. reason or "") .. (fl ~= "" and ": " .. fl or ""), status, method, url, hm, b) end
+    httpfail("status", method .. " " .. shown(url) .. ": " .. status .. (reason ~= "" and " " .. reason or "") .. (fl ~= "" and ": "
+        .. fl or ""), status, method, url, hm, b)
+  end
   local function host(op, method, url, ...)
     local r = pack(M.hosthttp(op, ...))
     if r[1] == nil and r[2] == "usage" then fail(r[3]) end
     if r[1] == nil and r.n >= 2 then httpfail(r[2], r[3], r[4], method, url, M.islist(r[5]) and headmap(r[5]) or nil) end
     return unpack(r, 1, r.n) end
   -- body readers: on the text of a buffered body, or on a stream read once
-  local function textof(s) local e = #s while e > 0 do local c = s:byte(e) if c == 10 then e = e - 1 if e > 0 and s:byte(e) == 13 then e = e - 1 end else break end end return s:sub(1, e) end
+  local function textof(s)
+    local e = #s
+    while e > 0 do
+      local c = s:byte(e)
+      if c == 10 then
+        e = e - 1
+        if e > 0 and s:byte(e) == 13 then
+          e = e - 1
+        end
+      else
+        break
+      end
+    end
+    return s:sub(1, e)
+  end
   local function whole(r, what)
     if r.body ~= nil then return r.body end
     if r.closed then fail("the response was closed at the end of its block; read it inside: http.get(u) { r -> r." .. what .. "() }") end
@@ -195,10 +251,20 @@ return function(M)
       local ok2, e = pcall(M.pfail, "json", (r.method or "GET") .. " " .. shown(r.url) .. ": the JSON body, " .. why, pr.v.docLine, pr.v.docColumn)
       if type(e) == "table" and getmetatable(e) == M.THROWN and M.ismap(e.value) then put(e.value, "url", r.url) end
       error(e, 0) end
-    local ok2, e = pcall(M.pfail, "json", (r.method or "GET") .. " " .. shown(r.url) .. ": the body is not JSON (" .. (ct and "Content-Type " .. ct or "no Content-Type") .. "; it starts " .. M.str(firstline(s)):sub(1, 80) .. ")", pr and pr.v.docLine, pr and pr.v.docColumn)
+    local ok2, e = pcall(M.pfail, "json", (r.method or "GET") .. " " .. shown(r.url) .. ": the body is not JSON (" .. (ct and "Content-Type "
+        .. ct or "no Content-Type") .. "; it starts " .. M.str(firstline(s)):sub(1, 80) .. ")", pr and pr.v.docLine, pr and pr.v.docColumn)
     if type(e) == "table" and getmetatable(e) == M.THROWN and M.ismap(e.value) then put(e.value, "url", r.url) end
     error(e, 0) end
-  local function splitlines(s) local o = newlist() for l in (s:sub(-1) == "\n" and s or s .. "\n"):gmatch("([^\n]*)\n") do o.n = o.n + 1 o[o.n] = l:gsub("\r$", "") end if s == "" then o.n = 0 end return o end
+  local function splitlines(s)
+    local o = newlist()
+    for l in (s:sub(-1) == "\n" and s or s .. "\n"):gmatch("([^\n]*)\n") do
+      o.n = o.n + 1 o[o.n] = l:gsub("\r$", "")
+    end
+    if s == "" then
+      o.n = 0
+    end
+    return o
+  end
   function rm.lines(r) return splitlines(whole(r, "lines")) end
   function rm.lineSequence(r)
     local S = M.ext("dseq")
@@ -228,10 +294,19 @@ return function(M)
   function rm.saveTo(r, f, o)
     if o ~= nil and getmetatable(o) ~= M.NBOX then fail("saveTo takes one File (and the option overwrite): saveTo(f), saveTo(f, overwrite = false)") end
     local ow = o and o.overwrite if ow ~= nil and type(ow) ~= "boolean" then fail("saveTo: overwrite is true or false, not " .. kind(ow)) end
-    local p = M.EXT.dfile and M.EXT.dfile.isfile(f) and f.p or type(f) == "string" and M.ext("dfile").make(f).p or fail("saveTo takes a File or a path, not " .. kind(f))
+    local p = M.EXT.dfile and M.EXT.dfile.isfile(f) and f.p or type(f) == "string" and M.ext("dfile").make(f).p
+        or fail("saveTo takes a File or a path, not " .. kind(f))
     p = M.ext("dfile").target(p, "saveTo")
-    if ow == false and M.hostfs("test", p, "exists") == true then M.ext("dfile").iofail("exists", p .. ": File exists; saveTo replaces it unless overwrite = false", 17, p) end
-    local function fx(op, ...) local x = pack(M.hostfs(op, ...)) if x[1] == nil and x.n >= 2 then M.ext("dfile").iofail(x[2], x[3], x[4], p) end return unpack(x, 1, x.n) end
+    if ow == false and M.hostfs("test", p, "exists") == true then
+      M.ext("dfile").iofail("exists", p .. ": File exists; saveTo replaces it unless overwrite = false", 17, p)
+    end
+    local function fx(op, ...)
+      local x = pack(M.hostfs(op, ...))
+      if x[1] == nil and x.n >= 2 then
+        M.ext("dfile").iofail(x[2], x[3], x[4], p)
+      end
+      return unpack(x, 1, x.n)
+    end
     if r.body ~= nil then fx("write", p, r.body, "w", true, false, ow) return #r.body end
     if r.closed then fail("the response was closed at the end of its block; save it inside: http.get(u) { it.saveTo(f) }") end
     if r.read then fail("the body of a streamed response is read once; it was read already") end
@@ -241,18 +316,40 @@ return function(M)
     local ok, e = pcall(function()
       while true do
         local b, why, msg = M.hosthttp("read", r.id)
-        if b == false then httpfail(why, r.method .. " " .. shown(r.url) .. ": " .. tostring(msg) .. "; " .. p .. " is left as it was", r.status, r.method, r.url, r.headers) end
+        if b == false then
+          httpfail(why, r.method .. " " .. shown(r.url) .. ": " .. tostring(msg) .. "; " .. p .. " is left as it was", r.status, r.method, r.url, r.headers)
+        end
         if b == nil then break end
         n = n + #b fx("wput", id, b) end end)
     if not ok then pcall(M.hostfs, "wclose", id, false) error(e, 0) end
     fx("wclose", id, true) return n end
-  local RG = {status = function(r) return r.status end, ok = function(r) return r.status >= 200 and r.status < 300 end, headers = function(r) return r.headers end, url = function(r) return r.url end}
+  local RG = {status = function(r)
+    return r.status
+  end, ok = function(r)
+    return r.status >= 200 and r.status < 300
+  end, headers = function(r)
+    return r.headers
+  end, url = function(r)
+    return r.url
+  end}
   local RCALLS = {text = true, json = true, bytes = true, lines = true}
   M.register(RESP, {name = "Response", m = rm, get = RG,
     arity = {text = 0, bytes = 0, json = 0, lines = 0, lineSequence = 0, saveTo = 2}, opts = {saveTo = {"overwrite"}},
-    any = function(r, n) if RCALLS[n] then fail("Response." .. n .. " reads the body, so it is a call: r." .. n .. "()") end fail("Response has no property '" .. tostring(n) .. "'; it has status, ok, headers, url and the readers text(), json(), bytes(), lines(), lineSequence(), saveTo(f)") end,
+    any = function(r, n)
+      if RCALLS[n] then
+        fail("Response." .. n .. " reads the body, so it is a call: r." .. n .. "()")
+      end fail("Response has no property '" .. tostring(n)
+          .. "'; it has status, ok, headers, url and the readers text(), json(), bytes(), lines(), lineSequence(), saveTo(f)")
+    end,
     hint = function(n) if n == "body" or n == "bodyAsText" or n == "readText" then return "; write r.text() (or r.bytes())" end
-      if n == "readJson" or n == "body" then return "; write r.json()" end if n == "status" or n == "headers" then return "; it is a property: r." .. n end return "" end,
+      if n == "readJson" or n == "body" then
+        return "; write r.json()"
+      end
+      if n == "status" or n == "headers" then
+        return "; it is a property: r." .. n
+      end
+      return ""
+    end,
     str = function(r) return "Response(" .. r.status .. " " .. shown(r.url) .. ")" end})
   -- one request: buffered, or the lambda form (streamed, closed when the lambda ends)
   local function send(method, url, o, c, fn)
@@ -276,7 +373,12 @@ return function(M)
     return unpack(res, 2, res.n) end
   local VERBS = {get = "GET", post = "POST", put = "PUT", patch = "PATCH", delete = "DELETE", head = "HEAD", options = "OPTIONS"}
   local hm = {}
-  for name, method in pairs(VERBS) do hm[name] = function(self, ...) local o, fn, url = args("http." .. name, 1, ...) return send(method, url, o, self ~= nil and getmetatable(self) == CLIENT and self.c or nil, fn) end end
+  for name, method in pairs(VERBS) do
+    hm[name] = function(self, ...)
+      local o, fn, url = args("http." .. name, 1, ...)
+      return send(method, url, o, self ~= nil and getmetatable(self) == CLIENT and self.c or nil, fn)
+    end
+  end
   function hm.request(self, ...)
     local o, fn, method, url = args("http.request", 2, ...)
     text(method, "the method") if method == nil then fail("http.request(method, url)") end
@@ -288,10 +390,26 @@ return function(M)
     -- the first request
     local c = {}
     for k, v in pairs(o) do
-      if M.ismap(v) then local m = newmap() for _, kk in ipairs(v.k) do local x = v.v[kk] if M.islist(x) then local l = newlist() for i = 1, x.n do l[i] = x[i] end l.n = x.n x = l end put(m, kk, x) end v = m
+      if M.ismap(v) then
+        local m = newmap()
+        for _, kk in ipairs(v.k) do
+          local x = v.v[kk]
+          if M.islist(x) then
+            local l = newlist()
+            for i = 1, x.n do
+              l[i] = x[i]
+            end l.n = x.n x = l
+          end put(m, kk, x)
+        end v = m
       elseif M.islist(v) then local l = newlist() for i = 1, v.n do l[i] = v[i] end l.n = v.n v = l end
       c[k] = v end
-    if c.baseUrl ~= nil then text(c.baseUrl, "baseUrl") local sc = c.baseUrl:match("^(%a[%w+.-]*)://") if not sc or (sc:lower() ~= "http" and sc:lower() ~= "https") then fail("baseUrl is an http:// or https:// URL, not '" .. shown(c.baseUrl) .. "'") end end
+    if c.baseUrl ~= nil then
+      text(c.baseUrl, "baseUrl")
+      local sc = c.baseUrl:match("^(%a[%w+.-]*)://")
+      if not sc or (sc:lower() ~= "http" and sc:lower() ~= "https") then
+        fail("baseUrl is an http:// or https:// URL, not '" .. shown(c.baseUrl) .. "'")
+      end
+    end
     build("GET", c.baseUrl or "http://localhost/", {}, c)
     return setmetatable({c = c}, CLIENT) end
   local REFUSED = {serve = "dialectsh scripts have no server", socket = "dialectsh scripts have no raw sockets",
@@ -306,14 +424,22 @@ return function(M)
   local cm = {}
   for k, f in pairs(hm) do if k ~= "client" then cm[k] = f end end
   local co = {} for k in pairs(VERBS) do co[k] = OPTS end co.request = OPTS
-  M.register(CLIENT, {name = "http client", m = cm, opts = co, str = function(c) return "http client" .. (c.c.baseUrl and " " .. c.c.baseUrl or "") end, hint = hint,
+  M.register(CLIENT, {name = "http client", m = cm, opts = co, str = function(c)
+    return "http client" .. (c.c.baseUrl and " " .. c.c.baseUrl or "")
+  end, hint = hint,
     any = function(_, n) fail("an http client has no member '" .. tostring(n) .. "'" .. hint(n)) end})
   -- hashes (spec/16 §6.1): digest and hmac give Bytes; the String and Bytes methods give lower-case hex
   local ALGS = "md5 sha1 sha224 sha256 sha384 sha512 sha3-224 sha3-256 sha3-384 sha3-512"
   local function raw(x, what)
     if type(x) == "string" then return x end
     if isbytes(x) then return x.s end
-    if M.EXT.dfile and M.EXT.dfile.isfile(x) then local s, w, m, no = M.hostfs("read", x.p) if s == nil then M.ext("dfile").iofail(w, m, no, x.p) end return s end
+    if M.EXT.dfile and M.EXT.dfile.isfile(x) then
+      local s, w, m, no = M.hostfs("read", x.p)
+      if s == nil then
+        M.ext("dfile").iofail(w, m, no, x.p)
+      end
+      return s
+    end
     fail(what .. " takes text, Bytes or a File, not " .. kind(x)) end
   local function alg(a, what)
     if type(a) ~= "string" then fail(what .. ": the algorithm is text (" .. ALGS .. "), not " .. kind(a)) end
@@ -323,9 +449,23 @@ return function(M)
   -- a File is hashed streamed on the host side (through its open path and policy), so its size has no cap
   local function isfile(x) return M.EXT.dfile and M.EXT.dfile.isfile(x) end
   local function known(a) if not (" " .. ALGS .. " "):find(" " .. a .. " ", 1, true) then fail("unknown hash algorithm '" .. a .. "'; one of " .. ALGS) end end
-  local function hfile(a, x, key) known(a) local s, w, m, no = M.hostfs("digest", x.p, a, key) if s == nil then M.ext("dfile").iofail(w, m, no, x.p) end return s end
+  local function hfile(a, x, key)
+    known(a)
+    local s, w, m, no = M.hostfs("digest", x.p, a, key)
+    if s == nil then
+      M.ext("dfile").iofail(w, m, no, x.p)
+    end
+    return s
+  end
   local function digest(a, x) alg(a, "digest") if isfile(x) then return B().new(hfile(a, x)) end return B().new(hcall("digest", a, raw(x, "digest"))) end
-  local function hmac(a, k, x) alg(a, "hmac") local key = raw(k, "hmac: the key") if isfile(x) then return B().new(hfile(a, x, key)) end return B().new(hcall("hmac", a, key, raw(x, "hmac"))) end
+  local function hmac(a, k, x)
+    alg(a, "hmac")
+    local key = raw(k, "hmac: the key")
+    if isfile(x) then
+      return B().new(hfile(a, x, key))
+    end
+    return B().new(hcall("hmac", a, key, raw(x, "hmac")))
+  end
   local function hexof(a, x, what) if isfile(x) then return C().tohex(hfile(a, x)) end return C().tohex(hcall("digest", a, raw(x, what))) end
   return {HTTP = HTTP, RESP = RESP, http = setmetatable({}, HTTP), digest = digest, hmac = hmac, hexof = hexof}
 end

@@ -3,7 +3,8 @@
 -- Only text and plain data come in; the runtime's objects are handles {id, class}. Trusted side and value forms: lib/rt/dsh3.lua.
 -- isstop(e): the runtime's stop that unwinds the script (never another userdata: vp.MISSING crosses too, as MISSING)
 local bridge, _, release, H, _, _, here, mark, left, trace, isstop, MISSING, arity = ...
-local setmetatable, getmetatable, rawget, rawset, rawequal, type, tostring, error, pcall, select, next, load, collectgarbage = setmetatable, getmetatable, rawget, rawset, rawequal, type, tostring, error, pcall, select, next, load, collectgarbage
+local setmetatable, getmetatable, rawget, rawset, rawequal, type, tostring, error, pcall, select, next, load, collectgarbage = setmetatable,
+    getmetatable, rawget, rawset, rawequal, type, tostring, error, pcall, select, next, load, collectgarbage
 local pack, unpack, concat, xpcall = table.pack, table.unpack, table.concat, xpcall
 local G = {} for k, v in next, _G do G[k] = v end
 string.dump = nil getmetatable("").__metatable = "string"
@@ -37,7 +38,11 @@ H.__close = function(h) call("close", h) end
 local mtype = math.type
 H.__gc = function(h) local id = rawget(h, 1) if mtype(id) == "integer" and id > 0 then release(id) end end
 -- the pure runtime, in environments of its own
-local function env() local e = {} for n in ("assert error ipairs pairs next select type tostring tonumber rawget rawset rawequal rawlen setmetatable getmetatable pcall xpcall"):gmatch("%S+") do e[n] = G[n] end
+local function env()
+  local e = {}
+  for n in ("assert error ipairs pairs next select type tostring tonumber rawget rawset rawequal rawlen setmetatable getmetatable pcall xpcall"):gmatch("%S+") do
+    e[n] = G[n]
+  end
   for _, n in next, {"string", "table", "math", "utf8", "coroutine"} do local c = {} for k, v in next, G[n] do c[k] = v end e[n] = c end
   -- _G: the environment itself, so a pure module that looks for the runtime (rawget(_G, "vp"), the table store) finds none
   e._G = e return e end
@@ -50,7 +55,19 @@ local denv, dsqlite, dargs, MEM, NAME = call("init")
 local NOMEM = "not enough memory: the script is over its limit of " .. (MEM >> 20) .. " MiB"
 local function memory(n) if n > left() then collectgarbage() if n > left() then core.fail(NOMEM) end end end   -- a large string: the line that makes it
 local coresrc = call("lib", "dshcore")
-core = load(coresrc, "=dshcore", "t", env())({where = here, untrusted = function() return true end, arity = arity, json = function() return JT end, lib = function(n) return load(call("lib", n), "=" .. n, "t", env())() end, numtext = function() return load(call("lib", "numtext"), "=numtext", "t", env())() end, ucase = function() return load(call("lib", "ucase"), "=ucase", "t", env())() end, memory = memory, source = coresrc, trace = function(_, ...) local s = trace(...) return s end,
+core = load(coresrc, "=dshcore", "t", env())({where = here, untrusted = function()
+  return true
+end, arity = arity, json = function()
+  return JT
+end, lib = function(n)
+  return load(call("lib", n), "=" .. n, "t", env())()
+end, numtext = function()
+  return load(call("lib", "numtext"), "=numtext", "t", env())()
+end, ucase = function()
+  return load(call("lib", "ucase"), "=ucase", "t", env())()
+end, memory = memory, source = coresrc, trace = function(_, ...)
+  local s = trace(...) return s
+end,
   libtext = function(n) return call("lib", n) end,
   libchunk = function(n, t) return load(t, "=" .. n, "t", env())() end,
   spec = hspec, iter = function(x, m) if m == "handle" and rawget(x, 2) == "sql cursor" then return rows end end, control = isstop})
@@ -73,7 +90,13 @@ function enc(x, depth, n)
   depth = (depth or 0) + 1 n = n or {0} n[1] = n[1] + 1
   if depth > DEEP or n[1] > NODES then core.fail("a value is too large or too deep to cross to the runtime") end
   if m == LIST then local o = {L = x.n, S = x.rows, U = x.dup} for i = 1, x.n do o[i] = enc(x[i], depth, n) end return o end
-  if m == MAP then local o = {M = #x.k, K = {}, V = {}, C = x.cls, I = x.cid, W = x.cid and core.classvars(x.cid), S = x.cols, A = x.data} for i = 1, #x.k do local k = x.k[i] o.K[i] = enc(k, depth, n) o.V[i] = enc(x.v[k], depth, n) end return o end
+  if m == MAP then
+    local o = {M = #x.k, K = {}, V = {}, C = x.cls, I = x.cid, W = x.cid and core.classvars(x.cid), S = x.cols, A = x.data}
+    for i = 1, #x.k do
+      local k = x.k[i] o.K[i] = enc(k, depth, n) o.V[i] = enc(x.v[k], depth, n)
+    end
+    return o
+  end
   if m == RANGE then return {R = true, a = x.a, b = x.b, i = x.incl, s = x.s} end
   if m == THROWN then return {T = true, v = enc(x.value, depth, n), w = x.where} end
   if m == PBOX then return {B = true, v = enc(x[1], depth, n), I = x[2]} end
@@ -93,7 +116,17 @@ function encerr(e) local t = type(e)
   if m == THROWN then local ok, v = pcall(enc, e) if not ok then return "error" end nerr = nerr + 1 ERRS[nerr] = e v.I = nerr return v end
   if m == "handle" then return e end
   return str(core.caught(e)) end
-local function encall(...) local k = select("#", ...) if k == 0 then return end local r = pack(...) for i = 1, k do r[i] = enc(r[i]) end return unpack(r, 1, k) end
+local function encall(...)
+  local k = select("#", ...)
+  if k == 0 then
+    return
+  end
+  local r = pack(...)
+  for i = 1, k do
+    r[i] = enc(r[i])
+  end
+  return unpack(r, 1, k)
+end
 function dec(x, depth)
   if type(x) ~= "table" then return x end
   if getmetatable(x) == "handle" then if rawget(x, 2) == "fn" then return wrapfn(x) end return x end
@@ -101,7 +134,11 @@ function dec(x, depth)
   if x.L then local o = newlist(x.L) o.rows = mtype(x.S) == "integer" and x.S or nil
     if type(x.U) == "string" then o.dup = x.U o.columns = dec(x.K, depth) return o end
     for i = 1, x.L do o[i] = dec(x[i], depth) end return o end
-  if x.M then local o = newmap() for i = 1, x.M do put(o, dec(x.K[i], depth), dec(x.V[i], depth)) end o.cls = x.C o.cols = x.S == true or nil o.data = x.A == true or nil
+  if x.M then
+    local o = newmap()
+    for i = 1, x.M do
+      put(o, dec(x.K[i], depth), dec(x.V[i], depth))
+    end o.cls = x.C o.cols = x.S == true or nil o.data = x.A == true or nil
     if x.I then o.cid = x.I core.regclass(x.I, x.W or "") end return o end
   if x.R then return setmetatable({a = x.a, b = x.b, incl = x.i, s = x.s}, RANGE) end
   if x.T then local o = x.I and ERRS[x.I] if o then return o end return setmetatable({value = dec(x.v, depth), where = x.w}, THROWN) end
@@ -135,22 +172,63 @@ local function generic(c)
     local ops = {close = function(o) call("m", o, "close") end, intx = function(o) return call("get", o, "inTransaction") end,
       exec = function(o, line, s) call("sql", o, line or 0, s) end}
     m.use = function(o, f, ...) if select("#", ...) > 0 then core.fail("use takes one block: db.use { db -> … }") end return core.dbuse(o, f, ops) end
-    m.transaction = function(o, f, ...) if select("#", ...) > 0 then core.fail("transaction takes one block: db.transaction { … }") end return core.dbtx(o, f, ops) end end
-  local s = {name = c, m = m, anyopts = true, any = function(o, n) return dec(call("get", o, n)) end, setany = function(o, n, v) call("set", o, n, enc(v)) end, str = function(o) return call("str", o) end,
+    m.transaction = function(o, f, ...)
+      if select("#", ...) > 0 then
+        core.fail("transaction takes one block: db.transaction { … }")
+      end
+      return core.dbtx(o, f, ops)
+    end
+  end
+  local s = {name = c, m = m, anyopts = true, any = function(o, n)
+    return dec(call("get", o, n))
+  end, setany = function(o, n, v)
+    call("set", o, n, enc(v))
+  end, str = function(o)
+    return call("str", o)
+  end,
     member = function(o, n) return call("member", o, n) end}
   -- env (spec/16 §6.3): 'in' asks the runtime; a for loop goes over a snapshot (toMap)
   if c == "env" then s.has = function(o, x) return call("has", o, enc(x)) end
-    s.each = function(o) local mp = dec(call("m", o, "toMap")) local i = 0 return function() i = i + 1 local k = mp.k[i] if k ~= nil then return i, core.entry(k, mp.v[k]) end end end end
+    s.each = function(o)
+      local mp = dec(call("m", o, "toMap"))
+      local i = 0
+      return function()
+        i = i + 1
+        local k = mp.k[i]
+        if k ~= nil then
+          return i, core.entry(k, mp.v[k])
+        end
+      end
+    end
+  end
   return s end
 local PLAIN = {fn = true, X = true, W = true, closer = true, self = true}
 SPEC = setmetatable({}, {__index = function(t, c) if type(c) ~= "string" or PLAIN[c] then return nil end local s = generic(c) rawset(t, c, s) return s end})
 -- methods generated code calls on commands, words and jobs
-local function selfh(h, r) local a = r[1] if r.n >= 1 and type(a) == "table" and getmetatable(a) == "handle" and rawget(a, 2) == "self" then return h end for i = 1, r.n do r[i] = dec(r[i]) end return unpack(r, 1, r.n) end
+local function selfh(h, r)
+  local a = r[1]
+  if r.n >= 1 and type(a) == "table" and getmetatable(a) == "handle" and rawget(a, 2) == "self" then
+    return h
+  end
+  for i = 1, r.n do
+    r[i] = dec(r[i])
+  end
+  return unpack(r, 1, r.n)
+end
 local CM, WM, JM = {}, {}, {}
-for n in ("pipe add cwd env input allow ignore timeout capture run text lines status ok result start"):gmatch("%S+") do CM[n] = function(h, ...) return selfh(h, pack(call("c", h, n, ...))) end end
+for n in ("pipe add cwd env input allow ignore timeout capture run text lines status ok result start"):gmatch("%S+") do
+  CM[n] = function(h, ...)
+    return selfh(h, pack(call("c", h, n, ...)))
+  end
+end
 for n in ("run text lines status ok result"):gmatch("%S+") do CM[n] = function(h, ...) return selfh(h, pack(ycall("c", h, n, ...))) end end
 -- the stream's closer is a handle (its metatable reads as "handle"): its close crosses the bridge, which ends the command
-function CM.stream(h, ...) local f, close = call("c", h, "stream", ...) f = dec(f) STREAMCLOSE[f] = close and function() call("close", close) end return core.streamseq(f) end
+function CM.stream(h, ...)
+  local f, close = call("c", h, "stream", ...) f = dec(f) STREAMCLOSE[f] = close and function()
+    call("close", close)
+  end
+  return core.streamseq(f)
+end
 WM.add = CM.add
 for n in ("wait kill detach text lines result isDone"):gmatch("%S+") do JM[n] = function(h, ...) return selfh(h, pack(call("c", h, n, ...))) end end
 for n in ("wait text lines result"):gmatch("%S+") do JM[n] = function(h, ...) return selfh(h, pack(ycall("c", h, n, ...))) end end
@@ -161,17 +239,48 @@ for n in ("wait text lines result"):gmatch("%S+") do SPEC.job.m[n] = function(o,
 do local start = CM.start
   function CM.start(h, ...) local j = start(h, ...) local S = core.SCHED
     if S and S.current() then S.own(function() pcall(JM.kill, j) end) end return j end end
-H.__index = function(h, k) local c = rawget(h, 2) if c == "command" then return CM[k] elseif c == "W" then return WM[k] elseif c == "job" then return JM[k] end end
+H.__index = function(h, k)
+  local c = rawget(h, 2)
+  if c == "command" then
+    return CM[k]
+  elseif c == "W" then
+    return WM[k]
+  elseif c == "job" then
+    return JM[k]
+  end
+end
 -- the environment: __d (the pure runtime, and the prelude on the bridge) and __sh (the sh library, as generated code uses it)
 local d = {} for k, v in next, D do d[k] = v end
 d.env, d.sqlite, d.args = denv, dsqlite, dec(dargs)
-function d.println(...) local k = select("#", ...) local t = {} for i = 1, k do t[i] = core.shown((select(i, ...))) end call("write", concat(t, " ") .. "\n") end
+function d.println(...)
+  local k = select("#", ...)
+  local t = {}
+  for i = 1, k do
+    t[i] = core.shown((select(i, ...)))
+  end call("write", concat(t, " ") .. "\n")
+end
 function d.print(...) local k = select("#", ...) local t = {} for i = 1, k do t[i] = core.shown((select(i, ...))) end call("write", concat(t, " ")) end
-function d.eprintln(...) local k = select("#", ...) local t = {} for i = 1, k do t[i] = core.shown((select(i, ...))) end call("ewrite", concat(t, " ") .. "\n") end
+function d.eprintln(...)
+  local k = select("#", ...)
+  local t = {}
+  for i = 1, k do
+    t[i] = core.shown((select(i, ...)))
+  end call("ewrite", concat(t, " ") .. "\n")
+end
 function d.eprint(...) local k = select("#", ...) local t = {} for i = 1, k do t[i] = core.shown((select(i, ...))) end call("ewrite", concat(t, " ")) end
 -- exit() unwinds through finally (M.runsfinally): the control that comes back is opaque here, so it is marked first
-function d.exit(n) core.exitreq = true local ok, e = pcall(call, "exit", enc(n)) core.exitreq = ok and nil or core.exitreq if not ok then if not isstop(e) then core.exitreq = nil end error(e, 0) end end
-function d.onExit() core.fail("onExit is not available to untrusted scripts (level 3): after a signal they get no more time to run; clean up in try { } finally { } (it runs on exit(), not on a signal)") end
+function d.exit(n)
+  core.exitreq = true
+  local ok, e = pcall(call, "exit", enc(n)) core.exitreq = ok and nil or core.exitreq
+  if not ok then
+    if not isstop(e) then
+      core.exitreq = nil
+    end error(e, 0)
+  end
+end
+function d.onExit()
+  core.fail("onExit is not available to untrusted scripts (level 3): after a signal they get no more time to run; clean up in try { } finally { } (it runs on exit(), not on a signal)")
+end
 function d.glob(p) return dec(call("glob", enc(p))) end
 function d.sleep(s)
   local S = core.SCHED
@@ -180,7 +289,15 @@ function d.sleep(s)
   call("sleep", enc(s)) end
 -- the scheduler's wait, clock and job ends are the trusted side's (lib/rt/dsh3.lua O.wait, O.now, O.ycancel)
 core.hostschedio = function() return {
-  waitset = function(c) local j = c.jobs or {} local r = pack(call("wait", c.ms or -1, unpack(j, 1, #j))) local ended = {} for i = 2, r.n do ended[r[i]] = true end return {}, ended, r[1] end,
+  waitset = function(c)
+    local j = c.jobs or {}
+    local r = pack(call("wait", c.ms or -1, unpack(j, 1, #j)))
+    local ended = {}
+    for i = 2, r.n do
+      ended[r[i]] = true
+    end
+    return {}, ended, r[1]
+  end,
   now = function() return call("now") end,
   reap = function(ids) call("ycancel", unpack(ids, 1, #ids)) end,
   control = isstop} end
@@ -190,7 +307,11 @@ core.hostewrite = function(t) call("ewrite", t) end
 core.hoststdin = function(op, arg) return ycall("stdin", op, arg) end
 function d.waitAny(l)                             -- the first of the jobs to end (lib/rt/dsh.lua has the same)
   if not core.islist(l) or l.n == 0 then core.fail("waitAny takes a list of jobs: waitAny([a, b])") end
-  for i = 1, l.n do if not (getmetatable(l[i]) == "handle" and rawget(l[i], 2) == "job") then core.fail("waitAny: element " .. i .. " is " .. core.kind(l[i]) .. ", not a job (val j = run { … }.start())") end end
+  for i = 1, l.n do
+    if not (getmetatable(l[i]) == "handle" and rawget(l[i], 2) == "job") then
+      core.fail("waitAny: element " .. i .. " is " .. core.kind(l[i]) .. ", not a job (val j = run { … }.start())")
+    end
+  end
   local step = 0.002
   while true do for i = 1, l.n do if JM.isDone(l[i]) then return l[i] end end d.sleep(step) step = step * 2 if step > 0.05 then step = 0.05 end end end
 core.hostwall = function() return call("wall") end
@@ -214,7 +335,11 @@ local function inlists(line, ...)
     if getmetatable(x) == PBOX and x[2] and core.islist(x[1]) then local n = x[1].n
       if n > INMAX3 then core.failat(line, "sql: a list of " .. n .. " values in IN ( ) is more than " .. INMAX3 .. ", the limit at level 3" .. INHINT) end
       sum, k = sum + n, k + 1 end end
-  if sum > INMAX3 then core.failat(line, "sql: the " .. k .. " IN ( ) lists of the block hold " .. sum .. " values together, more than " .. INMAX3 .. ", the limit at level 3" .. INHINT) end end
+  if sum > INMAX3 then
+    core.failat(line, "sql: the " .. k .. " IN ( ) lists of the block hold " .. sum .. " values together, more than " .. INMAX3
+        .. ", the limit at level 3" .. INHINT)
+  end
+end
 function d.sql(db, line, ...) inlists(line, ...) return dec(call("sql", enc(db), line, encall(...))) end
 function d.sqlrows(db, line, ...) inlists(line, ...) return dec(call("sqlrows", enc(db), line, encall(...))) end
 -- tables (spec/16 §15.9): the store and the operators run here (lib/pure/dtable.lua); sources, cursors and sinks are
@@ -222,13 +347,27 @@ function d.sqlrows(db, line, ...) inlists(line, ...) return dec(call("sqlrows", 
 core.MISSING = MISSING
 core.hostwrite = function(t) call("write", t) end
 core.hostsqlsink = function(op, a, ...) if op == "open" then return call("tsink", "open", enc(a), ...) end return call("tsink", op, a, ...) end
-local function remote(h, cols, types) return core.ext("dtable").remote(h, cols, types, function(hh, want) return call("tnx", hh, want) end, function(hh) call("tclose", hh) end) end
+local function remote(h, cols, types)
+  return core.ext("dtable").remote(h, cols, types, function(hh, want)
+    return call("tnx", hh, want)
+  end, function(hh)
+    call("tclose", hh)
+  end)
+end
 core.hosttsrc = function(kind, o)
   local h, cols, types = call("tsrc", kind, o)
   -- out of descriptors: the handles this state dropped close as they are collected (their release), then once more
-  if h == "EMFILE" then collectgarbage() collectgarbage() core.ext("dtable").flush() h, cols, types = call("tsrc", kind, o) if h == "EMFILE" then core.fail(kind .. ": too many open files") end end
+  if h == "EMFILE" then
+    collectgarbage() collectgarbage() core.ext("dtable").flush() h, cols, types = call("tsrc", kind, o)
+    if h == "EMFILE" then
+      core.fail(kind .. ": too many open files")
+    end
+  end
   return remote(h, cols, types) end
-function d.sqltable(m, types, db, line, ...) inlists(line, ...) return core.ext("dtable").sqlresult(m, remote(call("tsql", enc(db), line, enc(types), encall(...)))) end
+function d.sqltable(m, types, db, line, ...)
+  inlists(line, ...)
+  return core.ext("dtable").sqlresult(m, remote(call("tsql", enc(db), line, enc(types), encall(...))))
+end
 -- sql(a = t) { }: a fresh in-memory database of the runtime, the tables uploaded in bounded calls, closed at the end
 function d.sqlover(names, tables, line, ...)
   inlists(line, ...)

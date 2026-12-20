@@ -1,0 +1,2 @@
+expected str, bytes or os.PathLike object, not int
+expected Bad.__fspath__() to return str or bytes, not int

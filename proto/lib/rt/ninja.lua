@@ -12,7 +12,10 @@ local VERSION = "1.13.2"
 local find, match, sub, gsub, concat = string.find, string.match, string.sub, string.gsub, table.concat
 
 local function eout(s) vp.write(2, s) end
-local function unsupported(what) eout("ninja: error: unsupported: " .. what .. " (dialectsh-ninja implements a subset of ninja " .. VERSION .. "; see docs/frontends/ninja.md)\n") error({k = "exit", n = 1, err = true}, 0) end
+local function unsupported(what)
+  eout("ninja: error: unsupported: " .. what .. " (dialectsh-ninja implements a subset of ninja " .. VERSION
+      .. "; see docs/frontends/ninja.md)\n") error({k = "exit", n = 1, err = true}, 0)
+end
 
 -- the command line ---------------------------------------------------------------------------------------------
 local USAGE = [[usage: ninja [options] [targets...]
@@ -73,7 +76,9 @@ local function cli(args)
           if not nv or not match(v, "^%d+$") then eout("ninja: fatal: invalid -j parameter\n") error({k = "exit", n = 1, err = true}, 0) end
           o.j = nv == 0 and math.huge or nv break
         elseif c == "k" then local v = val(c, rest) local nv = tonumber(v)
-          if not nv or not match(v, "^%-?%d+$") then eout("ninja: fatal: -k parameter not numeric; did you mean -k 0?\n") error({k = "exit", n = 1, err = true}, 0) end
+          if not nv or not match(v, "^%-?%d+$") then
+            eout("ninja: fatal: -k parameter not numeric; did you mean -k 0?\n") error({k = "exit", n = 1, err = true}, 0)
+          end
           o.k = nv <= 0 and math.huge or nv break
         elseif c == "l" then val(c, rest) unsupported("-l (load average limit)")
         elseif c == "d" then local v = val(c, rest)
@@ -104,7 +109,7 @@ function M.cli(S, argv)
   local ok, o = pcall(cli, args)
   if not ok then if type(o) == "table" and o.k == "exit" then return o.n end error(o, 0) end
   if o.help then vp.write(2, USAGE) return 1 end
-  -- the bare number, as ninja prints it: cmake reads the whole line as a version ("dialectsh 0.1.0 (ninja 1.13.2 compatible)" fails its check; spec/13-ninja.md)
+  -- the bare number, as ninja prints it: cmake reads the whole line as a version ("dialectsh 0.1.1 (ninja 1.13.2 compatible)" fails its check; spec/13-ninja.md)
   if o.version then vp.write(1, VERSION .. "\n") return 0 end
   for _, d in ipairs(o.C) do
     if not vp.chdir(d) then eout("ninja: fatal: chdir to '" .. d .. "' - No such file or directory\n") return 1 end end
@@ -212,7 +217,8 @@ local function shellesc(s)
   if not find(s, "[^%w_+%-%./]") then return s end
   return "'" .. gsub(s, "'", "'\\''") .. "'" end
 
-local RULEVARS = {command = 1, depfile = 1, dyndep = 1, description = 1, deps = 1, generator = 1, pool = 1, restat = 1, rspfile = 1, rspfile_content = 1, msvc_deps_prefix = 1}
+local RULEVARS = {command = 1, depfile = 1, dyndep = 1, description = 1, deps = 1, generator = 1, pool = 1, restat = 1, rspfile = 1,
+    rspfile_content = 1, msvc_deps_prefix = 1}
 
 -- `dsh --dialect ninja FILE ARGS`: the options from ARGS, and a restart as the same command
 function M.dialectopts(S, args)
@@ -366,7 +372,11 @@ function M.bind(S, d, E, args)
         if s[3] == "ninja_required_version" then
           local function ver(x) local a, b = match(x, "^(%d+)%.(%d+)") return tonumber(a or 0), tonumber(b or 0) end
           local ma, mi = ver(v) local ca, ci = ver(VERSION)
-          if ma > ca or (ma == ca and mi > ci) then eout("ninja: fatal: ninja version (" .. VERSION .. ") incompatible with build file ninja_required_version version (" .. v .. ").\n") error({k = "exit", n = 1, err = true}, 0) end end
+          if ma > ca or (ma == ca and mi > ci) then
+            eout("ninja: fatal: ninja version (" .. VERSION .. ") incompatible with build file ninja_required_version version (" .. v
+                .. ").\n") error({k = "exit", n = 1, err = true}, 0)
+          end
+        end
         scope.vars[s[3]] = v
       elseif kind == "r" then
         local name = s[3]
@@ -417,12 +427,19 @@ function M.bind(S, d, E, args)
         e.valids = {} for i, p in ipairs(valids) do e.valids[i] = node(p) end
         edges[#edges + 1] = e
         if rule.phony then e.phony = true
-          for i = 1, e.nin do if e.ins[i] == e.outs[1] and #e.outs == 1 then perr(file, s[11], "phony target '" .. e.outs[1].path .. "' names itself as an input") end end end
+          for i = 1, e.nin do
+            if e.ins[i] == e.outs[1] and #e.outs == 1 then
+              perr(file, s[11], "phony target '" .. e.outs[1].path .. "' names itself as an input")
+            end
+          end
+        end
         local pn = binding(e, "pool")
         if pn ~= "" then e.pool = pools[pn] if not e.pool then perr(file, s[11], "unknown pool name '" .. pn .. "'") end end
         if unescaped(e, "dyndep") ~= "" then perr(file, s[11], "unsupported: dyndep (dialectsh-ninja implements a subset of ninja " .. VERSION .. ")") end
         local dt = binding(e, "deps")
-        if dt ~= "" and dt ~= "gcc" then perr(file, s[11], "unsupported: deps = " .. dt .. " (only gcc; dialectsh-ninja implements a subset of ninja " .. VERSION .. ")") end
+        if dt ~= "" and dt ~= "gcc" then
+          perr(file, s[11], "unsupported: deps = " .. dt .. " (only gcc; dialectsh-ninja implements a subset of ninja " .. VERSION .. ")")
+        end
       elseif kind == "d" then
         for k, ev in ipairs(s[3]) do local p = canon(evaluate(ev, inscope(scope)))
           if not nodes[p] then perr(file, s[4][k], "unknown target '" .. p .. "'") end
@@ -579,7 +596,10 @@ function M.bind(S, d, E, args)
       local o = e.outs[1]
       local r = deps[o.path]
       if not r then explain("deps for '" .. o.path .. "' are missing") e.depsloaded = false return false end
-      if mtime(o) > r.mtime then explain("stored deps info out of date for '" .. o.path .. "' (" .. r.mtime .. " vs " .. mtime(o) .. ")") e.depsloaded = false return false end
+      if mtime(o) > r.mtime then
+        explain("stored deps info out of date for '" .. o.path .. "' (" .. r.mtime .. " vs " .. mtime(o) .. ")") e.depsloaded = false
+        return false
+      end
       list = r.list
     else
       local df = unescaped(e, "depfile")
@@ -622,13 +642,20 @@ function M.bind(S, d, E, args)
         if newest and mtime(o) < mtime(newest) then
           local omt = mtime(o)
           if bool(e, "restat") then entry = log[o.path] if entry then omt = entry.mtime end end
-          if omt < mtime(newest) then explain("output " .. o.path .. " older than most recent input " .. newest.path .. " (" .. omt .. " vs " .. mtime(newest) .. ")") return true end end
+          if omt < mtime(newest) then
+            explain("output " .. o.path .. " older than most recent input " .. newest.path .. " (" .. omt .. " vs " .. mtime(newest) .. ")")
+            return true
+          end
+        end
         local gen = bool(e, "generator")
         entry = entry or log[o.path]
         if entry then
           if not gen then cmdhash = cmdhash or string.format("%x", hash(hashed(e)))
             if cmdhash ~= entry.hash then explain("command line changed for " .. o.path) return true end end
-          if newest and entry.mtime < mtime(newest) then explain("recorded mtime of " .. o.path .. " older than most recent input " .. newest.path .. " (" .. entry.mtime .. " vs " .. mtime(newest) .. ")") return true end
+          if newest and entry.mtime < mtime(newest) then
+            explain("recorded mtime of " .. o.path .. " older than most recent input " .. newest.path .. " (" .. entry.mtime .. " vs " .. mtime(newest) .. ")")
+            return true
+          end
         elseif not gen then explain("command line not found in log for " .. o.path) return true end end end
     return false end
 
@@ -937,7 +964,15 @@ function M.bind(S, d, E, args)
         table.sort(list) for _, p in ipairs(list) do out(p .. "\n") end
       else
         local list, seen = {}, {}
-        for _, e in ipairs(edges) do if e.rule.name == arg then for _, o in ipairs(e.outs) do if not seen[o.path] then seen[o.path] = true list[#list + 1] = o.path end end end end
+        for _, e in ipairs(edges) do
+          if e.rule.name == arg then
+            for _, o in ipairs(e.outs) do
+              if not seen[o.path] then
+                seen[o.path] = true list[#list + 1] = o.path
+              end
+            end
+          end
+        end
         table.sort(list) for _, p in ipairs(list) do out(p .. "\n") end end
     elseif mode == "depth" then
       local depth = tonumber(arg or "1") or 1
@@ -993,7 +1028,8 @@ function M.bind(S, d, E, args)
         if expand then local rsp = unescaped(e, "rspfile")
           if rsp ~= "" then local content = gsub(binding(e, "rspfile_content"), "\n", " ")
             cmd = gsub(cmd, "@" .. gsub(rsp, "%p", "%%%0"), (gsub(content, "%%", "%%%%"))) end end
-        out((first and "\n" or ",\n") .. "  {\n    \"directory\": " .. json(cwd) .. ",\n    \"command\": " .. json(cmd) .. ",\n    \"file\": " .. json(e.ins[1].path) .. ",\n    \"output\": " .. json(e.outs[1].path) .. "\n  }")
+        out((first and "\n" or ",\n") .. "  {\n    \"directory\": " .. json(cwd) .. ",\n    \"command\": " .. json(cmd) .. ",\n    \"file\": "
+            .. json(e.ins[1].path) .. ",\n    \"output\": " .. json(e.outs[1].path) .. "\n  }")
         first = false end end
     out("\n]\n")
     return 0 end
@@ -1015,7 +1051,11 @@ function M.bind(S, d, E, args)
         local en = "e" .. e.id
         out("\"" .. en .. "\" [label=\"" .. e.rule.name .. "\", shape=ellipse]\n")
         for _, o in ipairs(e.outs) do out("\"" .. en .. "\" -> \"" .. id(o) .. "\"\n") end
-        for i, input in ipairs(e.ins) do out("\"" .. id(input) .. "\" -> \"" .. en .. "\" [arrowhead=none" .. (orderonly(e, i) and " style=dotted" or i > e.nin and " style=dotted" or "") .. "]\n") end end
+        for i, input in ipairs(e.ins) do
+          out("\"" .. id(input) .. "\" -> \"" .. en .. "\" [arrowhead=none" .. (orderonly(e, i) and " style=dotted" or i > e.nin and " style=dotted"
+              or "") .. "]\n")
+        end
+      end
       for _, input in ipairs(e.ins) do walk(input) end end
     for _, x in ipairs(list) do walk(x) end
     out("}\n")
@@ -1115,14 +1155,21 @@ function M.bind(S, d, E, args)
     local mf = nodes[canon(manifest)]
     if mf and mf.edge then
       local ok = build({mf})
-      if not ok then closelogs() reportstats() eout("ninja: error: rebuilding '" .. manifest .. "': " .. (stopwhy or "subcommand failed") .. "\n") error({k = "exit", n = 1, err = true}, 0) end
+      if not ok then
+        closelogs() reportstats() eout("ninja: error: rebuilding '" .. manifest .. "': " .. (stopwhy or "subcommand failed")
+            .. "\n") error({k = "exit", n = 1, err = true}, 0)
+      end
       -- A restat can clean the manifest even though its prerequisites ran.
       if mf.edge.started and mf.dirty then
         if opt.n then reportstats() return end
         closelogs()
         if (opt.restarts or 0) >= 100 then fatal("manifest '" .. manifest .. "' still dirty after 100 tries") end
         local env = {}
-        for _, kv in ipairs(vp.environ()) do if not find(kv, "^DSH_NINJA_RESTARTS=") and not find(kv, "^DSH_NINJA_TOTAL=") and not find(kv, "^DSH_NINJA_STATS=") then env[#env + 1] = kv end end
+        for _, kv in ipairs(vp.environ()) do
+          if not find(kv, "^DSH_NINJA_RESTARTS=") and not find(kv, "^DSH_NINJA_TOTAL=") and not find(kv, "^DSH_NINJA_STATS=") then
+            env[#env + 1] = kv
+          end
+        end
         env[#env + 1] = "DSH_NINJA_RESTARTS=" .. ((opt.restarts or 0) + 1)
         -- ninja goes on counting the edges of the manifest's build in the total
         env[#env + 1] = "DSH_NINJA_TOTAL=" .. total

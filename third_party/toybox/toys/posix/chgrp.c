@@ -94,8 +94,13 @@ void chgrp_main(void)
   if (TT.group_name && *TT.group_name)
     TT.group = xgetgid(TT.group_name);
 
-  for (s=toys.optargs+1; *s; s++)
-    dirtree_flagread(*s, DIRTREE_SYMFOLLOW*(FLAG(H)|FLAG(L)), do_chgrp);
+  // (dialectsh: an operand that is not there is told as GNU chown tells it)
+  for (s=toys.optargs+1; *s; s++) {
+    struct stat st;
+
+    if (lstat(*s, &st)) perror_msg("cannot access '%s'", *s);
+    else dirtree_flagread(*s, DIRTREE_SYMFOLLOW*(FLAG(H)|FLAG(L)), do_chgrp);
+  }
 
   if (CFG_TOYBOX_FREE && ischown) free(own);
 }

@@ -26,7 +26,8 @@
 --   sched.own(close)                    a close function run when the current fiber is cancelled (a started job)
 local M = {}
 local type, error, pairs, ipairs, setmetatable, next = type, error, pairs, ipairs, setmetatable, next
-local cocreate, coresume, costatus, corunning, coyield, coisyieldable = coroutine.create, coroutine.resume, coroutine.status, coroutine.running, coroutine.yield, coroutine.isyieldable
+local cocreate, coresume, costatus, corunning, coyield, coisyieldable = coroutine.create, coroutine.resume, coroutine.status, coroutine.running,
+    coroutine.yield, coroutine.isyieldable
 local pack, unpack = table.pack, table.unpack
 -- Cancelled (spec/16 8.3): no catch takes it, finally runs. A deadlock is one too, with its message
 local CMT = {__name = "Cancelled"}
@@ -135,8 +136,24 @@ function M.new(io)
     if f.started then sc.running = sc.running - 1 end
     -- jobs a task started and did not wait for belong to its scope's owner from now on: cancelling that owner ends
     -- them (a task that only started a job has returned by then)
-    if f.owned then local o = sc.owner if o and not o.main and o.state ~= "done" then o.kept = o.kept or {} for _, c in ipairs(f.owned) do o.kept[#o.kept + 1] = c end end f.owned = nil end
-    if f.kept then local o = sc.owner if o and not o.main and o.state ~= "done" then o.kept = o.kept or {} for _, c in ipairs(f.kept) do o.kept[#o.kept + 1] = c end end f.kept = nil end
+    if f.owned then
+      local o = sc.owner
+      if o and not o.main and o.state ~= "done" then
+        o.kept = o.kept or {}
+        for _, c in ipairs(f.owned) do
+          o.kept[#o.kept + 1] = c
+        end
+      end f.owned = nil
+    end
+    if f.kept then
+      local o = sc.owner
+      if o and not o.main and o.state ~= "done" then
+        o.kept = o.kept or {}
+        for _, c in ipairs(f.kept) do
+          o.kept[#o.kept + 1] = c
+        end
+      end f.kept = nil
+    end
     if not ok and not ctl and not M.iscancel(v) then seq = seq + 1 f.failseq = seq sc.fails = sc.fails or {} sc.fails[#sc.fails + 1] = f
       if sc.strict and not sc.failed then sc.failed = f local l = {} for g in pairs(sc.members) do l[#l + 1] = g end if #l > 0 then cancel(l) end
         -- the scope's body is cancelled too, at its current or next suspension point (Kotlin's coroutineScope)
@@ -216,7 +233,9 @@ function M.new(io)
     local w = what(cond) if w then l[1] = w end
     for f in pairs(waiting) do w = what(f.cond) if w then l[#l + 1] = w end end
     table.sort(l)
-    local at = io.where and io.where() return M.cancelled((at and at .. ": " or "") .. "deadlock: nothing can wake the script" .. (#l > 0 and "; waiting: " .. table.concat(l, "; ") or ""), true) end
+    local at = io.where and io.where()
+    return M.cancelled((at and at .. ": " or "") .. "deadlock: nothing can wake the script" .. (#l > 0 and "; waiting: " .. table.concat(l, "; ") or ""), true)
+  end
   local function loop(cond)
     local mw = {cond = cond, deadline = cond.ms and cond.ms >= 0 and now() + cond.ms / 1000 or nil}
     while true do
@@ -268,7 +287,13 @@ function M.new(io)
   -- a scope of c whose child failed and whose body has not been told: told now (once)
   function scopecancel(c)
     for i = #c.stack, 1, -1 do local sc = c.stack[i]
-      if sc.cancelling and not sc.told and not sc.closing then sc.told = true local e = M.cancelled("cancelled: a task of its scope failed") e.scope = sc return e end end end
+      if sc.cancelling and not sc.told and not sc.closing then
+        sc.told = true
+        local e = M.cancelled("cancelled: a task of its scope failed") e.scope = sc
+        return e
+      end
+    end
+  end
   sched.scopecancel = scopecancel
   function sched.wait(cond)
     if type(cond) ~= "table" then error("sched.wait: a wait set (a table) is required", 2) end
@@ -316,7 +341,15 @@ function M.new(io)
     return sched.unawaited(sc.fails or {}) end
   sched.closescope = closescope
   -- the first failure in sc's fibers that nobody awaited (the fibers keep their scope: f.scope)
-  function sched.unawaited(list) local first for _, f in ipairs(list) do if f.state == "done" and not f.ok and f.failseq and not f.awaited and (not first or f.failseq < first.failseq) then first = f end end return first end
+  function sched.unawaited(list)
+    local first
+    for _, f in ipairs(list) do
+      if f.state == "done" and not f.ok and f.failseq and not f.awaited and (not first or f.failseq < first.failseq) then
+        first = f
+      end
+    end
+    return first
+  end
   return sched
 end
 

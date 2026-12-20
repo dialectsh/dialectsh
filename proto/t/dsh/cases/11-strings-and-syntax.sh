@@ -11,7 +11,7 @@ E
 t case-count "[über: 3]/0" <<'E'
 println(["über", "Über", "ÜBER"].groupBy { it.lowercase() }.mapValues { k, v -> v.size })
 E
-t d2-utf8 "s:1: unexpected character 'Ä': names are ASCII letters, digits and _; write text in quotes (a map key as [\"Ä\": …]) [D2]/2" <<'E'
+t d2-utf8 "s:1:13: unexpected character 'Ä': names are ASCII letters, digits and _; write text in quotes (a map key as [\"Ä\": …]) [D2]/2" <<'E'
 val fold = [Ä: "ä"]
 E
 # format refuses text for a number directive; Kotlin's whitespace in trim/isBlank; 1 vs "1" map keys; JSON past a Double
@@ -37,23 +37,23 @@ E
 t json-past-double "s:1: parseJson: line 1, column 2: the number 1e400 is past the range of a Double (about 1.8e308); it would be Infinity/1" <<'E'
 println("[1e400]".parseJson())
 E
-t json-block-past-double "s:1: the number 2e999 is past the range of a Double (about 1.8e308) [J2]/2" <<'E'
+t json-block-past-double "s:1:22: the number 2e999 is past the range of a Double (about 1.8e308) [J2]/2" <<'E'
 println(json { [2e999] })
 E
-t json-block-dollar "s:2: a JSON value expected; a dialectsh script value goes in as \${name} [J2]/2" <<'E'
+t json-block-dollar "s:2:25: a JSON value expected; a dialectsh script value goes in as \${name} [J2]/2" <<'E'
 val name = "x"
 println(json { {"name": $name} })
 E
-t js-arrow "s:1: dialectsh script has no '=>': a lambda is { x -> x * 2 }, a function fun f(x) = x * 2 [D2]/2" <<'E'
+t js-arrow "s:1:13: dialectsh script has no '=>': a lambda is { x -> x * 2 }, a function fun f(x) = x * 2 [D2]/2" <<'E'
 val f = (x) => x * 2
 E
-t js-let "s:1: dialectsh script has no 'let': write val x = … (var when it changes) [D2]/2" <<'E'
+t js-let "s:1:1: dialectsh script has no 'let': write val x = … (var when it changes) [D2]/2" <<'E'
 let x = 1
 E
-t js-function "s:1: dialectsh script has no 'function': write fun f(…) { … } [D2]/2" <<'E'
+t js-function "s:1:1: dialectsh script has no 'function': write fun f(…) { … } [D2]/2" <<'E'
 function f() {}
 E
-t js-nullish "s:2: dialectsh script writes '??' as '?:': x ?: default [D2]/2" <<'E'
+t js-nullish "s:2:11: dialectsh script writes '??' as '?:': x ?: default [D2]/2" <<'E'
 val x = null
 println(x ?? 1)
 E
@@ -61,7 +61,7 @@ t js-names "s:2: a list has no method 'push'; dialectsh script says add(x)/1" <<
 val l = [1]
 l.push(2)
 E
-t js-parseint "s:1: unknown name 'parseInt'; write s.toInt() (digits and a sign only) [D5]/2" <<'E'
+t js-parseint "s:1:9: unknown name 'parseInt'; write s.toInt() (digits and a sign only) [D5]/2" <<'E'
 println(parseInt("1"))
 E
 t env-fraction "s:1: 2.5 has a fraction part, so it is not an environment value (an exact number, as '/' gives, is not"\
@@ -126,7 +126,7 @@ E
 t format-null "s:1: format: value 1 is null; %f needs a number/1" <<'E'
 println("%5.1f".format(null))
 E
-t perl-hints "s:1: unknown name 'sprintf'; write \"%-20s %5d\".format(a, b) [D5]/2" <<'E'
+t perl-hints "s:1:9: unknown name 'sprintf'; write \"%-20s %5d\".format(a, b) [D5]/2" <<'E'
 println(sprintf("%d", 1))
 E
 # '_' discards; Lua-only and Go directives refused with hints; hints for durations, bitwise, split()
@@ -138,7 +138,7 @@ for ((_, v) in [x: 5]) println(v)
 [2].forEachIndexed { _, _ -> println("y") }
 println(a, b)
 E
-t discard-read "s:2: '_' discards a value and cannot be read; give it a name [D5]/2" <<'E'
+t discard-read "s:2:9: '_' discards a value and cannot be read; give it a name [D5]/2" <<'E'
 val (a, _) = [1, 2]
 println(_)
 E
@@ -154,13 +154,13 @@ E
 t format-positional "s:1: format: positional directives (%1\$s) are not supported; give the values in order/1" <<'E'
 println('%2$s %1$s'.format(1, 2))
 E
-t go-duration "s:1: a number cannot be followed by a letter; durations are numbers of seconds: 1.5, not 1500ms [D2]/2" <<'E'
+t go-duration "s:1:13: a number cannot be followed by a letter; durations are numbers of seconds: 1.5, not 1500ms [D2]/2" <<'E'
 val t = 1500ms
 E
-t go-bitwise "s:1: write && and || (and ! for not) for Booleans; dialectsh script has no bitwise operators [D2]/2" <<'E'
+t go-bitwise "s:1:11: write && and || (and ! for not) for Booleans; dialectsh script has no bitwise operators [D2]/2" <<'E'
 println(1 and 3)
 E
-t go-binary "s:2: a number cannot be followed by a letter; dialectsh script has no binary or octal literals (hex is 0x1F) [D2]/2" <<'E'
+t go-binary "s:2:10: a number cannot be followed by a letter; dialectsh script has no binary or octal literals (hex is 0x1F) [D2]/2" <<'E'
 println(0x1F)
 val b = 0b101
 E
@@ -192,7 +192,7 @@ fun g(x = x) = x
 data class P(val x, val y = x * 2)
 println(f(1), f(1, 5), g(), g(3), P(2), P(2, 1))
 E
-t kt-default-later "s:2: 'b' is a later parameter; a default sees only the parameters before it (as in Kotlin): put b first [D5]/2" <<'E'
+t kt-default-later "s:2:11: 'b' is a later parameter; a default sees only the parameters before it (as in Kotlin): put b first [D5]/2" <<'E'
 val b = 5
 fun h(a = b, b = 1) = a
 E
@@ -200,12 +200,12 @@ t kt-entry-set "s:2: an entry is a copy: setting its value would not change the 
 val m = [a: 1, b: 2]
 m.entries.forEach { it.value = it.value * 10 }
 E
-t kt-sublist-copy "s:2: subList(a, b) gives a new list, so .clear() would change only that copy (in Kotlin it is a view of"\
+t kt-sublist-copy "s:2:18: subList(a, b) gives a new list, so .clear() would change only that copy (in Kotlin it is a view of"\
 " the list); change the list itself: xs.removeAt(i), xs[i] = …, or make a new one: xs.take(a) + xs.drop(b) [D31]/2" <<'E'
 val xs = [1, 2, 3, 4]
 xs.subList(0, 2).clear()
 E
-t kt-keys-copy "s:2: .keys gives a new list, so .remove() would change only that copy, not the map (in Kotlin it is a view"\
+t kt-keys-copy "s:2:8: .keys gives a new list, so .remove() would change only that copy, not the map (in Kotlin it is a view"\
 " of the map); change the map: m.remove(k) [D31]/2" <<'E'
 val m = [a: 1]
 m.keys.remove("a")
@@ -214,7 +214,7 @@ t kt-view-read "[1, 3] true/0" <<'E'
 val xs = [3, 1]
 println(xs.subList(0, 2).sorted(), [a: 1].keys.toList().add(2))
 E
-t kt-char-plus "s:1: 'a' is a one-character string, not a Char: dialectsh script has no Char type, so 'a' + n would join the"\
+t kt-char-plus "s:1:9: 'a' is a one-character string, not a Char: dialectsh script has no Char type, so 'a' + n would join the"\
 " text; for a shifted letter look it up: val abc = \"abcdefghijklmnopqrstuvwxyz\"; abc[(abc.indexOf(c) + n) % 26] [D2]/2" <<'E'
 println('a' + 1)
 E
@@ -226,7 +226,7 @@ t kt-char-code "s:1: a string has no property 'code'; dialectsh script says c.by
 " character is a one-character string)/1" <<'E'
 println("a".code)
 E
-t kt-isdigit "s:1: a string has no method 'isDigit'; dialectsh script says c.matches(re { [0-9] }) [D22]/2" <<'E'
+t kt-isdigit "s:1:13: a string has no method 'isDigit'; dialectsh script says c.matches(re { [0-9] }) [D22]/2" <<'E'
 println("7".isDigit())
 E
 t kt-equals "s:2: P has no method 'equals'; dialectsh script says a == b (data class values compare by their fields)/1" <<'E'
@@ -257,28 +257,28 @@ t kt-distinct-mixed "s:1: distinct() compares the text \"1\" with the number 1, 
 " not read as a number); for the number write s.toInt() or s.toRational(), for the text s == \"1\"/1" <<'E'
 println([1, 1.0, "1"].distinct())
 E
-t kt-shl "s:1: dialectsh script has no bitwise operators (shl); for powers of two write x * pow(2, n) [D2]/2" <<'E'
+t kt-shl "s:1:11: dialectsh script has no bitwise operators (shl); for powers of two write x * pow(2, n) [D2]/2" <<'E'
 println(1 shl 3)
 E
-t kt-fnref "s:2: dialectsh script has no function references (::f): pass a lambda, { f(it) }, or a stored one: val g = { x -> … } [D2]/2" <<'E'
+t kt-fnref "s:2:17: dialectsh script has no function references (::f): pass a lambda, { f(it) }, or a stored one: val g = { x -> … } [D2]/2" <<'E'
 fun dbl(x) = x * 2
 println([1].map(::dbl))
 E
-t kt-lazy "s:1: dialectsh script has no delegated properties (by lazy): a val is computed once where it stands; a value made"\
+t kt-lazy "s:1:7: dialectsh script has no delegated properties (by lazy): a val is computed once where it stands; a value made"\
 " on first use is a fun, or a var that starts null [D2]/2" <<'E'
 val z by lazy { 1 }
 E
 # Python and bash syntax hints.
-t py-floordiv "s:1: '//' starts a comment in dialectsh script, so this line would end before it; for integer division write"\
+t py-floordiv "s:1:15: '//' starts a comment in dialectsh script, so this line would end before it; for integer division write"\
 " a div b (x = x div 2 for //=; a.floorDiv(b) rounds down); for a comment here put two blanks before '//' [D2]/2" <<'E'
 val pages = 7 // 2
 E
-t py-floordiv-eq "s:2: '//' starts a comment in dialectsh script, so this line would end before it; for integer division"\
+t py-floordiv-eq "s:2:3: '//' starts a comment in dialectsh script, so this line would end before it; for integer division"\
 " write a div b (x = x div 2 for //=; a.floorDiv(b) rounds down) [D2]/2" <<'E'
 var x = 9
 x //= 2
 E
-t py-floordiv-index "s:2: '//' starts a comment in dialectsh script, so this line would end before it; for integer division"\
+t py-floordiv-index "s:2:20: '//' starts a comment in dialectsh script, so this line would end before it; for integer division"\
 " write a div b (x = x div 2 for //=; a.floorDiv(b) rounds down); a comment here goes in /* … */ or on a line of its own [D2]/2" <<'E'
 val xs = [1, 2, 3]
 println(xs[xs.size // 2])
@@ -294,7 +294,7 @@ val x = 1  // ok - maybe
 val y = 2  // (todo: check)
 println(x, y)
 E
-t sh-dsh-name "s:2: \$dir in sh { } is sh's variable (unset unless the environment has it), not the script's dir, which goes"\
+t sh-dsh-name "s:2:26: \$dir in sh { } is sh's variable (unset unless the environment has it), not the script's dir, which goes"\
 " in by name: sh(dir = dir) { … \"\$dir\" … } [E25]/2" <<'E'
 val dir = "/tmp/x"
 sh { echo "would delete: $dir/tmp" }
@@ -327,7 +327,7 @@ plain
 EOF2
 }}
 E
-t sh-heredoc-plain "s:6: \$st in sh { } is sh's variable (unset unless the environment has it), not the script's st, which"\
+t sh-heredoc-plain "s:6:7: \$st in sh { } is sh's variable (unset unless the environment has it), not the script's st, which"\
 " goes in by name: sh(st = st) { … \"\$st\" … } [E25]/2" <<'E'
 val st = "outer"
 sh {{
@@ -337,7 +337,7 @@ EOF
 echo "$st"
 }}
 E
-t sh-heredoc-body "s:7: \$st in sh { } is sh's variable (unset unless the environment has it), not the script's st, which"\
+t sh-heredoc-body "s:7:7: \$st in sh { } is sh's variable (unset unless the environment has it), not the script's st, which"\
 " goes in by name: sh(st = st) { … \"\$st\" … } [E25]/2" <<'E'
 val st = "outer"
 sh {{
@@ -349,7 +349,7 @@ don't $st
 EOF
 }}
 E
-t line-plus "s:2: a line that starts with '+' is a new statement (as in Kotlin), so the line above ends before it: put the"\
+t line-plus "s:2:3: a line that starts with '+' is a new statement (as in Kotlin), so the line above ends before it: put the"\
 " '+' at the end of the line above; a value on its own line is (+x) [D2]/2" <<'E'
 val msg = "disk at "
   + "90%"
@@ -388,13 +388,13 @@ val xs = [1, 2, 2]
 println(xs.count { it == 2 })
 println(xs.count(2))
 E
-t py-dict-literal "s:1: a map is written [a: 1] or [\"a b\": 1] in dialectsh script; { … } is a lambda [D2]/2" <<'E'
+t py-dict-literal "s:1:10: a map is written [a: 1] or [\"a b\": 1] in dialectsh script; { … } is a lambda [D2]/2" <<'E'
 val m = {"a": 1}
 E
 t typed-lambda "3/0" <<'E'
 val g = { a: Int, b: Int -> a + b }
 println(g(1, 2))
 E
-t py-ceil "s:1: unknown name 'ceil'; write math.ceil(x) (exact for an exact number); x.roundToInt(\"ceiling\") gives an Int [D5]/2" <<'E'
+t py-ceil "s:1:9: unknown name 'ceil'; write math.ceil(x) (exact for an exact number); x.roundToInt(\"ceiling\") gives an Int [D5]/2" <<'E'
 println(ceil(2.5))
 E
