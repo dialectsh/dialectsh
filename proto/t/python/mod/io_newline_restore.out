@@ -1,0 +1,3 @@
+None
+'a\r\nb' '\r\n'
+'a\nb' None

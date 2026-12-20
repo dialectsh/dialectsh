@@ -20,7 +20,7 @@ function R.needsrealtrap(S, n)
   return shown == pid
 end
 local function signum(s)
-  if s == "EXIT" or s == "0" then return 0 end
+  if s:upper() == "EXIT" or s == "0" then return 0 end
   if s == "ERR" then return "ERR" end
   local n = s:match("^%d+$") and tonumber(s)
   if n then return n > 0 and n <= 64 and n or nil end
@@ -75,11 +75,14 @@ B.trap = function(S, a)
     end
     return 0
   end
+  local status = 0
   for j = i + 1, #a do
     local n = signum(a[j])
     if not n then
       say(S, "trap: " .. a[j] .. ": bad trap")
-      return 1
+      if S.bash then return 1 end
+      status = 1
+      goto skip
     end
     if tonumber(n) and not S.inter and R.startign(S, n) then goto skip end
     if tonumber(n) then vp.trapmask(n, true, act == "") end
@@ -91,7 +94,7 @@ B.trap = function(S, a)
     if n ~= "ERR" and n > 0 and R.needsrealtrap(S, n) then vp.realtrap(n, act == "" and "i" or "h") end
     ::skip::
   end
-  return 0
+  return status
 end
 -- bash: a fatal signal the main shell does not trap still runs its EXIT trap (then it dies of the signal), so while
 -- one is set the shell catches the signals whose default is to end it; __onsignal runs the trap and rethrows

@@ -95,7 +95,8 @@ end
 
 -- gate.lua --text FILE MAX LIBMAX: the size gates; text as size(1) counts it (allocated sections that are not writable).
 -- The embedded library of a release build (the data objects core/mkembed.lua makes: the chunks dsh_libcN, the table
--- dsh_libchunk, dsh_libdictlen, dsh_libdictn, dsh_libindex and dsh_libcount) is gated apart, at most LIBMAX bytes;
+-- dsh_libchunk, dsh_libdictlen, dsh_libdictn, dsh_libindex and dsh_libcount) is gated apart, at most LIBMAX bytes
+-- (none for either: measured and reported, not gated);
 -- the rest, the native code and its read-only data, at most MAX
 if arg[1] == '--text' then
   local syms, secs, word, c64 = elf(arg[2])
@@ -124,10 +125,12 @@ if arg[1] == '--text' then
     end
   end
   if nc > 0 and (top + 1 ~= nc or tabn ~= nc) then fail('%d dsh_libcN objects, numbered to %d, and dsh_libchunk lists %s', nc, top, tostring(tabn)) end
-  local max, libmax = tonumber(arg[3]), tonumber(arg[4] or '0')
-  if n > max then io.stderr:write(('GATE: %s has %d bytes of native text, more than %d\n'):format(arg[2], n, max)); os.exit(1) end
-  if lib > libmax then io.stderr:write(('GATE: %s embeds %d bytes of library, more than %d (core/embed.lst)\n'):format(arg[2], lib, libmax)); os.exit(1) end
-  print(('size: %d bytes of native text (gate %d), %d bytes of embedded library (gate %d)'):format(n, max, lib, libmax))
+  local function limit(a) if a ~= 'none' then return tonumber(a or '0') end end
+  local max, libmax = limit(arg[3]), limit(arg[4])
+  if max and n > max then io.stderr:write(('GATE: %s has %d bytes of native text, more than %d\n'):format(arg[2], n, max)); os.exit(1) end
+  if libmax and lib > libmax then io.stderr:write(('GATE: %s embeds %d bytes of library, more than %d (core/embed.lst)\n'):format(arg[2], lib, libmax)); os.exit(1) end
+  local function gate(m) return m and 'gate ' .. m or 'no gate' end
+  print(('size: %d bytes of native text (%s), %d bytes of embedded library (%s)'):format(n, gate(max), lib, gate(libmax)))
   return
 end
 

@@ -52,7 +52,7 @@ function M.init(P, G)
   G.fields = P.native(function(a) return P.tuple(fields(a[1])) end)
   G.is_dataclass = P.native(function(a) return H.get(a[1],"__dataclass_fields__") ~= N end)
   local function validateOptions(cls,o)
-    for _,key in ipairs({"init","repr","eq","order","unsafe_hash","frozen","match_args","kw_only"}) do
+    for _,key in ipairs({"init","repr","eq","order","unsafe_hash","frozen","match_args","kw_only","slots","weakref_slot"}) do
       if o[key] ~= nil then o[key] = P.truth(o[key]) end
     end
     local frozen=o.frozen or false
@@ -61,6 +61,7 @@ function M.init(P, G)
       P.fail("TypeError","weakref_slot is True but slots is False")
     end
     local ns=cls.namespace
+    if o.slots and ns.__slots__~=nil then P.fail("TypeError",cls.name.." already specifies __slots__") end
     local function conflict(key)
       if ns[key]~=nil then P.fail("TypeError","Cannot overwrite attribute "..key.." in class "..cls.name) end
     end
@@ -127,7 +128,53 @@ function M.init(P, G)
     return d,spec,positional
   end
 
-  local function installInitializer(ns,install,d,spec,positional)
+  local function slotted(cls,spec,weak)
+    local inherited,names={},{}
+    for i=2,#cls.mro do
+      local base=cls.mro[i]
+      local slots=base.namespace.__slots__
+      if base.weakref then inherited.__weakref__=true end
+      if type(slots)=="string" then inherited[slots]=true
+      elseif slots~=nil then
+        if H.call(B.iter,slots)==slots then P.fail("TypeError","Slots of '"..base.name.."' cannot be determined") end
+        for key in P.iter(slots) do inherited[key]=true end
+      end
+    end
+    local body=H.call(B.dict,P.attr(cls,"__dict__"))
+    P.pop(body,"__dict__",N)
+    P.pop(body,"__weakref__",N)
+    for _,t in ipairs(spec) do
+      if not t.initvar then
+        P.pop(body,t.name,N)
+        if not inherited[t.name] then names[#names+1]=t.name end
+      end
+    end
+    if weak and not inherited.__weakref__ then names[#names+1]="__weakref__" end
+    P.set(body,"__slots__",P.tuple(names))
+    P.set(body,"__qualname__",cls.qualname)
+    local result=H.call(P.typeof(cls),cls.name,P.attr(cls,"__bases__"),body)
+    result.dataclass_frozen=cls.dataclass_frozen
+    return result
+  end
+
+  local function installState(install)
+    install("__getstate__",function(a)
+      local values={}
+      for _,f in ipairs(fields(a[1])) do values[#values+1]=P.attr(a[1],P.attr(f,"name")) end
+      return P.list(values)
+    end)
+    install("__setstate__",function(a)
+      local nextValue=P.iter(a[2])
+      for _,f in ipairs(fields(a[1])) do
+        local value=nextValue()
+        if value==nil then break end
+        H.method(B.object,"__setattr__",a[1],P.attr(f,"name"),value)
+      end
+      return N
+    end)
+  end
+
+  local function installInitializer(ns,install,d,spec,positional,slots)
     install("__init__",function(a,kw)
       local params,postargs = H.options(kw),{}
       for i = 2,#a do
@@ -149,13 +196,13 @@ function M.init(P, G)
         local v = params[t.name]
         if v == nil then
           if t.default_factory ~= missing then v = H.call(t.default_factory)
-          elseif t.init then
+          elseif t.init or slots and t.default~=missing then
             if t.default == missing then P.fail("TypeError") end
             v = t.default
           end
         end
         if t.initvar then postargs[#postargs+1]=v
-        elseif v ~= nil then P.write_attribute(a[1],t.name,v) end
+        elseif v ~= nil then H.method(B.object,"__setattr__",a[1],t.name,v) end
       end
       local post = H.get(a[1],"__post_init__")
       if post ~= N then P.call(post,postargs,{}) end
@@ -205,12 +252,16 @@ function M.init(P, G)
   local function decorate(cls,o)
     local ns,frozen,explicit=validateOptions(cls,o)
     local d,spec,positional=collectFields(cls,o,frozen)
+    if o.slots then
+      cls=slotted(cls,spec,o.weakref_slot)
+      ns=cls.namespace
+    end
     local function install(key,fn)
       if cls.namespace[key] == nil then P.setattr(cls,key,nativeMethod(fn)) end
     end
     if o.match_args ~= false then P.setattr(cls,"__match_args__",P.tuple(positional)) end
     if o.init ~= false and ns.__init__==nil then
-      installInitializer(ns,install,d,spec,positional)
+      installInitializer(ns,install,d,spec,positional,o.slots)
     end
     if ns.__doc__==nil or ns.__doc__==N then
       local inspect=P.import_module("inspect",0)
@@ -235,6 +286,7 @@ function M.init(P, G)
       end)
     end
     installComparisons(cls,o,install,spec,frozen,explicit)
+    if o.frozen and o.slots then installState(install) end
     if o.frozen then
       for key,action in pairs({__setattr__="assign to",__delattr__="delete"}) do
         install(key,function(a)
@@ -258,12 +310,20 @@ function M.init(P, G)
       if type(item)=="string" then
         name,tp=item,P.attr(P.import_module("typing",0),"Any")
       else
-        local parts=H.array(item)
-        if #parts<2 or #parts>3 then P.fail("TypeError") end
-        name,tp,value=table.unpack(parts)
+        if H.get(item,"__len__")==N then
+          P.fail("TypeError","object of type '"..P.typeof(item).name.."' has no len()")
+        end
+        local count=H.call(P.builtins.len,item)
+        if count~=2 and count~=3 then P.fail("TypeError","Invalid field: "..P.repr(item)) end
+        name,tp,value=table.unpack(H.array(item))
       end
-      if type(name)~="string" or not H.method(name,"isidentifier") or P.has(hints,name) then P.fail("TypeError") end
-      if H.method(P.import_module("keyword",0),"iskeyword",name) then P.fail("TypeError") end
+      if type(name)~="string" or not H.method(name,"isidentifier") then
+        P.fail("TypeError","Field names must be valid identifiers: "..P.repr(name))
+      end
+      if H.method(P.import_module("keyword",0),"iskeyword",name) then
+        P.fail("TypeError","Field names must not be keywords: "..P.repr(name))
+      end
+      if P.has(hints,name) then P.fail("TypeError","Field name duplicated: "..P.repr(name)) end
       P.set(hints,name,tp)
       if value~=nil then P.set(body,name,value) end
     end

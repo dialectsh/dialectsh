@@ -1,0 +1,5 @@
+[call.open('x'), call.open().read(2, raw=True)] True
+_CallList _CallList
+[] []
+True True
+[call.x(), call.x().__int__()]

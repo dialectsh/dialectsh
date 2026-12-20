@@ -1,12 +1,22 @@
 -- SPDX-License-Identifier: MIT
 -- Index native callables for inspect and __text_signature__. Only visit modules
 -- already loaded in this interpreter, without invoking Python descriptors.
-local data = R.need("python/signature_data")
-return function(P, f)
-  local cache = P.signature_cache
+return function(P, f, extra)
+  local key = extra and "module_signature_cache" or "signature_cache"
+  local cache = P[key]
   if not cache then
     cache = {seen = {}, entries = {}}
-    P.signature_cache = cache
+    local data = R.need(extra and "python/module_signatures" or "python/signature_data")
+    cache.modules = {}
+    for _, row in ipairs(data) do
+      local module = row[1]
+      if not cache.modules[module] then
+        cache.modules[module] = {}
+        cache.modules[#cache.modules + 1] = module
+      end
+      table.insert(cache.modules[module], row)
+    end
+    P[key] = cache
   end
   local function register(value, text)
     local kind = P.kind(value)
@@ -30,24 +40,22 @@ return function(P, f)
   end
 
   local function index_module(module, attributes)
-    for _, row in ipairs(data) do
-      local module_name, owners, names, text = table.unpack(row)
-      if module_name == module then
-        if owners == "" then
-          register_names(attributes, names, text, P.lookup)
-        else
-          for owner in owners:gmatch("%S+") do
-            local cls = P.lookup(attributes, owner)
-            if P.kind(cls) == "class" then
-              register_names(cls.namespace, names, text, member)
-            end
+    for _, row in ipairs(cache.modules[module]) do
+      local _, owners, names, text = table.unpack(row)
+      if owners == "" then
+        register_names(attributes, names, text, P.lookup)
+      else
+        for owner in owners:gmatch("%S+") do
+          local cls = P.lookup(attributes, owner)
+          if P.kind(cls) == "class" then
+            register_names(cls.namespace, names, text, member)
           end
         end
       end
     end
   end
 
-  for _, module in ipairs({"builtins", "operator", "itertools", "collections", "functools"}) do
+  for _, module in ipairs(cache.modules) do
     local obj = P.lookup(P.modules, module)
     if type(obj) == "table" and obj.attributes and not obj.initializing and cache.seen[module] ~= obj then
       cache.seen[module] = obj

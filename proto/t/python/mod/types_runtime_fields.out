@@ -1,0 +1,8 @@
+mappingproxy <lambda>
+(function, instance, /) (function, instance, /)
+() ()
+() None
+(tb_next, tb_frame, tb_lasti, tb_lineno) (tb_next, tb_frame, tb_lasti, tb_lineno)
+optional group
+None
+None

@@ -15,9 +15,9 @@ local function parse(a)
     elseif x:sub(1,1)=="-" and #x>1 then return nil
     else break end
     i=i+1 end
-  while a[i] and a[i]:match("^[^=]+=") do local k,v=a[i]:match("^([^=]*)=(.*)$") o.assign[#o.assign+1]={k,v} i=i+1 end
+  while a[i] and a[i]:match("^[^=]*=") do local k,v=a[i]:match("^([^=]*)=(.*)$") o.assign[#o.assign+1]={k,v} i=i+1 end
   o.cmd=R.subargv(a,i) return o end
-return {accepts=function(a) return parse(a)~=nil end,
+return {unsupported_status=125,accepts=function(a) return parse(a)~=nil end,
   run=function(S,a)
     local o=parse(a) if not o then vp.write(2,"env: unsupported option\n") return 125 end
     if o.null and #o.cmd>0 then vp.write(2,"env: cannot use --null (-0) with a command\n") return 125 end

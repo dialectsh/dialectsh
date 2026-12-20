@@ -11,8 +11,9 @@ function M.new()
   B.NotImplemented = P.notimpl
   local function kind(v)
     if v == N then return "none" end
-    if type(v) == "table" then return v.tag end
-    return type(v)
+    local t = type(v)
+    if t == "table" then return v.tag end
+    return t
   end
   local function unsupported(reason)
     error("outside probe: " .. reason, 0)
@@ -73,7 +74,11 @@ function M.new()
   end
   local function builtin_or_name_error(env, name)
     local value = P.load_builtin(env, name)
-    if value == nil then fail("NameError", "name '" .. name .. "' is not defined") end
+    if value == nil then
+      local err = P.make_exception(B.NameError, {"name '" .. name .. "' is not defined"})
+      err.missing = name
+      P.raise(err)
+    end
     return value
   end
 
@@ -188,44 +193,113 @@ function M.new()
       state = setmetatable({depth = 0}, frame_mt)
       depths[thread] = state
     end
-    if state.depth >= P.recursion_limit - DEPTH_OFFSET then fail("RecursionError", "maximum recursion depth exceeded") end
+    -- Only the module frame precedes the first ordinary Python call.
+    if state.depth >= P.recursion_limit - 1 then fail("RecursionError", "maximum recursion depth exceeded") end
     state.depth = state.depth + 1
     local guard <close> = state
-    local flow = fn.body(env, fn)
+    local flow = fn.body(env, fn, thread)
     if flow then return flow.value end
     return N
+  end
+
+  -- Keep the common short calls fixed-arity. Longer calls bind straight
+  -- into the frame when the complete signature matches.
+  function P.many_positional(fn, receiver, ...)
+    if type(fn) == "function" then return (fn(receiver, {...}, {})) end
+    if receiver ~= nil then return P.many_positional(fn, nil, receiver, ...) end
+    if type(fn) == "table" and fn.tag == "function" and fn.arity == select("#", ...) then
+      local names = fn.names
+      if #names == 4 then
+        local a, b, c, d = ...
+        return invoke(fn, {[names[1]]=a, [names[2]]=b, [names[3]]=c, [names[4]]=d})
+      end
+      local env = {}
+      for i = 1, #names do env[names[i]] = select(i, ...) end
+      return invoke(fn, env)
+    end
+    return P.call(fn, {...}, {})
   end
 
   -- Python values never use Lua nil. A missing receiver means the
   -- callable already has its final binding, including callable attributes.
   function P.positional(callable, receiver, a, b, c)
-    if type(callable) == "function" then
-      local zero = P.zero_methods[callable]
-      if zero and a == nil then return (zero(receiver)) end
+    local t = type(callable)
+    if t == "function" then
+      local n = c ~= nil and 3 or b ~= nil and 2 or a ~= nil and 1 or 0
+      local body = P.direct_methods[n][callable]
+      if body then return (body(receiver, a, b, c)) end
       return (callable(receiver, {a, b, c}, {}))
     end
     if receiver ~= nil then
-      if c ~= nil then return P.call(callable, {receiver, a, b, c}, {}) end
+      if c ~= nil then return P.many_positional(callable, nil, receiver, a, b, c) end
       a, b, c = receiver, a, b
     end
-    if type(callable) == "table" then
-      if callable.tag == "class" and c == nil then return P.construct(callable, a, b) end
-      if callable.tag == "native" and callable.unary and a ~= nil and b == nil then return (callable.unary(a)) end
-    end
-    if type(callable) == "table" and callable.tag == "function" and callable.name and not callable.generator and not callable.is_async
-      and not callable.vararg and not callable.kwarg and #callable.names == callable.positional_count then
-      local names = callable.names
-      if c ~= nil then
-        if callable.positional_count == 3 then return invoke(callable, {[names[1]] = a, [names[2]] = b, [names[3]] = c}) end
-      elseif b ~= nil then
-        if callable.positional_count == 2 then return invoke(callable, {[names[1]] = a, [names[2]] = b}) end
-      elseif a ~= nil then
-        if callable.positional_count == 1 then return invoke(callable, {[names[1]] = a}) end
-      elseif callable.positional_count == 0 then
-        return invoke(callable, {})
+    if t == "table" then
+      local tag = callable.tag
+      if tag == "function" and callable.arity then
+        local names, n = callable.names, callable.arity
+        if c ~= nil then
+          if n == 3 then return invoke(callable, {[names[1]]=a, [names[2]]=b, [names[3]]=c}) end
+        elseif b ~= nil then
+          if n == 2 then return invoke(callable, {[names[1]]=a, [names[2]]=b}) end
+        elseif a ~= nil then
+          if n == 1 then return invoke(callable, {[names[1]]=a}) end
+        elseif n == 0 then
+          return invoke(callable, {})
+        end
+      elseif tag == "class" and c == nil then
+        return P.construct(callable, a, b)
+      elseif tag == "native" and callable.unary and a ~= nil and b == nil then
+        return (callable.unary(a))
       end
     end
     return P.call(callable, {a, b, c}, {})
+  end
+
+  function P.small_named(fn, n, a, b, c, d, ka, kb, kc, kd)
+    local count = kd and 4 or kc and 3 or kb and 2 or 1
+    if type(fn) == "table" and fn.tag == "function" and fn.arity == count and n >= fn.posonly_count then
+      local slots, names = fn.byname, fn.names
+      -- Distinct names outside the positional prefix cover the remaining slots.
+      if (not ka or (slots[ka] or 0) > n) and (not kb or (slots[kb] or 0) > n)
+        and (not kc or (slots[kc] or 0) > n) and (not kd or (slots[kd] or 0) > n) then
+        local first, second = ka or names[1], kb or names[2]
+        if count == 4 then return invoke(fn, {[first]=a, [second]=b, [kc or names[3]]=c, [kd]=d}) end
+        if count == 3 then return invoke(fn, {[first]=a, [second]=b, [kc]=c}) end
+        if count == 2 then return invoke(fn, {[first]=a, [kb]=b}) end
+        return invoke(fn, {[ka]=a})
+      end
+    end
+    local args, kw = {a, b, c, d}, {}
+    local keys = {[1]=ka, [2]=kb, [3]=kc, [4]=kd}
+    for i = n + 1, count do
+      kw[i - n] = {keys[i], args[i]}
+      args[i] = nil
+    end
+    return P.call(fn, args, kw)
+  end
+
+  function P.named(fn, args, env, ...)
+    local n, count = #args, select("#", ...)
+    if type(fn) == "table" and fn.tag == "function" and fn.name and not fn.generator and not fn.is_async
+      and not fn.vararg and not fn.kwarg and n >= fn.posonly_count and n <= fn.positional_count
+      and n + count == #fn.names then
+      -- Explicit names are distinct. Covering every remaining parameter
+      -- therefore rules out both unexpected and multiply supplied names.
+      local names = fn.names
+      local i = n + 1
+      while i <= #names and env[names[i]] ~= nil do i = i + 1 end
+      if i > #names then
+        for j = 1, n do env[names[j]] = args[j] end
+        return invoke(fn, env)
+      end
+    end
+    local kw = {}
+    for i = 1, count do
+      local key = select(i, ...)
+      kw[i] = {key, env[key]}
+    end
+    return P.call(fn, args, kw)
   end
 
   function P.call(callable, args, kw)

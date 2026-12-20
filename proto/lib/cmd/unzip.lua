@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: MIT
--- unzip: Info-ZIP-style extractor, supported: -l -t -p -o -n -q -qq -j -d DIR -x PATTERNS, member patterns; stored and deflate entries.
--- Everything else (-v, -Z, -a, -L, -f, -u, -P, zip64, Deflate64, encrypted, multi-disk) -> real unzip. Messages follow Info-ZIP 6.00.
+-- unzip: Info-ZIP-style extractor, supported: -v -l -t -p -o -n -q -qq -j -d DIR -x PATTERNS, member patterns; stored and deflate entries.
+-- Everything else (-Z, -a, -L, -f, -u, -P, zip64, Deflate64, encrypted, multi-disk) -> real unzip. Messages follow Info-ZIP 6.00.
 -- Safety: leading '/' is stripped, ".." components are skipped with a warning, existing symlinks are never written through:
 -- an entry whose path below the extraction directory passes a symbolic link (one already there, or one this archive made) is
 -- skipped, files are created anew (O_EXCL) after the old one is unlinked, and a directory is never removed.
@@ -19,6 +19,9 @@ local function parse(a)
       elseif x:sub(1,2)=="-d" and #x>2 then o.dir=x:sub(3)
       else for k=2,#x do local c=x:sub(k,k)
           if c=="l" then o.l=true elseif c=="t" then o.t=true elseif c=="p" then o.p=true elseif c=="o" then o.o=true elseif c=="n" then o.n=true
+        elseif c=="v" then
+          o.v=true
+          o.l=true
         elseif c=="q" then
           o.q=(o.q or 0)+1
         elseif c=="j" then
@@ -39,6 +42,41 @@ local function parse(a)
     i=i+1 end
   if #o.files==0 then return nil end
   o.zip=table.remove(o.files,1) return o end
+local function ratio(size,packed)
+  if size==0 then return 0 end
+  return math.floor(100*(size-packed)/size+0.5)
+end
+
+local function verbose(ents,selected,q,w)
+  if q<=1 then
+    w(" Length   Method    Size  Cmpr    Date    Time   CRC-32   Name\n")
+    w("--------  ------  ------- ---- ---------- ----- --------  ----\n")
+  end
+  local total,packed,n=0,0,0
+  for _,e in ipairs(ents) do
+    if selected(e.name) then
+      local method="Stored"
+      if e.method==8 then
+        local level=(e.flags>>1 & 3)+1
+        method="Defl:"..("NXFS"):sub(level,level)
+      elseif e.method~=0 then
+        method=string.format("Unk:%02d",e.method)
+      end
+      w(string.format("%8d  %-6s  %7d %3d%% %s %08x  %s\n",e.usize,method,e.csize,
+        ratio(e.usize,e.csize),Z.dos2str(e.date,e.time),e.crc,vis(e.name)))
+      total=total+e.usize
+      packed=packed+e.csize
+      n=n+1
+    end
+  end
+  if q<=1 then
+    w("--------          -------  ---                            -------\n")
+    w(string.format("%8d          %7d %3d%%                            %d file%s\n",
+      total,packed,ratio(total,packed),n,n==1 and "" or "s"))
+  end
+  return n
+end
+
 return {accepts=function(a) return parse(a)~=nil end,
   run=function(S,a)
     local o=parse(a) if not o then vp.write(2,"unzip: unsupported option\n") return 10 end
@@ -89,6 +127,11 @@ return {accepts=function(a) return parse(a)~=nil end,
     local q=o.q or 0
     if o.l then
       if q==0 then w("Archive:  "..path.."\n") if comment~="" then w(comment.."\n") end end
+      if o.v then
+        local n=verbose(ents,selected,q,w)
+        flush()
+        return n==0 and missing and 11 or 0
+      end
       if q<=1 then w("  Length      Date    Time    Name\n---------  ---------- -----   ----\n") end
       local tot,n=0,0
       for _,e in ipairs(ents) do
@@ -114,9 +157,6 @@ return {accepts=function(a) return parse(a)~=nil end,
       if not st then
         local r,e=dfs.mkdir(dir:gsub("/+$",""),511)
         if not r then
-          mkdirp(dir)
-        end
-        if not dfs.stat(dir) then
           err("checkdir:  cannot create extraction directory: "..dir.."\n           "..tostring(e).."\n") flush()
           return 2
         end

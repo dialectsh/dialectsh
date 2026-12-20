@@ -38,7 +38,7 @@ local function append_line(line, suffix)
 end
 
 function Gen:set_line(line)
-  self:put("frame.line = " .. line)
+  self:put("frame.line = " .. line .. "; frame.span = nil")
 end
 
 function Gen:open(text)
@@ -51,8 +51,14 @@ function Gen:close(text)
   self:put(text or "end")
 end
 
-function Gen:read_slot(name)
-  return scope.read_slot(self.scope, name)
+function Gen:read_slot(name, expr)
+  local source, free = scope.read_slot(self.scope, name)
+  local value = self:temp(source, expr)
+  -- A boolean marks a local or free slot. Only unbound reads need the runtime.
+  if free ~= nil then
+    self:put("if " .. value .. " == nil then P.local_read(nil, " .. tostring(free) .. ") end")
+  end
+  return value
 end
 
 function Gen:write_slot(name)
@@ -81,8 +87,9 @@ function Gen:reserve_frame(child, name, node)
   -- Inlined comprehensions are lexical scopes for the nested flag but
   -- contribute no component to the qualified name.
   parent = scope.code_scope(parent)
+  -- A global declaration binds the name at module level even inside a function.
   child.qualname = name
-  if parent and parent.qualname and parent.kind ~= "module" then
+  if parent and parent.qualname and parent.kind ~= "module" and not parent.globals[name] then
     local separator = (parent.kind == "function" or parent.kind == "lazy") and ".<locals>." or "."
     child.qualname = parent.qualname .. separator .. name
   end
@@ -100,8 +107,10 @@ end
 local function frame_arguments(child, free)
   if child.kind == "module" then return "nil, context.locals" end
   if child.kind == "class" then return "nil, plan.mapping" end
-  if #free == 0 then return child.env end
-  return child.env .. ", nil, " .. array(owner_references(child, free))
+  local owners = #free == 0 and "nil" or array(owner_references(child, free))
+  local args = child.env .. ", nil, " .. owners
+  if child.kind == "function" then return args .. ", thread" end
+  return args
 end
 
 -- Only after all bodies have emitted can code metadata and frame arguments
@@ -112,9 +121,13 @@ function Gen:finish_code_table()
     local child = code.scope
     local cells, free, names = scope.variables(child)
     local reuse = child.kind == "module" and "context.unit or " or ""
+    local reads = ""
+    if child.global_reads or child.attribute_reads then
+      reads = ", " .. strings(child.global_reads or {}) .. ", " .. strings(child.attribute_reads or {})
+    end
     lines[#lines + 1] = "    " .. reuse .. "P.code(" .. quote(code.name) .. ", " .. code.line .. ", " ..
       strings(cells) .. ", " .. strings(free) .. ", " .. strings(names) .. ", context, " ..
-      quote(child.qualname) .. ", " .. tostring(child.nested) .. "),"
+      quote(child.qualname) .. ", " .. tostring(child.nested) .. reads .. "),"
     append_line(code.frame_call, ", " .. frame_arguments(child, free) .. ")")
   end
   lines[#lines + 1] = "  }"
@@ -140,7 +153,20 @@ function Gen:fresh()
   return "t[" .. self.serial .. "]"
 end
 
-function Gen:temp(text)
+function Gen:mark(expr)
+  if expr and expr.finish and expr.anchor then
+    -- Tracebacks underline the expression with tildes and its inner anchor with carets.
+    local span = table.concat({expr.col, expr.anchor, expr.anchor_end, expr.finish}, ":")
+    self:put("frame.span = " .. quote(span))
+  elseif expr and expr.finish then
+    self:put("frame.span = " .. quote(expr.col .. ":" .. expr.finish))
+  else
+    self:put("frame.span = nil")
+  end
+end
+
+function Gen:temp(text, expr)
+  self:mark(expr)
   local name = self:fresh()
   self:put(name .. " = " .. text)
   return name
@@ -197,6 +223,7 @@ end
 function Gen:keywords(expr)
   local kw, names = "{}", {}
   if #expr.keywords > 0 then
+    local expanded = false
     kw = self:temp("{}")
     for _, pair in ipairs(expr.keywords) do
       if pair.arg then
@@ -204,14 +231,21 @@ function Gen:keywords(expr)
         names[pair.arg] = true
       end
       local key = pair.arg and quote(pair.arg) or "nil"
-      self:put("P.keyword(" .. kw .. ", " .. key .. ", " .. self:expr(pair.value) .. ")")
+      local value = self:expr(pair.value)
+      expanded = expanded or not pair.arg
+      if expanded then
+        self:put("P.keyword(" .. kw .. ", " .. key .. ", " .. value .. ")")
+      else
+        self:put(kw .. "[#" .. kw .. " + 1] = {" .. key .. ", " .. value .. "}")
+      end
     end
   end
   return kw
 end
 
 local function simple_call(expr)
-  local max_positional_args = 3
+  -- Leave register space for the surrounding statement and nested loops.
+  local max_positional_args = 32
   if #expr.keywords > 0 or #expr.args > max_positional_args then
     return false
   end
@@ -221,11 +255,50 @@ local function simple_call(expr)
   return true
 end
 
+-- Supply a candidate frame for short explicit keyword lists. Keep names
+-- in source order for callees that need the full keyword protocol.
+function Gen:named_call(expr, fn, args)
+  local keys, fields, seen = {}, {}, {}
+  for i, pair in ipairs(expr.keywords) do
+    local name = pair.arg
+    if seen[name] then reject(expr, diagnostics.repeated_keyword(name)) end
+    seen[name] = true
+    keys[i] = quote(name)
+    fields[i] = "[" .. keys[i] .. "] = " .. self:expr(pair.value)
+  end
+  return self:temp("P.named(" .. fn .. ", " .. args .. ", " .. array(fields) .. ", " .. table.concat(keys, ", ") .. ")", expr)
+end
+
+-- Keep keyword names aligned with their values, including nil placeholders
+-- for positional arguments. The last supplied argument is always named.
+function Gen:small_named(expr, fn)
+  local values, keys, seen = {}, {}, {}
+  for i, arg in ipairs(expr.args) do
+    if arg.kind == "Starred" then return end
+    keys[i] = "nil"
+  end
+  for i, pair in ipairs(expr.keywords) do
+    if not pair.arg then return end
+    keys[#expr.args + i] = quote(pair.arg)
+  end
+  for i, arg in ipairs(expr.args) do values[i] = self:expr(arg) end
+  for _, pair in ipairs(expr.keywords) do
+    if seen[pair.arg] then reject(expr, diagnostics.repeated_keyword(pair.arg)) end
+    seen[pair.arg] = true
+    values[#values + 1] = self:expr(pair.value)
+  end
+  for i = #values + 1, 4 do values[i] = "nil" end
+  return self:temp("P.small_named(" .. fn .. ", " .. #expr.args .. ", " ..
+    table.concat(values, ", ") .. ", " .. table.concat(keys, ", ") .. ")", expr)
+end
+
 function Gen:call(expr, loop)
   if simple_call(expr) then
     local fn, receiver
     if expr.func.kind == "Attribute" then
       local object = self:expr(expr.func.value)
+      scope.record_read(self.scope, "attribute_reads", expr.func.attr)
+      self:mark(expr.func)
       fn, receiver = self:fresh(), self:fresh()
       self:put(fn .. ", " .. receiver .. " = P.load_method(" .. object .. ", " .. quote(expr.func.attr) .. ")")
     else
@@ -233,9 +306,14 @@ function Gen:call(expr, loop)
     end
     local args = {fn, receiver or "nil"}
     for _, arg in ipairs(expr.args) do args[#args + 1] = self:expr(arg) end
-    return self:temp("P.positional(" .. table.concat(args, ", ") .. ")") .. (loop and ", " .. fn or "")
+    local call = #expr.args <= 3 and "P.positional(" or "P.many_positional("
+    return self:temp(call .. table.concat(args, ", ") .. ")", expr) .. (loop and ", " .. fn or "")
   end
   local fn = self:expr(expr.func)
+  if #expr.args + #expr.keywords <= 4 then
+    local result = self:small_named(expr, fn)
+    if result then return result .. (loop and ", " .. fn or "") end
+  end
   local args, spread
   if #expr.args == 1 and expr.args[1].kind == "Starred" and #expr.keywords > 0 then
     -- Evaluation and iteration can both run Python code. Evaluate the lone
@@ -245,9 +323,16 @@ function Gen:call(expr, loop)
   else
     args = self:vector(expr.args)
   end
+  if not spread and #expr.keywords >= 2 and #expr.keywords <= 16 then
+    local explicit = true
+    for _, pair in ipairs(expr.keywords) do
+      if not pair.arg then explicit = false end
+    end
+    if explicit then return self:named_call(expr, fn, args) .. (loop and ", " .. fn or "") end
+  end
   local kw = self:keywords(expr)
   if spread then self:put("P.extend(" .. args .. ", " .. spread .. ")") end
-  return self:temp("P.call(" .. fn .. ", " .. args .. ", " .. kw .. ")") .. (loop and ", " .. fn or "")
+  return self:temp("P.call(" .. fn .. ", " .. args .. ", " .. kw .. ")", expr) .. (loop and ", " .. fn or "")
 end
 
 -- A conditional jump consumes the truth test. Retesting its result as an
@@ -441,7 +526,7 @@ function Gen:expr(expr)
   local kind = expr.kind
   if kind == "Name" then
     if expr.id == "__debug__" then return tostring(self.optimize <= 0) end
-    return self:temp(self:read_slot(expr.id))
+    return self:read_slot(expr.id, expr)
   elseif kind == "Constant" then
     return constant(expr)
   elseif kind == "Complex" then
@@ -461,7 +546,9 @@ function Gen:expr(expr)
     local stop = self:expr(expr.upper)
     return self:temp("P.slice(" .. start .. ", " .. stop .. ", " .. self:expr(expr.step) .. ")")
   elseif kind == "Subscript" or kind == "Attribute" then
-    return self:temp(load_target(self:target_address(expr)))
+    if kind == "Attribute" then scope.record_read(self.scope, "attribute_reads", expr.attr) end
+    local address, ops = self:target_address(expr)
+    return self:temp(load_target(address, ops), expr)
   elseif kind == "Call" then
     return self:call(expr)
   elseif kind == "BoolOp" or kind == "Compare" or kind == "IfExp" then
@@ -472,7 +559,8 @@ function Gen:expr(expr)
     local fields = interpolation(expr)
     if fields then return self:expr(fields) end
     local left = self:expr(expr.left)
-    return self:temp(binary(expr.op, left, self:expr(expr.right), "bin"))
+    local right = self:expr(expr.right)
+    return self:temp(binary(expr.op, left, right, "bin"), expr)
   elseif kind == "Lambda" then
     return self:func(expr)
   elseif kind == "NamedExpr" then
@@ -656,6 +744,7 @@ function Gen:augmented(stmt)
   if target.kind == "Name" then
     old = self:expr(target)
   elseif target.kind == "Attribute" or target.kind == "Subscript" then
+    if target.kind == "Attribute" then scope.record_read(self.scope, "attribute_reads", target.attr) end
     address, ops = self:target_address(target)
     old = self:temp(load_target(address, ops))
   else
@@ -828,15 +917,16 @@ function Gen:func(node)
   child.is_async = node.is_async
   if positional_count > 0 then child.first_positional_name = names[1] end
   self:open(result .. " = P.fn(" .. regular .. ", " .. positional_count .. ", " ..
-    #arguments.posonlyargs .. ", " .. array(defaults) .. ", function(" .. child.env .. ", activation)")
+    #arguments.posonlyargs .. ", " .. array(defaults) .. ", function(" .. child.env .. ", activation, thread)")
   self:put("local G, context = activation.global_env, activation.context")
   local closure_line = self:reserve_line("")
   self.scope = child
   if node.kind == "Lambda" then self:put("local t = {}") end
+  child.body_indent = self.indent
   local code = self:reserve_frame(child, node.name or "<lambda>", node)
   if node.kind == "Lambda" then
-    self:put("frame.return_value = " .. self:expr(node.body))
-    self:put("return {why='return', value=frame.return_value}")
+    self:put("frame.value = " .. self:expr(node.body))
+    self:put("return frame")
   else
     self:block(node.body)
   end
@@ -857,15 +947,16 @@ end
 function Gen:class(node)
   local decorate = self:decorators(node)
   local params = self:begin_type_parameters(node)
+  local builder = self:temp('P.class_builder(G)')
   local bases = self:vector(node.bases)
   if params then bases = self:temp("P.generic_base(" .. bases .. ", " .. params .. ")") end
   local kw = self:keywords(node)
   local child = scope.new(self.scope, "class", node.body)
   child.attributes, child.seen_attributes = {}, {}
   local env, result = child.env, self:fresh()
-  self:open("do")
+  local args = builder .. ", " .. quote(node.name) .. ", " .. bases .. ", " .. kw
+  self:open(result .. " = P.run_class(" .. args .. ", function(plan, " .. env .. ")")
   self:put("local " .. env .. "cells = {}")
-  self:put("local plan, " .. env .. " = P.prepare_class(" .. quote(node.name) .. ", " .. bases .. ", " .. kw .. ")")
   self:open("do")
   self:reserve_frame(child, node.name, node)
   self:put(env .. '.__module__ = P.class_read(' .. env .. ', G, "__name__")')
@@ -894,8 +985,7 @@ function Gen:class(node)
     self:put("P.class_cell(plan, " .. env .. "cells)")
   end
   self:close()
-  self:put(result .. " = P.finish_class(plan)")
-  self:close()
+  self:close("end)")
   if params then self:end_type_parameters() end
   self:put(self:write_slot(node.binding) .. " = " .. decorate(result))
 end
@@ -906,6 +996,10 @@ local function loop_exit(node)
   if type(node) ~= "table" then return false end
   if node.kind == "Break" or node.kind == "Continue" then
     return true
+  end
+  if node.kind == "For" or node.kind == "While" then
+    -- Only exits in the else suite can target the enclosing loop.
+    return loop_exit(node.orelse)
   end
   if node.kind == "FunctionDef" or node.kind == "ClassDef" then
     return false
@@ -919,7 +1013,9 @@ end
 -- Branch bodies have their own slots. Drop temporary owners from
 -- the header before the body runs, retaining the loop control flag.
 function Gen:clear_slots(first)
-  if self.serial >= first then
+  if self.serial == first then
+    self:put("t[" .. first .. "] = nil")
+  elseif self.serial > first then
     self:put("for i = " .. first .. ", " .. self.serial .. " do t[i] = nil end")
   end
 end
@@ -1250,8 +1346,14 @@ function Gen:control_transfer(stmt)
     if self.scope.is_async and self.scope.generator and stmt.value then
       reject(stmt, "return with value in async generator")
     end
-    self:put("frame.return_value = " .. self:expr(stmt.value))
-    self:put("do return {why='return', value=frame.return_value} end")
+    self:put("frame.value = " .. self:expr(stmt.value))
+    -- Only a direct return can reuse the tracing frame. Protected regions
+    -- need an independent pending value while finally runs.
+    if self.indent == self.scope.body_indent + 1 then
+      self:put("do return frame end")
+    else
+      self:put("do return {why='return', value=frame.value} end")
+    end
   else
     if self.scope.loops == 0 then reject(stmt, diagnostics.outside_loop[kind]) end
     if self.scope.loops == self.scope.star_loop then
@@ -1264,7 +1366,9 @@ end
 function Gen:raise_statement(stmt)
   if stmt.exc then
     local err = self:expr(stmt.exc)
-    self:put("P.raise(" .. err .. ", " .. (stmt.cause and self:expr(stmt.cause) or "nil") .. ")")
+    local cause = stmt.cause and self:expr(stmt.cause) or "nil"
+    self:put("frame.span = nil")
+    self:put("P.raise(" .. err .. ", " .. cause .. ")")
   else
     self:put("P.reraise()")
   end
@@ -1275,6 +1379,7 @@ function Gen:assert_statement(stmt)
   if self.optimize > 0 then self:open("if false then") end
   self:open("if not " .. self:condition(stmt.test) .. " then")
   local msg = stmt.msg and (", " .. self:expr(stmt.msg)) or ""
+  self:mark(stmt.condition_span)
   self:put('P.fail("AssertionError"' .. msg .. ')')
   self:close()
   if self.optimize > 0 then self:close() end

@@ -1,25 +1,31 @@
 -- SPDX-License-Identifier: MIT
--- xargs [-0] [-d DELIM] [-n N] [-L N] [-I REPL] [-P N] [-r] [-t] [-s SIZE] [-a FILE] [COMMAND [INITIAL-ARGS]...]
+-- xargs [-0] [-E EOF] [--process-slot-var=NAME] [-d DELIM] [-n N] [-L N] [-I REPL] [-P N] [-r] [-t] [-s SIZE] [-a FILE] [COMMAND [INITIAL-ARGS]...]
 -- Streams stdin (so `yes | xargs -n1 cmd | head` terminates), runs each batch through R.exec (thread or one child; -P N runs batches
 -- concurrently as strands). Commands see EOF on stdin unless -a names a file other than "-".
 -- Exit status as GNU: 123 any status 1-254, 124 status 255, 125 killed by a
 -- signal; a command that cannot be found or run (127/126) is told when it first would run. -L N (-l[N], --max-lines) takes N
 -- non-blank input lines a command, a line ending in a blank going on to the next; the last of -L and -n wins (GNU). Not
--- supported (-> external xargs): -L with -0 or -d, -E/-e, -p, -o, --process-slot-var, -i (deprecated alias is accepted as -I{}). Blanks are space, tab and newline only (GNU).
--- Gaps: default size limit is 128000 bytes of arguments, not GNU's computed one.
+-- supported (-> external xargs): -L with -0 or -d, -e, -p, -o, -i (deprecated alias is accepted as -I{}). Blanks are space, tab and newline only (GNU).
+-- Gaps: default size limit is 131072 bytes of arguments, not GNU's computed one.
 local R,NAME=...
 local worker=R.worker[[
   local S,a=...
   S.quietsig=true S.wsig=nil
-  S.st=R.exec(S,a,nil,"util")
+  S.st=R.exec(S,a.argv,a.assigns,"util")
   if S.wsig and S.wsig>0 and S.st==128+S.wsig then vp.died(S.wsig) end
 ]]
 local function parse(a)
-  local o={n=nil,P=1,limit=128000} local i=2
+  local o={n=nil,P=1,limit=131072} local i=2
   local function val() i=i+1 return a[i] end
   while a[i] do local x=a[i]
     if x=="--" then i=i+1 break
     elseif x=="-0" or x=="--null" then o.delim="\0"
+    elseif x=="-E" or x:match("^%-E.") or x:match("^%-%-eof=") then
+      o.eof=x:match("^%-E(.+)$") or x:match("^%-%-eof=(.*)$") or val()
+      if not o.eof then return nil end
+    elseif x=="--process-slot-var" or x:match("^%-%-process%-slot%-var=") then
+      o.slot=x:match("=(.*)$") or val()
+      if not o.slot or not o.slot:match("^[%a_][%w_]*$") then return nil end
     elseif x=="-r" or x=="--no-run-if-empty" then o.r=true
     elseif x=="-t" or x=="--verbose" then o.t=true
     elseif x=="-x" or x=="--exit" then o.x=true
@@ -83,7 +89,7 @@ return {accepts=function(a) return parse(a)~=nil end,
       local ok,err=vp.dup2(r,0) vp.close(r)
       if not ok then vp.write(2,"xargs: stdin: "..tostring(err).."\n") return 1 end end
     local status,stop=0,false
-    local running={}
+    local running,slots={},{}
     -- one command's end, as GNU: 255 and a signal stop xargs (124, 125), any other failure makes the status 123
     local function ended(st,sig,cmd)
       if st==255 then status=124 stop=true vp.write(2,"xargs: "..cmd..": exited with status 255; aborting\n")
@@ -91,7 +97,9 @@ return {accepts=function(a) return parse(a)~=nil end,
       elseif st~=0 and status==0 then status=123 end end
     local function reap(block)
       while true do
-        for k=#running,1,-1 do local st,_,sig=vp.wait(running[k],true) if st then table.remove(running,k)
+        for k=#running,1,-1 do local st,_,sig=vp.wait(running[k].id,true)
+          if st then
+            slots[table.remove(running,k).slot]=nil
             ended(st,sig,o.cmd[1]) end end
         if not block or #running<o.P then return end vp.sleep(0.002) end end
     local nruns=0
@@ -111,22 +119,36 @@ return {accepts=function(a) return parse(a)~=nil end,
       if o.P<=1 then
         S.wsig=nil
         local oq=S.quietsig S.quietsig=true
-        local ok,st=pcall(R.exec,S,argv,nil,"util") S.quietsig=oq
+        local ok,st=pcall(R.exec,S,argv,o.slot and {{o.slot,"0"}},"util") S.quietsig=oq
         if not ok then
           error(st,0)
         end
         local sg=S.wsig
         ended(st,sg and sg>0 and st==128+sg and sg or nil,argv[1]) return end
       reap(true) if stop then return end
-      running[#running+1]=R.strand(S,worker,nil,false,argv) end
+      local slot=0
+      while slots[slot] do slot=slot+1 end
+      slots[slot]=true
+      local args={argv=argv,assigns=o.slot and {{o.slot,tostring(slot)}}}
+      running[#running+1]={id=R.strand(S,worker,nil,false,args),slot=slot}
+    end
     local base=0 for _,w in ipairs(o.cmd) do base=base+#w+1 end
+    if base>o.limit then
+      vp.write(2,"xargs: command cannot fit within the argument list size limit\n")
+      return 1
+    end
     local batch,size={},base
     local function flush()
       if #batch==0 then return end
       local argv=R.subargv(o.cmd,1) table.move(batch,1,#batch,#argv+1,argv)
       if argv.ins then for i=#o.cmd+1,#argv do argv.ins[i]=true end end
       batch={} size=base run(argv) end
+    local finished=false
     local function item(tok)
+      if not o.delim and o.eof~="" and tok==o.eof then
+        finished=true
+        return
+      end
       if tok:find("\0",1,true) then
         vp.write(2,"xargs: NUL byte in argument (use -0 for NUL-delimited input)\n")
         status=1 stop=true return end
@@ -183,14 +205,14 @@ return {accepts=function(a) return parse(a)~=nil end,
           local e=chunk:find(special,i)
           if not e then cur=(cur or "")..chunk:sub(i) i=n+1
           else if e>i then cur=(cur or "")..chunk:sub(i,e-1) end local c=chunk:sub(e,e)
-            if BL[c] then if cur then item(cur) any=true cur=nil lhad=true if stop then return end end
+            if BL[c] then if cur then item(cur) any=true cur=nil lhad=true if stop or finished then return end end
               if o.L and c=="\n" then eol(chunk,e) end
             elseif c=="\\" then esc=true cur=cur or "" else inq=c cur=cur or "" end
             i=e+1 end end end
       lastc=chunk:sub(-1)
       if eof then if inq then vp.write(2,"xargs: unmatched "..(inq=="'" and "single" or "double")..QERR) flush() stop=true status=1 return end
         if cur then item(cur) any=true cur=nil end end end
-    while not stop do
+    while not stop and not finished do
       local d,e=vp.read(fd,65536) if not d then vp.write(2,"xargs: read error: "..tostring(e).."\n") status=1 break end
       if d=="" then feed("",true) break end
       feed(d,false) end

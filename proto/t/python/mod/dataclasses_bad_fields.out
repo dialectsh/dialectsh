@@ -1,0 +1,6 @@
+Field names must be valid identifiers: '?'
+Field names must not be keywords: 'def'
+Field name duplicated: 'a'
+Invalid field: ('a',)
+Field names must be valid identifiers: 2
+object of type 'int' has no len()

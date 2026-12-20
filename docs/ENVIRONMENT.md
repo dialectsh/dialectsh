@@ -41,7 +41,7 @@ others that `proto/build.sh` describes); dialectsh itself does not.
 | `TMPDIR` | Temporary files and capture spools; normally `/tmp` when unset. |
 | `LC_ALL`, `LC_CTYPE`, `LC_COLLATE`, `LC_TIME`, `LANG` | Locale selection for text/utility operations, in the usual precedence. `LC_TIME` sets the month and day names, `%c %x %X %r %p` and the default format of `date`, the month names of `ls -l` and awk's `strftime()` on glibc builds (C names with musl or Bionic, or with a locale that is not installed). |
 | `TZ` | Local time zone; unset uses `/etc/localtime`, and UTC without it (see below). |
-| `XDG_CACHE_HOME` | Compiled-script cache under `dialectsh/`; otherwise under `$HOME/.cache`; an unavailable or unsuitable cache directory disables disk caching. |
+| `XDG_CACHE_HOME` | Bash creates an explicit absolute cache directory if its parent exists. With an unset or relative value it uses an existing `$HOME/.cache`. Compiled scripts go under `dialectsh/` when the cache is usable. |
 | `XDG_CONFIG_HOME`, `XDG_STATE_HOME` | Configuration and history bases, as above. |
 | `XDG_RUNTIME_DIR` | just temporary directory preference before its other fallbacks. |
 | `NO_COLOR` | When set, disables editor color. |

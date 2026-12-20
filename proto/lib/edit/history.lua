@@ -26,6 +26,35 @@ function M.open(path)
   if fd then local t = {} while true do local d = vp.read(fd, 1 << 20) if not d or d == "" then break end t[#t + 1] = d end vp.close(fd)
     for l in table.concat(t):gmatch("[^\n]+") do local ok, h = pcall(parse, l) if ok and h then self.list[#self.list + 1] = h end end end
   return self end
+-- the history file: DSH_HISTORY, else $XDG_STATE_HOME/dialectsh; an empty or relative XDG_STATE_HOME counts as unset
+local function statefile(name)
+  local fs = require("dfs")
+  local base = os.getenv("XDG_STATE_HOME")
+  if not base or base:sub(1, 1) ~= "/" then
+    local home = os.getenv("HOME") base = home and home:sub(1, 1) == "/" and home .. "/.local/state" or nil
+  end
+  if not base then return nil end
+  local p = ""
+  for d in base:gmatch("[^/]+") do
+    p = p .. "/" .. d fs.mkdir(p, 448)
+  end fs.mkdir(base .. "/dialectsh", 448)
+  return base .. "/dialectsh/history-" .. name .. ".jsonl"
+end
+
+function M.session(name, override)
+  local path = override or statefile(name)
+  if path == "" then return M.open(nil) end
+  local um = path and vp.umask(63)
+  local hist = M.open(path)
+  if path then
+    local fd = vp.open(path, "a")
+    if fd then
+      vp.close(fd)
+    end vp.umask(um)
+  end
+  return hist
+end
+
 function M:add(cmd, dir)
   if cmd:find("^%s*$") then return end
   local last = self.list[#self.list] if last and last.cmd == cmd and last.dir == dir then return end

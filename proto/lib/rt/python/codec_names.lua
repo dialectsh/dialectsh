@@ -21,4 +21,8 @@ for _,n in ipairs({"16","32"}) do
     end
   end
 end
+for name,aliases in pairs(R.need("python/cjk_names")) do
+  names[name]=name
+  for alias in aliases:gmatch("%S+") do names[alias]=name end
+end
 return names

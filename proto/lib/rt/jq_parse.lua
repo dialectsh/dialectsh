@@ -2,12 +2,12 @@
 -- rt/jq_parse.lua: the jq language's lexer and recursive-descent parser (program text to AST, jq.parse_program),
 -- for lib/rt/jq.lua; the shared names go through J (rt/jq_value.lua). MIT
 local J = R.need("jq_value")
-local concat, esc_in, M, make_number, newobj, NULL = J.concat, J.esc_in, J.M, J.make_number, J.newobj, J.NULL
+local concat, M, make_number, newobj, NULL = J.concat, J.M, J.make_number, J.newobj, J.NULL
 local oset, unsupported = J.oset, J.unsupported
 ---------------------------------------------------------------------------------------------------------------
 -- lexer
 ---------------------------------------------------------------------------------------------------------------
-local keywords = { ["def"] = 1, ["if"] = 1, ["then"] = 1, ["elif"] = 1, ["else"] = 1, ["end"] = 1, ["as"] = 1,
+local keywords = { ["module"] = 1, ["def"] = 1, ["if"] = 1, ["then"] = 1, ["elif"] = 1, ["else"] = 1, ["end"] = 1, ["as"] = 1,
   ["reduce"] = 1, ["foreach"] = 1, ["try"] = 1, ["catch"] = 1, ["label"] = 1, ["import"] = 1, ["include"] = 1,
   ["and"] = 1, ["or"] = 1, ["__loc__"] = 1 }
 local ops = { "?//=", "?//", "//=", "|=", "+=", "-=", "*=", "/=", "%=", "==", "!=", "<=", ">=", "//", "..",
@@ -33,7 +33,7 @@ local function lex_string(s, i)
         local toks, endi = lex(s, j + 2, true)
         parts[#parts + 1] = { toks = toks }
         j = endi
-      elseif e == "u" or esc_in[e] then
+      else
         -- jq's lexer takes a run of escapes as one token and reads it as a JSON string (surrogate pairs, lone
         -- surrogates and their messages are the JSON parser's)
         local q = j
@@ -42,7 +42,7 @@ local function lex_string(s, i)
           elseif s:find("^\\u%x%x%x%x", q) then q = q + 6
           else break end
         end
-        if q == j then cerr("invalid \\u escape") end
+        if q == j then q = j + 2 end
         local run = s:sub(j, q - 1)
         local ok, r = pcall(M.parse_json, '"' .. run .. '"')
         if not ok then
@@ -51,7 +51,7 @@ local function lex_string(s, i)
         end
         buf[#buf + 1] = r
         j = q
-      else cerr("invalid escape \\" .. e) end
+      end
     else
       buf[#buf + 1] = c; j = j + 1
     end
@@ -89,10 +89,10 @@ lex = function(s, i, interp)
     elseif s:find("^[%a_]", i) then
       local w = s:match("^[%a_][%w_]*", i)
       local w2 = s:match("^[%a_][%w_]*::[%a_][%w_]*", i)
-      if w2 then unsupported("modules (" .. w2 .. ")") end
+      w = w2 or w
       toks[#toks + 1] = { t = keywords[w] and "kw" or "ident", v = w, pos = i }; i = i + #w
     elseif c == "$" then
-      local w = s:match("^%$([%a_][%w_]*)", i)
+      local w = s:match("^%$([%a_][%w_]*::[%a_][%w_]*)", i) or s:match("^%$([%a_][%w_]*)", i)
       if not w then cerr("syntax error: unexpected '$'") end
       toks[#toks + 1] = { t = "var", v = w, pos = i }; i = i + 1 + #w
     elseif c == "@" then
@@ -371,7 +371,8 @@ function P:term()
     elseif t.v == "{" then return self:object()
     elseif t.v == "-" then return { t = "neg", e = self:postfix() }
     end
-    synerr(t)
+    if t.v == "}" then cerr("syntax error, unexpected INVALID_CHARACTER, expecting end of file", t.pos) end
+    synerr(t, self.i == 2 and ", expecting end of file" or nil)
   end
   if t.t == "kw" then
     if t.v == "if" then return self:ifexp()
@@ -401,7 +402,6 @@ function P:term()
       local d = self:funcdef()
       local rest = self:pipe()
       return { t = "def", name = d.name, params = d.params, body = d.body, rest = rest }
-    elseif t.v == "import" or t.v == "include" then unsupported("modules (" .. t.v .. ")")
     end
     synerr(t)
   end
@@ -409,7 +409,7 @@ function P:term()
     if t.v == "break" then
       local v = self:next()
       if v.t ~= "var" then cerr("syntax error: break needs $label") end
-      return { t = "break", name = v.v, pos = t.pos }
+      return { t = "break", name = v.v, pos = t.pos, len = v.pos + 1 + #v.v - t.pos }
     end
     if t.v == "null" or t.v == "true" or t.v == "false" then
       if not self:isop("(") then return { t = "lit", v = (t.v == "null") and NULL or (t.v == "true"), pos = t.pos, len = #t.v } end
@@ -481,7 +481,75 @@ function P:object()
   return { t = "object", entries = entries }
 end
 
-local function parse_program(src)
+-- Module headers accept literal metadata only. Never run filters while loading a file.
+local function constant(n)
+  if n.t == "lit" then return n.v end
+  if n.t == "neg" and n.e.t == "lit" and J.kind(n.e.v) == "number" then return J.negate(n.e.v) end
+  if n.t == "paren" then return constant(n.e) end
+  if n.t == "str" and not n.fmt and #n.parts == 1 and type(n.parts[1]) == "string" then return n.parts[1] end
+  if n.t == "object" then
+    local obj = newobj()
+    for _, entry in ipairs(n.entries) do
+      local key, val = constant(entry.key), constant(entry.val)
+      if type(key) ~= "string" or val == nil then return end
+      oset(obj, key, val)
+    end
+    return obj
+  end
+  if n.t == "array" then
+    local a = J.newarr()
+    local function add(e)
+      if e.t == "comma" then return add(e.a) and add(e.b) end
+      local v = constant(e)
+      if v == nil then return false end
+      a[#a + 1] = v
+      return true
+    end
+    if not n.e or add(n.e) then return a end
+  end
+end
+
+function P:metadata()
+  local pos = self:peek().pos
+  local value = constant(self:pipe())
+  local len = self:peek().pos - pos
+  if value == nil then cerr("Module metadata must be constant", pos, len) end
+  if J.kind(value) ~= "object" then cerr("Module metadata must be an object", pos, len) end
+  return value
+end
+
+function P:header()
+  local meta, deps = newobj(), J.newarr()
+  if self:iskw("module") then
+    self:next()
+    meta = self:metadata()
+    self:expectop(";")
+  end
+  while self:iskw("import") or self:iskw("include") do
+    local directive, path = self:next(), self:next()
+    if path.t ~= "str" then synerr(path) end
+    if #path.v ~= 1 or type(path.v[1]) ~= "string" then
+      cerr("Import path must be constant", path.pos, self:peek().pos - path.pos)
+    end
+    local alias, data = NULL, false
+    if directive.v == "import" then
+      self:expectkw("as")
+      local name = self:next()
+      if name.t ~= "ident" and name.t ~= "var" then synerr(name) end
+      alias, data = name.v, name.t == "var"
+    end
+    local dep = self:isop(";") and newobj() or self:metadata()
+    self:expectop(";")
+    oset(dep, "as", alias)
+    oset(dep, "is_data", data)
+    oset(dep, "relpath", path.v[1])
+    deps[#deps + 1] = dep
+  end
+  oset(meta, "deps", deps)
+  return meta
+end
+
+local function parse_program(src, library)
   local toks = lex(src, 1, false)
   local p = parser(toks, src)
   -- string parts with interpolation: parse their token lists
@@ -499,11 +567,24 @@ local function parse_program(src)
     end
     for k, v in pairs(node) do if type(v) == "table" and k ~= "v" then fix(v) end end
   end
+  local meta = p:header()
+  if library then
+    local defs, keys = {}, J.newarr()
+    while p:iskw("def") do
+      local d = p:funcdef()
+      fix(d.body)
+      defs[#defs + 1] = d
+      keys[#keys + 1] = d.name .. "/" .. #d.params
+    end
+    if p:peek().t ~= "eof" then synerr(p:peek(), ", expecting end of file") end
+    oset(meta, "defs", keys)
+    return defs, meta
+  end
   if p:peek().t == "eof" then error({ compile_errors = { "jq: error: Top-level program not given (try \".\")" } }, 0) end
   local ast = p:pipe()
   if p:peek().t ~= "eof" then synerr(p:peek(), ", expecting end of file") end
   fix(ast)
-  return ast
+  return ast, meta
 end
 M.parse_program = parse_program
 J.cerr, J.parse_program = cerr, parse_program

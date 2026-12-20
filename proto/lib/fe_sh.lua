@@ -1,8 +1,17 @@
 -- fe_sh.lua - POSIX sh frontend: source -> AST -> Lua text. SPDX-License-Identifier: MIT
 local fe={} local concat=table.concat
 local RES={["if"]=1,["then"]=1,["else"]=1,["elif"]=1,fi=1,["do"]=1,done=1,case=1,esac=1,["while"]=1,["until"]=1,["for"]=1,["{"]=1,["}"]=1,["!"]=1,["in"]=1}
+local function literalname(w)
+  if not w then return end
+  local name={}
+  for i,p in ipairs(w) do
+    if p.t~="lit" then return end
+    name[i]=p.s
+  end
+  return concat(name)
+end
 local function parser(src,pos,O,line,strict)
-  local active={} local aliasnext=0
+  local active,aliasnext={},{}
   local P={src=src,i=pos or 1,line=line or 1,here={}}
   local tok -- lookahead
   local function tokname(t)
@@ -34,10 +43,13 @@ local function parser(src,pos,O,line,strict)
   local function join(i) local r=false while src:sub(i,i+1)=="\\\n" do src=src:sub(1,i-1)..src:sub(i+2) P.src=src P.line=P.line+1 r=true end return r end
   local function mt(pat,i) join(i) while true do local m=src:match(pat,i) if not m then return nil end if not join(i+#m) then return m end end end
   local function name_at(i) return mt("^[%a_][%w_]*",i) end
+  local parens=0
   local function sub_parse(stop) -- parse $( ... ) starting after "$("; returns list, leaves P.i after ")"
     local save=tok tok=nil
     local h=P.here P.here={}
+    parens=parens+1
     local l=list({[")"]=1})
+    parens=parens-1
     if not tok or tok.t~=")" then
       if tok and tok.t=="eof" then
         error({k="syntax",m="syntax error: end of file unexpected",eof=true,line=P.line},0)
@@ -86,7 +98,10 @@ local function parser(src,pos,O,line,strict)
           end
           elseif d:match("[0-7]") then local h=body:match("^[0-7][0-7]?[0-7]?",b+1) o[#o+1]=string.char(tonumber(h,8)&255) b=b+1+#h
           elseif d=="" then o[#o+1]="\\" b=b+1 else o[#o+1]="\\"..d b=b+2 end end end
-      P.i=i+1 parts[#parts+1]={t="lit",s=concat(o),q=true} return end
+      P.i=i+1
+      parts[#parts+1]={t="lit",s=concat(o):match("^[^%z]*"),q=true}
+      return
+    end
     if c=="(" then join(P.i+2)
       if ch(2)=="(" then -- try arithmetic
         local st=P.i P.i=P.i+3 local d,sp=0,{} local buf={} local lit={}
@@ -94,7 +109,11 @@ local function parser(src,pos,O,line,strict)
           while true do local k=ch() if k=="" then error("x",0) end
             if k=="$" then if #lit>0 then sp[#sp+1]={t="lit",s=concat(lit),q=true} lit={} end dollar(sp,true)
             elseif k=="`" then if #lit>0 then sp[#sp+1]={t="lit",s=concat(lit),q=true} lit={} end P.bq(sp,true)
-            elseif k==")" and d==0 then if ch(1)==")" then P.i=P.i+2 break else error("x",0) end
+            elseif k==")" and d==0 then
+              join(P.i+1)
+              if ch(1)~=")" then error("x",0) end
+              P.i=P.i+2
+              break
           else
             if k=="(" then
               d=d+1
@@ -135,6 +154,33 @@ local function parser(src,pos,O,line,strict)
       join(P.i) if ch()=="}" then P.i=P.i+1 parts[#parts+1]={t="var",n=n,q=q} return end
       join(P.i) local colon=false if ch()==":" then colon=true P.i=P.i+1 join(P.i) end
       local op=ch()
+      if colon and not op:match("[%-=%?%+]") and n~="@" and n~="*" then
+        local off=word_until("}",false,":")
+        local size
+        if ch()==":" then
+          P.i=P.i+1
+          size=word_until("}",false)
+        end
+        P.i=P.i+1
+        parts[#parts+1]={t="slice",n=n,off=off,size=size,q=q}
+        return
+      end
+      if op=="/" and not colon then
+        P.i=P.i+1
+        if ch()=="/" or ch()=="#" or ch()=="%" then
+          op=op..ch()
+          P.i=P.i+1
+        end
+        local pat=word_until("}",false,"/")
+        local rep={}
+        if ch()=="/" then
+          P.i=P.i+1
+          rep=word_until("}",false)
+        end
+        P.i=P.i+1
+        parts[#parts+1]={t="replace",n=n,op=op,pat=pat,rep=rep,q=q}
+        return
+      end
       if not op:match("[%-=%?%+#%%]") then
         local d=0
         while true do
@@ -217,15 +263,16 @@ local function parser(src,pos,O,line,strict)
       P.line=P.line+1
     end parts[#parts+1]={t="lit",s=s,q=true} P.i=e+1
   end
-  function word_until(term,inq)
+  function word_until(term,inq,sep)
     local parts,lit={},{}
     local function fl()
       if #lit>0 then
         parts[#parts+1]={t="lit",s=concat(lit),q=inq or false,sp=true} lit={}
       end
     end
-    local depth=0
+    local start=P.i
     while true do local c=ch() if c=="" then error({k="syntax",m="Missing '}'",eof=true,line=P.line},0) end if c==term then break end
+      if c==sep and (sep==":" or P.i>start) then break end
       if c=="\\" then
         local d=ch(1)
         if d=="\n" then
@@ -257,10 +304,16 @@ local function parser(src,pos,O,line,strict)
       else local s=src:match("^[^ \t\n;&|<>()\\'\"$`]+",P.i) lit[#lit+1]=s P.i=P.i+#s end end
     fl() return parts end
   local function readhere() local hs=P.here P.here={}
-    for _,h in ipairs(hs) do
+    for index,h in ipairs(hs) do
       local b={}
+      local close,closeLine,count
       while true do
         if P.i>#src then
+          if close then
+            P.i,P.line=close,closeLine
+            for j=#b,count+1,-1 do b[j]=nil end
+            break
+          end
           if strict then
             error({k="syntax",m="unterminated here-document",eof=true,line=P.line},0)
           end
@@ -276,14 +329,27 @@ local function parser(src,pos,O,line,strict)
           while t:match("\\*$") and #t:match("\\*$")%2==1 and e<=#src do
             local e2=src:find("\n",e+1,true) or #src+1
             local n=src:sub(e+1,e2-1)
-            if h.strip then
-              n=n:gsub("^\t+","")
-            end t=t:sub(1,-2)..n e=e2 P.line=P.line+1
+            -- Only the start of a logical line loses indentation with <<-.
+            t=t:sub(1,-2)..n
+            e=e2
+            P.line=P.line+1
           end
         end
         if t==h.delim then P.i=e+1 P.line=P.line+1 break end -- (lines joined first: E\<newline>F ends <<EF)
+        -- Accept a closing parenthesis beside the last delimiter only if
+        -- there is no standalone delimiter later in the here-document.
+        if parens>0 and index==#hs and not close and t==h.delim..")" then
+          close,closeLine,count=e-1,P.line,#b
+        end
         b[#b+1]=t.."\n" P.i=e+1 P.line=P.line+1 end
-      local body=concat(b) if h.quoted then h.parts={{t="lit",s=body,q=true}} else local p=parser(body) h.parts=p.heredoc() end end end
+      local body=concat(b)
+      if h.quoted then
+        h.parts={{t="lit",s=body,q=true}}
+      else
+        h.parts=parser(body,nil,O).heredoc()
+      end
+    end
+  end
   local function lex()
     while true do local c=ch()
       if c==" " or c=="\t" or c=="\r" and ch(1)=="\n" then P.i=P.i+1 elseif c=="\\" and ch(1)=="\n" then P.i=P.i+2 P.line=P.line+1
@@ -318,7 +384,23 @@ local function parser(src,pos,O,line,strict)
     for n,tail in pairs(active) do if #src-P.i+1<tail then active[n]=nil end end
     if active[t.v] then return false end
     local rest=src:sub(P.i) active[t.v]=#rest src=src:sub(1,t.a-1)..al..rest P.src=src P.i=t.a tok=nil
-    if al:match("[ \t]$") then aliasnext=#rest end return true end
+    if al:match("[ \t]$") then aliasnext[#aliasnext+1]=#rest end
+    return true
+  end
+  -- Nested aliases can each end in a blank. Offsets from the end survive insertion of more text.
+  local function following()
+    local t=peek()
+    if t.t~="word" then return t end
+    local hit=false
+    while #aliasnext>0 and #src-t.a+1<=aliasnext[#aliasnext] do
+      aliasnext[#aliasnext]=nil
+      hit=true
+    end
+    if hit then
+      while t.t=="word" and expand(t) do t=peek() end
+    end
+    return t
+  end
   local function nextt() local t=peek() tok=nil return t end
   local function skipnl() while peek().t=="nl" do tok=nil end end
   local function kw(k) local t=peek() return t.t=="word" and t.v==k end
@@ -341,7 +423,6 @@ local function parser(src,pos,O,line,strict)
         end o[#o+1]=d i=i+1
       end i=i+1
       elseif c=="\\" then o[#o+1]=r:sub(i+1,i+1) i=i+2 else o[#o+1]=c i=i+1 end end return table.concat(o) end
-  local function lits(w) local o={} for i,p in ipairs(w) do if p.t~="lit" then return nil end o[i]=p.s end return concat(o) end
   local function redir() local r=nextt() local t=nextt() if t.t~="word" then tok=t err() end
     local x={fd=r.fd,op=r.op,w=t.w}
     if r.op=="<<" or r.op=="<<-" then
@@ -352,7 +433,7 @@ local function parser(src,pos,O,line,strict)
         if p.q then
           q=true
         end d[i]=p.t=="lit" and p.s or ""
-      end x.delim=lits(t.w) or unquote(t.raw) x.quoted=q P.here[#P.here+1]=x
+      end x.delim=literalname(t.w) or unquote(t.raw) x.quoted=q P.here[#P.here+1]=x
     end
     return x end
   local function redirs() local l while peek().t=="redir" do l=l or {} l[#l+1]=redir() end return l end
@@ -365,12 +446,28 @@ local function parser(src,pos,O,line,strict)
     end
     return l
   end
+  local function definition(name,keyword)
+    if not name or name:match("[$`\"'/=]") then
+      err("Bad function name")
+    end
+    if peek().t=="(" then
+      tok=nil
+      if peek().t~=")" then err() end
+      tok=nil
+    end
+    skipnl()
+    local body=command()
+    if keyword and body.t=="simple" then err() end
+    return {t="func",n=name,b=body}
+  end
   function command0()
     local t=peek()
-    while t.t=="word" and expand(t) do t=peek() end
+    while t.t=="word" and not RES[t.v] and expand(t) do t=peek() end
     if t.t=="(" then
       tok=nil
+      parens=parens+1
       local l=group({[")"]=1})
+      parens=parens-1
       if peek().t~=")" then
         if peek().t=="eof" then
           error({k="syntax",m="syntax error: end of file unexpected",eof=true,line=P.line},0)
@@ -380,6 +477,13 @@ local function parser(src,pos,O,line,strict)
     end
     if t.t~="word" and t.t~="redir" then if t.t=="eof" then error({k="syntax",m="syntax error: end of file unexpected",eof=true,line=P.line},0) end err() end
     local k=t.v local line=t.line or P.line
+    if k=="function" and src:match("^[ \t]+[%a_]",P.i) then
+      tok=nil
+      local name=peek()
+      if name.t~="word" then err() end
+      tok=nil
+      return definition(name.v,true)
+    end
     if k=="{" then tok=nil local l=group({["}"]=1}) expect("}") return {t="group",body=l,rd=redirs()} end
     if k=="if" then tok=nil local n={t="if",arms={}} n.arms[1]={c=group({["then"]=1})} expect("then") n.arms[1].b=group({["else"]=1,["elif"]=1,fi=1})
       while kw("elif") do tok=nil local a={c=group({["then"]=1})} expect("then") a.b=group({["else"]=1,["elif"]=1,fi=1}) n.arms[#n.arms+1]=a end
@@ -390,11 +494,17 @@ local function parser(src,pos,O,line,strict)
       local b=group({done=1}) expect("done")
       return {t="while",neg=k=="until",c=c,b=b,rd=redirs()}
     end
-    if k=="for" then tok=nil local n=nextt() if n.t~="word" or not (n.v or ""):match("^[%a_][%w_]*$") then err("Bad for loop variable") end local ws
+    if k=="for" then
+      tok=nil
+      following()
+      local n=nextt()
+      if n.t~="word" or not (n.v or ""):match("^[%a_][%w_]*$") then err("Bad for loop variable") end
+      local ws
       skipnl()
+      following()
       if kw("in") then
         tok=nil ws={}
-        while peek().t=="word" do
+        while following().t=="word" do
           ws[#ws+1]=nextt().w
         end
         if peek().t==";" then
@@ -406,7 +516,15 @@ local function parser(src,pos,O,line,strict)
         tok=nil
       end
       skipnl() expect("do") local b=group({done=1}) expect("done") return {t="for",n=n.v,ws=ws,b=b,rd=redirs()} end
-    if k=="case" then tok=nil local w=nextt() if w.t~="word" then err() end skipnl() expect("in") skipnl() local n={t="case",w=w.w,arms={}}
+    if k=="case" then
+      tok=nil
+      following()
+      local w=nextt()
+      if w.t~="word" then err() end
+      skipnl()
+      expect("in")
+      skipnl()
+      local n={t="case",w=w.w,arms={}}
       while not kw("esac") do
         if peek().t=="(" then
           tok=nil
@@ -444,7 +562,7 @@ local function parser(src,pos,O,line,strict)
     local n={t="simple",as={},ws={},rd=nil,line=line}
     while true do t=peek()
       if t.t=="word" and #n.ws==0 and (#n.as>0 or n.rd) then while t.t=="word" and expand(t) do t=peek() end end
-      if aliasnext>0 and t.t=="word" and #n.ws>0 and #src-t.a+1<=aliasnext then aliasnext=0 while t.t=="word" and expand(t) do t=peek() end end
+      if #n.ws>0 and #aliasnext>0 then t=following() end
       if t.t=="redir" then n.rd=n.rd or {} n.rd[#n.rd+1]=redir()
       elseif t.t=="word" then
         local f=t.w[1]
@@ -463,17 +581,11 @@ local function parser(src,pos,O,line,strict)
           end n.as[#n.as+1]={an,w}
         else tok=nil n.ws[#n.ws+1]=t.w
           if #n.ws==1 and #n.as==0 and t.v and peek().t=="(" then
-            if t.v:match("[$`\"'/=]") then
-              err("Bad function name")
-            end tok=nil
-            if peek().t~=")" then
-              err()
-            end tok=nil skipnl()
-            local b=command()
-            return {t="func",n=t.v,b=b}
+            return definition(t.v)
           end
         end
       elseif t.t=="(" then err() else break end end
+    if #aliasnext>0 then aliasnext={} end
     return n
   end
   -- a job's text, as typed (jobs, fg)
@@ -517,7 +629,10 @@ local function parser(src,pos,O,line,strict)
   end
   function list(stop)
     local l={} skipnl()
-    while not stopped(stop) do
+    while true do
+      local t=peek()
+      while t.t=="word" and not RES[t.v] and expand(t) do t=peek() end
+      if stopped(stop) then break end
       local s0=peek().s
       local a=andor()
       local t=peek().t
@@ -574,9 +689,20 @@ local function frag(p,ctx) -- one table constructor
     return "{"..tag..",tostring(R.arith(S,"..l.."))}"
   end
   if p.t=="csub" then return "{"..tag..",R.csub(S,"..fn(gen(tailmark_(p.body))).."  )}" end
+  if p.t=="slice" then
+    local function number(parts)
+      return fn("return R.arith(S,R.str(S,"..frags(parts).."))")
+    end
+    local size=p.size and number(p.size) or "nil"
+    return "{"..tag..",R.param(S,"..Q(p.n)..",'slice',false,"..number(p.off)..","..size..")}"
+  end
+  if p.t=="replace" then
+    local apply="function(S,v) return R.bx.replace(S,v,"..Q(p.op)..",R.pat(S,"..frags(p.pat).."),R.rep(S,"..frags(p.rep)..")) end"
+    return "{"..tag..",R.param(S,"..Q(p.n)..",'replace',false,"..apply..")}"
+  end
   if p.t=="bad" then
     return "{3,R.die(S,"..Q((p.s and (p.s:find("^%${![%a_][%w_]*[@*]?}$") or p.s:find("^%${[%w_@*#?$-]+[:/^,]"))
-        and p.s..": Bad substitution (bash syntax: sh has no substring, replacement, case or indirect expansion; run the script with bash)") or (p.s
+        and p.s..": Bad substitution (bash syntax: sh has no case or indirect expansion; run the script with bash)") or (p.s
         and p.s..": " or "").."Bad substitution")..",2)}"
   end
   if p.t=="tilde" then return "{3,R.tilde(S,"..Q(p.u)..")}" end
@@ -661,8 +787,12 @@ end
 local DECLS={export=1,readonly=1,["local"]=1}
 local argv0
 local function argv(ws)
-  local h=ws[1] and #ws[1]==1 and ws[1][1].t=="lit" and not ws[1][1].q and ws[1][1].s
-  if h=="command" and ws[2] and #ws[2]==1 and ws[2][1].t=="lit" and DECLS[ws[2][1].s] then h="export" end
+  local h=literalname(ws[1])
+  local i=1
+  while h=="command" do
+    i=i+1
+    h=literalname(ws[i])
+  end
   if DECLS[h] then local o={} for _,w in ipairs(ws) do local f=w[1] local nm=f and f.t=="lit" and not f.q and f.s:match("^([%a_][%w_]*)=")
       if nm then
         local w2={}

@@ -172,6 +172,11 @@ function M.init(P, G)
     return x
   end
   T.fixed=fixed
+  tz.__reduce__=T.bindMethod("self",function(x)
+    local init=H.get(x,"__getinitargs__")
+    local args=init==N and P.tuple({}) or H.call(init)
+    return P.tuple({x.cls,args,H.instance_state(x)})
+  end)
   zone.__reduce__ = P.native_method(function(a)
     return P.tuple({G.timezone,P.tuple({a[1].off,a[1].label})})
   end)

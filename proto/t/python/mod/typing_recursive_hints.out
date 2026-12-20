@@ -1,0 +1,2 @@
+True typing.List[str] typing.Literal['unresolved']
+typing.List[typing.Annotated[str, 'tag']]

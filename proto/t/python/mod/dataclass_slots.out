@@ -1,0 +1,4 @@
+('x', 'y') ('label', '__weakref__') False
+[4, 7, 'here']
+Marker(x=4, y=7, label='here')
+Marker(x=4, y=7, label='here')

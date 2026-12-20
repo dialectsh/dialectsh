@@ -19,13 +19,14 @@ A link named `zsh` runs the same mode.
 
 zsh's script language:
 
-- arrays and associative arrays, with zsh's 1-based indexing;
+- arrays and associative arrays, including `[[ -v items[(i)name] ]]` to test for a matching element
+  and `${keys:^values}` to interleave two arrays;
 - parameter flags (`(o)`, `(k)`, `(kv)`, `(U)`, `(s:…:)`, `(j:…:)`, …) and modifiers (`:t`, `:r`, …);
 - `for k v in …` and the short forms of `for`, `if` and `while`;
-- globbing with qualifiers;
+- globbing with qualifiers, including `*.log(P:--file:)` to insert an argument before each matching path;
 - the glob flags `(#i)`, `(#b)` (`$match`), `(#m)` (`$MATCH`), `(#s)` and `(#e)` in patterns: `[[ ]]`, `case`,
   `${x#…}`, `${x/…/…}` (the replacement sees each match);
-- `print`, `typeset`, `autoload`, and `emulate sh` and `emulate ksh`;
+- `print`, `typeset`, `autoload`, `functions -c`, and `emulate sh` and `emulate ksh`;
 - the defaults of `zsh -f`.
 
 ## Measured
@@ -81,4 +82,17 @@ zsh's function library (`colors`, `zargs`, `zmv`, …) is not shipped.
 
 ## Known differences
 
-Unsupported behaviour that is not listed under Refused may fail differently or give a different result. Among the project's own cases the only difference is `brace_glued` (a brace expansion glued to other text); the causes of the differences against zsh's own tests have not been sorted (see Measured).
+Unsupported behaviour outside the refusal list may fail differently or give a different result.
+The project cases include a known difference in `brace_glued`, a brace expansion glued to other text.
+
+When reading the upstream results, several groups of failures have common causes.
+
+- Each test starts fresh. A parameter or file set by an earlier test can be missing even after the
+  file's setup code runs. Some tests also expect a zsh source tree with a built shell in `Src/zsh`.
+- The glob tests create files with a single redirection to several brace-expanded paths. This can
+  fail with an ambiguous redirect before the qualifier being tested runs.
+- Parameter expansion still lacks some pattern search and match-position flags, and reverse
+  subscripts on strings do not implement general substring searches.
+- Function listings, autoload search options and POSIX trap mode differ from zsh. A function
+  that runs successfully can still print differently when listed.
+- Interactive editing, completion and loadable modules depend on facilities outside script mode.

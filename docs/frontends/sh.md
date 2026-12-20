@@ -42,10 +42,45 @@ counting characters for valid UTF-8 and bytes otherwise. The first nonempty sett
 Invalid octal numbers and excessive variable recursion in arithmetic expansion give a diagnostic
 and status 2 in a noninteractive shell.
 
+The sh frontend also accepts several extensions found in ash scripts.
+
+* `. ./setup one two` gives the file its own positional arguments. With no arguments the file
+  shares the caller's parameters, so a `shift` in the file affects the caller.
+* `${v:offset:length}` extracts a substring of a scalar. Omit the length to take the rest.
+  Use a space before a negative offset, as in `${v: -2}`, to distinguish it from `${v:-default}`.
+  `${v/pattern/text}` replaces the first match and `${v//pattern/text}` replaces all matches.
+* Arithmetic accepts prefix and postfix updates of variables, comma expressions and explicit
+  bases from 2 through 36. For example, `$((10#$day))` reads a zero-padded day as decimal.
+  Decimal literals wrap in signed 64-bit arithmetic. `let` evaluates its arguments in order
+  and succeeds when the last expression has a nonzero value.
+* The forms `function name { ...; }` and `function name() { ...; }` define shell functions.
+* `export -n name` keeps the shell variable and removes its export attribute.
+* `read` accepts a character limit (`-n`), delimiter (`-d`), timeout in seconds (`-t`) and terminal
+  prompt (`-p`). Use `read -r -d '' path` for a NUL-delimited pathname. `read -t 0` checks
+  readiness without consuming input.
+* Setting `OPTIND=0` restarts `getopts`. Set `OPTERR=0` to suppress its diagnostics.
+* Inside a function, `local name` starts a new binding unset and preserves the export attribute.
+  The caller's value returns when the function finishes. Outside a function, `local` returns 1.
+* A NUL escape ends the value of a dollar-quoted string. For example, `$'a\0b'c` yields `ac`.
+* `printf` accepts hexadecimal byte escapes such as `\x41` in the format string.
+
 In `printf '%b'` and `echo`, the escape `\c` stops output. An octal NUL followed by a literal `c`
 (`\000c`) writes both bytes and output continues. A failed write by `echo` gives status 1 even
 when `\c` ends the output. For a signed integer outside the 64-bit range, `printf` with `%d`
 or `%i` prints the nearest endpoint, reports the overflow and returns 1.
+
+With `%b`, both `\101` and `\0101` write `A`. With integer conversions, an omitted
+argument supplies zero. An explicit empty string prints zero and gives status 1.
+For unsigned decimal input, `printf` checks the magnitude before applying the sign.
+
+A failed redirection on a simple command normally gives status 2. An empty pathname
+or a redirection on a compound command gives status 1. Test for a nonzero status
+when the same script must work across shells.
+
+In a command substitution or subshell, put the closing `)` on its own line after
+a here-document. The shell also accepts `END)` for a final delimiter `END` when
+there is no later line containing the delimiter alone. A later standalone delimiter
+takes precedence so a literal `END)` can appear in the body.
 
 At startup, including in a nested `sh` or a `#!/bin/sh` script, the shell keeps an inherited `PWD` as its
 logical directory if it is absolute, contains no `.` or `..` components and names the current directory.
@@ -57,7 +92,8 @@ A nested `sh -c` without a command string returns 2. In `DESTDIR=stage/ exec mak
 `make` receives `DESTDIR` in its environment even without a prior `export`.
 If `exec` cannot find a command, the shell runs
 its exit trap before exiting with status 127. For command lookup, `command -v -- name` ends option
-processing at `--` and `command -p -v name` searches the default path. Running a command with
+processing at `--` and `command -p -v name` searches the default path. A missing name gives
+status 1 with `command -v` or `command -V`. Running a command with
 `command -p` uses that path for lookup and preserves the caller's `PATH` in the environment.
 If a cached path for a bundled utility no longer names an executable regular file, sh searches
 `PATH` again.
@@ -179,6 +215,36 @@ No list of refused sh constructs is kept for 0.1. The bundled utilities refuse s
 
 ## Known differences
 
+The POSIX suite includes cases that assume a particular shell's extensions or output.
+
+- mksh arrays, integer attributes, extended globs and `print` rely on Korn shell syntax and builtins.
+- `read -n` with escaped bytes and splitting on mixed whitespace and non-whitespace `IFS`
+  delimiters vary across shells. Prefer `IFS= read -r line` for literal lines.
+- Set `OPTIND=1` before parsing a new argument list. Shells differ on implicit resets and
+  whether a flag without an argument leaves `OPTARG` set to an empty string.
+- `hash`, `type` and `command -v` can report different results because dialectsh supplies
+  utilities internally. Avoid assuming a utility resolves to an absolute path.
+- Prompt expansion, alias listings and diagnostic wording depend on the shell and invocation mode.
+
+The BusyBox ash compatibility suite compares scripts against Bash in POSIX mode.
+Several differences remain relevant when interpreting its results.
+
+- `echo` interprets backslash escapes by default. This also affects tests that display
+  glob results, replacement text, here-documents or values from `read`. Use `printf '%s\n'` for literal text.
+- Use the Bash frontend for `[[`, process substitution, exponentiation or bases above 36.
+- A failed redirection on a simple command generally gives status 2. Bash uses status 1.
+  A special builtin can terminate the shell on this error.
+- An unmatched double quote inside backticks is a syntax error. Use `$(...)` for command substitution.
+- Here-document expansion runs in the calling shell, so assignments persist and a missing
+  required parameter can stop the script.
+- `type` identifies a function without printing its definition. A failed `.` lookup through
+  `PATH` gives status 2. Both affect scripts in the here-document group.
+- `${#-}` measures the shell's own option flags. Bash enables different flags by default.
+- `readonly` listings use single quotes where Bash prints double quotes.
+- Assignments before a redirection-only `exec` do not acquire a persistent export attribute.
+- Process names and open descriptors under `/proc` reflect dialectsh's execution model.
+  Three descriptor checks also require an external `busybox find`.
+
 - `set -v` does not print input lines as they are read: `dialectsh-sh -c 'set -v; echo y'` prints only `y`.
 - The utilities come from toybox, not GNU. They follow POSIX and accept most GNU options, but their output differs
   in places. For example, `df -P` counts 512-byte blocks and `ps aux` is `ps -ef`. Bundled `sort` compares text
@@ -197,3 +263,11 @@ No list of refused sh constructs is kept for 0.1. The bundled utilities refuse s
   arithmetic loops and bulk `grep` and `awk` are slower. `while read` takes a regular file in blocks: over a 100 MB
   file it took 0.77 s against bash's 0.91 s. From a pipe it reads one byte at a time, as POSIX requires. See
   [the measurements](../architecture.md#what-it-costs-and-what-it-saves).
+- The bundled `hexdump -e` handles one integer conversion on one input, such as `-v -e '1/1 "%02x"'`.
+  Compound formats need an external hexdump.
+- For a regular source and a new destination, `cp --sparse=always SRC DST` skips all-zero chunks of up to
+  64 KiB. It writes the last byte of a trailing hole to establish the file size. Use `--sparse=never`
+  to write every byte. The default copier already preserves holes in sparse files.
+- Verbose tar creation can print control characters from filenames. Avoid displaying that output directly
+  on a terminal for untrusted names. Hardlink errors from tar and corrupt-input errors from bunzip2
+  have different wording from BusyBox.

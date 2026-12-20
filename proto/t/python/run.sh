@@ -246,10 +246,10 @@ saved = bytes(data)
 data[::2] = b'\xff\x00'
 print(saved[2:].decode(), saved.hex(), list(data[::2]))
 PY
-check mixed-literals 2 '' 'cannot mix bytes' --dialect python -c 'print("unreachable"); b"x" "y"'
-check nonascii-bytes 2 '' 'ASCII literal' --dialect python -c 'b"č"'
-check truncated-byte 2 '' 'truncated' --dialect python -c 'b"\x1"'
-check duplicate-byte-key 2 '' 'duplicate key' --dialect python -c 'match obj:
+check mixed-literals 1 '' 'cannot mix bytes' --dialect python -c 'print("unreachable"); b"x" "y"'
+check nonascii-bytes 1 '' 'ASCII literal' --dialect python -c 'b"č"'
+check truncated-byte 1 '' 'truncated' --dialect python -c 'b"\x1"'
+check duplicate-byte-key 1 '' 'duplicate key' --dialect python -c 'match obj:
     case {b"x": a, b"\x78": b}: pass'
 check memoryview 0 '42 343221' '' --dialect python <<'PY'
 data = bytearray(b'40')
@@ -273,13 +273,13 @@ rejected -1
 check check 0 '' '' --dialect python --check "$P/language/pipeline.py" "$P/edge/uncaught_frames.py"
 printf 'print("must not run")\nreturn 1\n' >"$T/invalid.py"
 check compile 1 "$T/invalid.py:2:1: return outside function" '' --dialect python --check "$T/invalid.py"
-check syntax 2 '' 'return outside function' --dialect python "$T/invalid.py"
-check before-global 2 '' 'used before global declaration' --dialect python -c 'x = 1; global x'
-check annotated-global 2 '' "annotated name 'x' can't be global" --dialect python -c 'global x; x: int; global x'
-check annotated-nonlocal 2 '' "annotated name 'x' can't be nonlocal" --dialect python -c 'def outer():
+check syntax 1 '' "'return' outside function" --dialect python "$T/invalid.py"
+check before-global 1 '' 'used before global declaration' --dialect python -c 'x = 1; global x'
+check annotated-global 1 '' "annotated name 'x' can't be global" --dialect python -c 'global x; x: int; global x'
+check annotated-nonlocal 1 '' "annotated name 'x' can't be nonlocal" --dialect python -c 'def outer():
     x = 1
     def inner(): nonlocal x; x: int'
-check annotated-tuple 2 '' 'invalid assignment target' --dialect python -c 'a, b: int = 1, 2'
+check annotated-tuple 1 '' 'invalid assignment target' --dialect python -c 'a, b: int = 1, 2'
 check future-annotations 0 'Missing list[T] tuple[T, ...]' '' --dialect python <<'PY'
 from __future__ import annotations
 item: Missing
@@ -287,12 +287,12 @@ def f(x: list[T]) -> tuple[T, ...]:
     pass
 print(__annotations__["item"], f.__annotations__["x"], f.__annotations__["return"])
 PY
-check future-placement 2 '' 'beginning of the file' --dialect python -c 'print("unreachable")
+check future-placement 1 '' 'beginning of the file' --dialect python -c 'print("unreachable")
 from __future__ import annotations'
-check future-nested 2 '' 'beginning of the file' --dialect python -c 'def f():
+check future-nested 1 '' 'beginning of the file' --dialect python -c 'def f():
     from __future__ import annotations'
-check future-feature 2 '' 'future feature invalid is not defined' --dialect python -c 'from __future__ import invalid'
-check future-binding 2 '' 'named expression cannot' --dialect python -c 'from __future__ import annotations
+check future-feature 1 '' 'future feature invalid is not defined' --dialect python -c 'from __future__ import invalid'
+check future-binding 1 '' 'named expression cannot' --dialect python -c 'from __future__ import annotations
 value: (captured := int)'
 check annotations 0 'True True
 True None' '' --dialect python -c 'def f(x: list[int]) -> str | None:
@@ -300,39 +300,39 @@ True None' '' --dialect python -c 'def f(x: list[int]) -> str | None:
 print(f.__annotations__["x"] == list[int], isinstance(None, f.__annotations__["return"]))
 g = f([])
 print(g.gi_code is f.__code__, g.gi_yieldfrom)'
-check nonlocal 2 '' 'no binding for nonlocal' --dialect python -c 'def missing(): nonlocal x'
-check rebind 2 '' 'rebinds comprehension variable' --dialect python -c '[[i := j for j in [1]] for i in [2]]'
-check class-walrus 2 '' 'within class body' --dialect python -c 'class A: xs = [(a := i) for i in [0]]'
-check iterable-walrus 2 '' 'comprehension iterable' --dialect python -c '[i for i in (it := [1])]'
-check indentation 2 '' 'Syntax error' --dialect python -c 'if True:
+check nonlocal 1 '' 'no binding for nonlocal' --dialect python -c 'def missing(): nonlocal x'
+check rebind 1 '' 'rebinds comprehension variable' --dialect python -c '[[i := j for j in [1]] for i in [2]]'
+check class-walrus 1 '' 'within class body' --dialect python -c 'class A: xs = [(a := i) for i in [0]]'
+check iterable-walrus 1 '' 'comprehension iterable' --dialect python -c '[i for i in (it := [1])]'
+check indentation 1 '' 'IndentationError' --dialect python -c 'if True:
 print("unreachable")'
 check match 0 '3 [4] 5' '' --dialect python <<'PY'
 match {"a": [3, 4], "b": 5}:
     case {"a": [int(x), *tail], **rest} if x:
         print(x, tail, rest["b"])
 PY
-check match-duplicate 2 '' 'multiple assignments' --dialect python -c 'print("unreachable")
+check match-duplicate 1 '' 'multiple assignments' --dialect python -c 'print("unreachable")
 match obj:
     case [x, {"a": x}]: pass'
-check match-wide 2 '' 'mapping pattern checks duplicate key' --dialect python -c 'print("unreachable")
+check match-wide 1 '' 'mapping pattern checks duplicate key' --dialect python -c 'print("unreachable")
 match {}:
     case {9223372036854775808: a, 0x8000000000000000: b}: pass'
-check match-wide-float 2 '' 'mapping pattern checks duplicate key' --dialect python -c 'match {}:
+check match-wide-float 1 '' 'mapping pattern checks duplicate key' --dialect python -c 'match {}:
     case {-9223372036854775808: a, -9223372036854775808.0: b}: pass'
-check match-unreachable 2 '' 'makes remaining patterns unreachable' --dialect python -c 'match obj:
+check match-unreachable 1 '' 'makes remaining patterns unreachable' --dialect python -c 'match obj:
     case 0 | _: pass
     case 1: pass'
-check match-bindings 2 '' 'alternative patterns bind different names' --dialect python -c 'match obj:
+check match-bindings 1 '' 'alternative patterns bind different names' --dialect python -c 'match obj:
     case [x] | [y]: pass'
-check match-star 2 '' 'multiple starred names' --dialect python -c 'match obj:
+check match-star 1 '' 'multiple starred names' --dialect python -c 'match obj:
     case [*x, *_]: pass'
-check match-key 2 '' 'duplicate key' --dialect python -c 'match obj:
+check match-key 1 '' 'duplicate key' --dialect python -c 'match obj:
     case {1: a, True: b}: pass'
-check match-attr 2 '' 'attribute name repeated' --dialect python -c 'match obj:
+check match-attr 1 '' 'attribute name repeated' --dialect python -c 'match obj:
     case Point(x=a, x=b): pass'
-check match-rest 2 '' 'as a target' --dialect python -c 'match obj:
+check match-rest 1 '' 'as a target' --dialect python -c 'match obj:
     case {**_}: pass'
-check match-global 2 '' 'used before global declaration' --dialect python -c 'def f(obj):
+check match-global 1 '' 'used before global declaration' --dialect python -c 'def f(obj):
     match obj:
         case [x]: pass
     global x'
@@ -365,35 +365,35 @@ except NameError:
 print(count)
 ]], "python", "test.py")
 end'
-check complex-invalid 2 '' 'imaginary number required' --dialect python -c 'match 1:
+check complex-invalid 1 '' 'imaginary number required' --dialect python -c 'match 1:
     case 1+2: pass'
-check complex-order 2 '' 'real number required' --dialect python -c 'match 1:
+check complex-order 1 '' 'real number required' --dialect python -c 'match 1:
     case 1j+2j: pass'
-check complex-duplicate 2 '' 'mapping pattern checks duplicate key' --dialect python -c 'print("unreachable")
+check complex-duplicate 1 '' 'mapping pattern checks duplicate key' --dialect python -c 'print("unreachable")
 match {}:
     case {1j: a, 0+1j: b}: pass'
-check complex-wide 2 '' 'mapping pattern checks duplicate key' --dialect python -c 'match {}:
+check complex-wide 1 '' 'mapping pattern checks duplicate key' --dialect python -c 'match {}:
     case {0x40000000000000001+0j: a, 73786976294838206464: b}: pass'
-check complex-bool 2 '' 'mapping pattern checks duplicate key' --dialect python -c 'match {}:
+check complex-bool 1 '' 'mapping pattern checks duplicate key' --dialect python -c 'match {}:
     case {1-0j: a, True: b}: pass'
-check invalid-identifier 2 '' 'invalid identifier character U+2744' --dialect python -c 'print("unreachable")
+check invalid-identifier 1 '' 'invalid identifier character U+2744' --dialect python -c 'print("unreachable")
 ice❄ = 1'
-check invalid-start 2 '' 'invalid identifier character U+0301' --dialect python -c '́mark = 1'
-check normalized-parameter 2 '' 'duplicate' --dialect python -c 'def f(K, K): pass'
-check normalized-keyword 2 '' 'repeated' --dialect python -c 'f(μ=1, µ=2)'
-check bad-unicode-name 2 '' 'unknown or unsupported Unicode character name' --dialect python -c 'print("unreachable")
+check invalid-start 1 '' 'invalid identifier character U+0301' --dialect python -c '́mark = 1'
+check normalized-parameter 1 '' 'duplicate' --dialect python -c 'def f(K, K): pass'
+check normalized-keyword 1 '' 'repeated' --dialect python -c 'f(μ=1, µ=2)'
+check bad-unicode-name 1 '' 'unknown or unsupported Unicode character name' --dialect python -c 'print("unreachable")
 print("\N{NO SUCH LETTER}")'
-check bad-unicode-range 2 '' 'unknown or unsupported Unicode character name' --dialect python -c 'print("\N{CJK UNIFIED IDEOGRAPH-FFFF}")'
-check bad-unicode-brace 2 '' 'malformed named Unicode escape' --dialect python -c 'print("\N{LEFT CURLY BRACKET")'
-check duplicate-type-param 2 '' 'duplicate type parameter' --dialect python -c 'type Broken[T, T] = T'
-check default-type-param 2 '' 'non-default type parameter' --dialect python -c 'class Broken[T=int, U]: pass'
-check walrus-type-alias 2 '' 'invalid expression' --dialect python -c 'type Invalid = (name := int)'
-check nonlocal-type-param 2 '' 'nonlocal binding not allowed' --dialect python -c 'def f[T]():
+check bad-unicode-range 1 '' 'unknown or unsupported Unicode character name' --dialect python -c 'print("\N{CJK UNIFIED IDEOGRAPH-FFFF}")'
+check bad-unicode-brace 1 '' 'malformed named Unicode escape' --dialect python -c 'print("\N{LEFT CURLY BRACKET")'
+check duplicate-type-param 1 '' 'duplicate type parameter' --dialect python -c 'type Broken[T, T] = T'
+check default-type-param 1 '' 'non-default type parameter' --dialect python -c 'class Broken[T=int, U]: pass'
+check walrus-type-alias 1 '' 'invalid expression' --dialect python -c 'type Invalid = (name := int)'
+check nonlocal-type-param 1 '' 'nonlocal binding not allowed' --dialect python -c 'def f[T]():
     nonlocal T'
-check class-base-walrus 2 '' 'invalid expression' --dialect python -c 'class A[T]((x := list[T])): pass'
-check param-walrus 2 '' 'invalid expression' --dialect python -c 'def f[T](a: (x := T)): pass'
-check no-diamond 2 '' 'invalid syntax' --dialect python -c 'x = 1 <> 2'
-check barry-comparison 2 '' 'with Barry' --dialect python -c 'from __future__ import barry_as_FLUFL
+check class-base-walrus 1 '' 'invalid expression' --dialect python -c 'class A[T]((x := list[T])): pass'
+check param-walrus 1 '' 'invalid expression' --dialect python -c 'def f[T](a: (x := T)): pass'
+check no-diamond 1 '' 'invalid syntax' --dialect python -c 'x = 1 <> 2'
+check barry-comparison 1 '' 'with Barry' --dialect python -c 'from __future__ import barry_as_FLUFL
 x = 1 != 2'
 check eval 0 '42 11' '' --dialect python <<'PY'
 env = {"n": 7}
@@ -410,7 +410,7 @@ try:
 except ModuleNotFoundError as err:
     print(err.name)
 PY
-check no-star-in-function 2 '' 'import * only allowed at module level' --dialect python -c 'def local():
+check no-star-in-function 1 '' 'import * only allowed at module level' --dialect python -c 'def local():
     from nope import *'
 check except-star 0 '1 1' '' --dialect python -c 'try:
     raise ExceptionGroup("two", [ValueError(), KeyError()])
@@ -418,18 +418,18 @@ except* ValueError as v:
     n = len(v.exceptions)
 except* LookupError as k:
     print(n, len(k.exceptions))'
-check except-star-mixed 2 '' 'cannot have both' --dialect python -c 'try: pass
+check except-star-mixed 1 '' 'cannot have both' --dialect python -c 'try: pass
 except* ValueError: pass
 except TypeError: pass'
-check except-star-bare 2 '' 'expected one or more exception types' --dialect python -c 'try: pass
+check except-star-bare 1 '' 'expected one or more exception types' --dialect python -c 'try: pass
 except*: pass'
-check except-star-return 2 '' 'return cannot exit' --dialect python -c 'def f():
+check except-star-return 1 '' 'return cannot exit' --dialect python -c 'def f():
     try: pass
     except* ValueError: return'
-check except-star-break 2 '' 'break cannot exit' --dialect python -c 'while True:
+check except-star-break 1 '' 'break cannot exit' --dialect python -c 'while True:
     try: pass
     except* ValueError: break'
-check except-star-continue 2 '' 'continue cannot exit' --dialect python -c 'for i in items:
+check except-star-continue 1 '' 'continue cannot exit' --dialect python -c 'for i in items:
     try: pass
     except* ValueError:
         try: pass
@@ -440,16 +440,16 @@ async def add():
     return sum([x + 2 async for x in items()])
 try: add().send(None)
 except StopIteration as result: print(result.value)'
-check await-scope 2 '' 'outside async function' --dialect python -c 'print("unreachable")
+check await-scope 1 '' 'outside async function' --dialect python -c 'print("unreachable")
 await f()'
-check async-for-scope 2 '' 'outside async function' --dialect python -c 'def f():
+check async-for-scope 1 '' 'outside async function' --dialect python -c 'def f():
     async for x in xs: pass'
-check async-with-scope 2 '' 'outside async function' --dialect python -c 'async with cm: pass'
-check async-nested-scope 2 '' 'outside async function' --dialect python -c 'async def outer():
+check async-with-scope 1 '' 'outside async function' --dialect python -c 'async with cm: pass'
+check async-nested-scope 1 '' 'outside async function' --dialect python -c 'async def outer():
     def inner(): return await f()'
-check async-comp-scope 2 '' 'outside async function' --dialect python -c '[x async for x in xs]'
-check async-yield-from 2 '' 'inside async function' --dialect python -c 'async def f(): yield from xs'
-check async-return 2 '' 'return with value in async generator' --dialect python -c 'async def f():
+check async-comp-scope 1 '' 'outside async function' --dialect python -c '[x async for x in xs]'
+check async-yield-from 1 '' 'inside async function' --dialect python -c 'async def f(): yield from xs'
+check async-return 1 '' 'return with value in async generator' --dialect python -c 'async def f():
     return 0
     yield'
 # Deep trees are a syntax error before the recursive passes run (no Lua stack overflow, no quadratic memory).

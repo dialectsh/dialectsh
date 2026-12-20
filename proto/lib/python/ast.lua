@@ -8,10 +8,36 @@ function M.node(at, kind, fields)
   return result
 end
 
+local function clean_doc(text)
+  local lines, margin = {}, nil
+  for line in (text .. "\n"):gmatch("(.-)\n") do
+    if line:find("\t") then
+      local column = 0
+      line = line:gsub("([^\t]*)\t",function(part)
+        column = column + utf8.len(part,1,-1,true)
+        local width = 8 - column % 8
+        column = column + width
+        return part .. string.rep(" ",width)
+      end)
+    end
+    local start = line:find("[^ ]")
+    if #lines == 0 then
+      line = line:gsub("^ +","")
+    elseif start then
+      margin = math.min(margin or #line,start-1)
+    end
+    lines[#lines+1] = line
+  end
+  if margin then
+    for i=2,#lines do lines[i] = lines[i]:sub(margin+1) end
+  end
+  return table.concat(lines,"\n")
+end
+
 function M.docstring_text(stmt)
   if stmt and stmt.kind == "Expr" and stmt.value.kind == "Constant" then
     local value = stmt.value.value
-    if type(value) == "string" then return value end
+    if type(value) == "string" then return clean_doc(value) end
   end
 end
 

@@ -624,7 +624,7 @@ local function source_cursor(source)
   return cursor
 end
 
-function M.tokens(source)
+function M.tokens(source, first_statement)
   local cursor = source_cursor(source)
   local tokens, brackets = {}, {}
   local indents = {{col = 0, alt = 0}}
@@ -642,6 +642,7 @@ function M.tokens(source)
     elseif char == "\n" then
       if #brackets == 0 and has_code then
         emit(tokens, "NEWLINE", char, cursor.line, cursor.col)
+        if first_statement then return tokens end
         has_code = false
       end
       cursor:advance()

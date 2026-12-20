@@ -27,6 +27,7 @@ function M.init(P, G)
   end
   defineClass("Hashable",{},"__hash__")
   defineClass("Callable",{},"__call__")
+  G.Callable.callable_alias=true
   defineClass("Iterable",{},"__iter__")
   defineClass("Iterator",{G.Iterable},"__iter__ __next__")
   defineClass("Generator",{G.Iterator},"__iter__ __next__ send throw close")

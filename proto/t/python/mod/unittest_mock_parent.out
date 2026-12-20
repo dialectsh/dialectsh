@@ -1,0 +1,4 @@
+[call.save(1), call.load(2)] [call.save(1), call.load(2), call(), call().close()]
+False False
+7
+True [call.add(4)]

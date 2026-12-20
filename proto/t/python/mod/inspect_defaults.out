@@ -1,0 +1,7 @@
+(self, iterable=None, /, **kwds)
+(self, i=-1)
+(self, type, value, tb)
+(self, key, default=None, /)
+(key, default=None, /)
+(action, category=<class 'Warning'>, lineno=0, append=False)
+(string, func=<class 'float'>)

@@ -141,6 +141,7 @@ end
 
 -- does the part of w from byte i to byte j match p as a whole (set the variables when it does)
 local function part(S, p, w, i, j)
+  if not P.has(p) then return X.patmatch(S, p, sub(w, i, j), true) end
   local c = compiled(S, p, i == 1, j == #w)
   local m, e = rx(S, c[1], sub(w, i, j))
   if not m then return false end
@@ -163,6 +164,30 @@ local function cuts(S, v)
   return o
 end
 
+-- Search from a character boundary, using the shortest or longest match there.
+local function endpoint(S, v, p, c, k, shortest)
+  local first, last, step = #c, k, -1
+  if shortest then first, last, step = k, #c, 1 end
+  for t = first, last, step do
+    if part(S, p, v, c[k] + 1, c[t]) then return t end
+  end
+end
+
+-- (S) removes a match anywhere. % searches starting positions from the right.
+function P.search(S, v, op, p, keep)
+  local c = cuts(S, v)
+  local first, last, step = 1, #c, 1
+  if sub(op, 1, 1) == "%" then first, last, step = #c, 1, -1 end
+  for k = first, last, step do
+    local t = endpoint(S, v, p, c, k, #op == 1)
+    if t then
+      if keep then return sub(v, c[k] + 1, c[t]) end
+      return sub(v, 1, c[k]) .. sub(v, c[t] + 1)
+    end
+  end
+  return keep and "" or v
+end
+
 -- ${v#p} ${v##p} ${v%p} ${v%%p}: what is left, and what matched
 function P.trim(S, v, op, p)
   local c = cuts(S, v)
@@ -180,7 +205,7 @@ end
 
 -- ${v/p/r} ${v//p/r} ${v/#p/r} ${v/%p/r}: rf gives the replacement, made after each match (so it sees $match and
 -- $MATCH); the longest match at the first place that has one
-function P.replace(S, v, op, p, rf)
+function P.replace(S, v, op, p, rf, shortest)
   local c = cuts(S, v)
   local n = #v
   if op == "/#" then
@@ -195,8 +220,7 @@ function P.replace(S, v, op, p, rf)
   local k = 1
   while k <= #c do
     local i = c[k] + 1
-    local hit
-    for t = #c, k, -1 do if part(S, p, v, i, c[t]) then hit = t break end end
+    local hit = endpoint(S, v, p, c, k, shortest)
     if hit then
       o[#o + 1] = rf()
       if op ~= "//" then o[#o + 1] = sub(v, c[hit] + 1) return concat(o) end

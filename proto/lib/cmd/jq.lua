@@ -52,7 +52,7 @@ Command options:
   -h, --help                show the help;
   --                        terminates argument processing;
 
-Not supported here: -L and modules (import, include).
+  -L directory              search directory for modules;
 ]]
 
 -- exit by throwing, as the runtime's utilities do (lib/rt/resolve.lua R.luacmd)
@@ -82,7 +82,7 @@ end
 local function run(S, args)
   local VERSION = (args[1] or ""):match("dialectsh%-jq$") and OWNVERSION or JQVERSION
   local jq = R.need("jq")
-  local o = { named = {}, positional = {} }
+  local o = { named = {}, positional = {}, paths = {}, readfile = readfile }
   local function usage_die(msg) errw("jq: ", msg, "\n", DIE_TAIL); exit(2) end
   local function die(code, msg) errw(msg, "\n"); exit(code) end
   local function unsupported_opt(a) die(2, "jq: " .. a .. ": option not supported by dialectsh's jq") end
@@ -127,10 +127,12 @@ local function run(S, args)
       else files[#files + 1] = a end
     elseif a == "--" then args_done = true
     elseif a:sub(2, 2) == "L" or a == "--library-path" then
-      -- (a module search path: harmless, as import and include are refused)
       if a == "-L" or a == "--library-path" then
         if i >= #args then errw("-L takes a parameter: (e.g. -L /search/path or -L/search/path)\n", DIE_TAIL); exit(2) end
         i = i + 1
+        o.paths[#o.paths + 1] = args[i]
+      else
+        o.paths[#o.paths + 1] = a:sub(3)
       end
     elseif a:sub(2, 2) == "-" then
       local l = a:sub(3)
@@ -231,7 +233,10 @@ local function run(S, args)
   end
 
   -- compile: every name resolved first, so a compile error leaves no output
-  local ok, prog = pcall(jq.compile, src, { named = o.named, positional = o.positional })
+  o.origin = o.from_file and program:match("^(.*)/") or "."
+  local home = R.get(S, "HOME")
+  if #o.paths == 0 and home then o.paths[1] = home .. "/.jq" end
+  local ok, prog = pcall(jq.compile, src, o)
   if not ok then
     local e = prog
     if type(e) == "table" and e.k == "exit" then error(e, 0) end

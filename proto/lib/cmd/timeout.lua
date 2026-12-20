@@ -63,7 +63,7 @@ local function parse(a)
   o.dur=dur(a[i]) if a[i]==nil then return o end
   if not o.dur then o.err="invalid time interval '"..a[i].."'" return o end
   o.cmd=R.subargv(a,i+1) return o end
-return {accepts=function(a) local o,why=parse(a) return o~=nil or why==nil and false end,
+return {accepts=function(a) local o,why=parse(a) return o~=nil or why~=nil end,
   run=function(S,a)
     local o,why=parse(a)
     if not o or not o.cmd or #o.cmd==0 then

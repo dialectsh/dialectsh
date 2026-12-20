@@ -1,0 +1,14 @@
+typing.Callable[[int, str, float], bytes] typing.Callable[[int], bool]
+True
+True
+typing.Callable[[str, int, float], bytes]
+Too
+Expected
+Too
+collections.abc.Callable[[int, str, float], bytes] collections.abc.Callable[[int], bool]
+True
+True
+collections.abc.Callable[[str, int, float], bytes]
+Too
+Expected
+Too

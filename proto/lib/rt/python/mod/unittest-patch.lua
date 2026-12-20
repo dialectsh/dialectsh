@@ -33,16 +33,30 @@ function M.install(P,G,H,default,join)
     end
     return target
   end
+  local function coroutineFunction(obj)
+    if P.kind(obj)=="instance" and (obj.cls==B.staticmethod or obj.cls==B.classmethod) then obj=obj.callable end
+    return method(P.import_module("inspect",0),"iscoroutinefunction",obj)
+  end
   local function makeReplacement(patch,old)
     local replacement=patch.new
     if replacement==default then
       local kw={table.unpack(patch.kw)}
+      if patch.autospec~=nil then
+        local spec=patch.autospec
+        if spec==true then spec=old end
+        if patch.strict then kw[#kw+1]={"spec_set",true} end
+        return P.call(G.create_autospec,{spec},kw)
+      end
+      local source=old
       if patch.spec~=nil then
         local spec=patch.spec
         if spec==true then spec=old end
+        source=spec
         kw[#kw+1]={"spec",spec}
       end
-      replacement=P.call(patch.factory,{},kw)
+      local factory=patch.factory
+      if factory==N then factory=coroutineFunction(source) and G.AsyncMock or G.MagicMock end
+      replacement=P.call(factory,{},kw)
     end
     return replacement
   end
@@ -56,6 +70,7 @@ function M.install(P,G,H,default,join)
     local old
     if own then old=P.get(attrs,key) else old=call(B.getattr,target,key,default) end
     if old==default and not p.create then P.fail("AttributeError",key) end
+    if old==default and (p.spec~=nil or p.autospec~=nil) then P.fail("TypeError") end
     local replacement=makeReplacement(p,old)
     P.setattr(target,key,replacement)
     p.undo=function()
@@ -93,12 +108,18 @@ function M.install(P,G,H,default,join)
         active[#active+1]=p
         if p.new==default then a[#a+1]=v end
       end
-      return P.call(w.fn,a,k)
+      local result=P.call(w.fn,a,k)
+      if w.async_wrapper then return P.await(result) end
+      return result
     end
-    local ok,value=pcall(run)
-    for i=#active,1,-1 do stop(active[i]) end
-    if not ok then error(value,0) end
-    return value
+    local function invoke()
+      local ok,value=pcall(run)
+      for i=#active,1,-1 do stop(active[i]) end
+      if not ok then error(value,0) end
+      return value
+    end
+    if w.async_wrapper then return P.native_coroutine(invoke) end
+    return invoke()
   end)
   patcher.__call__=nativeMethod(function(a,k)
     local o=bindOptions(a,k,"self func",2)
@@ -106,6 +127,7 @@ function M.install(P,G,H,default,join)
     if not P.isinstance(w,Wrapped) then
       w=P.instance(Wrapped)
       w.fn,w.patches=o.func,{}
+      w.async_wrapper=coroutineFunction(o.func)
       method(P.import_module("functools",0),"update_wrapper",w,o.func)
     end
     w.patches[#w.patches+1]=o.self
@@ -135,13 +157,15 @@ function M.install(P,G,H,default,join)
     if type(p.key)~="string" or object and type(p.target)=="string" then P.fail("TypeError") end
     p.create=o.create~=nil and P.truth(o.create)
     local function present(value) return value~=nil and value~=N and value~=false end
-    if present(o.autospec) then P.fail("NotImplementedError","autospec") end
+    if present(o.autospec) then
+      if present(o.spec) or present(o.spec_set) and o.spec_set~=true then P.fail("TypeError") end
+      p.autospec,p.strict=o.autospec,o.spec_set==true
+    end
     if present(o.spec) then p.spec=o.spec end
-    if present(o.spec_set) then
+    if not p.autospec and present(o.spec_set) then
       if p.spec~=nil and o.spec_set~=true then P.fail("TypeError") end
       p.spec=H.optional(p.spec,o.spec_set)
     end
-    if p.create and p.spec~=nil then P.fail("TypeError") end
     if o.unsafe==nil or not P.truth(o.unsafe) then
       for _,v in ipairs(extras) do
         if v[1]=="autospect" or v[1]=="auto_spec" or v[1]=="set_spec" then P.fail("RuntimeError","invalid patch option "..v[1]) end
@@ -151,8 +175,9 @@ function M.install(P,G,H,default,join)
     p.factory=H.optional(o.new_callable,N)
     if p.new~=default and p.factory~=N then P.fail("ValueError","Cannot use 'new' and 'new_callable' together") end
     if p.new~=default and #extras>0 then P.fail("TypeError") end
-    if p.factory==N then p.factory=G.MagicMock end
-    if not call(B.callable,p.factory) then P.fail("TypeError") end
+    if p.autospec~=nil and p.new~=default then P.fail("TypeError") end
+    if p.autospec~=nil and p.factory~=N then P.fail("ValueError") end
+    if p.factory~=N and not call(B.callable,p.factory) then P.fail("TypeError") end
     p.kw=extras
     return p
   end

@@ -114,7 +114,8 @@ function M.init(P, G)
     path=normalized
     while path~="" do
       local desc=path:sub(1,1)=="/"
-      local step,rest=path:match("^/?([^/]+)/?(.*)$")
+      local step,rest=path:match("^/?(%b{}[^/]+)/?(.*)$")
+      if not step then step,rest=path:match("^/?([^/]+)/?(.*)$") end
       if not step then break end
       path=rest
       local name,pred=step:match("^([^[]+)%[(.*)%]$")
@@ -161,15 +162,21 @@ function M.init(P, G)
     return text==N and "" or text
   end)
   local entities={amp="&",lt="<",gt=">",apos="'",quot='"'}
-  local function decode(s)
+  local function decode(s,dtd)
     return (s:gsub("&([^;]+);",function(key)
       if entities[key] then return entities[key] end
+      if dtd and dtd.entities[key] then
+        local text=dtd.entities[key]
+        dtd.remaining=dtd.remaining-#text
+        if dtd.remaining<0 then raiseParseError("entity expansion limit exceeded") end
+        return text
+      end
       local n=key:match("^#%d+$") and tonumber(key:sub(2)) or key:match("^#x%x+$") and tonumber(key:sub(3),16)
       if not n or n<=0 or n>0x10ffff then raiseParseError("undefined entity") end
       return utf8.char(n)
     end))
   end
-  local function doctype(s,i,emit)
+  local function doctype(s,i,emit,dtd)
     local name,pos=s:match("^<!DOCTYPE%s+([^%s%[>]+)%s*()",i)
     if not name then raiseParseError("invalid doctype") end
     local function literal()
@@ -196,6 +203,23 @@ function M.init(P, G)
           local stop=s:find("-->",pos+4,true)
           if not stop then raiseParseError("unclosed comment") end
           pos=stop+3
+        elseif dtd and s:sub(pos,pos+8)=="<!ATTLIST" then
+          local tag,key,kind,start=s:match("^<!ATTLIST%s+([^%s]+)%s+([^%s]+)%s+([^%s>]+)%s*()",pos)
+          if kind and kind~="CDATA" then dtd.tokens[tag.." "..key]=true end
+          if start then
+            start=s:match("^#FIXED%s+()",start) or start
+            local _,value=s:match([[^(['"])(.-)%1]],start)
+            if value then
+              local defaults=dtd.defaults[tag] or {}
+              dtd.defaults[tag]=defaults
+              defaults[#defaults+1]={key,value}
+            end
+          end
+          pos=pos+9
+        elseif dtd and s:sub(pos,pos+7)=="<!ENTITY" then
+          local key,_,text=s:match([[^<!ENTITY%s+([%w_.:-]+)%s+(['"])(.-)%2]],pos)
+          if text and not text:find("[<&%%]") then dtd.entities[key]=dtd.entities[key] or text end
+          pos=pos+8
         else pos=pos+1 end
       end
       pos=s:match("^%]%s*()",pos)
@@ -216,19 +240,37 @@ function M.init(P, G)
     return s
   end
 
-  local function readAttributes(source,element,position)
+  local function readAttributes(source,element,position,dtd)
     local attributes=P.attr(element,"attrib")
+    local tag=P.attr(element,"tag")
+    local function assign(key,value)
+      value=decode((value:gsub("[\t\n]"," ")),dtd)
+      if dtd and dtd.tokens[tag.." "..key] then
+        value=value:gsub(" +"," "):gsub("^ ",""):gsub(" $","")
+      end
+      P.set(attributes,key,value)
+    end
     while not source:match("^/?>",position) do
       local key,_,value,nextpos=source:match("^([^%s=/>]+)%s*=%s*(['\"])(.-)%2%s*()",position)
       if not key then raiseParseError("invalid attribute") end
       if P.lookup(attributes,key) then raiseParseError("duplicate attribute") end
-      P.set(attributes,key,decode((value:gsub("[\t\n]"," "))))
+      assign(key,value)
       position=nextpos
+    end
+    if dtd and dtd.defaults[tag] then
+      for _,pair in ipairs(dtd.defaults[tag]) do
+        if not P.has(attributes,pair[1]) then
+          dtd.remaining=dtd.remaining-#pair[1]-#pair[2]
+          if dtd.remaining<0 then raiseParseError("attribute expansion limit exceeded") end
+          assign(pair[1],pair[2])
+        end
+      end
     end
     return position
   end
 
   local function parse(s,emit,state,final)
+    local dtd=state and state.dtd
     s=decodeSource(s)
     local declared=state and state.declared
     local stack,root,last,i=state and state.stack or {},state and state.root,state and state.last,1
@@ -253,7 +295,7 @@ function M.init(P, G)
       local name,stop=s:match("^<([%w_:%-%.]+)%s*()",tagStart)
       if not stop then raiseParseError("invalid token") end
       local e=element(name)
-      local i=readAttributes(s,e,stop)
+      local i=readAttributes(s,e,stop,dtd)
       if #stack>0 then H.method(stack[#stack].children,"append",e)
       elseif root then raiseParseError("junk after document element")
       else root=e end
@@ -268,7 +310,7 @@ function M.init(P, G)
     end
     while i<=#s do
       local j=s:find("<",i,true) or #s+1
-      if j>i then text(decode(s:sub(i,j-1))) end
+      if j>i then text(decode(s:sub(i,j-1),dtd)) end
       if j>#s then break end
       local comment=s:sub(j,j+3)=="<!--"
       local cdata=s:sub(j,j+8)=="<![CDATA["
@@ -276,7 +318,9 @@ function M.init(P, G)
       if s:sub(j,j+8)=="<!DOCTYPE" then
         if root or declared then raiseParseError("misplaced doctype") end
         declared=true
-        i=doctype(s,j,emit)
+        dtd={defaults={},tokens={},entities={},remaining=8388608}
+        if state then state.dtd=dtd end
+        i=doctype(s,j,emit,dtd)
       elseif comment or cdata or pi then
         local first,stop=s:find(comment and "-->" or cdata and "]]>" or "?>",j,true)
         if not stop then raiseParseError("unclosed token") end
@@ -340,6 +384,14 @@ function M.init(P, G)
     if P.length(root)>0 then visit(root,"\n"..string.rep(space,level),1) end
     return N
   end)
+  local function readData(source)
+    if H.get(source,"read")~=N then return H.method(source,"read") end
+    local f=H.call(B.open,source,"rb")
+    local data=H.method(f,"read")
+    H.method(f,"close")
+    return data
+  end
+  R.need("python/xml_canonical")(P,G,H,parse,readData,raiseParseError)
   local function read(source,emit,parser)
     local function load(data)
       if not parser and not emit then return document(data) end
@@ -348,11 +400,7 @@ function M.init(P, G)
       H.method(parser,"feed",data)
       return H.method(parser,"close")
     end
-    if H.get(source,"read")~=N then return load(H.method(source,"read")) end
-    local f=H.call(B.open,source,"rb")
-    local data=H.method(f,"read")
-    H.method(f,"close")
-    return load(data)
+    return load(readData(source))
   end
   tree.__init__=nativeMethod(function(a,k)
     local o=H.options(k)

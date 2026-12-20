@@ -185,3 +185,281 @@ do
   writef(p, m)
 end
 print(nnames .. ' globals converted; ' .. #inits .. ' address initialisers moved')
+
+-- Only program constants accept nondecimal bases. Input and -v strings
+-- (including signed ones) need explicit strtonum for that conversion.
+edit('lex.c', "if (isdigit(c) || c == 'e' || c == 'E'", [[if (buf[0] == '0' && bp == buf+1 && (c == 'x' || c == 'X'))
+                *bp++ = c;
+            else if (bp >= buf+2 && buf[0] == '0' && (buf[1] == 'x' || buf[1] == 'X')) {
+                if (!isxdigit(c)) {
+                    unput(c);
+                    break;
+                }
+                *bp++ = c;
+            } else if (isdigit(c) || c == 'e' || c == 'E']], 1)
+edit('lex.c', 'if (is_number(cp, & result))', [[if (cp[0] == '0' && (cp[1] == 'x' || cp[1] == 'X'))
+                yylval.cp = setsymtab(buf, cp, strtod(cp, NULL), CON|NUM, symtab);
+            else if (cp[0] == '0' && cp[1] && !cp[strspn(cp, "01234567")]) {
+                result = 0;
+                for (char *p = cp; *p; p++)
+                    result = result * 8 + (*p - '0');
+                yylval.cp = setsymtab(buf, cp, result, CON|NUM, symtab);
+            } else if (is_number(cp, & result))]], 1)
+edit('lib.c', "if (s[0] == '0' && tolower(s[1]) == 'x' && isxdigit(s[2]))", [[const char *digits = s + (*s == '+' || *s == '-');
+    if (digits[0] == '0' && (digits[1] == 'x' || digits[1] == 'X'))]], 1)
+
+-- The DFA used for sub and gsub has no capture offsets.
+assert(loadfile('core/mkawk_gensub.lua'))(edit)
+
+-- Publish the default date format and I/O error number. Look up the
+-- element again on errors because a program can delete array entries.
+edit('tran.c', 'symtabloc->sval = (char *) symtab;', [[symtabloc->sval = (char *) symtab;
+    if (!lookup("PROCINFO", symtab)) {
+        Cell *info = setsymtab("PROCINFO", "", 0, ARR, symtab);
+        free(info->sval);
+        Array *items = makesymtab(NSYMTAB);
+        info->sval = (char *)items;
+        setsymtab("strftime", "%a %b %e %H:%M:%S %Z %Y", 0, STR, items);
+        setsymtab("errno", "", 0, NUM, items);
+    }]], 1)
+edit('run.c', 'Cell *awkgetline(Node **a, int n)', [[
+#include <errno.h>
+static void awk_io_error(int code)
+{
+    Cell *err = setsymtab("ERRNO", "", 0, STR, symtab);
+    setsval(err, code ? strerror(code) : "close of redirection that was never opened");
+    Cell *info = lookup("PROCINFO", symtab);
+    if (info && isarr(info))
+        setfval(setsymtab("errno", "", 0, NUM, (Array *)info->sval), code);
+}
+
+Cell *awkgetline(Node **a, int n)]], 1)
+edit('run.c', 'S_ISDIR(sbuf.st_mode))' .. '\n\t\t\t\treturn NULL;', [[S_ISDIR(sbuf.st_mode)) {
+                errno = EISDIR;
+                return NULL;
+            }]], 1)
+edit('run.c', 'fp = openfile(mode, getsval(x), &newflag);', [[fp = openfile(mode, getsval(x), &newflag);
+        if (!fp)
+            awk_io_error(errno);]], 1)
+edit('run.c', 'setfval(x, (Awkfloat) (stat ? -1 : pstat));', [[if (i == nfiles)
+        awk_io_error(0);
+    setfval(x, (Awkfloat) (stat ? -1 : pstat));]], 1)
+-- A failed read still evaluates the target subscript.
+edit('run.c', 'setfval(r, (Awkfloat) n);' .. '\n\tfree(buf);', [[if (n <= 0 && a[0]) {
+        x = execute(a[0]);
+        tempfree(x);
+    }
+    setfval(r, (Awkfloat) n);
+    free(buf);]], 1)
+
+-- Normalize CRLF in program files before the lexer handles continuations.
+edit('main.c', 'if ((c = getc_unlocked(yyin)) != EOF)' .. '\n\t\t\treturn c;', [=[if ((c = getc_unlocked(yyin)) != EOF) {
+            if (c == '\r') {
+                int next = getc_unlocked(yyin);
+                if (next == '\n')
+                    return next;
+                if (next != EOF)
+                    ungetc(next, yyin);
+            }
+            return c;
+        }]=], 1)
+edit('lex.c', "*bp++ = '\\\\';\n\t\t\t*bp++ = input();", [=[int next = input();
+            if (next == '\n')
+                lineno++;
+            else {
+                *bp++ = '\\';
+                *bp++ = next;
+            }]=], 1)
+
+-- Ask for the cell type without coercing its value.
+edit('run.c', 's = fcn->nval;', [[s = fcn->nval;
+    if (!isfcn(fcn) && (!strcmp(s, "typeof") || !strcmp(s, "isarray"))) {
+        if (!a[1] || a[1]->nnext)
+            FATAL("%s needs one argument", s);
+        Cell *v = execute(a[1]);
+        Cell *result = gettemp();
+        if (!strcmp(s, "isarray"))
+            setfval(result, isarr(v) != 0);
+        else {
+            const char *type;
+            if (isarr(v))
+                type = "array";
+            else if (v->tval & AWK_UNASSIGNED)
+                type = "unassigned";
+            else if (!isnum(v))
+                type = "string";
+            else if (!isstr(v) || (v->tval & (CONVC | CONVO)))
+                type = "number";
+            else if (*v->sval)
+                type = "strnum";
+            else
+                type = (isvalue(a[1]) || isargument(a[1])) ? "untyped" : "unassigned";
+            setsval(result, type);
+        }
+        tempfree(v);
+        return result;
+    }]], 1)
+assert(loadfile('core/mkawk_widths.lua'))(edit)
+
+-- strlen cannot advance past a NUL conversion. Keep snprintf's byte
+-- count, including padding, for both numeric zero and an empty string.
+edit('run.c', "if (charval != 0) {", [[if (charval == 0)
+                    goto nul_character;
+                {]], 1)
+local zero = table.concat({
+  "\t\t\t\t} else {",
+  "\t\t\t\t\t*p++ = '\\0'; /* explicit null byte */",
+  "\t\t\t\t\t*p = '\\0';   /* next output will start here */",
+  "\t\t\t\t}"
+}, "\n")
+edit('run.c', zero, '                }', 1)
+edit('run.c', "t = getsval(x);\n\t\t\tn = u8_nextlen(t);", [[t = getsval(x);
+            if (!*t) {
+nul_character:
+                n = snprintf(p, BUFSZ(p), fmt, 0);
+                if (n < 0 || (size_t)n >= BUFSZ(p))
+                    FATAL("invalid character width");
+                p += n;
+                break;
+            }
+            n = u8_nextlen(t);]], 1)
+
+-- Map GNU shorthand outside brackets to the DFA's native classes.
+edit('b.c', 'rlxval = quoted(&prestr);', [[if (*prestr && strchr("sSwW", *prestr)) {
+            int shorthand = *prestr++;
+            const char *members = shorthand == 's' || shorthand == 'S' ? "[:space:]" : "[:alnum:]_";
+            rlxstr = (const uschar *)members;
+            return isupper(shorthand) ? NCCL : CCL;
+        }
+        rlxval = quoted(&prestr);]], 1)
+
+-- In UTF-8, an undecodable byte is neither a member of a character
+-- class nor a member of its complement. Give it a distinct DFA cache key.
+edit('b.c', 'int match(fa *f, const char *p0)', [[
+static int input_rune(int *rune, const char *p)
+{
+    int len = u8_rune(rune, p);
+    if (awk_mb_cur_max > 1 && len == 1 && *rune >= 128)
+        *rune += MAX_CODE_POINT + 1;
+    return len;
+}
+
+int match(fa *f, const char *p0)]], 1)
+edit('b.c', 'u8_rune(&rune,', 'input_rune(&rune,', 4)
+edit('b.c', 'j += u8_rune(&c, j);', 'j += input_rune(&c, j);', 1)
+edit('b.c', 'k == CCL && member', 'k == CCL && c <= MAX_CODE_POINT && member', 1)
+edit('b.c', 'k == NCCL && !member', 'k == NCCL && c <= MAX_CODE_POINT && !member', 1)
+-- Byte literals in the pattern still match the same raw input byte.
+edit('b.c', 'k == CHAR && c == ptoi(f->re[p[i]].lval.np)',
+  'k == CHAR && (c > MAX_CODE_POINT ? c - (MAX_CODE_POINT + 1) : c) == ptoi(f->re[p[i]].lval.np)', 1)
+
+assert(loadfile('core/mkawk_case.lua'))(edit)
+assert(loadfile('core/mkawk_sort.lua'))(edit)
+
+-- fnematch terminates the matched separator before readrec truncates the record.
+edit('lib.c', 'char *rs = getsval(rsloc);', [[char *rs = getsval(rsloc);
+    Cell *rt = lookup("RT", symtab);]], 1)
+edit('lib.c', "if (found)\n\t\t\tsetptr(patbeg, '\\0');", [[if (rt && (found || *buf))
+            setsval(rt, found ? patbeg : "");
+        if (found)
+            setptr(patbeg, '\0');]], 1)
+edit('lib.c', 'if ((sep = *rs) == 0)', [[bool paragraph_end = false;
+        if ((sep = *rs) == 0)]], 1)
+edit('lib.c', "if ((c = getc_unlocked(inf)) == '\\n' || c == EOF)\t/* 2 in a row */\n\t\t\t\tbreak;",
+[[if ((c = getc_unlocked(inf)) == '\n' || c == EOF) {
+                paragraph_end = true;
+                break;
+            }]], 1)
+edit('lib.c', 'isrec = (c == EOF && rr == buf) ? false : true;\n\t}\n\t*pbuf = buf;',
+[[isrec = (c == EOF && rr == buf) ? false : true;
+        if (rt && isrec) {
+            if (paragraph_end) {
+                size_t len = 1;
+                while (c == '\n') {
+                    len++;
+                    c = getc_unlocked(inf);
+                }
+                if (c != EOF)
+                    ungetc(c, inf);
+                char *lines = malloc(len + 1);
+                if (!lines)
+                    FATAL("out of memory saving RT");
+                memset(lines, '\n', len);
+                lines[len] = 0;
+                setsval(rt, lines);
+                free(lines);
+            } else
+                setsval(rt, c == EOF ? "" : rs);
+        }
+    }
+    *pbuf = buf;]], 1)
+
+-- A later function call can print a line of its own. Save argument values
+-- before writing in that case. Keep ordinary print streaming, including
+-- the order of diagnostics from built-in arithmetic functions.
+edit('run.c', 'for (x = a[0]; x != NULL; x = x->nnext) {\n\t\ty = execute(x);\n\t\tfputs(getpssval(y), fp);\n\t\ttempfree(y);',
+[[int count = 0;
+    bool nested = false;
+    for (x = a[0]; x; x = x->nnext) {
+        if (count && isexpr(x) && x->nobj == CALL)
+            nested = true;
+        count++;
+    }
+    char **values = NULL;
+    if (nested) {
+        values = calloc(count, sizeof(*values));
+        if (!values)
+            FATAL("out of memory saving print arguments");
+        int i = 0;
+        for (x = a[0]; x; x = x->nnext) {
+            y = execute(x);
+            values[i++] = tostring(getpssval(y));
+            tempfree(y);
+        }
+    }
+    int i = 0;
+    for (x = a[0]; x != NULL; x = x->nnext) {
+        if (values) {
+            fputs(values[i], fp);
+            free(values[i++]);
+        } else {
+            y = execute(x);
+            fputs(getpssval(y), fp);
+            tempfree(y);
+        }]], 1)
+edit('run.c', 'fputs(getsval(ofsloc), fp);\n\t}', 'fputs(getsval(ofsloc), fp);\n\t}\n    free(values);', 1)
+assert(loadfile('core/mkawk_patsplit.lua'))(edit, readf(out .. '/lib.c'), plain)
+assert(loadfile('core/mkawk_boundary.lua'))(edit)
+assert(loadfile('core/mkawk_match.lua'))(edit)
+assert(loadfile('core/mkawk_statements.lua'))(edit)
+
+-- A beginning anchor is also legal after a nullable prefix.
+edit('b.c', "case NCCL: case '$': case '(':",
+  "case NCCL: case '^': case '$': case '(':", 1)
+assert(loadfile('core/mkawk_split.lua'))(edit)
+
+edit('run.c', "case 'f': case 'e': case 'g':", "case 'F': case 'f': case 'e': case 'g':", 1)
+
+-- Preserve signed zero for arithmetic and printf. Plain string conversion
+-- still renders either zero as "0".
+edit('tran.c', 'f += 0.0;\t\t/* normalise negative zero to positive zero */', '', 1)
+edit('tran.c', 'if (f == -0)  /* who would have thought this possible? */\n\t\tf = 0;', '', 1)
+edit('tran.c', '"%.30g", vp->fval', '"%.0f", vp->fval == 0 ? 0.0 : vp->fval', 1)
+
+-- In a sub or gsub replacement, four backslashes yield two even
+-- without POSIXLY_CORRECT. Let backsub handle any trailing escapes.
+edit('run.c', '} else if (do_posix) {', [=[} else if (sptr[2] == '\\' && sptr[3] == '\\') {
+            *pb++ = '\\';
+            *pb++ = '\\';
+            sptr += 4;
+        } else if (do_posix) {]=], 1)
+
+-- strtod can set ERANGE for a representable subnormal. Preserve the
+-- existing rejection of overflow, as covered by the libc drift suite.
+edit('lib.c', 'if (ep == s || errno == ERANGE)', 'if (ep == s || (errno == ERANGE && isinf(r)))', 1)
+assert(loadfile('core/mkawk_type.lua'))(edit)
+
+-- Integral doubles print in decimal even beyond 30 digits. Allow for
+-- 309 digits plus a sign and terminator without changing OFMT's bound.
+edit('tran.c', 'char s[256];', 'char s[312];', 1)
+edit('tran.c', 'dsh_fmt_a(s, sizeof (s), one_double_fmt', 'dsh_fmt_a(s, 256, one_double_fmt', 1)

@@ -1,0 +1,8 @@
+ambiguous option: -inp could match -i, -input
+Namespace(i='x', input=None)
+Namespace(i=None, input='a')
+Namespace(i='n', input=None)
+Namespace(i='np', input=None)
+Namespace(i='x', input=None)
+Namespace(i=None, input='a')
+Namespace(i='n', input=None)

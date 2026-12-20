@@ -33,6 +33,7 @@ function M.scan(P,root,pattern,opt)
     return full=="" and "." or full
   end
   local function directory(path)
+    if opt.isdir then return opt.isdir(path) end
     return (dfs.stat(disk(path)) or {}).type=="d"
   end
   local function emit(path)
@@ -50,24 +51,31 @@ function M.scan(P,root,pattern,opt)
       elseif opt.path or nested then emit(path)
       elseif path~="" then emit(M.join(path,"")) end
     elseif opt.sensitive~=false and not part:find("[*?%[]") then
+      if opt.path and part==".." and not directory(path) then return end
       local child=M.join(path,part)
-      if dfs.stat(disk(child),true) then visit(child,i+1) end
+      local exists
+      if opt.exists then exists=opt.exists(child)
+      else exists=dfs.stat(disk(child),true) end
+      if exists then visit(child,i+1) end
       return
     end
-    for _,row in ipairs(dfs.readdir(disk(path)) or {}) do
+    local rows
+    if opt.entries then rows=opt.entries(path,deep)
+    else rows=dfs.readdir(disk(path)) end
+    for _,row in ipairs(rows or {}) do
       local name=row[1]
       if opt.hidden or name:sub(1,1)~="." or part:sub(1,1)=="." then
         local child=M.join(path,name)
         if deep then
           local descend=row[2]=="d" or (opt.follow and row[2]=="l" and directory(child))
           if descend then visit(child,i,true)
-          elseif i==#parts then emit(child) end
+          elseif i==#parts and not (opt.path and slash) then emit(child) end
         elseif match(name,part) then visit(child,i+1) end
       end
     end
   end
   return P.generator(function()
-    if pattern~="" then visit(start,1) end
+    if pattern~="" or opt.path then visit(start,1) end
     return P.none
   end)
 end

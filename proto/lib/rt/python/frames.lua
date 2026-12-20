@@ -8,8 +8,9 @@ function M.install(P)
   local N = P.none
   local mt = {}
 
-  function P.code(name, firstline, cells, free, fields, context, qualname, nested)
+  function P.code(name, firstline, cells, free, fields, context, qualname, nested, globals, attributes)
     return {tag="code", name=name, filename=context.filename, firstline=firstline, future_flags=context.future_flags,
+      global_reads=globals, attribute_reads=attributes,
       qualname=qualname, nested=nested, cells=P.tuple(cells), free=P.tuple(free), fields=P.tuple(fields)}
   end
 
@@ -42,18 +43,21 @@ function M.install(P)
     if result~=N then frame.callback=result end
   end
 
-  function P.frame(code, context, env, mapping, free)
-    local thread = coroutine.running()
+  function P.frame(code, context, env, mapping, free, thread)
+    thread = thread or coroutine.running()
     local frame = pending[thread]
     if frame then
       pending[thread] = nil
       frame.parent, frame.context = stacks[thread], context
       frame.env, frame.mapping, frame.free = env, mapping, free
     else
+      -- Leave room for span and value in an ordinary function frame.
       frame = setmetatable({
         tag="frame", line=code.firstline, code=code, parent=stacks[thread],
-        context=context, env=env, mapping=mapping, free=free,
+        context=context, env=env,
       }, mt)
+      if mapping then frame.mapping = mapping end
+      if free then frame.free = free end
     end
     stacks[thread] = frame
     if P.trace and P.trace~=N then P.trace_event(frame,"call",N) end
@@ -111,7 +115,7 @@ function M.install(P)
   end
 
   local function prepend(err, frame)
-    err.trace = {tag="traceback", frame=frame, line=frame.line, next=err.trace or N}
+    err.trace = {tag="traceback", frame=frame, line=frame.line, span=frame.span, next=err.trace or N}
   end
 
   function P.capture_start(driver, err)
@@ -135,7 +139,7 @@ function M.install(P)
 
   function mt:__close(err)
     if self.callback then
-      local value=self.return_value
+      local value=self.value
       if err~=nil or value==nil then value=N end
       P.trace_event(self,"return",value)
     end
@@ -154,35 +158,94 @@ function M.install(P)
     end
   end
 
-  local source_lines
-  local function source_line(code, line)
-    if not P.source or code.filename ~= P.filename then return nil end
-    if not source_lines then
-      source_lines = {}
-      local source = P.source:gsub("\r\n", "\n"):gsub("\r", "\n")
-      for text in (source .. "\n"):gmatch("([^\n]*)\n") do
-        source_lines[#source_lines+1] = text:match("^%s*(.-)%s*$")
-      end
+  local sources, margins = {}, {}
+  function P.remember_source(filename, source)
+    local lines, offsets = {}, {}
+    source = source:gsub("\r\n", "\n"):gsub("\r", "\n")
+    for text in (source .. "\n"):gmatch("([^\n]*)\n") do
+      offsets[#offsets+1] = #(text:match("^%s*") or "")
+      lines[#lines+1] = text:match("^%s*(.-)%s*$")
     end
-    return source_lines[line]
+    sources[filename], margins[filename] = lines, offsets
+  end
+  if P.source then P.remember_source(P.filename, P.source) end
+  local function source_line(code, line)
+    local lines = sources[code.filename]
+    return lines and lines[line]
   end
   P.source_line = source_line
 
+  -- The lexer counts bytes. Convert slices only for displayed tracebacks.
+  local function columns(text, first, last)
+    local slice = text:sub(first, last-1)
+    return utf8.len(slice) or #slice
+  end
+
+  local function render_frame(lines, tb)
+    local code = tb.frame.code
+    lines[#lines+1] = string.format('  File "%s", line %d, in %s', code.filename:gsub("%c", "?"), tb.line, code.name)
+    local text = source_line(code, tb.line)
+    if not text or text == "" then return end
+    lines[#lines+1] = "    " .. text
+    if tb.span then
+      -- Gen:mark stores columns before indentation is stripped from the source line.
+      local margin = margins[code.filename][tb.line] or 0
+      local start, anchor, anchor_end, finish = tb.span:match("(%d+):(%d+):(%d+):(%d+)")
+      if not start then
+        start, finish = tb.span:match("(%d+):(%d+)")
+        if start - 1 <= margin and finish - 1 >= margin + #text then return end
+        anchor, anchor_end = start, finish
+      end
+      start, anchor = start - margin, anchor - margin
+      anchor_end, finish = anchor_end - margin, finish - margin
+      if start < 1 or finish > #text + 1 then return end
+      lines[#lines+1] = "    " .. string.rep(" ", columns(text, 1, start))
+        .. string.rep("~", columns(text, start, anchor))
+        .. string.rep("^", columns(text, anchor, anchor_end))
+        .. string.rep("~", columns(text, anchor_end, finish))
+    end
+  end
+
+  local repeat_limit = 3
   local function render(lines, err, skip)
     local tb = err.trace
     if tb and tb.frame == skip then tb = tb.next end
     if tb and tb ~= N then lines[#lines+1] = "Traceback (most recent call last):" end
+    local previous, repeats = nil, 0
+    local function flush()
+      if repeats > repeat_limit then
+        local count = repeats - repeat_limit
+        lines[#lines+1] = string.format("  [Previous line repeated %d more time%s]", count, count == 1 and "" or "s")
+      end
+    end
     while tb and tb ~= N do
       local code = tb.frame.code
-      lines[#lines+1] = string.format('  File "%s", line %d, in %s', code.filename:gsub("%c", "?"), tb.line, code.name)
-      local text = source_line(code, tb.line)
-      if text and text ~= "" then lines[#lines+1] = "    " .. text end
+      local key = code.filename .. "\0" .. tb.line .. "\0" .. code.name
+      if key == previous then
+        repeats = repeats + 1
+      else
+        flush()
+        previous, repeats = key, 1
+      end
+      if repeats <= repeat_limit then
+        render_frame(lines, tb)
+      end
       tb = tb.next
     end
+    flush()
     local ok, message = pcall(P.show, err)
     if not ok then message = "<exception str() failed>" end
-    -- A single final line keeps user text separate from the traceback frames.
-    lines[#lines+1] = err.name .. (message == "" and "" or ": " .. message:gsub("\r", "\\r"):gsub("\n", "\\n"))
+    if err.missing then
+      local found, suggestion = pcall(R.need("python/suggestions").find, P, err)
+      if found and suggestion then message = message .. ". Did you mean: '" .. suggestion .. "'?" end
+    end
+    local cls = err.class
+    local name = cls and cls.qualname or err.name
+    local module = cls and cls.namespace.__module__
+    if type(module) == "string" and module ~= "builtins" and module ~= "__main__" then
+      name = module .. "." .. name
+    end
+    lines[#lines+1] = name .. (message == "" and "" or ": " .. message)
     local notes = P.read_attribute(err, "__notes__")
     if notes and P.kind(P.payload(notes)) == "list" then
       for _, note in ipairs(P.payload(notes).data) do

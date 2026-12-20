@@ -12,3 +12,7 @@ dialectsh is, how to build it and how to run its tests.
 | [architecture.md](architecture.md) | The one-process model, the runtime, the frontends, the hooks, and what the design costs |
 | [frontends/](frontends/README.md) | One page per frontend (sh, bash, zsh, nu, make, just, ninja, task, jq, python): what works, what is refused, what differs |
 | [ENVIRONMENT.md](ENVIRONMENT.md) | The environment variables dialectsh reads |
+
+For Python scripts, start with the [experimental Python frontend](frontends/python.md): running files and
+the REPL, available modules, package paths, limits and reporting CPython differences. It compiles a Python 3.13
+subset to Lua; it is separate from dialectsh script.

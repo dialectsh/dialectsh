@@ -57,8 +57,11 @@ B["."] = function(S, a)
     error({k = "exit", n = 2, err = true}, 0)
   end
   local l = S.loops
+  local saved = a[3] and S.pos
+  if saved then S.pos = table.move(a, 3, #a, 1, {}) end
   local ok, er = pcall(R.eval, S, t, nil, p)
   S.loops = l
+  if saved then S.pos = saved end
   if ok and er == 0 then S.st = 0 end
   if not ok then
     if type(er) == "table" and er.k == "ret" then
@@ -254,10 +257,16 @@ local function cdmiss(p)
   return "No such file or directory"
 end
 B.cd = function(S, a, who)
-  local phys = false
+  local phys, requirecwd = false, S.cde
   local i = 2
-  while a[i] == "-L" or a[i] == "-P" do
-    phys = a[i] == "-P"
+  while a[i] and a[i]:match("^%-[LPe]+$") do
+    for option in a[i]:sub(2):gmatch(".") do
+      if option == "e" then
+        requirecwd = true
+      else
+        phys = option == "P"
+      end
+    end
     i = i + 1
   end
   if a[i] == "--" then i = i + 1 end
@@ -406,7 +415,7 @@ B.cd = function(S, a, who)
       t = g
     elseif not old and d:sub(1, 1) ~= "/" then
       t = nil
-    elseif S.cde then
+    elseif requirecwd then
       st = 1
     end
   end
@@ -446,6 +455,7 @@ B.cd = function(S, a, who)
   end
   if old then
     R.set(S, "OLDPWD", old)
+    S.vars.OLDPWD.x = true
   else
     S.vars.OLDPWD = nil
   end
@@ -468,11 +478,22 @@ B.pwd = function(S, a)
   return 0
 end
 B.echo = function(S, a)
-  local n = a[2] == "-n"
-  local t = concat(a, " ", n and 3 or 2)
-  if t:find("\\", 1, true) then
+  local i, n, escapes, extended = 2, false, true, false
+  while a[i] and a[i]:match("^%-[neE]+$") do
+    for flag in a[i]:sub(2):gmatch(".") do
+      if flag == "n" then
+        n = true
+      else
+        escapes = flag == "e"
+        extended = escapes
+      end
+    end
+    i = i + 1
+  end
+  local t = concat(a, " ", i)
+  if escapes and t:find("\\", 1, true) then
     local stop
-    t, stop = R.bslash(t, true)
+    t, stop = R.bslash(t, extended and "echo" or "plain")
     if stop then n = true end
   end
   local ok, e, no = vp.write(1, n and t or t .. "\n")
@@ -481,7 +502,7 @@ B.echo = function(S, a)
   return ok and 0 or 1
 end
 local bs = {a = "\a", b = "\b", f = "\f", n = "\n", r = "\r", t = "\t", v = "\v", ["\\"] = "\\"}
-function R.bslash(t, echo)
+function R.bslash(t, mode)
   local o, i = {}, 1
   while i <= #t do
     local c = t:sub(i, i)
@@ -493,13 +514,20 @@ function R.bslash(t, echo)
       if bs[d] then
         o[#o + 1] = bs[d]
         i = i + 2
-      elseif d == "c" and echo then
+      elseif mode == "echo" and d == "e" then
+        o[#o + 1] = "\27"
+        i = i + 2
+      elseif mode == "echo" and d == "x" and t:match("^%x", i + 2) then
+        local hex = t:match("^%x%x?", i + 2)
+        o[#o + 1] = string.char(tonumber(hex, 16))
+        i = i + 2 + #hex
+      elseif d == "c" then
         return concat(o), true
-      elseif echo and d == "0" then
+      elseif d == "0" then
         local n = t:match("^[0-7]?[0-7]?[0-7]?", i + 2)
         o[#o + 1] = string.char((tonumber(n, 8) or 0) & 255)
         i = i + 2 + #n
-      elseif not echo and d:match("[0-7]") then
+      elseif mode == "printf" and d:match("[0-7]") then
         local n = t:match("^[0-7][0-7]?[0-7]?", i + 1)
         o[#o + 1] = string.char(tonumber(n, 8) & 255)
         i = i + 1 + #n
@@ -527,9 +555,8 @@ B.printf = function(S, a)
   -- an integer operand as strtoimax reads it (base 0): what a bad one starts with is used, and printf fails (08: 0).
   -- uns: %u %o %x %X, which take up to 2^64-1 (the integer wraps, and is written as unsigned)
   local function num(x, uns)
-    if x == nil or x == "" then return 0 end
-    local c = x:match("^['\"](.)")
-    if c then return c:byte() end
+    if x == nil then return 0 end
+    if x:match("^['\"]") then return x:byte(2) or 0 end
     local v = x:match("^%s*([-+]?0[xX]%x+)$") or x:match("^%s*([-+]?%d+)$")
     local r
     if v and v:match("^[-+]?0%d+$") and v:match("[89]") then v = nil end
@@ -554,19 +581,19 @@ B.printf = function(S, a)
     if v then
       if v:match("^[-+]?0[0-7]+$") then
         r = tonumber(v, 8)
+      elseif uns and #v >= 19 and v:match("^[-+]?%d+$") then
+        local d = v:gsub("^[-+]", "")
+        if #d < 20 or #d == 20 and d <= "18446744073709551615" then
+          r = 0
+          for k = 1, #d do r = r * 10 + (d:byte(k) - 48) end
+          if v:sub(1, 1) == "-" then r = -r end
+        else
+          say(S, "printf: " .. x .. ": Numerical result out of range")
+          st = 1
+          r = -1
+        end
       else
         r = math.tointeger(tonumber(v))
-        if not r and uns and v:match("^%+?%d+$") then
-          local d = v:gsub("^%+?0*", "")
-          if #d < 20 or #d == 20 and d <= "18446744073709551615" then
-            r = 0
-            for k = 1, #d do r = r * 10 + (d:byte(k) - 48) end
-          else
-            say(S, "printf: " .. x .. ": Numerical result out of range")
-            st = 1
-            r = -1
-          end
-        end
         r = r or (v:sub(1, 1) == "-" and math.mininteger or math.maxinteger)
       end
     end
@@ -581,8 +608,7 @@ B.printf = function(S, a)
   -- a floating operand: a character constant ('A: 65), nan and inf, or a number; a bad one as num
   local function fnum(x)
     if x == nil or x == "" then return 0 end
-    local c = x:match("^['\"](.)")
-    if c then return c:byte() end
+    if x:match("^['\"]") then return x:byte(2) or 0 end
     local t = x:match("^%s*(.-)$")
     local sg, w = t:match("^([-+]?)(%a+)$")
     if w then
@@ -609,7 +635,11 @@ B.printf = function(S, a)
       local c = f:sub(i, i)
       if c == "\\" then
         local oct = f:match("^\\([0-7][0-7]?[0-7]?)", i)
-        if oct then
+        local hex = f:match("^\\x(%x%x?)", i)
+        if hex then
+          out[#out + 1] = string.char(tonumber(hex, 16))
+          i = i + 2 + #hex
+        elseif oct then
           out[#out + 1] = string.char(tonumber(oct, 8) & 255)
           i = i + 1 + #oct
         else
@@ -649,7 +679,7 @@ B.printf = function(S, a)
           if cv == "s" or cv == "b" or cv == "c" then
             x = x or ""
             if cv == "b" then
-              x, stop = R.bslash(x, true)
+              x, stop = R.bslash(x, "printf")
             elseif cv == "c" then
               x = x ~= "" and x:sub(1, 1) or "\0"
             end
@@ -689,7 +719,8 @@ B.export = function(S, a)
     end
     return 0
   end
-  for i = 2, #a do
+  local remove = a[2] == "-n"
+  for i = remove and 3 or 2, #a do
     local n, v = a[i]:match("^([%a_][%w_]*)=(.*)$")
     if n then
       R.set(S, n, v)
@@ -700,7 +731,9 @@ B.export = function(S, a)
         error({k = "exit", n = 2, err = true}, 0)
       end
     end
-    if n ~= "--" then
+    if remove then
+      if S.vars[n] then S.vars[n].x = nil end
+    elseif n ~= "--" then
       S.vars[n] = S.vars[n] or {}
       S.vars[n].x = true
     end
@@ -741,15 +774,18 @@ B["local"] = function(S, a)
   local fr = S.frames[#S.frames]
   if not fr then
     say(S, "local: not in a function")
-    error({k = "exit", n = 2, err = true}, 0)
+    return 1
   end
-  for i = 2, #a do
+  for i = a[2] == "--" and 3 or 2, #a do
     local n, v = a[i]:match("^([%a_][%w_]*)=(.*)$")
     n = n or a[i]
+    if S.dialect == "sh" and n ~= "-" and not n:match("^[%a_][%w_]*$") then
+      R.die(S, "local: " .. n .. ": bad variable name")
+    end
     if fr[n] == nil then
       fr[n] = S.vars[n] or false
       local o = S.vars[n]
-      S.vars[n] = {v = o and o.v, x = o and o.x}
+      S.vars[n] = {x = o and o.x}
     end
     if v then R.set(S, n, v) end
   end
@@ -757,25 +793,27 @@ B["local"] = function(S, a)
 end
 B.unset = function(S, a)
   local i, m = 2, "v"
-  if a[2] == "-f" then
-    m = "f"
-    i = 3
-  elseif a[2] == "-v" then
-    i = 3
-  elseif a[2] == "--" then
-    i = 3
-  elseif a[2] and a[2]:match("^%-.") then
-    say(S, "unset: Illegal option " .. a[2]:sub(1, 2))
-    error({k = "exit", n = 2, err = true}, 0)
+  while a[i] and a[i]:match("^%-.") do
+    local opt = a[i]
+    i = i + 1
+    if opt == "--" then break end
+    if not opt:match("^%-[fv]+$") then
+      say(S, "unset: Illegal option " .. opt:sub(1, 2))
+      error({k = "exit", n = 2, err = true}, 0)
+    end
+    m = opt:sub(-1)
   end
   for j = i, #a do
     if m == "f" then
       S.funcs[a[j]] = nil
     else
+      if S.dialect == "sh" and not a[j]:match("^[%a_][%w_]*$") then
+        R.die(S, "unset: " .. a[j] .. ": bad variable name")
+      end
       local v = S.vars[a[j]]
       if v and v.ro then
         say(S, "unset: " .. a[j] .. ": is read only")
-        error({k = "exit", n = 2, err = true}, 0)
+        error({k = "exit", n = 1, err = true}, 0)
       end
       S.vars[a[j]] = nil
       if a[j] == "PATH" then S.owncache = nil end
@@ -826,8 +864,9 @@ B.set = function(S, a)
       S.opts.verbose = nil
       i = i + 1
       break
-    elseif x == "+" and i == #a then
-      return 0
+    elseif x == "+" then
+      i = i + 1
+      goto nextoption
     end
     local s, fl = x:match("^([-+])(.+)$")
     if not s then break end
@@ -837,8 +876,7 @@ B.set = function(S, a)
         local n = a[i + 1]
         if not n then
           local k = {}
-          for q, v in pairs(optc) do k[#k + 1] = v end
-          k[#k + 1] = "pipefail"
+          for name in pairs(SHOPTN) do k[#k + 1] = name end
           table.sort(k)
           for _, v in ipairs(k) do
             R.out(on and string.format("%-16s%s\n", v, S.opts[v] and "on" or "off")
@@ -860,6 +898,7 @@ B.set = function(S, a)
       end
     end
     i = i + 1
+    ::nextoption::
   end
   if i <= #a then S.pos = table.move(a, i, #a, 1, {}) end
   return 0

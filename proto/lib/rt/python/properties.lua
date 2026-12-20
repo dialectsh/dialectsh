@@ -40,6 +40,9 @@ function M.install(P, checked_method, Object, StaticMethod, ClassMethod)
   end
 
   local function copy_property(prop, getter, setter, deleter)
+    if getter == N then getter = prop.getter end
+    if setter == N then setter = prop.setter end
+    if deleter == N then deleter = prop.deleter end
     local doc = prop.doc_from_getter and N or prop.prop_doc
     return P.call(prop.cls, {getter, setter, deleter, doc}, {})
   end
@@ -113,6 +116,8 @@ function M.install(P, checked_method, Object, StaticMethod, ClassMethod)
   end
   StaticMethod.namespace.__func__ = callable_property(StaticMethod)
   ClassMethod.namespace.__func__ = callable_property(ClassMethod)
+  StaticMethod.namespace.__wrapped__ = callable_property(StaticMethod)
+  ClassMethod.namespace.__wrapped__ = callable_property(ClassMethod)
   P.builtins.property = Property
 end
 

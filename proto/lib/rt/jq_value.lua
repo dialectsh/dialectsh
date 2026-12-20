@@ -2,7 +2,7 @@
 -- rt/jq_value.lua: the jq engine's values (null, arrays, objects, numbers that keep their literal) and number
 -- formatting, for lib/rt/jq.lua. Its table J also carries the internals that jq.lua shares with its other parts
 -- (jq_json, jq_ops, jq_parse, jq_builtins): jq.lua and each part put there what the next ones use. MIT
-local J = {}
+local J = { MAX_DEPTH = 10000 }
 local NULL = setmetatable({}, { __name = "jq.null", __tostring = function() return "null" end })
 
 local ARR = { __name = "jq.array" }

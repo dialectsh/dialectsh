@@ -132,3 +132,8 @@ end
 for _, f in ipairs(L) do local p = out .. '/' .. f; writef(p, tls(readf(p))) end
 writef(out .. '/SOURCES', table.concat(L, '\n') .. '\n')
 print(#L .. ' toybox sources')
+
+-- cp/mv/install: TT.destname already contains the separator. Skipping another
+-- byte for a slash-terminated directory truncates the basename in the refusal.
+ed('toys/posix/cp.c',
+  {"TT.destname+len+(len && destname[len-1]=='/')", "TT.destname+len"})

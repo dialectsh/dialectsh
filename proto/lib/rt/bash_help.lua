@@ -268,6 +268,8 @@ line what each one that matches does.\n\n")
     for _, t in ipairs(helptopics) do
       out(t[2] .. "\n")
     end
+    -- Bash checks writes for named topics only.
+    S.wfail = nil
     return 0
   end
   local any = false

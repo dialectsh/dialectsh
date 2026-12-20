@@ -64,6 +64,24 @@ local function setup(P,G,H)
     if d.nargs ~= 0 then name = name.." "..arguments(d) end
     return name
   end
+  local function groupPositions(actions)
+    local positions,count = {},0
+    for _,positional in ipairs({false,true}) do
+      for _,d in ipairs(actions) do
+        if (not not d.pos) == positional then
+          count = count+1
+          positions[d] = count
+        end
+      end
+    end
+    return positions
+  end
+  local function contiguous(group,positions)
+    for i,d in ipairs(group) do
+      if positions[d] ~= positions[group[1]]+i-1 then return false end
+    end
+    return true
+  end
   local function usage(p,width,prefix)
     local prog = get(p,"prog")
     local custom = get(p,"usage")
@@ -71,12 +89,13 @@ local function setup(P,G,H)
       if custom == G.SUPPRESS then return "" end
       return "usage: "..custom:gsub("%%%(prog%)s",prog)
     end
+    local positions = groupPositions(p.actions)
     local opts,pos,done = {},{},{}
     for _,d in ipairs(p.actions) do
       if d.help ~= G.SUPPRESS and (not prefix or d.pos) then
         local dest = d.pos and pos or opts
         local g = d.mutex
-        if not g then
+        if not g or not contiguous(g,positions) then
           local part = token(d,false)
           if not d.pos and not d.required then part = "["..part.."]" end
           table.insert(dest,part)
@@ -84,7 +103,11 @@ local function setup(P,G,H)
           done[g] = true
           local members = {}
           for _,a in ipairs(g) do
-            if a.help ~= G.SUPPRESS then table.insert(members,token(a,false)) end
+            if a.help ~= G.SUPPRESS then
+              local part = token(a,false)
+              if a.pos and (a.nargs == "?" or a.nargs == "*") then part = part:sub(2,-2) end
+              table.insert(members,part)
+            end
           end
           local left,right = "[","]"
           if g.required then

@@ -6033,6 +6033,17 @@ const char *vp_libdir(void) {
   return libdir ? libdir : ".";
 }
 // the runtime is compiled once per process, when the first Lua state is made: a plain `--applet` never needs it
+// a development build has no library inside: it reads proto/lib, found by DSH_LIB or as ../lib beside the binary
+static void libadvice(void) {
+  if (getenv("DSH_LIB"))
+    fputs("dialectsh: DSH_LIB names a directory without the Lua library; set it to proto/lib of the source tree\n",
+          stderr);
+  else
+    fputs("dialectsh: this development build reads its Lua library from ../lib beside the binary, so it does not run "
+          "when copied elsewhere. Install a release build (cd proto && DSH_RELEASE=1 ./build.sh), make a symbolic "
+          "link to this binary, or set DSH_LIB to proto/lib of the source tree\n",
+          stderr);
+}
 static void loadboot(void) {
   if (boot)
     return; /* a child strand got its parent's */
@@ -6044,7 +6055,10 @@ static void loadboot(void) {
   if (!src) {
     if (errno == ENOMEM)
       startnomem();
-    fprintf(stderr, "dialectsh: %s: %s\n", pb, strerror(errno)); /* (the library is missing: DSH_LIB) */
+    int en = errno;
+    fprintf(stderr, "dialectsh: %s: %s\n", pb, strerror(en)); /* (the library is missing: DSH_LIB) */
+    if (!DSH_RELEASE && (en == ENOENT || en == ENOTDIR))
+      libadvice();
     _exit(2);
   }
   lua_State *T = luaL_newstate();

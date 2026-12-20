@@ -52,6 +52,10 @@ function M.init(P, G)
   end)
   common.__copy__ = nativeMethod(function(a) return a[1] end)
   common.__deepcopy__ = common.__copy__
+  common.__reduce_ex__ = nativeMethod(function(a,k)
+    if #a~=2 or #k>0 then P.fail("TypeError") end
+    return P.tuple({a[1].cls,P.tuple({a[1].value})})
+  end)
   local function integer(name,parent)
     local ns = {__repr__=common.__repr__,__str__=value_str,__format__=value_format}
     if parent == G.Flag then

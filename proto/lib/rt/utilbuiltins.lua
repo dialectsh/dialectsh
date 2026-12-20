@@ -6,6 +6,22 @@ local vp, R = vp, R
 local concat, tostring, type = table.concat, tostring, type
 local B = R.builtin
 local say, checksig, getv = R.say, R.checksig, R.getv
+B.let = function(S, a)
+  local first = a[2] == "--" and 3 or 2
+  if first > #a then
+    say(S, "let: expression expected")
+    return 1
+  end
+  local value, err
+  for i = first, #a do
+    value, err = R.arith(S, a[i], 0, true)
+    if err then
+      say(S, "let: " .. err)
+      return 1
+    end
+  end
+  return value == 0 and 1 or 0
+end
 B.umask = function(S, a)
   if a[2] == "-S" then
     local m = vp.umask()
@@ -74,6 +90,8 @@ B.read = function(S, a)
   while a[i] and a[i]:match("^%-") do
     if a[i] == "-r" then
       raw = true
+    elseif a[i]:match("^%-r*[dnpt]") then
+      return R.bx.BB.read(S, a)
     elseif a[i] == "--" then
       i = i + 1
       break
@@ -99,7 +117,11 @@ B.read = function(S, a)
   -- A regular file is read in blocks and sought back past the consumed newline. Pipes and terminals consume
   -- only the current line, so a following builtin or child can read the remaining input from the same fd.
   while true do
-    local l, ok = vp.readdelim(0, "\n", false)
+    local l, ok, why, no = vp.readdelim(0, "\n", false)
+    if ok == nil and why and no ~= 4 then
+      say(S, "read: " .. why)
+      return no == 9 and 2 or 1
+    end
     if not ok then
       eof = true
       checksig(S)
@@ -199,17 +221,21 @@ local SHRES = {
   ["if"] = 1, ["then"] = 1, ["else"] = 1, ["elif"] = 1, fi = 1, ["do"] = 1, done = 1, case = 1, esac = 1, ["while"] = 1,
   ["until"] = 1, ["for"] = 1, ["{"] = 1, ["}"] = 1, ["!"] = 1, ["in"] = 1
 }
-local function kindof(S, name)
+local function kindof(S, name, verbose)
   local k, im = R.resolve(S, name)
   if not S.bash and (k == "applet" or k == "lua") then
     local p = R.ownpath(S, name)
-    if p then return "external", p end
+    if p then k, im = "external", p end
+  end
+  if verbose and S.dialect == "sh" and k == "external" and im:sub(1, 2) == "./" and not name:find("/", 1, true) then
+    local cwd = S.cwd or vp.getcwd()
+    if cwd then im = (cwd == "/" and "" or cwd) .. "/" .. im end
   end
   if not k and not S.bash and SHRES[name] then return "keyword" end
   return k, im
 end
 local function cmdv(S, o, n)
-  local k, im = kindof(S, n)
+  local k, im = kindof(S, n, o == "-V")
   if S.aliases and S.aliases[n] then
     R.out(o == "-v" and "alias " .. n .. "=" .. R.quote(S.aliases[n]) .. "\n"
       or n .. " is an alias for " .. S.aliases[n] .. "\n")
@@ -217,13 +243,13 @@ local function cmdv(S, o, n)
   end
   if not k then
     if o == "-V" then say(S, n .. ": not found") end
-    return 127
+    return 1
   end
   R.out((o == "-V" and (k == "external" and n .. " is " or "") or "") .. (k == "external" and im or n)
     .. (o == "-V" and k ~= "external"
         and " is a "
           .. (k == "special" and "special shell builtin" or k == "builtin" and "shell builtin"
-            or k == "keyword" and "shell keyword" or k)
+            or k == "function" and "shell function" or k == "keyword" and "shell keyword" or k)
       or "")
     .. "\n")
   return 0
@@ -264,8 +290,8 @@ B.command = function(S, a)
 end
 B.type = function(S, a)
   local st = 0
-  for i = 2, #a do
-    local k, im = kindof(S, a[i])
+  for i = a[2] == "--" and 3 or 2, #a do
+    local k, im = kindof(S, a[i], true)
     if S.aliases and S.aliases[a[i]] then
       R.out(a[i] .. " is an alias for " .. S.aliases[a[i]] .. "\n")
     elseif k then
@@ -437,6 +463,10 @@ B.ulimit = function(S, a)
       end
     end
   end
+  if not S.bash and a[i] and (all or a[i + 1] or (#ops > 0 and ops[#ops][2])) then
+    say(S, "ulimit: too many arguments")
+    return 2
+  end
   if a[i] then
     if #ops == 0 then
       ops[1] = {"f", a[i]}
@@ -607,7 +637,7 @@ B.getopts = function(S, a)
   end
   -- (bash: OPTIND below 1 or no whole number starts the parse again; OPTIND keeps its attributes and is set as any
   -- assignment sets it, so a readonly one is told and stays)
-  if S.bash and (math.tointeger(ind) == nil or ind < 1) then
+  if ind == 0 or S.bash and (math.tointeger(ind) == nil or ind < 1) then
     ind = 1
     go = nil
   end
@@ -615,6 +645,8 @@ B.getopts = function(S, a)
   local src = a[4] and table.concat(args, "\0") or S.pos
   local off = (go and go.ind == ind and (go.src == src or S.bash)) and go.off or 1
   local quiet = spec:sub(1, 1) == ":"
+  -- sh exposes the next argument index even while scanning a group of flags.
+  if not S.bash and off > 1 then ind = ind - 1 end
   local arg = args[ind]
   -- (a place past the end of a word that has changed under it: the word from its start)
   if S.bash and arg and off > #arg then off = 1 end
@@ -628,7 +660,7 @@ B.getopts = function(S, a)
   local function noarg()
     local r = S.vars.OPTARG
     if S.bash and r and r.ro then
-      r.v = nil
+      S.vars.OPTARG = nil
     elseif S.bash and r then
       R.bx.BB.unset(S, {"unset", r.n and "-n" or "-v", "OPTARG"})
     else
@@ -650,18 +682,14 @@ B.getopts = function(S, a)
     local ok, e = pcall(R.set, S, "OPTARG", v)
     if not ok and not (S.bash and type(e) == "table" and e.k == "abort") then error(e, 0) end
   end
-  -- bash: getopt(3)'s wording under $0, silenced by OPTERR=0
-  local function gomsg(sh, bm)
-    if S.bash then
-      local oe = R.get(S, "OPTERR")
-      if not (oe and oe ~= "" and (tonumber(oe:match("^%s*([-+]?%d*)")) or 0) == 0) then
-        vp.write(2, (S.arg0 or "bash") .. ": " .. bm .. "\n")
-      end
-    else
-      say(S, sh)
-    end
+  -- getopt(3)'s wording under $0, silenced by OPTERR=0
+  local function gomsg(msg)
+    local oe = R.get(S, "OPTERR")
+    if oe and oe ~= "" and (tonumber(oe:match("^%s*([-+]?%d*)")) or 0) == 0 then return end
+    vp.write(2, (S.arg0 or S.dialect) .. ": " .. msg .. "\n")
   end
   local function fin(c, st)
+    if not S.bash and off > 1 then ind = ind + 1 end
     local ok, e = pcall(R.set, S, name, c)
     local ok2, e2 = pcall(R.set, S, "OPTIND", tostring(ind))
     local rr = S.vars.OPTIND
@@ -679,9 +707,10 @@ B.getopts = function(S, a)
     end
     return st
   end
-  if not arg or (off == 1 and (arg:sub(1, 1) ~= "-" or arg == "-")) then
+  local plus = S.zsh and arg and arg:sub(1, 1) == "+"
+  if not arg or (off == 1 and (#arg < 2 or (not plus and arg:sub(1, 1) ~= "-"))) then
     noarg()
-    if S.bash and ind > #args + 1 then ind = #args + 1 end
+    if ind > #args + 1 then ind = S.bash and #args + 1 or 1 end
     return fin("?", 1)
   end
   if off == 1 and arg == "--" then
@@ -703,7 +732,7 @@ B.getopts = function(S, a)
       optarg(c)
     else
       noarg()
-      gomsg("Illegal option -" .. c, "illegal option -- " .. c)
+      gomsg("illegal option -- " .. c)
     end
     return fin("?", 0)
   end
@@ -722,7 +751,7 @@ B.getopts = function(S, a)
             return fin(":", 0)
           end
           noarg()
-          gomsg("No arg for -" .. c .. " option", "option requires an argument -- " .. c)
+          gomsg("option requires an argument -- " .. c)
           return fin("?", 0)
         end
         ind = ind + 1
@@ -743,10 +772,11 @@ B.getopts = function(S, a)
       noarg()
     end
   end
-  return fin(c, 0)
+  return fin(plus and "+" .. c or c, 0)
 end
 -- test
 local un = {
+  ["-a"] = function(x) return vp.stat(x) end,
   ["-e"] = function(x) return vp.stat(x) end,
   ["-f"] = function(x) return (vp.stat(x) or {}).type == "f" end,
   ["-d"] = function(x) return (vp.stat(x) or {}).type == "d" end,

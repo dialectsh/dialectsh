@@ -3,6 +3,13 @@
 -- Empty owners select module attributes. False marks a known missing signature.
 -- A nil cache entry allows inspect to continue discovery.
 return {
+  {"typing","","ParamSpec ParamSpecArgs ParamSpecKwargs TypeAliasType TypeVar TypeVarTuple",false},
+  {"weakref","","ReferenceType ref",false},
+  {"types","","CellType","([contents])"},
+  {"types","","CodeType","(argcount, posonlyargcount, kwonlyargcount, nlocals, stacksize,\n     flags, codestring, constants, names, varnames, filename, name,\n     qualname, firstlineno, linetable, exceptiontable, freevars=(),\n     cellvars=(), /)"},
+  {"types","","MethodType","(function, instance, /)"},
+  {"types","","NoneType NotImplementedType EllipsisType","()"},
+  {"types","","TracebackType","(tb_next, tb_frame, tb_lasti, tb_lineno)"},
   {"builtins","memoryview","__init_subclass__","($type, /)"},
   {"builtins","","ArithmeticError AssertionError AttributeError BaseException BaseExceptionGroup BlockingIOError",false},
   {"builtins","","BrokenPipeError BufferError BytesWarning ChildProcessError ConnectionAbortedError ConnectionError",false},
@@ -27,6 +34,7 @@ return {
   {"builtins","","breakpoint","($module, /, *args, **kws)"},
   {"builtins","","chr","($module, i, /)"},
   {"builtins","","classmethod staticmethod","(function, /)"},
+  {"builtins","","exit quit","(code=None)"},
   {"builtins","","compile","($module, /, source, filename, mode, flags=0,\n        dont_inherit=False, optimize=-1, *, _feature_version=-1)"},
   {"builtins","","complex","(real=0, imag=0)"},
   {"builtins","","delattr hasattr","($module, obj, name, /)"},
@@ -284,8 +292,7 @@ return {
   {"collections","","_proxy","($module, object, callback=None, /)"},
   {"collections","","_starmap","(function, iterable, /)"},
   {"collections","","deque","([iterable[, maxlen]])"},
-  {"collections","ChainMap UserList","pop",false},
-  {"collections","Counter OrderedDict","update",false},
+  {"collections","OrderedDict","update",false},
   {"collections","OrderedDict","__delitem__","($self, key, /)"},
   {"collections","OrderedDict","__eq__ __ge__ __gt__ __ior__ __le__ __lt__ __ne__ __or__ __ror__","($self, value, /)"},
   {"collections","OrderedDict defaultdict deque","__init__","($self, /, *args, **kwargs)"},
@@ -327,4 +334,9 @@ return {
   {"functools","partial","__reduce__ __repr__","($self, /)"},
   {"functools","partial","__setattr__","($self, name, value, /)"},
   {"functools","partial","__setstate__","($self, object, /)"},
+  {"io","","StringIO","(initial_value='', newline='\\n')"},
+  {"io","StringIO","flush","($self, /)"},
+  {"io","StringIO","__init__","($self, /, *args, **kwargs)"},
+  {"io","StringIO","__new__","($type, *args, **kwargs)"},
+  {"io","StringIO","__setstate__","($self, state, /)"},
 }

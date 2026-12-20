@@ -1,0 +1,4 @@
+1 2 surrogates not allowed
+1 2 surrogates not allowed
+globals must be a dict
+globals must be a real dict; try eval(expr, {}, mapping)

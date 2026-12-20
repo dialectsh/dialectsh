@@ -13,6 +13,25 @@ local out = Options.out
 local opton = Options.opton
 local setopt = Options.setopt
 
+-- Compound assignments are checked while expanding words. A readonly global
+-- that a local would shadow is diagnosed again by the declaration builtin.
+function X.arrayreadonly(S, n, args, localvar, caller)
+  local prefix = ""
+  if localvar then
+    if not S.frames or not S.frames[#S.frames] then return end
+    for _, frame in ipairs(S.frames) do
+      if frame[n] ~= nil then return end
+    end
+    if args[1] == "local" then prefix = tostring(caller) .. ": " end
+  elseif args[1] == "readonly" and caller then
+    for i = 2, #args - 1 do
+      if match(args[i], "^%-%a*[aA]") then prefix = caller .. ": " end
+    end
+  end
+  say(S, prefix .. n .. ": readonly variable")
+  if not localvar then error({k = "abort", n = 1}, 0) end
+end
+
 -- declarations -------------------------------------------------------------------------------------
 local function curframe(S)
   return S.frames[#S.frames]
@@ -610,7 +629,7 @@ local function declare(S, a, kind)
       if (r and r.ro or not r and X.RODYN and X.RODYN[n] and not (S.undyn and S.undyn[n])
         and (value or arr or off.r)) and (value or arr or off.r or off.n and r and r.n
         or on.a or on.A or on.i or on.u or on.l or on.c or on.n or off.i or off.u or off.l or off.c or off.a or off.A) then
-        if name == "readonly" then
+        if name == "readonly" and not (on.a or on.A) then
           X.rosay(S, n)
         else
           say(S, name .. ": " .. n .. ": readonly variable")

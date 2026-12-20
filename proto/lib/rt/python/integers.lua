@@ -194,16 +194,18 @@ function M.new(P)
 
   function I.add(a, b)
     if type(a) == "number" and type(b) == "number" then
-      local c = a + b
-      if (b >= 0 and c >= a) or (b < 0 and c < a) then return c end
+      -- Integer wraparound reverses the direction of the addition.
+      local result = a + b
+      if (b >= 0 and result >= a) or (b < 0 and result < a) then return result end
     end
     return combine(a, b, false)
   end
 
   function I.sub(a, b)
     if type(a) == "number" and type(b) == "number" then
-      local c = a - b
-      if (b <= 0 and c >= a) or (b > 0 and c < a) then return c end
+      -- Check the direction of subtraction without negating math.mininteger.
+      local result = a - b
+      if (b <= 0 and result >= a) or (b > 0 and result < a) then return result end
     end
     return combine(a, b, true)
   end
@@ -211,8 +213,9 @@ function M.new(P)
   function I.mul(a, b)
     if a == 0 or b == 0 then return 0 end
     if type(a) == "number" and type(b) == "number" then
-      local c = a * b
-      if not (a == math.mininteger and b == -1) and c // b == a and c % b == 0 then return c end
+      -- Exact division recovers the first factor unless the division itself wraps.
+      local result = a * b
+      if not (a == math.mininteger and b == -1) and result // b == a and result % b == 0 then return result end
     end
     local x, y = limbs(a), limbs(b)
     if #x * #y > MAX_PRODUCTS or bits(x) + bits(y) - 1 > MAX_BITS then too_large() end

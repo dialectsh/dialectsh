@@ -30,14 +30,31 @@ end
 return function(s,rate,length,shake)
   local a,out={},{}
   for i=0,24 do a[i]=0 end
-  local n=rate-#s%rate
-  local suffix=shake and 31 or 6
-  if n==1 then s=s..string.char(suffix+128)
-  else s=s..string.char(suffix)..("\0"):rep(n-2).."\128" end
-  for i=1,#s,rate do
-    for j=0,rate//8-1 do a[j]=a[j]~string.unpack("<I8",s,i+j*8) end
-    permute(a)
+  local function absorb(data)
+    local size=#data-#data%rate
+    for i=1,size,rate do
+      for j=0,rate//8-1 do a[j]=a[j]~string.unpack("<I8",data,i+j*8) end
+      permute(a)
+    end
+    return data:sub(size+1)
   end
+  -- A reader returns an empty string at EOF, or nil and an error.
+  if type(s)=="function" then
+    local read=s
+    s=""
+    while true do
+      local chunk,err=read()
+      if not chunk then return nil,err end
+      if chunk=="" then break end
+      s=absorb(s..chunk)
+    end
+  else
+    s=absorb(s)
+  end
+  local n=rate-#s
+  local suffix=shake and 31 or 6
+  if n==1 then absorb(s..string.char(suffix+128))
+  else absorb(s..string.char(suffix)..("\0"):rep(n-2).."\128") end
   while length>0 do
     for i=0,rate//8-1 do
       if length<=0 then break end

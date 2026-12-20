@@ -1,0 +1,4 @@
+usage: demo [-h] [-a A | paths ...]
+usage: demo [-h] [-a A] [-b B] [paths ...]
+usage: demo [-h] (-a A | paths ...)
+usage: demo [-h] [-a A] [-b B] [paths ...]

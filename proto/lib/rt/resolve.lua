@@ -258,6 +258,9 @@ local function cmdload(path)
 end
 -- utilities written in Lua: fn(S,argv)->status
 R.luacmd = {}
+-- A prepare-only module keeps native command resolution and isolation. Its
+-- argument and descriptor changes run only inside the launched utility.
+R.prepareapplet = {}
 local ttyreader = {}
 do
   -- lazy: lib/cmd/NAME.lua returns {run=fn(S,argv)->status, accepts=fn(argv)->bool}; loaded on first use
@@ -281,6 +284,7 @@ do
         return run
       end
       local m = f(R, k)
+      if type(m) == "table" and m.prepare then R.prepareapplet[k] = m.prepare end
       if type(m) ~= "table" or not m.run then
         none[k] = true
         return nil
@@ -296,7 +300,7 @@ do
           if ok and not acc then
             vp.write(2, k .. ": option or input not supported by the built-in " .. k .. " (and no external " .. k
               .. " found)\n")
-            return 2
+            return m.unsupported_status or 2
           end
           return m.run(S, a)
         end

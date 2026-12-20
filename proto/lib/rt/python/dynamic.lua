@@ -33,7 +33,10 @@ function M.install(P)
     return setmetatable({}, {
       builtins = builtins, storage = storage,
       __index = function(_, key)
-        if direct then return P.read_name(mapping, key) end
+        if direct then
+          if not mapping.hashes then return mapping.data[key] end
+          return (P.lookup(mapping, key))
+        end
         local ok, value = pcall(P.get, mapping, key)
         if ok then return value end
         if P.is_exception(value) and P.matches(value, B.KeyError) then return nil end
@@ -43,8 +46,13 @@ function M.install(P)
         if value == nil then
           if kind(storage) == "dict" then P.pop(storage, key, false) else P.delete(storage, key) end
         else
-          if direct then P.store_name(storage, key, value)
-          else P.set(storage, key, value) end
+          if not direct then
+            P.set(storage, key, value)
+          elseif not storage.hashes and not storage.changed and not storage.positions and storage.data[key] ~= nil then
+            storage.data[key] = value
+          else
+            P.store_name(storage, key, value)
+          end
         end
       end,
     })
@@ -67,10 +75,20 @@ function M.install(P)
     return namespace(table)[name]
   end
 
-  local function prepare(globals, locals)
+  local function subscriptable(value)
+    local tag = kind(P.payload(value))
+    return tag == "dict" or tag == "list" or tag == "tuple" or tag == "range"
+      or tag == "string" or P.byte_kind(tag) or P.is_memoryview(value)
+      or P.special_raw(value, "__getitem__") ~= nil
+  end
+
+  local function prepare(globals, locals, mode)
     local raw = P.payload(globals)
+    if mode == "eval" and kind(raw) ~= "dict" and subscriptable(globals) then
+      fail("TypeError", "globals must be a real dict; try eval(expr, {}, mapping)")
+    end
     if kind(raw) ~= "dict" then fail("TypeError", "globals must be a dict") end
-    if kind(locals) ~= "dict" and P.special_raw(locals, "__getitem__") == nil then
+    if not subscriptable(locals) then
       fail("TypeError", "locals must be a mapping")
     end
     local builtins = P.lookup(raw, "__builtins__")
@@ -91,12 +109,33 @@ function M.install(P)
     return namespace(globals, builtins), {globals=globals, builtins=builtins}
   end
 
+  -- Choose the lookup protocol once, but read both dictionaries live.
+  -- A new non-string key may enable Python hashing during execution.
+  local function module_reader(locals, globals, context)
+    local d, builtins = context.globals, context.builtins
+    if locals == globals and kind(d) == "dict" and kind(builtins) == "dict" then
+      return function(name)
+        if not d.hashes then
+          local value = d.data[name]
+          if value ~= nil then return value end
+          if not builtins.hashes then
+            value = builtins.data[name]
+            if value ~= nil then return value end
+          end
+        end
+        return P.class_read(locals, globals, name)
+      end
+    end
+    return function(name) return P.class_read(locals, globals, name) end
+  end
+
   function P.run_unit(init, globals, locals, filename, builtins, unit)
     if builtins == nil then builtins = prepare(globals, locals) end
     local raw = P.payload(globals)
     local context = {globals=globals, locals=locals, builtins=builtins, filename=filename, unit=unit}
     local G = namespace(globals, builtins)
     local L = raw == locals and G or namespace(locals)
+    context.read_name = module_reader(L, G, context)
     local value = init(P, G, L, context)
     if value == nil then return N end
     return value
@@ -116,8 +155,11 @@ function M.install(P)
     P.raise(obj)
   end
 
-  local function compile(source, filename, mode, strip, inherited, optimize, interactive)
+  local function compile(source, filename, mode, strip, inherited, optimize, interactive, explicit)
     local text = P.payload(source)
+    if type(text) == "string" and text:find("\237[\160-\191]") then
+      P.codec.encode(text,"utf-8","strict")
+    end
     if P.is_memoryview(text) then text = P.view_bytes(text, "TypeError") end
     if P.byte_kind(kind(text)) then text = text.raw end
     if type(text) ~= "string" then fail("TypeError", "expected source text or bytes") end
@@ -133,6 +175,8 @@ function M.install(P)
       end
       error(code, 0)
     end
+    -- A compile() label need not point to the source passed by the caller.
+    if not explicit then P.remember_source(filename, text) end
     local unit = P.code("<module>", 1, {}, {}, {}, {filename=filename, future_flags=flags})
     local chunk, err = load(code, "=python", "t", {main=function(init) unit.init = init end})
     if not chunk then syntax({m=err}, filename) end
@@ -182,7 +226,7 @@ function M.install(P)
     -- Filter accepted options before inheriting the caller’s future flags.
     flags = flags & ~IGNORED_COMPILE_FLAGS
     if not isolated then flags = flags | (P.current_context().future_flags or 0) end
-    return compile(values[1], filename, mode, false, flags, optimize)
+    return compile(values[1], filename, mode, false, flags, optimize, nil, true)
   end)
 
   local function execute(mode)
@@ -193,7 +237,7 @@ function M.install(P)
       local caller = globals == nil or globals == N
       if caller then globals = P.current_context().globals end
       if locals == nil or locals == N then locals = caller and P.locals() or globals end
-      local builtins = prepare(globals, locals)
+      local builtins = prepare(globals, locals, mode)
       if kind(unit) ~= "code" then unit = compile(unit, "<string>", mode, mode == "eval") end
       local value
       if unit.init then

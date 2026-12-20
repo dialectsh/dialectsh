@@ -68,7 +68,12 @@ return function(P,G)
     local chunk=H.method(t.stream,"read",size)
     local data=P.buffer(t.bytebuffer)..P.buffer(chunk)
     if #data==0 then return false end
-    local pair=H.method(self,"decode",P.bytes(data),t.errors)
+    local pair
+    if not P.truth(chunk) and self.converter and R.need("python/cjk_names")[self.converter.codec] then
+      pair=H.method(self.converter,"_buffer_decode",P.bytes(data),t.errors,true)
+    else
+      pair=H.method(self,"decode",P.bytes(data),t.errors)
+    end
     t.bytebuffer=P.bytes(data:sub(P.get(pair,1)+1))
     t.charbuffer=t.charbuffer..P.get(pair,0)
     return P.truth(chunk)

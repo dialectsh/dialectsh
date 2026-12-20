@@ -40,6 +40,11 @@ function M.install(P)
     if low <= 1 and high >= 1 then B[name].unary = body end
   end
   builtin("len",1,1,P.length)
+  local function quit(code)
+    P.raise(P.call(B.SystemExit,{code},{}))
+  end
+  builtin("quit",0,1,quit,{code=1})
+  builtin("exit",0,1,quit,{code=1})
   builtin("input",0,1,function(prompt)
     R.need("python/streams").install(P)
     local out = P.sys and P.lookup(P.sys,"stdout") or P.stdout
@@ -183,6 +188,9 @@ function M.install(P)
     local f=P.special(v,"__abs__")
     if f then return P.call(f,{},{}) end
     if math.type(v)=="float" then return math.abs(v) end
+    if type(v)~="boolean" and not I.isint(v) then
+      fail("TypeError","bad operand type for abs(): "..P.repr(P.typeof(v).name))
+    end
     return I.abs(integer(v))
   end)
   builtin("format",1,2,function(x,s) return P.format(x,-1,s or "",true) end)
@@ -351,11 +359,45 @@ function M.install(P)
       or P.special_raw(x,"__call__")~=nil
   end)
 
+  -- Compact runtime types expose their instance fields directly in P.attr.
+  -- Build the corresponding read-only descriptors only for introspection.
+  local fields={
+    code="co_name co_qualname co_argcount co_posonlyargcount co_kwonlyargcount co_flags co_filename co_firstlineno co_cellvars co_freevars co_varnames co_nlocals",
+    frame="f_code f_globals f_back f_locals f_builtins f_lineno",
+    traceback="tb_lineno tb_frame tb_next",
+    generator="gi_code gi_frame gi_yieldfrom gi_running gi_suspended",
+    method="__self__ __func__",
+    native="__name__",
+    ["function"]="__globals__ __builtins__ __code__ __closure__ __annotations__ __type_params__",
+    GenericAlias="__args__ __parameters__ __origin__ __unpacked__",
+    UnionType="__args__ __parameters__",
+  }
+  local function type_dict(cls)
+    if cls.members then return cls.members end
+    local items=P.dict()
+    P.set(items,"__doc__",N)
+    for key in (fields[cls.name] or ""):gmatch("%S+") do
+      local getter=P.native(function(a)
+        if typeof(a[1])~=cls then fail("TypeError") end
+        return P.attr(a[1],key)
+      end)
+      P.set(items,key,P.call(B.property,{getter},{}))
+    end
+    cls.members=items
+    return items
+  end
   function P.attr(x,name)
     local k=kind(x)
     if name=="__text_signature__" and (k=="native" or k=="class" or k=="type") then
       local text=R.need("python/native_signatures")(P,x)
-      if text~=nil or k=="native" then return text or N end
+      if text~=nil or k~="class" or x.namespace[name]==nil then return text or N end
+    end
+    if k=="type" or k=="native" and fields[x.name] then
+      if name=="__dict__" then return P.mapping_proxy(type_dict(x)) end
+      if name=="__doc__" then return N end
+      if name~="__name__" and fields[x.name] and (" "..fields[x.name].." "):find(" "..name.." ",1,true) then
+        return P.lookup(type_dict(x),name)
+      end
     end
     if name=="__class_getitem__" and (k=="class" or k=="native") then
       local method=P.generic_method(x)
@@ -364,6 +406,10 @@ function M.install(P)
     if k=="instance" or k=="class" or k=="super" then return P.object_attr(x,name) end
     if name=="__class__" then return typeof(x) end
     if k=="union" or k=="alias" then return P.typeexpr_attr(x,name) end
+    if k=="type" or k=="none" or k=="ellipsis" or k=="notimpl" then
+      local attr=P.singleton_attr and P.singleton_attr(x,name)
+      if attr then return attr end
+    end
     if name=="__get__" and (k=="function" or (k=="native" and x.descriptor)) then
       return P.native(function(a)
         if a[1]==N then return x end
@@ -449,7 +495,7 @@ function M.install(P)
       local item=P.primitive_method(cls,x,name)
       if item~=nil then return item end
     end
-    fail("AttributeError",name)
+    P.missing_field(x, name)
   end
   local function read_attr(x,name,default)
     name=P.payload(name)

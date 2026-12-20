@@ -1,0 +1,3 @@
+(*, b=False, c=0, flag=None, **extra)
+(c=0, *items, flag=True, **extra)
+duplicate

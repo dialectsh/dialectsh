@@ -702,6 +702,11 @@ end
 J.apply_format, J.arith_own, J.BUILTIN, J.cartesian, J.ctx = apply_format, arith_own, BUILTIN, cartesian, ctx
 J.each, J.emitv, J.ev, J.notpath, J.paths_of, J.setpath_own = each, emitv, ev, notpath, paths_of, setpath_own
 R.need("jq_builtins")
+BUILTIN["modulemeta/0"] = function(_, input, env, k)
+  while env and not env.modulemeta do env = env.parent end
+  if not env then unsupported("modulemeta in embedded jq") end
+  return k(env.modulemeta(input))
+end
 
 -- jq 1.8.2's `builtins` (name/arity). One of these the engine lacks compiles and fails loudly when evaluated (exit 3);
 -- any other unknown name is "not defined" at compile time, as in jq.
@@ -874,10 +879,11 @@ end
 -- variables and labels are compile errors (exit 3, no output). As in jq, a block's own code is checked first and
 -- its subfunctions (def bodies, call arguments) only when that found nothing; a def nothing calls is dropped
 -- unchecked (block_drop_unreferenced). -> list of {msg, pos}
-local function resolve_names(ast, globals)
+local function resolve_names(ast, globals, imports)
+  local queued = {}
   local all = {}
   local function has_func(sc, key)
-    while sc do
+    while sc and sc ~= PRELUDE_ENV do
       if sc.funcs and sc.funcs[key] then return sc.funcs[key] end
       sc = sc.parent
     end
@@ -909,9 +915,14 @@ local function resolve_names(ast, globals)
         if not JQ18[key] then
           ctx.errs[#ctx.errs + 1] = { msg = key .. " is not defined", pos = n.pos, len = n.len }
         end
-      elseif type(f) == "table" and not f.queued then
-        f.queued = true
-        ctx.subs[#ctx.subs + 1] = { f.body, f.sc }
+      elseif type(f) == "table" and not queued[f] then
+        queued[f] = true
+        local inner = { parent = f.env, funcs = {}, vars = {} }
+        for _, p in ipairs(f.params) do
+          inner.funcs[p.name .. "/0"] = true
+          if p.var then inner.vars[p.name] = true end
+        end
+        ctx.subs[#ctx.subs + 1] = { f.body, inner }
       end
       for _, a in ipairs(n.args) do ctx.subs[#ctx.subs + 1] = { a, sc } end
     elseif t == "var" then
@@ -920,18 +931,12 @@ local function resolve_names(ast, globals)
       end
     elseif t == "break" then
       if not has_name(sc, "labels", n.name) then
-        ctx.errs[#ctx.errs + 1] = { msg = "$*label-" .. n.name .. " is not defined", pos = n.pos }
+        ctx.errs[#ctx.errs + 1] = { msg = "$*label-" .. n.name .. " is not defined", pos = n.pos, len = n.len }
       end
     elseif t == "def" then
       local key = n.name .. "/" .. #n.params
-      local rec = { body = n.body }
-      local outer = { parent = sc, funcs = { [key] = rec } }
-      local inner = { parent = outer, funcs = {}, vars = {} }
-      for _, p in ipairs(n.params) do
-        inner.funcs[p.name .. "/0"] = true
-        if p.var then inner.vars[p.name] = true end
-      end
-      rec.sc = inner
+      local outer = { parent = sc, funcs = {} }
+      outer.funcs[key] = { body = n.body, params = n.params, env = outer }
       walk(n.rest, outer, ctx)
     elseif t == "as" or t == "asalt" or t == "reduce" or t == "foreach" then
       walk(n.src, sc, ctx)
@@ -972,7 +977,7 @@ local function resolve_names(ast, globals)
     for _, e in ipairs(ctx.errs) do all[#all + 1] = e end
     if #ctx.errs == 0 then for _, sub in ipairs(ctx.subs) do block(sub[1], sub[2]) end end
   end
-  block(ast, nil)
+  block(ast, imports)
   return all
 end
 -- "MSG at <top-level>, line N:\nLINE" + one space per byte before the location (locfile_locate)
@@ -999,7 +1004,7 @@ function M.compile(src, opts)
   opts = opts or {}
   -- (jq reads the program text as a jv string: bad UTF-8 becomes U+FFFD)
   src = sanitize_utf8(src)
-  local okp, ast = pcall(parse_program, src)
+  local okp, ast, meta = pcall(parse_program, src)
   if not okp then
     local e = ast
     if type(e) == "table" and e.compile and e.pos then error({ compile_errors = { locate(src, e.pos, "jq: error: " .. e.compile, e.len) } }, 0) end
@@ -1010,7 +1015,12 @@ function M.compile(src, opts)
   for _, kv in ipairs(opts.named or {}) do env.vars[kv[1]] = kv[2]; oset(named, kv[1], kv[2]) end
   local globals = { ARGS = true }
   for key in pairs(env.vars) do globals[key] = true end
-  local errs = resolve_names(ast, globals)
+  local imports
+  if opts.readfile then
+    local link = R.need("jq_modules")(opts, env)
+    imports = link(meta, opts.origin, 0)
+  elseif #meta.v.deps > 0 then unsupported("modules in embedded jq") end
+  local errs = resolve_names(ast, globals, imports)
   if #errs > 0 then
     local msgs = {}
     for i, e in ipairs(errs) do msgs[i] = locate(src, e.pos, "jq: error: " .. e.msg, e.len) end
@@ -1021,13 +1031,13 @@ function M.compile(src, opts)
   oset(args, "named", named)
   env.vars["ARGS"] = args
   env.vars["__prog_name"] = nil
-  return { ast = ast, env = env }
+  return { ast = ast, env = imports or env }
 end
 -- the program's syntax and names, nothing compiled (dialectsh --check on a dsh jq { } block): -> a list of
 -- {pos = byte index in src, msg = text}, empty when it is good; vars: the names of the variables bound from outside
 function M.syntax(src, vars)
   if src:find("[\128-\255]") then src = sanitize_utf8(src) end
-  local okp, ast = pcall(parse_program, src)
+  local okp, ast, meta = pcall(parse_program, src)
   if not okp then
     local e = ast
     if type(e) == "table" and e.compile then return { { pos = e.pos or #src + 1, msg = e.compile } } end
@@ -1041,6 +1051,7 @@ function M.syntax(src, vars)
     error(e, 0)
   end
   local globals = { ARGS = true }
+  if #meta.v.deps > 0 then return { { pos = 1, msg = "unsupported: modules in embedded jq" } } end
   for _, n in ipairs(vars or {}) do globals[n] = true end
   local o = {}
   for i, e in ipairs(resolve_names(ast, globals)) do o[i] = { pos = e.pos, msg = e.msg } end

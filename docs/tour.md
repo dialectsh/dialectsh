@@ -1,5 +1,8 @@
 # A tour of dialectsh script
 
+For Python, use the [experimental Python frontend guide](frontends/python.md). Python is a separate
+Python 3.13 subset compiled to Lua; the examples below use dialectsh script.
+
 dialectsh script is a shell script language with Kotlin's syntax and Groovy's map literals. It is meant for the
 scripts people write in bash today: glue around commands, files, JSON, a small database, a build. It keeps what
 makes sh good at that work (commands, pipes and redirections are written as in sh) and replaces what makes sh

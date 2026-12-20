@@ -163,3 +163,21 @@ The frontend pages list what is refused and what is known to differ. Some differ
 `dialectsh-make` compares two negative numbers in `$(intcmp)` by value, where GNU make 4.4.1 compares them backwards.
 Where dialectsh matches the reference, surprising behaviour is not a bug. A difference that is not listed is a bug,
 and so is any silently wrong result, listed or not: the known issues are bugs not yet fixed.
+
+See [awk script compatibility](awk.md) for the built-in applet and its remaining GNU awk differences.
+
+### Reading tar archives
+
+For ordinary `tar -tf archive` and `tar -xf archive` calls, the bundled reader checks the named file for
+headers that need conversion before reading it. This includes PAX paths with an empty legacy name, old GNU sparse
+maps and GNU volume labels. A label appears in the listing and creates no file. A bad PAX timestamp can leave the
+member readable while the command reports status 2. Check the exit status even when the listing looks complete.
+
+The same checks cover automatically detected gzip, bzip2 and xz files up to 1 MiB if their expanded data also
+fits in 1 MiB. Larger compressed inputs, pipes and explicit compression options use the streaming reader, so
+these header conversions may be unavailable. The reader limits per-file PAX metadata to 1 MiB on extraction
+to avoid silently losing a sparse map.
+
+Known differences from GNU tar include verbose listing formats, Solaris ACL records in listings, empty names,
+recovery from corrupt headers and the permissions left on partial files after an extraction error. Sparse maps
+with unusual extents or comments can also give different results.

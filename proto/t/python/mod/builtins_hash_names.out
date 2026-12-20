@@ -1,0 +1,3 @@
+unhashable type: 'array.array'
+unhashable type: 'collections.deque'
+unhashable type: 'Sub'

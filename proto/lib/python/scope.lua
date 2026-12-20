@@ -432,7 +432,21 @@ local function bound_slot(current, scope, name, quoted_name, writing)
   if current.kind == "class" then
     return "P.class_free(" .. current.env .. ", " .. scope.env .. ", " .. quoted_name .. ")"
   end
-  return "P.local_read(" .. slot .. ", " .. tostring(scope ~= current) .. ")"
+  return slot, scope ~= current
+end
+
+function M.record_read(current, field, name)
+  local owner = M.code_scope(current)
+  if owner.kind ~= "function" and not owner.generator then return end
+  local reads = owner[field]
+  if not reads then
+    reads = {}
+    owner[field] = reads
+  end
+  if not reads[name] then
+    reads[name] = true
+    reads[#reads + 1] = name
+  end
 end
 
 local function resolve_slot(current, name, writing)
@@ -462,12 +476,13 @@ local function resolve_slot(current, name, writing)
   end
   if current.kind == "module" and not current.globals[name] then
     if writing then return "L[" .. quoted_name .. "]", "namespace" end
-    return "P.class_read(L, G, " .. quoted_name .. ")"
+    return "context.read_name(" .. quoted_name .. ")"
   end
   if not writing and current.kind == "class" and not current.globals[name] then
     return "P.class_read(" .. current.env .. ", G, " .. quoted_name .. ")"
   end
   if writing then return "G[" .. quoted_name .. "]", "global" end
+  M.record_read(current, "global_reads", name)
   return "P.global(G, " .. quoted_name .. ")"
 end
 

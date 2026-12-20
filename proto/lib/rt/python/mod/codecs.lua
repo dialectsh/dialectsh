@@ -1,4 +1,5 @@
 -- SPDX-License-Identifier: MIT
+local cjk=R.need("python/cjk_names")
 local M={}
 function M.init(P,G)
   local H=R.need("python/stdlib")(P)
@@ -80,7 +81,7 @@ function M.init(P,G)
     if canonical then
       if not cache[canonical] then
         local label=canonical=="latin_1" and "iso8859-1" or canonical:gsub("_","-")
-        cache[canonical]=builtin(label)
+        cache[canonical]=builtin(cjk[canonical] and canonical or label)
       end
       return cache[canonical]
     end

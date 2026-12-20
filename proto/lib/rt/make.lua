@@ -6,233 +6,21 @@
 -- Recipes run line by line through dialectsh's own sh (each line its own `sh -c`), echoed unless silent.
 -- What is not supported fails with a message that says so (spec/11-make.md).
 local R, vp = R, vp
-local M = {}
+local M = R.need("make_cli")
+local filename, newopt, inherited = M.filename, M.newopt, M.inherited
+local flagwords, LETTER, premove = M.flagwords, M.letters, M.premove
 M.untrusted = "level 2"                           -- under a policy as make { } in dsh: recipes run through sh (policed), includes through R.source
 local find, match, sub, gsub, concat = string.find, string.match, string.sub, string.gsub, table.concat
 
--- The built-in database: variables of origin "default" and suffix rules, as makefiles rely on them ($(CC),
--- $(COMPILE.c), `foo: foo.o`, `.c.o`). Built from what POSIX make specifies and what GNU make is observed to do for
--- C, C++ and assembler sources, parser generators and shell scripts; the rest of GNU's database (Fortran, Pascal,
--- Modula-2, TeX, WEB, Texinfo, lint, RCS/SCCS, Emacs Lisp) is left out. GNU's own table is not copied (its order and
--- layout are not kept): each compiled language below gives its COMPILE.x and LINK.x and the rules using them.
-local DEFAULTS = {
-  CC = "cc", CXX = "g++", CPP = "$(CC) -E", AS = "as", LD = "ld", AR = "ar", ARFLAGS = "-rv", RM = "rm -f",
-  YACC = "yacc", LEX = "lex", ["YACC.y"] = "$(YACC) $(YFLAGS)", ["LEX.l"] = "$(LEX) $(LFLAGS) -t",
-  OUTPUT_OPTION = "-o $@", ["PREPROCESS.S"] = "$(CPP) $(CPPFLAGS)",
-}
--- compiled languages: suffix, compiler, its flags, the target variable, whether CPPFLAGS applies, the compile
--- command when it is not "compiler flags [CPPFLAGS] target -c", the suffix whose COMPILE/LINK it shares, how the
--- object is named (OUTPUT_OPTION or a plain -o $@)
-local LANGS = {
-  {sfx = "c", tool = "CC", flags = "CFLAGS", arch = "TARGET_ARCH", cpp = true},
-  {sfx = "cc", tool = "CXX", flags = "CXXFLAGS", arch = "TARGET_ARCH", cpp = true},
-  {sfx = "C", same = "cc"}, {sfx = "cpp", same = "cc"},
-  {sfx = "s", tool = "CC", flags = "ASFLAGS", arch = "TARGET_MACH", compile = "$(AS) $(ASFLAGS) $(TARGET_MACH)", plain = true},
-  {sfx = "S", tool = "CC", flags = "ASFLAGS", arch = "TARGET_MACH", cpp = true, plain = true},
-}
--- the known suffixes, in the order suffix rules are tried: what is linked, then the sources by language
-local SUFFIXES = ".a .o .c .cc .C .cpp .s .S .f .y .l .sh"
--- built-in suffix rules: from, to ("" for none), recipe lines
-local BUILTIN = {{".o", "", "$(LINK.o) $^ $(LOADLIBES) $(LDLIBS) -o $@"}}
-DEFAULTS["LINK.o"] = "$(CC) $(LDFLAGS) $(TARGET_ARCH)"
-for _, l in ipairs(LANGS) do
-  local x = l.sfx
-  if l.same then DEFAULTS["COMPILE." .. x], DEFAULTS["LINK." .. x] = "$(COMPILE." .. l.same .. ")", "$(LINK." .. l.same .. ")"
-  else
-    local pre = "$(" .. l.tool .. ") $(" .. l.flags .. ")" .. (l.cpp and " $(CPPFLAGS)" or "")
-    DEFAULTS["COMPILE." .. x] = l.compile or pre .. " $(" .. l.arch .. ") -c"
-    DEFAULTS["LINK." .. x] = pre .. " $(LDFLAGS) $(" .. l.arch .. ")" end
-  local plain = l.plain
-  BUILTIN[#BUILTIN + 1] = {"." .. x, "", "$(LINK." .. x .. ") $^ $(LOADLIBES) $(LDLIBS) -o $@"}
-  BUILTIN[#BUILTIN + 1] = {"." .. x, ".o", "$(COMPILE." .. x .. ") " .. (plain and "-o $@" or "$(OUTPUT_OPTION)") .. " $<"}
-end
-for _, r in ipairs({{".S", ".s", "$(PREPROCESS.S) $< > $@"}, {".y", ".c", "$(YACC.y) $< ", "mv -f y.tab.c $@"},
-  {".l", ".c", "@$(RM) $@ ", "$(LEX.l) $< > $@"}, {".sh", "", "cat $< >$@ ", "chmod a+x $@"}}) do BUILTIN[#BUILTIN + 1] = r end
+local patternRules = R.need("make_patterns")
+local database = R.need("make_defaults")
+local DEFAULTS, SUFFIXES = database.variables, database.suffixes
 local FEATURES = "target-specific order-only else-if shortest-stem undefine oneshell nocomment notintermediate shell-export jobserver-fifo"
 
 local function words(s) local t = {} for w in s:gmatch("%S+") do t[#t + 1] = w end return t end
--- GNU removes leading ./ components from file identities, but keeps ./ for the directory itself.
-local function filename(s)
-  while sub(s, 1, 2) == "./" do
-    local rest = gsub(s, "^%./+", "")
-    if rest == "" then return "./" end
-    s = rest
-  end
-  return s end
 local function filenames(s) local t = words(s) for k, w in ipairs(t) do t[k] = filename(w) end return t end
 local function trim(s) return (match(s, "^%s*(.-)%s*$")) end
 local function join(t) return concat(t, " ") end
-
--- command line ------------------------------------------------------------------------------------------------------
-local LETTER = {B = "B", e = "e", i = "i", k = "k", n = "n", q = "q", r = "r", R = "R", s = "s", S = "S", t = "t", w = "w"}
-local LONG = {["always-make"] = "B", ["environment-overrides"] = "e", ["ignore-errors"] = "i", ["keep-going"] = "k", ["dry-run"] = "n",
-  ["just-print"] = "n", recon = "n", ["no-builtin-rules"] = "r", ["no-builtin-variables"] = "R", silent = "s", quiet = "s",
-  ["no-keep-going"] = "S", stop = "S", ["print-directory"] = "w", question = "q", touch = "t"}
-local UNSUP = {d = "--debug", p = "--print-data-base", o = "--old-file", W = "--what-if", O = "--output-sync", L = "--check-symlink-times"}
-local UNSUPLONG = {debug = 1, trace = 1, ["print-data-base"] = 1, ["old-file"] = 1, ["assume-old"] = 1, ["what-if"] = 1,
-  ["new-file"] = 1, ["assume-new"] = 1, ["output-sync"] = 1, ["check-symlink-times"] = 1, ["warn-undefined-variables"] = 1, ["shuffle"] = 1}
-local function newopt() return {f = {}, C = {}, I = {}, goals = {}, vars = {}, eval = {}} end
--- GNU make's arguments -> opt (letters as keys); nil and a message for an unknown or unsupported one
--- the argument of -j as GNU make reads it: blanks, a sign and digits, nothing after; the number is taken as an unsigned 32 bit
--- value (more digits than fit give the largest), and 0 is refused; a number no run could use is as bare -j. nil: refused
-local function jobsnum(v)
-  local sg, d = match(v, "^%s*([-+]?)(%d+)$") if not d then return nil end
-  d = match(d, "^0*(.*)$")
-  local n = #d > 18 and 0xFFFFFFFF or (math.tointeger(tonumber(d == "" and "0" or d)) or 0) & 0xFFFFFFFF
-  if #d > 18 then n = 0xFFFFFFFF elseif sg == "-" then n = (-n) & 0xFFFFFFFF end
-  if n == 0 then return nil end
-  return n > 65535 and math.huge or n end
-function M.options(args, opt)
-  opt = opt or newopt()
-  local i, n = 1, #args
-  local function var(a) local k, op, v = match(a, "^([^%s=:+?!]+)%s*([:+?!]*=)(.*)$")
-    if not k then return false end
-    if op ~= "=" and op ~= ":=" and op ~= "::=" and op ~= ":::=" and op ~= "!=" and op ~= "+=" and op ~= "?=" then
-      return nil, "unsupported: the command-line assignment " .. a end
-    opt.vars[#opt.vars + 1] = {k, op, (gsub(v, "^%s+", ""))} return true end
-  while i <= n do
-    local a = args[i]
-    if a == "--" then for k = i + 1, n do local ok, e = var(args[k]) if ok == nil then return nil, e end if not ok then opt.goals[#opt.goals + 1] = filename(args[k]) end end break
-    elseif sub(a, 1, 2) == "--" then
-      local name, val = match(a, "^%-%-([^=]+)=(.*)$") name = name or sub(a, 3)
-      local function need() if val then return val end i = i + 1 if args[i] == nil then return nil end return args[i] end
-      if LONG[name] then opt[LONG[name]] = true if name == "no-keep-going" or name == "stop" then opt.k = nil end
-        if name == "print-directory" then opt.nopd = nil end
-      -- (of -w and --no-print-directory the later one counts)
-      elseif name == "no-print-directory" then opt.nopd = true opt.w = nil
-      elseif name == "no-silent" then opt.s = nil
-      elseif name == "directory" then local d = need() if not d then return nil, "option '--directory' requires an argument" end opt.C[#opt.C + 1] = d
-        opt.cpos = opt.cpos or {} opt.cpos[#opt.cpos + 1] = {i, val and "--directory=" or ""}
-      elseif name == "file" or name == "makefile" then local d = need() if not d then return nil, "option '--file' requires an argument" end opt.f[#opt.f + 1] = d
-      elseif name == "include-dir" then local d = need() if not d then return nil, "option '--include-dir' requires an argument" end opt.I[#opt.I + 1] = d
-      elseif name == "jobs" and val then
-        opt.j = jobsnum(val)
-        if not opt.j then return nil, "the -j option requires a positive integer argument" end
-      elseif name == "jobs" then
-        if args[i + 1] and match(args[i + 1], "^%d+$") then i = i + 1 opt.j = jobsnum(args[i]) if not opt.j then return nil, "the -j option requires a positive integer argument" end
-        else opt.j = math.huge end
-      elseif name == "load-average" or name == "max-load" then if not val and tonumber(args[i + 1] or "") then i = i + 1 val = args[i] end opt.l = val or opt.l
-      elseif name == "eval" then local d = need() if not d then return nil, "option '--eval' requires an argument" end opt.eval[#opt.eval + 1] = d
-      elseif name == "jobserver-auth" or name == "jobserver-fds" then opt.js = val
-      -- (a restart after remaking a makefile: the file that holds what was read from standard input)
-      elseif name == "temp-stdin" then opt.tempstdin = val
-      elseif name == "version" then opt.version = true
-      elseif name == "help" then opt.help = true
-      elseif UNSUPLONG[name] then return nil, "unsupported: the option --" .. name .. " is not in dialectsh-make"
-      else return nil, "unrecognized option '" .. a .. "'" end
-    elseif sub(a, 1, 1) == "-" and #a > 1 then
-      local k = 2
-      while k <= #a do
-        local c = sub(a, k, k)
-        if LETTER[c] then opt[c] = true if c == "S" then opt.k = nil elseif c == "w" then opt.nopd = nil end k = k + 1
-        elseif c == "b" or c == "m" then k = k + 1
-        elseif c == "v" then opt.version = true k = k + 1
-        elseif c == "h" then opt.help = true k = k + 1
-        elseif c == "C" or c == "f" or c == "I" or c == "E" then
-          local v = sub(a, k + 1) local pre = sub(a, 1, k) if v == "" then i = i + 1 v = args[i] pre = "" end
-          if not v then return nil, "option requires an argument -- '" .. c .. "'" end
-          if c == "C" then opt.cpos = opt.cpos or {} opt.cpos[#opt.cpos + 1] = {i, pre} end
-          local l = c == "E" and opt.eval or opt[c] l[#l + 1] = v break
-        elseif c == "j" or c == "l" then
-          local v = sub(a, k + 1)
-          if v == "" and (c == "j" and args[i + 1] and match(args[i + 1], "^%d+$") or c == "l" and tonumber(args[i + 1] or "")) then i = i + 1 v = args[i] end
-          if c == "j" then if v == "" then opt.j = math.huge else opt.j = jobsnum(v) if not opt.j then return nil, "the -j option requires a positive integer argument" end end
-          elseif v ~= "" then opt.l = v end
-          break
-        elseif UNSUP[c] then return nil, "unsupported: the option -" .. c .. " (" .. UNSUP[c] .. ") is not in dialectsh-make"
-        else return nil, "invalid option -- '" .. c .. "'" end
-      end
-    else local ok, e = var(a) if ok == nil then return nil, e end if not ok then opt.goals[#opt.goals + 1] = filename(a) end end
-    i = i + 1
-  end
-  return opt end
--- MAKEFLAGS from the make above: "ks -- X=1", " -j4 --jobserver-auth=fifo:F", "n"
-local function unescape(w) return (gsub(w, "\\(.)", "%1")) end
-local function flagwords(s) local t, cur, i = {}, {}, 1
-  while i <= #s do local c = sub(s, i, i)
-    if c == "\\" and i < #s then cur[#cur + 1] = sub(s, i, i + 1) i = i + 2
-    elseif c == " " or c == "\t" then if cur[1] then t[#t + 1] = concat(cur) cur = {} end i = i + 1
-    else cur[#cur + 1] = c i = i + 1 end end
-  if cur[1] then t[#t + 1] = concat(cur) end return t end
-local function inherited(mf, opt)
-  local ws = flagwords(mf or "")
-  local args, vars = {}, false
-  for k, w in ipairs(ws) do
-    if vars then args[#args + 1] = gsub(unescape(w), "%$%$", "$")
-    elseif w == "--" then vars = true args[#args + 1] = "--"
-    elseif k == 1 and not find(w, "^%-") and not find(w, "=", 1, true) then args[#args + 1] = "-" .. w
-    else args[#args + 1] = unescape(w) end end
-  local saved = {f = opt.f, C = opt.C, goals = opt.goals}
-  local o2 = newopt()
-  local ok, e = M.options(args, o2)
-  if not ok then return nil, e end
-  for k, v in pairs(o2) do if k ~= "f" and k ~= "C" and k ~= "goals" and k ~= "vars" and k ~= "eval" and k ~= "I" and opt[k] == nil then opt[k] = v end end
-  -- Apply local arguments last so += sees the inherited definition with its original flavor.
-  opt.vars = table.move(opt.vars, 1, #opt.vars, #o2.vars + 1, o2.vars)
-  opt.f, opt.C, opt.goals = saved.f, saved.C, saved.goals
-  for _, d in ipairs(o2.I) do opt.I[#opt.I + 1] = d end
-  return opt end
-
--- `dsh-make ARGS` (or dsh called as make): options, -C, the makefile; the rest runs as the make dialect
--- make's own removals go through the session's policy as a write of the name (R.askreplace), as a utility's do:
--- true, or nil and the reason
-local function premove(S, p)
-  local ok, e = R.askreplace(S, p) if not ok then return nil, e end
-  return os.remove(p) end
-M.premove = premove
-function M.cli(S, argv)
-  local prog = argv.makecmd and "dialectsh-make" or (argv[0] or "make"):match("[^/]*$") if prog == "" then prog = "make" end
-  local args = table.move(argv, 1, #argv, 1, {})
-  local opt, e = M.options(args)
-  if not opt then vp.write(2, prog .. ": " .. e .. "\n") if not e:find("^unsupported") then vp.write(2, prog .. ": run '" .. prog .. " --help' for the options\n") end return 2 end
-  if opt.version then vp.write(1, R.version("make") .. "\n") return 0 end
-  -- make[N] in messages below the top make
-  local function envv(n) local r = S.vars and S.vars[n] if r then return type(r) == "table" and r.v or r end return os.getenv(n) end
-  local lvl = math.tointeger(tonumber(envv("MAKELEVEL") or "")) local who = (lvl and lvl > 0) and prog .. "[" .. lvl .. "]" or prog
-  if opt.help then vp.write(1, "Usage: " .. prog .. " [options] [target] ...\nOptions: -B -C DIR -e -f FILE -i -I DIR -j [N] -k -n -r -R -s -S -w --no-print-directory --eval=TEXT -v\nA subset of GNU make 4.4.1; see docs/frontends/make.md in the dialectsh source.\n") return 0 end
-  opt.prog = argv[0] or "make" opt.name = prog
-  -- Keep the frontend link name when a recursive make runs in another directory.
-  local relative = not argv.makecmd and find(opt.prog, "/", 1, true) and sub(opt.prog, 1, 1) ~= "/"
-  local savecaller = opt.C[1] and (opt.vars[1] or envv("MAKEFLAGS"))
-  if relative or savecaller then
-    local cwd = vp.getcwd()
-    if not cwd then vp.write(2, who .. ": *** cannot determine the working directory.  Stop.\n") return 2 end
-    if relative then opt.prog = cwd .. "/" .. opt.prog end
-    if savecaller then opt.caller = cwd end end
-  for _, d in ipairs(opt.C) do local ok, e = vp.chdir(d) if not ok then e = tostring(e or "No such file or directory") vp.write(2, who .. ": *** " .. d .. ": " .. (e:match("^.*: (.-)$") or e) .. ".  Stop.\n") return 2 end end
-  if #opt.C > 0 then local cwd = vp.getcwd() S.cwd = cwd if S.vars.PWD then S.vars.PWD = {v = cwd, x = true} end end
-  -- -f -: the makefile read from standard input goes to a temporary file, as GNU's, removed when make ends (a
-  -- restart gets its name with --temp-stdin)
-  local nstdin = 0 for _, f in ipairs(opt.f) do if f == "-" then nstdin = nstdin + 1 end end
-  if nstdin > 1 then vp.write(2, who .. ": *** Makefile from standard input specified twice.  Stop.\n") return 2 end
-  if nstdin == 1 then
-    if not opt.tempstdin then
-      local o = {} while true do local d = vp.read(0, 65536) if not d or d == "" then break end o[#o + 1] = d end
-      opt.tempstdin = (envv("TMPDIR") or "/tmp") .. "/GmDsh" .. vp.self() .. "-" .. math.random(1 << 30)
-      -- (a new file of its own, through the policy: never one that is there, nor a link)
-      local fd = R.open(S, opt.tempstdin, "x")
-      if not fd or not vp.write(fd, table.concat(o)) then if fd then vp.close(fd) premove(S, opt.tempstdin) end vp.write(2, who .. ": *** cannot store makefile from stdin to a temporary file.  Stop.\n") return 2 end
-      vp.close(fd)
-      args[#args + 1] = "--temp-stdin=" .. opt.tempstdin end
-    for k, f in ipairs(opt.f) do if f == "-" then opt.f[k] = opt.tempstdin end end end
-  local file = opt.f[1]
-  if file and not vp.stat(file) then vp.write(2, who .. ": " .. file .. ": No such file or directory\n" .. who .. ": *** No rule to make target '" .. file .. "'.  Stop.\n") return 2 end
-  if not file then for _, n in ipairs{"GNUmakefile", "makefile", "Makefile"} do if vp.stat(n) then file = n break end end end
-  -- (one that cannot be read: GNU's words for it)
-  if file then local st = vp.stat(file)
-    if st and st.type == "d" then vp.write(2, who .. ": *** " .. file .. ": Is a directory.  Stop.\n") return 2 end
-    if st and not vp.access(file, "r") then vp.write(2, who .. ": " .. file .. ": Permission denied\n" .. who .. ": *** No rule to make target '" .. file .. "'.  Stop.\n") return 2 end end
-  -- Restart in the caller when assignments need its directory. Otherwise -C has already taken effect.
-  opt.argv = table.move(args, 1, #args, 1, {})
-  if not opt.caller then for _, c in ipairs(opt.cpos or {}) do opt.argv[c[1]] = c[2] .. "." end end
-  -- A standalone binary needs the selector for both recursive make and a restart.
-  if argv.makecmd then
-    opt.argv0, opt.prog = argv[0], argv.makecmd
-    table.insert(opt.argv, 1, "--dialect=make") end
-  S.make = opt opt.owner = vp.self()
-  if file then return {[0] = argv[0], "--dialect", "make", file} end
-  opt.nofile = true
-  return {[0] = argv[0], "--dialect", "make", "-c", ""} end
 
 function M.environment(S, args, sh)
   local DE = R.need("dsh").environment(S, args, sh)
@@ -256,7 +44,7 @@ function M.bind(S, d, E, file, args, embedded)
   elseif S.make then opt = S.make
   else local e opt, e = M.options(args or {}) if not opt then error("make: " .. e, 0) end opt.name = "dsh-make" end
   local env0 = {} for _, kv in ipairs(vp.environ()) do local k, v = match(kv, "^([^=]*)=(.*)$") if k then env0[k] = v end end
-  if not embedded then local ok, e = inherited(env0.MAKEFLAGS, opt) if not ok then vp.write(2, "make: " .. e .. "\n") error({k = "exit", n = 2, err = true}, 0) end end
+  if not embedded then inherited(env0, opt) end
   -- -R means -r too
   if opt.R then opt.r = true end
   local level = embedded and 0 or (math.tointeger(tonumber(env0.MAKELEVEL or "")) or 0)
@@ -287,12 +75,14 @@ function M.bind(S, d, E, file, args, embedded)
   local exportall, exportnames = false, {}
   local cmdline, cmdnames = {}, {}
   for k, v in pairs(env0) do if k ~= "SHELL" and k ~= "MAKEFLAGS" and k ~= "MAKELEVEL" and k ~= "MFLAGS" then vars[k] = {f = "r", v = v, o = "environment"} end end
+  if not embedded and vars.GNUMAKEFLAGS then vars.GNUMAKEFLAGS.v = "" end
   local cwd = vp.getcwd()
   if opt.caller and not cwd then stopmake("cannot determine the working directory") end
   cwd = cwd or "."
   local function simple(name, v, o) vars[name] = {f = "s", v = v, o = o or "file"} end
   simple("MAKELEVEL", tostring(level), "environment") vars.MAKELEVEL.x = false
   simple("SHELL", "/bin/sh") simple(".SHELLFLAGS", "-c", "default") local shellflags0 = vars[".SHELLFLAGS"] simple("MAKE_VERSION", "4.4.1", "default") simple("DIALECTSH_VERSION", R.VERSION, "default") simple(".FEATURES", FEATURES, "default")
+  simple(".LIBPATTERNS", "lib%.so lib%.a", "default")
   simple("MAKEFILE_LIST", "") simple(".DEFAULT_GOAL", "") simple("MAKECMDGOALS", join(opt.goals)) simple(".RECIPEPREFIX", "")
   simple("MAKE_COMMAND", opt.prog or "make", "default")
   if vars.MAKE_RESTARTS then vars.MAKE_RESTARTS.x = false end
@@ -362,13 +152,24 @@ function M.bind(S, d, E, file, args, embedded)
     if not ok then error(v, 0) end
     return v
   end
-  function value(name, ctx)
+  -- Built-in names may legitimately have no value in this invocation.
+  local optional = {}
+  for _, n in ipairs(words([[
+    MAKE_RESTARTS GNUMAKEFLAGS MAKEFLAGS MFLAGS MAKEOVERRIDES -*-command-variables-*-
+    -*-eval-flags-*- .LOADED MAKE_TERMOUT MAKE_TERMERR .DEFAULT SUFFIXES VPATH GPATH
+  ]])) do optional[n] = true end
+  function value(name, ctx, reference)
     for k = #locals, 1, -1 do local fr = locals[k] local v = fr[name] if v ~= nil then return v end
       if fr.call and find(name, "^%d+$") then return "" end end
     if ctx and ctx.auto then local v = AUTO[name] and ctx.auto[name] or (#name == 2 and auto(name, ctx)) if v then return v end end
     -- .VARIABLES: the names of all variables defined now (GNU lists them in its own hash order; here sorted)
     if name == ".VARIABLES" and not vars[name] then local t = {} for k in pairs(vars) do t[#t + 1] = k end table.sort(t) return join(t) end
-    return recordvalue(rec(name, ctx), name, ctx) end
+    local r = rec(name, ctx)
+    if reference and opt.warn and not r and not optional[name] then
+      local prefix = loc.file ~= "" and loc.file .. ":" .. loc.line .. ": " or who .. ": "
+      errw(prefix .. "warning: undefined variable '" .. name .. "'\n")
+    end
+    return recordvalue(r, name, ctx) end
 
   -- functions ---------------------------------------------------------------------------------------------------
   -- split a function's argument text at top-level commas, at most n parts (the last keeps the rest)
@@ -378,43 +179,7 @@ function M.bind(S, d, E, file, args, embedded)
       if c == "(" or c == "{" then depth = depth + 1 elseif c == ")" or c == "}" then depth = depth - 1
       elseif c == "," and depth == 0 and #o < n - 1 then o[#o + 1] = sub(s, a, i - 1) a = i + 1 end end
     o[#o + 1] = sub(s, a) return o end
-  -- a pattern's text before and after its % (post nil when it has none). A backslash quotes a % and a backslash
-  -- quotes the backslash before a %; other backslashes, and anything after the %, stay as written
-  local pcache = {}
-  local function pparse(pat)
-    local c = pcache[pat] if c then return c[1], c[2] end
-    local pre, post, o, i = nil, nil, {}, 1
-    if not find(pat, "\\", 1, true) then pre, post = match(pat, "^(.-)%%(.*)$") pre = pre or pat
-    else
-      while true do local a, b, bs = find(pat, "(\\*)%%", i)
-        if not a then o[#o + 1] = sub(pat, i) break end
-        o[#o + 1] = sub(pat, i, a - 1) o[#o + 1] = string.rep("\\", #bs // 2)
-        if #bs % 2 == 1 then o[#o + 1] = "%" i = b + 1 else post = sub(pat, b + 1) break end end
-      pre = concat(o) end
-    pcache[pat] = {pre, post} return pre, post end
-  -- a pattern with one % -> the stem, or nil
-  local function pmatch(pat, w)
-    local pre, post = pparse(pat)
-    if not post then return w == pre and "" or nil end
-    if #w >= #pre + #post and sub(w, 1, #pre) == pre and sub(w, #w - #post + 1) == post then return sub(w, #pre + 1, #w - #post) end end
-  local function psub(pat, rep, w)
-    local stem = pmatch(pat, w)
-    if not stem then return nil end
-    local _, post = pparse(pat) if not post then return (pparse(rep)) end
-    local rpre, rpost = pparse(rep) if not rpost then return rpre end
-    return rpre .. stem .. rpost end
-  local function patsubst(pat, rep, text)
-    -- a pattern without % replaces whole words and keeps the blanks between them, as GNU does
-    if not find(pat, "%", 1, true) then
-      -- (an empty pattern matches no word)
-      if pat == "" then return text end
-      return (gsub(text, "%S+", function(w) if w == pat then return rep end end)) end
-    local o = {} for _, w in ipairs(words(text)) do o[#o + 1] = psub(pat, rep, w) or w end return join(o) end
-  local function filter(pats, text, keep)
-    local ps = words(pats) local o = {}
-    for _, w in ipairs(words(text)) do local hit = false for _, p in ipairs(ps) do if pmatch(p, w) then hit = true break end end
-      if hit == keep then o[#o + 1] = w end end
-    return join(o) end
+  local pmatch, patsubst, filter, candidates, pparse = patternRules.bind(words, join)
   -- (the innermost variable that has a line: one from the command line or the environment has none)
   local function argstop(m) for k = #expanding, 1, -1 do if expanding[k] then stop(m, expanding[k]) end end stop(m) end
   -- GNU says "invalid" for word and wordlist, "non-numeric" for intcmp, and shows the text as written
@@ -444,6 +209,7 @@ function M.bind(S, d, E, file, args, embedded)
     for k in pairs(removed) do e[k] = false end
     for k, r in pairs(vars) do
       local x = r.x
+      if r.p and ctx and ctx.target then x = false end
       if x == nil then x = exportnames[k] end
       if x == nil then x = exportall and r.o ~= "default" or r.o == "environment" or r.o == "environment override" or r.o == "command line" end
       -- a variable being expanded (its value runs $(shell)) passes on what the environment gave, as GNU
@@ -464,6 +230,7 @@ function M.bind(S, d, E, file, args, embedded)
     return e end
   -- In SHELL, single quotes and backslashes group arguments. Double quotes are literal.
   local function shellwords(sh)
+    if sh == "" then return {} end
     if not find(sh, "[%s'\\]") then return {sh} end
     local argv, word, i = {}, {}, 1
     while i <= #sh do
@@ -482,16 +249,19 @@ function M.bind(S, d, E, file, args, embedded)
     if word[1] then argv[#argv + 1] = concat(word) end
     return argv end
   -- $(SHELL) $(.SHELLFLAGS) text; /bin/sh is dialectsh's own sh
-  local function shellargv(text, ctx)
+  local function shellargv(text, ctx, ignore)
     local argv = shellwords(value("SHELL", ctx)) local flags = value(".SHELLFLAGS", ctx)
+    if ignore and flags == "-ec" and rec(".SHELLFLAGS", ctx) == shellflags0 then flags = "-c" end
     local sh = argv[1] or ""
     local own = sh == "/bin/sh" or sh == "sh" or sh == "/usr/bin/sh"
     argv[1] = own and "sh" or sh
-    for _, f in ipairs(words(flags)) do argv[#argv + 1] = f end argv[#argv + 1] = text
+    for _, f in ipairs(shellwords(flags)) do argv[#argv + 1] = f end argv[#argv + 1] = text
     -- $0 is the shell's name as make ran it
     if own and argv[#argv - 1] and find(argv[#argv - 1], "^%-%a*c$") then argv[#argv + 1] = sh end
     return argv end
-  local function shellcmd(text, ctx) return E.sh.cmd(table.unpack(shellargv(text, ctx))):env(shellenv(ctx)) end
+  local function shellcmd(text, ctx, ignore)
+    return E.sh.cmd(table.unpack(shellargv(text, ctx, ignore))):env(shellenv(ctx))
+  end
   local FN = {}
   local function ex(s, ctx) return expand(s, ctx) end
   FN.subst = function(a, ctx) a = split(a, 3) local f, t, s = ex(a[1], ctx), ex(a[2] or "", ctx), ex(a[3] or "", ctx)
@@ -613,6 +383,7 @@ function M.bind(S, d, E, file, args, embedded)
     if not op then stop("file: invalid file operation: " .. spec) end
     if name == "" then stop("file: missing filename") end
     if op == "<" then
+      if a[2] then stop("file: too many arguments") end
       local t, e, reading, no = R.source(S, name)
       if no == 2 then return "" end
       if not t then stop((reading and "read: " or "open: ") .. name .. ": " .. tostring(e)) end
@@ -644,11 +415,11 @@ function M.bind(S, d, E, file, args, embedded)
     if c and find(inner, "$", 1, true) then local depth = 0 c = nil
       for k = 1, #inner do local ch = sub(inner, k, k) if ch == "(" or ch == "{" then depth = depth + 1 elseif ch == ")" or ch == "}" then depth = depth - 1 elseif ch == ":" and depth == 0 then c = k break end end end
     if c then local eq = find(inner, "=", c + 1, true)
-      if eq then local v = value(expand(sub(inner, 1, c - 1), ctx), ctx)
+      if eq then local v = value(expand(sub(inner, 1, c - 1), ctx), ctx, true)
         local p, r = expand(sub(inner, c + 1, eq - 1), ctx), expand(sub(inner, eq + 1), ctx)
         if not find(p, "%", 1, true) then p, r = "%" .. p, "%" .. r end
         return patsubst(p, r, v) end end
-    return value(expand(inner, ctx), ctx) end
+    return value(expand(inner, ctx), ctx, true) end
   function expand(s, ctx)
     if not find(s, "$", 1, true) then return s end
     local o, i, n = {}, 1, #s
@@ -665,7 +436,7 @@ function M.bind(S, d, E, file, args, embedded)
         o[#o + 1] = ref(sub(s, a + 2, j - 1), ctx) i = j + 1
       elseif c == "$" then o[#o + 1] = "$" i = a + 2
       elseif c == "" then i = a + 1
-      else o[#o + 1] = value(c, ctx) i = a + 2 end
+      else o[#o + 1] = value(c, ctx, true) i = a + 2 end
     end
     return concat(o) end
 
@@ -685,6 +456,7 @@ function M.bind(S, d, E, file, args, embedded)
     local l = special[kind] if l[n] then return true end
     for p in pairs(l) do if find(p, "%", 1, true) and pmatch(p, n) then return true end end
     return false end
+  local notintermediateall
   local silentall2, ignoreall2, oneshell, notparallel, deleteonerror, posix, secondaryall
   -- .NOTPARALLEL: t: the prerequisites of t are made one after another
   local serial = {}
@@ -694,7 +466,7 @@ function M.bind(S, d, E, file, args, embedded)
   -- {pattern, {dirs}}
   local vpaths = {}
   -- the makefiles read and included, in order: {name, line, file, optional, missing}
-  local mkfiles = {file ~= "" and {name = filename(file)} or nil}
+  local mkfiles, preloading = {}, false
   -- the recipe the next recipe line goes to
   local cur = nil
   local conds = {}
@@ -712,6 +484,10 @@ function M.bind(S, d, E, file, args, embedded)
   local function guard(f) return function(...) if active() then return f(...) end end end
   -- export (true) or unexport (false) given with an assignment, or nil
   local function xflag(flags) if find(flags, "x", 1, true) then return true elseif find(flags, "u", 1, true) then return false end end
+  function m.extra(l, directive)
+    at(l)
+    errw(where() .. "extraneous text after '" .. directive .. "' directive\n")
+  end
   function m.err(l, msg) at(l) stop(msg) end
   function m.set(l, name, op, val, flags)
     at(l) cur = nil
@@ -728,21 +504,32 @@ function M.bind(S, d, E, file, args, embedded)
     local xf = xflag(flags)
     -- (private, once given, stays with the variable; like export it marks a variable the line does not change)
     local pf = find(flags, "p", 1, true) and true or nil
+    -- Immediate assignments run for their side effects even when a stronger definition wins.
+    local immediate
+    if op == "!=" then
+      local res = shellcmd(expand(val)):result()
+      if res.stderr ~= "" then errw(res.stderr) end
+      simple(".SHELLSTATUS", tostring(res.status or 0))
+      immediate = fold(res.stdout)
+    elseif op == ":=" or op == "::=" or op == ":::=" then
+      immediate = expand(val)
+    end
     if r and not over and (r.o == "command line" or r.o == "override" or (r.o == "environment override")) then
       if xf ~= nil then r.x = xf end r.p = r.p or pf return end
     local o = over and "override" or "file"
     local nr
     if op == "?=" then if r then if xf ~= nil then r.x = xf end r.p = r.p or pf return end nr = {f = "r", v = val, o = o}
     elseif op == "=" then nr = {f = "r", v = val, o = o}
-    elseif op == ":=" or op == "::=" then nr = {f = "s", v = expand(val), o = o}
-    elseif op == ":::=" then nr = {f = "r", v = (gsub(expand(val), "%$", "$$")), o = o}
-    elseif op == "!=" then local res = shellcmd(expand(val)):result() if res.stderr ~= "" then errw(res.stderr) end
-      -- (one newline at the end goes, unlike $(shell); a carriage return before a newline too)
-      simple(".SHELLSTATUS", tostring(res.status or 0)) nr = {f = "r", v = (fold(res.stdout)), o = o}
+    elseif op == ":=" or op == "::=" then nr = {f = "s", v = immediate, o = o}
+    elseif op == ":::=" then nr = {f = "r", v = (gsub(immediate, "%$", "$$")), o = o}
+    elseif op == "!=" then nr = {f = "r", v = immediate, o = o}
     elseif op == "+=" then
       if not r then nr = {f = "r", v = val, o = o}
-      elseif r.f == "s" then local x = expand(val) nr = {f = "s", v = r.v == "" and x or r.v .. " " .. x, o = r.o == "default" and o or (r.o:find("^environment") and o or r.o)}
-      else nr = {f = "r", v = r.v == "" and val or r.v .. " " .. val, o = r.o == "default" and o or (r.o:find("^environment") and o or r.o)} end
+      else
+        local x = r.f == "s" and expand(val) or val
+        local sep = x ~= "" and r.v ~= "" and " " or ""
+        nr = {f = r.f, v = r.v .. sep .. x, o = (r.o == "default" or r.o:find("^environment")) and o or r.o}
+      end
       if r and r.o == "environment" then nr.o = o end
       -- (override +=: the value is an override's from then on)
       if over then nr.o = "override" end
@@ -757,6 +544,7 @@ function M.bind(S, d, E, file, args, embedded)
     vars[name] = nr
     if name == "MAKEFLAGS" and M.reflags then M.reflags(nr) end end
   function m.undefine(l, name, flags) at(l) cur = nil name = trim(expand(name))
+    if name == "" then stop("empty variable name") end
     local r = vars[name]
     if r and opt.e and r.o == "environment" then r.o = "environment override" end
     if r and (r.o == "command line" or r.o == "override" or r.o == "environment override") and not find(flags, "o", 1, true) then return end
@@ -774,12 +562,7 @@ function M.bind(S, d, E, file, args, embedded)
     if not w[2] then local keep = {} for _, v in ipairs(vpaths) do if v[1] ~= w[1] then keep[#keep + 1] = v end end vpaths = keep return end
     local dirs = {} for k = 2, #w do for dd in w[k]:gmatch("[^:]+") do dirs[#dirs + 1] = dd end end
     vpaths[#vpaths + 1] = {w[1], dirs} end
-  -- a source file by vpath (VPATH, then vpath patterns, as GNU make: patterns first)
-  local function vsearch(name)
-    if sub(name, 1, 1) == "/" then return nil end
-    for _, v in ipairs(vpaths) do if pmatch(v[1], name) then for _, dd in ipairs(v[2]) do local p = dd .. "/" .. name if vp.stat(p) then return p end end end end
-    local vv = vars.VPATH and value("VPATH") or ""
-    for dd in vv:gmatch("[^%s:]+") do local p = dd .. "/" .. name if vp.stat(p) then return p end end end
+  local vsearch = patternRules.directory_search(vp, words, pmatch, value, who, errw, files, function() return vpaths end)
 
   -- Expand each wildcard word separately: a word with no matches keeps its literal name.
   local function hasglob(w) return find(w, "*", 1, true) or find(w, "?", 1, true) or find(w, "[", 1, true) end
@@ -792,7 +575,8 @@ function M.bind(S, d, E, file, args, embedded)
   -- set below
   local readfile
   -- Count only active includes. A guarded include can revisit a file before it returns.
-  local includes = {}
+  local includes, dirs = {}, M.includedirs(opt)
+  simple(".INCLUDE_DIRS", join(dirs), "default")
   function m.include(l, list, optional) at(l) cur = nil
     -- Expand the whole directive before reading any file, which may change the filesystem.
     local files = {}
@@ -800,8 +584,6 @@ function M.bind(S, d, E, file, args, embedded)
     for _, f in ipairs(files) do
       local path = f
       if not vp.stat(path) and sub(f, 1, 1) ~= "/" then
-        -- (-I- drops the directories named before it)
-        local dirs = {} for _, dd in ipairs(opt.I) do if dd == "-" then dirs = {} else dirs[#dirs + 1] = dd end end
         for _, dd in ipairs(dirs) do if vp.stat(dd .. "/" .. f) then path = dd .. "/" .. f break end end end
       -- found in an -I directory, it goes by that path (a rule for its bare name does not remake it)
       local shown = f if vp.stat(path) then f = path end
@@ -831,7 +613,7 @@ function M.bind(S, d, E, file, args, embedded)
     local after, before
     local function list(s, prior) local o = {}
       local effective = before
-      for w in (expanded and s or expand(s)):gmatch("%S+") do
+      for w in M.rulewords(expanded and s or expand(s)) do
         if w == ".WAIT" then before = prior and waitdeps(prior, o) or waitdeps(o)
         else
           local first = #o + 1
@@ -847,8 +629,12 @@ function M.bind(S, d, E, file, args, embedded)
     return normal, list(order, normal), after end
   -- Expand the names on both sides of a pattern rule's barriers with the same stem.
   local function stemdeps(normal, order, waits, stem, dir)
-    local repl = gsub(stem, "%%", "%%%%")
-    local function names(p) return globnames((find(p, "%", 1, true) and dir or "") .. gsub(p, "%%", repl, 1)) end
+    local function names(p)
+      local pre, post = pparse(p)
+      local name = post and dir .. pre .. stem .. post or pre
+      if name == "" then return {} end
+      return globnames(name)
+    end
     local function list(ps)
       local o = {}
       for _, p in ipairs(ps) do for _, n in ipairs(names(p)) do o[#o + 1] = n end end
@@ -862,15 +648,25 @@ function M.bind(S, d, E, file, args, embedded)
     return list(normal), list(order), after end
   local SPECIAL = {[".PHONY"] = "phony", [".SILENT"] = "silent", [".IGNORE"] = "ignore", [".PRECIOUS"] = "precious", [".SECONDARY"] = "secondary",
     [".INTERMEDIATE"] = "intermediate", [".NOTINTERMEDIATE"] = "notintermediate"}
+  local building
+  local groupedRecipes = {}
   local function addrule(l, ts, dc, normal, order, recipe, staticpat, sx, grouped, waits)
     local rc = {lines = {}, has = recipe ~= nil, file = loc.file, line = l}
-    if grouped and #ts > 1 then rc.grouped = table.move(ts, 1, #ts, 1, {}) end
+    if grouped then
+      rc.grouped = ts
+      groupedRecipes[#groupedRecipes + 1] = rc
+    end
     if recipe then rc.lines[1] = {text = recipe, line = l, file = loc.file} end
     cur = rc
     for _, t in ipairs(ts) do
       local sp = SPECIAL[t]
       if sp then cur = nil
-        if #normal == 0 and (sp == "silent" or sp == "ignore" or sp == "secondary") then if sp == "silent" then silentall2 = true elseif sp == "ignore" then ignoreall2 = true else secondaryall = true end end
+        if #normal == 0 then
+          if sp == "silent" then silentall2 = true
+          elseif sp == "ignore" then ignoreall2 = true
+          elseif sp == "secondary" then secondaryall = true
+          elseif sp == "notintermediate" then notintermediateall = true end
+        end
         for _, p in ipairs(normal) do special[sp][p] = true end
       elseif t == ".SUFFIXES" then cur = nil if #normal == 0 then suffixes = {} else for _, p in ipairs(normal) do suffixes[#suffixes + 1] = p end end
       elseif t == ".DEFAULT" then defaultrule = rc
@@ -879,7 +675,11 @@ function M.bind(S, d, E, file, args, embedded)
       elseif t == ".DELETE_ON_ERROR" then deleteonerror = true cur = nil
       elseif t == ".POSIX" then posix = true cur = nil
         -- POSIX's defaults where make's own still stand: c99 -O1, fort77 -O1, and a shell that stops at an error
-        for k, v in pairs({CC = "c99", CFLAGS = "-O1", FC = "fort77", FFLAGS = "-O1"}) do local r = vars[k] if not r or r.o == "default" then vars[k] = {f = "r", v = v, o = "default"} end end
+        local defaults = {CC = "c99", CFLAGS = "-O1", FC = "fort77", FFLAGS = "-O1", SCCSGETFLAGS = "-s"}
+        for k, v in pairs(defaults) do
+          local r = vars[k]
+          if not r or r.o == "default" then vars[k] = {f = "r", v = v, o = "default"} end
+        end
         if vars[".SHELLFLAGS"] == shellflags0 then vars[".SHELLFLAGS"] = {f = "s", v = "-ec", o = "default"} shellflags0 = vars[".SHELLFLAGS"] end
       elseif t == ".EXPORT_ALL_VARIABLES" then exportall = true cur = nil
       elseif t == ".SECONDEXPANSION" then secondexp = true cur = nil
@@ -904,31 +704,43 @@ function M.bind(S, d, E, file, args, embedded)
           else ps, ords, barriers = stemdeps(staticpat[2], order, waits, stem, "") end
           F.stem = stem end
         local r = {prereqs = ps, order = ords, recipe = rc, line = l, file = loc.file, dc = dc, sx = sx, static = staticpat and staticpat[1], waits = barriers}
+        if staticpat then r.stem = F.stem end
         F.rules[#F.rules + 1] = r
         if sx then F.sx = true end
         for _, p in ipairs(ps) do file_(p).mentioned = true end
         for _, p in ipairs(ords) do file_(p).mentioned = true end
-        if vars[".DEFAULT_GOAL"].v == "" and (sub(t, 1, 1) ~= "." or find(t, "/", 1, true)) then
+        if not preloading and vars[".DEFAULT_GOAL"].v == "" and (sub(t, 1, 1) ~= "." or find(t, "/", 1, true)) then
           vars[".DEFAULT_GOAL"] = {f = "s", v = t, o = "file"} end
-        if sub(t, 1, 1) == "." and not find(t, "/", 1, true) and #ps == 0 then suffixrules[t] = r end
+        if sub(t, 1, 1) == "." and not find(t, "/", 1, true) then suffixrules[t] = r end
       end end end
   function m.rule(l, targets, dc, after, recipe, expanded)
+    if building then stop("prerequisites cannot be defined in recipes") end
     at(l)
-    local ts = filenames(expanded and targets or expand(targets))
+    local ts = {}
+    local names, extra = M.rulecolon(expanded and targets or expand(targets))
+    for w in M.rulewords(names) do
+      for _, n in ipairs(globnames(w)) do ts[#ts + 1] = n end
+    end
     -- grouped targets: a b &: c
     local grouped = false
     if ts[#ts] == "&" then ts[#ts] = nil grouped = true elseif ts[1] and sub(ts[#ts], -1) == "&" then ts[#ts] = sub(ts[#ts], 1, -2) grouped = true end
     -- a static pattern rule: targets: target-pattern: prereq-patterns; the second colon may come from a variable
     if not expanded then after, expanded = expand(after), true end
-    local c2 = find(after, ":", 1, true)
-    if c2 then
-      local tp = filename(trim(sub(after, 1, c2 - 1)))
-      local normal, order, waits = prereqs(sub(after, c2 + 1), expanded)
+    if extra then after = extra .. ":" .. after end
+    local rest
+    after, rest = M.rulecolon(after)
+    if rest then
+      local tp = filename(trim(after))
+      local normal, order, waits = prereqs(rest, expanded)
       if #ts == 0 then cur = {lines = {}} return end
       if find(tp, "%s") then stop("multiple target patterns") end
-      if not find(tp, "%", 1, true) then stop("target pattern contains no '%'") end
-      for _, t in ipairs(ts) do if find(t, "%", 1, true) then stop("mixed implicit and static pattern rules") end end
-      if secondexp then addrule(l, ts, dc, {}, {}, recipe, {tp, {}}, sub(after, c2 + 1)) return end
+      if not select(2, pparse(tp)) then stop("target pattern contains no '%'") end
+      for k, t in ipairs(ts) do
+        local literal, post = pparse(t)
+        if post then stop("mixed implicit and static pattern rules") end
+        ts[k] = literal
+      end
+      if secondexp then addrule(l, ts, dc, {}, {}, recipe, {tp, {}}, rest) return end
       addrule(l, ts, dc, {}, order, recipe, {tp, normal}, nil, nil, waits) return end
     if #ts == 0 then cur = {lines = {}} return end
     -- special targets (.PHONY: …) take their prerequisites at once, second expansion or not
@@ -938,6 +750,7 @@ function M.bind(S, d, E, file, args, embedded)
   -- A literal empty declaration contributes membership and colon kind, but no
   -- prerequisites. Materialize its rule only if a recipe follows it.
   function m.literal(text)
+    if building then stop("prerequisites cannot be defined in recipes") end
     -- Keep byte offsets stable when folding continuations. Source lines are
     -- counted only for a materialized rule, a diagnostic, or the final recipe.
     local folded = gsub(text, "\\\n", "  ")
@@ -953,7 +766,7 @@ function M.bind(S, d, E, file, args, embedded)
         local F = files[name] or file_(name)
         if F.kind == "::" then at(lineat(pos)) stop("target file '" .. name .. "' has both : and :: entries") end
         if not F.kind then F.kind = ":" F.target = true F.mentioned = true end
-        if vars[".DEFAULT_GOAL"].v == "" then vars[".DEFAULT_GOAL"] = {f = "s", v = name, o = "file"} end
+        if not preloading and vars[".DEFAULT_GOAL"].v == "" then vars[".DEFAULT_GOAL"] = {f = "s", v = name, o = "file"} end
         pending, pendingpos = name, pos
       else
         m.rule(lineat(pos), name, false, after)
@@ -964,7 +777,7 @@ function M.bind(S, d, E, file, args, embedded)
   end
   function m.tvar(l, targets, name, op, val, flags)
     at(l) cur = nil
-    name = trim(expand(name))
+    local rawname = name
     if op == ":::=" then stop("unsupported: ':::=' in a target-specific variable") end
     local over, xf, pf = find(flags, "o", 1, true) ~= nil, xflag(flags), find(flags, "p", 1, true) ~= nil
     for _, t in ipairs(filenames(expand(targets))) do
@@ -972,14 +785,16 @@ function M.bind(S, d, E, file, args, embedded)
       local pattern = find(t, "%", 1, true) ~= nil
       if pattern then
         tv = ptvmap[t]
-        if not tv then tv = {} ptvmap[t] = tv ptv[#ptv + 1] = {pat = t, tv = tv} end
+        if not tv then tv = {} ptvmap[t] = tv end
       else tv = file_(t).tv end
+      local ctx = {tv = {}, cache = {}}
+      if not pattern then for n, e in pairs(tv) do ctx.tv[n] = {e} end end
+      local name = trim(expand(rawname, ctx))
+      if name == "" then stop("empty variable name") end
       local r, g = tv[name], vars[name]
       if op == "?=" and not r and g then
         if pf then g.p = true end if xf ~= nil then g.x = xf end
       else
-        local ctx = {tv = {}, cache = {}}
-        if not pattern then for n, e in pairs(tv) do ctx.tv[n] = {e} end end
         -- A replacing assignment ends inherited appending, even if its origin
         -- keeps the earlier text in this scope.
         if r and op ~= "+=" and op ~= "?=" then r.append = nil end
@@ -995,6 +810,8 @@ function M.bind(S, d, E, file, args, embedded)
           local late = r.late and table.move(r.late, 1, #r.late, 1, {}) or {}
           late[#late + 1] = val
           nr = {f = "s", v = r.v, o = r.o, late = late}
+        elseif op == "+=" and pattern then
+          nr = {f = "r", v = val, append = true}
         elseif op == "+=" then
           local v = r and r.f == "s" and expand(val, ctx) or val
           nr = {f = r and r.f or "r", v = r and r.v ~= "" and r.v .. " " .. v or v,
@@ -1008,6 +825,10 @@ function M.bind(S, d, E, file, args, embedded)
         if xf ~= nil then nr.x = xf end
         nr.private = pf or r and r.private
         tv[name] = nr
+        if pattern and nr ~= r then
+          nr.conditional = op == "?="
+          ptv[#ptv + 1] = {pat = t, name = name, record = nr}
+        end
       end
     end
   end
@@ -1029,7 +850,7 @@ function M.bind(S, d, E, file, args, embedded)
     if alt then return alt() end
     if find(text, "^%s*#") or not find(text, "%S") then return end
     at(l) stop("recipe commences before first target") end
-  for _, k in ipairs{"set", "undefine", "export", "vpath", "include", "rule", "literal", "tvar", "line", "T", "err"} do m[k] = guard(m[k]) end
+  for _, k in ipairs{"set", "undefine", "export", "vpath", "include", "rule", "literal", "tvar", "line", "T", "extra", "err"} do m[k] = guard(m[k]) end
 
   -- run compiled make text with these reader functions; main() of an included file or eval does nothing
   local function runcode(code, name)
@@ -1073,10 +894,29 @@ function M.bind(S, d, E, file, args, embedded)
   if not cmdline.CURDIR then simple("CURDIR", cwd) end
   if not opt.R then for k, v in pairs(DEFAULTS) do
     if not vars[k] then vars[k] = {f = "r", v = v, o = "default"} end end end
-  if file ~= "" then vars.MAKEFILE_LIST.v = file end
   for _, t in ipairs(opt.eval) do loc.line = 0 local ok, e = pcall(evaltext, t)
     -- (a --eval text that stops make: its message is out, the run ends with status 2)
     if not ok then if failed_(e) and not embedded then error({k = "exit", n = 2, err = true}, 0) end error(e, 0) end end
+
+  -- MAKEFILES and their nested includes supply definitions but no implicit default goal.
+  if not embedded and vars.MAKEFILES then
+    preloading = true
+    local ok, e = pcall(m.include, 0, "$(MAKEFILES)", true)
+    preloading, cur = false, nil
+    if not ok then
+      if failed_(e) then error({k = "exit", n = 2, err = true}, 0) end
+      error(e, 0)
+    end
+  end
+  if file ~= "" then
+    mkfiles[#mkfiles + 1] = {name = file}
+    local ml = vars.MAKEFILE_LIST
+    ml.v = ml.v == "" and file or ml.v .. " " .. file
+  elseif opt.nofile then
+    for _, name in ipairs{"GNUmakefile", "makefile", "Makefile"} do
+      mkfiles[#mkfiles + 1] = {name = name, missing = true, optional = true}
+    end
+  end
 
   -- after reading -----------------------------------------------------------------------------------------------
   -- ".c.o" -> ".c", ".o"; ".c" -> ".c", ""
@@ -1088,23 +928,34 @@ function M.bind(S, d, E, file, args, embedded)
   local implicit = {}
   -- set below: the variables in effect for a target
   local context
-  -- the second expansion of a pattern or static pattern rule's prerequisites -> normal and order-only lists. As GNU:
-  -- each word's first % becomes the stem before expanding ($* is the stem with its directory), and the words a part
-  -- with a % expands to get the target's directory
-  local function sxprereqs(text, name, stem, dir)
-    local segs, cur, depth = {}, nil, 0
-    local st = gsub(stem, "%%", "%%%%")
-    for w in text:gmatch("%S+") do
-      local had = find(w, "%", 1, true) ~= nil
-      if had then w = gsub(w, "%%", st, 1) end
-      if cur then cur.t = cur.t .. " " .. w cur.pct = cur.pct or had else cur = {t = w, pct = had} end
-      local _, o = gsub(w, "[({]", "") local _, c = gsub(w, "[)}]", "") depth = depth + o - c
-      if depth <= 0 then segs[#segs + 1] = cur cur = nil depth = 0 end end
-    if cur then segs[#segs + 1] = cur end
-    local ctx = context(name, files[name], {["@"] = name, ["*"] = dir .. stem, ["<"] = "", ["^"] = "", ["+"] = "", ["?"] = "", ["|"] = "", ["%"] = ""})
+  local function secondaryContext(name, F, stem, all, orders)
+    local function unique(list)
+      local result, seen = {}, {}
+      for _, p in ipairs(list) do
+        if not seen[p] then
+          result[#result + 1] = p
+          seen[p] = true
+        end
+      end
+      return join(result)
+    end
+    return context(name, F, {
+      ["@"] = name, ["*"] = stem, ["<"] = all[1] or "", ["^"] = unique(all),
+      ["+"] = join(all), ["?"] = "", ["|"] = unique(orders), ["%"] = "",
+    })
+  end
+
+  local function sxprereqs(text, name, stem, dir, ctx)
+    local segs = patternRules.segments(text, stem)
+    if not ctx then
+      local F = files[name]
+      ctx = secondaryContext(name, F, dir .. stem, F and F.prereqs or {}, F and F.order or {})
+    end
     local normal, order, bar, before, waits = {}, {}, false
     for _, sg in ipairs(segs) do
-      for _, w in ipairs(words(expand(sg.t, ctx))) do
+      local expanded = expand(sg.t, ctx)
+      if not bar then expanded = gsub(expanded, "|", " | ", 1) end
+      for _, w in ipairs(words(expanded)) do
         local l = bar and order or normal
         if w == "|" then bar, before = true, nil
         elseif w == ".WAIT" then before = waitdeps(normal, order)
@@ -1116,16 +967,21 @@ function M.bind(S, d, E, file, args, embedded)
   local function prepare(F)
     if F.prereqs then return end
     if F.sx then
-      local name, all = F.name, {}
+      local name, all, orders = F.name, {}, {}
       for _, r in ipairs(F.rules) do
         if r.sx then
-          local uniq, seen = {}, {} for _, p in ipairs(all) do if not seen[p] then seen[p] = true uniq[#uniq + 1] = p end end
-          local ctx = context(name, F, {["@"] = name, ["*"] = F.stem or "", ["<"] = all[1] or "", ["^"] = join(uniq), ["+"] = join(all), ["?"] = "", ["|"] = "", ["%"] = ""})
-          if r.static then r.prereqs, r.order, r.waits = sxprereqs(r.sx, name, F.stem or "", "")
+          local stem = r.stem or ""
+          local ctx = secondaryContext(name, F, stem, all, orders)
+          if r.static then r.prereqs, r.order, r.waits = sxprereqs(r.sx, name, stem, "", ctx)
           else r.prereqs, r.order, r.waits = prereqs(expand(r.sx, ctx), true) end
           for _, p in ipairs(r.prereqs) do file_(p).mentioned = true end
           for _, p in ipairs(r.order) do file_(p).mentioned = true end end
-        for _, p in ipairs(r.prereqs) do all[#all + 1] = p end end end
+        if not F.dc then
+          for _, p in ipairs(r.prereqs) do all[#all + 1] = p end
+          for _, p in ipairs(r.order) do orders[#orders + 1] = p end
+        end
+      end
+    end
     local rr, ps, ords = F.recipe, {}, {}
     if rr then for _, p in ipairs(rr.prereqs) do ps[#ps + 1] = p end end
     for _, r in ipairs(F.rules) do
@@ -1133,6 +989,19 @@ function M.bind(S, d, E, file, args, embedded)
       if not F.dc then for _, p in ipairs(r.order) do ords[#ords + 1] = p end end end
     F.prereqs, F.order = ps, ords end
   local function finish()
+    for _, rc in ipairs(groupedRecipes) do
+      if not rc.has then stop("grouped targets must provide a recipe", rc) end
+    end
+    if notintermediateall and secondaryall then
+      stopmake(".NOTINTERMEDIATE and .SECONDARY are mutually exclusive")
+    end
+    for name in pairs(special.notintermediate) do
+      for _, kind in ipairs{"intermediate", "secondary"} do
+        if special[kind][name] then
+          stopmake(name .. " cannot be both .NOTINTERMEDIATE and ." .. string.upper(kind))
+        end
+      end
+    end
     -- -R (also from MAKEFLAGS in the makefile) means -r too, and drops the built-in variables
     if opt.R and not embedded then
       for k in pairs(DEFAULTS) do local r = vars[k] if r and r.o == "default" then vars[k] = nil end end
@@ -1144,13 +1013,24 @@ function M.bind(S, d, E, file, args, embedded)
     -- suffix rules the makefile wrote, then the built-in ones
     local pos = {} for k, s in ipairs(suffixes) do pos[s] = pos[s] or k end
     local user = {}
-    for name, r in pairs(suffixrules) do local from, to = suffixsplit(name)
-      if from then user[#user + 1] = {from = from, to = to, recipe = r.recipe, line = r.line, name = name} files[name] = nil end end
+    for name, r in pairs(suffixrules) do
+      local from, to = suffixsplit(name)
+      local deps = r.prereqs[1] or r.order[1]
+      if from and deps and posix then
+        suffixrules[name] = nil
+      elseif from then
+        if deps then
+          errw(r.file .. ":" .. r.line .. ": warning: ignoring prerequisites on suffix rule definition\n")
+        else
+          files[name] = nil
+        end
+        user[#user + 1] = {from = from, to = to, recipe = r.recipe, line = r.line, name = name}
+      end
+    end
     table.sort(user, function(a, b) if a.line ~= b.line then return a.line < b.line end return a.name < b.name end)
     for _, u in ipairs(user) do implicit[#implicit + 1] = {tp = "%" .. u.to, prereqs = {"%" .. u.from}, order = {}, recipe = u.recipe, suffix = true, line = u.line} end
     if not opt.r then
-      local b = {} for k, x in ipairs(BUILTIN) do if pos[x[1]] and (x[2] == "" or pos[x[2]]) and not suffixrules[x[1] .. x[2]] then b[#b + 1] = {x, k} end end
-      table.sort(b, function(p, q) if pos[p[1][1]] ~= pos[q[1][1]] then return pos[p[1][1]] < pos[q[1][1]] end return p[2] < q[2] end)
+      local b = database.rules(pos, suffixrules, patterns)
       for _, y in ipairs(b) do local x = y[1] local lines = {} for k = 3, #x do lines[#lines + 1] = {text = x[k], line = 0, file = "builtin"} end
         implicit[#implicit + 1] = {tp = "%" .. x[2], prereqs = {"%" .. x[1]}, order = {}, recipe = {lines = lines, has = true}, builtin = true, suffix = true} end end
     -- one recipe per target; the last one wins, with GNU's warnings
@@ -1175,41 +1055,10 @@ function M.bind(S, d, E, file, args, embedded)
   local function named(n) local F = files[n] return F and F.named end
   -- a file made through an implicit rule that may be deleted at the end
   local function mayinter(p)
+    if notintermediateall then return false end
     return not ought(p) and not named(p) and not special.secondary[p] and not marked("precious", p) and not marked("notintermediate", p) end
-  local search
-  -- the rule for name: {rule, stem, prereqs, order, inter = {names made through another rule}} or nil
-  function search(name, depth, nomatchall)
-    local dir, base = match(name, "^(.*/)([^/]*)$") if not dir then dir, base = "", name end
-    local cands = {}
-    for k, r in ipairs(implicit) do
-      if r.recipe.has then
-        local slash = find(r.tp, "/", 1, true)
-        local stem = pmatch(r.tp, slash and name or base)
-        -- (the stem of an implicit rule, with its directory, is never empty; a nonterminal match-anything rule makes no intermediate, GNU)
-        if stem and (stem ~= "" or not slash and dir ~= "") and not (r.tp == "%" and nomatchall and not r.terminal) then cands[#cands + 1] = {r = r, stem = stem, k = k, dir = slash and "" or dir} end end end
-    -- (a rule other than a match-anything one matched: the nonterminal match-anything ones are out, GNU)
-    local specific = false for _, c in ipairs(cands) do if c.r.tp ~= "%" then specific = true break end end
-    if specific then for k = #cands, 1, -1 do if cands[k].r.tp == "%" and not cands[k].r.terminal then table.remove(cands, k) end end end
-    -- shortest stem first, a slashless pattern's stem with the directory it was matched without (GNU: build/%.o's foo
-    -- before %.o's build/foo)
-    table.sort(cands, function(a, b) local la, lb = #a.dir + #a.stem, #b.dir + #b.stem if la ~= lb then return la < lb end return a.k < b.k end)
-    local function deps(c)
-      if c.r.sx then return sxprereqs(c.r.sx, name, c.stem, c.dir) end
-      return stemdeps(c.r.prereqs, c.r.order, c.r.waits, c.stem, c.dir) end
-    -- (order-only prerequisites too must exist or be makeable, GNU)
-    local function there(p) return exists(p) or ought(p) or vsearch(p) end
-    for _, c in ipairs(cands) do
-      local ps, ords, waits = deps(c) local ok = true
-      for _, p in ipairs(ps) do if not there(p) then ok = false break end end
-      if ok then for _, p in ipairs(ords) do if not there(p) then ok = false break end end end
-      if ok then return {r = c.r, stem = c.dir .. c.stem, base = c.stem, dir = c.dir, prereqs = ps, order = ords, waits = waits, inter = {}} end end
-    if depth >= 4 then return nil end
-    for _, c in ipairs(cands) do if not c.r.terminal then -- (a terminal rule's prerequisites are never made by implicit rules)
-      local ps, ords, waits = deps(c) local ok, inter = true, {}
-      for _, p in ipairs(ps) do if not there(p) then
-          if p == name or not search(p, depth + 1, true) then ok = false break end inter[#inter + 1] = p end end
-      if ok then for _, p in ipairs(ords) do if not there(p) and (p == name or not search(p, depth + 1, true)) then ok = false break end end end
-      if ok then return {r = c.r, stem = c.dir .. c.stem, base = c.stem, dir = c.dir, prereqs = ps, order = ords, waits = waits, inter = inter} end end end end
+  local search = patternRules.implicit_search(implicit, candidates, stemdeps, sxprereqs,
+    exists, special, ought, vsearch, files)
 
   -- tasks -------------------------------------------------------------------------------------------------------
   -- name -> true when its recipe ran (or would, under -n)
@@ -1221,7 +1070,7 @@ function M.bind(S, d, E, file, args, embedded)
   -- the group task of a pattern rule -> the members asked for so far
   local groupasked = {}
   -- the group task -> the member that made it (what its prerequisites are needed by)
-  local groupof = {}
+  local groupof, membergroup = {}, {}
   -- the group task -> true once its recipe ran; a function that runs it for a member
   local groupran, grouprun = {}, {}
   -- recipes run so far
@@ -1230,8 +1079,16 @@ function M.bind(S, d, E, file, args, embedded)
   local lined = {}
   -- made through a chain, removed at the end
   local intermediates = {}
-  local function pathof(n) if exists(n) then return n end return vsearch(n) or n end
-  local function mtime(n) local st = vp.stat(pathof(n)) return st and st.mtime end
+  local rebuilt = {}
+  local function pathof(n) if rebuilt[n] or exists(n) then return n end return vsearch(n) or n end
+  local assumed, remaking = {}, false
+  for _, n in ipairs(opt.W) do assumed[filename(n)] = true end
+  local function mtime(n)
+    local path = pathof(n)
+    if assumed[filename(path)] and not (remaking and env0.MAKE_RESTARTS) then return math.huge end
+    local st = vp.stat(path)
+    return st and st.mtime
+  end
   -- the targets whose variables this one inherits, outermost first
   local function chain(name)
     local c, seen, n = {}, {}, name
@@ -1251,7 +1108,15 @@ function M.bind(S, d, E, file, args, embedded)
           local l = tv[n] or {} tv[n] = l l[#l + 1] = e
         end end
       end
-      for _, h in ipairs(hits) do add(h.p.tv) end
+      -- Equal specificity keeps declaration order, even for interleaved patterns.
+      local matched = {}
+      for _, h in ipairs(hits) do
+        local n, e = h.p.name, h.p.record
+        if not (e.conditional and matched[n]) then
+          matched[n] = true
+          add({[n] = e})
+        end
+      end
       local G = files[s] if G then add(G.tv) end
     end
     if next(tv) then ctx.tv = tv end
@@ -1288,7 +1153,7 @@ function M.bind(S, d, E, file, args, embedded)
         while true do local c = match(line, "^%s*([@%-+])") if not c then break end
           if c == "@" then silent = true elseif c == "-" then ignore = true else plus = true end line = gsub(line, "^%s*[@%-+]", "", 1) end
         line = gsub(line, "^%s+", "")
-        if line ~= "" then
+        if find(gsub(line, "\\\n", ""), "%S") then
           o[#o + 1] = {text = line, line = x.line, file = x.file, silent = silent or silentall or silentall2 or special.silent[F.name],
             ignore = ignore or ignoreall or ignoreall2 or special.ignore[F.name], plus = plus} end end end
     if oneshell and o[1] then local t = {} for _, s in ipairs(o) do t[#t + 1] = s.text end
@@ -1346,7 +1211,13 @@ function M.bind(S, d, E, file, args, embedded)
     local w = match(text, "^%s*(%S+)") if not w or SHWORDS[w] then return nil end
     if find(w, "/") then local st = vp.stat(w)
       if not st then return w .. ": No such file or directory" elseif not ok(w) then return w .. ": Permission denied" end return nil end
-    for d in string.gmatch(value("PATH", ctx) .. ":", "([^:]*):") do if ok((d == "" and "." or d) .. "/" .. w) then return nil end end
+    local denied = false
+    for d in string.gmatch(value("PATH", ctx) .. ":", "([^:]*):") do
+      local path = (d == "" and "." or d) .. "/" .. w
+      if ok(path) then return nil end
+      if vp.stat(path) then denied = true end
+    end
+    if denied then return w .. ": Permission denied" end
     return w .. ": No such file or directory" end
   -- The running recipe that inherited stdin. Other recipes get an empty input until it ends.
   local stdinowner
@@ -1357,7 +1228,7 @@ function M.bind(S, d, E, file, args, embedded)
         local why = cannotrun(s.text, ctx) local st, sig
         if why then errw(who .. ": " .. why .. "\n") st = 127
         elseif find(s.text, "^%s*:%s*$") then st = 0
-        else flushdir() local cmd = shellcmd(s.text, ctx)
+        else flushdir() local cmd = shellcmd(s.text, ctx, s.ignore)
           if stdinowner then cmd:input("") end
           st, sig = cmd:outcome() end
         if sig then st = R.sigdesc(sig) end
@@ -1377,14 +1248,19 @@ function M.bind(S, d, E, file, args, embedded)
       if opt.q and #plus < #list then error(QUESTION, 0) end
       if opt.t and not special.phony[name] then
         if not silentall then out("touch " .. name .. "\n") end
-        flushdir() E.sh.cmd("touch", name):status() recipes = recipes + 1 lined[key] = true end
+        if not dry then
+          flushdir()
+          E.sh.cmd("touch", name):status()
+        end
+        recipes = recipes + 1
+        lined[key] = true
+      end
       return end
     if list[1] then recipes = recipes + 1 lined[key] = true end
     runsteps(F, name, list, ctx) end
-  -- the recipe as one sh script, for a parallel run: each line echoed unless silent, and run by a shell of its own
-  -- ($(SHELL) $(.SHELLFLAGS) 'line', as when run in turn), so that a syntax error or cd stays in its line
+  -- Each parallel line still runs in its own shell, with a wrapper to report failures.
   local function sq(x) return "'" .. gsub(x, "'", "'\\''") .. "'" end
-  -- a parallel job's failure note (see script): a file of its own, made here first (O_EXCL, 0600), so that a name
+  -- a parallel job's failure note (see scripts): a file of its own, made here first (O_EXCL, 0600), so that a name
   -- someone put in a shared TMPDIR before (a link, a FIFO, a file) is never written through; it goes when the job
   -- ends, and what is left when the jobs have ended
   local marks = {}
@@ -1392,23 +1268,81 @@ function M.bind(S, d, E, file, args, embedded)
     for _ = 1, 8 do local mk = (env0.TMPDIR or "/tmp") .. "/dsh-make-l" .. vp.self() .. "-" .. math.random(1 << 30)
       local fd = R.open(S, mk, "p") if fd then vp.close(fd) marks[mk] = true return mk end end end
   local function dropmark(mk) if mk and marks[mk] then marks[mk] = nil premove(S, mk) end end
-  local function script(F, name, list, mark, ctx)
-    local o = {}
-    local argv = shellargv("\0", ctx)
-    local function run(text) local t = {} for k, a in ipairs(argv) do t[k] = a == "\0" and sq(text) or sq(a) end return concat(t, " ") end
+  local function scripts(name, list, mark, ctx)
+    local function run(step)
+      local t = {}
+      for k, a in ipairs(shellargv(step.text, ctx, step.ignore)) do t[k] = sq(a) end
+      return concat(t, " ")
+    end
     for _, s in ipairs(list) do
-      if not s.silent or dry then o[#o + 1] = "printf '%s\\n' " .. sq(s.text) end
       if (not dry or s.plus) and not (s.silent and find(s.text, "^%s*:%s*$")) then
         local msg = failmsg(s, name, 0, true)
         local why = cannotrun(s.text, ctx)
         -- (dsh_make_sig: set by the line's sh, the signal that killed it, as text)
-        o[#o + 1] = "dsh_make_sig="
-        o[#o + 1] = (why and "{ printf '%s\\n' " .. sq(who .. ": " .. why) .. " >&2; (exit 127); }" or run(s.text)) .. " || { s=$?; " .. (s.ignore and "printf '%s%s%s\\n' " .. sq(match(msg, "^(.-)Error ")) .. ' "${dsh_make_sig:-Error $s}" ' .. sq(match(msg, "Error %d+(.-)\n$")) .. " >&2; }"
-          or ("printf '%s\\n' " .. s.line .. " \"${dsh_make_sig:-$s}\" " .. sq(s.file) .. " > " .. sq(mark) .. "; exit $s; }")) end end
-    return concat(o, "\n") end
+        s.script = "dsh_make_sig=\n"
+          .. (why and "{ printf '%s\\n' " .. sq(who .. ": " .. why) .. " >&2; (exit 127); }" or run(s))
+          .. " || { s=$?; "
+          .. (s.ignore and "printf '%s%s%s\\n' " .. sq(match(msg, "^(.-)Error ")) .. ' "${dsh_make_sig:-Error $s}" ' .. sq(match(msg, "Error %d+(.-)\n$")) .. " >&2; }"
+            or ("printf '%s\\n' " .. s.line .. " \"${dsh_make_sig:-$s}\" " .. sq(s.file) .. " > " .. sq(mark) .. "; exit $s; }"))
+      end
+    end
+  end
+
+  -- Keep the recipe's job slot and stdin across lines. Both start and ended run in
+  -- the dispatch loop, so each echo precedes its command even when jobs race.
+  local function parallel(t, list, env)
+    local i, job, failure = 0
+    local inherit = not stdinowner
+    local function advance()
+      if job then job:wait() end
+      while i < #list do
+        i = i + 1
+        local s = list[i]
+        if not s.silent or dry then out(s.text .. "\n") end
+        if s.script then
+          flushdir()
+          local cmd = E.sh.cmd("sh", "-c", s.script):env(env)
+          if inherit then cmd:add(E.sh.redir(0, "<&", "0")) else cmd:input("") end
+          local cur = R.cur
+          cur.mkjob = true
+          local ok, j = pcall(cmd.start, cmd)
+          cur.mkjob = nil
+          if not ok then error(j, 0) end
+          if inherit then stdinowner = t end
+          job = j
+          return false
+        end
+      end
+      return true
+    end
+    advance()
+    return {
+      ended = function()
+        if not job then return true end
+        if not job:ended() then return false end
+        local ok, done = pcall(advance)
+        if not ok then failure = done return true end
+        return done
+      end,
+      wait = function() if failure then error(failure, 0) end end
+    }
+  end
 
   local define
   -- auto variables of a target about to be remade
+  -- GPATH keeps the found directory for both implicit rule search and the recipe.
+  local function buildpath(name)
+    if vars.GPATH and not exists(name) then
+      local path = pathof(name)
+      local dir = path ~= name and match(path, "^(.*)/[^/]*$")
+      if dir then
+        for g in value("GPATH"):gmatch("[^%s:]+") do
+          if gsub(g, "/+$", "") == dir then return path end
+        end
+      end
+    end
+    return name
+  end
   local function autos(name, F, ps, ords, stem, tm)
     local uniq, seen, newer, nseen = {}, {}, {}, {}
     local full = {}
@@ -1416,13 +1350,12 @@ function M.bind(S, d, E, file, args, embedded)
       if not seen[pp] then seen[pp] = true uniq[#uniq + 1] = pp end
       local m2 = mtime(p)
       -- (a prerequisite remade without changing its file is not newer, GNU; under -n a remade one counts, as it would be)
-      if (not tm or (made[p] and dry) or not m2 or m2 > tm) and not nseen[pp] then nseen[pp] = true newer[#newer + 1] = pp end end
+      if (always or not tm or (lined[p] and dry) or not m2 or m2 > tm) and not nseen[pp] then nseen[pp] = true newer[#newer + 1] = pp end end
     local ou, oseen = {}, {} for _, p in ipairs(ords) do local pp = pathof(p) if not oseen[pp] and not seen[pp] then oseen[pp] = true ou[#ou + 1] = pp end end
     if not stem then stem = "" for _, s in ipairs(suffixes) do if #name > #s and sub(name, -#s) == s then stem = sub(name, 1, -#s - 1) break end end end
-    -- (GPATH: a target found by vpath in one of its directories is remade where it was found, GNU)
-    local at = name
-    if vars.GPATH and not exists(name) then local pp = pathof(name) local d = pp ~= name and match(pp, "^(.*)/[^/]*$")
-      if d then for g in value("GPATH"):gmatch("[^%s:]+") do if gsub(g, "/+$", "") == d then at = pp break end end end end
+    local at = buildpath(name)
+    -- A local rebuild discards the VPATH hit even if the recipe creates no file.
+    if at == name then rebuilt[name] = true end
     return {["@"] = at, ["<"] = full[1] or "", ["^"] = join(uniq), ["+"] = join(full), ["?"] = join(newer), ["|"] = join(ou), ["*"] = stem, ["%"] = ""} end
   -- is the target out of date? (GNU: missing, a prerequisite newer (remade or not; under -n remade), -B, phony)
   local function stale(name, ps, F, tm0)
@@ -1433,15 +1366,45 @@ function M.bind(S, d, E, file, args, embedded)
     for _, p in ipairs(ps) do
       -- (a prerequisite remade counts by its time now, as any: one its recipe left older is no cause, GNU; -n runs
       -- nothing, so there it counts as changed)
-      if special.phony[p] or made[p] and dry then return true end
+      if special.phony[p] or lined[p] and dry then return true end
       local pm = mtime(p)
       if not pm then local P = files[p] if not (P and P.skipped) then return true end
       elseif pm > tm then return true end end
     return false end
+  -- Extra prerequisites affect freshness but never the automatic variables.
+  -- A member of the global list must not itself depend on that list.
+  local function dependencies(name, F, ps)
+    local key = ".EXTRA_PREREQS"
+    if not (vars[key] or F.tv[key]) then return ps end
+    local extra = prereqs(value(key, F.tv[key] and context(name, F) or nil), true)
+    if not extra[1] then return ps end
+    for _, n in ipairs(extra) do if n == name then return ps end end
+    return table.move(extra, 1, #extra, #ps + 1, table.move(ps, 1, #ps, 1, {}))
+  end
   -- a task for one name: what GNU make does when it first considers a target
   function define(name, path)
     local F = files[name] or {name = name, rules = {}, tv = {}, prereqs = {}, order = {}}
     prepare(F)
+    -- A declared target in a search directory can supply the file even before it exists.
+    local foundpath = not special.phony[name] and pathof(name)
+    local found = foundpath and foundpath ~= name and files[foundpath]
+    if found and found.target and (found.recipe or not F.target) then
+      if F.recipe and found.recipe then
+        local line = F.recipe.recipe.lines[1] or F.recipe
+        local at = line.file .. ":" .. line.line
+        errw(at .. ": Recipe was specified for file '" .. name .. "' at " .. at .. ",\n")
+        errw(at .. ": but '" .. name .. "' is now considered the same file as '" .. foundpath .. "'.\n")
+        errw(at .. ": Recipe for '" .. name .. "' will be ignored in favor of the one for '" .. foundpath .. "'.\n")
+      end
+      if not T.has(foundpath) and F.rules[1] then
+        prepare(found)
+        table.move(F.prereqs, 1, #F.prereqs, #found.prereqs + 1, found.prereqs)
+        table.move(F.order, 1, #F.order, #found.order + 1, found.order)
+      end
+      T.add{name = name, deps = {foundpath}, inputs = {}, outputs = {}, quiet = true, native = true, mk = true,
+        stale = function() return false end, body = function() end}
+      return
+    end
     local parent = path and path[#path]
     parent = groupof[parent] or parent
     if parent then parent = match(parent, "^[^%z]*") end -- (one of a target's :: rules: the target)
@@ -1454,11 +1417,20 @@ function M.bind(S, d, E, file, args, embedded)
       local deps, tm0 = {}, nil
       for k, r in ipairs(F.dcrules) do local sn = name .. "\0" .. k deps[#deps + 1] = sn
         local rps, ords = r.prereqs, r.order or {}
-        local dl = {} for _, p in ipairs(rps) do dl[#dl + 1] = p end for _, p in ipairs(ords) do dl[#dl + 1] = p end
+        local inputs = dependencies(name, F, rps)
+        local dl = {} for _, p in ipairs(inputs) do dl[#dl + 1] = p end for _, p in ipairs(ords) do dl[#dl + 1] = p end
         T.add{name = sn, deps = dl, waits = r.waits, inputs = {}, outputs = {}, quiet = true, native = true, mk = true,
           -- (a rule without a recipe only has its prerequisites made)
-          stale = function() tm0 = tm0 or {mtime(name)} if not r.recipe.has then return false end if #rps == 0 then return true end return stale(name, rps, F, tm0) end,
-          body = function(t) made[name] = true local st0 = vp.stat(name) premt[name] = st0 and st0.mtns or false
+          stale = function()
+            tm0 = tm0 or {mtime(name)}
+            if not r.recipe.has or r.recipe.ran then return false end
+            return #inputs == 0 or stale(name, inputs, F, tm0)
+          end,
+          body = function(t)
+            if r.recipe.grouped then r.recipe.ran = true end
+            made[name] = true
+            local st0 = vp.stat(name)
+            premt[name] = st0 and st0.mtns or false
             local ctx = context(name, F, autos(name, F, rps, ords, nil, tm0 and tm0[1]))
             runrecipe(F, name, name, steps(r.recipe, ctx, F), ctx) end} end
       T.add{name = name, deps = deps, inputs = {}, outputs = {}, quiet = true, native = true, mk = true, stale = function() return false end, body = function() end}
@@ -1469,8 +1441,13 @@ function M.bind(S, d, E, file, args, embedded)
     -- a pattern rule's targets: only the ones asked for count when deciding whether to run it (GNU 4.4)
     local peers, pattern
     if not rc and not special.phony[name] then
-      local s = search(name, 0)
-      if s and (not exists(name) or true) then
+      local s = not F.terminalInput and search(buildpath(name), 0)
+      if s then
+        -- A terminal rule may use an explicit prerequisite but cannot start another implicit chain.
+        if s.r.terminal then
+          for _, p in ipairs(s.prereqs) do file_(p).terminalInput = true end
+          for _, p in ipairs(s.order) do file_(p).terminalInput = true end
+        end
         rc, stem, inter, pattern = s.r.recipe, s.stem, s.inter, s
         if s.r.group then local st = gsub(s.base, "%%", "%%%%") members = {} peers = s.r
           for _, tp in ipairs(s.r.group) do members[#members + 1] = s.dir .. gsub(tp, "%%", st, 1) end end
@@ -1481,12 +1458,15 @@ function M.bind(S, d, E, file, args, embedded)
         for _, p in ipairs(inter) do if mayinter(p) then intermediates[p] = intermediates[p] or {exists = secondaryall or exists(p) and not created[p]} end end
         -- a prerequisite there only because this run made it (beside another target of its rule) is one too
         for _, p in ipairs(s.prereqs) do if created[p] and not intermediates[p] and mayinter(p) then intermediates[p] = {exists = secondaryall or false} end end
-      elseif not F.target and not exists(name) and not vsearch(name) then
+      elseif not F.target and not mtime(name) then
         if defaultrule and defaultrule.has then rc = defaultrule else norule = true end end end
+    local inputs = (F.target or rc) and dependencies(name, F, ps) or ps
     -- a target named by .INTERMEDIATE is one too: made in this run, it goes at the end
     if special.intermediate[name] and not intermediates[name] then intermediates[name] = {exists = exists(name) and not created[name]} end
     -- (a .SECONDARY one is not remade when missing either, but stays: it is never deleted)
-    if special.secondary[name] and not intermediates[name] then intermediates[name] = {exists = true} end
+    if special.secondary[name] or secondaryall and F.target and not special.phony[name] then
+      intermediates[name] = {exists = true}
+    end
     if intermediates[name] and not exists(name) then
       -- a missing intermediate file is not remade when what needs it is newer than its own prerequisites, or than
       -- theirs when they are missing intermediates too (the time is the first real file's up the chain)
@@ -1498,7 +1478,7 @@ function M.bind(S, d, E, file, args, embedded)
           elseif not (intermediates[p] or not ought(p) and not named(p)) or depth > 4 then return false
           else local s = search(p, 0) if not s or not fine(s.prereqs, depth + 1) then return false end end end
         return true end
-      if pm and fine(ps, 0) then F.skipped = true F.skiptime = pm files[name] = F
+      if pm and fine(inputs, 0) then F.skipped = true F.skiptime = pm files[name] = F
         -- made after all when what needs it runs its recipe (another of its prerequisites was remade)
         F.force = function() local t = T.task(name) if t then t.body(t) end end end end
     local tname = name
@@ -1508,10 +1488,11 @@ function M.bind(S, d, E, file, args, embedded)
       local g = groups[key]
       -- the group's recipe is a task of its own; each member waits for it
       if g then
+        membergroup[name] = g
         -- a pattern rule's target asked for after its run was decided: out of date, it runs the recipe (once)
         local st, body = function() return false end, function() end
         if peers then groupasked[g][name] = true
-          st = function() return not groupran[g] and not F.skipped and stale(name, ps, F) end
+          st = function() return not groupran[g] and not F.skipped and stale(name, inputs, F) end
           body = function(t) if not groupran[g] then grouprun[g](name) end end end
         T.add{name = name, deps = {g}, inputs = {}, outputs = {}, quiet = true, native = true, mk = true, stale = st, body = body} return end
       g = "\0group " .. key groups[key] = g tname = g groupof[g] = name
@@ -1529,6 +1510,10 @@ function M.bind(S, d, E, file, args, embedded)
     for k = 1, nimp do if not isinter[ps[k]] then deps[#deps + 1] = ps[k] end end
     for k = 1, nimp do if isinter[ps[k]] then deps[#deps + 1] = ps[k] end end
     for _, p in ipairs(ords) do deps[#deps + 1] = p oo[p] = true end
+    for k = #ps + 1, #inputs do
+      deps[#deps + 1] = inputs[k]
+      oo[inputs[k]] = nil
+    end
     -- .WAIT, and .NOTPARALLEL: name, under -j: a prerequisite waits for the ones before it
     local waits
     if serial[name] then
@@ -1555,7 +1540,7 @@ function M.bind(S, d, E, file, args, embedded)
     local tgtime
     -- skipped intermediate prerequisites are made before this recipe runs
     local function unskip()
-      for _, p in ipairs(ps) do local P = files[p] if P and P.skipped and P.force then P.skipped = nil P.force() end end end
+      for _, p in ipairs(inputs) do local P = files[p] if P and P.skipped and P.force then P.skipped = nil P.force() end end end
     local function peercheck()
       if not peers or dry then return end
       local now = mtime(tg) if not now or now == tgtime then return end
@@ -1564,8 +1549,8 @@ function M.bind(S, d, E, file, args, embedded)
       stale = function(t)
         if norule or F.unreadable then return true end
         if F.skipped then for _, p in ipairs(ps) do if made[p] then F.skipped = nil return true end end return false end
-        local s = stale(name, ps, F)
-        if members and not s then for _, m in ipairs(members) do if (not asked or asked[m]) and stale(m, ps, F) then s = true tg = m break end end end
+        local s = stale(name, inputs, F)
+        if members and not s then for _, m in ipairs(members) do if (not asked or asked[m]) and stale(m, inputs, F) then s = true tg = m break end end end
         if s and not rc then if not exists(name) or special.phony[name] then made[name] = true end return false end
         return s end,
       body = function(t)
@@ -1595,16 +1580,8 @@ function M.bind(S, d, E, file, args, embedded)
           local list = steps(rc, ctx, F) if list[1] then recipes = recipes + 1 lined[name] = true end
           t.mark = newmark()
           if intermediates[name] then intermediates[name].made = true end
-          local text = script(F, tg, list, t.mark or "/dev/null", ctx) if text ~= "" then flushdir() end
-          local cmd = E.sh.cmd("sh", "-c", text):env(shellenv(ctx))
-          local inherit = not stdinowner and text ~= ""
-          if inherit then cmd:add(E.sh.redir(0, "<&", "0")) else cmd:input("") end
-          -- (mkjob: the job's sh tells how each line ended: see failed)
-          local cur = R.cur cur.mkjob = true
-          local okj, j = pcall(cmd.start, cmd)
-          cur.mkjob = nil if not okj then error(j, 0) end
-          if inherit then stdinowner = t end
-          return j end end)(),
+          scripts(tg, list, t.mark or "/dev/null", ctx)
+          return parallel(t, list, shellenv(ctx)) end end)(),
       failed = function(e, t, others)
         if stdinowner == t then stdinowner = nil end
         local mk = t and t.mark and R.source(S, t.mark) if mk == "" then mk = nil end
@@ -1621,15 +1598,23 @@ function M.bind(S, d, E, file, args, embedded)
     if not files[name] and not T.has(name) then end
     define(name, path) end
   T.resolver = resolver
-  T.oncycle = function(name, from) errw(who .. ": Circular " .. from .. " <- " .. name .. " dependency dropped.\n") end
+  T.oncycle = function(name, from)
+    local target = groupof[from] or match(from, "^[^%z]*")
+    errw(who .. ": Circular " .. target .. " <- " .. name .. " dependency dropped.\n")
+  end
 
   -- the makefiles are goals first: each one a rule can make is brought up to date; when
   -- one changed, make starts again from the beginning (MAKE_RESTARTS). A missing -include that cannot be made is
   -- dropped quietly, and so is the failure of its own recipe
   -- intermediate files made in this run go
   local function dropintermediates()
-    local gone = {}
-    for n, x in pairs(intermediates) do if (x.made or made[n]) and not x.exists and (dry or exists(n)) then gone[#gone + 1] = n end end
+    local gone, requested = {}, {}
+    for _, goal in ipairs(opt.goals) do requested[goal] = true end
+    for n, x in pairs(intermediates) do
+      if not requested[n] and (x.made or made[n]) and not x.exists and (dry or exists(n)) then
+        gone[#gone + 1] = n
+      end
+    end
     table.sort(gone)
     if #gone > 0 then if not silentall then out("rm " .. join(gone) .. "\n") end if not dry then for _, n in ipairs(gone) do premove(S, n) end end end
     intermediates = {} end
@@ -1681,7 +1666,8 @@ function M.bind(S, d, E, file, args, embedded)
         if x.optional then T.forget(optfailed) end
         if not ok and (x.optional or e == MAKEFAIL) then if not x.optional then failed = true end
         elseif not ok then error(e, 0)
-        elseif T.failed(x.name) and not x.optional then failed = true
+        elseif not x.optional and (T.failed(x.name) or optfailed[membergroup[x.name]]) then
+          failed = true
           if x.file then errw(x.file .. ":" .. x.line .. ": Failed to remake makefile '" .. x.name .. "'.\n") end end
         if failed and not keep then dry, always = saved, savedB error(MAKEFAIL, 0) end end
       -- (one that could not be read and now can, though its time is the same, is changed too)
@@ -1705,18 +1691,23 @@ function M.bind(S, d, E, file, args, embedded)
     for k = 2, #opt.f do local x = {name = filename(opt.f[k])} mkfiles[#mkfiles + 1] = x
       if vp.stat(x.name) then readfile(opt.f[k], opt.f[k]) else x.missing = true errw(who .. ": " .. opt.f[k] .. ": No such file or directory\n") end end
     finish()
+    building = true
     if embedded then for _, x in ipairs(mkfiles) do if x.missing and not x.optional then
         local F = files[x.name]
         if (F and F.target) or search(x.name, 0) then error(x.file .. ":" .. x.line .. ": unsupported: remaking the included makefile '" .. x.name .. "' in make { }", 0) end
         error(x.file .. ":" .. x.line .. ": " .. x.name .. ": No such file or directory", 0) end end
-    else remakefiles() end
+    else
+      remaking = true
+      remakefiles()
+      remaking = false
+    end
     if embedded then
       -- Register the names for task listing without expanding unused rules.
       for n, F in pairs(files) do if F.target and not T.has(n) then
           if F.sx then T.add{name = n, resolve = define} else define(n, {}) end end end
       return end
     local goals = opt.goals
-    if #goals == 0 then local g = vars[".DEFAULT_GOAL"] and value(".DEFAULT_GOAL") or "" goals = filenames(g)
+    if #goals == 0 then local g = vars[".DEFAULT_GOAL"] and value(".DEFAULT_GOAL") or "" goals = files[g] and files[g].target and {g} or filenames(g)
       if #goals > 1 then stopmake(".DEFAULT_GOAL contains more than one target") end end
     if #goals == 0 then stopmake(file == "" and "No targets specified and no makefile found" or "No targets") end
     local jobs = (notparallel and 1) or opt.j or 1
@@ -1750,20 +1741,9 @@ function M.bind(S, d, E, file, args, embedded)
   -- MAKEFLAGS for the makes below, and $(MAKEFLAGS) here
   if not embedded then
     local jobs = opt.j or 1
-    -- GNU's form: the letters, then -I dirs, -j, -l and long options, then the variables
-    -- (curfifo: the jobserver fifo, once there is one)
     local function flagsvalue(fifo)
-      local letters = ""
-      for _, c in ipairs{"B", "e", "i", "k", "n", "q", "r", "R", "s", "t", "w"} do if opt[c] then letters = letters .. c end end
-      local l, seen = {}, {}
-      for _, d in ipairs(opt.I) do if not seen[d] then seen[d] = true l[#l + 1] = "-I" .. d end end
-      if jobs > 1 then l[#l + 1] = "-j" .. (jobs == math.huge and "" or jobs) if fifo then l[#l + 1] = "--jobserver-auth=fifo:" .. fifo end end
-      if opt.l then l[#l + 1] = "-l" .. opt.l end
-      if opt.nopd then l[#l + 1] = "--no-print-directory" end
-      local s = letters
-      if #l > 0 then s = s .. " " .. join(l) end
-      if vars.MAKEOVERRIDES and not cmdline.MAKEOVERRIDES then s = s .. " -- $(MAKEOVERRIDES)" end
-      return s, (letters ~= "" and "-" .. letters or "") .. (#l > 0 and (letters ~= "" and " " or "") .. join(l) or "") end
+      return M.flagsvalue(opt, vars, cmdline, jobs, fifo)
+    end
     M.flags = flagsvalue
     -- Forward each final assignment once, in reverse order of first definition.
     local vs = {} for k = #cmdnames, 1, -1 do local v = cmdline[cmdnames[k]]
@@ -1780,10 +1760,16 @@ function M.bind(S, d, E, file, args, embedded)
       local t = {} for k, w in ipairs(flagwords(expand(r.v))) do if w ~= "--" and not (find(w, "=", 1, true) and not find(w, "^%-")) then
         t[#t + 1] = (k == 1 and not find(w, "^%-") and not find(w, "=", 1, true)) and "-" .. w or w end end
       local o2, e = M.options(t, newopt()) if not o2 then stop(e) end
-      for k in pairs(LETTER) do if o2[k] then opt[k] = true end end
+      for k in pairs(LETTER) do
+        if opt[k] == nil then opt[k] = o2[k] end
+      end
       if o2.S then opt.k = nil end
-      for _, d in ipairs(o2.I) do opt.I[#opt.I + 1] = d end
-      if o2.nopd then opt.nopd = true end
+      if o2.I[1] then
+        for _, d in ipairs(o2.I) do opt.I[#opt.I + 1] = d end
+        dirs = M.includedirs(opt)
+        simple(".INCLUDE_DIRS", join(dirs), "default")
+      end
+      if o2.warn then opt.warn = true end
       if o2.l then opt.l = o2.l end
       dry, silentall, keep, ignoreall, always = opt.n, opt.s, opt.k, opt.i, opt.B
       local v, vl = flagsvalue(curfifo)
@@ -1809,8 +1795,7 @@ function M.bind(S, d, E, file, args, embedded)
   end
 
   if not embedded then
-    local printdir = opt.w or ((level > 0 or #opt.C > 0) and not silentall and not opt.nopd)
-    if printdir and opt.nopd then printdir = false end
+    local printdir = opt.w or (opt.w == nil and (level > 0 or #opt.C > 0) and not silentall)
     -- a restart after remaking a makefile said it already
     if printdir and not env0.MAKE_RESTARTS then pendingdir = who .. ": Entering directory '" .. cwd .. "'\n" end
     local function leave() if pendingdir then pendingdir = nil else out(who .. ": Leaving directory '" .. cwd .. "'\n") end end

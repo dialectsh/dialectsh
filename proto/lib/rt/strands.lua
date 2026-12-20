@@ -691,7 +691,7 @@ function waitfor1(S, id, rep)
         rep(st, sg, co)
       end
       local o = S.st
-      if S.bash then S.st = st end
+      S.st = st
       checksig(S)
       S.st = o
       return st, e

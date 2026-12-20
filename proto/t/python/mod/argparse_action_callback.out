@@ -1,0 +1,4 @@
+x -x 9 3
+word None yes 9
+yes
+Action(option_strings=[], dest='name', nargs=None, const=None, default=None, type=None, choices=None, required=False, help=None, metavar=None, deprecated=False)

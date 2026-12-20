@@ -13,6 +13,7 @@ function M.install(P)
     for name in names:gmatch("%S+") do
       local cls = P.class(name, {base}, {__module__="builtins"})
       cls.has_dict = true
+      cls.builtin_exception = true
       B[name] = cls
     end
   end
@@ -55,6 +56,11 @@ function M.install(P)
     end
     if #values >= 2 and #values <= 5 and P.issubclass(cls, B.OSError) then
       obj.errno = values[1]
+      obj.attrs.strerror = values[2]
+      obj.attrs.filename = values[3]
+      obj.attrs.filename2 = values[5]
+      obj.file_error = true
+      if values[3] ~= nil and values[3] ~= N then obj.args = P.tuple({values[1],values[2]}) end
     end
     if P.issubclass(cls, B.StopIteration) then obj.stop_value = values[1] end
     return obj
@@ -77,6 +83,8 @@ function M.install(P)
     obj.args = P.tuple(table.move(args, 2, #args, 1, {}))
     return N
   end)
+  -- Only immutable builtins using both original slots can skip binding.
+  P.exception_new, P.exception_init = ns.__new__, ns.__init__
   B.StopIteration.namespace.__init__ = P.native_method(function(args, kw)
     ns.__init__.body(args, kw)
     args[1].stop_value = args[2]
@@ -106,6 +114,12 @@ function M.install(P)
     if obj.errno == nil then return N end
     return obj.errno
   end, function(obj, value) obj.errno = value end, function(obj) obj.errno = nil end)
+
+  B.OSError.namespace.__init__ = P.native_method(function(args,kw)
+    if #kw > 0 then fail("TypeError") end
+    check(args[1])
+    return N
+  end)
 
   B.SystemExit.namespace.__init__ = P.native_method(function(args, kw)
     ns.__init__.body(args, kw)
@@ -174,8 +188,8 @@ function M.install(P)
     local ok, text = pcall(function()
       local args = obj.args
       if not repr and obj.file_error then
-        local s = "[Errno " .. args.data[1] .. "] " .. args.data[2]
-        if obj.attrs.filename ~= N then s = s .. ": " .. P.repr(obj.attrs.filename) end
+        local s = "[Errno " .. P.show(obj.errno) .. "] " .. P.show(obj.attrs.strerror)
+        if obj.attrs.filename ~= nil and obj.attrs.filename ~= N then s = s .. ": " .. P.repr(obj.attrs.filename) end
         local other = obj.attrs.filename2
         if other and other ~= N then s = s .. " -> " .. P.repr(other) end
         return s

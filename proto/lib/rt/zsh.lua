@@ -229,10 +229,28 @@ local function subscript(S, v, s, name, F)
     return concat(o), false
   end
   local i = arith(S, s)
-  if i == 0 and not ksh(S) then return isarr and nil or "", false end
+  if i == 0 and not ksh(S) then
+    if opt(S, "kshzerosubscript") then i = 1
+    elseif isarr then return nil, false
+    else return "", false end
+  end
   i = pos1(S, i, n)
   if isarr then return list[i], false end
   return list[i] or "", false
+end
+
+-- [[ -v name[index] ]] tests the element, even when a failed search returns an index.
+function Z.elementset(S, n, ix)
+  local v = Z.get(S, n)
+  if type(v) ~= "table" or ix == "" or find(ix, "][", 1, true) then return false end
+  local x = subscript(S, v, ix, n)
+  if type(x) == "table" then return #x > 0 end
+  local flags = subflags(ix, S)
+  if flags and find(flags, "[iI]") and not v.keys then
+    local i = pos1(S, tonumber(x), #v)
+    return i > 0 and i <= #v
+  end
+  return x ~= nil
 end
 
 -- an assignment's subscript with search flags, a[(r)b]=x, a[(r)b,-1]=(...): the indices they find, as text (nil: none)
@@ -287,10 +305,19 @@ local function dirname(s, n)
   local t = gsub(s, "/+$", "")
   if t == "" and s ~= "" then return "/" end
   s = t
-  if n then local parts = {} for p in s:gmatch("[^/]+") do parts[#parts + 1] = p end
-    -- (the root counts as the first component)
-    if sub(s, 1, 1) == "/" then return "/" .. concat(parts, "/", 1, math.min(n - 1, #parts)) end
-    return concat(parts, "/", 1, math.min(n, #parts)) end
+  if n then
+    -- Count the root once and keep the original separators between components.
+    local root = match(s, "^/+")
+    if root then
+      if n == 1 then return root end
+      n = n - 1
+    end
+    for stop in s:gmatch("[^/]+()") do
+      n = n - 1
+      if n == 0 then return sub(s, 1, stop - 1) end
+    end
+    return s
+  end
   if not find(s, "/", 1, true) then return "." end
   local d = match(s, "^(.-)/+[^/]*$")
   if d == "" then return "/" end
@@ -301,6 +328,7 @@ local function basename(s, n)
   if n then
     local i = #s
     for k = 1, n do
+      if i == 0 then return s end
       while i > 0 and sub(s, i, i) ~= "/" do i = i - 1 end
       if k < n then while i > 0 and sub(s, i, i) == "/" do i = i - 1 end end
     end
@@ -362,9 +390,10 @@ end
 -- backslash quoting as (q) and :q give it: a control character as $'\n' or $'\033', and so each byte beyond
 -- ASCII unless the locale is a multibyte one and the text is UTF-8
 local CTL = {["\n"] = "\\n", ["\t"] = "\\t", ["\r"] = "\\r", ["\a"] = "\\a", ["\b"] = "\\b", ["\f"] = "\\f", ["\v"] = "\\v"}
-local function bsquote(s)
+local function bsquote(s, S)
   local hi = find(s, "[\128-\255]") and not (X.mbcur() and utf8.len(s))
-  return (gsub(s, "[^%w_%-%./,:@%%+=\128-\255]", function(c)
+  local prefix = S and opt(S, "equals") and sub(s, 1, 1) == "=" and "\\" or ""
+  return prefix .. (gsub(s, "[^!%w_%-%./,:@%%+=\128-\255]", function(c)
     local b = byte(c)
     if b < 32 or b == 127 then return "$'" .. (CTL[c] or string.format("\\%03o", b)) .. "'" end
     return "\\" .. c
@@ -380,7 +409,7 @@ local function mod1(S, s, m)
   if c == "A" or c == "P" then local a = absolute(S, s) local r = vp.realpath and vp.realpath(a) return r or a end
   if c == "l" then return Z.case(S, s, "l") end
   if c == "u" then return Z.case(S, s, "u") end
-  if c == "q" then return bsquote(s) end
+  if c == "q" then return bsquote(s, S) end
   if c == "Q" then return unquote(s) end
   if c == "x" or c == "c" then refuse(S, ":" .. c .. " modifier") end
   -- (:& the last :s/l/r/ done, in this expansion or an earlier one; :g& everywhere)
@@ -460,8 +489,8 @@ end
 Z.escapes = escapes
 
 -- quoting as (q), (qq), (qqq), (qqqq), (q-), (q+) give it
-local function quote(s, lvl)
-  if lvl == 1 then if s == "" then return "''" end return bsquote(s) end
+local function quote(s, lvl, S)
+  if lvl == 1 then if s == "" then return "''" end return bsquote(s, S) end
   if lvl == 2 then return "'" .. gsub(s, "'", "'\\''") .. "'" end
   if lvl == 3 then return '"' .. gsub(s, '[\\"$`]', "\\%0") .. '"' end
   if lvl == 4 then local q = X.quote(s) if sub(q, 1, 2) == "$'" then return q end return "$'" .. gsub(gsub(s, "\\", "\\\\"), "'", "\\'") .. "'" end
@@ -525,12 +554,15 @@ local function flagarg(S, f, p)
   return (escapes(a))
 end
 -- (n): runs of digits anywhere in the words compare as numbers, a6 < a17 < a117
-local function numsort(a, b)
+local function numsort(a, b, signed)
   local i, j = 1, 1
   while i <= #a and j <= #b do
+    local neg = signed and match(a, "^%-%d", i) and match(b, "^%-%d", j)
+    if neg then i, j = i + 1, j + 1 end
     local da, db = match(a, "^%d+", i), match(b, "^%d+", j)
     if da and db then
       local ta, tb = gsub(da, "^0+", ""), gsub(db, "^0+", "")
+      if neg then ta, tb = tb, ta end
       if #ta ~= #tb then return #ta < #tb end
       if ta ~= tb then return ta < tb end
       i, j = i + #da, j + #db
@@ -589,18 +621,25 @@ function Z.val(S, sp, q, inner)
   local fl = sp.fl
   if fl then for _, f in ipairs(fl) do local c = f[1]
     if c == "q" then F.q = (F.q or 0) + 1
-    elseif c == "-" or c == "+" then if F.q then F.q = c end
+    elseif c == "-" or c == "+" then
+      if F.q then F.q = c elseif c == "-" then F.signed, F.sort = true, true end
     elseif c == "o" or c == "O" or c == "i" or c == "n" or c == "a" then F[c] = true F.sort = true
     elseif c == "%" then refuse(S, "parameter flag (%), prompt expansion")
-    elseif c == "Z" then F.z = F.z or {"z"} F.Z = f[2] or ""
-    elseif c == "_" or c == "X" or c == "V" or c == "D" or c == "B" or c == "E" or c == "N" or c == "S"
+    elseif c == "Z" then
+      F.Z = f[2] or ""
+      if find(F.Z, "[^cCn]") then
+        say(S, "error in flags for ${(Z)}")
+        X.exitnow(S, 1, {err = true})
+      end
+      F.z = F.z or {"z"}
+    elseif c == "_" or c == "X" or c == "V" or c == "D" or c == "B" or c == "E" or c == "N"
         or c == "I" or c == "b" or c == "m" or c == "*" or c == "!" or c == "#" or c == "w" or c == "W" or c == "g" then
       if c == "X" or c == "V" or c == "D" or c == "b" or c == "m" or c == "w" or c == "W" or c == "#" then
         F[c] = true
       else
         refuse(S, "parameter flag (" .. c .. ")")
       end
-    elseif find("@AfFkvjsplruUULCcQzPte0M", c, 1, true) then F[c] = f
+    elseif find("S@AfFkvjsplruUULCcQzPte0M", c, 1, true) then F[c] = f
     else refuse(S, "parameter flag (" .. c .. ")") end
   end end
   local v
@@ -620,8 +659,19 @@ function Z.val(S, sp, q, inner)
   if F.P then
     -- (at the outer level the subscript comes first: ${(P)n[2]} is the parameter named by n's second character)
     if subs and not sp.inner then for _, f in ipairs(subs) do v = subscript(S, v, f(S), name, F) end subs = nil end
-    if type(v) == "table" then refuse(S, "(P) on an array") end
-    if v ~= nil then name = v v = Z.get(S, v) end
+    if type(v) == "table" then
+      if #v ~= 1 then
+        say(S, "bad substitution")
+        X.exitnow(S, 1, {err = true})
+      end
+      v = v[1]
+    end
+    if v ~= nil then
+      local base, index = match(v, "^([%a_][%w_]*)(%b[])$")
+      name = base or v
+      v = Z.get(S, name)
+      if index then v = subscript(S, v, sub(index, 2, -2), name, F) end
+    end
   end
   if sp.plus then
     if not subs then return v ~= nil and "1" or "0" end
@@ -691,7 +741,9 @@ function Z.val(S, sp, q, inner)
     end
   elseif op == "#" or op == "##" or op == "%" or op == "%%" then
     local p = sp.w(S)
-    if J.zrx.has(p) then
+    if F.S then
+      v = perel(v, function(x) return J.zrx.search(S, x, op, p, F.M) end)
+    elseif J.zrx.has(p) then
       local zt = J.zrx.trim
       v = perel(v, function(x) local t, m = zt(S, x, op, p) if F.M then return m end return t end)
     elseif F.M then
@@ -704,12 +756,20 @@ function Z.val(S, sp, q, inner)
     elseif v ~= nil then if pmatch(S, p, v) ~= keep then v = "" end end
   elseif op == ":^" or op == ":^^" then
     -- (zip: one element of each in turn; :^^ repeats the shorter one)
-    local other = Z.get(S, sp.w2n) if type(other) ~= "table" then other = other and {other} or {} end
+    local other = Z.get(S, sp.w2n)
+    if S.opts.nounset and (v == nil or other == nil) then
+      say(S, (other == nil and sp.w2n or name) .. ": parameter not set")
+      X.exitnow(S, 1, {err = true})
+    end
+    if type(other) ~= "table" then other = other and {other} or {} end
     local mine = type(v) == "table" and v or (v and {v} or {})
-    local n = op == ":^" and math.min(#mine, #other) or ((#mine == 0 or #other == 0) and 0 or math.max(#mine, #other))
+    local n = op == ":^" and math.min(#mine, #other) or math.max(#mine, #other)
     local o = {}
-    for k = 1, n do o[#o + 1] = mine[(k - 1) % #mine + 1] o[#o + 1] = other[(k - 1) % #other + 1] end
-    v = o
+    for k = 1, n do
+      if #mine > 0 then o[#o + 1] = mine[(k - 1) % #mine + 1] end
+      if #other > 0 then o[#o + 1] = other[(k - 1) % #other + 1] end
+    end
+    v, at = o, true
   elseif op == ":|" or op == ":*" then
     local other = Z.get(S, sp.w2n) if type(other) ~= "table" then other = other and {other} or {} end
     local set = {} for _, x in ipairs(other) do set[x] = true end
@@ -720,9 +780,13 @@ function Z.val(S, sp, q, inner)
     local p = sp.w(S)
     local bop = op == "/" and "/" or op
     -- (with (#b) or (#m) the replacement is made after each match, from $match or $MATCH)
-    if J.zrx.has(p) then
+    if F.S and not J.zrx.has(p) then
+      local r = sp.w2 and sp.w2(S) or ""
+      local function rf() return r end
+      v = perel(v, function(x) return J.zrx.replace(S, x, bop, p, rf, true) end)
+    elseif J.zrx.has(p) then
       local function rf() return sp.w2 and sp.w2(S) or "" end
-      v = perel(v, function(x) return J.zrx.replace(S, x, bop, p, rf) end)
+      v = perel(v, function(x) return J.zrx.replace(S, x, bop, p, rf, F.S) end)
     else
       local r = sp.w2 and sp.w2(S) or ""
       r = gsub(r, "[\\&]", "\\%0")
@@ -730,11 +794,21 @@ function Z.val(S, sp, q, inner)
     end
   elseif op == "sub" then
     local off = arith(S, sp.off(S))
-    local len = sp.len2 and arith(S, sp.len2(S))
+    local length = sp.len2 and sp.len2(S)
+    if length == "" then
+      say(S, "missing length")
+      X.exitnow(S, 1, {err = true})
+    end
+    local len = length and arith(S, length)
     local function cut(list, n)
       local i = off >= 0 and off + 1 or n + 1 + off
       if i < 1 then i = 1 end
+      if len and len < 0 and n + len < i - 1 then
+        say(S, "substring expression < 0")
+        X.exitnow(S, 1, {err = true})
+      end
       local j = len and (len >= 0 and i + len - 1 or n + len) or n
+      j = math.min(j, n)
       local o = {} for k = i, j do o[#o + 1] = list[k] end return o
     end
     if type(v) == "table" and posall then v = table.move(v, 1, #v, 2, {Z.get(S, "0")}) end
@@ -777,13 +851,19 @@ function Z.val(S, sp, q, inner)
       if F.f then return splitby(x, "\n") elseif F["0"] then return splitby(x, "\0") elseif F.z then return zsplit(x, F.Z) end
       return splitby(x, flagarg(S, F.s, F.p))
     end
-    -- (an array is joined with spaces first, unless (@) asks for each element: ${(s:,:)a} of (p,q r,s) is p, q r, s)
-    if type(v) == "table" and not F["@"] then v = concat(v, " ") end
+    -- (an array is joined with the first IFS character first, unless (@) asks for each element: ${(s:,:)a} of (p,q r,s) is p, q r, s)
+    if type(v) == "table" and not F["@"] then v = concat(v, ifs1(S)) end
     if type(v) == "table" then local o = {} for _, x in ipairs(v) do for _, y in ipairs(sp1(x)) do o[#o + 1] = y end end v = o
     elseif v ~= nil then v = sp1(v) end
     split = true
-    -- (outside double quotes the empty words go at once: an enclosing subscript does not see them)
-    if not q and type(v) == "table" then local o = {} for _, x in ipairs(v) do if x ~= "" then o[#o + 1] = x end end v = o end
+    -- Explicit separator splitting drops empty fields even in quotes unless (@) keeps them.
+    if type(v) == "table" and (not q or not at and not F.z) then
+      local o = {}
+      for _, x in ipairs(v) do
+        if x ~= "" then o[#o + 1] = x end
+      end
+      v = o
+    end
     if q and not at then at = "split" end
   end
   -- case
@@ -791,7 +871,7 @@ function Z.val(S, sp, q, inner)
   elseif F.C then v = perel(v, function(x) return Z.case(S, x, "C") end) end
   if F.e then v = perel(v, function(x) return X.wordexp(S, x) end) end
   if F.Q then v = perel(v, unquote) end
-  if F.q then if v == nil then v = "" end v = perel(v, function(x) return quote(x, F.q) end) end
+  if F.q then if v == nil then v = "" end v = perel(v, function(x) return quote(x, F.q, S) end) end
   -- (b): the characters special in patterns quoted with \; (D): $HOME at the start as ~; (V): control characters
   -- made visible, ^[ \t \n ^?
   if F.b then v = perel(v, function(x) return (gsub(x, "[%*%?%[%]%(%)|<>%^#~\\]", "\\%0")) end) end
@@ -821,6 +901,7 @@ function Z.val(S, sp, q, inner)
     if F.a then if F.O then local r2 = {} for i = #o, 1, -1 do r2[#r2 + 1] = o[i] end o = r2 end
     else
       local lt = F.n and numsort or function(a, b) return a < b end
+      if F.signed then lt = function(a, b) return numsort(a, b, true) end end
       if F.i then local l0 = lt lt = function(a, b) local la, lb = a:lower(), b:lower() if la == lb then return l0(a, b) end return l0(la, lb) end end
       if F.O then local l1 = lt sort(o, function(a, b) return l1(b, a) end) else sort(o, lt) end
     end
@@ -1114,7 +1195,16 @@ end
 function Z.setsub(S, n, ix, vals, islist, append)
   local cur = Z.get(S, n)
   local i, j = splitix(S, ix)
-  local function at(a, b, len) if append then local p = math.max(b, a - 1) + 1 if b < 1 and a == 1 then p = 1 end return p, p - 1 end return a, b end
+  local function at(a, b)
+    if not append then return a, b end
+    local pos = math.max(b, i == j and a - 1 or 0) + 1
+    return pos, pos - 1
+  end
+  local r = S.vars[n]
+  if append and r and (r.i or r.F or r.E) and not r.a then
+    say(S, "attempt to add to slice of a numeric variable")
+    X.exitnow(S, 1, {err = true})
+  end
   if type(cur) == "string" and S.vars[n] and S.vars[n].v ~= nil then
     if islist then say(S, n .. ": attempt to assign array value to non-array") error({k = "exit", n = 1, err = true, zerr = true}, 0) end
     local cs = chars(cur)
@@ -1129,6 +1219,10 @@ function Z.setsub(S, n, ix, vals, islist, append)
   if i == 0 and j == 0 and not find(ix, ",", 1, true) then
     say(S, n .. ": assignment to invalid subscript range")
     error({k = "exit", n = 1, err = true, zerr = true}, 0)
+  end
+  -- A scalar extends the final element of the slice. A list inserts after it.
+  if append and not islist and type(cur) == "table" then
+    return X.assign(S, n, X.aindex(S, n, tostring(j)), true, vals[1] or "")
   end
   local a, b = at(zrange(i, j, #list))
   local o = {}
@@ -1146,6 +1240,38 @@ function Z.slicearr(S, n, ix, append, arrfn)
   local vals = {} for _, x in ipairs(arrfn(S)) do if type(x) ~= "table" then vals[#vals + 1] = x end end
   return Z.setsub(S, n, ix, vals, true, append)
 end
+function Z.specialarr(S, n, append, e)
+  if n == "argv" and not S.vars.argv then
+    local o = append and table.move(S.pos, 1, #S.pos, 1, {}) or {}
+    for _, x in ipairs(e) do if type(x) ~= "table" then o[#o + 1] = x end end
+    S.pos = o
+    return true
+  end
+  if n == "dirstack" and not S.vars.dirstack then
+    local o = append and table.move(S.dirstack or {}, 1, #(S.dirstack or {}), 1, {}) or {}
+    for _, x in ipairs(e) do if type(x) ~= "table" then table.insert(o, 1, x) end end
+    S.dirstack = o
+    return true
+  end
+  -- (zsh: typeset -U keeps the first of equal elements)
+  if Z.TIED[n] and Z.istied(S, n) then
+    Z.settied(S, n, append, e)
+    return true
+  end
+  return false
+end
+
+-- An associative assignment uses either alternating keys and values or [key]=value throughout.
+function Z.checkpairs(S, e)
+  local odd = type(e[1]) == "string" and #e % 2 ~= 0
+  for _, element in ipairs(e) do
+    if odd or type(element) ~= type(e[1]) then
+      say(S, "bad set of key/value pairs for associative array")
+      X.exitnow(S, 1, {err = true})
+    end
+  end
+end
+
 -- path, cdpath, manpath: arrays tied to PATH, CDPATH, MANPATH; what is written to one is the other, joined by colons
 Z.TIED = {path = "PATH", cdpath = "CDPATH", manpath = "MANPATH"}
 -- (tied unless made a variable of its own: typeset -U path keeps the tie)
@@ -1194,14 +1320,23 @@ function Z.autoload(S, name)
   if not ok then error(e, 0) end
   if S.funcs[name] then S.zfemu[name] = st end
 end
-function zload(S, name)
-  local file = S.zauto[name]
-  if file == true then
-    local fp = Z.get(S, "fpath")
-    if type(fp) ~= "table" then fp = {fp} end
-    file = nil
-    for _, d in ipairs(fp) do local p = d .. "/" .. name local st = vp.stat(p) if st and st.type == "f" then file = p break end end
+function Z.findautoload(S, name, file, fallback)
+  if not file then return end
+  if file ~= true then
+    local st = vp.stat(file)
+    if st and st.type == "f" then return absolute(S, file) end
+    if not fallback then return end
   end
+  local fp = Z.get(S, "fpath")
+  if type(fp) ~= "table" then fp = {fp} end
+  for _, dir in ipairs(fp) do
+    local path = (dir == "" and "." or dir) .. "/" .. name
+    local st = vp.stat(path)
+    if st and st.type == "f" then return absolute(S, path) end
+  end
+end
+function zload(S, name)
+  local file = Z.findautoload(S, name, S.zauto[name])
   if not file then return end
   local src = R.source(S, file)
   if not src then return end

@@ -47,7 +47,7 @@ function M.init(P, G)
       return obj
     end)
   end
-  local keccak=R.need("python/keccak")
+  local keccak=R.need("keccak")
   local blake=R.need("python/blake2")
   local sizes={sha3_224=28,sha3_256=32,sha3_384=48,sha3_512=64,shake_128=0,shake_256=0,blake2b=64,blake2s=32}
   for name,size in pairs(sizes) do

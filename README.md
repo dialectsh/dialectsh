@@ -58,7 +58,7 @@ headers. No make, no bison and no other interpreter. The build's own tools are w
 
 | Distribution | Packages | For the tests, also |
 | --- | --- | --- |
-| Debian 13, Ubuntu 24.04 | `apt install gcc libc6-dev` | `git tzdata` |
+| Debian 13, Ubuntu 24.04 | `apt install --no-install-recommends gcc libc6-dev` | `git tzdata` |
 | Fedora 43, 45 | `dnf install gcc` (brings `glibc-devel`) | `git` |
 | Alpine 3.21, 3.22, 3.25 | `apk add build-base linux-headers` | `git tzdata` |
 | Arch Linux | `pacman -S gcc` | `git diffutils` |
@@ -190,14 +190,19 @@ tell where it runs.
 
 ### Install
 
-There is no installer and no `make install`. To install, copy the release build, a single file, into a directory on
-your `PATH` and make the frontend names as links beside it:
+Build a release binary and install it with the POSIX shell installer:
 
 ```sh
 DSH_RELEASE=1 ./build.sh
-mkdir -p ~/.local/bin && install -m 755 build/dialectsh ~/.local/bin/dialectsh
-for n in sh bash zsh nu make just ninja task jq python; do ln -sf dialectsh ~/.local/bin/dialectsh-$n; done
+PREFIX="$HOME/.local" sh ./install.sh
 ```
+
+`install.sh [BINARY]` defaults to `build/dialectsh` and `PREFIX=/usr/local`. It copies the binary to
+`$DESTDIR$PREFIX/bin` and creates relative `dialectsh-NAME` links for every name reported by
+`dialectsh --list-frontends`, including Python when available. It prints each installed file and link.
+For packaging, use `DESTDIR=/path/to/staging PREFIX=/usr sh ./install.sh`; the links remain valid after staging.
+It refuses existing binaries, non-links and links to other targets before installing anything; remove the old
+installation explicitly before reinstalling. It never installs plain names such as `sh` or `python`.
 
 Do not copy a development build: it reads `lib/` beside its build directory and, copied elsewhere, stops with
 `.../lib/runtime.lua: No such file or directory`. A symbolic link to it works (`ln -s $PWD/build/dialectsh ~/.local/bin/`),
@@ -216,19 +221,15 @@ the table says how. Three cautions about reading it:
 
 `dialectsh-nu` is experimental in 0.1 and covers a [subset of Nushell](docs/frontends/nu.md).
 
-`dialectsh-python` (or `dialectsh --dialect python`) is the newest frontend and the most experimental: it runs a
-[subset of Python 3.13](docs/frontends/python.md) on the same Lua runtime, with a standard library written in Lua
-for dialectsh (`os`, `subprocess`, `json`, `re`, `sqlite3`, `decimal`, `datetime`, `unittest` and many more, each
-loaded on first import) and pure-Python packages from `PYTHONPATH`. Threads and asyncio are provisional (cooperative
-green threads on one OS thread, and a simple event loop), it is several times slower than CPython, and C extensions
-do not load, except our own optional replacements for `orjson`, `ujson`, `psutil` and `charset_normalizer`. It is
-refused under `--untrusted`, and no `python` compatibility name is made. Try
-`dialectsh-python -c 'import json; print(json.dumps([i * i for i in range(4)]))'`, or run a script with
-`dialectsh-python script.py`.
+The experimental [Python frontend](docs/frontends/python.md) compiles a Python 3.13 subset to Lua 5.4.
+Select it with `--dialect python` or the installed `dialectsh-python` name; no plain `python` name is made.
+The guide covers scripts, the REPL, available standard-library modules, pure-Python wheels and `sys.path`,
+measured performance, and reporting differences from CPython. C extensions and multiprocessing are unsupported.
+Threading, asyncio and concurrent.futures are provisional. Python is refused under `--untrusted`.
 
 | Binary | Reference | Measured on the 0.1 code |
 | --- | --- | --- |
-| `dialectsh` | dialectsh script (no reference exists) | 954 of 954 checks of the language's own tests |
+| `dialectsh` | dialectsh script (no reference exists) | the language's own tests (run `sh t/dsh/run.sh` for current counts) |
 | `dialectsh-sh` | POSIX sh | 79.2% of 2,213 POSIX-level cases from three public suites (FreeBSD sh, Oils, mksh). On the same cases: dash 81.2%, busybox ash 80.4%, mksh 85.7% |
 | `dialectsh-bash` | GNU bash 5.3 | 273 of 281 differential cases match bash in output, errors, status and files left behind, on the CI runner (the 8 others fail because of its sandbox); 46 of the 83 drivers of bash's own test suite |
 | `dialectsh-zsh` | zsh 5.9, scripts only | 76 of 77 differential cases; 749 of the 2,110 tests in zsh's own suite, run one at a time through an adapter, where zsh itself passes 1,471. Early: scripts only, and most of zsh's own tests still fail |
@@ -237,7 +238,7 @@ refused under `--untrusted`, and no `python` compatibility name is made. Try
 | `dialectsh-just` | just 1.59, a subset | 879 of 883 differential cases (the 4 differ in the shell's message and exit status for an unset variable); 92 of 92 cases outside the subset are refused |
 | `dialectsh-ninja` | ninja 1.13 | 77 of 77 differential cases, including the `.ninja_log` (each output's command hash) |
 | `dialectsh-task` | go-task 3, a subset | 193 of 193 differential checks |
-| `dialectsh-jq` | jq 1.8 | 595 of the 629 tests in jq's own test files (16 of the 34 failures use modules, which are refused). Of 601 differential cases, 593 match, 6 are refused and 2 are known differences |
+| `dialectsh-jq` | jq 1.8 | 629 of 629 jq compatibility cases match. Of 603 differential cases, 596 match, 5 are refused and 2 are known differences |
 | `dialectsh-python` | CPython 3.13, a subset | 772 of 772 differential programs written for it and 360 of 360 generated ones match CPython 3.13 in output, exit status and an uncaught exception's class and frames; 522 of 522 grammar cases get CPython's accept or reject verdict. Measured after 0.1.0, which did not ship it |
 
 A differential case runs the same input under the reference tool and under dialectsh and compares what comes out.

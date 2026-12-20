@@ -95,9 +95,10 @@ function M.init(P, G)
   end
   for key,suffix in pairs({taropen="",gzopen="gz",bz2open="bz2",xzopen="xz"}) do
     ns[key]=P.native(function(a,k)
-      local v=H.bind(a,k,{"name","mode","fileobj"},{compresslevel=true,encoding=true,stream=true})
+      local v=H.bind(a,k,{"name","mode","fileobj"},{compresslevel=true,encoding=true,ignore_zeros=true,stream=true})
       local opts={}
       if v.encoding~=nil then opts[#opts+1]={"encoding",v.encoding} end
+      if v.ignore_zeros~=nil then opts[#opts+1]={"ignore_zeros",v.ignore_zeros} end
       if v.stream~=nil then opts[#opts+1]={"stream",v.stream} end
       if v.compresslevel~=nil then opts[#opts+1]={"compresslevel",v.compresslevel} end
       return P.call(G.open,{v.name,(v.mode or "r")..":"..suffix,v.fileobj},opts)
@@ -167,6 +168,51 @@ function M.init(P, G)
     if t.pipe then t.position=math.max(t.position or 0,o.offset_data) end
     t.attrs.offset=obj.next_offset
     return obj
+  end)
+  local kinds={["0"]="-",["2"]="l",["3"]="c",["4"]="b",["5"]="d",["6"]="p"}
+  local function owner(name,id)
+    if name==P.none or name=="" then return P.show(id) end
+    return name
+  end
+  local function details(m,kind)
+    local mode="??????????"
+    if m.mode~=P.none then
+      local perms=H.method(P.import_module("stat",0),"filemode",m.mode)
+      mode=(kinds[kind] or "?")..perms:sub(2)
+    end
+    local stamp="????-??-?? ??:??:??"
+    if m.mtime~=P.none then
+      local time=P.import_module("time",0)
+      stamp=H.method(time,"strftime","%Y-%m-%d %H:%M:%S",H.method(time,"localtime",m.mtime))
+    end
+    local size=P.show(m.size)
+    if kind=="3" or kind=="4" then size=(m.devmajor or 0)..","..(m.devminor or 0) end
+    local ids=owner(m.uname,m.uid).."/"..owner(m.gname,m.gid)
+    return mode.." "..ids.." "..string.rep(" ",math.max(0,10-#size))..size.." "..stamp.." "
+  end
+  ns.list=P.native_method(function(a,k)
+    local v=H.bind(a,k,{"self","verbose","members"})
+    local verbose=P.truth(H.optional(v.verbose,true))
+    local entries=H.optional(v.members,P.none)
+    if entries==P.none then entries=v.self end
+    local output=P.attr(P.import_module("sys",0),"stdout")
+    local encoding=H.get(output,"encoding")
+    for item in P.iter(entries) do
+      local m=item.attrs
+      local kind=P.buffer(m.type)
+      local line=m.name..(kind=="5" and "/" or "")
+      if verbose then
+        line=details(m,kind)..line
+        if kind=="2" then line=line.." -> "..m.linkname
+        elseif kind=="1" then line=line.." link to "..m.linkname end
+      end
+      if not utf8.len(line,1,-1,true) then line=P.codec.decode(line,v.self.attrs.encoding,"surrogateescape") end
+      if encoding~=P.none then
+        line=P.codec.decode(P.codec.encode(line,encoding,"backslashreplace"),encoding,"strict")
+      end
+      H.method(output,"write",line.." \n")
+    end
+    return P.none
   end)
   ns.getnames=P.native_method(function(a)
     local names={}
@@ -332,8 +378,34 @@ function M.init(P, G)
     t.attrs.members.n=#t.members
     return P.none
   end)
+  local function append(t,opts,supplied)
+    local file=opts.fileobj
+    if not supplied then
+      local ok,result=pcall(H.call,P.builtins.open,opts.name,"rb+")
+      if not ok then
+        if not P.matches(result,P.builtins.FileNotFoundError) then error(result,0) end
+        t.output=H.call(P.builtins.open,opts.name,"xb")
+        t.attrs.mode="w"
+        return
+      end
+      file=result
+    end
+    local function position()
+      local base=H.method(file,"tell")
+      local offset=read(t,P.buffer(H.method(file,"read")),opts.encoding)
+      if not offset then raiseConstructed(P,H,G.ReadError,"unexpected end of data") end
+      H.method(file,"seek",base+offset)
+      t.length,t.attrs.offset=offset,offset
+    end
+    local ok,err=pcall(position)
+    if not ok then
+      if not supplied then H.method(file,"close") end
+      error(err,0)
+    end
+    t.output,t.external=file,supplied
+  end
   G.open = P.native(function(a,k)
-    local opts=H.bind(a,k,{"name","mode","fileobj","bufsize"},{compresslevel=true,encoding=true,stream=true,format=true})
+    local opts=H.bind(a,k,{"name","mode","fileobj","bufsize"},{compresslevel=true,encoding=true,ignore_zeros=true,stream=true,format=true})
     local supplied=opts.fileobj~=nil and opts.fileobj~=P.none
     local mode=H.optional(opts.mode,"r")
     if opts.encoding~=nil and type(opts.encoding)~="string" then P.fail("TypeError") end
@@ -359,7 +431,10 @@ function M.init(P, G)
       t.attrs.name=t.filename
     end
     t.attrs.mode,t.attrs.format=op,format
+    t.attrs.ignore_zeros=opts.ignore_zeros~=nil and P.truth(opts.ignore_zeros)
+    t.attrs.encoding=opts.encoding or "utf-8"
     t.members={}
+    t.length,t.attrs.offset=0,0
     if op=="r" then
       local data=supplied and P.buffer(H.method(opts.fileobj,"read")) or A.read(opts.name)
       if codec=="gz" or (sep=="" or codec=="*") and data:sub(1,2)=="\31\139" then
@@ -373,7 +448,8 @@ function M.init(P, G)
         error(err,0)
       end
     elseif op=="a" then
-      raiseConstructed(P,H,G.CompressionError,"unsupported mode")
+      if codec~="" then raiseConstructed(P,H,G.CompressionError,"unsupported mode") end
+      append(t,opts,supplied)
     elseif codec=="gz" then
       t.output=H.method(gzip,"GzipFile",t.attrs.name,op.."b",H.optional(opts.compresslevel,9),opts.fileobj or P.none)
     elseif supplied then
@@ -383,12 +459,11 @@ function M.init(P, G)
       t.output=H.call(P.builtins.open,opts.name,op.."b")
     end
     t.attrs.members=P.list(stream and op=="r" and {} or t.members)
-    t.length,t.attrs.offset=0,0
     return t
   end)
   ns.open=G.open
   G.TarFile.constructor=P.native(function(a,k)
-    local v=H.bind(a,k,{"name","mode","fileobj","format"},{encoding=true,stream=true})
+    local v=H.bind(a,k,{"name","mode","fileobj","format"},{encoding=true,ignore_zeros=true,stream=true})
     if v.mode==nil or v.mode=="r" then v.mode="r:" end
     local kw={}
     for key,value in pairs(v) do kw[#kw+1]={key,value} end

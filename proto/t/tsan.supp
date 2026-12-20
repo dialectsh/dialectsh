@@ -1,0 +1,26 @@
+# TSan keeps one descriptor table per process; strands have private ones (vmain unshares CLONE_FS | CLONE_FILES before
+# any of the strand's code, and a strand whose unshare fails does not start): the same number closed on one strand
+# and read on another (l_close against l_read, "Location is file descriptor N") is two descriptors, never one.
+# Read by t/waitset.sh, t/membudget.sh and t/strandsig.sh under V=-tsan.
+# Not a race and not suppressible: "can't find longjmp buf" (then CHECK failed, the thread dies) from toybox's
+# siglongjmp (tb__xexit) and onpipe's longjmp. GCC 16 libtsan on glibc 2.44 fails every setjmp/longjmp and
+# sigsetjmp/siglongjmp pair, a 5-line program in one thread too (Lua's _setjmp/_longjmp work), so a TSan build
+# cannot run toybox utilities.
+# Only functions that just act on descriptors:
+race:^l_close$
+race:^l_read$
+race:^closeall$
+race:^l_dup2$
+race:^l_save$
+race:^hi$
+race:^wr$
+race:^redir1$
+race_top:^vmain$
+race:^l_dropstd$
+race:^vp_fclose$
+# the same, where the strand's function does more than descriptors (vp_open, vp_isown, childstrand's socketpair): the
+# descriptor call itself (an open on strand A, a socketpair or sendmsg on the same number on strand B)
+race:^open$
+race:^socketpair$
+race:^sendmsg$
+race:^fstat$

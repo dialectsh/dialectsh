@@ -1,4 +1,5 @@
 -- SPDX-License-Identifier: MIT
+local cjk=R.need("python/cjk_names")
 -- Text may contain lone surrogates internally. Binary data stays opaque until
 -- an explicit decode. Error offsets count bytes on input, code points on output.
 local M = {}
@@ -102,7 +103,7 @@ function M.new(P)
     errors = name(errors, "strict")
     local normalized = encoding:lower():gsub("[^a-z0-9.]+", "_"):gsub("^_+", ""):gsub("_+$", "")
     local codec = aliases[normalized]
-    if codec then codec=codec:gsub("_","-") end
+    if codec and not cjk[codec] then codec=codec:gsub("_","-") end
     if not codec and P.custom_codec then codec=P.custom_codec(normalized) end
     if not codec and not empty then fail("LookupError", "unknown encoding: " .. encoding) end
     return codec, errors
@@ -207,6 +208,7 @@ function M.new(P)
   local function decode(raw, encoding, errors)
     local codec, mode = options(encoding, errors, #raw == 0)
     if type(codec)=="table" then return P.get(P.call(codec.decode,{P.bytes(raw),mode},{}),0) end
+    if cjk[codec] then return (R.need("python/cjk").decode(P,codec,raw,mode,true)) end
     if codec=="utf-8-sig" then
       raw=raw:gsub("^"..signature,"")
       codec="utf-8"
@@ -251,6 +253,7 @@ function M.new(P)
   local function encode(text, encoding, errors)
     local codec, mode = options(encoding, errors)
     if type(codec)=="table" then return P.buffer(P.get(P.call(codec.encode,{text,mode},{}),0)) end
+    if cjk[codec] then return (R.need("python/cjk").encode(P,codec,text,mode,true)) end
     if codec=="utf-8-sig" then return signature..encode(text,"utf-8",mode) end
     if codec:match("^utf%-%d%d") then return wide(text,codec,mode,true) end
     local page=pages[codec]
@@ -298,7 +301,7 @@ function M.new(P)
     end
     return table.concat(out)
   end
-  return {encode=encode, decode=decode, unicode_name=unicode_name, options=options}
+  return {encode=encode, decode=decode, invalid=invalid, escape=escape, unicode_name=unicode_name, options=options}
 end
 
 return M

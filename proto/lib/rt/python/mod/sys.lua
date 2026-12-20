@@ -25,6 +25,7 @@ function M.init(P, G, mapping, context)
     return N
   end)
   G.modules, G.argv, G.path = P.modules, P.list(P.argv), P.path
+  G.warnoptions = P.list({})
   G.platform, G.maxsize = "linux", math.maxinteger
   G.intern = P.native(function(a)
     if type(a[1]) ~= "string" then P.fail("TypeError") end
@@ -53,7 +54,15 @@ function M.init(P, G, mapping, context)
   record("int_info","bits_per_digit sizeof_digit default_max_str_digits str_digits_check_threshold",{30,4,4300,640})
   record("hash_info","width modulus inf nan imag algorithm hash_bits seed_bits cutoff",
     {64,0x1fffffffffffffff,314159,0,1000003,"siphash13",64,128,0})
-  G.implementation = P.instance(P.class("implementation", {}, {name="dialectsh"}))
+  local implementation = P.instance(P.class("implementation", {}, {
+    __repr__=P.native_method(function(a)
+      local attrs = a[1].attrs
+      return "namespace(name="..P.repr(attrs.name)..", version="..P.repr(attrs.version)..")"
+    end)
+  }))
+  implementation.attrs.name = "dialectsh"
+  implementation.attrs.version = info
+  G.implementation = implementation
   local function define(name, low, high, fn)
     G[name] = P.native(function(a, kw)
       if #kw > 0 or #a < low or #a > high then P.fail("TypeError") end

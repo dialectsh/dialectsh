@@ -1,0 +1,16 @@
+b'\x80\x02cUserDict\nIterableUserDict\nq\x00.' True
+None True
+b'\x80\x02cUserList\nUserList\nq\x00.' True
+None True
+b'\x80\x02cUserString\nUserString\nq\x00.' True
+None True
+b'\x80\x02cwhichdb\nwhichdb\nq\x00.' True
+None True
+b'\x80\x02c__builtin__\nreduce\nq\x00.' True
+None True
+b'\x80\x02c__builtin__\nlong\nq\x00.' True
+None True
+b'\x80\x02c__builtin__\nunicode\nq\x00.' True
+None True
+b'\x80\x02c__builtin__\nxrange\nq\x00.' True
+None True

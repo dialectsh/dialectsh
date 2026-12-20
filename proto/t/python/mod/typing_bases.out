@@ -1,0 +1,6 @@
+<class '__main__.Example'> True 4
+True True
+Cannot subclass typing.Final
+Cannot subclass typing.Final[int]
+Cannot subclass special typing classes
+Cannot subclass special typing classes

@@ -1,0 +1,2 @@
+(self, text, *, flush=True)
+(text, *, flush=True)

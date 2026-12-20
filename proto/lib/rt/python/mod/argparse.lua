@@ -83,10 +83,28 @@ function M.init(P, G)
       a[1].errors = H.optional(a[5],N)
       return N
     end),
-    __call__=nativeMethod(function(a)
-      local file,path = a[1],a[2]
-      if path == "-" then return stream(file.mode:find("r") and "stdin" or "stdout") end
-      local ok,value = pcall(P.call,B.open,{path,file.mode,file.bufsize,file.encoding,file.errors},{})
+    __repr__=nativeMethod(function(a)
+      local f=a[1]
+      local args={P.repr(f.mode)}
+      if not P.truth(P.eq(f.bufsize,-1)) then args[#args+1]=P.repr(f.bufsize) end
+      if f.encoding~=N then args[#args+1]="encoding="..P.repr(f.encoding) end
+      if f.errors~=N then args[#args+1]="errors="..P.repr(f.errors) end
+      return P.attr(P.typeof(f),"__name__").."("..table.concat(args,", ")..")"
+    end),
+    __call__=nativeMethod(function(a,k)
+      local o=H.bind(a,k,{"self","string"})
+      local file,path=a[1],o.string
+      if path==nil then P.fail("TypeError") end
+      if path=="-" then
+        local mode=P.payload(file.mode)
+        if type(mode)~="string" then P.fail("TypeError") end
+        local name=mode:find("r") and "stdin" or mode:find("[wax]") and "stdout"
+        if not name then P.fail("ValueError","argument '-' with mode "..P.repr(mode)) end
+        local io=stream(name)
+        if mode:find("b") then return P.attr(io,"buffer") end
+        return io
+      end
+      local ok,value = pcall(P.call,P.attr(P.import_module("builtins",0),"open"),{path,file.mode,file.bufsize,file.encoding,file.errors},{})
       if ok then return value end
       if P.is_exception(value) and P.matches(value,B.OSError) then
         raiseConstructed(P,H,G.ArgumentTypeError,"can't open "..P.repr(path)..": "..P.str_object(value))
@@ -98,7 +116,29 @@ function M.init(P, G)
   defineClass("ArgumentParser",parser)
   local Group = H.class("_ArgumentGroup",group)
   local Sub = H.class("_SubParsersAction",sub)
-  local Action = defineClass("Action")
+  local fields={"self","option_strings","dest","nargs","const","default","type","choices","required","help","metavar","deprecated"}
+  local Action = defineClass("Action",{
+    __init__=nativeMethod(function(a,k)
+      local opts=H.bind(a,k,fields)
+      if opts.option_strings==nil or opts.dest==nil then P.fail("TypeError") end
+      for i=2,#fields do
+        local key=fields[i]
+        local value=opts[key]
+        if value==nil then value=key~="required" and key~="deprecated" and N or false end
+        put(a[1],key,value)
+      end
+      return N
+    end),
+    __repr__=nativeMethod(function(a)
+      local parts={}
+      for i=2,#fields do
+        local key=fields[i]
+        parts[#parts+1]=key.."="..P.repr(P.attr(a[1],key))
+      end
+      return P.typeof(a[1]).name.."("..table.concat(parts,", ")..")"
+    end),
+    __call__=nativeMethod(function() P.fail("NotImplementedError") end)
+  })
   local format = R.need("python/arghelp")(P,G,H)
   local function section(p,title,description)
     local s = {title=title,description=description}
@@ -109,7 +149,7 @@ function M.init(P, G)
     return #s > 0 and p.prefix:find(s:sub(1,1),1,true)
   end
   local function register(p,d,s)
-    local obj = P.instance(d.children and Sub or Action)
+    local obj = d.custom or P.instance(d.children and Sub or Action)
     obj.data,d.object = d,obj
     for _,name in ipairs(d.names) do
       if p.options[name] then
@@ -124,7 +164,9 @@ function M.init(P, G)
       p.keys[#p.keys+1] = name
       if name:match("^%-%d+$") then p.numeric = true end
     end
+    if d.custom then return obj end
     put(obj,"option_strings",P.list(d.names))
+    put(obj,"deprecated",H.optional(d.deprecated,false))
     for k in ("dest default required nargs help type choices const metavar"):gmatch("%S+") do
       local v = d[k]
       if v == nil then v = N end
@@ -183,12 +225,16 @@ function M.init(P, G)
   local function add(owner,names,d)
     local p = owner.parent or owner
     local pos = #names == 0 or (#names == 1 and not prefix(p,names[1]))
+    if d.type==G.FileType then
+      P.fail("ValueError",P.repr(d.type).." is a FileType class object, instance of it must be passed")
+    end
     local action = d.action or "store"
     local boolean = action == G.BooleanOptionalAction
-    if not flags[action] and not boolean and action ~= "store" and action ~= "append" and action ~= "extend" then
+    local custom=not boolean and H.call(B.callable,action)
+    if not custom and not flags[action] and not boolean and action ~= "store" and action ~= "append" and action ~= "extend" then
       P.fail("ValueError",'unknown action "'..P.str_object(action)..'"')
     end
-    check_options(action,d)
+    if not custom then check_options(action,d) end
     d.boolean,d.action,d.pos = boolean,action,pos
     names = resolveDestination(p,names,d,pos)
     if d.boolean then
@@ -199,6 +245,19 @@ function M.init(P, G)
       end
       names = both
     end
+    if custom then
+      local kw={{"option_strings",P.list(names)}}
+      if pos then d.required=d.nargs~="?" and d.nargs~="*" end
+      if d.default==nil then d.default=H.optional(p.defaults[d.dest],p.argument_default) end
+      for key,v in pairs(d) do
+        if key~="action" and key~="pos" and key~="boolean" then kw[#kw+1]={key,v} end
+      end
+      d.custom=P.call(action,{},kw)
+      for i=3,#fields do
+        local key=fields[i]
+        d[key]=P.attr(d.custom,key)
+      end
+    end
     d.names = names
     if flags[action] or d.boolean then d.nargs = 0 end
     if d.nargs == N then d.nargs = nil end
@@ -206,7 +265,7 @@ function M.init(P, G)
     if d.type and not H.call(B.callable,d.type) then P.fail("ValueError",P.repr(d.type).." is not callable") end
     if d.nargs and d.nargs ~= "*" and d.nargs ~= "?" and d.nargs ~= "+" and d.nargs ~= "..." then
       if math.type(d.nargs) ~= "integer" or d.nargs < 0 then P.fail("ValueError","invalid nargs value") end
-      if d.nargs == 0 and not flags[action] and not d.boolean then
+      if d.nargs == 0 and not custom and not flags[action] and not d.boolean then
         P.fail("ValueError","nargs for "..action.." actions must be != 0; if you have nothing to store, "..
           "actions such as store true or store const may be more appropriate")
       end

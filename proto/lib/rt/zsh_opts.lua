@@ -95,11 +95,11 @@ function Z.optis(S, name)
 end
 -- interactive features: refused when turned on
 local NOSET = {zle = true, interactive = true, restricted = true, promptsubst = false, correct = true, correctall = true, kshglob = true,
-  shfileexpansion = true, rcexpandparam = true, cshjunkieloops = false, kshautoload = true, rematchpcre = true}
+  shfileexpansion = true, cshjunkieloops = false, kshautoload = true, rematchpcre = true}
 -- options that change what a script does and are not implemented: refused when set away from zsh's default
 -- (the interactive ones, history, completion, prompts and the line editor, are accepted: a script does not see them)
 local NOTDONE = {}
-for n in ("braceccl cbases cdablevars chasedots chaselinks clobberempty cprecedences cshjunkieloops cshjunkiequotes " ..
+for n in ("braceccl cbases cdablevars chasedots clobberempty cprecedences cshjunkieloops cshjunkiequotes " ..
   "cshnullcmd globassign globstarshort ignorebraces ignoreclosebraces kshoptionprint kshtypeset localloops localpatterns " ..
   "magicequalsubst markdirs octalzeroes pathdirs pathscript posixaliases posixargzero posixbuiltins " ..
   "posixcd posixidentifiers posixstrings posixtraps rcquotes shglob shnullcmd shoptionletters typesettounset pushdtohome " ..
@@ -112,6 +112,7 @@ local function setopt(S, n, on)
   if NOTDONE[n] and (on and true or false) ~= (ZDEF[n] or false) then refuse(S, (on and "setopt " or "unsetopt ") .. n) end
   if n == "errexit" or n == "xtrace" or n == "verbose" or n == "allexport" or n == "pipefail" then S.opts[n] = on or nil return end
   if n == "unset" then S.opts.nounset = (not on) or nil return end
+  if n == "chaselinks" then S.opts.physical = on or nil end
   if n == "glob" then S.opts.noglob = (not on) or nil return end
   if n == "exec" then S.opts.noexec = (not on) or nil X.dbgsync(S) return end
   if n == "clobber" then S.opts.noclobber = (not on) or nil return end
@@ -127,7 +128,7 @@ Z.setopt = setopt
 -- fields the bash runtime keeps; xtrace, verbose and noexec are not among them, as in zsh
 local function emulate(S, how)
   S.zo = {}
-  for _, k in ipairs{"nounset", "noglob", "errexit", "pipefail", "noclobber", "allexport"} do S.opts[k] = nil end
+  for _, k in ipairs{"physical", "nounset", "noglob", "errexit", "pipefail", "noclobber", "allexport"} do S.opts[k] = nil end
   S.shopt.dotglob = false S.shopt.nocaseglob = false S.shopt.nocasematch = false
   if how == "sh" or how == "ksh" or how == "bash" then
     for _, n in ipairs{"shwordsplit", "shglob", "globsubst", "ksharrays", "posixbuiltins", "nomatch", "bareglobqual",
@@ -140,7 +141,7 @@ local function emulate(S, how)
   X.dbgsync(S)
 end
 -- (the options the bash runtime keeps, in S.opts and S.shopt, go with zsh's own)
-local OPTKEYS = {"errexit", "xtrace", "verbose", "allexport", "pipefail", "nounset", "noglob", "noexec", "noclobber"}
+local OPTKEYS = {"physical", "errexit", "xtrace", "verbose", "allexport", "pipefail", "nounset", "noglob", "noexec", "noclobber"}
 local SHOPTKEYS = {"dotglob", "nocasematch", "xpg_echo", "nocaseglob"}
 local function snapshot(S) local o = {} for k, v in pairs(S.zo or {}) do o[k] = v end
   local so, sh = {}, {}
@@ -186,6 +187,19 @@ function Z.fenter(S, name)
 end
 -- (a trap that had none: what LOCAL_TRAPS puts back is "-")
 local NOTRAP = {}
+local functionFields = {"funcs", "ftext", "fetext", "fsrc", "fline", "fbline", "zfemu", "zauto"}
+function Z.definition(S, name)
+  local def = {}
+  for _, key in ipairs(functionFields) do
+    if S[key] then def[key] = S[key][name] end
+  end
+  return def
+end
+function Z.install(S, name, def)
+  for _, key in ipairs(functionFields) do
+    if S[key] then S[key][name] = def[key] end
+  end
+end
 -- returns the EXIT trap the function set, which X.callfn runs once the function's frame is gone
 function Z.fleave(S, d)
   local f = S.zfopt and S.zfopt[d]
@@ -198,7 +212,8 @@ function Z.fleave(S, d)
     bbtrap = bbtrap or BB.trap or R.builtin.trap
     for k, v in pairs(f.saved) do bbtrap(S, {"trap", v == NOTRAP and "-" or v, tostring(k)}) end
   end
-  for _, n in ipairs(f.tfns or {}) do BB.unset(S, {"unset", "-f", n}) end
+  for n, def in pairs(f.tfns or {}) do Z.install(S, n, def) end
+  if f.oldexit and type(f.exit) ~= "table" then Z.install(S, "TRAPEXIT", f.oldexit) end
   if f.loc or opt(S, "localoptions") then restore(S, f.snap) end
   return f.exit
 end
@@ -208,11 +223,13 @@ function Z.fexit(S, text, st)
   if st then S.st = st end
   local sv = S.st
   S.depth = S.depth + 1
-  local ok, e = pcall(R.eval, S, text, nil, "trap", S.line)
+  local saved = type(text) == "table" and text.old
+  local ok, e = pcall(R.eval, S, saved and text.text or text, nil, "trap", S.line)
+  if saved then Z.install(S, "TRAPEXIT", saved) end
   S.depth = S.depth - 1
   S.st = sv
   if ok then return nil end
-  if type(e) == "table" and e.k == "ret" then return e.n end
+  if type(e) == "table" and e.k == "ret" and S.depth == 0 then return e.n end
   error(e, 0)
 end
 -- a change to the traps; under LOCAL_TRAPS in a function, what each trap was is kept for its return
@@ -264,10 +281,17 @@ function Z.trapfn(S, name, on)
   bbtrap = bbtrap or BB.trap or R.builtin.trap
   -- (TRAPEXIT defined in a function is that function's EXIT trap: run as it returns, then gone)
   local fr = (S.depth or 0) > 0 and S.zfopt and S.zfopt[#S.zfopt]
-  if fr and sig == "EXIT" then fr.exit = on and "TRAPEXIT 0; unset -f TRAPEXIT" or nil return end
+  if fr and sig == "EXIT" then
+    fr.oldexit = fr.oldexit or Z.definition(S, name)
+    fr.exit = on and {text = "TRAPEXIT 0", old = fr.oldexit} or nil
+    return
+  end
   -- (one defined under LOCAL_TRAPS goes with the trap when the function returns)
   local lt = fr and on and opt(S, "localtraps")
-  if lt then fr.tfns = fr.tfns or {} fr.tfns[#fr.tfns + 1] = name end
+  if lt then
+    fr.tfns = fr.tfns or {}
+    fr.tfns[name] = fr.tfns[name] or Z.definition(S, name)
+  end
   trapchange(S, function() if on then bbtrap(S, {"trap", name .. ' "$@"', sig}) else bbtrap(S, {"trap", "-", sig}) end end)
 end
 

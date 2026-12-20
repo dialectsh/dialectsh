@@ -8,12 +8,74 @@ function M.install(P)
   local none_type = P.call(B.type, {N}, {})
   B.Ellipsis = {tag="ellipsis"}
 
+  local singletons = {}
+  for _,value in ipairs({N,B.Ellipsis,B.NotImplemented}) do
+    local cls = P.typeof(value)
+    singletons[cls] = value
+    cls.constructor = P.native(function(a,k)
+      if #a ~= 0 or #k ~= 0 then fail("TypeError") end
+      return value
+    end)
+  end
+
+  function P.singleton_attr(obj,name)
+    local value = singletons[obj]
+    local bound = value == nil
+    if bound then
+      if obj ~= N and obj ~= B.Ellipsis and obj ~= B.NotImplemented then return end
+      value = obj
+    end
+    local cls = P.typeof(value)
+    if name == "__new__" then
+      return P.native(function(a,k)
+        if #a ~= 1 or a[1] ~= cls or #k ~= 0 then fail("TypeError") end
+        return value
+      end)
+    end
+    if name ~= "__repr__" and (name ~= "__reduce__" or value == N) then return end
+    return P.native(function(a,k)
+      if #k ~= 0 or #a ~= (bound and 0 or 1) or (not bound and a[1] ~= value) then fail("TypeError") end
+      return P.repr(value)
+    end)
+  end
+
   local function alias(origin, arguments, unpacked)
     if kind(arguments) ~= "tuple" then arguments = P.tuple({arguments}) end
     return {tag="alias", origin=origin, args=arguments, unpacked=unpacked or false}
   end
 
   P.alias = alias
+
+  function P.parameter_expression(x)
+    return x==B.Ellipsis or kind(x)=="instance" and x.cls.param_spec
+      or kind(x)=="alias" and kind(x.origin)=="class" and x.origin.concatenate
+  end
+
+  function P.callable_alias(cls,key)
+    if kind(key)~="tuple" or key.n~=2 then fail("TypeError","Callable requires two arguments") end
+    local params,result=table.unpack(key.data)
+    if kind(params)=="list" then
+      params=P.tuple({table.unpack(params.data)})
+    end
+    if kind(params)=="tuple" then
+      if params.n==1 and P.parameter_expression(params.data[1]) then params=params.data[1] end
+    elseif not P.parameter_expression(params) then
+      if not cls.typing_form then fail("TypeError","Expected a parameter list, ellipsis, ParamSpec or Concatenate") end
+      params=P.tuple({params})
+    end
+    return alias(cls,P.tuple({params,result}))
+  end
+
+  -- Internally keep the parameter tuple separate for substitution.
+  function P.callable_args(value,flatten)
+    if kind(value.origin)~="class" or not value.origin.callable_alias then return value.args end
+    local params,result=table.unpack(value.args.data)
+    if kind(params)~="tuple" then return value.args end
+    local items={table.unpack(params.data)}
+    if not flatten then return P.tuple({P.list(items),result}) end
+    items[#items+1]=result
+    return P.tuple(items)
+  end
 
   local function unary(fn)
     return P.native(function(args, kw)
@@ -66,7 +128,7 @@ function M.install(P)
 
   function P.make_union(left, right, typing)
     local function valid(v)
-      if kind(v) == "instance" and (v.parameter or v.type_alias or v.forward) then return true end
+      if kind(v) == "instance" and (v.parameter or v.type_alias or v.forward or v.param and v.param.unpack == v) then return true end
       return v == N or kind(v) == "union" or kind(v) == "alias" or P.is_type(v)
     end
     if (left == N and right == N) or not valid(left) or not valid(right) then fail("TypeError") end
@@ -123,6 +185,7 @@ function M.install(P)
       end
       if base.generic or base == B.list or base == B.dict or base == B.tuple or base == B.set
         or base == B.frozenset or base == B.enumerate or base == B.BaseExceptionGroup then
+        if cls.callable_alias then return unary(function(args) return P.callable_alias(cls,args) end) end
         return unary(function(args) return alias(cls, args) end)
       end
     end
@@ -147,15 +210,24 @@ function M.install(P)
   end
 
   function P.alias_call(value, args, kw)
-    local result = P.call(value.origin, args, kw)
+    local origin = value.origin
+    if kind(origin) == "class" and origin.annotated then origin = value.args.data[1] end
+    local result = P.call(origin, args, kw)
     if kind(result) == "instance" then
       local ok, err = pcall(P.setattr, result, "__orig_class__", value)
-      if not ok and not matches(err, B.AttributeError) and not matches(err, B.TypeError) then error(err, 0) end
+      if not ok and not matches(err, B.AttributeError) and not matches(err, B.TypeError) then
+        if not value.origin.typing_form or not matches(err, B.Exception) then error(err, 0) end
+      end
     end
     return result
   end
 
   function P.alias_iterator(value)
+    local origin=value.origin
+    if kind(origin)=="class" and (origin.annotated or origin.callable_form) then
+      local name=origin.annotated and "_AnnotatedAlias" or "_CallableGenericAlias"
+      fail("TypeError","'"..name.."' object is not iterable")
+    end
     local item = alias(value.origin, value.args, true)
     return P.iterator(function()
       local result = item
@@ -168,9 +240,24 @@ function M.install(P)
   -- receive the same original tuple, retained as __orig_bases__ on success.
   function P.resolve_bases(bases)
     local resolved, original = {}, nil
+    local generic, after
     for _, base in ipairs(bases) do
+      local form = kind(base) == "alias" and base.origin or base
+      if kind(form) == "class" and form.typing_origin then
+        generic = form.typing_generic
+        after = #resolved + 1
+      end
       local method
-      if not P.is_type(base) then method = optional(base, "__mro_entries__") end
+      if kind(base) == "class" then
+        if base.special_form then fail("TypeError", "Cannot subclass "..P.repr(base)) end
+        if base.typing_internal then fail("TypeError", "Cannot subclass special typing classes") end
+        if base.typing_origin then
+          original = original or P.tuple(bases)
+          base = base.typing_origin
+        end
+      elseif not P.is_type(base) then
+        method = optional(base, "__mro_entries__")
+      end
       if method == nil then
         resolved[#resolved+1] = base
       else
@@ -180,23 +267,42 @@ function M.install(P)
         for _, cls in ipairs(entries.data) do resolved[#resolved+1] = cls end
       end
     end
+    if generic then
+      for _, cls in ipairs(resolved) do
+        if kind(cls) == "class" and P.issubclass(cls, generic) then return resolved, original end
+      end
+      table.insert(resolved, after + 1, generic)
+    end
     return resolved, original
   end
 
   function P.typeexpr_attr(value, name)
-    if value.typing and name == "__origin__" then return P.typing_union end
+    if value.typing then
+      if name=="__origin__" then return P.typing_union end
+      if name=="__module__" then return "typing" end
+      if name=="__name__" or name=="__qualname__" then
+        if value.args.n==2 and contains(value.args.data,none_type) then return "Optional" end
+        return "Union"
+      end
+    end
     if kind(value) == "alias" and value.origin.annotated then
       if name == "__origin__" then return value.args.data[1] end
       if name == "__args__" then return P.tuple({value.args.data[1]}) end
+      if name == "__mro_entries__" then return unary(function() return P.tuple({value.args.data[1]}) end) end
       if name == "__metadata__" then return P.tuple({table.unpack(value.args.data,2)}) end
     end
-    if name == "__args__" then return value.args end
+    if name == "__args__" then return P.callable_args(value,true) end
     if name == "__parameters__" then return P.type_parameters(value.args) end
     if kind(value) == "alias" then
       local origin = value.origin
       if name == "__origin__" then return origin.typing_origin or origin end
       if name == "__unpacked__" then return value.unpacked end
-      if name == "__mro_entries__" then return unary(function() return P.tuple({origin.typing_origin or origin}) end) end
+      if name == "__mro_entries__" then
+        return unary(function()
+          if origin.special_form then fail("TypeError", "Cannot subclass "..P.repr(value)) end
+          return P.tuple({origin.typing_origin or origin})
+        end)
+      end
       if name == "__typing_unpacked_tuple_args__" then return value.unpacked and origin == B.tuple and value.args or N end
       if name == "__bases__" then fail("AttributeError", name) end
       if P.is_type(origin) then
@@ -220,7 +326,7 @@ function M.install(P)
     local function part(item)
       if union and item == none_type then return "None" end
       if item == B.Ellipsis then return "..." end
-      local generic = kind(value.origin) == "class" and value.origin.parameters
+      local generic = kind(value.origin) == "class" and (value.origin.parameters or value.origin.callable_alias)
       if (generic and kind(item) == "tuple") or (not generic and kind(item) == "list") then
         if active[item] then return "[...]" end
         active[item] = true

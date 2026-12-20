@@ -35,7 +35,17 @@ GNU make's language and behaviour:
   makefile goal keeps `-n` or `-q` for its dependency tree: only `+` and `$(MAKE)` lines
   run, and `-n` prints the ordinary recipe lines. If it is first needed as a prerequisite
   while remaking another makefile, ordinary recipe lines run too.
-- pattern, static-pattern, suffix, grouped and double-colon rules;
+- Files listed in `MAKEFILES` load before the main file. Their rules and those of their
+  includes do not select the default goal. `.INCLUDE_DIRS` shows the search path.
+  Use `-I-` to clear earlier directories and disable the standard include directories.
+- Wildcards in targets and prerequisites, pattern, static-pattern, suffix, grouped and double-colon rules.
+  Use `program: .EXTRA_PREREQS = compiler` to rebuild when the compiler changes while
+  keeping it out of `$^` and the other automatic variables. A global setting applies to
+  all targets except the extra prerequisites themselves.
+- Library prerequisites such as `-lfoo` use `.LIBPATTERNS` (normally `lib%.so lib%.a`).
+- `-W FILE` treats a file as new. Combine it with `-n` to preview a rebuild.
+  `--warn-undefined-variables` reports references to undefined variables.
+  Recursive makes inherit `--eval` through `MAKEFLAGS`.
 - GNU's built-in rules and variables for C, C++, assembler, yacc, lex and shell scripts (`$(CC)`, `COMPILE.c`,
   `LINK.o`, `.c.o`, …). GNU's built-in rules for other languages and tools (Fortran, Pascal, TeX, Texinfo, …)
   are not there;
@@ -84,8 +94,7 @@ These fail with a message that starts `unsupported:`; they are never approximate
 - `load` and `guile`;
 - `.RECIPEPREFIX` set from a variable reference;
 - `:::=` in a target-specific variable;
-- these options: `-d --debug -p -o -W -O -L --trace --shuffle
-  --warn-undefined-variables`.
+- Unsupported options include `-d --debug -p -o -O -L --trace --shuffle`.
 
 ```console
 $ dialectsh-make --debug

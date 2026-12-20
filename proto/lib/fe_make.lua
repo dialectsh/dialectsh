@@ -24,12 +24,19 @@ local function top(s, set, i)
     end
     local ch = sub(s, i, i)
     if ch == "$" then local d = sub(s, i + 1, i + 1)
+      -- A deferred reference in a prerequisite may itself contain assignment punctuation.
+      if d == "$" and match(sub(s, i + 2, i + 2), "[({]") then
+        i = i + 1
+        d = sub(s, i + 1, i + 1)
+      end
       if d == "(" then close[#close + 1] = ")" elseif d == "{" then close[#close + 1] = "}" end
       i = i + 2
     elseif close[1] then
       if ch == close[#close] then close[#close] = nil elseif ch == "(" then close[#close + 1] = ")" elseif ch == "{" then close[#close + 1] = "}" end
       i = i + 1
     elseif ch == "\\" and sub(s, i + 1, i + 1) == "#" then i = i + 2
+    elseif ch == "\\" and find(set, ":", 1, true) and match(sub(s, i + 1, i + 1), "[\\:]") then
+      i = i + 2
     elseif find(set, ch, 1, true) then return i
     else i = i + 1 end
   end
@@ -95,6 +102,7 @@ local function cond(l0, kind, arg)
 
 -- pre: the recipe prefix in effect (.RECIPEPREFIX, a tab by default)
 local function translate(src, pre, check)
+  if sub(src, 1, 3) == "\239\187\191" then src = sub(src, 4) end
   pre = pre or "\t"
   -- Files made entirely of literal single-colon rules can be read as data. Validate the
   -- grammar before selecting this reader: assignments, references, directives, recipes,
@@ -148,12 +156,15 @@ local function translate(src, pre, check)
     if w == "endef" then return "__m.err(" .. l0 .. ", " .. q("extraneous 'endef'") .. ")" end
     local flags, rest = modifiers(body)
     local w2 = match(rest, "^%s*(%S+)")
-    if w2 == "undefine" then inrule = false return "__m.undefine(" .. l0 .. ", " .. q(match(rest, "^%s*undefine%s*(.-)%s*$")) .. ", " .. q(flags) .. ")" end
+    if w2 == "undefine" and not assignment(rest) then
+      inrule = false
+      return "__m.undefine(" .. l0 .. ", " .. q(match(rest, "^%s*undefine%s*(.-)%s*$")) .. ", " .. q(flags) .. ")" end
 
     if w == "export" and match(body, "^%s*export%s*$") then inrule = false return "__m.export(" .. l0 .. ", \"\", true)" end
     if w == "unexport" and match(body, "^%s*unexport%s*$") then inrule = false return "__m.export(" .. l0 .. ", \"\", false)" end
     local name, op, value = assignment(rest)
     if name then inrule = false
+      if top(name, " \t") then return "__m.err(" .. l0 .. ", " .. q("missing separator") .. ")" end
       if name == "" then return "__m.err(" .. l0 .. ", " .. q("empty variable name") .. ")" end
       return "__m.set(" .. l0 .. ", " .. q(name) .. ", " .. q(op) .. ", " .. q(value) .. ", " .. q(flags) .. ")" end
     if flags:find("x") and flags == "x" then inrule = false return "__m.export(" .. l0 .. ", " .. q(rest) .. ", true)" end
@@ -161,7 +172,17 @@ local function translate(src, pre, check)
     local colon = select(2, assignment(body))
     -- dialectsh --check (check): a line outside every conditional with no colon and no reference is GNU's "missing
     -- separator" whatever runs before it, so the check tells it; a run tells it when it gets there, as GNU does
-    if not colon and check and depth == 0 and not find(body, "$", 1, true) then fail(l0, "missing separator") end
+    if not colon and depth == 0 then
+      if match(body, "^%s*ifn?eq%(") then
+        fail(l0, "missing separator (ifeq/ifneq must be followed by whitespace)")
+      end
+      if not find(body, "$", 1, true) then
+        if pre == "\t" and match(body, "^        ") then
+          fail(l0, "missing separator (did you mean TAB instead of 8 spaces?)")
+        end
+        if check then fail(l0, "missing separator") end
+      end
+    end
     if not colon then return "__m.line(" .. l0 .. ", " .. q(body) .. (recipe and ", " .. q(recipe) or "") .. ")" end
     local targets, dc = sub(body, 1, colon - 1), sub(body, colon + 1, colon + 1) == ":"
     local after = sub(body, colon + (dc and 2 or 1))
@@ -211,12 +232,13 @@ local function translate(src, pre, check)
         -- commences before first target", whatever came before)
         if alt and (find(alt, "^__m%.rule%(") or find(alt, "^__m%.line%(") or find(alt, "^__m%.tvar%(")) then alt = "__m.err(" .. l0 .. ", " .. q("recipe commences before first target") .. ")" end
         emit(l0, "__m.T(" .. l0 .. ", " .. q(sub(text, 2)) .. (alt and ", function() " .. alt .. " end" or "") .. ")") end
-    elseif w == "define" or (w and MOD[w] and match(text, "^%s*%a+%s+define%f[%s]")) or match(text, "^%s*override%s+export%s+define%f[%s]") then
+    elseif (w == "define" and not match(text, "^%s*define%s+[:+?!]*=")) or (w and MOD[w] and match(text, "^%s*%a+%s+define%f[%s]")) or match(text, "^%s*override%s+export%s+define%f[%s]") then
       local flags, rest = modifiers(text)
-      local name, op = match(nocomment(rest), "^%s*define%s+(.-)%s*([:+?!]*=?)%s*$")
+      local header = match(nocomment(rest), "^%s*define%s+(.-)%s*$") or ""
+      local name, op, extra = assignment(header)
+      if not name then name, op = header, "=" end
+      if extra and extra ~= "" then emit(l0, "__m.extra(" .. l0 .. ", 'define')") end
       if not name or name == "" then fail(l0, "empty variable name") end
-      if op == "" or op == "=" then op = "=" elseif op ~= ":=" and op ~= "::=" and op ~= "?=" and op ~= "+=" and op ~= "!=" and op ~= ":::=" then name = name .. op op = "=" end
-      name = trim(name)
       local vals, nest = {}, 0
       while true do if i > #lines then fail(l0, "missing 'endef', unterminated 'define'") end
         local l = lines[i] i = i + 1
@@ -229,7 +251,12 @@ local function translate(src, pre, check)
           parts[#parts + 1] = part
           l = concat(parts, " ")
         end
-        if match(l, "^%s*endef%f[%s%z#]") then if nest == 0 then break end nest = nest - 1
+        if match(l, "^%s*endef%f[%s%z#]") then
+          if nest == 0 then
+            if trim(nocomment(l)) ~= "endef" then emit(i - 1, "__m.extra(" .. (i - 1) .. ", 'endef')") end
+            break
+          end
+          nest = nest - 1
         elseif match(l, "^%s*define%s") or match(l, "^%s*%a+%s+define%s") then nest = nest + 1 end
         vals[#vals + 1] = l end
       inrule = false

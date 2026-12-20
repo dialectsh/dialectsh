@@ -52,6 +52,7 @@ function M.init(P, G)
       f,a,kw=f.func,combined,merged
     end
     obj.func,obj.args,obj.keywords=f,P.tuple(a),kw
+    obj.is_partial=true
     obj.invoke=function(args,keys)
       local all={table.unpack(obj.args.data)}
       for _,v in ipairs(args) do all[#all+1]=v end
@@ -176,8 +177,8 @@ function M.init(P, G)
       end
       if not typed and #key==1 and (P.ints.isint(key[1]) or type(key[1])=="string") then key=key[1]
       else key=P.tuple(key) end
-      local node
-      if max~=0 then node=P.lookup(entries,key) end
+      local node,hash
+      if max~=0 then node,hash=P.lookup(entries,key) end
       if node then
         hits=hits+1
         unlink(node)
@@ -186,12 +187,13 @@ function M.init(P, G)
       end
       misses=misses+1
       local v=P.call(f,a,k)
-      if max~=0 and not P.has(entries,key) then
-        node={key=key,value=v}
-        P.set(entries,key,node)
+      if max==0 then return v end
+      node={key=key,value=v,known_hash=hash}
+      if not P.lookup(entries,key,node) then
+        P.insert_known(entries,key,node,node)
         append(node)
         if max~=N and entries.n>max then
-          P.delete(entries,head.key)
+          P.pop(entries,head.key,nil,head)
           unlink(head)
         end
       end
@@ -271,26 +273,42 @@ function M.init(P, G)
       return obj
     end)
   end)
+  local order={"__lt__","__le__","__gt__","__ge__"}
+  local derived={}
+  for _,root in ipairs(order) do
+    derived[root]={}
+    for _,name in ipairs(order) do
+      if root~=name then
+        local key="_"..name:sub(3,4).."_from_"..root:sub(3,4)
+        local fn=P.native_method(function(a,k)
+          checkPositional(P,a,k,2)
+          local x,y=a[1],a[2]
+          local result=P.call(P.attr(x,root),{y},{})
+          if result==P.notimpl then return result end
+          local yes=P.truth(result)
+          local reverse=root:sub(3,3)~=name:sub(3,3)
+          if reverse then yes=not yes end
+          if reverse and root:sub(4,4)~=name:sub(4,4) then return yes end
+          if name:sub(4,4)=="e" then return yes or P.truth(P.eq(x,y)) end
+          return yes and not P.truth(P.eq(x,y))
+        end)
+        G[key]=P.named_descriptor(fn,name)
+        derived[root][name]=G[key]
+      end
+    end
+  end
   G.total_ordering=single(function(cls)
     local root
-    for _,name in ipairs({"__lt__","__le__","__gt__","__ge__"}) do
+    for _,name in ipairs(order) do
       if cls.namespace[name] then
         root=name
         break
       end
     end
     if not root then fail("ValueError","must define at least one ordering operation: < > <= >=") end
-    for name,op in pairs(ops) do
-      if name~="__eq__" and name~="__ne__" and not cls.namespace[name] then
-        P.setattr(cls,name,P.native_method(function(a)
-          local x,y=a[1],a[2]
-          local result=P.call(P.attr(x,root),{y},{})
-          if result==P.notimpl then return result end
-          local yes=P.truth(result)
-          if root:sub(3,3)~=name:sub(3,3) then yes=not yes end
-          if name:sub(4,4)=="e" then return yes or P.truth(P.eq(x,y)) end
-          return yes and not P.truth(P.eq(x,y))
-        end))
+    for name,method in pairs(derived[root]) do
+      if not cls.namespace[name] then
+        P.setattr(cls,name,method)
       end
     end
     return cls

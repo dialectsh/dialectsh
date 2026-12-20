@@ -63,6 +63,7 @@ Runs dialectsh script only. With no file or command, reads standard input or sta
                          as FILE:LINE:COLUMN: MESSAGE; status 0 when there is none
   --dump TEXT            print the compiled Lua of TEXT without running it (put --dialect NAME
                          first for another language); TEXT is required, status 2 without it
+  --list-frontends       print the dialectsh-NAME frontend names, one per line
   --install-links DIR [NAME...]
                          make the compatibility names (sh bash make just ninja jq task nu; zsh, which is early,
                          only when named) in DIR, as symbolic links to this binary; an entry that is not already one
@@ -81,8 +82,6 @@ function __main(argv)
   R.cur = S
   S.pid = select(2, vp.self())
   R.importenv(S, vp.environ())
-  R.startvars(S)
-  S.vars.PPID = {v = tostring(select(5, vp.self()))}
   -- self0: the name it was started by; a script that cannot be opened is told under it
   S.arg0 = argv[0]
   S.self0 = argv[0]
@@ -98,6 +97,11 @@ function __main(argv)
     __as = nil
   end
   local as = (argv[1] == "--applet" or argv[1] == "--applet-c") and argv[2]
+  -- Standalone env must see the inherited environment before shell startup replaces PWD and IFS.
+  if (as or base) ~= "env" then
+    R.startvars(S)
+    S.vars.PPID = {v = tostring(select(5, vp.self()))}
+  end
   -- the names (spec/00-naming.md): dialectsh-NAME and the old dsh-NAME are the frontend NAME; dsh-sh and dsh-dsh stay
   -- one-language input modes; plain dialectsh is the dialectsh script mode, dsh (old) the sh mode
   local own = base
@@ -149,6 +153,15 @@ function __main(argv)
   -- only the old name dsh guesses the language from a .dsh suffix (spec/00-naming.md); sh, dialectsh-sh and a
   -- nested sh run sh, whatever the file is called
   if base == "dsh" then S.dshauto = true end
+  if (base == "dialectsh" or base == "dsh") and argv[1] == "--list-frontends" then
+    local names = {"dialectsh-jq"}
+    for name in pairs(NAMES) do
+      if name:match("^dialectsh%-") then names[#names + 1] = name end
+    end
+    table.sort(names)
+    vp.write(1, table.concat(names, "\n") .. "\n")
+    return 0
+  end
   if (base == "dialectsh" or base == "dsh") and argv[1] == "--install-links" then
     return R.need("install").run(table.move(argv, 2, #argv, 1, {}))
   end
@@ -297,6 +310,9 @@ function __main(argv)
       elseif x:match("^%-%-dialect=") then
         S.dialect = x:sub(11)
         i = i + 1
+      elseif x == "-q" and S.dialect == "python" then
+        -- The Python prompt already omits the startup banner.
+        i = i + 1
       elseif x == "-m" and S.dialect == "python" then
         if not argv[i+1] then
           vp.write(2, "python: -m requires a module name\n")
@@ -427,6 +443,7 @@ function __main(argv)
       S.arg0 = argv[i]
       S.pos = table.move(argv, i + 1, #argv, 1, {})
     end
+    if S.dialect == "sh" and S.interactive_flag then S.inter = true end
     if (S.dialect == "sh" or S.dialect == "dsh") and not S.script and not S.file and not S.forcestdin and vp.isatty(0)
           and vp.isatty(1) then
       S.prompt = true

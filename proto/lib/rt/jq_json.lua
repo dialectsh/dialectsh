@@ -47,7 +47,6 @@ local function perr(msg) error({ parse = msg }, 0) end
 -- error messages and their "at line L, column C" positions are jq's. A parser is fed buffers (set_buf) and asked
 -- for values (next): next() -> value | nil (needs another buffer, or EOF), and raises {parse = msg} on an error,
 -- after which the rest of the current buffer is dropped (as jq does).
-local MAX_PARSING_DEPTH = 10000
 local NORMAL, STRING, ESCAPE, WAITING = 0, 1, 2, 3
 local Parser = {}
 Parser.__index = Parser
@@ -122,6 +121,7 @@ end
 -- a literal token (true, false, null, a number) -> value | nil, jq's message
 local function literal_value(t)
   local c = t:sub(1, 1)
+  if c == "'" then return nil, [[Invalid string literal; expected ", but got ']] end
   if c == "t" then if t == "true" then return true end return nil, "Invalid literal" end
   if c == "f" then if t == "false" then return false end return nil, "Invalid literal" end
   if c == "n" and t:sub(2, 2) == "u" then if t == "null" then return NULL end return nil, "Invalid literal" end
@@ -152,7 +152,7 @@ end
 local function token(p, ch)
   local top = p.stack[p.sp]
   if ch == "[" or ch == "{" then
-    if p.sp >= MAX_PARSING_DEPTH then return "Exceeds depth limit for parsing" end
+    if p.sp >= J.MAX_DEPTH then return "Exceeds depth limit for parsing" end
     if p.has_next then return "Expected separator between values" end
     p.sp = p.sp + 1; p.stack[p.sp] = (ch == "[") and newarr() or newobj()
   elseif ch == ":" then
@@ -292,7 +292,7 @@ local function fast_value(s, i, depth)
       j = q + 2
     end
   elseif c == 91 then
-    if depth >= MAX_PARSING_DEPTH then error(FAST_BAD, 0) end
+    if depth >= J.MAX_DEPTH then error(FAST_BAD, 0) end
     local arr = newarr()
     local j, d = skip(s, i + 1)
     if d == 93 then return arr, j + 1 end
@@ -307,7 +307,7 @@ local function fast_value(s, i, depth)
       j = j + 1
     end
   elseif c == 123 then
-    if depth >= MAX_PARSING_DEPTH then error(FAST_BAD, 0) end
+    if depth >= J.MAX_DEPTH then error(FAST_BAD, 0) end
     local obj = newobj()
     local ok_, ov, nk = obj.k, obj.v, 0
     local j, d = skip(s, i + 1)
@@ -499,7 +499,9 @@ end
 
 -- opts.color: escape sequences from M.colors; jq's layout: each token is coloured and reset on its own
 local RESET = "\27[0m"
+local TOO_DEEP = "<skipped: too deep>"
 local function cdump(v, opts, out, level)
+  if level > J.MAX_DEPTH then out[#out + 1] = TOO_DEEP; return end
   local k, col = kind(v), opts.color
   if k == "null" then out[#out + 1] = col[1] .. "null" .. RESET
   elseif k == "boolean" then out[#out + 1] = (v and col[3] .. "true" or col[2] .. "false") .. RESET
@@ -537,6 +539,7 @@ function M.dump(v, opts)
   -- line starts per level, and quoted keys with their colon: built once per dump
   local nl, kq = {}, {}
   local function rec(v, level)
+    if level > J.MAX_DEPTH then n = n + 1; out[n] = TOO_DEEP; return end
     local t = type(v)
     if t == "string" then n = n + 1; out[n] = quote(v, ascii); return end
     if t == "number" then n = n + 1; out[n] = fmt_double(v); return end

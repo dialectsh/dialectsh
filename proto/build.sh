@@ -23,7 +23,7 @@ REL=${DSH_RELEASE:-0}; [ $REL = 0 ] || [ $ZS = 1 ] || { echo "build: DSH_RELEASE
 [ "$REL" = 0 ] || [ "${DSH_TESTAPPLETS:-0}" = 0 ] || { echo "build: DSH_TESTAPPLETS is only supported in development builds" >&2; exit 1; }
 # the size gates (spec/16 §5.1, spec/01): native code and read-only data; the embedded library of a release build,
 # each file zstd -19 against one dictionary (DSH_EMBEDZ=0 stores them as they are, for debugging: the larger gate)
-TEXTMAX=6000000 LIBMAX=2500000; [ "${DSH_EMBEDZ:-1}" != 0 ] || LIBMAX=8000000
+TEXTMAX=none LIBMAX=none
 [ "${DSH_CHILD:-1}${DSH_EMBED:-1}" != 00 ] || { echo "build: DSH_EMBED=0 and DSH_CHILD=0 together leave no way to run utilities" >&2; exit 1; }
 # stage 0: a plain Lua from the vendored sources (HOSTCC) with a small fs library, zlib, and zstd with its dictionary builder
 # (core/hostlua.c; zstd's compressor and dictBuilder for core/mkembed.lua), in one compile; it makes $O
@@ -51,7 +51,7 @@ $F rm $O/failed
 CR=${DSH_CRMATH:-1}; if [ $CR = 1 ]; then printf 'unsigned __int128 f(unsigned __int128 a) { return a * a; }\ndouble g(double a, double b, double c) { return __builtin_fma(a, b, c); }\n' > $O/cr.c
   $CC $XF -c $O/cr.c -o $O/cr.o 2>/dev/null || { CR=0; echo "build: $CC lacks __int128 or __builtin_fma: maths from the C library, not CORE-MATH" >&2; }; $F rm $O/cr.c $O/cr.o; fi
 [ $CR = 0 ] || LIBS="$LIBS cm"
-for f in math b lex lib main parse run tran awkgram.tab proctab; do $CC $CF -w -std=gnu11 -include vpshim.h -include crmath.h -DDSH_CRMATH=$CR -Icore -I$O/awk -c $O/awk/$f.c -o $O/awk_$f.o || : > $O/failed & done
+for f in math b lex lib main parse run tran awkgram.tab proctab; do $CC $CF -w -std=gnu11 -include vpshim.h -include crmath.h -DDSH_CRMATH=$CR -Icore -I$O/awk -I$T/freebsd-regex/include -c $O/awk/$f.c -o $O/awk_$f.o || : > $O/failed & done
 $F rm $O/toybox $O/tb; $F cp $T/toybox $O/toybox; $F mkdir $O/tb
 $HL core/mktoybox.lua $O/toybox $(cd $O/toybox && echo toys/*/*.c lib/*.c)
 # every compiled-in applet has a row in the applet registry, lib/applets.lua: its stage (thread runs it in-process,

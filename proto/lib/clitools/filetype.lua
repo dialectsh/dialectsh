@@ -625,7 +625,37 @@ end
 
 local function binary(s, fh, size)
   local b4 = s:sub(1, 4)
-  if b4 == "\127ELF" then return elf(fh or memfh(s), size) end
+  if b4 == "\202\254\186\190" and #s >= 8 then
+    -- Fat Mach-O binaries share the magic but use this word as an architecture count.
+    local minor, major = string.unpack(">I2I2", s, 5)
+    if minor == 0 and major > 0 and major < 45 and #s >= 8 + major * 20 then
+      local arch = { [7] = "i386", [12] = "arm", [0x1000007] = "x86_64", [0x100000c] = "arm64",
+        [18] = "ppc", [0x1000012] = "ppc64" }
+      local names = {}
+      for i = 1, major do
+        local cpu = string.unpack(">I4", s, 9 + (i - 1) * 20)
+        names[i] = arch[cpu] or fmt("cpu 0x%x", cpu)
+      end
+      return "Mach-O universal binary, " .. table.concat(names, ", "), "application/x-mach-binary"
+    end
+    if major >= 45 then
+      return fmt("compiled Java class data, version %d.%d", major, minor), "application/x-java-applet"
+    end
+  end
+  if s:sub(1, 6) == "7z\188\175\039\028" and #s >= 8 then
+    return fmt("7-zip archive data, version %d.%d", s:byte(7, 8)), "application/x-7z-compressed"
+  end
+  if s:sub(1, 8) == "!<arch>\n" then return "current ar archive", "application/x-archive" end
+  if s:match("^07070[12]%x%x%x%x%x%x%x%x") then
+    local crc = s:byte(6) == 49 and "no CRC" or "CRC"
+    return "ASCII cpio archive (SVR4 with "..crc..")", "application/x-cpio"
+  end
+  if b4 == "\127ELF" then
+    if #s >= 5 and s:byte(5) ~= 1 and s:byte(5) ~= 2 then
+      return "ELF, unknown class " .. s:byte(5), "application/octet-stream"
+    end
+    return elf(fh or memfh(s), size)
+  end
   if s:sub(1, 2) == "\31\139" then return gzip(s, fh, size) end
   if s:sub(1, 6) == "\253" .. "7zXZ\0" then
     if #s < 8 then return "XZ compressed data, checksum", "application/x-xz" end

@@ -267,10 +267,13 @@ function Parser:binary(minimum)
     if not op or op.parse_level < minimum then
       return left
     end
-    self:advance()
+    local operator_token = self:advance()
     -- Power binds tighter than unary minus on its left, looser on its right.
     local right = self:binary(op.kind == "Pow" and operators.parse_unary or op.parse_level + 1)
-    left = node(at, "BinOp", {left=left, op=op.kind, right=right})
+    left = node(at, "BinOp", {left=left, op=op.kind, right=right,
+      anchor=operator_token.col, anchor_end=operator_token.col + #operator_token.value})
+    local last = self.tokens[self.index - 1]
+    if last.line == at.line then left.finish = last.col + #last.value end
   end
 end
 
@@ -493,7 +496,7 @@ function Parser:atom()
   if at.kind == "STRING" then return self:strings() end
   if at.kind == "NUMBER" then return number(self:advance()) end
   if is_identifier(at) then
-    return node(at, "Name", {id=self:name()})
+    return node(at, "Name", {id=self:name(), finish=at.col + #at.value})
   end
   syntax_at(at, "expected an expression")
 end
@@ -579,6 +582,11 @@ function Parser:primary()
       value = node(at, "Call", {func=value, args=args, keywords=keywords})
     else
       return value
+    end
+    local last = self.tokens[self.index - 1]
+    if last.line == at.line then
+      value.finish = last.col + #last.value
+      if value.kind ~= "Attribute" then value.anchor, value.anchor_end = token.col, value.finish end
     end
   end
 end
@@ -671,7 +679,12 @@ function Parser:simple_statement()
     end
     return result
   elseif self:take("assert") then
+    local start = self.current
     local result = node(at, "Assert", {test=self:expression()})
+    local last = self.tokens[self.index - 1]
+    if last.line == at.line then
+      result.condition_span = {col=start.col, finish=last.col + #last.value}
+    end
     if self:take(",") then result.msg = self:expression() end
     return result
   elseif self:take("global") or self:take("nonlocal") then

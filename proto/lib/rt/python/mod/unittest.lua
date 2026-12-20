@@ -22,6 +22,7 @@ function M.init(P, G)
   G.TestLoader=H.class("TestLoader",loaderMethods)
   G.TestResult=H.class("TestResult",resultMethods)
   G.TextTestResult=P.class("TextTestResult",{G.TestResult},{})
+  G.TextTestResult.has_dict=true
   G.TextTestRunner=H.class("TextTestRunner",runnerMethods)
   G.SkipTest=P.class("SkipTest",{B.Exception},{})
   R.need("python/assertions")(P,caseMethods)
@@ -99,9 +100,52 @@ function M.init(P, G)
     local r=a[1]
     for _,key in ipairs(categories) do r.attrs[key]=P.list({}) end
     r.attrs.testsRun,r.attrs.shouldStop,r.attrs.failfast=0,false,false
+    P.write_attribute(r,"buffer",false)
+    P.write_attribute(r,"tb_locals",false)
+    for _,key in ipairs({"stdout","stderr"}) do
+      P.write_attribute(r,"_original_"..key,P.get(P.sys,key))
+    end
+    r.attrs._stdout_buffer,r.attrs._stderr_buffer=N,N
     r.stream,r.verbose,r.desc=o.stream,H.optional(o.verbosity,0),H.enabled(o.descriptions)
     return N
   end)
+  local channels={"stdout","stderr"}
+  local function capture(r)
+    local x=r.attrs
+    if not P.truth(attr(r,"buffer",false)) then return end
+    local io=P.import_module("io",0)
+    for _,key in ipairs(channels) do
+      local stream=method(io,"StringIO")
+      x["_"..key.."_buffer"]=stream
+      P.set(P.sys,key,stream)
+    end
+    r.capturing=true
+  end
+  local function output(x,key)
+    local data=method(x["_"..key.."_buffer"],"getvalue")
+    if data=="" then return "" end
+    if data:sub(-1)~="\n" then data=data.."\n" end
+    return (key=="stdout" and "\nStdout:\n" or "\nStderr:\n")..data
+  end
+  local function restore(r)
+    if not r.capturing then return end
+    r.capturing=nil
+    local x=r.attrs
+    for _,key in ipairs(channels) do P.set(P.sys,key,P.attr(r,"_original_"..key)) end
+    local mirror=x._mirrorOutput
+    x._mirrorOutput=false
+    for _,key in ipairs(channels) do
+      local stream=x["_"..key.."_buffer"]
+      local text=mirror and output(x,key) or ""
+      method(stream,"seek",0)
+      method(stream,"truncate",0)
+      if text~="" then method(P.attr(r,"_original_"..key),"write",text) end
+    end
+  end
+  local function captureFixture(r)
+    capture(r)
+    if r.capturing then return setmetatable({}, {__close=function() restore(r) end}) end
+  end
   local function count(r,key) return #r.attrs[key].data end
   resultMethods.wasSuccessful=nativeMethod(function(a)
     local r=a[1]
@@ -133,23 +177,39 @@ function M.init(P, G)
           if not P.isinstance(t,sub) and tb~=N and tb.frame==P.current_frame() then tb=tb.next end
           local lines=method(P.import_module("traceback",0),"format_exception",detail.cls,detail,tb)
           detail=table.concat(H.array(lines))
+          if r.capturing then
+            detail=detail..output(x,"stdout")..output(x,"stderr")
+            if key~="expectedFailures" then x._mirrorOutput=true end
+          end
         end
         item=P.tuple({t,detail})
       end
       method(x[key],"append",item)
     end
     if r.verbose>1 then
-      if extra then
+      if extra or r.newline then
         if not r.newline then write(r,"\n") end
         write(r,(P.isinstance(t,sub) and "  " or "")..description(r,t).." ... ")
       end
       write(r,labels[key][2]..(key=="skipped" and " "..P.repr(detail) or "").."\n")
       r.newline=true
     elseif r.verbose==1 then write(r,labels[key][1]) end
+    if r.verbose>0 and r.stream then method(r.stream,"flush") end
   end
   local callbacks={skipped="addSkip",expectedFailures="addExpectedFailure",unexpectedSuccesses="addUnexpectedSuccess",
     success="addSuccess",errors="addError",failures="addFailure"}
+  local holder=H.class("_ErrorHolder",{
+    __str__=nativeMethod(function(a) return a[1].attrs.description end),
+    shortDescription=nativeMethod(noop),
+    countTestCases=nativeMethod(function() return 0 end),
+  })
+  holder.namespace.id=holder.namespace.__str__
   local function report(r,key,t,detail,extra)
+    if type(t)=="string" then
+      local item=P.instance(holder)
+      item.attrs.description=t
+      t=item
+    end
     if extra and P.isinstance(r,G.TestResult) then return record(r,key,t,detail,true) end
     if detail and key~="skipped" then detail=P.tuple({detail.cls,detail,detail.trace or N}) end
     method(r,callbacks[key],t,detail)
@@ -169,10 +229,15 @@ function M.init(P, G)
   end
   resultMethods.startTest=nativeMethod(function(a,k)
     local r=bindOptions(a,k,"self test",2).self
+    capture(r)
     r.attrs.testsRun=P.bin("Add",P.attr(r,"testsRun"),1)
     return N
   end)
-  resultMethods.stopTest,resultMethods.startTestRun,resultMethods.stopTestRun=nativeMethod(noop),nativeMethod(noop),nativeMethod(noop)
+  resultMethods.stopTest=nativeMethod(function(a,k)
+    restore(bindOptions(a,k,"self test",2).self)
+    return N
+  end)
+  resultMethods.startTestRun,resultMethods.stopTestRun=nativeMethod(noop),nativeMethod(noop)
   local function classify(t,e)
     if not P.is_exception(e) or P.matches(e,B.KeyboardInterrupt) then error(e,0) end
     if P.matches(e,G.SkipTest) then return "skipped",P.show(e) end
@@ -274,6 +339,7 @@ function M.init(P, G)
   end)
   local function fixture(r,cls,key)
     if flag(cls,"skip") then return true end
+    local streams <close> = captureFixture(r)
     local ok,e=pcall(method,cls,key)
     if not ok then
       if not P.is_exception(e) or P.matches(e,B.KeyboardInterrupt) then error(e,0) end
@@ -305,10 +371,10 @@ function M.init(P, G)
     local r,last,ready=o.result
     local debug=o.debug~=nil and P.truth(o.debug)
     local current,active
-    local function module_fixture(key)
+    local function module_fixture(key,cleanup)
       local mod=P.lookup(P.modules,current)
       local fn=mod and H.get(mod,key)
-      if key=="doModuleCleanups" then fn=G.doModuleCleanups end
+      if cleanup then fn=G.doModuleCleanups end
       if not fn or fn==N then return true end
       local ok,e=pcall(call,fn)
       if ok then return true end
@@ -319,8 +385,11 @@ function M.init(P, G)
     end
     local function leave()
       if last and ready then fixture(r,last,"tearDownClass") end
-      if active then module_fixture("tearDownModule") end
-      if current then module_fixture("doModuleCleanups") end
+      if active then
+        local streams <close> = captureFixture(r)
+        module_fixture("tearDownModule")
+        module_fixture("tearDownModule",true)
+      end
     end
     local function run(s)
       for t in P.iter(s) do
@@ -332,7 +401,9 @@ function M.init(P, G)
             if name~=current then
               leave()
               current=name
+              local streams <close> = captureFixture(r)
               active=module_fixture("setUpModule")
+              if not active then module_fixture("setUpModule",true) end
             elseif last and ready then fixture(r,last,"tearDownClass") end
             last=t.cls
             ready=active and fixture(r,last,"setUpClass")
@@ -362,6 +433,8 @@ function M.init(P, G)
   end)
   R.need("python/mod/unittest/functions").install(P,G,H,bindOptions,caseMethods)
   R.need("python/mod/unittest-loader").install(P,G,H,bindOptions,loaderMethods,full)
+  G.loader=P.import_module("unittest.loader",0)
+  G.runner=P.import_module("unittest.runner",0)
   R.need("python/mod/unittest-runner").install(P,G,H,bindOptions,runnerMethods,{
     sys=sys, write=write, description=description, labels=labels, count=count,
   })

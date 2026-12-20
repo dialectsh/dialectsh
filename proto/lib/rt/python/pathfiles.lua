@@ -115,7 +115,9 @@ local function install(P,G,H,method,make,derive,ns,os,posix)
       if b then P.fail("TypeError") end
       if pat:sub(1,1)=="/" then P.fail("NotImplementedError") end
       if key=="rglob" then pat="**/"..pat end
-      if pat=="" then P.fail("ValueError") end
+      if not pat:find("[^./]") and not pat:find("..",1,true) then
+        P.fail("ValueError","Unacceptable pattern: "..P.repr(derive(x,pat)))
+      end
       local root=H.path(x)
       return paths.scan(P,root,pat,{
         path=true,hidden=true,recursive=true,sensitive=a[2],follow=P.truth(a[3] or false),
@@ -123,31 +125,5 @@ local function install(P,G,H,method,make,derive,ns,os,posix)
       })
     end,{pattern=2,case_sensitive=3,recurse_symlinks=4})
   end
-  def("walk",0,2,function(x,a)
-    local down,follow=U.enabled(a[1]),P.truth(a[3] or false)
-    local function visit(dir)
-      local rows,msg,n=dfs.readdir(dir.path)
-      if not rows then
-        if a[2] and a[2]~=N then
-          local _,exc=pcall(H.check,dir.path,nil,nil,msg,n)
-          P.call(a[2],{exc},{})
-        end
-        return
-      end
-      local dirs,files={},{}
-      for _,row in ipairs(rows) do
-        local d=row[2]=="d" or (follow and row[2]=="l" and call(posix,"isdir",derive(x,dir,row[1])))
-        local target=d and dirs or files
-        target[#target+1]=row[1]
-      end
-      local names=P.list(dirs)
-      local result=P.tuple({dir,names,P.list(files)})
-      if down then P.yieldval(result) end
-      for name in P.iter(names) do visit(derive(x,dir,name)) end
-      if not down then P.yieldval(result) end
-    end
-    H.path(x)
-    return P.generator(function() visit(x) return N end)
-  end,{top_down=2,on_error=3,follow_symlinks=4})
 end
 return {install=install}

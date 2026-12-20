@@ -91,7 +91,7 @@ local function fingerprint()
   return fp
 end
 
--- the cache directory: under one that is there already (a HOME made for a test gets no .cache from us); not in
+-- Create an explicit cache root if missing. Leave an implicit HOME/.cache alone. Never cache in
 -- an untrusted session or under a policy, which decide what the shell may touch
 local dir
 local function cachedir()
@@ -99,7 +99,12 @@ local function cachedir()
   if dir ~= nil then return dir end
   dir = false
   local x = os.getenv("XDG_CACHE_HOME")
-  if not x or sub(x, 1, 1) ~= "/" then local h = os.getenv("HOME") x = h and sub(h, 1, 1) == "/" and h .. "/.cache" end
+  if x and sub(x, 1, 1) == "/" then
+    if not vp.stat(x) then vp.ccdir(x) end
+  else
+    local h = os.getenv("HOME")
+    x = h and sub(h, 1, 1) == "/" and h .. "/.cache"
+  end
   if not x then return dir end
   local st = vp.stat(x)
   if st and st.type == "d" and vp.ccdir(x .. "/dialectsh") then dir = x .. "/dialectsh" end

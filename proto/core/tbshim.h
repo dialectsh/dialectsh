@@ -13,8 +13,14 @@
 #include <fcntl.h>
 #include <dirent.h>
 #include <sys/stat.h>
-// before the access() macro below: fortify-headers 3 (Alpine 3.25) puts __attribute__((access(...))) in it
+// the renames below are object-like (#define access vp_access) wherever the name is not also a struct tag, so a
+// header read after them that uses the name with another number of arguments (fortify-headers 3, Alpine 3.25, puts
+// __attribute__((access(read_only, 2, 3))) in its wrappers) still compiles; stat and lstat, struct tags too, are
+// variadic for the same reason. Wrappers that change the arguments are static inline functions named tbs_X. The
+// headers that declare these functions come first, so their own declarations and attributes keep the real names
 #include <sys/socket.h>
+#include <errno.h>
+#include <signal.h>
 #include <locale.h>
 #include "vpshim.h"
 // the vendored regex (third_party/freebsd-regex/include/regex.h, first on the include path): the same matches on every
@@ -26,18 +32,39 @@
 int vp_regexec(const regex_t *re, const char *s, size_t n, regmatch_t *m, int fl);
 #define regexec vp_regexec
 #include <iconv.h>
-#define iconv_open(t,f) ((iconv_t)vp_iconv_open(t,f))
-#define iconv_close(c) vp_iconv_close(c)
-#define iconv(c,i,il,o,ol) vp_iconv(c,i,il,o,ol)
+static inline iconv_t tbs_iconv_open(const char *t, const char *f) {
+  return (iconv_t)vp_iconv_open(t, f);
+}
+static inline int tbs_iconv_close(iconv_t c) {
+  return vp_iconv_close(c);
+}
+static inline size_t tbs_iconv(iconv_t c, char **i, size_t *il, char **o, size_t *ol) {
+  return vp_iconv(c, i, il, o, ol);
+}
+#define iconv_open tbs_iconv_open
+#define iconv_close tbs_iconv_close
+#define iconv tbs_iconv
+static inline char *tbs_setlocale(int c, const char *l) {
+  (void)c, (void)l;
+  return (char *)"C.UTF-8";
+}
 #undef setlocale
-#define setlocale(a,b) ((char*)"C.UTF-8")
+#define setlocale tbs_setlocale
 // toy_init's only use: it would force UTF-8 over the ctype vp_ctype chose from the command's locale
 #include <langinfo.h>
+static inline char *tbs_nl_langinfo(nl_item x) {
+  (void)x;
+  return (char *)"UTF-8";
+}
 #undef nl_langinfo
-#define nl_langinfo(x) ((char*)"UTF-8")
+#define nl_langinfo tbs_nl_langinfo
 locale_t vp_applet_locale(int mask, const char *name);
+static inline void (*tbs_signal(int s, void (*h)(int)))(int) {
+  (void)s, (void)h;
+  return SIG_DFL;
+}
 #undef signal
-#define signal(a,b) SIG_DFL
+#define signal tbs_signal
 #define getline vp_getline
 #define getdelim vp_getdelim
 #define strndup vp_strndup
@@ -52,45 +79,54 @@ DIR *vp_opendir(const char*), *vp_fdopendir(int); int vp_closedir(DIR*);
 #define closedir vp_closedir
 // each entry a directory walk reads is a cancellation point (find, du, ls -R may read and write nothing else)
 struct dirent *vp_tbreaddir(DIR*);
-#define readdir(d) vp_tbreaddir(d)
+#define readdir vp_tbreaddir
 #define open vp_open
 #define openat vp_openat
 // paths under /proc/ID of a strand (its virtual pid) lead to its thread's entry (vproc in vp.c)
 int vp_stat(const char*, struct stat*), vp_lstat(const char*, struct stat*), vp_fstatat(int, const char*, struct stat*, int), vp_access(const char*, int), vp_faccessat(int, const char*, int, int), vp_chdir(const char*);
 ssize_t vp_readlink(const char*, char*, size_t), vp_readlinkat(int, const char*, char*, size_t);
-#define stat(p,b) vp_stat(p,b)
-#define lstat(p,b) vp_lstat(p,b)
-#define fstatat(a,p,b,f) vp_fstatat(a,p,b,f)
-#define access(p,m) vp_access(p,m)
-#define faccessat(a,p,m,f) vp_faccessat(a,p,m,f)
-#define readlink(p,b,n) vp_readlink(p,b,n)
-#define readlinkat(a,p,b,n) vp_readlinkat(a,p,b,n)
-#define chdir(p) vp_chdir(p)
-#define rename(p,t) vp_renameat(AT_FDCWD,p,AT_FDCWD,t)
+#define stat(...) vp_stat(__VA_ARGS__)
+#define lstat(...) vp_lstat(__VA_ARGS__)
+#define fstatat vp_fstatat
+#define access vp_access
+#define faccessat vp_faccessat
+#define readlink vp_readlink
+#define readlinkat vp_readlinkat
+#define chdir vp_chdir
+static inline int tbs_rename(const char *p, const char *t) {
+  return vp_renameat(AT_FDCWD, p, AT_FDCWD, t);
+}
+static inline int tbs_unlink(const char *p) {
+  return vp_unlinkat(AT_FDCWD, p, 0);
+}
+#define rename tbs_rename
 #define renameat vp_renameat
-#define unlink(p) vp_unlinkat(AT_FDCWD,p,0)
+#define unlink tbs_unlink
 #define unlinkat vp_unlinkat
 int vp_mkdirat(int, const char*, mode_t), vp_symlinkat(const char*, int, const char*);
 int vp_fchmodat(int, const char*, mode_t, int), vp_utimensat(int, const char*, const struct timespec[2], int);
 #define mkdirat vp_mkdirat
-#define symlink(t,p) vp_symlinkat(t,AT_FDCWD,p)
+static inline int tbs_symlink(const char *t, const char *p) {
+  return vp_symlinkat(t, AT_FDCWD, p);
+}
+#define symlink tbs_symlink
 #define symlinkat vp_symlinkat
 #define fchmodat vp_fchmodat
 #define utimensat vp_utimensat
 // hard links and device nodes: refused under a policy or untrusted code (vp.c)
 int vp_link(const char*, const char*), vp_linkat(int, const char*, int, const char*, int), vp_mknod(const char*, mode_t, dev_t), vp_mknodat(int, const char*, mode_t, dev_t), vp_mkfifo(const char*, mode_t);
-#define link(a,b) vp_link(a,b)
-#define linkat(a,b,c,d,e) vp_linkat(a,b,c,d,e)
-#define mknod(p,m,d) vp_mknod(p,m,d)
-#define mknodat(f,p,m,d) vp_mknodat(f,p,m,d)
-#define mkfifo(p,m) vp_mkfifo(p,m)
+#define link vp_link
+#define linkat vp_linkat
+#define mknod vp_mknod
+#define mknodat vp_mknodat
+#define mkfifo vp_mkfifo
 int vp_mkfifoat(int, const char*, mode_t);
-#define mkfifoat(f,p,m) vp_mkfifoat(f,p,m)
+#define mkfifoat vp_mkfifoat
 // temporary files through vp_open, so a policy sees them; a name a utility removes or replaces is asked about first (vp_askreplace)
 int vp_mkstemp(char*), vp_askreplace(const char*), vp_askreplaceat(int, const char*);
 // errno of a failed read of input by this utility so far (0: none), see vp_read
 int vp_rderror(void);
-#define mkstemp(t) vp_mkstemp(t)
+#define mkstemp vp_mkstemp
 #define read vp_read
 #define write vp_write
 struct iovec; ssize_t vp_writev(int, const struct iovec*, int);
@@ -98,15 +134,29 @@ struct iovec; ssize_t vp_writev(int, const struct iovec*, int);
 #define writev vp_writev
 #define _exit vp_exit
 #define environ (*vp_environp())
-#define execvp(a,b) (errno=ENOSYS,-1)
-#define execve(a,b,c) (errno=ENOSYS,-1)
-#define execv(a,b) (errno=ENOSYS,-1)
+// a utility never replaces the shell's process or makes another (it is a thread)
+static inline int tbs_execv(const char *f, char *const a[]) {
+  (void)f, (void)a;
+  errno = ENOSYS;
+  return -1;
+}
+static inline int tbs_execve(const char *f, char *const a[], char *const e[]) {
+  (void)e;
+  return tbs_execv(f, a);
+}
+static inline pid_t tbs_fork(void) {
+  errno = ENOSYS;
+  return -1;
+}
+#define execvp tbs_execv
+#define execve tbs_execve
+#define execv tbs_execv
 // Bionic has pwritev2 from API level 33 (dd's append to an inherited output); built for an older level, that write fails
 #if defined(__ANDROID__) && __ANDROID_API__ < 33
-#define pwritev2(f,v,n,o,fl) (errno=ENOSYS,(ssize_t)-1)
+#define pwritev2(...) (errno = ENOSYS, (ssize_t)-1)
 #endif
-#define fork() (errno=ENOSYS,-1)
-#define vfork() (errno=ENOSYS,-1)
+#define fork tbs_fork
+#define vfork tbs_fork
 #define basename tb_basename
 // Bionic's libgen.h maps basename to its own name (__posix_basename): it is read first, so the shim's name wins
 #if defined(__BIONIC__)

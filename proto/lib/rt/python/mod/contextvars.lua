@@ -31,7 +31,7 @@ function M.init(P, G)
     return new()
   end)
   G.ContextVar.constructor = P.native(function(a,k)
-    if #a~=1 or type(a[1])~="string" or #k>1 or (#k==1 and k[1][1]~="default") then P.fail("TypeError") end
+    if #a~=1 or type(P.payload(a[1]))~="string" or #k>1 or (#k==1 and k[1][1]~="default") then P.fail("TypeError") end
     local x = P.instance(G.ContextVar)
     x.attrs.name,x.default = a[1],H.options(k).default
     return x
@@ -78,6 +78,12 @@ function M.init(P, G)
   ctx.copy = nativeMethod(function(a,k)
     check(a,k,1)
     return new(a[1])
+  end)
+  ctx.__hash__ = N
+  ctx.__eq__ = nativeMethod(function(a,k)
+    check(a,k,2)
+    if not P.isinstance(a[2],G.Context) then return P.notimpl end
+    return P.eq(a[1].data,a[2].data)
   end)
   ctx.__len__ = nativeMethod(function(a) return a[1].data.n end)
   ctx.__iter__ = nativeMethod(function(a) return H.call(P.builtins.iter,a[1].data) end)

@@ -17,22 +17,21 @@ function M.install(P)
   local function sorted(values)
     return P.call(B.sorted, {values}, {})
   end
-  local function directory(obj)
+  -- Completion also uses this list directly, bypassing the __dir__ hooks in dir().
+  function P.directory(obj)
     local names = P.dict()
     local function add(name) P.set(names, name, true) end
     local function include(values)
       for name in pairs(values or {}) do add(name) end
     end
     local tag = kind(obj)
-    if tag=="alias" or tag=="union" then
+    if tag == "alias" or tag == "union" then
       add("__args__")
       add("__parameters__")
-      if tag=="alias" or obj.typing then add("__origin__") end
-      if tag=="alias" and obj.origin.annotated then add("__metadata__") end
+      if tag == "alias" or obj.typing then add("__origin__") end
+      if tag == "alias" and obj.origin.annotated then add("__metadata__") end
     end
     if tag == "instance" and obj.module_name then
-      local hook = P.read_attribute(obj, "__dir__")
-      if hook ~= nil then return P.call(hook, {}, {}) end
       return obj.attributes
     end
     if tag == "instance" or tag == "function" then
@@ -47,16 +46,25 @@ function M.install(P)
     add("__class__")
     if tag == "function" then
       for _, key in ipairs({"__annotations__", "__builtins__", "__closure__", "__code__", "__defaults__", "__dict__",
-        "__doc__", "__globals__", "__kwdefaults__", "__module__", "__name__", "__qualname__", "__type_params__"}) do add(key) end
+        "__doc__", "__globals__", "__kwdefaults__", "__module__", "__name__", "__qualname__", "__type_params__"}) do
+        add(key)
+      end
     end
     return names
   end
   B.dir = P.native(function(args, kw)
     if #args > 1 or #kw ~= 0 then fail("TypeError") end
-    if #args == 0 then return sorted(P.locals()) end
+    if #args == 0 then
+      local mapping = P.locals()
+      return sorted(P.call(P.attr(mapping, "keys"), {}, {}))
+    end
     local hook = P.special(args[1], "__dir__")
     if hook ~= nil then return sorted(P.call(hook, {}, {})) end
-    return sorted(directory(args[1]))
+    if kind(args[1]) == "instance" and args[1].module_name then
+      hook = P.read_attribute(args[1], "__dir__")
+      if hook ~= nil then return sorted(P.call(hook, {}, {})) end
+    end
+    return sorted(P.directory(args[1]))
   end)
 
   local Proxy = P.class("FrameLocalsProxy", {B.object}, {__hash__=N})
@@ -69,21 +77,23 @@ function M.install(P)
     return obj
   end
 
+  local function contains_name(names, name)
+    for _, key in ipairs(names) do
+      if key == name then return true end
+    end
+    return false
+  end
+
   -- A cell can also have a local slot. Both refer to the same table key.
   local function owner(frame, name)
     if type(name) ~= "string" then return end
     local overlay = frame.overlay
     while overlay do
-      for _, key in ipairs(overlay.names) do
-        if key == name then return overlay.env end
-      end
+      if contains_name(overlay.names, name) then return overlay.env end
       overlay = overlay.parent
     end
-    for _, key in ipairs(frame.code.fields.data) do
-      if key == name then return frame.env end
-    end
-    for _, key in ipairs(frame.code.cells.data) do
-      if key == name then return frame.env end
+    if contains_name(frame.code.fields.data, name) or contains_name(frame.code.cells.data, name) then
+      return frame.env
     end
     for i, key in ipairs(frame.code.free.data) do
       if key == name and frame.free then return frame.free[i] end

@@ -1,0 +1,2 @@
+'    def foo(self):\n        return (\n            3\n        )\n        # inside\n'
+'    lambda a: (\n        a + 1\n    ),\n'

@@ -13,12 +13,21 @@ return function(P,G,H)
     end
     return false
   end
+  local ignored={}
+  local metadata=[[
+    __module__ __doc__ __annotations__ __dict__ __weakref__ __slots__
+    __init__ __new__ __subclasshook__ __class_getitem__ __orig_bases__
+    __parameters__ __type_params__ __firstlineno__ __static_attributes__ __match_args__
+    __abstractmethods__ __protocol_attrs__ __non_callable_proto_members__
+    _is_protocol _is_runtime_protocol
+  ]]
+  for name in metadata:gmatch("%S+") do ignored[name]=true end
   local function members(cls)
     local names=P.setof({})
     for _,base in ipairs(cls.mro) do
       if base~=B.object and base~=G.Generic and base~=G.Protocol then
         for key in pairs(base.namespace) do
-          if not key:match("^__") and key~="_is_protocol" and key~="_is_runtime_protocol" then P.push(names,key) end
+          if not ignored[key] and not key:match("^_abc_") then P.push(names,key) end
         end
         local hints=base.namespace.__annotations__
         if hints then for key in P.iter(hints) do P.push(names,key) end end
@@ -75,4 +84,16 @@ return function(P,G,H)
     cls.runtime_members,cls.methods,cls.data_members=names,methods,data
     return cls
   end)
+  for suffix in ("Abs Bytes Complex Float Index Int Round"):gmatch("%S+") do
+    local name="Supports"..suffix
+    local key="__"..suffix:lower().."__"
+    local body={__module__="typing",[key]=m(function() return N end)}
+    body[key].parameters=function(add)
+      add("self",1)
+      if suffix=="Round" then add("ndigits",1,0,B.int) end
+      return B[suffix:lower()]
+    end
+    local cls=P.class(name,{G.Protocol},body,nil,meta)
+    G[name]=H.call(G.runtime_checkable,cls)
+  end
 end

@@ -1,0 +1,7 @@
+typing.Callable[[int, str], bool] (<class 'int'>, <class 'str'>, <class 'bool'>) ([<class 'int'>, <class 'str'>], <class 'bool'>)
+1 (<class 'int'>,)
+arity
+collections.abc.Callable[[int, str], bool] (<class 'int'>, <class 'str'>, <class 'bool'>) ([<class 'int'>, <class 'str'>], <class 'bool'>)
+1 (<class 'int'>,)
+arity
+{'fn': typing.Callable[[int], str]}

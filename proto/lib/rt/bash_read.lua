@@ -300,6 +300,10 @@ BB.read = function(S, a)
         j = #s
         return v
       end
+      if not S.bash and not find("rdnpt", c, 1, true) then
+        R.say(S, "read: unsupported option -" .. c)
+        return 2
+      end
       if find("adinNptu", c, 1, true) and j == #s and a[i + 1] == nil then
         return usage(S, "read", "-" .. c .. ": option requires an argument")
       end
@@ -329,7 +333,7 @@ BB.read = function(S, a)
         exact = exact or c == "N"
         if not nchars or nchars > 2147483647 then
           say(S, "read: " .. v .. ": " .. (match(v, "^0x") and "invalid hex number" or "invalid number"))
-          return 1
+          return S.dialect == "sh" and 2 or 1
         end
       elseif c == "t" then
         local t = arg()
@@ -343,7 +347,7 @@ BB.read = function(S, a)
         end
         if not timeout then
           say(S, "read: " .. tostring(t) .. ": invalid timeout specification")
-          return 1
+          return S.dialect == "sh" and 2 or 1
         end
         timeout = math.floor(timeout * 1e6 + 1e-6) / 1e6
         -- (bash keeps microseconds: less than one is -t 0)
@@ -372,6 +376,10 @@ BB.read = function(S, a)
   -- (a name is looked at when it is given its value: those before it are assigned)
   -- (a name or an array element, the subscript's brackets balanced and the last character the closing one)
   local function badname(n)
+    if not S.bash and not isname(n) then
+      R.say(S, "read: " .. n .. ": bad variable name")
+      return true
+    end
     if not X.lvname(n) then
       say(S, "read: `" .. n .. "': not a valid identifier")
       return true
@@ -381,6 +389,10 @@ BB.read = function(S, a)
   local rost
   -- (any name that cannot take its value: status 1 for the last name, 2 for another or REPLY by default, bash)
   local function put(n, v, last)
+    if not S.bash then
+      R.set(S, n, v)
+      return
+    end
     local function fail()
       rost = last and 1 or 2
       return true
@@ -422,7 +434,7 @@ BB.read = function(S, a)
     end
   end
   -- (no -t: TMOUT, a number above 0, is the timeout)
-  if timeout == nil then
+  if S.bash and timeout == nil then
     local tm = R.get(S, "TMOUT")
     local v = tm and match(tm, "^%+?[%d.]*$") and not find(tm, "%..*%.") and tonumber((gsub(tm, "^%+", "")))
     if v then
@@ -435,7 +447,9 @@ BB.read = function(S, a)
   -- (-t 0: whether input is there, before any name is looked at)
   if timeout == 0 then
     local r = vp.poll({{fd = fd}}, 0)
-    return (r and r[1]) and 0 or 1
+    if not (r and r[1]) then return 1 end
+    if not S.zsh then return 0 end
+    timeout = nil
   end
   -- Positive timeouts apply only to input other than regular files.
   if timeout then
@@ -650,6 +664,10 @@ BB.read = function(S, a)
     return rv
   end
   local line = concat(buf)
+  if a.observe then
+    local result = a.observe(line, prot, st)
+    if result then return result end
+  end
   -- (-a's name is looked at once the line is read, bash)
   if arr and not isname(arr) then
     say(S, "read: `" .. arr .. "': not a valid identifier")

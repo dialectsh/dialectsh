@@ -1,0 +1,2 @@
+module 'renamed' has no attribute 'missing'
+module has no attribute 'missing'

@@ -1,0 +1,4 @@
+bad operand type for abs(): 'dict'
+bad operand type for unary -: 'dict'
+bad operand type for unary +: 'dict'
+bad operand type for unary ~: 'dict'

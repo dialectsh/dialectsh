@@ -1,0 +1,6 @@
+FileType('rb') True
+FileType('wb') True
+FileType('x') True
+FileType('w', 1, encoding='ascii', errors='ignore')
+('report', 'w', 1, 'ascii', 'ignore')
+needs instance

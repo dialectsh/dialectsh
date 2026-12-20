@@ -468,7 +468,7 @@ function R.assigns(S, l)
   return o
 end
 -- ${n op word}: w is a thunk returning string/pattern. Returns string or nil->use word fragments
-function R.param(S, n, op, colon, w)
+function R.param(S, n, op, colon, w, size)
   local v
   if n == "@" or n == "*" then
     v = R.get(S, n)
@@ -498,8 +498,11 @@ function R.param(S, n, op, colon, w)
   end
   if v == nil then
     if S.opts.nounset then R.die(S, n .. ": parameter not set", 2) end
+    if op == "slice" or op == "replace" then return "" end
     v = ""
   end
+  if op == "replace" then return w(S, v) end
+  if op == "slice" then return R.bx.slice(S, v, w(S), size) end
   if op == "len" then
     local loc = getv(S, "LC_ALL")
     if not loc or loc == "" then loc = getv(S, "LC_CTYPE") end
@@ -545,6 +548,7 @@ function R.case(S, w, p) return vp.fnmatch(p, w) end
 
 -- arithmetic: text -> closure, cached -------------------------------------
 local acache, acount = {}, 0
+local evaluate
 local function acompile(src)
   local i = 1
   local function ws() i = src:find("[^ \t\n]", i) or #src + 1 end
@@ -572,10 +576,21 @@ local function acompile(src)
     elseif x:match("^0[0-7]*$") then
       return sg * (tonumber(x, 8) or 0)
     elseif x:match("^%d+$") then
-      return sg * (math.tointeger(tonumber(x)) or math.maxinteger)
+      -- An explicit base keeps conversion in integer arithmetic even beyond INT64_MAX.
+      return sg * tonumber(x, 10)
     end
     if d > 20 then fail("variable recursion too deep: " .. v) end
-    return R.arith(S, tostring(v), d + 1)
+    return evaluate(S, tostring(v), d + 1)
+  end
+  local function update(name, op, post)
+    local step = op == "++" and 1 or -1
+    return function(S, d)
+      local v = R.get(S, name)
+      if v == nil and S.opts.nounset then R.die(S, name .. ": parameter not set", 2) end
+      local old = num(S, v, d)
+      R.set(S, name, tostring(old + step))
+      return post and old or old + step
+    end
   end
   local function prim()
     ws()
@@ -587,6 +602,14 @@ local function acompile(src)
       if src:sub(i, i) ~= ")" then fail() end
       i = i + 1
       return e
+    end
+    local sign = src:sub(i, i + 1)
+    if sign == "++" or sign == "--" then
+      local name, after = src:match("^%s*([%a_][%w_]*)()", i + 2)
+      if name then
+        i = after
+        return update(name, sign, false)
+      end
     end
     if c == "-" or c == "+" or c == "!" or c == "~" then
       i = i + 1
@@ -601,6 +624,15 @@ local function acompile(src)
         return function(S, d) return ~e(S, d) end
       end
     end
+    local base, digits, after = src:match("^([1-9]%d*)#(%w+)()", i)
+    if base then
+      base = tonumber(base)
+      if base < 2 or base > 36 then fail() end
+      local n = tonumber(digits, base)
+      if not n then fail() end
+      i = after
+      return function() return n end
+    end
     local t = src:match("^%d%w*", i)
     if t then
       i = i + #t
@@ -614,6 +646,10 @@ local function acompile(src)
     ws()
     local a3, a2 = src:sub(i, i + 2), src:sub(i, i + 1)
     local op
+    if a2 == "++" or a2 == "--" then
+      i = i + 2
+      return update(t, a2, true)
+    end
     if a3 == "<<=" or a3 == ">>=" then
       op = a3
     elseif a2:match("^[%+%-%*/%%&|%^]=$") then
@@ -662,12 +698,19 @@ local function acompile(src)
         if o == "&&" then
           l = function(S, d) return a(S, d) ~= 0 and r(S, d) ~= 0 and 1 or 0 end
         elseif o == "||" then
-          l = function(S, d) return (a(S) ~= 0 or r(S, d) ~= 0) and 1 or 0 end
+          l = function(S, d) return (a(S, d) ~= 0 or r(S, d) ~= 0) and 1 or 0 end
         else
           l = function(S, d)
             local x = a(S, d)
             return f(x, r(S, d))
           end
+        end
+      elseif min == 0 and peek(",") then
+        i = i + 1
+        local first, nextval = l, expr(1)
+        l = function(S, d)
+          first(S, d)
+          return nextval(S, d)
         end
       elseif peek("?") and min <= 1 then
         i = i + 1
@@ -727,18 +770,28 @@ R.aop = {
   ["<="] = function(a, c) return b(a <= c) end,
   [">="] = function(a, c) return b(a >= c) end
 }
-function R.arith(S, src, d)
+function evaluate(S, src, d)
   local f = acache[src]
   if not f then
     local ok
     ok, f = pcall(acompile, src)
-    if not ok then R.die(S, "arithmetic syntax error: " .. src, 2) end
+    if not ok then error({k = "arith", syntax = src}, 0) end
     if acount >= 4096 then acache, acount = {}, 0 end
     acount = acount + 1
     acache[src] = f
   end
-  local ok, r = pcall(f, S, d or 0)
+  return f(S, d)
+end
+function R.arith(S, src, d, soft)
+  local ok, r = pcall(evaluate, S, src, d or 0)
   if ok then return r end
   if type(r) == "table" and r.k ~= "arith" then error(r, 0) end
-  R.die(S, "arithmetic: " .. (type(r) == "table" and r.m or "invalid expression: " .. src), 2)
+  local msg = type(r) == "table" and r.m or "invalid expression: " .. src
+  if type(r) == "table" and r.syntax then
+    msg = "arithmetic syntax error: " .. r.syntax
+  else
+    msg = "arithmetic: " .. msg
+  end
+  if soft then return nil, msg end
+  R.die(S, msg, 2)
 end

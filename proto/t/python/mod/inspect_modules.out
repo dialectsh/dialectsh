@@ -1,0 +1,7 @@
+(obj, encoding='utf-8', errors='strict')
+(errors='strict')
+(self, input, errors='strict')
+(input, errors='strict')
+(path, *, dir_fd=None, follow_symlinks=True)
+(pattern, flags=0)
+(string, pos=0, endpos=9223372036854775807)

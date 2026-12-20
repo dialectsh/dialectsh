@@ -16,6 +16,14 @@ which shell it is in.
 
 `dialectsh-bash --dump TEXT` prints the compiled Lua without running the script. Omitting `TEXT` is a usage
 error (status 2), even when standard input contains a script.
+The output lists Lua chunks in source order. Each chunk has its own top-level `return`, so loading a
+multi-chunk dump in one call to Lua's `load` gives a syntax error at the next `return`.
+
+To compare a directory of scripts without executing them, run `python3 t/bash/corpus.py DIRECTORY` from
+`proto/` after a development build. It compares the exit statuses of `bash -n` and `build/dsh --dialect bash -n`
+with a ten-second timeout per invocation. For each file dialectsh accepts, the test loads the Lua chunks
+from `fe.units` individually and reports failures to load the combined dump separately. Reading the source
+from a file also covers scripts too large to pass as a single `--dump` argument.
 
 ## What works
 
@@ -184,3 +192,6 @@ bash: restricted mode (-r) is not supported by dialectsh
   `read` ignores `-e`, `-E` and the initial text supplied with `-i`.
 - The utilities are dialectsh's own (from toybox), not GNU coreutils. See [sh](sh.md#known-differences).
 - `$$` is the single dialectsh process and `$PPID` its parent, because subshells are threads, not forks.
+- In Bats, interrupting a background test suite with Ctrl-C can leave the test running until its timeout
+  and prevent file teardown. Large suites that repeatedly launch Bash can also exceed an outer time limit.
+- `OSTYPE` is `linux-gnu`. Some Bash builds report `linux`, which also affects skip messages in test logs.

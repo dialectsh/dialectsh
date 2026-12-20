@@ -8,6 +8,7 @@ function M.init(P,G)
     local ns = {__module__="collections"}
     local cls = H.class(name,ns)
     G[name] = cls
+    ns.__dict__ = H.call(B.property,P.native(function(a) return P.attribute_dict(a[1]) end))
     ns.__hash__ = N
     local function data(obj) return P.attr(obj,"data") end
     ns.__init__ = m(function(a,kw)

@@ -17,9 +17,9 @@ true & sleep 0.3 & wait; echo "wait st=$?"
 sleep 0.3 & true & wait $!; echo "wait st=$?"; wait
 trap - CHLD
 # A command run by the handler must not recursively trigger the handler.
-"$BASH" -c 'trap "date +stamp >>events" CHLD; /usr/bin/true; echo done'
+"$BASH" -c 'trap "date +stamp >>events" CHLD; /bin/true; echo done'
 wc -l <events
-"$BASH" -c 'trap "/usr/bin/true; echo child" CHLD; /usr/bin/true | /usr/bin/true; echo done'
+"$BASH" -c 'trap "/bin/true; echo child" CHLD; /bin/true | /bin/true; echo done'
 s=é
 LC_ALL=C.UTF-8; echo "${#s} ${s^^}"
 LC_ALL=C; echo "${#s} ${s^^}"; echo "${s:0:1}" | od -An -c

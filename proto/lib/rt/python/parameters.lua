@@ -64,6 +64,11 @@ function M.install(P)
   prop(types.TypeVar, "__constraints__", function(obj) return compute(obj, "constraints", empty) end)
   local unpack = typ("_UnpackGenericAlias")
   unpack.namespace.__repr__ = unary(unpack, function(obj) return "typing.Unpack[" .. named(obj.param) .. "]" end)
+  unpack.namespace.__reduce__ = unary(unpack, function(obj)
+    local getitem = P.attr(P.import_module("operator", 0), "getitem")
+    local form = P.attr(P.import_module("typing", 0), "Unpack")
+    return P.tuple({getitem, P.tuple({form, obj.param})})
+  end)
   types.TypeVarTuple.namespace.__iter__ = unary(types.TypeVarTuple, function(obj)
     return P.iter_object(P.tuple({obj.unpack}))
   end)
@@ -74,6 +79,9 @@ function M.install(P)
   for _, pair in ipairs({{ps_args, "args"}, {ps_kwargs, "kwargs"}}) do
     local pcls, suffix = pair[1], pair[2]
     prop(pcls, "__origin__", function(obj) return obj.origin end)
+    pcls.namespace.__reduce__ = unary(pcls, function(obj)
+      return P.tuple({B.getattr, P.tuple({obj.origin, suffix})})
+    end)
     pcls.namespace.__eq__ = P.native_method(function(args, kw)
       if #kw ~= 0 or #args ~= 2 or not P.isinstance(args[1], pcls) then fail("TypeError") end
       if not P.isinstance(args[2], pcls) then return P.notimpl end
@@ -187,7 +195,10 @@ function M.install(P)
   -- Reserve the fixed suffix before consuming a variadic parameter.
   -- Class subscription and substitution inside an alias use the same
   -- arity check so they cannot bind one argument to two parameters.
-  local function bind(params, key)
+  local function concatenated(x)
+    return kind(x)=="alias" and kind(x.origin)=="class" and x.origin.concatenate
+  end
+  local function bind(params, key, expr)
     if params.n == 0 then fail("TypeError", "not a generic class") end
     local supplied, spread, repeat_type, pack = {}
     for i, param in ipairs(params.data) do
@@ -206,6 +217,12 @@ function M.install(P)
         end
       else
         supplied[#supplied+1] = item
+      end
+    end
+    if expr and not pack and params.n>1 then
+      if #supplied>params.n then fail("TypeError","Too many arguments for "..P.repr(expr)) end
+      if #supplied<params.n and not params.data[#supplied+1].default then
+        fail("TypeError","Too few arguments for "..P.repr(expr))
       end
     end
     if pack and spread then
@@ -246,7 +263,7 @@ function M.install(P)
           if kind(value) == "list" then
             value = P.tuple(table.move(value.data, 1, value.n, 1, {}))
           elseif params.n == 1 and #supplied > 0 and value ~= B.Ellipsis and kind(value) ~= "tuple"
-            and not P.isinstance(value, types.ParamSpec) then
+            and not concatenated(value) and not P.isinstance(value, types.ParamSpec) then
             value = P.tuple(supplied)
             next_item = #supplied+1
           end
@@ -271,7 +288,7 @@ function M.install(P)
   function P.substitute(expr, key)
     local params=P.type_parameters(expr.args)
     if params.n==0 then fail("TypeError",P.repr(expr).." is not a generic class") end
-    local _, replacements = bind(params, key)
+    local _, replacements = bind(params, key, expr)
     local function apply(item)
       if kind(item)=="instance" and item.cls==unpack and replacements[item] then
         return P.tuple(replacements[item])
@@ -290,7 +307,13 @@ function M.install(P)
       end
       if kind(item) == "tuple" or kind(item) == "list" then
         local elems = {}
-        for i, v in ipairs(item.data) do elems[i] = apply(v) end
+        for _,v in ipairs(item.data) do
+          if kind(v)=="instance" and v.cls==unpack and replacements[v] then
+            for _,t in ipairs(replacements[v]) do elems[#elems+1]=t end
+          else
+            elems[#elems+1]=apply(v)
+          end
+        end
         return kind(item) == "tuple" and P.tuple(elems) or P.list(elems)
       end
       if kind(item) ~= "alias" and kind(item) ~= "union" then return item end
@@ -300,6 +323,15 @@ function M.install(P)
           for _, v in ipairs(replacements[value]) do args[#args+1] = v end
         else
           args[#args+1] = apply(value)
+        end
+      end
+      if concatenated(item) then
+        local tail=args[#args]
+        if kind(tail)=="tuple" or concatenated(tail) then
+          local suffix=kind(tail)=="tuple" and tail or tail.args
+          args[#args]=nil
+          for _,t in ipairs(suffix.data) do args[#args+1]=t end
+          if kind(tail)=="tuple" then return P.tuple(args) end
         end
       end
       if kind(item) == "union" then

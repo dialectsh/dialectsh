@@ -365,6 +365,7 @@ function M.new(src, opts)
       local p = param()
       if p and ch() == "}" then P.i = P.i + 1 p.op = "len" p.t = "var" p.q = q parts[#parts + 1] = p return end
       P.i, P.line = s, l
+      if ch(2) == "}" and match(ch(1), "^[%%/+=]$") then return skipbad() end
       if match(ch(1), "^[%^,~]$") then return skipbad() end -- (${#^...}: no parameter is named so; bash refuses it)
     end
     local ind = false
@@ -417,7 +418,11 @@ function M.new(src, opts)
         return w
       end
       p.op = "sub" p.off = upto({[":"] = true, ["}"] = true})
-      if ch() == ":" then P.i = P.i + 1 p.len = upto({["}"] = true})
+      if ch() == ":" then
+        P.i = P.i + 1
+        local start = P.i
+        p.len = upto({["}"] = true})
+        p.len.raw = sub(src, start, P.i - 1)
       elseif #p.off == 0 and not p.idx then P.i = P.i + 1 parts[#parts + 1] = {t = "bad", text = "${" .. (p.ind and "!" or "") .. p.n .. ":}"} return end
       P.i = P.i + 1
       parts[#parts + 1] = p return
@@ -517,8 +522,8 @@ function M.new(src, opts)
         if e2 and e2 < stop then r = sub(src, e1 + 1, e2 - 1) P.i = e2 + 1 else r = sub(src, e1 + 1, stop - 1) P.i = stop end
         z.mods[#z.mods + 1] = {"s", l, undel(r), g = g, f = rep}
       else
-        local n = match(src, "^%d+", P.i) if n and (c == "h" or c == "t") then P.i = P.i + #n else n = nil end
-        z.mods[#z.mods + 1] = {c, n and tonumber(n), g = g, f = rep}
+        local n = braced and match(src, "^%d+", P.i) if n and (c == "h" or c == "t") then P.i = P.i + #n else n = nil end
+        z.mods[#z.mods + 1] = {c, n and tonumber(n) ~= 0 and tonumber(n) or nil, g = g, f = rep}
       end
     end
   end
@@ -1614,17 +1619,7 @@ function M.new(src, opts)
         local s0 = P.i
         local a = arith_text("))")
         if not a then err() end
-        -- (the raw text of each part, split at ; outside quotes)
-        -- (and outside $( ), ${ }: their own ; stay theirs)
-        local raws = {} do local t, cur0, q0, dp = sub(src, s0, P.i - 3), {}, nil, 0
-          for c in t:gmatch(".") do
-            if q0 then cur0[#cur0 + 1] = c if c == q0 then q0 = nil end
-            elseif c == '"' or c == "'" then q0 = c cur0[#cur0 + 1] = c
-            elseif c == "(" or c == "{" then dp = dp + 1 cur0[#cur0 + 1] = c
-            elseif c == ")" or c == "}" then dp = dp - 1 cur0[#cur0 + 1] = c
-            elseif c == ";" and dp <= 0 then raws[#raws + 1] = concat(cur0) cur0 = {}
-            else cur0[#cur0 + 1] = c end end
-          raws[#raws + 1] = concat(cur0) end
+        local raws = D.forparts(sub(src, s0, P.i - 3))
         -- split the pieces at top-level ';'
         local segs, cur = {}, {}
         for _, p in ipairs(a) do

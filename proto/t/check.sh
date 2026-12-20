@@ -72,7 +72,9 @@ if [ "${2:-}" = --selftest ]; then
   exit 0
 fi
 suite entrymatrix sh "$P"/t/entrymatrix.sh "$D"
+suite utility-options sh "$P"/t/utility-options.sh "$D"
 suite dsh sh "$P"/t/dsh/run.sh "$D"
+suite zsh-scripts sh "$P"/t/zsh/scripts.sh "$D"
 # the experimental python frontend (spec/20-python.md), in both builds; no CPython needed
 suite python sh "$P"/t/python/run.sh "$D"
 suite python-syntax sh "$P"/t/python/syntax.sh "$D"  # the accept/reject matrix against CPython's recorded verdicts
@@ -95,6 +97,8 @@ suite table-store "$D" --dialect lua "$P"/t/table/store.lua
 suite table-own "$D" --dialect lua "$P"/t/table/own.lua
 suite table-cross "$D" --dialect lua "$P"/t/table/xcross.lua
 suite table-dsh-cross "$D" --dialect lua "$P"/t/table/xdsh.lua
+suite install sh "$P"/t/install.sh "$D"
+suite jq-compat sh "$P"/t/jq/compat.sh "$D"
 suite shape sh "$P"/t/shape.sh  # the code-shape gate (CODE-SHAPE.md); needs no binary
 suite shape-test sh "$P"/t/shape-test.sh  # the gate's own tests, under each awk installed (BusyBox's on Alpine)
 suite fallback sh "$P"/t/fallback.sh "$D" "$T/fallback.log"  # the host-fallback gate: its test, and the suites' log

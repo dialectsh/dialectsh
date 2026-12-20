@@ -100,7 +100,8 @@ local function texpr(S, name, t)
       end
       local r = orx()
       if t[p] ~= ")" then
-        error({k = "test", m = name .. ": `)' expected" .. (t[p] and ", found " .. t[p] or "")}, 0)
+        local found = t[p] or (name == "[" and "]")
+        error({k = "test", m = name .. ": `)' expected" .. (found and ", found " .. found or "")}, 0)
       end
       p = p + 1
       return r
@@ -137,7 +138,7 @@ local function texpr(S, name, t)
   end
   local r = orx()
   if t[p] ~= nil then
-    error({k = "test", m = name .. (UNARY[t[p]] and ": syntax error: `" .. t[p] .. "' unexpected" or ": too many arguments")}, 0)
+    error({k = "test", m = name .. (match(t[p], "^%-") and ": syntax error: `" .. t[p] .. "' unexpected" or ": too many arguments")}, 0)
   end
   return r
 end
@@ -222,4 +223,52 @@ BB["["] = function(S, a)
     error(r, 0)
   end
   return r and 0 or 1
+end
+
+local sub, find, gsub, concat = string.sub, string.find, string.gsub, table.concat
+-- the right side of =~: quoted parts match themselves (] and } with no escape: alone they are themselves, bash)
+-- (st: whether an unquoted [ has opened a bracket expression, across the pieces)
+function X.rpat(S, fr, st)
+  local outer = not st
+  st = st or {out = {}}
+  local o = st.out
+  for _, f in ipairs(fr) do
+    if f[1] == 6 then X.rpat(S, f[2], st)
+    else
+      local v = f[1] >= 4 and concat(f[2], f[3] and R.ifs1(S, R.get(S, "IFS")) or " ") or f[2]
+      if f[1] == 3 or f[1] == 4 then
+        if not (S.shopt and S.shopt.compat31) then
+          local escaped = gsub(v, "[%.%[%(%)%*%+%?{|%^%$\\]", "\\%0")
+          if st.inb then
+            st.pending = st.pending or {}
+            st.pending[#o + 1] = escaped
+          else
+            v = escaped
+          end
+        end
+        if v ~= "" then st.first = false end
+      else
+        local i, n = 1, #v
+        while i <= n do
+          local c = sub(v, i, i)
+          if not st.inb then
+            if c == "\\" then i = i + 1 elseif c == "[" then st.inb, st.first = true, true if sub(v, i + 1, i + 1) == "^" then i = i + 1 end end
+          else
+            local nx = sub(v, i + 1, i + 1)
+            if c == "[" and (nx == ":" or nx == "." or nx == "=") then local e = find(v, nx .. "]", i + 2, true) if e then i = e + 1 end
+            elseif c == "]" and not st.first then st.inb, st.pending = false, nil end
+            st.first = false
+          end
+          i = i + 1
+        end
+      end
+      o[#o + 1] = v
+    end
+  end
+  if not outer then return end
+  -- Only a complete bracket expression suppresses quoting of metacharacters.
+  if st.pending then
+    for i, v in pairs(st.pending) do o[i] = v end
+  end
+  return concat(o)
 end

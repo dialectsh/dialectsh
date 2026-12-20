@@ -68,6 +68,7 @@ function M.init(P,G)
   end)
   local ns = {}
   G.deque = H.class("deque",ns)
+  G.deque.native_name = "collections.deque"
   ns.__hash__ = N
   ns.__init__ = m(function(a,kw)
     local limit = H.options(kw).maxlen or a[3] or N

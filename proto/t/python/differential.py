@@ -93,16 +93,41 @@ def exception(result, reference=False):
         pattern = rb"(\d+) (.+)"
         trace = lines[1:]
     else:
-        if lines[0] != b"Traceback (most recent call last):" or len(lines) < 3:
+        header = b"Traceback (most recent call last):"
+        if lines[0] != header or len(lines) < 3:
             return None
-        name = lines[-1].partition(b":")[0]
-        pattern = rb'  File ".*", line (\d+), in (.+)'
-        # The CPython hook reports only the final exception. Check its
-        # complete frame list, ignoring displayed source lines and causes.
-        start = max(i for i, line in enumerate(lines) if line == lines[0])
-        trace = [line for line in lines[start+1:-1] if not line.startswith(b"    ")]
-        if not trace:
+        # The CPython hook reports only the final exception. Take the last
+        # header that is followed by frames and an exception line, so a
+        # message that itself contains a traceback header is not mistaken
+        # for one. Displayed source lines (indented) are skipped.
+        found = None
+        i = 0
+        while i < len(lines):
+            if lines[i] != header:
+                i += 1
+                continue
+            j, frames = i + 1, []
+            while j < len(lines):
+                match = re.fullmatch(rb'  File ".*", line (\d+), in (.+)', lines[j])
+                if not match:
+                    break
+                frames.append(match.groups())
+                j += 1
+                while j < len(lines) and lines[j].startswith(b"    "):
+                    j += 1
+            if frames and j < len(lines):
+                found = (lines[j].partition(b":")[0], frames)
+            i = j + 1 if frames else i + 1
+        if found is None:
             return None
+        name, frames = found
+        parts = name.decode("utf-8", errors="replace").split(".")
+        if not all(part.isidentifier() or part == "<locals>" for part in parts):
+            return None
+        name = name.rsplit(b".", 1)[-1]
+        if not name.decode("utf-8", errors="replace").isidentifier():
+            return None
+        return name, frames
     if not name.decode("utf-8", errors="replace").isidentifier():
         return None
     frames = []

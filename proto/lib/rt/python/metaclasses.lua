@@ -58,6 +58,31 @@ function M.install(P)
     })
   end
 
+  local function build(body,name,bases,kw)
+    local plan, env = P.prepare_class(name,bases,kw)
+    body(plan,env)
+    return P.finish_class(plan)
+  end
+
+  local default_builder = P.native(function(a,k)
+    if kind(a[1]) ~= "native" or not a[1].class_body or type(a[2]) ~= "string" then fail("TypeError") end
+    return build(a[1].class_body,a[2],table.move(a,3,#a,1,{}),k)
+  end)
+  B.__build_class__ = default_builder
+
+  function P.class_builder(env)
+    local builder = P.load_builtin(env,"__build_class__")
+    if builder == nil then fail("NameError","__build_class__ not found") end
+    return builder
+  end
+
+  function P.run_class(builder,name,bases,kw,body)
+    if builder == default_builder then return build(body,name,bases,kw) end
+    local fn = P.native(function() fail("TypeError","class body requires a prepared namespace") end)
+    fn.class_body,fn.name = body,name
+    return P.call(builder,table.move(bases,1,#bases,3,{fn,name}),kw)
+  end
+
   function P.class_dict_cell(plan, cells)
     P.set(plan.mapping, "__classdictcell__", P.cell(cells, "__classdict__"))
   end

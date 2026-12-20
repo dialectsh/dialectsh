@@ -76,6 +76,9 @@ local function memory(P,binary,args,kw)
   local a = bindStreamArgs(P,args,kw,binary and {"initial_bytes"} or {"initial_value","newline"})
   local s = {binary=binary,readable=true,writable=true,memory=true}
   s.newline = newline(P,a[2],"\n")
+  if not binary and a[1] ~= nil and a[1] ~= P.none and type(P.payload(a[1])) ~= "string" then
+    P.fail("TypeError","initial_value must be str or None, not "..P.typeof(a[1]).name)
+  end
   local pos,seen = 0,{}
   s.storage = P.bytearray("")
   function s.close() P.require_resizable(s.storage) end
@@ -115,7 +118,7 @@ local function memory(P,binary,args,kw)
       for _,nl in ipairs({"\r","\n","\r\n"}) do
         if seen[nl] then lines[#lines+1] = nl end
       end
-      s.obj.attrs.newlines = #lines > 1 and P.tuple(lines) or lines[1] or P.none
+      s.newlines = #lines > 1 and P.tuple(lines) or lines[1] or P.none
       if not s.newline then raw = raw:gsub("\r\n","\n"):gsub("\r","\n") end
     end
     pos = s.tell()
@@ -133,12 +136,58 @@ local function memory(P,binary,args,kw)
     return n
   end
   local obj = P.stream(s,binary and P.BytesIO or P.StringIO)
-  if not binary then obj.attrs.newlines = P.none end
+  if not binary then s.newlines = P.none end
   if a[1] ~= nil and a[1] ~= P.none then
     P.call(P.attr(obj,"write"),{a[1]}, {})
     s.seek(0)
   end
   return obj
+end
+
+local function stringMethods(P)
+  local ns,N = P.StringIO.namespace,P.none
+  ns.__new__ = P.native(function(a)
+    if P.kind(a[1]) ~= "class" or not P.issubclass(a[1],P.StringIO) then P.fail("TypeError") end
+    return P.stream({uninitialized=true,memory=true},a[1])
+  end)
+  local function init(a,k)
+    local obj = table.remove(a,1)
+    if not P.isinstance(obj,P.StringIO) then P.fail("TypeError") end
+    local buf = memory(P,false,a,k)
+    obj.stream = buf.stream
+    obj.stream.obj = obj
+    return N
+  end
+  ns.__init__ = P.native_method(init)
+  ns.__setstate__ = P.native_method(function(a,k)
+    if #a ~= 2 or #k ~= 0 then P.fail("TypeError") end
+    local obj,state = a[1],a[2]
+    if P.kind(state) ~= "tuple" or #state.data < 4 then P.fail("TypeError") end
+    local text,nl,pos,attrs = table.unpack(state.data)
+    text = P.payload(text)
+    if type(text) ~= "string" or (attrs ~= N and P.kind(P.payload(attrs)) ~= "dict") then P.fail("TypeError") end
+    pos = P.index(pos)
+    if pos < 0 then P.fail("ValueError") end
+    init({obj,text,nl},{})
+    obj.stream.storage.raw = text
+    obj.stream.seek(pos)
+    if attrs ~= N then P.call(P.attr(P.attr(obj,"__dict__"),"update"),{attrs},{}) end
+    return N
+  end)
+  ns.flush = P.native_method(function(a,k)
+    if #a ~= 1 or #k ~= 0 or not P.isinstance(a[1],P.StringIO) then P.fail("TypeError") end
+    return N
+  end)
+  for _,name in ipairs({"closed","line_buffering","newlines"}) do
+    ns[name] = P.call(P.builtins.property,{P.native(function(a)
+      local s = a[1].stream
+      if s.uninitialized then P.fail("ValueError","I/O operation on uninitialized object") end
+      if name == "closed" then return s.closed == true end
+      if s.closed then P.fail("ValueError","I/O operation on closed file") end
+      if name == "newlines" then return s.newlines end
+      return false
+    end)},{})
+  end
 end
 
 local function extras(P)
@@ -275,7 +324,7 @@ function M.init(P, G)
     end),
     closed=P.call(P.builtins.property,{P.native(function(a) return a[1].io_closed or false end)},{})
   })
-  G.BufferedWriter=P.class("BufferedWriter",{P.Binary},{})
+  G.BufferedWriter=P.BufferedWriter
   G.BufferedWriter.constructor=P.native(function(a,k)
     bindStreamArgs(P,a,k,{"raw","buffer_size"})
     local raw=a[1]
@@ -291,6 +340,7 @@ function M.init(P, G)
     return obj
   end)
   G.UnsupportedOperation = P.UnsupportedOperation
+  stringMethods(P)
   P.StringIO.constructor = P.native(function(a,kw) return memory(P,false,a,kw) end)
   P.BytesIO.constructor = P.native(function(a,kw) return memory(P,true,a,kw) end)
   P.BytesIO.namespace.__init__=P.native_method(function(a,k)

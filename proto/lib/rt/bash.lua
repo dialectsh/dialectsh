@@ -1243,18 +1243,7 @@ function X.setarr(S, n, append, f, kind)
   -- (a readonly variable refused before its elements expand, bash)
   do local n0, ix0 = deref(S, n) if n0 and n0 ~= "\0" and not ix0 and X.isro(S, n0) then ronly(S, n) end end
   local e = arrelems(S, n, f, kind)
-  if S.zsh and n == "argv" and not S.vars.argv then
-    local o = append and table.move(S.pos, 1, #S.pos, 1, {}) or {}
-    for _, x in ipairs(e) do if type(x) ~= "table" then o[#o + 1] = x end end
-    S.pos = o return
-  end
-  if S.zsh and n == "dirstack" and not S.vars.dirstack then
-    local o = append and table.move(S.dirstack or {}, 1, #(S.dirstack or {}), 1, {}) or {}
-    for _, x in ipairs(e) do if type(x) ~= "table" then table.insert(o, 1, x) end end
-    S.dirstack = o return
-  end
-  -- (zsh: typeset -U keeps the first of equal elements)
-  if S.zsh and X.Z.TIED[n] and X.Z.istied(S, n) then return X.Z.settied(S, n, append, e) end
+  if S.zsh and X.Z.specialarr(S, n, append, e) then return end
   local n1, rix = deref(S, n)
   if n1 == "\0" then error({k = "abort", n = 1}, 0) end
   if rix then say(S, "`" .. n1 .. "[" .. rix .. "]': not a valid identifier") error({k = "abort", n = 1}, 0) end
@@ -1285,8 +1274,10 @@ function X.setarr(S, n, append, f, kind)
   r.decl = nil
   if kind == "A" and not r.A then r.A, r.K, r.a, r.v, r.H = {}, {}, nil, nil, nil end
   if r.A then
+    if S.zsh then X.Z.checkpairs(S, e) end
     local oldA = r.A
     if not append then r.A, r.K, r.H = {}, {}, nil end
+    if S.zsh then oldA = r.A end
     local i = 1
     -- (a list whose first word is no [key]=value is one of keys and values: a [k]=v in it is that text, bash)
     local kvm = e[1] ~= nil and type(e[1]) ~= "table"
@@ -1321,7 +1312,7 @@ function X.setarr(S, n, append, f, kind)
   for _, x in ipairs(e) do
     if type(x) == "table" then
       if x[1] == "" then say(S, "[]" .. (x[3] and "+=" or "=") .. x[2] .. ": bad array subscript") error({k = "abort", n = 1}, 0) end
-      local i = X.subint(S, x[1])
+      local i = S.zsh and tonumber(X.aindex(S, n, x[1])) or X.subint(S, x[1])
       if i < 0 then i = amax(a) + 1 + i end
       -- (an index before the first: an assignment error, which ends a script)
       if i < 0 then badix(S, "[" .. x[1] .. "]" .. (x[3] and "+=" or "=") .. x[2]) end
@@ -1458,10 +1449,10 @@ function X.ixkey(S, n, ix)
   return ix
 end
 function X.tassign(S, n, ix, append, v, raw)
-  -- (an indexed array's element written @ or *, not one an expansion gives: a bad subscript, the rest of the line not
-  -- run, bash)
+  -- Bash rejects literal @ or * here. In zsh an append can address the entire array.
   local w = raw or type(ix) == "string" and ix
-  if (w == "@" or w == "*") and not (S.vars[deref(S, n)] or {}).A then say(S, n .. "[" .. w .. "]: bad array subscript") error({k = "abort", n = 1, badix = true}, 0) end
+  if (w == "@" or w == "*") and not (S.vars[deref(S, n)] or {}).A and not (S.zsh and append and not X.Z.opt(S, "ksharrays")) then
+    say(S, n .. "[" .. w .. "]: bad array subscript") error({k = "abort", n = 1, badix = true}, 0) end
   if type(ix) == "function" then ix = X.ixkey(S, n, ix(S)) end
   -- (zsh: a[(r)pat]=x, the element a search flag finds)
   if S.zsh and type(ix) == "string" and find(ix, "%([rRiI]+%)") then ix = X.Z.flagix(S, deref(S, n), ix) or ix end
@@ -1573,11 +1564,9 @@ function X.darr(S, n, append, f, args)
     local glob = false for i = 2, #a1 - 1 do if match(a1[i], "^%-%a*g") then glob = true end end
     local fr = S.frames and S.frames[#S.frames]
     local mklocal = bn == "local" or (bn == "declare" or bn == "typeset") and fr and not glob and fr[n] == nil
-    -- (a readonly global it would shadow: told (under the function's name by local), then by the builtin, bash)
-    if mklocal and fr and S.vars[n] and S.vars[n].ro then local g = true for k = 1, #S.frames do if S.frames[k][n] ~= nil then g = false end end
-      if g then say(S, (bn == "local" and tostring(DYN.FUNCNAME(S)) .. ": " or "") .. n .. ": readonly variable") end end
-    -- (a readonly one: an error of the expansion, the command not run, bash)
-    if not mklocal and S.vars[n] and S.vars[n].ro then say(S, n .. ": readonly variable") error({k = "abort", n = 1}, 0) end
+    if S.vars[n] and S.vars[n].ro then
+      X.arrayreadonly(S, n, a1, mklocal, DYN.FUNCNAME(S))
+    end
     -- (the elements are expanded before the variable is made: local a=("$a" x) takes the outer a)
     -- (an associative array's list, by -A, is expanded as key-value words)
     -- (by an associative array it assigns, without -A: expanded as an indexed one's, split, bash)
@@ -1625,50 +1614,7 @@ local function mbmap(p, s)
   end
   return p, (gsub(s, CHP, m))
 end
--- the C library's extended patterns take \) \( \| inside a group as its end, a group or a separator: written as
--- the bracket [)] (as bash means them: the character), and so is \[. Inside a group a ( with no operator before it, its ), and a
--- [ with no ] to close it are characters too (bash), escaped for the library; so is a | in that ( )
--- a bracket expression with [:class:], [=c=] or [.sym.] items before other text: the items moved to its end (the
--- same set; a - that would then start a range moved to the front)
-local function egbracket(b)
-  local h = match(b, "^%[[!^]?%]?") local body = sub(b, #h + 1, -2)
-  if not find(body, "%[[:=.].-[:=.]%].") then return b end
-  local cls, rest, k, hy = {}, {}, 1, false
-  while k <= #body do local ch = sub(body, k, k)
-    local e = ch == "[" and match(body, "^%[([:=.])", k) and find(body, sub(body, k + 1, k + 1) .. "]", k + 2, true)
-    if e then cls[#cls + 1] = sub(body, k, e + 1) k = e + 2
-      -- (a - right after one is a character: kept, at the end where it starts no range)
-      if sub(body, k, k) == "-" and k < #body then hy = true k = k + 1 end
-    elseif ch == "\\" then rest[#rest + 1] = sub(body, k, k + 1) k = k + 2
-    else rest[#rest + 1] = ch k = k + 1 end end
-  local r = concat(rest)
-  if sub(r, -1) == "-" and sub(r, -2, -2) ~= "\\" and not match(h, "%]$") then r = "-" .. sub(r, 1, -2) end
-  return h .. r .. concat(cls) .. (hy and "-" or "") .. "]"
-end
-local function egesc(p)
-  if not find(p, "[%[(\\]") then return p end
-  local o, i, n, st = {}, 1, #p, {}
-  while i <= n do local c = sub(p, i, i)
-    if c == "\\" then local x = sub(p, i + 1, i + 1)
-      if #st > 0 and (x == ")" or x == "(" or x == "|" or x == "[") then o[#o + 1] = "[" .. x .. "]" else o[#o + 1] = c .. x end i = i + 2
-    elseif c == "[" then local j = i + 1 if sub(p, j, j) == "!" or sub(p, j, j) == "^" then j = j + 1 end if sub(p, j, j) == "]" then j = j + 1 end
-      -- (a [:class:], [=c=] or [.sym.] inside is part of it)
-      while j <= n and sub(p, j, j) ~= "]" do
-        if sub(p, j, j) == "\\" then j = j + 1
-        elseif match(p, "^%[[:=.]", j) then local k = sub(p, j + 1, j + 1) local e = find(p, k .. "]", j + 2, true) if e then j = e + 1 end end
-        j = j + 1 end
-      -- (in a group, its ( ) and | escaped, and its classes put last: the library would end the group there, or
-      -- the bracket after a class)
-      if j <= n then local b = sub(p, i, j) if #st > 0 then b = gsub(b, "[()|]", "\\%0") b = egbracket(b) end o[#o + 1] = b i = j + 1 else o[#o + 1] = #st > 0 and "[[]" or c i = i + 1 end
-    elseif find("?*+@!", c, 1, true) and sub(p, i + 1, i + 1) == "(" then st[#st + 1] = true o[#o + 1] = c .. "(" i = i + 2
-    elseif c == "(" and #st > 0 then st[#st + 1] = false o[#o + 1] = "[(]" i = i + 1
-    elseif c == ")" and #st > 0 then o[#o + 1] = st[#st] and c or "[)]" st[#st] = nil i = i + 1
-    -- (a | in such a ( ) is a character too, bash)
-    elseif c == "|" and #st > 0 and st[#st] == false then o[#o + 1] = "[|]" i = i + 1
-    else o[#o + 1] = c i = i + 1 end
-  end
-  return concat(o)
-end
+local egesc = R.need("bash_extglob")
 -- [:word:] and [:ascii:] (bash's) as the library's; a class of no known name is an empty set (bash: [[:foo:]x] is
 -- x), written as the reversed range ~-!, which matches nothing
 local CLASSES = {alnum = 1, alpha = 1, blank = 1, cntrl = 1, digit = 1, graph = 1, lower = 1, print = 1, punct = 1, space = 1, upper = 1, xdigit = 1}
@@ -1751,6 +1697,25 @@ local function usub(S, s, i, j) -- characters i..j (1-based, inclusive)
     return sub(s, a, (b or #s + 1) - 1)
   end
   return concat(mbchars(s), "", math.max(i, 1), math.min(j, #mbchars(s)))
+end
+function X.slice(S, s, off, getlen)
+  local length = utf8len(S, s)
+  if off < 0 then off = length + off end
+  if off < 0 or off > length then return "" end
+  local last = length
+  if getlen then
+    local len, text = getlen(S)
+    if len and len < 0 then
+      last = length + len
+      if last < off then
+        if S.bash then X.subneg(S, text or len) end
+        R.die(S, "substring expression < 0", 2)
+      end
+    elseif len and len < length then
+      last = off + len
+    end
+  end
+  return usub(S, s, off + 1, last)
 end
 local function chars(S, s) if mb(S) then return mbchars(s) end local o = {} for c in s:gmatch(".") do o[#o + 1] = c end return o end
 X.chars = chars
@@ -1838,9 +1803,18 @@ local function replace(S, v, op, p, rep)
   -- (an empty value: bash replaces it only for a pattern of stars or one *(...) group)
   if n == 0 then return empty and (match(p, "^%*+$") or match(p, "^%*%b()$")) and r1("") or v end
   local mbon = X.ismb(S)
+  -- Without a star or extended group, each pattern byte consumes at most
+  -- one byte of single-byte input. Avoid trying every remaining suffix.
+  local bounded = not cut and not S.zsh and not find(p, "[*(]")
   while i <= n do
     local hit
-    for j = n, i, -1 do if at(j) and patmatch(S, p, sub(v, i, j)) then hit = j break end end
+    local last = bounded and math.min(n, i + #p - 1) or n
+    for j = last, i, -1 do
+      if at(j) and patmatch(S, p, sub(v, i, j)) then
+        hit = j
+        break
+      end
+    end
     if hit then
       o[#o + 1] = r1(sub(v, i, hit))
       i = hit + 1
@@ -2337,8 +2311,13 @@ pe0 = function(S, n, op, flags, idx, w, w2)
     -- (a length below 0 is told by its text, bash)
     local len, lentext
     local function getlen() if not w2 then return nil end S.errpfx = pfx
-      local ok2, l = pcall(function() lentext = w2(S) return X.arith(S, lentext) end) S.errpfx = ep
-      if not ok2 then if type(l) == "table" and l.k == "abort" then l.soft = true end error(l, 0) end return l end
+      local ok2, l = pcall(function()
+        local expr, raw = w2(S)
+        lentext = raw or expr
+        return X.arith(S, expr)
+      end)
+      S.errpfx = ep
+      if not ok2 then if type(l) == "table" and l.k == "abort" then l.soft = true end error(l, 0) end return l, lentext end
     if isarr and n ~= "@" and n ~= "*" then -- (a scalar as name[@]: its value's substring)
       local rr = rec(S, n)
       if not (rr and (rr.a or rr.A)) then local vs = X.values(S, n) if #vs <= 1 then isarr = false v = vs[1] if v == nil then return {{tag, ""}} end
@@ -2377,17 +2356,7 @@ pe0 = function(S, n, op, flags, idx, w, w2)
       for i = off + 1, last do o[#o + 1] = list[i] end
       return listfrags(o, q, star, S, n == "*")
     end
-    local s = v or ""
-    local L = utf8len(S, s)
-    if off < 0 then off = L + off if off < 0 then return {{tag, ""}} end end
-    if off > L then return {{tag, ""}} end
-    local e
-    len = getlen()
-    if len then
-      if len < 0 then e = L + len if e < off then X.subneg(S, lentext or len) end
-      else e = len >= L and L or off + len end
-    else e = L end
-    return {{tag, usub(S, s, off + 1, e)}}
+    return {{tag, X.slice(S, v or "", off, getlen)}}
   end
   badsub(S, "${" .. n .. "}")
 end
@@ -2398,6 +2367,10 @@ function X.test1(S, op, a, textix)
   if op == "-n" then return a ~= "" elseif op == "-z" then return a == "" end
   if op == "-v" then
     local n, ix = match(a, "^([%a_][%w_]*)%[(.*)%]$")
+    if S.zsh then
+      if n then return X.Z.elementset(S, n, ix) end
+      if match(a, "^[%a_][%w_]*$") then return X.Z.get(S, a) ~= nil end
+    end
     if n then
       -- (@ and *: any element of an indexed array; of an associative array they are keys like any other)
       if (ix == "@" or ix == "*") and not (S.vars[deref(S, n)] or {}).A then return #X.values(S, n) > 0 end
@@ -2470,38 +2443,6 @@ function X.test2(S, op, a, b)
   error({k = "cond2", m = op .. ": binary operator expected"}, 0)
 end
 function X.match(S, s, p) return patmatch(S, p, s) end
--- the right side of =~: quoted parts match themselves (] and } with no escape: alone they are themselves, bash)
--- (st: whether an unquoted [ has opened a bracket expression, across the pieces)
-function X.rpat(S, fr, st)
-  st = st or {}
-  local o = {}
-  for _, f in ipairs(fr) do
-    if f[1] == 6 then o[#o + 1] = X.rpat(S, f[2], st)
-    else
-      local v = f[1] >= 4 and concat(f[2], f[3] and R.ifs1(S, R.get(S, "IFS")) or " ") or f[2]
-      if f[1] == 3 or f[1] == 4 then
-        if not st.inb and not (S.shopt and S.shopt.compat31) then v = gsub(v, "[%.%[%(%)%*%+%?{|%^%$\\]", "\\%0") end
-        if v ~= "" then st.first = false end
-      else
-        local i, n = 1, #v
-        while i <= n do
-          local c = sub(v, i, i)
-          if not st.inb then
-            if c == "\\" then i = i + 1 elseif c == "[" then st.inb, st.first = true, true if sub(v, i + 1, i + 1) == "^" then i = i + 1 end end
-          else
-            local nx = sub(v, i + 1, i + 1)
-            if c == "[" and (nx == ":" or nx == "." or nx == "=") then local e = find(v, nx .. "]", i + 2, true) if e then i = e + 1 end
-            elseif c == "]" and not st.first then st.inb = false end
-            st.first = false
-          end
-          i = i + 1
-        end
-      end
-      o[#o + 1] = v
-    end
-  end
-  return concat(o)
-end
 function X.regex(S, s, re)
   -- (bytes unless the script's locale is a multibyte one, as its LC_ALL / LC_CTYPE / LANG are now)
   local m, e = vp.regex(re, s, S.shopt and S.shopt.nocasematch, X.ismb(S) and "" or "c", X.ctypename(S), X.collname(S))
@@ -2972,7 +2913,13 @@ local function dotalts(c)
       if d == 0 then
         alts[#alts + 1] = sub(c, st, i - 1)
         local keep = {} for _, a in ipairs(alts) do if sub(a, 1, 1) == "." or sub(a, 1, 2) == "\\." then keep[#keep + 1] = a end end
-        if #keep == 0 then return nil end
+        local suffix = sub(c, i + 1)
+        if #keep == 0 then
+          if (op == "*" or op == "?") and (sub(suffix, 1, 1) == "." or sub(suffix, 1, 2) == "\\.") then
+            return suffix
+          end
+          return nil
+        end
         return op .. "(" .. concat(keep, "|") .. ")" .. sub(c, i + 1)
       end
       d = d - 1
@@ -3063,11 +3010,11 @@ function X.walkglob(S, pat, dot)
       local dotc = grp and sub(c, 1, 1) ~= "!" and dotalts(c)
       local cc = bashclass(c) if sh.extglob then cc = egesc(cc) end
       local dc = dotc and (sh.extglob and egesc(bashclass(dotc)) or bashclass(dotc))
-      for _, e in ipairs(entries(p, explicitdot and sh.globskipdots == false)) do
+      for _, e in ipairs(entries(p, (explicitdot or dotc) and sh.globskipdots == false)) do
         local isdot = sub(e, 1, 1) == "."
         local pc = cc
         -- (a group's leading-dot names: by its dot alternatives only, none for !( ); none at all: no match)
-        if isdot and not dot and not explicitdot and grp then pc = dc or nil end
+        if isdot and (not dot or e == "." or e == "..") and not explicitdot and grp then pc = dc or nil end
         -- (any other pattern: a leading dot only when the component starts with one itself, bash)
         if isdot and not dot and not explicitdot and not grp then pc = nil end
         local mc, me = pc, e if mbon and pc then mc, me = mbmap(pc, e) end
@@ -3087,7 +3034,13 @@ end
 -- pat: what was expanded; a last component that is . or .. itself is no match to skip (/et[c]/.)
 function X.globpost(S, g, pat)
   local sh = S.shopt
-  local lit = pat and match(pat, "([^/]*)/*$") lit = lit and gsub(lit, "\\(.)", "%1") local pdot = lit and sub(lit, 1, 1) == "." lit = lit == "." or lit == ".."
+  local component = pat and match(pat, "([^/]*)/*$")
+  local name = component and gsub(component, "\\(.)", "%1")
+  local lit = name == "." or name == ".."
+  local pdot = name and sub(name, 1, 1) == "."
+  if sh.extglob and component and match(component, "^[@?*+]%(") then
+    pdot = dotalts(component) ~= nil
+  end
   -- (glob(3) lets ? and [...] match a leading dot: a name starting with one is kept only where the pattern's
   -- component starts with one too, as bash matches; ** and extglob groups are walked, right already)
   local pcs
@@ -3573,7 +3526,8 @@ function X.callfn(S, f, argv)
   S.depth = S.depth + 1
   -- (FUNCNEST: a decimal integer, blanks around it allowed; anything else is no limit. Going over it is taken back
   -- to the top: a script goes on with its next line, bash -c ends)
-  local nest = tointeger(tonumber(match(scalar(S, "FUNCNEST") or "", "^%s*([-+]?%d+)%s*$") or "")) if nest and nest <= 0 then nest = nil end
+  local nest = tointeger(tonumber(match(scalar(S, "FUNCNEST") or "", "^%s*([-+]?%d+)%s*$") or ""))
+  if nest and (nest < 0 or (nest == 0 and not S.zsh)) then nest = nil end
   if nest and S.depth > nest and not S.inter then S.depth = S.depth - 1 say(S, argv[1] .. ": maximum function nesting level exceeded (" .. nest .. ")") error({k = "abort", n = 1, top = true}, 0) end
   -- (no FUNCNEST, or one above what fits: the call ends the same way where the nested C calls of the Lua state run
   -- short, about 900 deep, not as Lua's C stack overflow at the top; bash itself dies of SIGSEGV about 4000 deep)
@@ -3607,7 +3561,7 @@ function X.callfn(S, f, argv)
   -- (what . inside it sees: a RETURN trap of the caller only when the function is traced)
   local ort, org, ore = S.curtraced, S.retgen0, S.retent S.curtraced, S.retgen0, S.retent = traced or false, rg, S.traps.RETURN
   local callid = S.callid S.callid = nil
-  if S.dbg and S.traps.DEBUG then S.line = S.fline and S.fline[name] or S.line ok, e = pcall(X.debug, S) end
+  if S.dbg and S.traps.DEBUG then S.line = S.fbline and S.fbline[name] or S.fline and S.fline[name] or S.line ok, e = pcall(X.debug, S) end
   local ofl = S.frameline S.frameline = S.fline and S.fline[name] or S.frameline
   -- (zsh: options a function set with LOCAL_OPTIONS come back when it returns)
   local zd = S.zsh and X.Z.fenter(S, name)

@@ -54,6 +54,14 @@ local function quals(S, qs)
     elseif c == "R" then bit(4) elseif c == "W" then bit(2) elseif c == "X" then bit(1)
     elseif c == "A" then bit(32) elseif c == "I" then bit(16) elseif c == "E" then bit(8)
     elseif c == "s" then bit(2048) elseif c == "S" then bit(1024) elseif c == "t" then bit(512)
+    elseif c == "P" then
+      local delim = sub(qs, i, i)
+      local stop = find(qs, delim, i + 1, true)
+      if delim == "" or not stop then refuse(S, "unterminated glob qualifier P") end
+      local key = neg and "after" or "before"
+      Q[key] = Q[key] or {}
+      table.insert(Q[key], sub(qs, i + 1, stop - 1))
+      i = stop + 1
     elseif c == "Y" then
       local num = match(qs, "^%d+", i) if not num then refuse(S, "glob qualifier Y without a number") end
       i = i + #num Q.limit = tonumber(num)
@@ -69,7 +77,10 @@ local function quals(S, qs)
     elseif c == ":" then
       local ms = {}
       local rest = sub(qs, i - 1)
-      for m in rest:gmatch(":(%a)") do ms[#ms + 1] = {m} end
+      for m, count in rest:gmatch(":(%a)(%d*)") do
+        local n = tonumber(count)
+        ms[#ms + 1] = {m, n and n > 0 and n or nil}
+      end
       -- (:s/l/r/, :gs and :& take text, which is read only in ${name:s/l/r/})
       if find(rest, ":g?[s&]") then refuse(S, "glob qualifier :s or :&") end
       Q.mods = ms i = n + 1
@@ -288,7 +299,11 @@ function Z.fields(S, out, fr)
       say(S, "no matches found: " .. gsub(concat(t), "@%(", "(") .. "(" .. Q.text .. ")")
       error({k = "exit", n = 1, err = true, zerr = true}, 0)
     end
-    for _, x in ipairs(o) do out[#out + 1] = x end
+    for _, x in ipairs(o) do
+      for _, arg in ipairs(Q.before or {}) do out[#out + 1] = arg end
+      out[#out + 1] = x
+      for _, arg in ipairs(Q.after or {}) do out[#out + 1] = arg end
+    end
     return out
   end
   if numeric then sort(got, nless) end

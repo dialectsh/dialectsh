@@ -488,6 +488,27 @@ end
 
 -- redirections --------------------------------------------------------------
 -- rd: {{fd,op,target}...}; ops: < > >> >| <> <& >& heredoc
+-- A closed coprocess end no longer belongs to the job. Its fd may be reused
+-- before the job is reaped.
+local function closefd(S, fd)
+  vp.close(fd)
+  if not S.coprocs then return end
+  for _, c in ipairs(S.coprocs) do
+    if c.r == fd or c.w == fd then
+      local index = c.r == fd and 0 or 1
+      if index == 0 then c.r = -1 else c.w = -1 end
+      local v = S.vars[R.bx.deref(S, c.name)]
+      if v and v.coproc == c and v.a then v.a[index] = "-1" end
+    end
+  end
+end
+
+local function allocationError(S, t)
+  local name = S.srcfile and S.srcfile ~= "main" and S.srcfile or S.arg0
+  vp.write(2, name .. ": redirection error: cannot duplicate fd: Invalid argument\n")
+  return nil, t .. ": Invalid argument"
+end
+
 local function redir1(S, r, undo)
   local fd, op, t = r[1], r[2], r[3]
   if type(t) == "function" then
@@ -514,6 +535,7 @@ local function redir1(S, r, undo)
       return redir1(S, {2, ">&", "1"}, undo)
     end
   end
+  local allocationFailed
   if fd >= 512 then return nil, fd .. ": descriptors from 512 are reserved" end
   do
     local so = vp.rlimit(7)
@@ -523,7 +545,9 @@ local function redir1(S, r, undo)
       if S.bash and not dup and op ~= "<<" and so <= 3 then
         return nil, tostring(t) .. ": Too many open files"
       end
-      if fd >= so then
+      if fd >= so and r.vn and r.keep then
+        allocationFailed = true
+      elseif fd >= so then
         return nil, ((S.bash and dup and t ~= "-" and not t:match("%-$")) and t or fd) .. ": Bad file descriptor"
       end
     end
@@ -535,7 +559,7 @@ local function redir1(S, r, undo)
   -- (keep: a {var} descriptor, open after the command)
   if op == "<&" or op == ">&" then
     if t == "-" then
-      vp.close(fd)
+      closefd(S, fd)
       return true
     end
     -- bash: a word written as not one literal names the descriptor redirected when it is bad, but the word for >& on 1
@@ -552,11 +576,12 @@ local function redir1(S, r, undo)
     if mv then
       local m = math.tointeger(tonumber(mv))
       if not m or m > 2147483647 then return nil, fd .. ": Bad file descriptor" end
+      if allocationFailed then return allocationError(S, t) end
       if m == fd then return true end
       -- (bash puts N back after the command, also when it was moved to a {var}'s)
       if undo and vp.dup2(m, m) then undo[#undo + 1] = {m, save(R.cur, m)} end
       if not vp.dup2(m, fd) then return nil, (S.bash and mv or fd) .. ": Bad file descriptor" end
-      vp.close(m)
+      closefd(S, m)
       return true
     end
     -- bash: a word other than a number is ambiguous, blanks around one too (none: a bad descriptor); a bad
@@ -579,6 +604,7 @@ local function redir1(S, r, undo)
       if t:find("%s") then return nil, t .. ": ambiguous redirect" end
       return nil, ((op == ">&" and fd == 1 or op == "<&" and fd == 0) and (r[4] or t) or fd) .. ": Bad file descriptor"
     end
+    if allocationFailed then return allocationError(S, t) end
     if n == fd then
       if not vp.save then
       end
@@ -630,6 +656,7 @@ local function redir1(S, r, undo)
       end
     else
       h, e = R.open(S, t, m, op)
+      if not h and t == "" and not S.bash then S.rdst = 1 end
     end
     if e == true then return nil, t .. ": denied by policy" end
     if not h and m == "C" and S.bash and tostring(e):find("exists") then
@@ -637,6 +664,10 @@ local function redir1(S, r, undo)
     end
   end
   if not h then return nil, t .. ": " .. tostring(e) end
+  if allocationFailed then
+    vp.close(h)
+    return allocationError(S, t)
+  end
   if h == fd then
     vp.adopt(fd)
     return true
@@ -687,7 +718,7 @@ function R.exitundo(S, all)
     end
   end
 end
--- (a failure already told: e false; its status in S.rdst, which R.rdfail takes, else 1)
+-- (a failure already told: e false; its status in S.rdst, which R.rdfail takes before the default)
 -- (an error raised in expanding a redirection's word is marked inrd: bash contains it in a command it forks)
 local function redir1m(S, r, undo)
   local okp, ok, e = pcall(redir1, S, r, undo)
@@ -731,8 +762,10 @@ function R.redirs0(S, list, undo)
   end
   return true
 end
-function R.rdfail(S)
-  local n = S.rdst or 1
+-- sh reports 2 for a simple command's redirection error. Compound
+-- commands and an empty pathname keep the ordinary failure status.
+function R.rdfail(S, compound)
+  local n = S.rdst or ((S.bash or compound) and 1 or 2)
   S.rdst = nil
   return n
 end
@@ -753,7 +786,7 @@ function R.with(S, list, fn)
       S.lastarg = nil
       S.pendlast = nil
     end
-    return R.status(S, R.rdfail(S))
+    return R.status(S, R.rdfail(S, true))
   end
   local k = rdpush(S, u)
   local ok, e = pcall(fn, S)

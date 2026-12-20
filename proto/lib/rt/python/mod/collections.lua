@@ -66,6 +66,13 @@ function M.init(P, G)
     P.write_attribute(a[1],"default_factory",f)
     return P.call(P.attr(a[1].storage,"update"),{table.unpack(a,3)},kw)
   end)
+  default.__reduce__ = nativeMethod(function(a,k)
+    checkPositional(P,a,k,1)
+    local obj = a[1]
+    local factory = P.attr(obj,"default_factory")
+    local args = factory == N and P.tuple({}) or P.tuple({factory})
+    return P.tuple({obj.cls,args,N,N,P.iter_object(H.method(obj,"items"))})
+  end)
   default.__missing__ = nativeMethod(function(a)
     local f = P.attr(a[1],"default_factory")
     if f == N then P.fail("KeyError",a[2]) end

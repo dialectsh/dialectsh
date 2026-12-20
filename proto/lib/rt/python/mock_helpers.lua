@@ -10,7 +10,24 @@ return function(P,G,H,Call,Patch,resolve,methods)
     G[name]=cls
   end
   G._Call,G._patch,G._callable=Call,Patch,B.callable
-  G._CallList=P.class("_CallList",{B.list},{})
+  G._CallList=P.class("_CallList",{B.list},{
+    __contains__=m(function(a)
+      local history,wanted=a[1],a[2]
+      if P.kind(P.payload(wanted))~="list" then return method(B.list,"__contains__",history,wanted) end
+      local items=H.array(wanted)
+      for start=0,call(B.len,history)-#items do
+        local match=true
+        for j,item in ipairs(items) do
+          if not P.eq(P.get(history,start+j-1),item) then
+            match=false
+            break
+          end
+        end
+        if match then return true end
+      end
+      return false
+    end)
+  })
   G.InvalidSpecError=P.class("InvalidSpecError",{B.Exception},{})
   local keys={}
   for key in pairs(methods) do table.insert(keys,key) end
@@ -23,11 +40,15 @@ return function(P,G,H,Call,Patch,resolve,methods)
     return P.tuple({f(function() return resolve(prefix) end),key})
   end)
   local sent=H.class("_SentinelObject",{
+    __module__="unittest.mock",
+    __reduce__=m(function(a) return "sentinel."..P.attr(a[1],"name") end),
     __copy__=m(function(a) return a[1] end),
     __deepcopy__=m(function(a) return a[1] end),
     __repr__=m(function(a) return "sentinel."..P.attr(a[1],"name") end)
   })
   G.sentinel=P.instance(H.class("_Sentinel",{
+    __module__="unittest.mock",
+    __reduce__=m(function() return "sentinel" end),
     __getattr__=m(function(a)
       if a[2]:match("^__") then P.fail("AttributeError",a[2]) end
       local obj=P.instance(sent)
@@ -71,23 +92,61 @@ return function(P,G,H,Call,Patch,resolve,methods)
       if key=="assert_awaited_once_with" then method(a[1],"assert_awaited_once") end
       for item in P.iter(calls) do
         if key~="assert_any_await" then item=P.attr(a[1],"await_args") end
-        if P.eq(item,expected) then return N end
+        if P.eq(expected,item) then return N end
       end
       P.fail("AssertionError","await not found")
     end)
   end
   G.create_autospec=f(function(a,k)
-    local spec=a[1]
-    if spec==nil or #a>3 then P.fail("TypeError") end
-    local cls=call(B.callable,spec) and G.MagicMock or G.NonCallableMagicMock
-    if method(P.import_module("inspect",0),"iscoroutinefunction",spec) then cls=G.AsyncMock end
-    local opts,kw=H.options(k),{}
+    local fields,kw={},{}
     for _,pair in ipairs(k) do
-      if pair[1]~="spec_set" and pair[1]~="instance" then table.insert(kw,pair) end
+      local key=pair[1]
+      local dest=(key=="spec" or key=="spec_set" or key=="instance") and fields or kw
+      dest[#dest+1]=pair
     end
-    local strict=H.optional(a[2],opts.spec_set)
-    table.insert(kw,{strict~=nil and P.truth(strict) and "spec_set" or "spec",spec})
-    return P.call(cls,{},kw)
+    local opts=bind_named(a,fields,"spec spec_set instance",1)
+    local spec=opts.spec
+    if P.kind(spec)=="list" or P.kind(spec)=="tuple" then spec=P.typeof(spec) end
+    local instance=opts.instance~=nil and P.truth(opts.instance)
+    local inspect=P.import_module("inspect",0)
+    local target=spec
+    if instance and P.kind(spec)=="class" then
+      target=N
+      for _,base in ipairs(spec.mro) do
+        if base.namespace.__call__ then
+          target=P.attr(spec,"__call__")
+          break
+        end
+      end
+    end
+    local cls=call(B.callable,target) and G.MagicMock or G.NonCallableMagicMock
+    if method(inspect,"iscoroutinefunction",target) then
+      if instance then P.fail("RuntimeError","Instance can not be True when create_autospec is mocking an async function") end
+      cls=G.AsyncMock
+    end
+    local strict=opts.spec_set~=nil and P.truth(opts.spec_set)
+    kw[#kw+1]={strict and "spec_set" or "spec",spec}
+    local sig
+    if cls~=G.NonCallableMagicMock then
+      local ok,result=pcall(method,inspect,"signature",target)
+      if ok then
+        sig=result
+        if target~=spec and P.kind(target)=="function" and target.positional_count>0 then
+          local params={table.unpack(sig.seq,2)}
+          sig=P.call(P.attr(sig,"replace"),{},{{"parameters",P.list(params)}})
+        end
+      elseif not P.matches(result,B.ValueError) and not P.matches(result,B.TypeError) then
+        error(result,0)
+      end
+    end
+    local obj=P.call(cls,{},kw)
+    obj.autospec,obj.strict,obj.as_instance=spec,strict,instance
+    if P.kind(spec)=="function" then P.setattr(obj,"mock",obj) end
+    if sig then
+      obj.check_call=P.attr(sig,"bind")
+      P.setattr(obj,"__signature__",sig)
+    end
+    return obj
   end)
   G.mock_open=f(function(a,k)
     local o=bind_named(a,k,"mock read_data",0)

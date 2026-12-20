@@ -7,6 +7,15 @@ local M = {}
 function M.install(P)
   local B, kind, fail, N = P.builtins, P.kind, P.fail, P.none
 
+  function P.missing_field(obj, name)
+    local label = kind(obj) == "class" and "type object '" .. obj.name .. "'"
+      or "'" .. P.typeof(obj).name .. "' object"
+    local msg = label .. " has no attribute '" .. name .. "'"
+    local err = P.make_exception(B.AttributeError, {msg})
+    err.missing, err.receiver = name, obj
+    P.raise(err)
+  end
+
   local nil_marker = {}
   local function dictionary(obj)
     if not obj.attributes then obj.attributes = P.dict() end
@@ -30,7 +39,7 @@ function M.install(P)
   function P.write_attribute(obj, name, value)
     local attrs = P.payload(dictionary(obj))
     if value == nil then
-      if P.pop(attrs, name, nil_marker) == nil_marker then fail("AttributeError", name) end
+      if P.pop(attrs, name, nil_marker) == nil_marker then P.missing_field(obj, name) end
     else
       P.set(attrs, name, value)
     end
@@ -52,9 +61,10 @@ function M.install(P)
     receiver(desc, obj)
     if desc.cls == GetSet then
       if desc.field == "__dict__" then return dictionary(obj) end
+      if desc.field == "__weakref__" and P.weak_refs then return P.weak_refs[obj] or N end
       return N
     end
-    if not obj.slots or obj.slots[desc.index] == nil then fail("AttributeError", desc.field) end
+    if not obj.slots or obj.slots[desc.index] == nil then P.missing_field(obj, desc.field) end
     return obj.slots[desc.index]
   end
   local function write(n)

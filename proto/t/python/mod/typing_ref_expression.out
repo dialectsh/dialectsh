@@ -1,0 +1,5 @@
+invalid
+invalid
+invalid
+ForwardRef('Record', module='schema') 2
+typing.Union[ForwardRef('Record', module='schema'), int]

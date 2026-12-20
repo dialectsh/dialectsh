@@ -9,7 +9,7 @@ function M.install(P)
 
   local methods = {list = {}, tuple = {}, dict = {}, set = {}, string = {}, slice = {}, range = {}, int = {}}
 
-  P.zero_methods = {}
+  P.direct_methods = {[0]={}, {}, {}, {}}
   function P.fixed_method(minimum, maximum, body)
     return function(obj, args, kw)
       if #args < minimum or #args > maximum or #kw ~= 0 then fail("TypeError") end
@@ -26,10 +26,10 @@ function M.install(P)
     return 0
   end
 
-  -- P.positional can call these bodies with just the receiver.
+  -- P.positional can call these bodies without packing arguments.
   local function fixed(minimum, maximum, body)
     local method = P.fixed_method(minimum, maximum, body)
-    if minimum == 0 then P.zero_methods[method] = body end
+    for n = minimum, math.min(3, maximum) do P.direct_methods[n][method] = body end
     return method
   end
 
@@ -68,6 +68,17 @@ function M.install(P)
     end
     fail("ValueError", "value is not in range")
   end
+  for _,name in ipairs({"__eq__","__ne__","__lt__","__le__","__gt__","__ge__"}) do
+    methods.range[name] = fixed(1,1,function(obj, other)
+      if kind(other) ~= "range" then return P.notimpl end
+      if name == "__eq__" then return P.eq(obj,other) end
+      if name == "__ne__" then return not P.eq(obj,other) end
+      return P.notimpl
+    end)
+  end
+  methods.range.__reduce__ = fixed(0,0,function(obj)
+    return P.tuple({B.range,P.tuple({obj.start,obj.stop,obj.step})})
+  end)
   methods.range.count = fixed(1, 1, function(obj, value) return range_search(obj, value, true) end)
   methods.range.index = fixed(1, 1, function(obj, value) return range_search(obj, value, false) end)
 

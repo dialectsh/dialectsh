@@ -15,14 +15,132 @@ function M.init(P, G)
   G.PurePathBase=P.class("PurePathBase",{P.attr(P.import_module("os",0),"PathLike")},{})
   G.PathBase=P.class("PathBase",{G.PurePathBase},{})
   local base=G.PathBase.namespace
+  local function entries(dir,follow,onerror)
+    local rows={}
+    local ok,err=pcall(function()
+      for child in P.iter(H.method(dir,"iterdir")) do
+        local d=follow~=nil and P.call(P.attr(child,"is_dir"),{},{{"follow_symlinks",follow}})
+        rows[#rows+1]={P.attr(child,"name"),P.truth(d) and "d" or "f"}
+      end
+    end)
+    if ok then return rows end
+    if not P.is_exception(err) or not P.matches(err,P.builtins.OSError) then error(err,0) end
+    if onerror and onerror~=P.none then H.call(onerror,err) end
+  end
+  base.walk=nativeMethod(function(a,k)
+    local v=H.bind(a,k,{"self","top_down","on_error"},{follow_symlinks=true})
+    local down,follow=H.enabled(v.top_down),P.truth(v.follow_symlinks or false)
+    local function visit(dir)
+      local rows=entries(dir,follow,v.on_error)
+      if not rows then return end
+      local dirs,files={},{}
+      for _,row in ipairs(rows) do
+        local target=row[2]=="d" and dirs or files
+        target[#target+1]=row[1]
+      end
+      local names=P.list(dirs)
+      local result=P.tuple({dir,names,P.list(files)})
+      if down then P.yieldval(result) end
+      for name in P.iter(names) do visit(H.method(dir,"joinpath",name)) end
+      if not down then P.yieldval(result) end
+    end
+    return P.generator(function() visit(v.self) return P.none end)
+  end)
+  for _,key in ipairs({"glob","rglob"}) do
+    base[key]=nativeMethod(function(a,k)
+      local v=H.bind(a,k,{"self","pattern"},{case_sensitive=true,recurse_symlinks=true})
+      local pat=v.pattern
+      if type(pat)~="string" then
+        if not pat or not H.call(P.builtins.isinstance,pat,G.PurePathBase) then P.fail("TypeError") end
+        pat=P.show(pat)
+      end
+      if pat:sub(1,1)=="/" then P.fail("NotImplementedError") end
+      if key=="rglob" then pat="**/"..pat end
+      local function wrap(path)
+        if path=="" then return v.self end
+        return H.method(v.self,"joinpath",path)
+      end
+      local follow=P.truth(v.recurse_symlinks or false)
+      return R.need("python/pathglob").scan(P,"",pat,{
+        path=true,hidden=true,recursive=true,sensitive=v.case_sensitive,wrap=wrap,
+        isdir=function(path) return P.truth(H.method(wrap(path),"is_dir")) end,
+        exists=function(path)
+          return P.truth(P.call(P.attr(wrap(path),"exists"),{},{{"follow_symlinks",false}}))
+        end,
+        entries=function(path,deep)
+          if deep then return entries(wrap(path),follow) end
+          return entries(wrap(path))
+        end,
+      })
+    end)
+  end
+  base.absolute=nativeMethod(function(a,k)
+    H.bind(a,k,{"self"})
+    if H.method(a[1],"is_absolute") then return a[1] end
+    unsupported()
+  end)
+  base._max_symlinks=40
+  local parent
+  local function targetOf(child)
+    local mode=P.attr(H.method(child,"lstat"),"st_mode")
+    if mode&61440==40960 then return H.method(child,"readlink") end
+  end
   base.resolve=nativeMethod(function(a,k)
     local v=P.bind_slots(a,k,2,{strict=2})
     local x=a[1]
+    local strict=P.truth(v[2] or false)
     local parser=P.attr(x,"parser")
-    local path=H.method(parser,"normpath",H.call(P.builtins.str,x))
-    local obj=H.method(x,"with_segments",path)
-    if P.truth(v[2] or false) and H.get(obj,"stat")==P.none then unsupported() end
-    return obj
+    local function make(path) return H.method(x,"with_segments",path) end
+    local function normalized(path) return make(H.method(parser,"normpath",path)) end
+    if parent and parent.cls==x.cls and P.show(x)==P.show(parent) then return x end
+    if H.get(x,"stat")==P.none then unsupported() end
+    local limit=P.index(P.attr(x,"_max_symlinks"))
+    local function resolve(dir,path)
+      local anchor=P.attr(path,"anchor")
+      if anchor~="" then dir=make(anchor) end
+      for name in P.iter(P.attr(path,"parts")) do
+        if name~=anchor then
+          local child=H.method(dir,"joinpath",name)
+          if name==".." then
+            dir=normalized(P.show(child))
+          else
+            -- A virtual stat implementation can itself resolve the parent.
+            local previous=parent
+            parent=dir
+            local ok,target=pcall(targetOf,child)
+            parent=previous
+            if not ok then
+              if strict or not P.is_exception(target) or not P.matches(target,P.builtins.OSError) then error(target,0) end
+              dir=child
+            elseif target==nil then
+              dir=child
+            elseif limit<=0 then
+              if strict then
+                raiseConstructed(P,H,P.builtins.OSError,P.attr(P.import_module("errno",0),"ELOOP"),"Too many symbolic links",P.show(child))
+              end
+              dir=child
+            else
+              limit=limit-1
+              dir=resolve(dir,target)
+            end
+          end
+        end
+      end
+      return dir
+    end
+    return resolve(make(""),x)
+  end)
+  base.lstat=nativeMethod(function(a,k)
+    H.bind(a,k,{"self"})
+    return P.call(P.attr(a[1],"stat"),{},{{"follow_symlinks",false}})
+  end)
+  base.samefile=nativeMethod(function(a,k)
+    local v=H.bind(a,k,{"self","other_path"})
+    local other=v.other_path
+    if other==nil then P.fail("TypeError") end
+    if H.get(other,"stat")==P.none then other=H.method(v.self,"with_segments",other) end
+    local left,right=H.method(v.self,"stat"),H.method(other,"stat")
+    return P.eq(P.attr(left,"st_dev"),P.attr(right,"st_dev")) and P.eq(P.attr(left,"st_ino"),P.attr(right,"st_ino"))
   end)
   local function absent(a,k)
     H.bind(a,k,{"self"})

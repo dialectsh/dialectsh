@@ -43,6 +43,21 @@ local function helpers(P)
   function H.get(obj,key)
     return H.call(P.builtins.getattr,obj,key,P.none)
   end
+  function H.instance_state(x)
+    local hook = H.get(x,"__getstate__")
+    if hook ~= P.none then return H.call(hook) end
+    local attrs = x.attributes or P.none
+    if not x.slots then return attrs end
+    local slots = P.dict()
+    for _,base in ipairs(x.cls.mro) do
+      for key,d in pairs(base.namespace) do
+        if P.kind(d) == "instance" and d.index and x.slots[d.index] ~= nil then
+          P.set(slots,key,x.slots[d.index])
+        end
+      end
+    end
+    return P.tuple({attrs,slots})
+  end
   function H.class(name,ns)
     local cls = P.class(name,{},ns)
     cls.has_dict = true

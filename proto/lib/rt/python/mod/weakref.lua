@@ -6,6 +6,7 @@ function M.init(P, G)
   local B,N = P.builtins,P.none
   local nativeMethod = P.native_method
   local refs = setmetatable({},{__mode="kv"})
+  P.weak_refs = refs
   local pending = setmetatable({},{__mode="k"})
   local targets = setmetatable({},{__mode="kv"})
   local serial = 0
@@ -36,7 +37,9 @@ function M.init(P, G)
   ns.__deepcopy__ = ns.__copy__
   G.ref.constructor = P.native(function(a)
     local target,callback = a[1],a[2] or N
-    if P.kind(target) ~= "instance" and P.kind(target) ~= "function" and not P.is_type(target)
+    local instance = P.kind(target) == "instance"
+    local unsupported = instance and target.cls.order and not target.cls.weakref
+    if unsupported or not instance and P.kind(target) ~= "function" and not P.is_type(target)
       and P.kind(target) ~= "set" then
       P.fail("TypeError","cannot create weak reference to '"..P.typeof(target).name.."' object")
     end

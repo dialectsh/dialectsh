@@ -35,36 +35,36 @@ A link named `jq` runs the same mode. Inside a dialectsh script, `jq(value) { fi
   skip that record and continue with the next one.
 - Regular expressions, on PCRE2 rather than Oniguruma.
 
-## Measured
+## Modules
 
-Measured on 2026-12-13 against jq 1.8.2, with the development build of the 0.1 code, on an openSUSE Tumbleweed host:
+Use `-L` to search a directory for filters and JSON data. For example, with
+`def twice: . * 2;` in `lib/math.jq`, this prints `12`.
 
-- jq's own upstream test files: 595 of 629 pass (`jq.test` 516/550, `onig.test` 47/47, `base64.test` 10/10,
-  `uri.test` 20/20, `optional.test` 2/2). 16 of the 34 failures use modules, which are refused.
-- 601 differential cases, written by this project, each run under jq 1.8.2 and dialectsh-jq, comparing stdout, the status and whether
-  stderr is empty: 593 identical, 6
-  refused with a message, 0 with a different result, and 2 known differences where jq's answer comes from the host's
-  C library (`yn` on extreme arguments, and `strptime` with `%j`).
-
-The commands, from the harness directory: `sh t/jq/jqtest.sh` and `bash t/jq/diff.sh`. The harness is not in this
-repository; it is in the compatibility repository, [dialectsh/dialectsh-tests](https://github.com/dialectsh/dialectsh-tests).
-
-## Refused
-
-```console
-$ dialectsh-jq -n 'import "foo" as f; 1'
-jq: error: not supported by dialectsh's jq: modules (import)
+```sh
+dialectsh-jq -L lib -n 'import "math" as m; 6 | m::twice'
 ```
 
-Modules (`import`, `include`, `modulemeta`) are refused.
+Use `include "math";` to call `twice` without a prefix. A data import such as
+`import "prices" as $p;` reads the values in `prices.json` into an array.
+`"math" | modulemeta` returns the metadata, dependencies and definitions.
+
+The command searches explicit directories in order, defaulting to `$HOME/.jq`.
+A relative `search` string in import metadata is resolved from the importing file.
+Automatic startup filters and executable-relative default paths are outside this subset.
+
+## Measured
+
+- The [compatibility suite](https://github.com/dialectsh/dialectsh-tests) matched all 629 recorded
+  jq 1.8.2 results with the release build.
+- The project's differential checks against jq 1.8.2 found 596 matches, five explicit refusals,
+  two known host library differences and zero mismatches. These checks compare stdout, exit status
+  and whether stderr is empty.
 
 ## Known differences
 
 - When `--stream` input is cut short, only the error comes out, not the events before it. `--stream` also sees a
   repeated object key only once, and is much slower than jq's.
-- Some compile-error texts differ: escape errors in string literals, and invalid characters.
-- jq's depth limits ("Path too deep", `<skipped: too deep>`) are not reproduced. Values nested deeper than 10,000
-  levels behave differently.
+- Some syntax diagnostics differ, including file names and positions in imported filters.
 - Case-insensitive regex matching folds one character to one, so `"ß" | test("ss"; "i")` is false here and true in
   jq.
 - `"1969-12-31T23:59:59Z" | fromdate` gives -1 here. jq 1.8.2 reports an error for that one second.

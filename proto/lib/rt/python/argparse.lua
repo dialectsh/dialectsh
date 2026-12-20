@@ -4,7 +4,7 @@ local function install(P,G,H,parser,stream,prefix,label)
   local N,B,get,put = P.none,P.builtins,P.read_attribute,P.write_attribute
   local function fail(p,d,msg)
     local err = H.call(G.ArgumentError,d and d.object or N,msg)
-    if get(p,"exit_on_error") then return H.method(p,"error",P.str_object(err)) end
+    if P.truth(get(p,"exit_on_error")) then return H.method(p,"error",P.str_object(err)) end
     P.raise(err)
   end
   local function convert(p,d,s,skip)
@@ -51,14 +51,16 @@ local function install(P,G,H,parser,stream,prefix,label)
     local name,value = s:match("^([^=]+)=(.*)$")
     name = name or s
     if p.options[name] then return name,value end
-    if not prefix(p,s:sub(2)) and p.options[s:sub(1,2)] then return s:sub(1,2),s:sub(3),true end
+    local short = not prefix(p,s:sub(2)) and s:sub(1,2)
     local matches = {}
-    if get(p,"allow_abbrev") then
-      for _,k in ipairs(p.keys) do
-        if k:sub(1,#name) == name then matches[#matches+1] = k end
+    local abbreviate = P.truth(get(p,"allow_abbrev"))
+    for _,k in ipairs(p.keys) do
+      if k == short or abbreviate and k:sub(1,#name) == name then
+        matches[#matches+1] = k
       end
     end
     if #matches > 1 then fail(p,nil,"ambiguous option: "..s.." could match "..table.concat(matches,", ")) end
+    if matches[1] == short then return short,s:sub(3),true end
     return matches[1],value
   end
   local function values(p,d,raw)
@@ -91,6 +93,7 @@ local function install(P,G,H,parser,stream,prefix,label)
     elseif act == "store_const" or act == "append_const" then v = d.const
     else v = values(p,d,raw) end
     if v == G.SUPPRESS then return end
+    if d.custom then return H.call(d.custom,p,ns,v,key or N) end
     if act == "append" or act == "append_const" or act == "extend" then
       local prior = get(ns,d.dest)
       local list = prior and prior ~= N and H.array(prior) or {}

@@ -1,0 +1,8 @@
+(x: List[str], /, *, key: Optional[int] = None) -> bool
+(
+    x: List[str],
+    /,
+    *,
+    key: Optional[int] = None
+) -> bool
+List[int]

@@ -86,15 +86,14 @@ local function writer(P,H,reg,fail)
         emit(op.STACK_GLOBAL)
       else
         if compat and module == "builtins" then
-          module = "__builtin__"
           local cls=B[name]
           if kind(cls)=="class" and P.issubclass(cls,B.BaseException) then
             module="exceptions"
             if cls~=B.BlockingIOError and P.issubclass(cls,B.OSError) then name="OSError"
             elseif P.issubclass(cls,B.ImportError) then name="ImportError" end
-          elseif name == "range" then name = "xrange" end
+          end
         end
-        if compat and module == "copyreg" then module = "copy_reg" end
+        if compat then module,name=R.need("python/mod/_compat_pickle").translate(P,module,name,true) end
         if p<3 and (module..name):find("[\128-\255]") then fail("non-ASCII global name") end
         emit(op.GLOBAL..module.."\n"..name.."\n")
       end
@@ -178,21 +177,6 @@ local function writer(P,H,reg,fail)
         remaining,pending=remaining-1,pending-1
       end
     end
-    local function state(x)
-      local hook = H.get(x,"__getstate__")
-      if hook ~= N then return H.call(hook) end
-      local attrs = x.attributes or N
-      if not x.slots then return attrs end
-      local slots = P.dict()
-      for _,base in ipairs(x.cls.mro) do
-        for key,d in pairs(base.namespace) do
-          if kind(d) == "instance" and d.index and x.slots[d.index] ~= nil then
-            P.set(slots,key,x.slots[d.index])
-          end
-        end
-      end
-      return P.tuple({attrs,slots})
-    end
     local function batch(source,dict)
       local next_item=P.iter(source)
       while true do
@@ -217,6 +201,9 @@ local function writer(P,H,reg,fail)
       end
     end
     local function write_default_instance(x)
+      if p < 2 and P.truth(H.get(x.cls,"__slots__")) and H.get(x.cls,"__getstate__") == N then
+        P.fail("TypeError","a class that defines __slots__ without defining __getstate__ cannot be pickled")
+      end
       local base,payload = x.cls.layout,x.storage
       local mutable = base == B.list or base == B.dict
       if base == B.complex then payload = H.call(B.complex,x.real,x.imag) end
@@ -258,7 +245,7 @@ local function writer(P,H,reg,fail)
       if reuse(x) then return end
       remember(x)
       if mutable then collection(payload,base == B.dict,true) end
-      local data = state(x)
+      local data = H.instance_state(x)
       if data ~= N then
         save(data)
         emit(op.BUILD)
@@ -393,24 +380,25 @@ local function writer(P,H,reg,fail)
           return remember(x)
         end
       end
+      for _,cls in pairs(B) do
+        if kind(cls) == "class" then
+          for key,member in pairs(cls.namespace) do
+            if kind(member) == "instance" and member.cls == B.staticmethod then member = member.callable end
+            if member == x or key == x.slot_name and P.named_descriptor(member, key) == x then
+              global("builtins","getattr")
+              tuple({cls,key})
+              emit(op.REDUCE)
+              return remember(x)
+            end
+          end
+        end
+      end
       for key in P.iter(P.modules) do
         local mod=P.lookup(P.modules,key)
         if type(mod)=="table" and mod.module_name and mod.attributes then
           for name in P.iter(mod.attributes) do
             if P.lookup(mod.attributes,name)==x and type(name)=="string" then
               save_global(x,name,mod.module_name)
-              return remember(x)
-            end
-          end
-        end
-      end
-      for _,cls in pairs(B) do
-        if kind(cls) == "class" then
-          for key,member in pairs(cls.namespace) do
-            if member == x or key == x.slot_name and P.named_descriptor(member, key) == x then
-              global("builtins","getattr")
-              tuple({cls,key})
-              emit(op.REDUCE)
               return remember(x)
             end
           end
@@ -444,6 +432,7 @@ local function writer(P,H,reg,fail)
       if P.ints.isint(x) then return emit(integer(x,p)) end
       if t == "number" then return emit(p == 0 and op.FLOAT..P.repr(x).."\n" or op.BINFLOAT..pack(">d",x)) end
       if memo[x] then return emit(reference(memo[x],true)) end
+      if t == "iterator" and x.reduce then return instance(x,x.reduce()) end
       if t == "instance" and x.cls == P.pickle_buffer then
         return write_pickle_buffer(x)
       end
@@ -484,7 +473,7 @@ local function writer(P,H,reg,fail)
         emit(op.REDUCE)
       elseif t=="union" and x.typing then
         global("operator","getitem")
-        tuple({P.typing_union,x.args})
+        tuple({P.attr(P.import_module("typing",0),"Union"),x.args})
         emit(op.REDUCE)
       elseif t == "alias" and not x.unpacked then
         global("operator","getitem")
@@ -509,8 +498,11 @@ local function writer(P,H,reg,fail)
       elseif t == "bound" then
         local name=H.get(x.fn,"__name__")
         if name == N and kind(x.fn) == "native" then
-          for _,cls in ipairs(P.typeof(x.receiver).mro or {}) do
+          local receiver = x.receiver
+          local owner = kind(receiver) == "class" and receiver or P.typeof(receiver)
+          for _,cls in ipairs(owner.mro or {}) do
             for key,member in pairs(cls.namespace) do
+              if kind(member) == "instance" and member.cls == B.classmethod then member = member.callable end
               if member == x.fn then
                 name=key
                 break

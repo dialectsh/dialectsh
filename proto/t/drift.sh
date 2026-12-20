@@ -108,9 +108,10 @@ E
 c awk-num <<'E'
 awk 'BEGIN{print 0.1+0.2, 1e300*1e300, -1e300*1e300, log(-1), -log(-1), 2^53+1, 100000000000000000000, 1e6, 1e-5, 0.000001, 123456789012, 1e16, -0; OFMT="%.2f"; x=3.14159; print x; CONVFMT="%.3g"; y=3.14159 ""; print y; printf "%d %i %c %5.2e %x %o\n", 3.9, -3.9, 65, 12345.678, 255, 8; printf "%d %d\n", 2^63, -2^63-5000; printf "%d\n", "inf"+0}'
 E
+# Exercise string conversion here. Hex source literals are numbers (t/bash/cases/awk-script.sh).
 c awk-strtod <<'E'
 echo "0x1A 1e3 +5 .5 inf nan -nan infinity 0x +inf -inf 1e400 1e-400 0x1p3 nan(1) 012 1,5" | awk '{for(i=1;i<=NF;i++) printf "%s:%s ", $i, $i+0; print ""}'
-awk 'BEGIN{print ("0x10"==16), ("1e3"<2), substr("hello", 0x2), int("0x1A"), int(" 12 ")}'
+awk 'BEGIN{print ("0x10"==16), ("1e3"<2), substr("hello", "0x2"), int("0x1A"), int(" 12 ")}'
 E
 c awk-utf8 LC_ALL=C.UTF-8 <<'E'
 echo 'héllo 漢字 straße' | awk '{print length($0), toupper($0), tolower("ÉİI"), substr($0,2,2), index($0,"l"), length($2); printf "%c|%c|%5s|%.2s\n", 233, "éx", "é", "éé"; print match($0, /é/), RSTART, RLENGTH}'

@@ -84,7 +84,9 @@ local function numcmp(a, b)
   if x < y then return -1 elseif x == y then return 0 end
   return 1
 end
-local function cmp(a, b)
+local function cmp(a, b, depth)
+  depth = depth or 0
+  if depth > J.MAX_DEPTH then err("Comparison too deep") end
   local ka, kb = kind(a), kind(b)
   local oa, ob = korder[ka], korder[kb]
   if ka == "boolean" then oa = a and 3 or 2 end
@@ -99,14 +101,14 @@ local function cmp(a, b)
   elseif ka == "array" then
     for i = 1, math.max(#a, #b) do
       if a[i] == nil then return -1 elseif b[i] == nil then return 1 end
-      local c = cmp(a[i], b[i]); if c ~= 0 then return c end
+      local c = cmp(a[i], b[i], depth + 1); if c ~= 0 then return c end
     end
     return 0
   elseif ka == "object" then
     local sa, sb = sorted_keys(a), sorted_keys(b)
     local c = cmp(newarr(sa), newarr(sb)); if c ~= 0 then return c end
     for _, key in ipairs(sa) do
-      c = cmp(a.v[key], b.v[key]); if c ~= 0 then return c end
+      c = cmp(a.v[key], b.v[key], depth + 1); if c ~= 0 then return c end
     end
     return 0
   end
@@ -115,20 +117,22 @@ end
 M.cmp = cmp
 -- jv_equal: like jv_cmp, except that numbers use jvp_number_cmp alone (nan == nan is false) and an array or object
 -- is equal to itself (jv_identical: [nan] as $x | $x == $x is true)
-local function equal(a, b)
+local function equal(a, b, depth)
+  depth = depth or 0
+  if depth > J.MAX_DEPTH then err("Equality check too deep") end
   if rawequal(a, b) and type(a) == "table" and getmetatable(a) ~= LNUM then return true end
   local ka, kb = kind(a), kind(b)
   if ka ~= kb then return false end
   if ka == "number" then return numcmp(a, b) == 0
   elseif ka == "array" then
     if #a ~= #b then return false end
-    for i = 1, #a do if not equal(a[i], b[i]) then return false end end
+    for i = 1, #a do if not equal(a[i], b[i], depth + 1) then return false end end
     return true
   elseif ka == "object" then
     if #a.k ~= #b.k then return false end
     for _, key in ipairs(a.k) do
       local y = b.v[key]
-      if y == nil or not equal(a.v[key], y) then return false end
+      if y == nil or not equal(a.v[key], y, depth + 1) then return false end
     end
     return true
   end
@@ -174,11 +178,13 @@ end
 ---------------------------------------------------------------------------------------------------------------
 -- arithmetic
 ---------------------------------------------------------------------------------------------------------------
-local function deepmerge(a, b)
+local function deepmerge(a, b, depth)
+  depth = depth or 0
+  if depth > J.MAX_DEPTH then err("Object merge too deep") end
   local r = ocopy(a)
   for _, key in ipairs(b.k) do
     local x, y = r.v[key], b.v[key]
-    if x ~= nil and kind(x) == "object" and kind(y) == "object" then oset(r, key, deepmerge(x, y)) else oset(r, key, y) end
+    if x ~= nil and kind(x) == "object" and kind(y) == "object" then oset(r, key, deepmerge(x, y, depth + 1)) else oset(r, key, y) end
   end
   return r
 end
@@ -377,6 +383,7 @@ local function set_check(t, k)
   err("Cannot update field at " .. kk .. " index of " .. kt)
 end
 local function setpath(v, path, i, newv)
+  if #path > J.MAX_DEPTH then err("Path too deep") end
   if i > #path then return newv end
   local key = path[i]
   if kind(key) == "object" then return jv_set(v, key, setpath(index(v, key), path, i + 1, newv)) end
@@ -385,6 +392,7 @@ local function setpath(v, path, i, newv)
   return jv_set(v, key, setpath(sub, path, i + 1, newv))
 end
 local function getpath(v, path)
+  if #path > J.MAX_DEPTH then err("Path too deep") end
   for i = 1, #path do v = index(v, path[i]) end
   return v
 end
@@ -459,6 +467,7 @@ local function delpaths(v, paths)
   local ps = sort_values(paths)
   for i = 1, #ps do
     if kind(ps[i]) ~= "array" then err("Path must be specified as array, not " .. kind(ps[i])) end
+    if #ps[i] > J.MAX_DEPTH then err("Path too deep") end
   end
   if #ps == 0 then return v end
   if #ps[1] == 0 then return NULL end

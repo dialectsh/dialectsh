@@ -7,6 +7,28 @@
 local D = {}
 local concat, rep, gsub, sub, match = table.concat, string.rep, string.gsub, string.sub, string.match
 
+-- Keep the original arithmetic expressions for function listings and DEBUG traps.
+function D.forparts(text)
+  local parts, start, depth, quote = {}, 1, 0
+  for i = 1, #text do
+    local c = sub(text, i, i)
+    if quote then
+      if c == quote then quote = nil end
+    elseif c == '"' or c == "'" then
+      quote = c
+    elseif c == "(" or c == "{" then
+      depth = depth + 1
+    elseif c == ")" or c == "}" then
+      depth = depth - 1
+    elseif c == ";" and depth <= 0 then
+      parts[#parts + 1] = sub(text, start, i - 1)
+      start = i + 1
+    end
+  end
+  parts[#parts + 1] = sub(text, start)
+  return parts
+end
+
 -- the source text of a word, its $( ) bodies laid out again on one line
 local function word(w)
   if type(w) ~= "table" then return tostring(w or "") end
@@ -88,9 +110,10 @@ function D.list(l, c, sepl)
   return concat(o), z and z.hd, z and z.bg
 end
 -- a body over lines: each command ends with `;` (bash), one with a here-document with its body
-local function body(l, c, lvl)
+local function body(l, c, lvl, loop)
   local cc = {job = c.job, lvl = lvl, ind = c.ind}
   local s, hd, bg = D.list(l, cc, true)
+  if loop and hd then loop.mid = true end
   return c.ind(lvl) .. s .. ((hd or bg) and "" or ";") .. "\n"
 end
 -- a { } list: on its own lines in a function body, else on one line
@@ -140,7 +163,9 @@ function cmd(n, c, hd)
       if a.w and a.w.raw == r and a.w.a then r = word(a.w) end
       o[#o + 1] = r end
     for _, w in ipairs(n.ws or {}) do o[#o + 1] = word(w) end
-    return concat(o, " ") .. redirs(n.rd, hd)
+    local suffix = redirs(n.rd, hd)
+    if #o == 0 then return sub(suffix, 2) end
+    return concat(o, " ") .. suffix
   elseif t == "pipe" then
     local o = {}
     for i, s in ipairs(n.s) do
@@ -173,14 +198,22 @@ function cmd(n, c, hd)
     end
     return arms(1, c.lvl) .. redirs(n.rd, hd)
   elseif t == "while" then
-    return (n.neg and "until " or "while ") .. headw(n.c, c, "do") .. "\n" .. body(n.b, c, c.lvl + 1) .. c.ind(c.lvl) .. "done" .. redirs(n.rd, hd)
+    return (n.neg and "until " or "while ") .. headw(n.c, c, "do") .. "\n"
+      .. body(n.b, c, c.lvl + 1, hd) .. c.ind(c.lvl) .. "done" .. redirs(n.rd, hd)
   elseif t == "for" or t == "select" then
     local ws = {} for i, w in ipairs(n.ws or {}) do ws[i] = word(w) end
-    return t .. " " .. (n.n or n.bad or "") .. " in " .. (n.ws and concat(ws, " ") or '"$@"') .. ";\n" .. c.ind(c.lvl) .. "do\n" .. body(n.b, c, c.lvl + 1) .. c.ind(c.lvl) .. "done" .. redirs(n.rd, hd)
+    return t .. " " .. (n.n or n.bad or "") .. " in " .. (n.ws and concat(ws, " ") or '"$@"') .. ";\n" .. c.ind(c.lvl) .. "do\n"
+      .. body(n.b, c, c.lvl + 1, hd) .. c.ind(c.lvl) .. "done" .. redirs(n.rd, hd)
   elseif t == "arithfor" then
     -- (an empty one shows as 1, bash)
-    local r = {} for i, k in ipairs({"init", "cond", "step"}) do r[i] = match(n.raws and n.raws[i] or "", "^%s*(.-)%s*$") if r[i] == "" then r[i] = "1" end end
-    return "for ((" .. concat(r, "; ") .. "))\n" .. c.ind(c.lvl) .. "do\n" .. body(n.b, c, c.lvl + 1) .. c.ind(c.lvl) .. "done" .. redirs(n.rd, hd)
+    local r = {}
+    for i = 1, 3 do
+      r[i] = match(n.raws and n.raws[i] or "", "^%s*(.*)$")
+      if r[i] == "" then r[i] = "1" end
+    end
+    return "for ((" .. concat(r, "; ") .. "))\n" .. c.ind(c.lvl) .. "do\n"
+
+      .. body(n.b, c, c.lvl + 1, hd) .. c.ind(c.lvl) .. "done" .. redirs(n.rd, hd)
   elseif t == "case" then
     local o = {"case " .. word(n.w) .. " in \n"}
     for _, a in ipairs(n.arms) do

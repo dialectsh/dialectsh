@@ -79,7 +79,11 @@ function M.install(P)
     if not P.isinstance(obj, Module) then fail("AttributeError", name) end
     local hook = P.read_attribute(obj, "__getattr__")
     if hook ~= nil then return P.call(hook, {name}, {}) end
-    fail("AttributeError", name)
+    local module = P.read_attribute(obj, "__name__")
+    if type(module) == "string" then
+      fail("AttributeError", "module "..P.repr(module).." has no attribute "..P.repr(name))
+    end
+    fail("AttributeError", "module has no attribute "..P.repr(name))
   end)
   ns.__repr__ = P.native_method(function(args)
     local obj = args[1]

@@ -1,0 +1,4 @@
+['a\n', 'b'] '\r'
+new False False
+I/O operation on uninitialized object
+bc

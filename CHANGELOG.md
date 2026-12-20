@@ -9,6 +9,23 @@ Before 1.0 there is no compatibility promise between minor versions: 0.2 will ch
 script language. In this repository 0.2 will land as a new commit on top of 0.1. History is never rewritten and
 never force-pushed, so the `v0.1.0` tag and every commit under it stay as they are, and existing clones can pull.
 
+## Unreleased
+
+Changes on `main` since 0.1.1, not yet tagged:
+
+- Python (experimental): about 4.3 times CPython's time across `t/python/bench`, was 4.8; error output matches
+  CPython in 46 of 47 diagnostic fixtures; the REPL uses the shell's line editor (history, Ctrl-R, completion);
+  CJK codecs (Shift JIS, GBK, GB18030, Big5, EUC-KR and others), loaded on first use; many standard library fixes
+  found with CPython's `Lib/test`.
+- Compatibility suites: jq 629 of 629; GNU make's own tests 113 of 136 (was 72); busybox ash 326 of 357 (was
+  279); bash's own tests 61 of 83 (was 47); zsh's test files 900 of 2110 (was 779); gawk programs 375 of 608 (was
+  279); POSIX utilities 1836 of 2213 (was 1773); tar archives from libarchive 64 of 70 and from Go 36 of 43;
+  toybox 73 of 122.
+- `make -j` echoes each recipe line before it runs; zsh rejects invalid `Z` flags; `cp` and `mv` messages keep
+  the whole file name.
+- `install.sh` makes the `dialectsh-NAME` links; a copied development build explains where its library is.
+- The build no longer fails on binary size; it reports the native code and embedded library sizes.
+
 ## 0.1.1 - 2026-12-20
 
 - **Applets closer to GNU.** A differential run of the bundled utilities against GNU coreutils, findutils, grep and

@@ -5,6 +5,7 @@ function M.init(P, G)
   local H,N=R.need("python/stdlib")(P),P.none
   local ns={__module__="array",__hash__=N}
   local cls=P.class("array",{},ns)
+  cls.native_name="array.array"
   G.array,G.ArrayType,G.typecodes=cls,cls,"bBuwhHiIlLqQfd"
   local field=R.need("python/binary")(P,function(msg)
     if msg:find("requires") then P.fail("OverflowError",msg) end

@@ -169,7 +169,8 @@ function R.set(S, n, v)
   if S.bash then return R.bx.assign(S, n, nil, false, v) end
   if n == "PATH" then S.owncache = nil end
   if x then
-    if x.ro then R.die(S, n .. ": is read only", 2) end
+    if x.ro then R.die(S, n .. ": is read only", 1) end
+    if n == "OPTIND" then x.go = nil end
     x.v = v
     if S.opts.allexport then x.x = true end
   else
@@ -493,6 +494,8 @@ function R.loop(S, body)
       return true
     elseif e.k == "cont" then
       if e.n > 1 and S.loops > 0 then throw("cont", e.n - 1) end
+      -- continue bypasses the normal check after a simple command.
+      if S.dialect == "sh" then R.checksig(S) end
       return false
     end
   end
@@ -869,6 +872,10 @@ function R.eval(S, src, d, name, line)
     end
     if not ok then
       if type(code) == "table" and code.k == "syntax" then
+        if d == "python" then
+          R.need("python/syntax").report(S, src, code)
+          error({k = "exit", n = 1, syn = true}, 0)
+        end
         code.name = fe.chunk and (name or "eval") or nil
         S.dialect = d
         R.report(S, code)

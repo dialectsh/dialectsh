@@ -19,25 +19,113 @@ B.printf = function(S, a)
   local fmt = a[i]
   -- (-v name: bash's printf, which stores the text; the shared one has no -v)
   local f = i > 2 and BB.printf or R.builtin.printf or BB.printf
-  if not fmt or find(fmt, "%%%d+%$") then return f(S, a) end
-  -- (the kinds of the arguments one pass of the format takes: n an integer, d floating point, s text)
-  local kinds = {}
-  local j = 1
+  if not fmt then return f(S, a) end
+  -- A literal \c ends both the format and its reuse. Skip escaped backslashes.
+  local stop
+  for pos, c in fmt:gmatch("()\\(.)") do
+    if c == "c" then
+      stop = true
+      fmt = sub(fmt, 1, pos - 1)
+      a = table.move(a, 1, #a, 1, {})
+      a[i] = fmt
+      break
+    end
+  end
+  -- Strip positional selectors while recording the operand order for one format pass.
+  -- Width and precision precede the value in the sequential format.
+  local kinds, order, implicit, stride = {}, {}, 0, 0
+  local function operand(kind, selector)
+    local n = tonumber(selector)
+    if not n then
+      implicit = implicit + 1
+      n = implicit
+    end
+    kinds[#kinds + 1] = kind
+    order[#order + 1] = selector and n or -n
+    stride = math.max(stride, n)
+  end
+  local numbered, quoted = false, false
+  local j, parts = 1, {}
+  local function selector()
+    local digits, after = match(fmt, "^(%d+)%$()", j)
+    if digits then
+      numbered = true
+      j = after
+    end
+    return digits
+  end
+  local function field()
+    if sub(fmt, j, j) == "*" then
+      j = j + 1
+      operand("n", selector())
+      return "*"
+    end
+    local digits, after = match(fmt, "^(%d*)()", j)
+    j = after
+    return digits
+  end
   while true do
-    local p = find(fmt, "%", j, true) if not p then break end
-    if sub(fmt, p + 1, p + 1) == "%" then j = p + 2 else
-      local spec, conv = match(fmt, "^%%([-+ #0'I]*%*?%d*%.?%*?%d*[hlLqjzt]*)(.?)", p)
-      for _ in spec:gmatch("%*") do kinds[#kinds + 1] = "n" end
-      kinds[#kinds + 1] = find("diouxXc", conv, 1, true) and conv ~= "c" and conv ~= "" and "n" or find("eEfFgGaA", conv, 1, true) and conv ~= "" and "d" or "s"
-      j = p + 1 + #spec + #conv
+    local p = find(fmt, "%", j, true)
+    if not p then break end
+    parts[#parts + 1] = sub(fmt, j, p)
+    j = p + 1
+    if sub(fmt, j, j) == "%" then
+      parts[#parts + 1] = "%"
+      j = j + 1
+    else
+      local value = selector()
+      local flags, after = match(fmt, "^([-+ #0'I]*)()", j)
+      j = after
+      local width, prec = field(), ""
+      if width == "*" then f = BB.printf end
+      if sub(fmt, j, j) == "." then
+        j = j + 1
+        prec = "." .. field()
+        if prec == ".*" then f = BB.printf end
+      end
+      local length, conv, stop = match(fmt, "^([hlLjzt]*)(.?)()", j)
+      if conv == "" or conv == "\0" then return bad(S, "printf", "invalid directive") end
+      j = stop
+      if conv == "n" then f = BB.printf end
+      if conv == "q" then quoted = true end
+      parts[#parts + 1] = flags .. width .. prec .. length .. (conv == "q" and "s" or conv)
+      local kind = find("diouxX", conv, 1, true) and "n" or find("eEfFgGaA", conv, 1, true) and "d" or "s"
+      operand(conv == "q" and "q" or kind, value)
     end
   end
   if #kinds == 0 then return f(S, a) end
   local b, st = {}, 0
+  parts[#parts + 1] = sub(fmt, j)
+  if numbered then
+    f = BB.printf
+    local args = table.move(a, 1, i - 1, 1, {})
+    args[i] = concat(parts)
+    local base = i
+    repeat
+      for _, n in ipairs(order) do
+        if n == 0 or n > #a - base then
+          say(S, "printf: " .. n .. ": argument specifier out of range")
+          if base == i then return 1 end
+          st = 1
+          break
+        end
+      end
+      if st ~= 0 then break end
+      for _, n in ipairs(order) do
+        args[#args + 1] = a[base + math.abs(n)] or ""
+      end
+      base = base + stride
+    until stop or base >= #a
+    a = args
+  end
   for k = 1, i do b[k] = a[k] end
-  for k = i + 1, #a do
+  if quoted then b[i] = concat(parts) end
+  local last = stop and math.min(#a, i + #kinds) or #a
+  for k = i + 1, last do
     local x, kd = a[k], kinds[(k - i - 1) % #kinds + 1]
-    if kd ~= "s" and not match(x, "^['\"]") then
+    if kd == "q" then
+      x = quote(x, 1, S)
+    elseif kd ~= "s" and not match(x, "^['\"]") then
       local q = S.aquiet S.aquiet = true
       local ok, v = pcall(X.arith, S, x ~= "" and x or "0")
       S.aquiet = q
@@ -60,7 +148,12 @@ B.print = function(S, a)
     local k, stop = 2, false
     while k <= #x do local c = sub(x, k, k)
       if c == "u" then local fd = sub(x, k + 1) if fd == "" then i = i + 1 fd = a[i] end o.fd = tonumber(fd) k = #x
-      elseif c == "f" then local f = sub(x, k + 1) if f == "" then i = i + 1 f = a[i] end o.fmt = f k = #x
+      elseif c == "f" then
+        local f = sub(x, k + 1)
+        if f == "" then i = i + 1 f = a[i] end
+        if not f then return bad(S, "print", "argument expected: -f") end
+        o.fmt = f
+        k = #x
       elseif c == "v" then local f = sub(x, k + 1) if f == "" then i = i + 1 f = a[i] end o.var = f k = #x
       elseif c == "C" then local f = sub(x, k + 1) if f == "" then i = i + 1 f = a[i] end o.cols = tonumber(f) k = #x
       elseif c == "P" then refuse(S, "print -P (prompt expansion)")
@@ -79,8 +172,10 @@ B.print = function(S, a)
     if not args[1] then return bad(S, "print", "no pattern specified") end
     local pat, kept = zp(S, args[1]), {}
     for k = 2, #args do if pmatch(S, pat, args[k]) then kept[#kept + 1] = args[k] end end
-    -- (what zsh prints when none match is not settled here: refused rather than guessed)
-    if #kept == 0 then refuse(S, "print -m with no argument matching") end
+    if #kept == 0 then
+      if o.fmt then return 0 end
+      refuse(S, "print -m with no argument matching")
+    end
     args = kept
   end
   if o.R then o.r = not o.e end
@@ -97,7 +192,7 @@ B.print = function(S, a)
     end
   end
   -- print -C n: n columns, filled down (across with -a); every column but the last padded to its widest plus two
-  if o.cols then
+  if o.cols and not o.fmt then
     local n, c = #args, math.max(o.cols, 1)
     if not o.r then for _, x in ipairs(args) do if find(x, "\\", 1, true) then refuse(S, "print -C with escapes") end end end
     local rows = math.ceil(n / c)
@@ -240,16 +335,24 @@ B["."] = zsource(".")
 B.autoload = function(S, a)
   S.zauto = S.zauto or {}
   local i = 2
-  local now = false
+  local now, resolve, strict, fallback
   while a[i] and match(a[i], "^[-+]") do local x = a[i]
-    if x == "-X" or x == "+X" then now = x end
     if x == "--" then i = i + 1 break end
+    if find(x, "X") then now = sub(x, 1, 1) .. "X" end
+    if find(x, "R") then strict = true end
+    if find(x, "[rR]") then resolve = true end
+    if find(x, "d") then fallback = true end
     i = i + 1 end
   if now == "-X" then
     local s = S.fstack and S.fstack[#S.fstack]
     local name = s and s.name
     if not name then return bad(S, "autoload", "-X: not in a function") end
-    S.zauto[name] = true S.funcs[name] = nil Z.autoload(S, name)
+    local path = a[i] and a[i] .. "/" .. name or true
+    local file = Z.findautoload(S, name, path, fallback)
+    if not file then return bad(S, name, "function definition file not found") end
+    S.zauto[name] = file
+    S.funcs[name] = nil
+    Z.autoload(S, name)
     if not S.funcs[name] then return bad(S, name, "function definition file not found") end
     return R.exec(S, {name, unpack(S.pos)})
   end
@@ -260,7 +363,15 @@ B.autoload = function(S, a)
     -- (a path that ends in / names no function: nothing is marked, as in zsh)
     if n == nil then if now == "+X" then return bad(S, "autoload", a[k] .. ": function definition file not found") end goto nextname end
     -- (a library function this shell has built in, is-at-least, is marked and runs built in; other builtins stay)
-    if not S.funcs[n] and (Z.LIB[n] or not B[n]) then S.zauto[n] = file Z.fdef(S, n) end
+    if not S.funcs[n] and (Z.LIB[n] or not B[n]) then
+      if not Z.LIB[n] and (resolve or fallback) then
+        local found = Z.findautoload(S, n, file, fallback)
+        if not found and strict then return bad(S, "autoload", n .. ": function definition file not found") end
+        file = found or true
+      end
+      if file ~= true or not S.zauto[n] then S.zauto[n] = file end
+      Z.fdef(S, n)
+    end
     if now == "+X" then Z.autoload(S, n) if not S.funcs[n] and not Z.LIB[n] then return bad(S, "autoload", n .. ": function definition file not found") end end
     ::nextname::
   end
@@ -433,7 +544,7 @@ B.zparseopts = function(S, a)
 end
 -- typeset and friends: zsh's flags made bash's; -U, -T, -F, -E, -L, -R, -Z refused or kept
 -- typeset -p name: zsh's form, typeset -a a=( x 'y z' ), typeset -A h=( [k]=v ), export e=x
-local function zprint(S, n)
+local function zprint(S, n, mode)
   local r = S.vars[n]
   local v = Z.get(S, n)
   if not r or v == nil and not r.a and not r.A then say(S, "no such variable: " .. n) return 1 end
@@ -444,24 +555,59 @@ local function zprint(S, n)
   -- (an exported parameter is shown as export, with its other flags)
   local head = r.x and "export " .. (fl ~= "" and "-" .. fl .. " " or "") or "typeset " .. (fl ~= "" and "-" .. fl .. " " or "")
   if r.x and r.a then head = "typeset -" .. fl .. "x " end
+  local kind = Z.ptype(S, n, v)
+  local islocal = find(kind, "-local", 1, true)
+  if mode == "+m" then
+    local typ = match(kind, "^[^-]+")
+    local label = typ == "scalar" and "" or typ .. " "
+    if islocal then label = label .. "local " end
+    vp.write(1, label .. n .. "\n")
+    return 0
+  elseif mode == "-m" then
+    head = ""
+  elseif not r.x and not islocal and #S.frames > 0 then
+    head = "typeset -g " .. sub(head, 9)
+  end
   local val
-  if type(v) == "table" and v.keys then
-    local o = {} for i, k in ipairs(v.keys) do o[#o + 1] = "[" .. q(k) .. "]=" .. q(v[i]) end
-    val = "( " .. concat(o, " ") .. (#o > 0 and " " or "") .. ")"
-  elseif type(v) == "table" then
-    local o = {} for _, x in ipairs(v) do o[#o + 1] = q(x) end
-    val = "( " .. concat(o, " ") .. " )"
+  if type(v) == "table" then
+    local o = {}
+    for i, x in ipairs(v) do
+      local key = v.keys and "[" .. q(v.keys[i]) .. "]=" or ""
+      o[i] = key .. q(x)
+    end
+    if mode == "-p1" then
+      val = #o == 0 and "()" or "(\n  " .. concat(o, "\n  ") .. "\n)"
+    else
+      val = "( " .. concat(o, " ") .. (#o > 0 and " " or "") .. ")"
+    end
   else val = q((r.i and (v == nil or v == "")) and "0" or v or "") end
   vp.write(1, head .. n .. "=" .. val .. "\n")
   return 0
 end
 local function typeset(S, a, cmd)
+  local mode = a[2]
+  if mode == "-m" or mode == "+m" or mode == "-pm" then
+    if not a[3] then refuse(S, cmd .. " " .. mode .. " with no pattern") end
+    for i = 3, #a do
+      if find(a[i], "=", 1, true) then refuse(S, cmd .. " -m assignment") end
+      local pat, names = zp(S, a[i]), {}
+      for name in pairs(S.vars) do
+        if pmatch(S, pat, name) then names[#names + 1] = name end
+      end
+      sort(names)
+      for _, name in ipairs(names) do zprint(S, name, mode) end
+    end
+    return 0
+  end
   -- (typeset -p names: zsh's form; with no names, every parameter, which is not done)
   do local k, pf = 2, false
-    while a[k] and match(a[k], "^%-%a+$") do if find(a[k], "p", 1, true) then pf = true end k = k + 1 end
+    while a[k] and (match(a[k], "^%-%a+$") or a[k] == "-p1") do
+      if find(a[k], "p", 1, true) then pf = true end
+      k = k + 1
+    end
     if pf then
       if not a[k] then refuse(S, cmd .. " -p with no names") end
-      local st = 0 for j = k, #a do if zprint(S, a[j]) ~= 0 then st = 1 end end return st
+      local st = 0 for j = k, #a do if zprint(S, a[j], mode) ~= 0 then st = 1 end end return st
     end
   end
   local o = {cmd == "local" and "local" or "declare"}
@@ -567,27 +713,64 @@ B.declare = B.typeset
 B["local"] = function(S, a) return typeset(S, a, "local") end
 B.integer = function(S, a) local b = {"typeset", "-i"} for k = 2, #a do b[#b + 1] = a[k] end return typeset(S, b, "typeset") end
 B.float = function(S, a) local b = {"typeset", "-E"} for k = 2, #a do b[#b + 1] = a[k] end return typeset(S, b, "typeset") end
--- read: -A array, -k n, -q, "name?prompt"
+-- Translate zsh options without rewriting letters inside a delimiter or a name.
 B.read = function(S, a)
   local b = {"read"}
-  local i = 2
-  while a[i] and match(a[i], "^%-.") do local x = a[i]
-    if x == "--" then b[#b + 1] = x i = i + 1 break end
-    local y = gsub(x, "A", "a")
-    if find(y, "k", 1, true) then
-      local nn = match(y, "k(%d*)")
-      y = gsub(y, "k%d*", "")
-      if y == "-" then y = nil end
-      if y then b[#b + 1] = y end
-      b[#b + 1] = "-n"
-      b[#b + 1] = nn ~= "" and nn or "1"
-    elseif find(y, "[qzlcE]") then refuse(S, "read " .. x)
-    else b[#b + 1] = y end
-    i = i + 1 end
-  for k = i, #a do local x = a[k]
-    local n, pr = match(x, "^([^?]*)%?(.*)$")
-    if n and k == i then if vp.isatty(0) then vp.write(2, pr) end x = n ~= "" and n or "REPLY" end
-    b[#b + 1] = x end
+  local i, array, echo, query = 2
+  while a[i] and match(a[i], "^%-.") do
+    local x = a[i]
+    i = i + 1
+    if x == "--" then break end
+    for j = 2, #x do
+      local c = sub(x, j, j)
+      if c == "A" then array = true
+      elseif c == "e" or c == "E" then echo = c
+      elseif c == "q" then query = true
+      elseif find("zlc", c, 1, true) then refuse(S, "read -" .. c)
+      elseif find("dukt", c, 1, true) then
+        local v = sub(x, j + 1)
+        if v == "" then
+          if c == "k" and not tonumber(a[i]) then v = "1"
+          elseif c == "t" and not tonumber(a[i]) then v = "0"
+          else v = a[i] i = i + 1 end
+        end
+        if not v then return bad(S, "read", "argument expected: -" .. c) end
+        b[#b + 1] = c == "k" and "-N" or "-" .. c
+        b[#b + 1] = v
+        break
+      else b[#b + 1] = "-" .. c end
+    end
+  end
+  if query then b[#b + 1] = "-N1" end
+  local names = table.move(a, i, #a, 1, {})
+  local n, pr = match(names[1] or "", "^([^?]*)%?(.*)$")
+  if n then
+    if vp.isatty(0) then vp.write(2, pr) end
+    names[1] = n ~= "" and n or (array and "reply" or "REPLY")
+  end
+  if array then
+    b[#b + 1] = "-a"
+    b[#b + 1] = names[1] or "reply"
+  else
+    b[#b + 1] = "--"
+    for _, name in ipairs(names) do b[#b + 1] = name end
+  end
+  if echo or query then
+    b.observe = function(line, prot, st)
+      if query then
+        if st ~= 0 then return 2 end
+        local yes = line == "y" or line == "Y"
+        X.assign(S, names[1] or "REPLY", nil, false, yes and "y" or "n")
+        return yes and 0 or 1
+      end
+      if st == 0 or line ~= "" then
+        local fields = array and X.ifssplit(S, line, nil, prot) or
+          #names > 0 and X.ifssplit(S, line, #names, prot) or {line}
+        for _, field in ipairs(fields) do vp.write(1, field .. "\n") end
+      end
+      if echo == "e" then return st end
+    end
+  end
   return BB.read(S, b)
 end
 -- whence [-vcwpafsm] name...
@@ -712,6 +895,16 @@ B.alias = function(S, a)
   return st
 end
 B.functions = function(S, a)
+  if a[2] == "-c" then
+    if #a ~= 4 then return bad(S, "functions", "-c needs two function names") end
+    local src, dst = a[3], a[4]
+    if S.funcs[dst] or (S.zauto and S.zauto[dst]) then return bad(S, "functions", dst .. ": function already exists") end
+    if not S.funcs[src] and S.zauto and S.zauto[src] then Z.autoload(S, src) end
+    if not S.funcs[src] then return bad(S, "functions", src .. ": no such function") end
+    if match(dst, "^TRAP%u[%u%d]*$") then Z.trapfn(S, dst, true) end
+    Z.install(S, dst, Z.definition(S, src))
+    return 0
+  end
   local b = {"declare", "-f"}
   for k = 2, #a do if match(a[k], "^%-") then if a[k] ~= "-x" then refuse(S, "functions " .. a[k]) end else b[#b + 1] = a[k] end end
   return BB.declare(S, b)
@@ -767,17 +960,23 @@ B.set = function(S, a)
   bbset = bbset or BB.set or R.builtin.set
   return bbset(S, a)
 end
--- shift [n] [name...]: the named arrays lose their first n elements (the positional parameters when none is named)
+-- shift [-p] [n] [name...]: remove from the front or, with -p, the back (the positional parameters when none is named)
 B.shift = function(S, a)
   local i, n = 2, 1
-  if a[i] == "-p" then refuse(S, "shift -p") end
+  local pop = a[i] == "-p"
+  if pop then i = i + 1 end
   if a[i] and not match(a[i], "^[%a_][%w_]*$") then n = arith(S, a[i]) i = i + 1 end
-  if not a[i] then return BB.shift(S, {"shift", tostring(n)}) end
+  if not a[i] then
+    if not pop then return BB.shift(S, {"shift", tostring(n)}) end
+    if n < 0 or n > #S.pos then return bad(S, "shift", "shift count out of range") end
+    S.pos = table.move(S.pos, 1, #S.pos - n, 1, {})
+    return 0
+  end
   for k = i, #a do
     local v = Z.get(S, a[k])
     if type(v) ~= "table" then say(S, "shift: " .. a[k] .. ": not an array") return 1 end
-    if n > #v then say(S, "shift: shift count must be <= $#") return 1 end
-    local o = table.move(v, n + 1, #v, 1, {})
+    if n < 0 or n > #v then say(S, "shift: shift count must be <= $#") return 1 end
+    local o = table.move(v, pop and 1 or n + 1, pop and #v - n or #v, 1, {})
     X.setarr(S, a[k], false, function() return o end)
   end
   return 0

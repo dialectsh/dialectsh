@@ -12,6 +12,11 @@ function M.install(P)
     BitOr="or", BitXor="xor",
   }
 
+  local symbol = {
+    Add="+", Sub="-", Mult="*", Div="/", FloorDiv="//", Mod="%", MatMult="@",
+    Pow="**", LShift="<<", RShift=">>", BitAnd="&", BitOr="|", BitXor="^",
+  }
+
   local function slot_raw(obj, name)
     local k = kind(obj)
     if k == "instance" or k == "class" then return P.special_raw(obj, name) end
@@ -240,7 +245,7 @@ function M.install(P)
         return repeat_sequence(raw, P.index(a), kind(raw))
       end
     end
-    fail("TypeError", "unsupported operand type(s) for " .. suffix[op] ..
+    fail("TypeError", "unsupported operand type(s) for " .. symbol[op] ..
       ": '" .. P.typeof(a).name .. "' and '" .. P.typeof(b).name .. "'")
   end
 
@@ -303,28 +308,59 @@ function M.install(P)
   end
 
   local unary = {USub="__neg__", UAdd="__pos__", Invert="__invert__"}
-  -- Only unboxed integers can skip slot dispatch. Keep overflow promotion
-  -- and zero division in the same helpers as generic numeric operations.
+  -- Only unboxed numbers can skip slot dispatch. Lua promotes mixed
+  -- arithmetic to float. Retry integer overflow in the wide helpers.
   local number_type = math.type
-  local function specialize(op, integer_op, fallback)
-    return function(a, b)
-      if number_type(a) == "integer" and number_type(b) == "integer" then
-        return integer_op(a, b)
+  local function specialize(fallback)
+    local function add(a, b)
+      if type(a) == "number" and type(b) == "number" then
+        -- A wrapped sum moves opposite to the sign of the addend.
+        local result = a + b
+        if (b >= 0) == (result >= a) or number_type(result) ~= "integer" then return result end
+        return I.add(a, b)
       end
-      return fallback(op, a, b)
+      -- Plain strings have no subclass hooks to override concatenation.
+      if type(a) == "string" and type(b) == "string" then return a .. b end
+      return fallback("Add", a, b)
     end
+    local function sub(a, b)
+      if type(a) == "number" and type(b) == "number" then
+        -- Compare directly so the minimum integer never needs negating.
+        local result = a - b
+        if (b <= 0) == (result >= a) or number_type(result) ~= "integer" then return result end
+        return I.sub(a, b)
+      end
+      return fallback("Sub", a, b)
+    end
+    local function mul(a, b)
+      local left_type, right_type = number_type(a), number_type(b)
+      if left_type and right_type then
+        if left_type ~= "integer" or right_type ~= "integer" then return a * b end
+        -- Two signed 32-bit factors always fit in a signed 64-bit product.
+        if a >= -0x80000000 and a < 0x80000000 and b >= -0x80000000 and b < 0x80000000 then return a * b end
+        return I.mul(a, b)
+      end
+      return fallback("Mult", a, b)
+    end
+    local function mod(a, b)
+      -- Lua also uses floor remainder. Leave division by zero to Python.
+      if number_type(a) == "integer" and number_type(b) == "integer" and b ~= 0 then return a % b end
+      return fallback("Mod", a, b)
+    end
+    return add, sub, mul, mod
   end
-  for op, fn in pairs({Add=I.add, Sub=I.sub, Mult=I.mul, Mod=I.mod}) do
-    P["bin" .. op] = specialize(op, fn, P.bin)
-    P["inplace" .. op] = specialize(op, fn, P.inplace)
-  end
+  P.binAdd, P.binSub, P.binMult, P.binMod = specialize(P.bin)
+  P.inplaceAdd, P.inplaceSub, P.inplaceMult, P.inplaceMod = specialize(P.inplace)
 
   function P.unary(op, a)
     if op == "Not" then return not P.truth(a) end
     local method = P.special(a, unary[op])
     if method ~= nil then return P.call(method, {}, {}) end
     local value = number(a)
-    if value == nil then fail("TypeError") end
+    if value == nil or (op == "Invert" and not I.isint(value)) then
+      local symbol = ({USub="-", UAdd="+", Invert="~"})[op]
+      fail("TypeError", "bad operand type for unary "..symbol..": "..P.repr(P.typeof(a).name))
+    end
     if op == "USub" then
       if I.isint(value) then return I.neg(value) end
       return -value
@@ -334,8 +370,8 @@ function M.install(P)
   end
 
   local order = {
-    Lt={"__lt__", "__gt__"}, Gt={"__gt__", "__lt__"},
-    LtE={"__le__", "__ge__"}, GtE={"__ge__", "__le__"},
+    Lt={"__lt__", "__gt__", "<"}, Gt={"__gt__", "__lt__", ">"},
+    LtE={"__le__", "__ge__", "<="}, GtE={"__ge__", "__le__", ">="},
   }
 
   local function ordering(op, a, b)
@@ -378,6 +414,11 @@ function M.install(P)
   P.guarded_compare = guarded_compare
 
   function P.compare(op, a, b)
+    if type(a) == "number" and type(b) == "number" then
+      if op == "Eq" then return a == b end
+      if op == "NotEq" then return a ~= b end
+      if order[op] then return ordering(op, a, b) end
+    end
     if op == "Eq" then return P.eq(a, b) end
     if op == "NotEq" then
       local result = dispatch(a, b, "__ne__", "__ne__", true)
@@ -391,7 +432,6 @@ function M.install(P)
     if op == "IsNot" then return not identical(a, b) end
     if op == "In" then return P.contains(b, a) end
     if op == "NotIn" then return not P.contains(b, a) end
-    if type(a) == "number" and type(b) == "number" then return ordering(op, a, b) end
     local methods = order[op]
     local result = dispatch(a, b, methods[1], methods[2], true)
     if result ~= P.notimpl then return result end
@@ -420,7 +460,8 @@ function M.install(P)
         end)
       end
     end
-    fail("TypeError")
+    fail("TypeError", "'" .. methods[3] .. "' not supported between instances of '"
+      .. P.typeof(a).name .. "' and '" .. P.typeof(b).name .. "'")
   end
 end
 

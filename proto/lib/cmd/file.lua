@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: MIT
 -- file: type detection for common formats (lib/clitools/filetype.lua, no libmagic database).
--- Exact for text, JSON, XML/HTML, images, archives; ELF/executables, devices, directories and other wording that
+-- Exact for text, JSON, XML/HTML, images, archives; ELF/executables and other wording that
 -- differs across file(1) versions go to the real file when there is one.
 local R,NAME=...
 local L=R.luacli or vp.libload((DSH_LIB or ".").."/luacli.lua",_ENV)() R.luacli=L
@@ -19,12 +19,17 @@ return {run=function(S,a) return L("cmd.file")(S,a) end,
       elseif x=="-F" or x=="-f" or x=="-e" or x=="--separator" or x=="--exclude" then skip=true
       elseif x:sub(1,1)~="-" or x=="-" then
         if x~="-" then local st=dfs.stat(x,true) if not st then return false end
-          if st.type~="f" then return false end
+          if st.type~="f" then goto next_operand end
           -- a file that cannot be opened (the policy denied it) is not a case for another program: the built-in
           -- file runs and reports it
           local fd=vp.open(x,"r") if not fd then return true end
-          local h=vp.read(fd,4) vp.close(fd) if h=="\127ELF" or h=="\202\254\186\190" then return false end if st.mode&0xE00~=0 then return false end
+          local h=vp.read(fd,5)
+          vp.close(fd)
+          if h and h:match("^\127ELF[\1\2]") then return false end
+          if st.mode&0xE00~=0 then return false end
           local ft=filetype()
           if ft then local d=ft.describe(x,{follow=false}) if d=="data" or not d then return false end end
-        end end end
+        end end
+      ::next_operand::
+    end
     return true end}

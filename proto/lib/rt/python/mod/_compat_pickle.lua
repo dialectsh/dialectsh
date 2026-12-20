@@ -9,10 +9,27 @@ function M.init(P, G)
     P.set(G.IMPORT_MAPPING,old,new)
     P.set(G.REVERSE_IMPORT_MAPPING,new,old)
   end
-  for old,new in pairs({xrange="range",unicode="str",long="int"}) do
-    local x,y = P.tuple({"__builtin__",old}),P.tuple({"builtins",new})
+  local function rename(oldmodule,old,module,new)
+    local x,y = P.tuple({oldmodule,old}),P.tuple({module,new})
     P.set(G.NAME_MAPPING,x,y)
     P.set(G.REVERSE_NAME_MAPPING,y,x)
   end
+  for old,new in pairs({xrange="range",unicode="str",long="int"}) do
+    rename("__builtin__",old,"builtins",new)
+  end
+  rename("__builtin__","reduce","functools","reduce")
+  rename("itertools","imap","builtins","map")
+  rename("whichdb","whichdb","dbm","whichdb")
+  rename("UserDict","IterableUserDict","collections","UserDict")
+  rename("UserList","UserList","collections","UserList")
+  rename("UserString","UserString","collections","UserString")
+end
+
+function M.translate(P,module,name,reverse)
+  local maps=P.import_module("_compat_pickle",0)
+  local prefix=reverse and "REVERSE_" or ""
+  local pair=P.lookup(P.attr(maps,prefix.."NAME_MAPPING"),P.tuple({module,name}))
+  if pair then return P.get(pair,0),P.get(pair,1) end
+  return P.lookup(P.attr(maps,prefix.."IMPORT_MAPPING"),module) or module,name
 end
 return M

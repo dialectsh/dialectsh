@@ -25,6 +25,27 @@ function M.init(P, G)
   for name,flavor in pairs({iscoroutine="coroutine",isasyncgen="async generator"}) do
     predicate(name,function(x) return k(x)=="instance" and x.driver~=nil and x.driver.flavor==flavor end)
   end
+  local function state_accessors(kind,arg,prefix,label)
+    for _,state in ipairs({"CREATED","RUNNING","SUSPENDED","CLOSED"}) do
+      local name=label.."_"..state
+      G[name]=name
+    end
+    G["get"..kind.."state"]=fn({arg},1,function(obj)
+      if P.truth(P.attr(obj,prefix.."running")) then return label.."_RUNNING" end
+      if P.truth(P.attr(obj,prefix.."suspended")) then return label.."_SUSPENDED" end
+      if P.attr(obj,prefix.."frame")==N then return label.."_CLOSED" end
+      return label.."_CREATED"
+    end)
+    G["get"..kind.."locals"]=fn({arg},1,function(obj)
+      if not H.call(G["is"..kind],obj) then P.fail("TypeError",arg.." required") end
+      local frame=P.attr(obj,prefix.."frame")
+      if frame==N then return P.dict() end
+      return H.call(B.dict,P.attr(frame,"f_locals"))
+    end)
+  end
+  state_accessors("generator","generator","gi_","GEN")
+  state_accessors("coroutine","coroutine","cr_","CORO")
+  state_accessors("asyncgen","agen","ag_","AGEN")
   predicate("isawaitable",function(x)
     if k(x)=="generator" then return x.code~=nil and ((x.code.flags or 0) & 256)~=0 end
     return H.call(B.isinstance,x,P.attr(P.import_module("collections.abc",0),"Awaitable"))
@@ -32,14 +53,25 @@ function M.init(P, G)
   predicate("ismethodwrapper",function(x)
     return k(x)=="bound" and k(x.fn)=="native" and x.fn.descriptor==true
   end)
+  local function descriptor(x,data)
+    if k(x)=="native" then return not data and x.descriptor==true end
+    if P.is_type(x) or method(x) or k(x)=="function" then return false end
+    local cls=P.typeof(x)
+    if not data and not H.call(B.hasattr,cls,"__get__") then return false end
+    local writable=H.call(B.hasattr,cls,"__set__") or H.call(B.hasattr,cls,"__delete__")
+    return writable==data
+  end
+  predicate("isdatadescriptor",function(x) return descriptor(x,true) end)
+  predicate("ismethoddescriptor",function(x) return descriptor(x,false) end)
   predicate("isbuiltin",builtin)
-  predicate("isroutine",function(x) return builtin(x) or method(x) or k(x) == "function" end)
+  predicate("isroutine",function(x) return builtin(x) or method(x) or k(x) == "function" or descriptor(x,false) end)
   for name,test in pairs({
     iscoroutinefunction=function(x) return x.is_async and not x.generator end,
     isgeneratorfunction=function(x) return x.generator and not x.is_async end,
     isasyncgenfunction=function(x) return x.is_async and x.generator end,
   }) do
     predicate(name,function(x)
+      if name=="iscoroutinefunction" and k(x)=="instance" and (x.async_mock or x.async_wrapper) then return true end
       if method(x) then x = x.fn end
       return k(x) == "function" and not not test(x)
     end)
@@ -68,6 +100,37 @@ function M.init(P, G)
     end
     return P.list(result)
   end)
+  G.ClosureVars=H.call(named,"ClosureVars","nonlocals globals builtins unbound")
+  G.getclosurevars=fn({"func"},1,function(func)
+    if method(func) then func=func.fn end
+    if k(func)~="function" then P.fail("TypeError",P.repr(func).." is not a Python function") end
+    local code=func.code
+    local cells,globals,builtins=P.dict(),P.dict(),P.dict()
+    for i,name in ipairs(code.free.data) do
+      P.set(cells,name,P.attr(func.closure.data[i],"cell_contents"))
+    end
+    local env=func.context.globals
+    local namespace=P.lookup(env,"__builtins__")
+    if namespace==nil then namespace=P.import_module("builtins",0) end
+    if module(namespace) then namespace=P.attr(namespace,"__dict__") end
+    local unbound=P.setof(code.attribute_reads or {})
+    for _,name in ipairs(code.global_reads or {}) do
+      local value=P.lookup(env,name)
+      if value~=nil then
+        P.set(globals,name,value)
+      else
+        local ok,entry=pcall(P.get,namespace,name)
+        if ok then
+          P.set(builtins,name,entry)
+        elseif P.is_exception(entry) and P.matches(entry,B.KeyError) then
+          P.push(unbound,name)
+        else
+          error(entry,0)
+        end
+      end
+    end
+    return H.call(G.ClosureVars,cells,globals,builtins,unbound)
+  end)
   G.getmro = fn({"cls"},1,function(x) return P.attr(x,"__mro__") end)
   local function clean(text)
     local lines,margin = {},math.huge
@@ -91,12 +154,13 @@ function M.init(P, G)
   end)
   local function unwrap(x,stop)
     local seen = {}
-    while true do
+    while not P.is_type(x) do
       local nextobj = get(x,"__wrapped__")
       if nextobj == N or (stop ~= nil and stop ~= N and P.truth(H.call(stop,x))) then return x end
       if seen[x] then P.fail("ValueError","wrapper loop when unwrapping "..P.repr(x)) end
       seen[x],x = true,nextobj
     end
+    return x
   end
   G.unwrap = fn({"func","stop"},1,unwrap,1)
   local function annotations(x,globals,locals,eval)
@@ -160,14 +224,58 @@ function M.init(P, G)
   end
   G.getfile = fn({"object"},1,filename)
   G.getsourcefile = G.getfile
+  -- Follow logical lines so parentheses, strings and continuations cannot
+  -- end a definition early. The first suite indent governs trailing comments.
+  local function block_end(a,start,c)
+    local lex=R.frontend("python").tokens
+    if c and c.name=="<lambda>" then
+      local ok,statement=pcall(lex,table.concat(a,"",start),true)
+      if ok then return start+statement[#statement].line-1 end
+    end
+    local ok,tokens=pcall(lex,table.concat(a))
+    if not ok then P.fail("OSError","could not tokenize source") end
+    local depth,last,indent,first=0,start
+    for i,token in ipairs(tokens) do
+      if token.line>=start then
+        if depth==0 then
+          if token.kind=="NEWLINE" then
+            last=token.line
+            if not a[start]:match("^%s*@") then
+              local body=tokens[i+1]
+              if body.kind~="INDENT" then return last end
+              indent,first=#body.value,i+1
+              depth=1
+            else
+              start=last+1
+            end
+          end
+        elseif token.kind=="DEDENT" then
+          depth=depth-1
+          if depth==0 then
+            for j=last+1,math.min(#a,token.line-1) do
+              local spaces=a[j]:match("^(%s*)#")
+              if spaces and #spaces>=indent then last=j end
+            end
+            return last
+          end
+        elseif token.kind=="NEWLINE" then
+          last=token.line
+        elseif token.kind=="INDENT" and i~=first then
+          depth=depth+1
+        end
+      end
+    end
+    return last
+  end
   local function lines(obj)
     obj = unwrap(obj)
     local file = H.call(B.open,filename(obj))
     local ok,src = pcall(H.method,file,"readlines")
     H.method(file,"close")
     if not ok then error(src,0) end
-    if module(obj) then return P.tuple({src,0}) end
     local a,c = H.array(src),code(obj)
+    if #a>0 and a[#a]:sub(-1)~="\n" then a[#a]=a[#a].."\n" end
+    if module(obj) or k(obj)=="frame" and c.name=="<module>" then return P.tuple({P.list(a),0}) end
     local start = c and c.firstline or get(obj,"__firstlineno__")
     if start == N then
       for i,line in ipairs(a) do
@@ -178,19 +286,8 @@ function M.init(P, G)
       end
     end
     if not a[start] then P.fail("OSError","could not get source code") end
-    local indent = #a[start]:match("^%s*")
-    local last,header = start,true
     while start > 1 and a[start-1]:match("^%s*@") do start = start-1 end
-    for i = start,#a do
-      local line = a[i]
-      if header then
-        last = i
-        if not line:match("^%s*@") and line:find(":") and not line:match("[,(]%s*$") then header = false end
-      elseif line:find("%S") then
-        if #line:match("^%s*") <= indent then break end
-        last = i
-      end
-    end
+    local last=block_end(a,start,c)
     return P.tuple({P.list(table.move(a,start,last,1,{})),start})
   end
   G.getsourcelines = fn({"object"},1,lines)

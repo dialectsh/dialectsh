@@ -42,6 +42,7 @@ function M.init(P, G)
     if o.separators and o.separators ~= N then comma,colon = table.unpack(H.array(o.separators)) end
     if type(comma)~="string" or type(colon)~="string" then P.fail("TypeError") end
     local function quote(s)
+      if not s:find('["\\%z\1-\31\127-\255]') then return '"'..s..'"' end
       local parts = {'"'}
       for _,n in utf8.codes(s,true) do
         local c = utf8.char(n)

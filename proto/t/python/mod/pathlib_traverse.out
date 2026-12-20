@@ -1,0 +1,5 @@
+['root/a', 'root/a/leaf', 'root/b']
+root ['a'] ['b']
+Unacceptable pattern: PosixPath('.')
+Unacceptable pattern: PosixPath('.')
+Unacceptable pattern: PosixPath('.')

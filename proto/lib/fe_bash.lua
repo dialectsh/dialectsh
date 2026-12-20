@@ -257,7 +257,7 @@ local function frag(p, ctx)
     ASG = sa
   elseif op == "sub" then
     a[5] = fn("return R.str(S," .. frags(p.off) .. ")")
-    a[6] = p.len and fn("return R.str(S," .. frags(p.len) .. ")") or "nil"
+    a[6] = p.len and fn("return R.str(S," .. frags(p.len) .. ")," .. q(p.len.raw)) or "nil"
   elseif op == "@" then
     a[5] = q(p.x)
   end

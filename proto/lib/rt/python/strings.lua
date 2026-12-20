@@ -14,6 +14,12 @@ function M.install(P, methods, fixed, bounded_index)
   end
 
   methods.string.join = fixed(1, 1, function(separator, iterable)
+    if type(iterable) == "table" and (iterable.tag == "list" or iterable.tag == "tuple") then
+      local data, n = iterable.data, iterable.n
+      local i = 1
+      while i <= n and type(data[i]) == "string" do i = i + 1 end
+      if i > n then return table.concat(data, separator, 1, n) end
+    end
     local parts = {}
     for value in P.iter(iterable) do parts[#parts + 1] = value end
     for i, value in ipairs(parts) do parts[i] = text(value) end
@@ -100,6 +106,8 @@ function M.install(P, methods, fixed, bounded_index)
   end
 
   local whitespace = unicode.space
+  local ascii_space = {}
+  for code = 0, 127 do ascii_space[code] = whitespace(code) end
 
   -- Positions are byte boundaries. Move across whole code points, even when
   -- a backwards search encounters a combining character or lone surrogate.
@@ -107,7 +115,11 @@ function M.install(P, methods, fixed, bounded_index)
     while pos ~= stop do
       local byte = obj:byte(right and pos - 1 or pos)
       if byte < 128 then
-        if not matches(byte) then break end
+        if matches == whitespace then
+          if not ascii_space[byte] then break end
+        elseif not matches(byte) then
+          break
+        end
         pos = right and pos - 1 or pos + 1
       else
         local first = right and utf8.offset(obj, -1, pos) or pos
@@ -125,6 +137,18 @@ function M.install(P, methods, fixed, bounded_index)
         local points = {}
         for _, code in utf8.codes(text(chars), true) do points[code] = true end
         removable = function(code) return points[code] end
+      end
+      if removable == whitespace and obj == P.ascii_line then
+        local first, last = 1, #obj
+        if name ~= "rstrip" then
+          while ascii_space[obj:byte(first)] do first = first + 1 end
+        end
+        if name ~= "lstrip" then
+          while last >= first and ascii_space[obj:byte(last)] do last = last - 1 end
+        end
+        local result = obj:sub(first, last)
+        P.ascii_line = result
+        return result
       end
       local first, stop = 1, #obj + 1
       if name ~= "rstrip" then first = skip(obj, first, stop, false, removable) end

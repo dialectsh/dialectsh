@@ -399,18 +399,20 @@ defv("reverse_native/0", function(v)
   local r = newarr(); for i = #v, 1, -1 do r[#r + 1] = v[i] end; return r
 end)
 -- jv_contains: below the top level, values of different kinds are simply not contained (jv_equal)
-local function contains_in(a, b)
+local function contains_in(a, b, depth)
+  depth = depth or 0
+  if depth > J.MAX_DEPTH then err("Containment check too deep") end
   local ka, kb = kind(a), kind(b)
   if ka ~= kb then return false end
   if ka == "object" then
     for _, key in ipairs(b.k) do
-      if a.v[key] == nil or not contains_in(a.v[key], b.v[key]) then return false end
+      if a.v[key] == nil or not contains_in(a.v[key], b.v[key], depth + 1) then return false end
     end
     return true
   elseif ka == "array" then
     for j = 1, #b do
       local found = false
-      for i = 1, #a do if contains_in(a[i], b[j]) then found = true break end end
+      for i = 1, #a do if contains_in(a[i], b[j], depth + 1) then found = true break end end
       if not found then return false end
     end
     return true

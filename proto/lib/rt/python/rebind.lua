@@ -5,10 +5,14 @@ local M = {}
 
 function M.install(P)
   local kind, fail, N = P.kind, P.fail, P.none
-  local layout = {"names", "positional_count", "posonly_count", "body", "vararg", "kwarg", "generator", "byname", "is_async"}
+  local layout = {"names", "positional_count", "posonly_count", "body", "vararg", "kwarg", "generator", "byname", "is_async", "arity"}
 
   function P.record_body(fn, env, context, owners)
     fn.global_env, fn.context, fn.owners = env, context, owners
+    -- Exact positional calls depend only on the code layout, never on defaults.
+    if not fn.generator and not fn.is_async and not fn.vararg and not fn.kwarg and #fn.names == fn.positional_count then
+      fn.arity = fn.positional_count
+    end
     if fn.code.template then return end
     local template = {doc=fn.doc}
     for _, key in ipairs(layout) do template[key] = fn[key] end

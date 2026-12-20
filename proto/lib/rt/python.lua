@@ -14,19 +14,31 @@ local parts = {
   "complex", "typeexpr", "parameters", "dynamic", "async",
 }
 
-local function write(bytes)
-  if not R.out(bytes) then error("python: stream write failed", 0) end
+-- Let a closed stdout pipe reach Python as EPIPE. Restore the strand's
+-- signal disposition even when the script exits by raising an exception.
+local SIGPIPE = 13
+local function ignore_pipe(S)
+  for _, signal in ipairs(vp.ignored()) do
+    if signal == SIGPIPE then return end
+  end
+  local trapped = S.traps[SIGPIPE] ~= nil
+  vp.trapmask(SIGPIPE, true, true)
+  return setmetatable({}, {__close=function() vp.trapmask(SIGPIPE, trapped, false) end})
 end
 
 function M.environment(S, args)
   local P = core.new()
   P.shell = S
-  P.sink = write
+  function P.sink(bytes)
+    local ok, message, errno = vp.write(1, bytes)
+    if not ok then R.need("python/oshost").new(P).check(nil, nil, ok, message, errno) end
+  end
   P.argv = table.move(S.pos, 1, #S.pos, 2, {S.file or (S.script and "-c" or "")})
   -- Use the text already read by the host. A file can be replaced while
   -- the program runs, and a filename supplied to compile is only a label.
   if S.file or S.script then P.source = args.source end
-  P.filename = S.file or (S.script and "<string>" or "<stdin>")
+  P.filename = S.file and R.need("python/source").absolute_entry(S.file)
+    or (S.script and "<string>" or "<stdin>")
   for _, name in ipairs(parts) do
     R.need("python/" .. name).install(P)
   end
@@ -75,6 +87,7 @@ function M.environment(S, args)
 
   -- Compiled Lua sees only main. Host signals must escape Python handling.
   local function main(init)
+    local pipe <close> = ignore_pipe(S)
     local cleanup <close> = setmetatable({}, {__close=function()
       P.detach_generators()
       if P.restore_signals then P.restore_signals() end
@@ -95,7 +108,7 @@ function M.environment(S, args)
     if P.is_exception(err) then
       if P.matches(err, P.builtins.SystemExit) then R.throw("exit", exit_status(err)) end
       report(P.diagnostic(err) .. "\n")
-      R.throw("exit", 1)
+      R.throw("exit", P.matches(err, P.builtins.KeyboardInterrupt) and 130 or 1)
     end
     error(err, 0)
   end

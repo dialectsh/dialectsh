@@ -187,6 +187,7 @@ function M.install(P)
       local rtag = kind(raw)
       if rtag == "bytearray" then return P.bytes_repr(raw, v.cls.name) end
       if rtag == "set" or rtag == "frozenset" then
+        if active[raw] then return v.cls.name .. "(...)" end
         if raw.n == 0 then return v.cls.name .. "()" end
         return v.cls.name .. "(" .. collection(raw, active, "{", "}", v.cls.name .. "(...)") .. ")"
       end
@@ -236,12 +237,13 @@ function M.install(P)
     if tag == "dict" then return collection(v, active, "{", "}", "{...}") end
     if tag == "view" then return render_view(v, active) end
     if tag == "frozenset" then
+      if active[v] then return "frozenset(...)" end
       if v.n == 0 then return "frozenset()" end
       return "frozenset(" .. collection(v, active, "{", "}", "frozenset(...)") .. ")"
     end
     if tag == "set" then
       if v.n == 0 then return "set()" end
-      return collection(v, active, "{", "}", "{...}")
+      return collection(v, active, "{", "}", "set(...)")
     end
     if tag == "instance" then return render_instance(v, repr, active, preserve) end
     return "<" .. (tag or "object") .. ">"
@@ -467,6 +469,20 @@ function M.install(P)
   end
 
   function P.format(v, conversion, spec, preserve)
+    if conversion == -1 and math.type(v) == "integer" then
+      if spec == "" or spec == "d" then return tostring(v) end
+      if type(spec) == "string" then
+        local width = spec:match("^0(%d%d?)d?$")
+        if width then
+          local text = tostring(v)
+          local padding = tonumber(width) - #text
+          if padding <= 0 then return text end
+          local zeros = ("0"):rep(padding)
+          if v < 0 then return "-" .. zeros .. text:sub(2) end
+          return zeros .. text
+        end
+      end
+    end
     local raw_spec = P.payload(spec)
     if type(raw_spec) ~= "string" then fail("TypeError", "format() argument 2 must be str") end
     if conversion ~= -1 then v = P.convert_field(v, conversion) end

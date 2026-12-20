@@ -179,10 +179,6 @@ BB.source = function(S, a)
   local ok, er = pcall(X.script, S, text, f, true)
   S.trapst = ts0
   S.pendlast = pl0
-  if S.dbgoff ~= false then
-    S.dbgoff = dctx
-  end
-  X.dbgsync(S)
   S.sourcing = S.sourcing - 1
   S.xlev = S.xlev - 1
   S.loops = loops
@@ -223,6 +219,10 @@ BB.source = function(S, a)
       tret = te
     end
   end
+  if S.dbgoff ~= false then
+    S.dbgoff = dctx
+  end
+  X.dbgsync(S)
   if a[i + 1] then
     if S.pos == np or S.posset == 0 or (d0 or 0) > 0 then
       S.pos = sp
@@ -700,6 +700,20 @@ BB.command = function(S, a)
   end
   if not a[i] then
     return 0
+  end
+  -- Bash treats repeated command prefixes as a single search. A nested
+  -- query (-v or -V) still runs the builtin with its own lookup options.
+  if p and not (S.bdisabled and S.bdisabled.command) then
+    while a[i] == "command" and a[i+1] do
+      if a[i+1] == "--" then
+        i = i + 2
+      elseif sub(a[i+1], 1, 1) ~= "-" then
+        i = i + 1
+      else
+        break
+      end
+    end
+    if not a[i] then return 0 end
   end
   local argv = table.move(a, i, #a, 1, {})
   if p and not find(argv[1], "/", 1, true) then

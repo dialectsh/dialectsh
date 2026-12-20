@@ -17,6 +17,7 @@ function M.install(P)
     return self
   end
   function P.length(v)
+    if v ~= nil and v == P.ascii_line then return #v end
     local tag = kind(v)
     if tag=="view" then return v.source.n end
     if tag=="string" then return (utf8.len(v,1,-1,true)) end
@@ -34,6 +35,7 @@ function M.install(P)
   end
   function P.truth(v)
     if v==N or v==false or v==0 or v=="" then return false end
+    if v == true then return true end
     local tag=kind(v)
     if tag=="view" then return v.source.n~=0 end
     if P.byte_kind(tag) then return #v.raw~=0 end
@@ -51,8 +53,8 @@ function M.install(P)
     return true
   end
   local function eq_slot(obj)
-    local op = P.special(obj, "__eq__")
-    if op ~= nil then return op end
+    local op, receiver = P.special(obj, "__eq__", true)
+    if op ~= nil then return op, receiver end
     local k = kind(obj)
     if k == "view" and P.view_slot then return P.view_slot(obj, "__eq__") end
     if k ~= "instance" and k ~= "class" then
@@ -66,14 +68,17 @@ function M.install(P)
   function P.eq(a,b)
     local left,right=kind(a),kind(b)
     if left=="instance" or right=="instance" or left=="class" or right=="class" then
-      local ta,tb=P.typeof(a),P.typeof(b)
+      local ta = left == "instance" and a.cls or P.typeof(a)
+      local tb = right == "instance" and b.cls or P.typeof(b)
       if ta~=tb and kind(ta)=="class" and kind(tb)=="class" and P.issubclass(tb,ta) then
         a,b=b,a
       end
       for _=1,2 do
-        local op=eq_slot(a)
+        local op, receiver = eq_slot(a)
         if op then
-          local x=P.call(op,{b},{})
+          local x
+          if receiver then x = P.positional(op, receiver, b)
+          else x = P.call(op, {b}, {}) end
           if x~=P.notimpl then return x end
         end
         a,b=b,a
@@ -179,10 +184,17 @@ function M.install(P)
     end
   end
   local function user_hash(k)
-    local f=P.special(k,"__hash__")
-    if f==N then fail("TypeError","unhashable type: '" .. P.typeof(k).name .. "'") end
+    local f, receiver = P.special(k, "__hash__", true)
+    if f==N then
+      local cls=P.typeof(k)
+      local name=cls.native_name or cls.name
+      fail("TypeError","unhashable type: '" .. name .. "'")
+    end
     if f~=nil then
-      local h=integer(P.call(f,{},{}))
+      local h
+      if receiver then h = P.positional(f, receiver)
+      else h = P.call(f, {}, {}) end
+      if math.type(h) ~= "integer" then h = integer(h) end
       if type(h)=="table" then return int_hash(h) end
       if h==-1 then return -2 end
       return h
@@ -195,7 +207,9 @@ function M.install(P)
     if tag=="list" or tag=="dict" or tag=="set" or tag=="bytearray" or (tag=="view" and k.view~="values") then
       fail("TypeError","unhashable type: '"..tag.."'")
     end
-    local h=scalar_hash(normalize(k)) or user_hash(k)
+    local h
+    if tag ~= "instance" then h = scalar_hash(normalize(k)) end
+    if h == nil then h = user_hash(k) end
     if h~=nil then return h end
     if tag=="slice" then return value_hash(P.slice_parts(k)) end
     if tag=="tuple" then
@@ -292,6 +306,10 @@ function M.install(P)
   end
   function P.stored(d,requested_key) return d.data[normalize(requested_key)] end
   function P.lookup(d,requested_key,hash_source)
+    if not d.hashes and not hash_source then
+      local t = type(requested_key)
+      if t == "string" or (t == "number" and requested_key == requested_key) then return d.data[requested_key], nil end
+    end
     local lookup_id,hash = key_id(d,requested_key,hash_source)
     return d.data[lookup_id],hash
   end
@@ -474,13 +492,14 @@ function M.install(P)
       local at=k<0 and k+v.n or k
       if at>=0 and at<v.n then return v.data[at+1] end
     end
-    if tag=="alias" or tag=="union" then return P.substitute(v,k) end
-    if tag=="class" or tag=="native" or tag=="type" then return P.class_subscription(v,k) end
     if tag=="dict" then
       local value=P.lookup(v,k)
       if value==nil then fail("KeyError",k) end
       return value
-    elseif tag=="instance" then
+    end
+    if tag=="alias" or tag=="union" then return P.substitute(v,k) end
+    if tag=="class" or tag=="native" or tag=="type" then return P.class_subscription(v,k) end
+    if tag=="instance" then
       local get=P.special(v,"__getitem__")
       if get then return P.call(get,{k},{}) end
     elseif tag=="range" then return range_get(v,k)

@@ -79,7 +79,7 @@ return function(P,G,H,limits)
       size=tonumber(pax.size)
       if math.type(size)~="integer" or size<0 or size>#data-i-(BLOCK_SIZE - 1) then bad() end
     end
-    if pax.path and not utf8.len(pax.path) then pax.path=P.codec.decode(pax.path,encoding or "latin-1","strict") end
+    if pax.path and not utf8.len(pax.path) then pax.path=P.codec.decode(pax.path,encoding or "utf-8","surrogateescape") end
     name=pax["GNU.sparse.name"] or pax.path or name
     local link=pax.linkpath or block:sub(158,257):match("^[^%z]*")
     if pax["GNU.sparse.size"] or pax["GNU.sparse.realsize"] then kind="S" end
@@ -89,6 +89,9 @@ return function(P,G,H,limits)
     o.size,o.type=size,P.bytes(kind)
     o.mode,o.uid,o.gid,o.mtime=readNumber(block,101,8),readNumber(block,109,8),readNumber(block,117,8),readNumber(block,137,12)
     o.linkname=link
+    if kind=="3" or kind=="4" then
+      o.devmajor,o.devminor=readNumber(block,330,8),readNumber(block,338,8)
+    end
     o.uname=block:sub(266,297):match("^[^%z]*")
     o.gname=block:sub(298,329):match("^[^%z]*")
     for key,value in pairs(pax) do
@@ -123,8 +126,18 @@ return function(P,G,H,limits)
     local map={}
     while i+(BLOCK_SIZE - 1)<=#data do
       local block=data:sub(i,i+(BLOCK_SIZE - 1))
-      if block==("\0"):rep(BLOCK_SIZE) then return end
-      checkChecksum(block)
+      if t.attrs.ignore_zeros and t.attrs.mode=="r" then
+        local ok,err=pcall(checkChecksum,block)
+        if not ok then
+          if not P.matches(err,G.ReadError) then error(err,0) end
+          i=i+BLOCK_SIZE
+          offset=i-1
+          goto continue
+        end
+      else
+        if block==("\0"):rep(BLOCK_SIZE) then return i-1 end
+        checkChecksum(block)
+      end
       local size=readNumber(block,125,12)
       if size<0 or size>#data-i-(BLOCK_SIZE - 1) then bad() end
       local name=block:sub(1,100):match("^[^%z]*")
@@ -154,6 +167,7 @@ return function(P,G,H,limits)
         t.members[#t.members+1]=obj
       end
       i=i+BLOCK_SIZE+size+(-size)%BLOCK_SIZE
+      ::continue::
     end
     if i==1 then bad() end
   end

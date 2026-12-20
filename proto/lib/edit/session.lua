@@ -2,7 +2,7 @@
 -- the loop of an input mode: terminal, history, prompt, jobs, errors. One mode = one language; this knows none. MIT
 -- mode = {name, spans(S,buf,cur), complete(S,buf,cur), state(S,buf), execute(S,line), facts(F), convert(S,buf)?, sign?, expand(S,buf,cur)?, cd(S,dir)?}
 local ED, H, C, FA = R.need("../edit/editor"), R.need("../edit/history"), R.need("../edit/complete"), R.need("../edit/facts")
-local tty, fs = require("dtty"), require("dfs")
+local tty = require("dtty")
 local M = {}
 local function home(S) return R.get(S, "HOME") end
 local function short(S) local d = R.get(S, "PWD") or vp.getcwd() or "?" local h = home(S)
@@ -14,20 +14,6 @@ function M.prompt(S, F, mode) local o = {{short(S), "prompt"}} local cwd = vp.ge
   if b then o[#o + 1] = {" (" .. b .. ")", "branch"} end
   if S.st ~= 0 then o[#o + 1] = {" [" .. S.st .. "]", "bad"} end
   o[#o + 1] = {mode.sign or " ❯ ", S.st == 0 and "good" or "bad"} return o end
-
--- the history file: DSH_HISTORY, else $XDG_STATE_HOME/dialectsh; an empty or relative XDG_STATE_HOME counts as unset
-local function statefile(name) local h = os.getenv("DSH_HISTORY") if h then return h ~= "" and h or nil end
-  local base = os.getenv("XDG_STATE_HOME")
-  if not base or base:sub(1, 1) ~= "/" then
-    local home = os.getenv("HOME") base = home and home:sub(1, 1) == "/" and home .. "/.local/state" or nil
-  end
-  if not base then return nil end
-  local p = ""
-  for d in base:gmatch("[^/]+") do
-    p = p .. "/" .. d fs.mkdir(p, 448)
-  end fs.mkdir(base .. "/dialectsh", 448)
-  return base .. "/dialectsh/history-" .. name .. ".jsonl"
-end
 
 -- run one line; whatever it raises ends only the line
 function M.guard(S, fn)
@@ -59,15 +45,7 @@ function M.run(S, mode)
   end -- (jobs in groups of their own: Ctrl-C and Ctrl-Z at the terminal are not theirs; fg gives one the terminal)
   for _, n in ipairs{1, 15} do vp.realtrap(n, "h") end
   local F = FA.new() mode.facts(F)
-  local path = statefile(mode.name)
-  local um = path and vp.umask(63)
-  local hist = H.open(path)
-  if path then
-    local fd = vp.open(path, "a")
-    if fd then
-      vp.close(fd)
-    end vp.umask(um)
-  end
+  local hist = H.session(mode.name, os.getenv("DSH_HISTORY"))
   S.editorhist = hist
   local function complete(b, c)
     local ok, r = pcall(mode.complete, S, b, c)

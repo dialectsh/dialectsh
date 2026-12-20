@@ -1,0 +1,4 @@
+()
+Point(x=2, y=4)
+mixed fields
+['DeprecationWarning', 'DeprecationWarning']

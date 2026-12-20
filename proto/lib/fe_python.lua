@@ -7,6 +7,7 @@ local parser = require("parser")
 local gen = require("gen")
 local future = require("future")
 local fe = {program=true, chunk=true, trace_source=true, environment="python"}
+fe.tokens = require("lex").tokens
 
 function fe.compile(src, mode, inherited, optimize, interactive)
   local body = parser.parse(src, mode, interactive)

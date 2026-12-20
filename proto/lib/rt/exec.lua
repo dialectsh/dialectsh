@@ -229,6 +229,10 @@ local function fgshell(S, av, envx, rdl, argv)
   return R.fgwait(S, pid, argv, nil, rdl)
 end
 function R.launch(S, kind, impl, argv, envx, direct, rec)
+  local finish
+  if direct and kind == "applet" and R.prepareapplet[argv[1]] then
+    argv, finish = R.prepareapplet[argv[1]](S, argv)
+  end
   local last = S.last
   S.last = nil
   local rdl = S.rdnow
@@ -268,7 +272,7 @@ function R.launch(S, kind, impl, argv, envx, direct, rec)
     local sg = S.wsig
     if last and sg and sg > 0 and st == 128 + sg then error({k = "sig", n = sg}, 0) end
     -- as for a process killed (below)
-    return st
+    return finish and finish(st) or st
   end
   -- GNU ls exits 2 for a missing operand
   if kind == "external" then
@@ -1007,6 +1011,13 @@ function R.exec(S, argv, assigns, nofunc, force, lookup)
       for i = 1, #assigns do
         local n = assigns[i][1]
         R.set(S, n, assigns[i][2])
+        if S.bash and S.vars[n] then
+          local layer = S.vars[n].tmp
+          if layer and layer.fn then
+            layer.sv[n] = nil
+            S.vars[n].tmp = nil
+          end
+        end
         if export and S.vars[n] then S.vars[n].x = true end
       end
     end
@@ -1081,7 +1092,10 @@ function R.exec(S, argv, assigns, nofunc, force, lookup)
         S.vars[n] = {v = assigns[i][2], x = true, tmp = lay}
       end
       -- (posix mode follows POSIXLY_CORRECT, also one for the command only, bash)
-      if S.bash and sv.POSIXLY_CORRECT ~= nil then R.bx.posixsync(S) end
+      if S.bash and sv.POSIXLY_CORRECT ~= nil then
+        lay.aliases = S.shopt.expand_aliases
+        R.bx.posixsync(S)
+      end
     end
     if last and kind == "lua" and S.bash then vp.setname(concat(argv, " ")) end
     -- the strand's last command: bash would have exec'd it (ps shows it so)
@@ -1208,7 +1222,10 @@ function R.exec(S, argv, assigns, nofunc, force, lookup)
     end
     if sv then
       for k, v in pairs(sv) do S.vars[k] = v or nil end
-      if S.bash and sv.POSIXLY_CORRECT ~= nil then R.bx.posixsync(S) end
+      if S.bash and sv.POSIXLY_CORRECT ~= nil then
+        R.bx.posixsync(S)
+        S.shopt.expand_aliases = lay.aliases
+      end
     end
     if prop then
       for k, v in pairs(prop) do R.bx.assign(S, k, nil, false, v) end
@@ -1363,6 +1380,7 @@ function R.simple(S, argv, assigns, rd, line, neg)
 end
 -- after a tail the strand does nothing but wait, so undoing redirections is pointless and harmless
 function R.defun(S, n, fn)
+  if not S.bash and R.special[n] then R.die(S, n .. ": bad function name", 2) end
   S.funcs[n] = vp.intern(string.dump(fn))
   S.st = 0
 end

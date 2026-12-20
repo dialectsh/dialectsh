@@ -7,6 +7,10 @@ function M.init(P, G)
   local sys = P.import_module("sys",0)
   G.FrameSummary = H.class("FrameSummary",{})
   local function extract(tb,limit)
+    if limit == nil or limit == N then
+      limit = H.get(sys,"tracebacklimit")
+      if limit ~= N then limit = math.max(0,P.index(limit)) end
+    end
     local result = {}
     while tb and tb ~= N do
       local code = tb.frame.code
@@ -45,7 +49,12 @@ function M.init(P, G)
       out[#out+1] = loc
     end
     local text = P.show(e)
-    out[#out+1] = e.name..(text ~= "" and ": "..text or "").."\n"
+    local name=P.attr(e.cls,"__qualname__")
+    local module=P.attr(e.cls,"__module__")
+    if module~="builtins" and module~="__main__" then
+      name=(type(module)=="string" and module or "<unknown>").."."..name
+    end
+    out[#out+1] = name..(text ~= "" and ": "..text or "").."\n"
     local notes = H.get(e,"__notes__")
     if notes ~= N then
       for note in P.iter(notes) do out[#out+1] = P.show(note).."\n" end

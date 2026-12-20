@@ -10,7 +10,7 @@ function M.install(P)
   local base = P.class("IOBase", {}, ns)
   P.Text = P.class("TextIOWrapper", {base}, {__module__="_io"})
   P.Binary = P.class("BufferedRandom", {base}, {})
-  P.StringIO = P.class("StringIO", {base}, {})
+  P.StringIO = P.class("StringIO", {base}, {__module__="_io"})
   P.BytesIO = P.class("BytesIO", {base}, {})
   P.UnsupportedOperation = P.class("UnsupportedOperation",{P.builtins.OSError,P.builtins.ValueError},{})
   local function method(name, min, max, body)
@@ -18,6 +18,10 @@ function M.install(P)
       if #kw > 0 or #args < min+1 or #args > max+1 then fail("TypeError") end
       local obj = args[1]
       local s = type(obj) == "table" and obj.stream
+      if s and s.uninitialized then
+        if name == "close" then return N end
+        fail("ValueError", "I/O operation on uninitialized object")
+      end
       if not s then fail("TypeError") end
       if s.closed and name ~= "close" and name ~= "__exit__" then fail("ValueError", "I/O operation on closed file") end
       return body(s, table.unpack(args, 2))
@@ -59,9 +63,13 @@ function M.install(P)
     local last
     if s.plain then last = buf:find("\n", first, true)
     else last = buf:find("[\r\n\128-\255]", first) end
-    if last and buf:byte(last) == 10 then
+    if last and (s.plain or buf:byte(last) == 10) then
       s.at = last + 1
-      return buf:sub(first, last)
+      local line = buf:sub(first, last)
+      -- Both searches rule out non-ASCII bytes through the LF.
+      -- Keep one bounded hint for subsequent string operations.
+      if #line <= 8192 then P.ascii_line = line end
+      return line
     end
   end
 
@@ -98,6 +106,18 @@ function M.install(P)
       if not fill(1) then return "" end
       local raw = buffered_line(s)
       if raw then return raw end
+      -- A plain buffer with no LF contributes its entire unread suffix.
+      -- Join once, even for lines spanning many refills.
+      while s.plain do
+        out[#out+1] = s.buf:sub(s.at)
+        s.at = #s.buf + 1
+        if not fill(1) then return table.concat(out) end
+        raw = buffered_line(s)
+        if raw then
+          out[#out+1] = raw
+          return table.concat(out)
+        end
+      end
     end
     while left ~= 0 and fill(1) do
       local b = s.buf:byte(s.at)
@@ -163,7 +183,7 @@ function M.install(P)
   function P.buffered_next(obj)
     local s = obj.stream
     if s and not s.closed and s.readable and not s.newline and not s.binary
-      and P.special_raw(obj, "__next__") == stream_next then
+      and P.has_next_slot(obj, stream_next) then
       return buffered_line(s)
     end
   end
@@ -228,6 +248,8 @@ function M.install(P)
   for _,cls in ipairs({P.StringIO,P.BytesIO}) do cls.namespace.getvalue = ns.getvalue end
   ns.getvalue = nil
 
+  P.BufferedReader = P.class("BufferedReader",{P.Binary},{__module__="_io"})
+  P.BufferedWriter = P.class("BufferedWriter",{P.Binary},{__module__="_io"})
   local function standard(fd,name)
     local s = {fd=fd,name="<"..name..">", mode=fd==0 and "r" or "w", readable=fd==0, writable=fd~=0}
     function s.pull()
@@ -239,7 +261,14 @@ function M.install(P)
       if fd == 1 then return P.write(text) end
       if not vp.write(fd,text) then fail("OSError") end
     end
-    return P.stream(s)
+    local obj = P.stream(s)
+    local raw = {fd=fd,name=s.name,mode=s.mode.."b",binary=true,readable=s.readable,writable=s.writable}
+    raw.pull = s.pull
+    raw.push = fd == 1 and P.sink or s.push
+    local buffer = P.stream(raw,fd == 0 and P.BufferedReader or P.BufferedWriter)
+    obj.attrs.buffer = buffer
+    function s.close() close(raw) end
+    return obj
   end
   P.stdin, P.stdout, P.stderr = standard(0,"stdin"), standard(1,"stdout"), standard(2,"stderr")
 end

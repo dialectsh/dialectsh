@@ -183,12 +183,14 @@ function M.install(P)
     if #kw ~= 0 or (n and #args ~= n) then fail("TypeError") end
   end
   local function disjoint(obj, args, kw)
+    if #kw ~= 0 then fail("TypeError", "isdisjoint() takes no keyword arguments") end
     check(args, kw, 1)
     local other = args[1]
+    if concrete(obj) and obj == P.payload(other) then return obj.n == 0 end
     if setlike(other) and P.length(obj) < P.length(other) then obj, other = other, obj end
     for item in P.iter(other) do
       if concrete(obj) then
-        if P.has(obj, item) then return false end
+        if P.lookup(obj, item, concrete(other) and other or nil) ~= nil then return false end
       elseif P.contains(obj, item) then
         return false
       end
@@ -206,8 +208,10 @@ function M.install(P)
     end
     for name, op in pairs({issubset="LtE", issuperset="GtE"}) do
       group[name] = function(obj, args, kw)
+        if #kw ~= 0 then fail("TypeError", name.."() takes no keyword arguments") end
         check(args, kw, 1)
         local other = args[1]
+        if concrete(P.payload(other)) then other = P.payload(other) end
         if concrete(other) then return P.set_compare(op, obj, other) end
         if op == "LtE" then return intersection(obj, other).n == obj.n end
         for value in P.iter(other) do
@@ -221,7 +225,10 @@ function M.install(P)
         check(args, kw, op == "BitXor" and 1 or nil)
         if #args == 0 then return frozen and obj or copy(obj, false) end
         local result = obj
-        for _, other in ipairs(args) do result = combine(op, result, other, frozen) end
+        for _, other in ipairs(args) do
+          if concrete(P.payload(other)) then other = P.payload(other) end
+          result = combine(op, result, other, frozen)
+        end
         return result
       end
       if not frozen then

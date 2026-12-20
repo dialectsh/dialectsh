@@ -35,10 +35,12 @@ return function(P,G)
       return P.call(G.partial,all,kw)
     end
     if obj~=N then return with_receiver(obj) end
-    return P.native(function(values,keys)
+    local method=P.native(function(values,keys)
       if #values==0 then P.fail("TypeError") end
       return P.call(with_receiver(table.remove(values,1)),values,keys)
     end)
+    method.partial_method=t
+    return method
   end)
   local sd={}
   G.singledispatchmethod=H.class("singledispatchmethod",sd)

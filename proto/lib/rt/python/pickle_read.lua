@@ -10,9 +10,7 @@ local function reader(P,H,reg,fail)
     if type(module)~="string" or type(name)~="string" then fail("STACK_GLOBAL requires str") end
     if compat then
       if module == "exceptions" then module="builtins" end
-      if module == "__builtin__" and name == "xrange" then return B.range end
-      if module == "__builtin__" then module = "builtins" end
-      if module == "copy_reg" then module = "copyreg" end
+      module,name=R.need("python/mod/_compat_pickle").translate(P,module,name,false)
     end
     if module == "_codecs" and name == "encode" then
       return P.native(function(a) return H.method(a[1],"encode",a[2]) end)

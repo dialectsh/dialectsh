@@ -257,24 +257,38 @@ function M.install(P)
     end
     for _, pair in ipairs(pending) do
       local key, value = pair[1], pair[2]
-      local callback = slot(value, "__set_name__")
-      if callback ~= MISSING then
-        local ok, err = pcall(P.call, bind(callback, value, value.cls or value.meta), {cls, key}, {})
-        if not ok then
-          if P.is_exception(err) then
-            local note = "Error calling __set_name__ on '" .. P.typeof(value).name ..
-              "' instance '" .. key .. "' in '" .. cls.name .. "'"
-            pcall(P.call, B.BaseException.namespace.add_note, {err, note}, {})
-          end
-          error(err, 0)
-        end
-      end
+      P.set_descriptor_name(cls, key, value)
     end
     return cls
   end
 
+  function P.has_next_slot(obj, expected)
+    local cls = obj.cls
+    if cls.epoch == epoch then
+      local entry = cls.cache.__next__
+      if entry ~= nil then return entry == expected end
+    end
+    return lookup(cls, "__next__") == expected
+  end
+
+  function P.set_descriptor_name(cls, key, value)
+    local callback = slot(value, "__set_name__")
+    if callback ~= MISSING then
+      local ok, err = pcall(P.call, bind(callback, value, value.cls or value.meta), {cls, key}, {})
+      if not ok then
+        if P.is_exception(err) then
+          local note = "Error calling __set_name__ on '" .. P.typeof(value).name ..
+            "' instance '" .. key .. "' in '" .. cls.name .. "'"
+          pcall(P.call, B.BaseException.namespace.add_note, {err, note}, {})
+        end
+        error(err, 0)
+      end
+    end
+  end
+
   function P.special_raw(obj, name)
-    if kind(obj) == "class" and obj.meta and obj.meta ~= B.type then
+    local tag = kind(obj)
+    if tag == "class" and obj.meta and obj.meta ~= B.type then
       -- Only custom metaclass and mixin slots participate here. The default
       -- type and object slots implement ordinary class operations below.
       for _, base in ipairs(obj.meta.mro) do
@@ -285,13 +299,22 @@ function M.install(P)
       end
       return nil
     end
-    if kind(obj) ~= "instance" then return nil end
+    if tag ~= "instance" then return nil end
     local method = lookup(obj.cls, name)
     if method ~= MISSING then return method end
   end
 
-  function P.special(obj, name)
-    local method = P.special_raw(obj, name)
+  function P.special(obj, name, split)
+    local method
+    if split and type(obj) == "table" and obj.tag == "instance" then
+      method = lookup(obj.cls, name)
+      if method == MISSING then return end
+    else
+      method = P.special_raw(obj, name)
+    end
+    if split and type(method) == "table" and method.tag == "function" and obj ~= N then
+      return method, obj
+    end
     if method ~= nil then return bind(method, obj, obj.cls or obj.meta) end
   end
 
@@ -310,7 +333,7 @@ function M.install(P)
     local own = obj.attrs[name]
     if own == nil then own = P.read_attribute(obj, name) end
     if own ~= nil then return own end
-    if value == MISSING then fail("AttributeError", name) end
+    if value == MISSING then P.missing_field(obj, name) end
     return bind(P.named_descriptor(value, name), obj, obj.cls)
   end
 
@@ -448,43 +471,77 @@ function M.install(P)
       return bind(P.named_descriptor(value, name), N, obj)
     end
     if entry ~= MISSING then return bind(entry, obj, meta) end
-    fail("AttributeError", name)
+    P.missing_field(obj, name)
   end
 
   -- Compare against the original descriptors, even if object is later edited.
   local default_get, default_set, default_delete
 
+  -- A current read epoch validates both hooks and the MRO cache.
+  -- nil asks the caller to dispatch normally. MISSING is a cached miss.
+  local function ordinary_entry(cls, name)
+    if cls.read_epoch ~= epoch then
+      if lookup(cls, "__getattribute__") ~= default_get or lookup(cls, "__getattr__") ~= MISSING then
+        return nil
+      end
+      cls.read_epoch = epoch
+    end
+    local entry = cls.cache[name]
+    if entry == nil then return lookup(cls, name) end
+    return entry
+  end
+
   -- Resolve before evaluating arguments. Only a plain function with
   -- no instance override can be split into function and receiver.
   function P.load_method(obj, name)
-    if type(obj) == "string" then
-      local method = P.method_tables.string[name]
+    local tag = type(obj)
+    if tag == "table" then tag = obj.tag end
+    -- These built-in values have no instance dictionary to shadow a method.
+    if tag == "string" or tag == "list" or tag == "dict" or tag == "tuple" or tag == "set" then
+      local method = P.method_tables[tag][name]
       if method then return method, obj end
     end
-    if type(obj) == "table" and obj.tag == "instance" and not obj.attributes and obj.attrs[name] == nil then
-      local cls = obj.cls
-      if lookup(cls, "__getattribute__") == default_get and lookup(cls, "__getattr__") == MISSING then
-        local fn = lookup(cls, name)
-        if type(fn) == "table" and fn.tag == "function" then return fn, obj end
-      end
+    if tag == "instance" and not obj.attributes and obj.attrs[name] == nil then
+      local fn = ordinary_entry(obj.cls, name)
+      if type(fn) == "table" and fn.tag == "function" then return fn, obj end
     end
     return (P.attr(obj, name))
   end
 
-  -- Only generated dot access supplies an exact string here. A missing
-  -- class entry rules out data descriptors, including slot descriptors.
+  -- Unboxed class constants cannot be descriptors. Always consult the
+  -- live instance dictionary first, even for an inherited constant.
+  local constants_key = {}
   function P.load_field(obj, name)
-    if type(obj) == "table" and obj.tag == "instance" and name ~= "__class__" then
-      local cls = obj.cls
-      if lookup(cls, name) == MISSING and lookup(cls, "__getattribute__") == default_get
-        and lookup(cls, "__getattr__") == MISSING then
-        local value = obj.attrs[name]
-        if value ~= nil then return value end
-        local attrs = obj.attributes
-        if attrs and attrs.tag == "dict" then
-          value = P.read_name(attrs, name)
-          if value == nil then fail("AttributeError", name) end
-          return value
+    if type(obj) == "table" then
+      -- Only plain type with no competing metaclass entry can use the class constant directly.
+      if obj.tag == "class" and obj.meta == B.type then
+        local constants = obj.epoch == epoch and obj.cache[constants_key]
+        if constants and constants[name] ~= nil then return constants[name] end
+        if name:sub(1, 2) ~= "__" and lookup(B.type, name) == MISSING then
+          local entry = lookup(obj, name)
+          if type(entry) ~= "table" then
+            if not constants then
+              constants = {}
+              obj.cache[constants_key] = constants
+            end
+            constants[name] = entry
+            return entry
+          end
+        end
+      elseif obj.tag == "instance" and name ~= "__class__" then
+        local entry = ordinary_entry(obj.cls, name)
+        if entry == MISSING or (entry ~= nil and type(entry) ~= "table") then
+          local value = obj.attrs[name]
+          if value ~= nil then return value end
+          local attrs = obj.attributes
+          if attrs and attrs.tag ~= "dict" then return P.attr(obj, name) end
+          if attrs then
+            if attrs.hashes then value = P.lookup(attrs, name)
+            else value = attrs.data[name] end
+          end
+          if value ~= nil then return value end
+          if entry ~= MISSING then return entry end
+          if attrs then P.missing_field(obj, name) end
         end
       end
     end
@@ -494,6 +551,7 @@ function M.install(P)
   function P.object_attr(obj, name)
     local t = kind(obj)
     if t == "instance" or t == "class" then
+      -- During bootstrap default_get may still be unset. Once installed, both hooks must be ordinary.
       if t == "instance" and default_get and lookup(obj.cls, "__getattribute__") == default_get
         and lookup(obj.cls, "__getattr__") == MISSING then
         return instance_attr(obj, name)
@@ -525,7 +583,7 @@ function M.install(P)
       local args = value == nil and {obj} or {obj, value}
       P.call(bind(setter, descriptor, descriptor.cls or descriptor.meta), args, {})
     else
-      if not obj.cls.has_dict then fail("AttributeError", name) end
+      if not obj.cls.has_dict then P.missing_field(obj, name) end
       P.write_attribute(obj, name, value)
     end
     return N
@@ -625,7 +683,11 @@ function M.install(P)
     if type(obj) == "table" and obj.tag == "instance" and name ~= "__class__" then
       local cls = obj.cls
       if cls.has_dict and lookup(cls, name) == MISSING and lookup(cls, "__setattr__") == default_set then
-        local attrs = obj.attributes or P.attribute_dict(obj)
+        local attrs = obj.attributes
+        if not attrs then
+          obj.attributes = {tag="dict", data={[name]=value}, keys={name}, n=1}
+          return
+        end
         if attrs.tag == "dict" then return P.store_name(attrs, name, value) end
       end
     end
@@ -642,16 +704,29 @@ function M.install(P)
   end
 
   local default_new
-  function P.construct(cls, a, b)
-    if not cls.constructor and cls.meta == B.type and not cls.layout
-      and lookup(cls, "__new__") == default_new and Object.namespace.__new__ == default_new
-      and not in_mro(cls, B.type) then
+  local initializer_key = {}
+  local function plain_initializer(cls)
+    if cls.epoch == epoch and cls.cache[initializer_key] then return cls.cache[initializer_key] end
+    if lookup(cls, "__new__") == default_new and Object.namespace.__new__ == default_new and not in_mro(cls, B.type) then
       local init = lookup(cls, "__init__")
       if type(init) == "table" and init.tag == "function" and init ~= Object.namespace.__init__ then
+        cls.cache[initializer_key] = init
+        return init
+      end
+    end
+  end
+
+  function P.construct(cls, a, b)
+    if not cls.constructor and cls.meta == B.type and not cls.layout then
+      local init = plain_initializer(cls)
+      if init then
         local obj = instance(cls)
         if P.positional(init, obj, a, b) ~= N then fail("TypeError", "__init__ must return None") end
         return obj
       end
+    elseif cls.builtin_exception and not cls.constructor and not cls.meta
+      and lookup(cls, "__new__") == P.exception_new and lookup(cls, "__init__") == P.exception_init then
+      return P.make_exception(cls, {a, b})
     end
     return P.object_call(cls, {a, b}, {})
   end
@@ -910,6 +985,11 @@ function M.install(P)
     local init = checked_method(2, function(obj, callable)
       if not P.isinstance(obj, class()) then fail("TypeError") end
       obj.callable = callable
+      if not P.attr then return N end
+      for _, key in ipairs({"__module__", "__name__", "__qualname__", "__doc__", "__annotations__", "__type_params__"}) do
+        local value = P.optional_attr(callable, key)
+        if value ~= nil then P.setattr(obj, key, value) end
+      end
       return N
     end)
     return new, init
@@ -944,6 +1024,7 @@ function M.install(P)
       return bound(obj.callable, owner)
     end),
   })
+  StaticMethod.has_dict, ClassMethod.has_dict = true, true
   P.builtins.staticmethod = StaticMethod
   P.builtins.classmethod = ClassMethod
 

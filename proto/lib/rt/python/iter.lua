@@ -131,10 +131,15 @@ function M.install(P)
       if left == 0 then return nil end
       local value = current
       left = I.sub(left, 1)
-      if left ~= 0 then current = I.add(value, obj.step) end
+      current = I.add(value, obj.step)
       return value
     end)
     result.remaining = function() return left end
+    result.reduce = function()
+      local stop = I.add(current,I.mul(left,obj.step))
+      local rest = P.call(P.builtins.range,{current,stop,obj.step},{})
+      return P.tuple({P.builtins.iter,P.tuple({rest}),P.none})
+    end
     return result
   end
 
@@ -175,7 +180,7 @@ function M.install(P)
     if tag == "dict" then return dict_iterator(obj) end
     if tag == "range" then return range_iterator(obj) end
     if tag == "list" or tag == "tuple" or tag == "set" or tag == "frozenset" then
-      local i, size = 0, obj.n
+      local i, size, exhausted = 0, obj.n, false
       local result = iterator_until_exhausted(function()
         if tag == "set" or tag == "frozenset" then
           if size ~= obj.n then
@@ -185,24 +190,56 @@ function M.install(P)
           i = i + 1
           return obj.keys[i]
         end
-        if i >= obj.n then return nil end
+        if i >= obj.n then
+          exhausted = true
+          return nil
+        end
         i = i + 1
         return obj.data[i]
       end)
+      if tag == "list" or tag == "tuple" then
+        result.setstate = function(position)
+          position = P.index(position)
+          if not exhausted then i = math.max(0,math.min(position,obj.n)) end
+          return P.none
+        end
+        result.reduce = function()
+          local source = exhausted and P.list({}) or obj
+          return P.tuple({P.builtins.iter,P.tuple({source}),not exhausted and i or nil})
+        end
+      end
       result.remaining = function() return math.max(0,obj.n-i) end
       return result
     end
     if P.byte_kind(tag) then return byte_iterator(obj, tag) end
     if type(obj) == "string" then
-      local offset = 1
-      return iterator_until_exhausted(function()
-        if offset > #obj then return nil end
+      local offset, index, exhausted = 1, 0, false
+      local result = iterator_until_exhausted(function()
+        if offset > #obj then
+          exhausted = true
+          return nil
+        end
+        index = index + 1
         local first = offset
         offset = utf8.offset(obj, 2, offset) or (#obj + 1)
         return obj:sub(first, offset - 1)
       end)
+      result.setstate = function(position)
+        position = P.index(position)
+        if not exhausted then
+          index = math.max(0, math.min(position, utf8.len(obj,1,-1,true)))
+          offset = utf8.offset(obj,index + 1)
+        end
+        return P.none
+      end
+      result.reduce = function()
+        local source = exhausted and "" or obj
+        return P.tuple({P.builtins.iter,P.tuple({source}),not exhausted and index or nil})
+      end
+      return result
     end
     local method = P.special(obj, "__iter__")
+    if method==P.none then fail("TypeError","object is not iterable") end
     if method then
       local returned = P.call(method, {}, {})
       if not P.has_next(returned) then fail("TypeError", "iter() returned non-iterator") end
@@ -213,6 +250,21 @@ function M.install(P)
   end
 
   P.iter_object, P.next_method = iter_object, next_method
+
+  -- Lua keeps the previous value in its hidden control variable. For
+  -- either direction, a wrapped sum cannot be a valid successor.
+  local function range_next(obj, previous)
+    if previous == nil then
+      if obj.n > 0 then return obj.start end
+      return nil
+    end
+    local value = previous + obj.step
+    if obj.step > 0 then
+      if value > previous and value < obj.stop then return value end
+    elseif value < previous and value > obj.stop then
+      return value
+    end
+  end
 
   -- A for statement cannot expose its private iterator. Keep the
   -- sequence live so list growth and shrinkage affect the next step.
@@ -228,16 +280,7 @@ function M.install(P)
     end
     if tag == "range" and math.type(obj.start) == "integer" and math.type(obj.stop) == "integer"
       and math.type(obj.step) == "integer" and math.type(obj.n) == "integer" then
-      -- Every yielded value lies between the endpoints. Never compute
-      -- the value past the last one, which could overflow.
-      local current, left, step = obj.start, obj.n, obj.step
-      return function()
-        if left == 0 then return nil end
-        local value = current
-        left = left - 1
-        if left > 0 then current = current + step end
-        return value
-      end
+      return range_next, obj
     end
     -- Only a direct generator function call guarantees a fresh driver.
     -- A wrapper such as iter(g) may return a borrowed generator.
@@ -283,6 +326,18 @@ function M.install(P)
   end
 
   function P.iterator_attr(obj, name)
+    if name == "__reduce__" and obj.reduce then
+      return P.native(function(args, keywords)
+        positional(args, keywords, 0, 0)
+        return obj.reduce()
+      end)
+    end
+    if name == "__setstate__" and obj.setstate then
+      return P.native(function(args, keywords)
+        positional(args, keywords, 1, 1)
+        return obj.setstate(args[1])
+      end)
+    end
     if name == "__length_hint__" and obj.length_hint then
       return P.native(function(args, keywords)
         positional(args, keywords, 0, 0)
@@ -451,10 +506,13 @@ function M.install(P)
 
   -- Preserve StopIteration arguments for explicit next(). Only the
   -- outer consumer should turn the exception into an end marker.
-  local function forwarding_step(obj)
-    local source = iter_object(obj)
+  local function source_step(source)
     if kind(source) == "iterator" then return source.step end
     return function() return advance(source) end
+  end
+
+  local function forwarding_step(obj)
+    return source_step(iter_object(obj))
   end
 
   local enumerate_slots = {iterable = 1, start = 2}
@@ -620,7 +678,12 @@ function M.install(P)
     if tag ~= "list" and tag ~= "tuple" and tag ~= "range" and type(obj) ~= "string"
       and not P.byte_kind(tag)
       and not P.special(obj, "__getitem__") then fail("TypeError", "object is not reversible") end
-    local i = tag == "range" and obj.n or P.length(obj)
+    if tag == "range" then
+      local stop = I.sub(obj.start,obj.step)
+      local start = I.add(stop,I.mul(obj.n,obj.step))
+      return range_iterator({start=start,step=I.neg(obj.step),n=obj.n})
+    end
+    local i = P.length(obj)
     return iterator_until_exhausted(function()
       if i == 0 then return nil end
       i = I.sub(i, 1)
@@ -634,11 +697,17 @@ function M.install(P)
 
   P.builtins.map = P.native(function(args, keywords)
     positional(args, keywords, 2, math.maxinteger)
-    local fn, sources = args[1], iterators(args, 2)
-    return iterator_until_exhausted(function()
+    local fn, sources, inputs = args[1], {}, {args[1]}
+    for i = 2, #args do
+      inputs[i] = iter_object(args[i])
+      sources[i-1] = source_step(inputs[i])
+    end
+    local result = iterator_until_exhausted(function()
       local row = next_row(sources, false)
       if row then return P.call(fn, row, {}) end
     end, P.builtins.map)
+    result.reduce = function() return P.tuple({P.builtins.map,P.tuple(inputs)}) end
+    return result
   end)
 
   P.builtins.filter = P.native(function(args, keywords)

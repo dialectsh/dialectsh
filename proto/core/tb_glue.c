@@ -81,8 +81,10 @@ struct dirent *vp_tbreaddir(DIR *d) {
     toys.exitval = 128 + s;
     xexit();
   }
-  return (readdir)(d);
+#undef readdir
+  return readdir(d); /* the C library's (tbshim.h renames readdir to this function) */
 }
+#define readdir vp_tbreaddir
 int xwaitpid(pid_t id) {
   return vp_waitid(id);
 }

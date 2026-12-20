@@ -1,4 +1,5 @@
 -- SPDX-License-Identifier: MIT
+local cjk=R.need("python/cjk_names")
 local unit=R.need("python/codecs").unit
 local signature="\239\187\191"
 
@@ -41,12 +42,14 @@ end
 
 -- The flag accompanies the pending bytes in getstate. For wide codecs
 -- 2 means awaiting a BOM, 1 big endian and 0 little endian.
-local function initial(name)
+local function initial(name,enc)
+  if name=="iso2022_jp" then return enc and 0x424200 or 0x424242 end
   if name=="utf-16" or name=="utf-32" then return 2 end
   return name=="utf-8-sig" and 1 or 0
 end
 
 local function decode(P,name,raw,errors,final,state)
+  if cjk[name] then return R.need("python/cjk").decode(P,name,raw,errors,final,state) end
   local skip=0
   if name=="utf-8-sig" then
     if state==1 then
@@ -89,7 +92,7 @@ return function(P,G)
     local empty=enc and "" or P.bytes("")
     local function reset(a)
       a[1].attrs.buffer=empty
-      a[1].flag=initial(a[1].codec)
+      a[1].flag=initial(a[1].codec,enc)
       return N
     end
     local base={
@@ -145,22 +148,28 @@ return function(P,G)
 
   local function classes(name)
     local module="encodings."..(name=="iso8859-1" and "latin_1" or name:gsub("-","_"))
-    local function init(a,k)
+    local function init(a,k,enc)
       local self=a[1]
-      self.codec,self.flag=name,initial(name)
+      self.codec,self.flag=name,initial(name,enc)
       self.attrs.errors=a[2] or H.options(k).errors or "strict"
       self.attrs.buffer=P.bytes("")
       return N
     end
     local encoder=P.class("IncrementalEncoder",{G.IncrementalEncoder},{
       __module__=module,
-      __init__=method(init),
+      __init__=method(function(a,k) return init(a,k,true) end),
       encode=method(function(a,k)
         local self=a[1]
         local codec=name
         if self.flag==0 and initial(name)>0 then codec=name=="utf-8-sig" and "utf-8" or name.."-le" end
         local input=a[2] or H.options(k).input
         if type(input)~="string" then P.fail("TypeError") end
+        if name=="iso2022_jp" then
+          local final=P.truth(a[3] or H.options(k).final or false)
+          local raw,state=R.need("python/cjk").encode(P,name,input,self.attrs.errors,final,self.flag)
+          self.flag=state
+          return P.bytes(raw)
+        end
         local raw=P.codec.encode(input,codec,self.attrs.errors)
         self.flag=0
         return P.bytes(raw)
@@ -177,7 +186,7 @@ return function(P,G)
         end)
       })
     end
-    local simple=name=="ascii" or name=="iso8859-1" or name:match("^cp") or name=="punycode"
+    local simple=name=="ascii" or name=="iso8859-1" or name:match("^cp") and not cjk[name] or name=="punycode"
     local parent=simple and G.IncrementalDecoder or G.BufferedIncrementalDecoder
     local decoder=P.class("IncrementalDecoder",{parent},{
       __module__=module,
