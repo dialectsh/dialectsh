@@ -1,0 +1,3 @@
+-- SPDX-License-Identifier: MIT
+local R = ...
+return {run=R.need("diff")}

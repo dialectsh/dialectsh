@@ -21,6 +21,7 @@ return function(M)
     if spec.usage then return "Usage: " .. spec.usage end
     local t = {"Usage: " .. progname(spec)} if #spec.opts > 0 then t[#t + 1] = "[options]" else t[#t + 1] = "[-h]" end
     for _, d in ipairs(spec.pos) do t[#t + 1] = d.opt and "[" .. d.meta .. "]" or d.meta .. (d.many and "..." or "") end
+    if spec.tasks then t[#t + 1] = "[TASK...]" end
     return concat(t, " ") end
   -- text wrapped to the width, the lines after the first indented by ind
   local function wrap(text, ind, first)
@@ -35,8 +36,14 @@ return function(M)
   -- a file option or argument is a File (spec/16 §6.5); its default may be text or a File
   local function asfile(v) if v == nil then return nil end return M.ext("dfile").make(v) end
   local function isfile(v) local e = M.EXT.dfile return e ~= nil and getmetatable(v) == e.FILE end
+  local function filedefault(d, v)
+    local ok, f = pcall(asfile, v)
+    if ok then return f end
+    if type(f) ~= "string" or not d.line then error(f, 0) end
+    M.failat(d.line, "cli: the default of " .. optname(d) .. ": " .. M.errval(f).v.message)
+  end
   local function default(d)
-    if not d.lazy then if d.t == "file" then return asfile(d.def) end return d.def end
+    if not d.lazy then if d.t == "file" then return filedefault(d, d.def) end return d.def end
     local v, t, ok = d.def(), d.t
     if v == nil then ok = t ~= "bool"
     elseif t == "int" then ok = M.isint(v) and (not d.lo or (v >= d.lo and v <= d.hi))
@@ -45,10 +52,14 @@ return function(M)
     elseif t == "choice" then ok = false for _, x in ipairs(d.ch) do if x == v then ok = true end end
     elseif t == "file" then ok = type(v) == "string" and v ~= "" or isfile(v)
     else ok = type(v) == "string" end
-    if not ok then fail("cli: the default of " .. optname(d) .. " is " .. (v == nil and "null" or kind(v) .. " (" .. str(v) .. ")") .. ", not " ..
+    if not ok then
+      local msg = "cli: the default of " .. optname(d) .. " is " .. (v == nil and "null" or kind(v) .. " (" .. str(v) .. ")") .. ", not " ..
       (t == "int" and (d.lo and "an Int from " .. d.lo .. " to " .. d.hi or "an Int") or t == "number" and "a number" or t == "bool" and "true or false" or
-       t == "choice" and "one of " .. concat(d.ch, ", ") or t == "file" and "a File or a path" or "a String")) end
-    if t == "file" then return asfile(v) end
+       t == "choice" and "one of " .. concat(d.ch, ", ") or t == "file" and "a File or a path" or "a String")
+      if d.line then M.failat(d.line, msg) end
+      fail(msg)
+    end
+    if t == "file" then return filedefault(d, v) end
     return v end
   local function shown(v) if type(v) == "boolean" then return tostring(v) end return str(v) end
   local function extra(d)
@@ -104,6 +115,13 @@ return function(M)
     return v end
   -- prefix: a task script's top-level cli; the options end at the first other word or --, which with the words after
   -- it are returned for the task runner
+  -- a task script's --help: the options' help is printed here, and this word tells the task runner to list the
+  -- tasks after it (a NUL byte: no command-line word holds one)
+  local function helptasks()
+    local l = M.newlist()
+    l.n, l[1] = 1, "\0help"
+    return l
+  end
   local function run(spec, argv, print, eprint, exit, prefix)
     if not M.islist(argv) then fail("cli(args) takes a list of strings (the script's args), not " .. kind(argv)) end
     if prefix and #spec.pos > 0 then
@@ -138,13 +156,14 @@ return function(M)
     local only = false
     while i <= n do local a = argv[i]
       if type(a) ~= "string" then a = str(a) end
-      if prefix and (a == "--" or a == "-" or sub(a, 1, 1) ~= "-") then
+      if prefix and (a == "--" or a == "-" or sub(a, 1, 1) ~= "-" or a == "--tasks" and not bylong.tasks) then
         rest = M.newlist() for j = i, n do rest.n = rest.n + 1 rest[rest.n] = argv[j] end break end
       if only or a == "-" or sub(a, 1, 1) ~= "-" then pos[#pos + 1] = a
       elseif a == "--" then only = true
       elseif sub(a, 1, 2) == "--" then
         local nm, v = match(a, "^%-%-([^=]+)=(.*)$") nm = nm or sub(a, 3)
         if (nm == "help" or nm == "version" and spec.version) and v then bad("option --" .. nm .. " takes no value") end
+        if nm == "help" and prefix then print(help(spec)) rest = helptasks() break end
         if nm == "help" then print(help(spec)) exit(0) return end
         if nm == "version" and spec.version then print(name .. " " .. spec.version .. "\n") exit(0) return end
         local d = bylong[nm]
@@ -165,6 +184,7 @@ return function(M)
         -- -abc: flags together; -j4 or -j 4: a value
         local k = 2
         while k <= #a do local c = sub(a, k, k)
+          if c == "h" and not byshort.h and prefix then print(help(spec)) rest = helptasks() break end
           if c == "h" and not byshort.h then print(help(spec)) exit(0) return end
           local d = byshort[c]
           if not d then
@@ -183,6 +203,7 @@ return function(M)
               end
             end
             set(d, v, "-" .. c) break end end end
+      if rest then break end
       i = i + 1 end
     -- the defaults of the options not given
     for _, d in ipairs(spec.opts) do if d.hasdef and not given[d.f] then vals[d.f] = default(d) end end

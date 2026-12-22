@@ -120,6 +120,17 @@ function M.install(P)
   end
 
   local function difference(a, b, symmetric)
+    -- Filtering the left keys probes the right hashes. For a much larger
+    -- left side, copying then removing probes in the opposite direction.
+    -- This is observable when key equality is asymmetric.
+    local native = concrete(b) or kind(b) == "dict"
+    if not symmetric and concrete(a) and native and a.n // 4 <= b.n then
+      local kept = P.setof({})
+      for key in P.iter(a) do
+        if P.lookup(b, key, a) == nil then P.insert_known(kept, key, true, a) end
+      end
+      return kept
+    end
     local result = copy(a, false)
     if symmetric and not concrete(b) then b = copy(b, false) end
     local hash_source = concrete(b) and b or nil
@@ -159,13 +170,16 @@ function M.install(P)
   local function replace(obj, result)
     obj.n, obj.keys, obj.data, obj.hashes = result.n, result.keys, result.data, result.hashes
     obj.buckets = result.buckets
+    if P.note_release then P.note_release() end
     obj.version = (obj.version or 0) + 1
   end
 
   local function update(op, obj, other)
+    if op == "Sub" and concrete(P.payload(other)) then other = P.payload(other) end
     if op == "BitOr" then
       insert_all(obj, other)
     elseif op == "Sub" and obj ~= other then
+      if concrete(other) and other.n // 8 > obj.n then other = intersection(obj, other) end
       for item in P.iter(other) do P.pop(obj, item, false, concrete(other) and other or nil) end
     else
       local result = combine(op, obj, other, false)
@@ -225,9 +239,13 @@ function M.install(P)
         check(args, kw, op == "BitXor" and 1 or nil)
         if #args == 0 then return frozen and obj or copy(obj, false) end
         local result = obj
-        for _, other in ipairs(args) do
+        for i, other in ipairs(args) do
           if concrete(P.payload(other)) then other = P.payload(other) end
-          result = combine(op, result, other, frozen)
+          if i > 1 and op == "Sub" then
+            update(op, result, other)
+          else
+            result = combine(op, result, other, frozen)
+          end
         end
         return result
       end
@@ -262,6 +280,17 @@ function M.install(P)
     group.pop = function(obj, args, kw)
       check(args, kw, 0)
       if obj.n == 0 then fail("KeyError", "pop from an empty set") end
+      -- Start at the first occupied slot. Reverse the dense keys once
+      -- per drain so repeated pops can remove from the tail in O(1).
+      if not obj.draining then
+        local keys=obj.keys
+        for i=1,obj.n//2 do
+          local j=obj.n+1-i
+          keys[i],keys[j]=keys[j],keys[i]
+        end
+        obj.draining=true
+      end
+      if obj.n==1 then obj.draining=nil end
       return P.dict_popitem(obj).data[1]
     end
   end
@@ -301,7 +330,13 @@ function M.install(P)
       simple(base, "__len__", 0, P.length)
       simple(base, "__iter__", 0, P.iter_object)
       simple(base, "__contains__", 1, P.set_contains)
-      simple(base, "__repr__", 0, P.repr).storage_repr = true
+      ns.__repr__=P.native_method(function(args,kw)
+        check(args,kw,1)
+        local raw=unwrap(base,args[1])
+        if raw~=args[1] then return P.set_subclass_repr(args[1]) end
+        return P.repr(raw)
+      end)
+      ns.__repr__.storage_repr=true
       for op, key in pairs({Eq="eq", NotEq="ne", Lt="lt", LtE="le", Gt="gt", GtE="ge"}) do
         simple(base, "__" .. key .. "__", 1, function(x, y) return P.set_compare(op, x, y) end)
       end

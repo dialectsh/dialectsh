@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: MIT
 // acct.h - memory accounts: what untrusted code, or code under a policy, may hold besides the main Lua state. MIT
 // An account has a limit and a count of the bytes charged to it; a charge past the limit is refused. One account,
-// the run account (R.limits.memory, spec/16 §1), is charged for every strand's Lua state, the level-3 shell state
-// while the script runs, the utilities' heap (vp_malloc: toybox, awk), and the C libraries' memory (PCRE2, zstd,
+// the run account (R.limits.memory, spec/16 §1), is charged for every strand's Lua state, the utilities' heap (vp_malloc: toybox, awk), and the C libraries' memory (PCRE2, zstd,
 // zlib, SQLite). An account may have a parent (up) that is charged too: SQLite's own account (R.limits.sqlmemory)
 // lies inside the run account. Trusted code has none: nothing is charged, and the cost is a test for NULL.
 // Threads: counts are atomic, and a block remembers the account it was charged to, so a free on any thread credits
@@ -35,14 +34,25 @@ size_t acct_size(void *p);
 // all the state holds is charged then, and credited by acct_ldetach), or fixed when it is made (acct_newstate(a))
 struct lua_State;
 // budget: what the state's budget tokens hold (vp.membudget, core/vp.c), charged apart from the state itself
-typedef struct AcctL { Acct *a; size_t total; int force; int *gone; long long budget; } AcctL;
+// keep, own: the cushion of a pipeline stage (acct_lkeep) and what is left of it now
+typedef struct AcctL { Acct *a; size_t total; int force; int *gone; long long budget, keep, own; } AcctL;
 void *acct_lalloc(void *ud, void *p, size_t o, size_t n);
 struct lua_State *acct_newstate(Acct *a);
-// the state's AcctL (NULL: not made by acct_newstate). Its allocator may be wrapped (level 3): this does not ask it
+// the state's AcctL (NULL: not made by acct_newstate)
 AcctL *acct_lof(struct lua_State *L);
 // take the state on for account a: 0 when the account cannot hold it (force: charged all the same)
 int acct_lattach(AcctL *s, Acct *a, int force);
 void acct_ldetach(AcctL *s);
+// charge n bytes ahead for what the state will still allocate, in place of the cushion it has (0: give that back):
+// drawn on when the account refuses the state, and filled up again first with what it frees. So a state that has
+// started can always hold n bytes more than what it has left after a collection, whatever other strands take
+// meanwhile. 0: refused (the cushion it had is gone)
+int acct_lkeep(AcctL *s, long long n);
+// from here to acct_ldetach what the state takes is charged but never refused
+static inline void acct_lforce(AcctL *s) {
+  if (s && s->a)
+    s->force = 1;
+}
 // a budget token (vp.membudget, core/vp.c) holding n bytes pushed on L: 1, or 0 when refused (a token holding nothing
 // is pushed, acct_hit names the account). Charged only in a state no account holds; it may collect garbage in L
 int vp_membudget(struct lua_State *L, long long n);

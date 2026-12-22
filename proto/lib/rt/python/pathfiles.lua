@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: MIT
 -- Implement filesystem operations for pathlib.
-local dfs=require("dfs")
+local dfs=R.dfs()
 local paths=R.need("python/pathglob")
 local function install(P,G,H,method,make,derive,ns,os,posix)
   local N=P.none
@@ -53,6 +53,7 @@ local function install(P,G,H,method,make,derive,ns,os,posix)
     return call(os,"chmod",x,a[1])
   end,{mode=2,follow_symlinks=3})
   def("symlink_to",1,2,function(x,a) return call(os,"symlink",a[1],x) end,{target=2,target_is_directory=3})
+  def("hardlink_to",1,1,function(x,a) return call(os,"link",a[1],x) end,{target=2})
   def("readlink",0,0,function(x) return derive(x,call(os,"readlink",x)) end)
   for _,key in ipairs({"rename","replace"}) do
     def(key,1,1,function(x,a)
@@ -111,7 +112,8 @@ local function install(P,G,H,method,make,derive,ns,os,posix)
   end)
   for _,key in ipairs({"glob","rglob"}) do
     def(key,1,1,function(x,a)
-      local pat,b=H.path(a[1])
+      local pat,b=H.path(a[1],true)
+      if pat:find("%z") then P.fail("ValueError","embedded null byte") end
       if b then P.fail("TypeError") end
       if pat:sub(1,1)=="/" then P.fail("NotImplementedError") end
       if key=="rglob" then pat="**/"..pat end

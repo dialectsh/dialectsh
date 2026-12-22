@@ -145,38 +145,102 @@ function M.install(P, G, H, bindOptions, methods, full)
     a[1].attrs.errors=P.list({})
     return N
   end)
-  methods.discover=nativeMethod(function(a,k)
-    local o=bindOptions(a,k,"self start_dir pattern top_level_dir",2)
+  methods._get_module_from_name=nativeMethod(function(a,k)
+    local o=bindOptions(a,k,"self name",2)
+    return P.import_module(o.name,0)
+  end)
+  methods._top_level_dir=N
+  methods._get_name_from_path=nativeMethod(function(a,k)
+    local o=bindOptions(a,k,"self path",2)
+    local path=P.attr(P.import_module("os",0),"path")
+    local rel=method(path,"relpath",o.path,P.attr(o.self,"_top_level_dir"))
+    if rel==".." or rel:match("^%.%./") then P.fail("AssertionError","Path must be within the project") end
+    return (rel:gsub("%.py$",""):gsub("/","."))
+  end)
+  methods._match_path=nativeMethod(function(a,k)
+    local o=bindOptions(a,k,"self path full_path pattern",4)
+    return method(P.import_module("fnmatch",0),"fnmatch",o.path,o.pattern)
+  end)
+  methods._find_tests=nativeMethod(function(a,k)
+    local o=bindOptions(a,k,"self start_dir pattern",3)
     local os=P.import_module("os",0)
     local path=P.attr(os,"path")
-    local pattern=H.optional(o.pattern,"test*.py")
-    if type(pattern)~="string" then P.fail("TypeError") end
-    local start=method(path,"abspath",o.start_dir)
-    local top=o.top_level_dir
-    top=(top==nil or top==N) and start or method(path,"abspath",top)
-    if not method(path,"isdir",start) then P.fail("ImportError","Start directory is not importable: "..start) end
-    local tests={}
-    local function scan(dir,prefix)
+    local loader,tests=o.self,{}
+    loader.loading=loader.loading or {}
+    local function load(file,package)
+      local name=method(loader,"_get_name_from_path",file)
+      if name=="." or loader.loading[name] then return true end
+      local ok,module=pcall(method,loader,"_get_module_from_name",name)
+      if not ok then
+        tests[#tests+1]=failed_import(loader,name,module)
+        return false
+      end
+      local hook=package and H.get(module,"load_tests")~=N
+      local loadTests=P.attr(loader,"loadTestsFromModule")
+      if package then loader.loading[name]=true end
+      local success,result=pcall(P.call,loadTests,{module},{{"pattern",o.pattern}})
+      loader.loading[name]=nil
+      if not success then error(result,0) end
+      tests[#tests+1]=result
+      return not hook
+    end
+    local function scan(dir)
+      if not load(dir,true) then return end
       local files=H.array(method(os,"listdir",dir))
       table.sort(files)
       for _,f in ipairs(files) do
-        local leaf=f:match("^([%a_][%w_]*)%.py$")
         local file=method(path,"join",dir,f)
-        if leaf and method(P.import_module("fnmatch",0),"fnmatch",f,pattern) then
-          local ok,module=pcall(P.import_module,prefix..leaf,0)
-          if ok then
-            tests[#tests+1]=P.call(P.attr(a[1],"loadTestsFromModule"),{module},{{"pattern",pattern}})
-          else
-            tests[#tests+1]=failed_import(a[1],prefix..leaf,module)
+        if method(path,"isfile",file) then
+          if f:match("^[%a_][%w_]*%.py$") and P.truth(method(loader,"_match_path",f,file,o.pattern)) then
+            load(file,false)
           end
-        elseif f:match("^[%a_][%w_]*$") and method(path,"isfile",file.."/__init__.py") then
-          scan(file,prefix..f..".")
+        elseif method(path,"isdir",file) and method(path,"isfile",file.."/__init__.py") then
+          scan(file)
         end
       end
     end
-    if not P.contains(P.path,top) then method(P.path,"insert",0,top) end
-    scan(start,start==top and "" or start:sub(#top+2):gsub("/",".")..".")
-    return suite(a[1],tests)
+    scan(o.start_dir)
+    return call(B.iter,P.list(tests))
+  end)
+  methods.discover=nativeMethod(function(a,k)
+    local o=bindOptions(a,k,"self start_dir pattern top_level_dir",2)
+    local path=P.attr(P.import_module("os",0),"path")
+    local pattern=H.optional(o.pattern,"test*.py")
+    if type(pattern)~="string" then P.fail("TypeError") end
+    local start=method(path,"abspath",o.start_dir)
+    local previous=P.attr(o.self,"_top_level_dir")
+    local top=H.optional(o.top_level_dir,N)
+    if top==N then top=previous end
+    local implicit=top==N
+    top=implicit and start or method(path,"abspath",top)
+    local function set_top(dir)
+      if not P.contains(P.path,dir) then method(P.path,"insert",0,dir) end
+      P.write_attribute(o.self,"_top_level_dir",dir)
+    end
+    set_top(top)
+    local function invalid() P.fail("ImportError","Start directory is not importable: "..P.repr(o.start_dir)) end
+    if method(path,"isdir",start) then
+      if start~=top and not method(path,"isfile",start.."/__init__.py") then invalid() end
+    else
+      local ok,module=pcall(P.import_module,o.start_dir,0)
+      if not ok then
+        if P.is_exception(module) and P.matches(module,B.ImportError) then invalid() end
+        error(module,0)
+      end
+      local file=H.get(module,"__file__")
+      if file==N then P.fail("TypeError","Can not use builtin modules as dotted module names") end
+      start=method(path,"dirname",method(path,"abspath",file))
+      if implicit then
+        method(P.path,"remove",top)
+        top=start
+        if not file:match("/__init__%.py$") then top=method(path,"join",top,".") end
+        for _ in o.start_dir:gmatch("[^.]+") do top=method(path,"dirname",top) end
+        set_top(top)
+      end
+    end
+    local tests=H.array(method(o.self,"_find_tests",start,pattern))
+    P.write_attribute(o.self,"_top_level_dir",previous)
+    return suite(o.self,tests)
   end)
   G.defaultTestLoader=call(G.TestLoader)
 end

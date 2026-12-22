@@ -1,0 +1,4 @@
+True
+(<class 'NoneType'>, <class 'int'>)
+typing.Union[int, float] True
+typing.Union[NoneType, int, str]

@@ -25,6 +25,11 @@ return function(P,G,H)
       a[1].entries=P.dict()
       return P.call(P.attr(a[1],"update"),{a[2]},k)
     end)
+    ns.clear=m(function(a,k)
+      if #a~=1 or #k>0 then P.fail("TypeError") end
+      a[1].entries=P.dict()
+      return N
+    end)
     ns.__len__=m(function(a) return snapshot(a[1]).n end)
     ns.__iter__=m(function(a) return P.iter_object(snapshot(a[1])) end)
     ns.__setitem__=m(function(a)

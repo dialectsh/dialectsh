@@ -6,7 +6,7 @@ local R, vp = R, vp
 local SHELLS = {sh = true, bash = true, dash = true, ash = true, zsh = true, ksh = true}
 local GRACE = 2                                 -- seconds between TERM and KILL
 local TERM, KILL = 15, 9
-local BUILTIN = {} for n in ("[ echo false kill printf pwd test true"):gmatch("%S+") do BUILTIN[n] = true end
+local BUILTIN = {} for n in ("[ echo false history kill printf pwd test true"):gmatch("%S+") do BUILTIN[n] = true end
 P.capture_max = 64 << 20
 
 -- commands that run another one: a '--' ends their own options only, so it covers the next word and no more
@@ -29,7 +29,6 @@ function ErrMT.__tostring(e)
   local t = (e.where and e.where .. ": " or "") .. (e.name and e.name .. ": " or "") .. e.msg
   if e.note then t = t .. "\nnote: " .. e.note end return t end
 local function where()
-  if vp.untrusted() then local w = require("usand").where() if w then return w end end   -- a separate state (level 3); else this one (dsh, level 2)
   local c = ctxs[R.cur] if not c or not c.chunk then return end
   for l = 3, 60 do local i = debug.getinfo(l, "Sl") if not i then return end
     if i.source == c.chunk and i.currentline > 0 then return i.source:sub(2) .. ":" .. i.currentline end end end
@@ -225,7 +224,7 @@ function C:allow(...)
 function C:ignore() self.m.ignore = true return self end
 -- .capture().start(): the job's stdout and stderr go to unlinked files (not pipes: nothing would drain a pipe while the
 -- script does other work), read by job.text(), lines(), result()
--- a policy session (levels 2 and 3): the spool files are the runtime's, outside the policy and unbounded until read (no per-launch RLIMIT_FSIZE yet)
+-- a policy session: the spool files are the runtime's, outside the policy and unbounded until read (no per-launch RLIMIT_FSIZE yet)
 function C:capture()
   if vp.untrusted() then
     bad(".capture() is not available to an untrusted script yet (its files would grow outside the policy); read the output as it comes: for (line in run { … }), or wait for it: run { … }.result()")
@@ -371,14 +370,16 @@ local function prepare(self)
       -- a name no command has (%s after --format=%h|%s): most likely it followed a '|' meant as text (blind test 198)
       local cut = cmd:find("^[^%w_./~%[]") and " (a '|', ';' or '&' in a word ends the command: quote the word that holds it, as 'a|b')" or ""
       no(cmd:find("/", 1, true) and not there and "No such file" or "not found" .. cut, 127)
-    elseif kind == "special" or (kind == "builtin" and not BUILTIN[cmd]) then no("is not a command here", 127)
+    elseif kind == "special" or (kind == "builtin" and not BUILTIN[cmd]) then
+      -- (a value or a pattern in the command word: the compiler's E19 sees only literal names)
+      no("is a sh builtin, not a program, so run { } cannot start it; for sh's own commands write a sh { } block", 127)
     elseif isdir then no("is a directory", 126)
     elseif not execok then no("Permission denied", 126) end
   end
   return o end
 
 -- body of a stage strand
-M.STAGE = R.worker("local S,a=... return R.need('sh').stage(S,a)", {"sh"})
+M.STAGE = R.worker("local S,a=... return R.need('sh').stage(S,a)", {"sh", "tbopts"})
 function M.stage(S, a)
   if a.cwd then local ok, e = vp.chdir(a.cwd) if not ok then S.st = 1 return {lfail = "cwd: " .. a.cwd .. ": " .. tostring(e), code = 1} end
     S.cwd = vp.getcwd() S.vars.PWD = {v = S.cwd, x = true} end
@@ -933,9 +934,8 @@ end
 -- call traces (spec/10-dsh.md "Call traces") ------------------------------------
 -- A trace is {e = the error, fr = frames}, innermost first: {line, line defined, parameters ("v": a lambda's vararg),
 -- function id, top level, the first parameter's name}, {gap = true} where calls are left out, or {sep = line, never =
--- bool} after the frames of an async task the error came through (where it started; never awaited). Level 2 reads this
--- state's frames (M.capture, from dshcore's traced), level 3 the C side reads the script's state (M.settrace, from
--- lib/rt/dsh3.lua); both keep the same rows (core/mod_usand.c trace())
+-- bool} after the frames of an async task the error came through (where it started; never awaited). M.capture
+-- reads this state's frames (from dshcore's traced)
 -- the levels read at the inner and at the outer end of a deep stack; of each stack after the first; the most rows
 local TRIN, TROUT, TSIN, TSOUT, TRMAX = 100, 40, 20, 10, 240
 -- capture(e, flags, [thread, line]...): the stacks of the tasks e came through (a thread that failed in its own code, or
@@ -973,7 +973,6 @@ function M.capture(e, fl, ...)
   c.trace = {e = e, fr = fr}
   -- flag 4: the trace is a task's part, kept with the task (dshcore M.traced)
   if fl & 4 ~= 0 then return fr end end
-function M.settrace(e, fr) local c = ctxs[R.cur] if c then c.trace = {e = e, fr = fr} end end
 -- the trace of er, the error that ended the script, as lines after its message; nil when it has no function in it.
 -- The names come from the compiler's map on the code's last line (lib/fe_dsh.lua fnmark): "line.parameters.first.name"
 local function tracelines(c, er, code, name)
@@ -982,15 +981,14 @@ local function tracelines(c, er, code, name)
   if not t or not rawequal(t.e, er) or (off and off ~= "" and off ~= "0") then return end
   local fns = {}
   local m = code:match(".*%-%-dsh:fns:([%w_.,]*)")
-  -- the first parameter's name counts to 31 bytes, as level 3 keeps it (core/mod_usand.c trp)
-  if m then for k, first, nm in m:gmatch("(%d+%.%w+%.)([%w_]*)%.([%w_]*)") do fns[k .. first:sub(1, 31)] = nm end end
+  if m then for k, first, nm in m:gmatch("(%d+%.%w+%.)([%w_]*)%.([%w_]*)") do fns[k .. first] = nm end end
   local out, named, pend, pkey, pfid = {}, false, nil, nil, nil
   for _, f in ipairs(t.fr) do
     if f.gap then out[#out + 1] = "  ..." pend, pkey = nil, nil
   elseif f.sep then
     out[#out + 1] = "  in the task started at " .. name .. ":" .. f.sep .. (f.never and ", never awaited" or ", awaited at:") pend, pkey = nil, nil
     elseif f[5] then out[#out + 1] = "  at " .. name .. ":" .. (pend or f[1]) pend, pkey = nil, nil
-    else local key = f[2] .. "." .. f[3] .. "." .. (f[3] ~= "v" and f[6] and f[6]:sub(1, 31) or "") local nm = fns[key]
+    else local key = f[2] .. "." .. f[3] .. "." .. (f[3] ~= "v" and f[6] or "") local nm = fns[key]
       -- a frame of the compiler's own (an if or when as a value, a try body): its line is the more exact one
       if nm == nil then pend = pend or f[1]
       -- another function with the same key, not a call of the same one: the compiler's own, in that function (never
@@ -1043,24 +1041,13 @@ function M.main(S, code, name, args, envname)
   local c = ctx() c.chunk = "@" .. name R.dirty = true
   local f, e
   -- an environment that is not audited for untrusted code (`untrusted` in its module) is refused; dsh runs in this state (level 2, spec/10-dsh.md)
-  -- or, at level 3 (--untrusted=3, or the policy's R.dshlevel = 3), in a state of its own (lib/rt/dsh3.lua)
   envname = envname or "dsh"
   if vp.untrusted() and not R.need(envname).untrusted then
     vp.write(2, name .. ": " .. envname .. " scripts cannot run untrusted yet (a policy is set)\n")
     return 2
   end
-  -- for level 3 (lib/rt/dsh3.lua)
-  local X = vp.untrusted() and {J = J, W = W, PAT = PAT, K = K, opaque = {K, V, RD, ENV, MAYBE, OPTS}}
   local prevend = c.atend c.atend = {}
-  if envname == "dsh" and X and select(2, vp.untrusted()) >= 3 then
-    local at = code:match("%-%-dsh:onExit:(%d+)%s*$")   -- the compiler's mark: refused before the script starts, not after its mktemp
-    if at then
-      vp.write(2, name .. ":" .. at .. ": onExit (anywhere in the script) is not available to untrusted scripts (level 3): after a signal they get no more time to run; clean up in try { } finally { } (it runs on exit(), not on a signal)\n")
-      return 2
-    end
-    local list = table.move(args, 1, #args, 1, {[0] = args[0]}) f, e = load(code, c.chunk, "t", {})
-    if f then f = function() return R.need("dsh3").run(X, S, code, c.chunk, list, M) end end
-  else f, e = load(code, c.chunk, "t", R.need(envname).environment(S, args, M)) end
+  f, e = load(code, c.chunk, "t", R.need(envname).environment(S, args, M))
   if not f then vp.write(2, M.loaderr(e) .. "\n") drainend(c, prevend) return 2 end
   -- HUP, INT and TERM become Lua errors, so that <close> runs and commands are ended; afterwards the process dies from the signal
   local taken = {}
@@ -1068,7 +1055,7 @@ function M.main(S, code, name, args, envname)
   local function restore(e)
     for _, n in ipairs(taken) do vp.realtrap(n, "d") end
     if #taken > 0 and type(e) == "table" and e.k == "sig" then vp.kill(S.pid, e.n) end end
-  local dsh = envname == "dsh" and not (X and select(2, vp.untrusted()) >= 3)
+  local dsh = envname == "dsh"
   local prevexit = c.onexit c.onexit = {}
   -- a stack overflow is raised wherever the stack ran out: the script's line is the place to name
   local ok, er = xpcall(f, function(e)

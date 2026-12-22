@@ -7,11 +7,17 @@ function M.install(P)
   if P.stream then return end
   local N, fail = P.none, P.fail
   local ns = {}
-  local base = P.class("IOBase", {}, ns)
-  P.Text = P.class("TextIOWrapper", {base}, {__module__="_io"})
-  P.Binary = P.class("BufferedRandom", {base}, {})
-  P.StringIO = P.class("StringIO", {base}, {__module__="_io"})
-  P.BytesIO = P.class("BytesIO", {base}, {})
+  P.IOBase = P.class("IOBase", {}, {})
+  local base = P.class("_IOBase", {P.IOBase}, ns)
+  P.TextIOBase = P.class("TextIOBase", {base}, {})
+  P.BufferedIOBase = P.class("BufferedIOBase", {base}, {})
+  P.RawIOBase = P.class("RawIOBase", {base}, {})
+  P.FileIO = P.class("FileIO", {P.RawIOBase}, {})
+  P.Text = P.class("TextIOWrapper", {P.TextIOBase}, {__module__="_io"})
+  P.Binary = P.class("BufferedRandom", {P.BufferedIOBase}, {})
+  P.StringIO = P.class("StringIO", {P.TextIOBase}, {__module__="_io"})
+  P.BytesIO = P.class("BytesIO", {P.BufferedIOBase}, {})
+  P.StringIO.has_dict,P.BytesIO.has_dict=true,true
   P.UnsupportedOperation = P.class("UnsupportedOperation",{P.builtins.OSError,P.builtins.ValueError},{})
   local function method(name, min, max, body)
     ns[name] = P.native_method(function(args, kw)
@@ -28,6 +34,38 @@ function M.install(P)
     end)
   end
 
+  local function track_newlines(s,obj)
+    obj.attrs.newlines=N
+    if not s.pull or s.newline and s.newline~="" then return end
+    local pull,seek=s.pull,s.seek
+    local seen,pending={},false
+    if seek then
+      s.seek=function(...)
+        local pos=seek(...)
+        pending=false
+        return pos
+      end
+    end
+    s.pull=function()
+      local raw=pull()
+      if pending or raw:find("[\r\n]") then
+        local text=pending and "\r"..raw or raw
+        pending=raw:sub(-1)=="\r"
+        if pending then text=text:sub(1,-2) end
+        local rest,count=text:gsub("\r\n","")
+        if count>0 then seen["\r\n"]=true end
+        if rest:find("\n",1,true) then seen["\n"]=true end
+        if rest:find("\r",1,true) then seen["\r"]=true end
+        local kinds={}
+        for _,nl in ipairs({"\r","\n","\r\n"}) do
+          if seen[nl] then kinds[#kinds+1]=nl end
+        end
+        obj.attrs.newlines=#kinds>1 and P.tuple(kinds) or kinds[1] or N
+      end
+      return raw
+    end
+  end
+
   function P.stream(s, cls)
     local obj = P.instance(cls or P.Text)
     obj.stream, s.obj = s, obj
@@ -37,6 +75,7 @@ function M.install(P)
     if not s.binary then
       obj.attrs.encoding = s.memory and N or s.encoding or "utf-8"
       obj.attrs.errors = s.errors or N
+      if not s.memory then track_newlines(s,obj) end
     end
     return obj
   end
@@ -122,17 +161,17 @@ function M.install(P)
     while left ~= 0 and fill(1) do
       local b = s.buf:byte(s.at)
       local c = string.char(b)
-      if s.encoding == "ascii" and b >= 128 then
-        c = P.codec.decode(c,"ascii",s.errors)
+      if (s.encoding == "ascii" or s.latin1) and b >= 128 then
         s.at = s.at+1
+        c = P.codec.decode(c,s.encoding,s.errors)
       elseif not s.binary and b >= 128 then
         local width, err = unit(s.buf, s.at, s.memory or s.decoded)
         while err == "unexpected end of data" and fill(width+1) do
           width, err = unit(s.buf, s.at, s.memory or s.decoded)
         end
         c = s.buf:sub(s.at,s.at+width-1)
-        if err and not s.memory and not s.decoded then c = P.codec.decode(c,"utf-8",s.errors) end
         s.at = s.at + width
+        if err and not s.memory and not s.decoded then c = P.codec.decode(c,"utf-8",s.errors) end
       else
         s.at = s.at + 1
       end
@@ -180,11 +219,16 @@ function M.install(P)
     return value(s,line)
   end)
   local stream_next = ns.__next__
-  function P.buffered_next(obj)
-    local s = obj.stream
-    if s and not s.closed and s.readable and not s.newline and not s.binary
-      and P.has_next_slot(obj, stream_next) then
-      return buffered_line(s)
+  function P.stream_iterator(obj, fallback)
+    return function()
+      -- Reinitialization can replace the stream while the iterator is live.
+      local s = obj.stream
+      if s and not s.closed and s.readable and not s.newline and not s.binary
+        and P.has_next_slot(obj, stream_next) then
+        local line = buffered_line(s)
+        if line then return line end
+      end
+      return fallback()
     end
   end
 

@@ -26,7 +26,7 @@ function M.install(P)
   local function builtin(name,low,high,body,slots)
     B[name]=P.native(function(args,kw)
       if #kw>0 then
-        if not slots then fail("TypeError") end
+        if not slots then fail("TypeError",name.."() takes no keyword arguments") end
         local bound=table.move(args,1,#args,1,{})
         fill_keywords(bound, kw, function(name) return slots[name] end)
         for i=1,#args+#kw do
@@ -177,7 +177,7 @@ function M.install(P)
     x=x:gsub("_","")
     local sign,word=x:lower():match("^%s*([+-]?)(%a+)%s*$")
     if word=="inf" or word=="infinity" then return sign=="-" and -math.huge or math.huge end
-    if word=="nan" then return sign=="-" and -math.abs(0.0/0.0) or math.abs(0.0/0.0) end
+    if word=="nan" then return P.new_nan(sign=="-") end
     if x:find("[xX]") then fail("ValueError") end
     local value=tonumber(x)
     if not value then fail("ValueError") end
@@ -207,14 +207,17 @@ function M.install(P)
     P.call(P.method(d,"update"),args,kw)
     return d
   end)
-  local function extreme(op)
+  local function extreme(op, name)
     return P.native(function(args,kw)
-      if #args<1 then fail("TypeError") end
+      if #args<1 then fail("TypeError", name .. " expected at least 1 argument, got 0") end
       local key,default=N,nil
       for _,pair in ipairs(kw) do
         if pair[1]=="key" then key=pair[2]
-        elseif pair[1]=="default" and #args==1 then default=pair[2]
-        else fail("TypeError") end
+        elseif pair[1]=="default" then default=pair[2]
+        else fail("TypeError", name .. "() got an unexpected keyword argument '" .. pair[1] .. "'") end
+      end
+      if #args > 1 and default ~= nil then
+        fail("TypeError", "Cannot specify a default for " .. name .. "() with multiple positional arguments")
       end
       local best,score
       local source=P.list(args)
@@ -226,10 +229,11 @@ function M.install(P)
       end
       if best~=nil then return best end
       if default~=nil then return default end
-      fail("ValueError")
+      fail("ValueError", name .. "() iterable argument is empty")
     end)
   end
-  B.min,B.max=extreme("Lt"),extreme("Gt")
+  B.min,B.max=extreme("Lt", "min"),extreme("Gt", "max")
+  B.min.function_name, B.max.function_name = "min", "max"
   B.sorted=P.native(function(args,kw)
     if #args~=1 then fail("TypeError") end
     local values={}
@@ -293,9 +297,10 @@ function M.install(P)
     return P.list(values)
   end)
 
+  R.need("python/reductions")(P)
   P.install_layouts()
   builtin("round",1,2,P.round_number,{number=1,ndigits=2})
-  local types={boolean="bool",string="str",none="NoneType",dict="dict",list="list",
+  local types={native="builtin_function_or_method",boolean="bool",string="str",none="NoneType",dict="dict",list="list",
         bytes="bytes",bytearray="bytearray",
         tuple="tuple",set="set",frozenset="frozenset",range="range",generator="generator",["function"]="function",
         bound="method",notimpl="NotImplementedType",slice="slice",zip="zip",map="map",filter="filter",enumerate="enumerate"}
@@ -305,6 +310,10 @@ function M.install(P)
     tags[tag].name=name
   end
   B.int.name,B.float.name="int","float"
+  local function wrapper(v)
+    local name=v.slot_name
+    return name and name:match("^__.*__$") and name~="__reduce__" and name~="__reduce_ex__"
+  end
   local function typeof(v)
     local tag=kind(v)
     if tag=="instance" or (tag=="iterator" and v.cls) then return v.cls end
@@ -314,6 +323,11 @@ function M.install(P)
     if tag=="class" then return v.meta or B.type end
     if tag=="type" then return B.type end
     if tag=="native" and v.name then return B.type end
+    if tag=="native" and v.descriptor and v.slot_name then
+      tag=wrapper(v) and "wrapper_descriptor" or "method_descriptor"
+    elseif tag=="bound" and kind(v.fn)=="native" and v.fn.descriptor then
+      tag=wrapper(v.fn) and "method-wrapper" or "native"
+    end
     if not tags[tag] then tags[tag]={tag="type",name=tag} end
     return tags[tag]
   end
@@ -321,6 +335,7 @@ function M.install(P)
   builtin("type",1,1,typeof)
   B.type.name="type"
   local function subclass(a,b,instance)
+    if b==B.type and kind(instance)=="class" and instance.special_form then return false end
     if kind(b)=="union" then b=b.args end
     local raw_b=P.payload(b)
     if kind(raw_b)=="tuple" then
@@ -329,7 +344,12 @@ function M.install(P)
       end
       return false
     end
-    if kind(b)=="alias" then fail("TypeError","argument 2 cannot be a parameterized generic") end
+    if kind(b)=="alias" then
+      if kind(b.origin)=="class" and (b.origin.typing_form or b.origin.parameters) then
+        fail("TypeError","Subscripted generics cannot be used with class and instance checks")
+      end
+      fail("TypeError","argument 2 cannot be a parameterized generic")
+    end
     if a==b and instance~=nil then return true end
     local hook=P.special(b,instance~=nil and "__instancecheck__" or "__subclasscheck__")
     if hook then
@@ -337,7 +357,9 @@ function M.install(P)
       if instance~=nil then test=instance end
       return P.truth(P.call(hook,{test},{}))
     end
-    if not P.is_type(a) then fail("TypeError","issubclass() arg 1 must be a class") end
+    if not P.is_type(a) or kind(a)=="class" and a.special_form then
+      fail("TypeError","issubclass() arg 1 must be a class")
+    end
     local function matches_type(cls)
       if cls==b or b==B.object or (cls==B.bool and b==B.int) then return true end
       if kind(b)=="class" then return kind(cls)=="class" and P.issubclass(cls,b) end
@@ -346,8 +368,8 @@ function M.install(P)
     end
     if matches_type(a) then return true end
     if instance~=nil and kind(instance)=="instance" then
-      local ok,dyn=pcall(P.attr,instance,"__class__")
-      if ok and dyn~=a and P.is_type(dyn) then return matches_type(dyn) end
+      local dyn=P.optional_attr(instance,"__class__")
+      if dyn~=nil and dyn~=a and P.is_type(dyn) then return matches_type(dyn) end
     end
     return false
   end
@@ -362,38 +384,51 @@ function M.install(P)
   -- Compact runtime types expose their instance fields directly in P.attr.
   -- Build the corresponding read-only descriptors only for introspection.
   local fields={
-    code="co_name co_qualname co_argcount co_posonlyargcount co_kwonlyargcount co_flags co_filename co_firstlineno co_cellvars co_freevars co_varnames co_nlocals",
+    code="co_name co_qualname co_argcount co_posonlyargcount co_kwonlyargcount co_flags co_filename co_firstlineno " ..
+      "co_cellvars co_freevars co_varnames co_nlocals co_code co_names co_consts co_lnotab",
     frame="f_code f_globals f_back f_locals f_builtins f_lineno",
     traceback="tb_lineno tb_frame tb_next",
     generator="gi_code gi_frame gi_yieldfrom gi_running gi_suspended",
     method="__self__ __func__",
-    native="__name__",
+    builtin_function_or_method="__name__",
     ["function"]="__globals__ __builtins__ __code__ __closure__ __annotations__ __type_params__",
     GenericAlias="__args__ __parameters__ __origin__ __unpacked__",
     UnionType="__args__ __parameters__",
+  }
+  local members={
+    code="co_name co_qualname co_argcount co_posonlyargcount co_kwonlyargcount co_flags co_filename co_firstlineno co_nlocals co_names co_consts",
+    traceback="tb_frame",method="__self__ __func__",["function"]="__globals__ __builtins__ __closure__",
+    GenericAlias="__args__ __origin__ __unpacked__",UnionType="__args__"
   }
   local function type_dict(cls)
     if cls.members then return cls.members end
     local items=P.dict()
     P.set(items,"__doc__",N)
+    if cls == P.function_type then P.set(items, "__new__", P.function_new) end
     for key in (fields[cls.name] or ""):gmatch("%S+") do
-      local getter=P.native(function(a)
-        if typeof(a[1])~=cls then fail("TypeError") end
-        return P.attr(a[1],key)
-      end)
-      P.set(items,key,P.call(B.property,{getter},{}))
+      local names=" "..(members[cls.name] or "").." "
+      P.set(items,key,P.compact_descriptor(cls,key,names:find(" "..key.." ",1,true)))
     end
     cls.members=items
     return items
   end
   function P.attr(x,name)
     local k=kind(x)
+    if k=="native" and x.metadata and x.metadata[name]~=nil then return x.metadata[name] end
+    if name=="__reduce__" and (k=="bound" or k=="native" and not x.name) then return P.reduce_attr(x) end
+    if name=="__doc__" and k=="native" and x.slot_name then
+      local op=x.slot_name:match("^__(%a+)__$")
+      if op=="repr" or op=="hash" or op=="str" or op=="len" then return "Return "..op.."(self)." end
+    end
+    if name=="__doc__" and k=="native" then return N end
+    if name=="__objclass__" and k=="native" and x.slot_owner then return x.slot_owner end
     if name=="__text_signature__" and (k=="native" or k=="class" or k=="type") then
       local text=R.need("python/native_signatures")(P,x)
       if text~=nil or k~="class" or x.namespace[name]==nil then return text or N end
     end
     if k=="type" or k=="native" and fields[x.name] then
       if name=="__dict__" then return P.mapping_proxy(type_dict(x)) end
+      if x == P.function_type and name == "__new__" then return P.function_new end
       if name=="__doc__" then return N end
       if name~="__name__" and fields[x.name] and (" "..fields[x.name].." "):find(" "..name.." ",1,true) then
         return P.lookup(type_dict(x),name)
@@ -416,6 +451,8 @@ function M.install(P)
         return {tag="bound",fn=x,receiver=a[1]}
       end)
     end
+    if k=="native" and name=="__annotations__" and x.function_annotations then return x.function_annotations end
+    if k=="native" and name=="__qualname__" and x.function_qualname then return x.function_qualname end
     if k=="native" and name=="__module__" and (x.module or x.function_module) then return x.module or x.function_module end
     if k=="native" and name=="__call__" then return P.native(function(a,kw) return P.call(x,a,kw) end) end
     if k == "native" and name == "__name__" then
@@ -473,6 +510,10 @@ function M.install(P)
       if name=="co_freevars" then return x.free end
       if name=="co_varnames" then return x.fields end
       if name=="co_nlocals" then return x.fields.n end
+      if x.info then
+        local value = R.need("python/codeattrs")(P,x,name)
+        if value ~= nil then return value end
+      end
     end
     if k=="bound" and name=="__self__" then return x.receiver end
     if k=="bound" and name=="__func__" then return x.fn end
@@ -498,9 +539,9 @@ function M.install(P)
     P.missing_field(x, name)
   end
   local function read_attr(x,name,default)
-    name=P.payload(name)
-    if type(name)~="string" then fail("TypeError") end
-    local ok,result=pcall(P.attr,x,name)
+    local raw=P.payload(name)
+    if type(raw)~="string" then fail("TypeError") end
+    local ok,result=pcall(P.attr,x,kind(x)=="instance" and name or raw)
     if ok then return result end
     if default~=nil and type(result)=="table" and result.python and P.matches(result,B.AttributeError) then
       return default

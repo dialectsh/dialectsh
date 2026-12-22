@@ -1,17 +1,87 @@
 -- SPDX-License-Identifier: MIT
 -- env: env [-i|-] [-u NAME] [-0] [NAME=VALUE]... [COMMAND [ARG]...] over R.exec: the command runs as a thread/applet or one child, no extra process for env itself.
--- Unsupported: -C/--chdir, -S/--split-string, --block-signal and friends (exact GNU behaviour needed) -> external env.
+-- -C/--chdir, -S/--split-string (quotes, backslash escapes, ${NAME}, # comments), -v/--debug and --default-signal
+-- as GNU env. Unsupported: --ignore-signal and --block-signal (the command's signal state) -> external env.
 local R,NAME=...
+-- GNU env -S: split a string into words
+local function split(str)
+  local words,w,i,n=nil,nil,1,#str
+  words={}
+  local function add(c) w=(w or "")..c end
+  while i<=n do
+    local c=str:sub(i,i)
+    if c==" " or c=="\t" or c=="\n" then
+      if w then words[#words+1]=w w=nil end
+    elseif c=="#" and not w then
+      break
+    elseif c=="'" then
+      local e=str:find("'",i+1,true) if not e then return nil,"no terminating quote in -S string" end
+      add(str:sub(i+1,e-1)) i=e
+    elseif c=="\\" or c=="\"" or c=="$" then
+      local q=c=="\""
+      if q then w=w or "" i=i+1 end
+      repeat
+        c=str:sub(i,i)
+        if q and c=="\"" then break end
+        if i>n then return nil,"no terminating quote in -S string" end
+        if c=="\\" then
+          local d=str:sub(i+1,i+1) i=i+1
+          local m={t="\t",n="\n",r="\r",v="\v",f="\f",_=q and " " or nil,["\\"]="\\",["\""]="\"",["'"]="'",["$"]="$",["#"]="#"}
+          if d=="_" and not q then
+            if w then words[#words+1]=w w=nil end
+          elseif d=="c" then
+            if w then words[#words+1]=w end return words
+          elseif m[d] then add(m[d])
+          else return nil,"invalid backslash at end of string in -S" end
+        elseif c=="$" then
+          local name=str:match("^%${([%a_][%w_]*)}",i)
+          if not name then return nil,"only ${VARNAME} expansion is supported, error at: "..str:sub(i) end
+          add(os.getenv(name) or "") i=i+#name+2
+        else add(c) end
+        i=i+1
+      until not q
+      if not q then i=i-1 end
+    else add(c) end
+    i=i+1
+  end
+  if w then words[#words+1]=w end
+  return words
+end
 local function parse(a)
   local o={unset={},assign={}} local i=2
+  -- (a copy that -S edits, with a policy's flags for the inserted words: ev.ins, one for each word)
+  local ins=a.ins and table.move(a.ins,1,#a,1,{})
+  a=table.move(a,1,#a,1,{})
+  a.ins=ins
   while a[i] do local x=a[i]
+    local sv=x=="-S" and a[i+1] or x:match("^%-%-split%-string=(.*)$") or x:match("^%-S(.+)$")
+    if x=="--split-string" then sv=a[i+1] end
+    if sv then
+      local w,e=split(sv) if not w then return nil,e end
+      local skip=(x=="-S" or x=="--split-string") and 2 or 1
+      -- (a word split from an inserted string was inserted)
+      local given=ins and ins[i+skip-1]
+      for _=1,skip do table.remove(a,i) if ins then table.remove(ins,i) end end
+      for k=#w,1,-1 do table.insert(a,i,w[k]) if ins then table.insert(ins,i,given) end end
+      x=a[i] if not x then break end
+    end
     if x=="--" then i=i+1 break
+    elseif x=="-v" or x=="--debug" then o.debug=true
+    elseif x=="-C" or x=="--chdir" then i=i+1 if not a[i] then return nil end o.chdir=a[i]
+    elseif x:match("^%-C.") then o.chdir=x:sub(3)
+    elseif x:match("^%-%-chdir=") then o.chdir=x:match("=(.*)$")
+    elseif x=="--default-signal" or x:match("^%-%-default%-signal=") then o.defsig=true
     elseif x=="-" or x=="-i" or x=="--ignore-environment" then o.clear=true
     elseif x=="-0" or x=="--null" then o.null=true
-    elseif x=="-u" then i=i+1 if not a[i] then return nil end o.unset[#o.unset+1]=a[i]
+    elseif x=="-u" then i=i+1 if not a[i] then return {err="option requires an argument -- 'u'"} end o.unset[#o.unset+1]=a[i]
     elseif x:match("^%-u.") then o.unset[#o.unset+1]=x:sub(3)
     elseif x:match("^%-%-unset=") then o.unset[#o.unset+1]=x:match("=(.*)$")
     elseif x=="--unset" then i=i+1 if not a[i] then return nil end o.unset[#o.unset+1]=a[i]
+    elseif x:match("^%-[i0v]+[^i0v-]") then
+      -- (a cluster of flags: GNU's error for the first letter env has not, as getopt reads it)
+      local bad=x:match("^%-[i0v]+([^i0v])")
+      if not bad:match("[uCS]") then return {err="invalid option -- '"..bad.."'"} end
+      return nil
     elseif x:sub(1,1)=="-" and #x>1 then return nil
     else break end
     i=i+1 end
@@ -19,7 +89,17 @@ local function parse(a)
   o.cmd=R.subargv(a,i) return o end
 return {unsupported_status=125,accepts=function(a) return parse(a)~=nil end,
   run=function(S,a)
-    local o=parse(a) if not o then vp.write(2,"env: unsupported option\n") return 125 end
+    local o,perr=parse(a)
+    if not o then vp.write(2,"env: "..(perr or "unsupported option").."\n") return 125 end
+    if o.err then vp.write(2,"env: "..o.err.."\nTry 'env --help' for more information.\n") return 125 end
+    if o.chdir and #o.cmd==0 then
+      vp.write(2,"env: must specify command with --chdir (-C)\nTry 'env --help' for more information.\n") return 125
+    end
+    if o.debug and #o.cmd>0 then
+      local t={"executing: "..o.cmd[1].."\n"}
+      for k,v in ipairs(o.cmd) do t[#t+1]="   arg["..(k-1).."]= '"..v.."'\n" end
+      vp.write(2,table.concat(t))
+    end
     if o.null and #o.cmd>0 then vp.write(2,"env: cannot use --null (-0) with a command\n") return 125 end
     -- (a name to unset with = in it, or none: refused, as the system's unsetenv does)
     for _,u in ipairs(o.unset) do if u=="" or u:find("=",1,true) then vp.write(2,"env: cannot unset "..R.lquote(S,u)..": Invalid argument\n") return 125 end end
@@ -120,7 +200,17 @@ return {unsupported_status=125,accepts=function(a) return parse(a)~=nil end,
       end N.cmdpath=u or nil N.nounder=u==false or nil
     end
     if S.timeoutcmd==a then N.timeoutcmd=o.cmd end
-    local ok,r=pcall(R.exec,N,o.cmd,#as>0 and as or nil,"util") N.opts.xtrace=xt N.vars.PATH=op N.cmdpath,N.nounder=ocp,onu N.execreal=nil
+    local back
+    if o.chdir then
+      back=vp.getcwd()
+      local okc,ce=vp.chdir(o.chdir)
+      if not okc then
+        N.opts.xtrace=xt N.vars.PATH=op N.cmdpath,N.nounder=ocp,onu N.execreal=nil
+        vp.write(2,"env: cannot change directory to "..R.lquote(S,o.chdir)..": "..tostring(ce).."\n") return 125
+      end
+    end
+    local ok,r=pcall(R.exec,N,o.cmd,#as>0 and as or nil,"util") N.opts.xtrace=xt
+    if back then vp.chdir(back) end N.vars.PATH=op N.cmdpath,N.nounder=ocp,onu N.execreal=nil
     if not ok then
       error(r,0)
     end

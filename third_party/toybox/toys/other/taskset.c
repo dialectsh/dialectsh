@@ -3,7 +3,7 @@
  * Copyright 2012 Elie De Brauwer <eliedebrauwer@gmail.com>
 
 USE_TASKSET(NEWTOY(taskset, "^p(pid)a(all-tasks)c(cpu-list)", TOYFLAG_USR|TOYFLAG_BIN))
-USE_NPROC(NEWTOY(nproc, "a(all)", TOYFLAG_USR|TOYFLAG_BIN))
+USE_NPROC(NEWTOY(nproc, ">0\377(ignore):a(all)", TOYFLAG_USR|TOYFLAG_BIN|TOYFLAG_GNUOPTS))
 
 config NPROC
   bool "nproc"
@@ -205,8 +205,22 @@ void nproc_main(void)
   unsigned i, j, nproc = 0;
   DIR *dd;
 
+  // (dialectsh: --ignore=N, read from the first option slot as nproc has no
+  // GLOBALS, and OMP_NUM_THREADS/OMP_THREAD_LIMIT, as GNU nproc)
+  char *ign = (toys.optflags&2) ? *(char **)&this : 0, *omp, *e;
+  unsigned long ignore = 0, limit = 0, want = 0;
+
+  if (ign) {
+    ignore = strtoul(ign, &e, 10);
+    if (!*ign || *e || *ign == '-') error_exit("invalid number: '%s'", ign);
+  }
+  if (!(toys.optflags&1)) {
+    if ((omp = getenv("OMP_NUM_THREADS"))) want = strtoul(omp, 0, 10);
+    if ((omp = getenv("OMP_THREAD_LIMIT"))) limit = strtoul(omp, 0, 10);
+  }
+
   // This can only detect 32768 processors. Call getaffinity and count bits.
-  if (!toys.optflags && -1!=sched_getaffinity(getpid(), 4096, toybuf))
+  if (!(toys.optflags&1) && -1!=sched_getaffinity(getpid(), 4096, toybuf))
     for (i = 0; i<4096; i++)
       if (toybuf[i]) for (j=0; j<8; j++) if (toybuf[i]&(1<<j)) nproc++;
 
@@ -224,5 +238,9 @@ void nproc_main(void)
     closedir(dd);
   }
 
-  xprintf("%u\n", nproc ? : 1);
+  if (!nproc) nproc = 1;
+  if (want) nproc = want;
+  if (limit && nproc > limit) nproc = limit;
+  nproc = nproc > ignore ? nproc - ignore : 1;
+  xprintf("%u\n", nproc);
 }

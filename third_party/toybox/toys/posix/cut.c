@@ -10,7 +10,7 @@
  *
  * TODO: -s with -c
 
-USE_CUT(NEWTOY(cut, "b*|c*|f*|F(regex-fields)*|C*|O(output-delimiter):d:sD(allow-duplicates)n[!cbfF]", TOYFLAG_USR|TOYFLAG_BIN))
+USE_CUT(NEWTOY(cut, "\377(complement)z(zero-terminated)b(bytes)*c(characters)*f(fields)*F(regex-fields)*C*O(output-delimiter):d(delimiter):s(only-delimited)D(allow-duplicates)n[!cbfF]", TOYFLAG_USR|TOYFLAG_BIN|TOYFLAG_GNUOPTS))
 
 config CUT
   bool "cut"
@@ -43,7 +43,7 @@ GLOBALS(
   struct arg_list *select[5]; // we treat them the same, so loop through
 
   unsigned line;
-  int pairs;
+  int pairs, eol;
   regex_t reg;
   unsigned *pp;
 )
@@ -58,7 +58,7 @@ static void cut_line(char **pline, long len)
 
   if (!pline) return;
   line = *pline;
-  if (len && line[len-1]=='\n') line[--len] = 0;
+  if (len && line[len-1]==TT.eol) line[--len] = 0;
   TT.line++;
 
   // Handle an undelimited line once, regardless of the number of selections.
@@ -66,7 +66,7 @@ static void cut_line(char **pline, long len)
       (FLAG(F) && regexec(&TT.reg, line, 0, 0, REG_NOTBOL|REG_NOTEOL)))) {
     if (FLAG(s)) return;
     if (!FLAG(D)) fwrite(line, len, 1, stdout);
-    xputc('\n');
+    xputc(TT.eol);
     return;
   }
 
@@ -193,7 +193,39 @@ static void cut_line(char **pline, long len)
     }
     fwrite(s, count, 1, stdout);
   }
-  xputc('\n');
+  xputc(TT.eol);
+}
+
+// dialectsh: GNU's --complement, the fields or bytes no range names (TT.pp sorted and collated)
+static void complement(void)
+{
+  unsigned *in = TT.pp, *out = xmalloc((TT.pairs+1)*2*sizeof(unsigned)), next = 1;
+  int i, n = 0;
+
+  for (i = 0; i<TT.pairs; i++) {
+    unsigned a = in[2*i] ? in[2*i] : 1, b = in[2*i+1];
+
+    if (a>next) {
+      out[2*n] = next;
+      out[2*n+1] = a-1;
+      n++;
+    }
+    if (b == UINT_MAX) break;
+    if (b+1>next) next = b+1;
+  }
+  if (i == TT.pairs) {
+    out[2*n] = next;
+    out[2*n+1] = UINT_MAX;
+    n++;
+  }
+  free(TT.pp);
+  TT.pp = out;
+  TT.pairs = n;
+}
+
+static void cut_fd(int fd, char *name)
+{
+  do_lines(fd, TT.eol, cut_line);
 }
 
 static int compar(unsigned *a, unsigned *b)
@@ -216,20 +248,26 @@ static char *get_range(void *data, char *str, int len)
   if (!(TT.pairs&255)) TT.pp = xrealloc(TT.pp, (TT.pairs+256)*2*sizeof(unsigned));
   pairs = TT.pp + 2*TT.pairs++;
 
+  pairs[0] = 0;
   pairs[1] = UINT_MAX;
   for (i = 0; ;i++) {
     if (i==2) return end;
     if (isdigit(*end)) {
       long long ll = estrtol(end, &end, 10);
 
-      if (ll<1 || ll>UINT_MAX || errno) return end;
+      if (ll<1 || ll>UINT_MAX || errno) {
+        // dialectsh: GNU's words for a zero field or position
+        if (!ll && !errno)
+          help_exit(FLAG(f) ? "fields are numbered from 1" : "byte/character positions are numbered from 1");
+        return end;
+      }
       pairs[i] = ll;
     }
     if (*end++ != '-') break;
   }
   if (!i) pairs[1] = pairs[0];
   if ((end-str)<len) return end;
-  if (pairs[0]>pairs[1]) return str;
+  if (pairs[0]>pairs[1]) help_exit("invalid decreasing range");
 
   // No error
   return 0;
@@ -237,14 +275,29 @@ static char *get_range(void *data, char *str, int len)
 
 void cut_main(void)
 {
-  int i;
+  int i, lists = 0;
   char buf[8];
 
   // Parse command line arguments
+  // dialectsh: GNU's checks, words and status
+  for (i = 0; i<ARRAY_LEN(TT.select); i++)
+    if (TT.select[i]) lists += TT.select[i]->next ? 2 : 1;
+  if (lists>1) help_exit("only one list may be specified");
+  if (!lists) help_exit("you must specify a list of bytes, characters, or fields");
   if ((toys.optflags&(FLAG_s|FLAG_f|FLAG_F))==FLAG_s)
-    error_exit("-s needs -Ff");
+    help_exit("suppressing non-delimited lines makes sense\n\tonly when operating on fields");
   if ((toys.optflags&(FLAG_d|FLAG_f|FLAG_F))==FLAG_d)
-    error_exit("-d needs -Ff");
+    help_exit("an input delimiter may be specified only when operating on fields");
+  // (one character: several bytes when it is one multibyte character in
+  // the locale, as coreutils 9.12)
+  if (TT.d && FLAG(f) && strlen(TT.d)>1) {
+    wchar_t wc;
+    int len = MB_CUR_MAX>1 ? mbtowc(&wc, TT.d, strlen(TT.d)) : -1;
+
+    if (len<1 || len!=strlen(TT.d))
+      help_exit("the delimiter must be a single character");
+  }
+  TT.eol = FLAG(z) ? 0 : '\n';
   if (!TT.d) TT.d = FLAG(F) ? "[[:space:]][[:space:]]*" : "\t";
   if (FLAG(F)) xregcomp(&TT.reg, TT.d, REG_EXTENDED);
   if (!TT.O) {
@@ -258,7 +311,8 @@ void cut_main(void)
     if (TT.select[i]) comma_args(TT.select[i], 0, buf, get_range);
   }
   if (!TT.pairs) error_exit("no selections");
-  // dialectsh: in the C locale a character is a byte, as GNU cut
+  // (dialectsh: -c counts characters under a UTF-8 locale, as the multibyte
+  // GNU cut; coreutils 9.7 counts bytes there too)
   if (FLAG(c) && MB_CUR_MAX == 1) toys.optflags ^= FLAG_c|FLAG_b;
 
   // Sort and collate selections
@@ -274,9 +328,10 @@ void cut_main(void)
       } else if (pairs[from+1] > pairs[to+1]) pairs[to+1] = pairs[from+1];
     }
     TT.pairs = (to/2)+1;
+    if (FLAG(X7F)) complement();
   }
 
   // For each argument, loop through lines of file and call cut_line() on each
-  loopfiles_lines(toys.optargs, cut_line);
+  loopfiles_rw(toys.optargs, O_RDONLY|WARN_ONLY, 0, cut_fd);
   free(TT.pp);
 }

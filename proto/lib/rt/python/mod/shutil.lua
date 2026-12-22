@@ -1,8 +1,7 @@
 -- SPDX-License-Identifier: MIT
 -- Python imports shutil for file copying, directory operations and archive helpers.
-local dfs=require("dfs")
+local dfs=R.dfs()
 local paths=R.need("python/pathglob")
-local guard={__close=function(h) vp.close(h.fd) end}
 local raiseDirect = R.need("python/mod/native-helpers").raiseDirect
 local M = {}
 function M.init(P, G)
@@ -32,7 +31,7 @@ function M.init(P, G)
       check(dst,nil,dfs.utime(dst,math.floor(t.atime),false))
       check(dst,nil,h:utime(math.floor(t.mtime),t.mtns%1000000000))
     end
-    check(dst,nil,dfs.chmod(dst,st.fullmode & 4095))
+    stdlib.method(os,"chmod",dst,st.fullmode & 4095)
   end
   for _,key in ipairs({"copymode","copystat"}) do
     define(key,2,2,function(a)
@@ -55,20 +54,33 @@ function M.init(P, G)
     return inside(H.path(a[1]),H.path(a[2]))
   end,{src=1,dst=2})
   local function copy(src,dst,kind,follow)
-    local st=check(src,nil,dfs.stat(src,not follow))
+    local st=dfs.stat(src,not follow)
     local target=dfs.stat(dst)
-    if target and target.ino==st.ino and target.dev==st.dev then raiseDirect(P, G.SameFileError,"same file") end
-    if st.type=="l" then
+    if st and target and target.ino==st.ino and target.dev==st.dev then raiseDirect(P, G.SameFileError,"same file") end
+    if st and st.type=="l" then
       return stdlib.method(os,"symlink",stdlib.method(os,"readlink",src),dst)
     end
-    if st.type=="d" then check(src,nil,nil,vp.strerror(21),21) end
-    if st.type~="f" or (target and target.type~="f" and target.type~="d") then
-      raiseDirect(P, G.SpecialFileError,"special file")
+    if st and st.type=="d" then check(src,nil,nil,vp.strerror(21),21) end
+    -- CPython names FIFOs ("`path` is a named pipe"); other special files fail the same way.
+    for _,pair in ipairs({{src,st},{dst,target}}) do
+      local info=pair[2]
+      if info and info.type~="f" and (pair[1]==src or info.type~="d") then
+        local fifo=P.truth(stdlib.method(P.import_module("stat",0),"S_ISFIFO",info.fullmode or 0))
+        raiseDirect(P, G.SpecialFileError,fifo and "`"..P.show(pair[1]).."` is a named pipe" or "special file")
+      end
     end
-    local input <close> = setmetatable({fd=check(src,nil,vp.open(src,"r"))},guard)
-    local output <close> = setmetatable({fd=check(dst,nil,vp.open(dst,"w"))},guard)
-    check(src,dst,dfs.copy(input.fd,output.fd))
-    if kind~="copyfile" then metadata(src,dst,st,kind=="copy2") end
+    local open=G.open or P.builtins.open
+    P.with({},stdlib.call(open,src,"rb"),function(input)
+      if not target and dst:sub(-1)=="/" then check(dst,nil,nil,vp.strerror(2),2) end
+      P.with({},stdlib.call(open,dst,"wb"),function(output)
+        if open==P.builtins.open and input.stream.fd and output.stream.fd then
+          check(src,dst,dfs.copy(input.stream.fd,output.stream.fd))
+        else
+          stdlib.call(G.copyfileobj,input,output)
+        end
+      end)
+    end)
+    if kind~="copyfile" then metadata(src,dst,st or check(src,nil,dfs.stat(src)),kind=="copy2") end
   end
   for _,key in ipairs({"copyfile","copy","copy2"}) do
     define(key,2,2,function(a)
@@ -83,31 +95,7 @@ function M.init(P, G)
       return result
     end,{src=1,dst=2,follow_symlinks=3})
   end
-  local function remove(path)
-    local h <close> = check(path,nil,dfs.hold(path,false))
-    local st=check(path,nil,h:stat(true))
-    if st.type=="l" then P.fail("OSError","Cannot stdlib.method rmtree on a symbolic link") end
-    if st.type~="d" then check(path,nil,nil,vp.strerror(20),20) end
-    local real=check(path,nil,vp.realpath(path))
-    local cwd=H.cwd()
-    if real=="/" or real==cwd or cwd:sub(1,#real+1)==real.."/" or path:find("/%.%.?/*$") then
-      P.fail("OSError","unsafe directory")
-    end
-    check(path,nil,h:rmtree())
-  end
-  define("rmtree",1,2,function(a)
-    local path=H.path(a[1])
-    local ok,e=pcall(remove,path)
-    if not ok and not P.truth(a[2] or false) then error(e,0) end
-    return N
-  end,{path=1,ignore_errors=2})
-  local remove_tree=G.rmtree
-  local callable=P.class("rmtree",{}, {avoids_symlink_attacks=true,
-    __call__=P.native_method(function(a,k)
-      table.remove(a,1)
-      return P.call(remove_tree,a,k)
-    end)})
-  G.rmtree=P.instance(callable)
+  local remove=R.need("python/shutil_remove")(P,G,H,os,posix)
   local function tree(src,dst,a,seen)
     local real=check(src,nil,vp.realpath(src))
     if seen[real] then P.fail("OSError","recursive directory copy") end
@@ -117,7 +105,12 @@ function M.init(P, G)
     if a[4] and a[4]~=N then ignore=P.call(a[4],{src,names},{}) end
     stdlib.method(os,"makedirs",dst,511,a[7] or false)
     local dest=check(dst,nil,vp.realpath(dst))
-    if dest==real or dest:sub(1,#real+1)==real.."/" then raiseDirect(P, G.Error,"destination inside source") end
+    if dest==real then raiseDirect(P,G.Error,"destination is source") end
+    if dest:sub(1,#real+1)==real.."/" then
+      -- A newly created subtree is absent from the source snapshot.
+      local branch=dest:sub(#real+2):match("^[^/]+")
+      if P.contains(names,branch) then raiseDirect(P,G.Error,"destination inside existing source subtree") end
+    end
     for name in P.iter(names) do
       if not ignore or not P.contains(ignore,name) then
         local from,to=paths.join(src,name),paths.join(dst,name)
@@ -139,7 +132,11 @@ function M.init(P, G)
         end
       end
     end
-    metadata(src,dst,check(src,nil,dfs.stat(src)),true)
+    local ok,err=pcall(stdlib.call,G.copystat,src,dst)
+    if not ok then
+      if not P.is_exception(err) or not P.matches(err,P.builtins.OSError) then error(err,0) end
+      raiseDirect(P,G.Error,P.list({P.tuple({src,dst,P.show(err)})}))
+    end
     seen[real]=nil
   end
   define("ignore_patterns",0,math.huge,function(a)
@@ -168,9 +165,9 @@ function M.init(P, G)
     if stdlib.method(posix,"isdir",src) and not stdlib.method(posix,"islink",src) and inside(src,dst) then
       raiseDirect(P, G.Error,"Cannot move a directory into itself")
     end
-    local ok,msg,n=dfs.rename(src,dst)
+    local ok,err=pcall(stdlib.method,os,"rename",src,dst)
     if not ok then
-      if n~=18 then check(src,dst,ok,msg,n) end
+      if not P.is_exception(err) or not P.matches(err,P.builtins.OSError) then error(err,0) end
       if stdlib.method(posix,"islink",src) then
         copy(src,dst,"copyfile",false)
         stdlib.method(os,"unlink",src)
@@ -187,11 +184,20 @@ function M.init(P, G)
   define("which",1,3,function(a)
     local cmd,b=H.path(a[1])
     local function test(s)
-      return stdlib.method(os,"access",s,a[2] or 1) and not stdlib.method(posix,"isdir",s)
+      return stdlib.method(os,"access",s,stdlib.optional(a[2],1)) and not stdlib.method(posix,"isdir",s)
     end
     if cmd:find("/") then return test(cmd) and a[1] or N end
     local path=a[3]
-    if not path or path==N then path=stdlib.method(os,"getenv","PATH",P.attr(os,"defpath")) end
+    if path==nil or path==N then path=stdlib.method(os,"getenv","PATH") end
+    if path==N then
+      local confstr=stdlib.get(os,"confstr")
+      if confstr~=N then
+        local ok,value=pcall(stdlib.call,confstr,"CS_PATH")
+        if ok then path=value
+        elseif not P.matches(value,P.builtins.ValueError) then error(value,0) end
+      end
+      if path==N then path=P.attr(os,"defpath") end
+    end
     path=H.path(path)
     if path=="" then return N end
     for dir in (path..":"):gmatch("(.-):") do

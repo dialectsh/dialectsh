@@ -50,6 +50,8 @@ local function mklocal(S, n)
       fr[n] = t.sv[n]
       t.sv[n] = nil
       o.tmp = nil
+      -- The first unset keeps the export flag of a function prefix assignment.
+      o.fromtemp = true
       return true
     end
     -- a temporary assignment of a command around this one (eval, source, a calling function): the local starts
@@ -194,6 +196,12 @@ local function declare(S, a, kind)
     local function attrs(n)
       return ((S.fro or {})[n] and "r" or "") .. ((S.ftrace or {})[n] and "t" or "") .. ((S.fexp or {})[n] and "x" or "")
     end
+    local bad = lon.n and "n" or lon.i and "i" or lon.a and "a" or lon.A and "A"
+    if not S.zsh and bad and not on.p then
+      if #args == 0 then return 0 end
+      say(S, name .. ": -" .. bad .. ": invalid option")
+      return 1
+    end
     if #args == 0 then
       -- -x/-r/-t pick the functions with that attribute; each is followed by its attributes
       local k = {}
@@ -216,14 +224,20 @@ local function declare(S, a, kind)
     end
     local st = 0
     -- named: printed unless an attribute is being set (-t/-x/-r without -p); -p adds the attributes, as they are after
-    local setting = on.t or on.x or on.r or off.t or off.x
+    local setting = on.t or on.x or on.r or off.t or off.x or not S.zsh and off.r
     for _, n in ipairs(args) do
       -- (one asked for by -p is told missing, bash; export says so its own way, elsewhere)
       if not S.funcs[n] then
         st = 1
         if on.p and kind ~= "export" then
           say(S, name .. ": " .. n .. ": not found")
+        elseif not S.zsh and not on.p and (match(n, "^[%a_][%w_]*%+?=") or match(n, "^[%a_][%w_]*%b[]%+?=")) then
+          say(S, name .. ": cannot use `-f' to make functions")
+          return 1
         end
+      elseif not S.zsh and off.r and not on.p and S.fro and S.fro[n] then
+        say(S, name .. ": " .. n .. ": readonly function")
+        st = 1
       else
         if on.t then
           S.ftrace = S.ftrace or {}
@@ -284,7 +298,7 @@ local function declare(S, a, kind)
           all[n] = r
         end
       end
-      for n in pairs(X.RODYN) do
+      for n in pairs(S.rodyn or X.RODYN) do
         if not all[n] then
           all[n] = X.dynrec(S, n) or X.rec(S, n)
         end
@@ -382,7 +396,7 @@ local function declare(S, a, kind)
       gs = nil
     end
   end
-  for _, arg in ipairs(args) do
+  for pos, arg in ipairs(args) do
     unswap()
     if arg == "-" and kind == "local" and curframe(S) then
       local fr = curframe(S)
@@ -409,24 +423,18 @@ local function declare(S, a, kind)
       end
       goto nextarg
     end
-    local n, rest = match(arg, "^([%a_][%w_]*)(.*)$")
+    local n, rest = X.declname(S, arg)
     local ix, append, value, arr
+    local literal = a.literalKeys and a.literalKeys[i + pos - 1] and n and (on.A or (S.vars[X.deref(S, n)] or {}).A)
     if n then
       if sub(rest, 1, 1) == "[" then
-        local e = find(rest, "]", 1, true)
-        local close = nil
-        local d = 0
-        for j = 1, #rest do
-          local c = sub(rest, j, j)
-          if c == "[" then
-            d = d + 1
-          elseif c == "]" then
-            d = d - 1
-            if d == 0 then
-              close = j
-              break
-            end
-          end
+        -- For a parsed associative assignment the key has already been expanded.
+        local close
+        if literal then
+          close = find(rest, "]", 1, true)
+        else
+          local _, last = find(rest, "^%b[]")
+          close = last
         end
         if close then
           ix = sub(rest, 2, close - 1)
@@ -442,7 +450,12 @@ local function declare(S, a, kind)
         n = nil
       end
     end
-    if ix == "" then
+    if on.n and ix and ix ~= "" then
+      say(S, name .. ": " .. n .. "[" .. ix .. "]: reference variable cannot be an array")
+      st = 1
+      goto nextarg
+    end
+    if n and ix == "" then
       -- (no subscript written)
       if value or append then
         say(S, n .. "[]: bad array subscript")
@@ -477,6 +490,7 @@ local function declare(S, a, kind)
       -- (global: nothing made, the shell keeps its own, bash)
     else
       local inf = curframe(S)
+      local newlocal = inf and not global and inf[n] == nil
       if on.g and inf then
         -- (-gi: the value is evaluated where declare runs, before the global is taken: n=n+1 sees the local n)
         -- (an error there told under the builtin's name)
@@ -534,7 +548,7 @@ local function declare(S, a, kind)
           end
         end
         -- (bash's own readonly dynamic ones too)
-        if (S.vars[n] and S.vars[n].ro or not S.vars[n] and not ix and X.RODYN[n] and not (S.undyn and S.undyn[n])) and not shadow then
+        if (S.vars[n] and S.vars[n].ro or not S.vars[n] and not ix and (S.rodyn or X.RODYN)[n] and not (S.undyn and S.undyn[n])) and not shadow then
           say(S, name .. ": " .. n .. ": readonly variable")
           st = 1
           goto nextarg
@@ -554,7 +568,7 @@ local function declare(S, a, kind)
         if made and prev then
           local r = S.vars[n]
           for k, x in pairs(X.reccopy(prev)) do
-            if k ~= "n" and k ~= "tmp" and k ~= "decl" then
+            if k ~= "n" and k ~= "tmp" and k ~= "fromtemp" and k ~= "decl" then
               r[k] = x
             end
           end
@@ -580,7 +594,11 @@ local function declare(S, a, kind)
       elseif off.n and value and not arr and not ix and S.vars[n] and S.vars[n].n then
         -- (+n with a value: the value goes to the variable it names, then it is a reference no longer, bash)
         local d, dix = X.deref(S, n)
-        if d ~= "\0" and not dix and d ~= n then
+        if not S.zsh and (S.vars[n].ro or X.isro(S, d)) then
+          say(S, name .. ": " .. n .. ": readonly variable")
+          st = 1
+          goto nextarg
+        elseif d ~= "\0" and not dix and d ~= n then
           X.assign(S, d, nil, append, value)
           value = nil
         end
@@ -607,14 +625,30 @@ local function declare(S, a, kind)
           -- (readonly and export: an element is no name; told, the status kept, a value still assigned, no attribute)
           if kind == "readonly" or kind == "export" then
             say(S, name .. ": `" .. d .. "[" .. dix .. "]': not a valid identifier")
+            if not S.zsh and not value and not arr then goto nextarg end
             noattr = true
           end
         end
       end
       local r = S.vars[n]
+      -- A readonly timer or random generator keeps producing values.
+      -- Assign through the dynamic setter before locking it. Copy the
+      -- shell's readonly set so declarations in subshells stay there.
+      if on.r and not r and not ix and not (arr or on.a or on.A or on.n)
+        and (n == "SECONDS" or n == "RANDOM") and not X.isro(S, n)
+        and not (S.undyn and S.undyn[n]) then
+        if value then X.assign(S, n, nil, append, value) end
+        -- readonly looks up the value after assignment. This also
+        -- advances RANDOM and initializes the last value for listings.
+        if kind == "readonly" then X.dynv(S, n) end
+        local locked = {[n] = true}
+        for k in pairs(S.rodyn or X.RODYN) do locked[k] = true end
+        S.rodyn = locked
+        value = nil
+      end
       -- (bash's own readonly dynamic ones: no local of them; else they stay dynamic, -x exporting the value)
       -- (any dynamic one given -x with no value, as export does: RANDOM, LINENO, BASH_SUBSHELL)
-      if not r and not ix and not (S.undyn and S.undyn[n]) and (X.RODYN[n] or on.x and not value and not arr and X.dynv(S, n) ~= nil) then
+      if not r and not ix and not (S.undyn and S.undyn[n]) and ((S.rodyn or X.RODYN)[n] or on.x and not value and not arr and X.dynv(S, n) ~= nil) then
         if not value and not arr and not off.r then
           S.dynx = S.dynx or {}
           if on.x then
@@ -626,7 +660,7 @@ local function declare(S, a, kind)
         end
       end
       -- (readonly: no value, and no attribute given or taken that shapes one: -aAilucn, +aAiluc, +n of a reference; the shell's own readonly ones too)
-      if (r and r.ro or not r and X.RODYN and X.RODYN[n] and not (S.undyn and S.undyn[n])
+      if (r and r.ro or not r and (S.rodyn or X.RODYN)[n] and not (S.undyn and S.undyn[n])
         and (value or arr or off.r)) and (value or arr or off.r or off.n and r and r.n
         or on.a or on.A or on.i or on.u or on.l or on.c or on.n or off.i or off.u or off.l or off.c or off.a or off.A) then
         if name == "readonly" and not (on.a or on.A) then
@@ -645,7 +679,11 @@ local function declare(S, a, kind)
         S.vars[n] = r
       end
       if on.A and r and r.a then
-        if arr then
+        if arr and inf then
+          local caller = global or newlocal
+          local prefix = caller and tostring(X.sv(S, "FUNCNAME")) .. ": " or ""
+          say(S, prefix .. n .. ": cannot convert indexed to associative array")
+        elseif arr then
           say(S, n .. ": cannot convert indexed to associative array")
           if S.script then
             error({k = "exit", n = 1, err = true}, 0)
@@ -764,9 +802,11 @@ local function declare(S, a, kind)
         if append and r.n and r.v then
           value = r.v .. value
         end
-        value = X.casefold(S, r, value)
+        if ncase > 0 then
+          value = X.casefold(S, r, value)
+        end
         -- (with -i: bash makes no reference to a name, and says nothing)
-        if r.i and (isname(value) or match(value, "^[%a_][%w_]*%[.*%]$")) then
+        if on.i and (isname(value) or match(value, "^[%a_][%w_]*%[.*%]$")) then
           st = 1
           if r.decl and r.v == nil and not r.a and not r.A then
             S.vars[n] = nil
@@ -806,6 +846,13 @@ local function declare(S, a, kind)
       elseif off.n then
         r.n = nil
       end
+      -- The target name inherits no value conversions from the old scalar.
+      if on.n then
+        r.i = on.i
+        if ncase == 0 then
+          r.lc, r.uc, r.cap = nil, nil, nil
+        end
+      end
       if on.t then
         r.t = true
       elseif off.t then
@@ -833,7 +880,8 @@ local function declare(S, a, kind)
               say(S, n .. "[" .. ix .. "]: bad array subscript")
               error({k = "abort", n = 1, badix = true}, 0)
             end
-            X.assignel(S, n, n .. "[" .. ix .. "]", X.aindex(S, n, ix, false, true), append, value)
+            local key = literal and ix or X.aindex(S, n, ix, false, true)
+            X.assignel(S, n, n .. "[" .. ix .. "]", key, append, value)
           end)
           -- (a global one made here is then an empty array; a local one stays as declared, bash)
           if not ok then
@@ -878,7 +926,7 @@ BB.typeset = function(S, a)
   return declare(S, a, "typeset")
 end
 BB["local"] = function(S, a)
-  return declare(S, a, "local")
+  return (X.fastlocal or R.need("bash_local"))(S, a) or declare(S, a, "local")
 end
 BB.export = function(S, a)
   X.xtlater(S)
@@ -958,8 +1006,8 @@ BB.export = function(S, a)
     if not n or fn then
       n = a[j]
     end
-    -- (a name with a slash: never passed in the environment, bash)
-    if fn and S.funcs[n] and find(n, "/", 1, true) and not unexp then
+    -- (An equals sign would split the environment entry inside the function name.)
+    if fn and S.funcs[n] and find(n, "[/=]") and not unexp then
       say(S, "export: " .. n .. ": cannot export")
       st = 1
     elseif fn then
@@ -1104,7 +1152,7 @@ BB.readonly = function(S, a)
         all[n] = r
       end
     end
-    for n in pairs(X.RODYN) do
+    for n in pairs(S.rodyn or X.RODYN) do
       if not all[n] then
         all[n] = X.dynrec(S, n) or X.rec(S, n)
         if all[n] then
@@ -1237,6 +1285,7 @@ BB.unset = function(S, a)
     else
       -- (this name's: see below)
       local mode = mode
+      local viaElement
       if mode ~= "n" and isname(n) then
         local d, dix = X.deref(S, n)
         -- (through a reference: a variable only, not a function of its target's name, bash)
@@ -1244,6 +1293,7 @@ BB.unset = function(S, a)
           mode = "v"
         end
         if dix then
+          viaElement = true
           n = d .. "[" .. dix .. "]"
         elseif d ~= "\0" then
           n = d
@@ -1260,8 +1310,8 @@ BB.unset = function(S, a)
         nn = X.deref(S, nn)
         local r = S.vars[nn]
         local ix0 = ix
-        -- (expanded once)
-        if r and ix ~= "@" and ix ~= "*" and (find(ix, "[$`'\"\\]") or r.A and sub(ix, 1, 1) == "~") then
+        local literal = r and r.A and (S.shopt.array_expand_once or a.literalKeys and a.literalKeys[j] == n)
+        if r and not literal and ix ~= "@" and ix ~= "*" and (find(ix, "[$`'\"\\]") or r.A and sub(ix, 1, 1) == "~") then
           ix = X.aindex(S, nn, ix, true, true)
         end
         if X.isro(S, nn) then
@@ -1275,7 +1325,7 @@ BB.unset = function(S, a)
             -- an indexed array is emptied (an associative one has such keys)
             if r.a then
               r.a = {}
-            else
+            elseif not viaElement then
               say(S, "unset: " .. nn .. ": not an array variable")
               st = 1
             end
@@ -1302,8 +1352,8 @@ BB.unset = function(S, a)
             end
           elseif (X.subint(S, ix)) == 0 then
             BB.unset(S, {"unset", "-v", nn})
-            -- (a scalar has no other element, bash)
-          else
+          elseif not viaElement then
+            -- Only a direct subscript diagnoses a missing scalar element.
             say(S, "unset: " .. nn .. ": not an array variable")
             st = 1
           end
@@ -1321,7 +1371,7 @@ BB.unset = function(S, a)
       elseif not isname(n) then
         say(S, "unset: `" .. n .. "': not a valid identifier")
         st = pf(S, 1)
-      elseif mode ~= "f" and not S.vars[n] and X.RODYN[n] then
+      elseif mode ~= "f" and not S.vars[n] and (S.rodyn or X.RODYN)[n] then
         say(S, "unset: " .. n .. ": cannot unset: readonly variable")
         st = pf(S, 1)
       elseif mode ~= "f" and NOUNSET[n] then
@@ -1363,7 +1413,7 @@ BB.unset = function(S, a)
             S.vars[n] = sv[n] or nil
             sv[n] = nil
           elseif fr and fr[n] ~= nil then
-            S.vars[n] = {decl = true}
+            S.vars[n] = {decl = true, x = r.fromtemp and r.x}
           else
             local up
             for k = #S.frames - 1, 1, -1 do

@@ -1,0 +1,188 @@
+# SPDX-License-Identifier: MIT
+# tar against GNU tar 1.35 (t/cli/gnuref.py)
+#= tar: Exiting with failure status due to previous errors => tar: there were errors (see above)
+tar tf ustar.tar
+tar tvf ustar.tar
+tar tf gnu.tar
+tar tvf gnu.tar
+tar tf pax.tar
+tar tvf pax.tar
+tar -tvf pax.tar --numeric-owner
+tar tzf ustar.tar.gz
+tar tjf ustar.tar.bz2
+tar tJf ustar.tar.xz
+tar tf ustar.tar.gz
+tar tf ustar.tar.bz2
+tar tf ustar.tar.xz
+tar tf ustar.tgz
+tar xf ustar.tar
+tar xvf ustar.tar
+tar xzf ustar.tar.gz
+tar xjf ustar.tar.bz2
+tar xJf ustar.tar.xz
+tar xf ustar.tar.xz
+tar -xf gnu.tar
+tar -xf pax.tar
+tar xf ustar.tar -C sub
+tar -C sub -xf ustar.tar
+tar xf ustar.tar -C nosuchdir; echo rc=$?
+tar xf ustar.tar --strip-components=1
+tar xf ustar.tar --strip-components 2
+tar xvf ustar.tar --strip-components=1
+tar xf ustar.tar top/f1.txt
+tar xf ustar.tar top/sub
+tar xf ustar.tar top/nosuch; echo rc=$?
+tar xf ustar.tar --exclude='*.sh'
+tar xf ustar.tar --exclude=sub
+tar xf ustar.tar --wildcards 'top/*.txt'
+tar xf ustar.tar --wildcards '*.txt'
+tar tf ustar.tar 'top/*.txt'; echo rc=$?
+tar xOf ustar.tar top/f1.txt
+tar xf ustar.tar -O top/f1.txt top/x.sh
+tar xf ustar.tar --to-stdout top/f1.txt
+tar xmf ustar.tar
+tar xf ustar.tar --touch
+tar xpf ustar.tar
+tar xf ustar.tar --no-same-permissions
+umask 077; tar xf ustar.tar
+umask 077; tar xpf ustar.tar
+tar xf ustar.tar && tar xkf ustar.tar; echo rc=$?
+tar xf ustar.tar && echo changed > top/f1.txt && tar xkf ustar.tar; echo rc=$?; cat top/f1.txt
+tar xf ustar.tar && echo changed > top/f1.txt && tar xf ustar.tar --keep-old-files; echo rc=$?; cat top/f1.txt
+tar xf ustar.tar && echo changed > top/f1.txt && tar xf ustar.tar --skip-old-files; echo rc=$?; cat top/f1.txt
+tar xf ustar.tar && echo changed > top/f1.txt && tar xf ustar.tar --overwrite; echo rc=$?; cat top/f1.txt
+tar xf ustar.tar && rm top/sl && echo f > top/sl && tar xf ustar.tar; echo rc=$?; ls -l top/sl | cut -c1
+tar xf ustar.tar --keep-newer-files; echo rc=$?
+tar xf ustar.tar --transform 's/top/TOP/'
+tar xf ustar.tar --transform 's,^top/,,'
+tar tf ustar.tar --transform 's/top/TOP/'
+tar xf ustar.tar --xform='s/\.txt$/.text/'
+tar cf ../o.tar a.txt b.txt && tar tvf ../o.tar
+tar cf o.tar a.txt sub
+@tar cvf o.tar a.txt sub
+@tar cf - a.txt sub | tar tf -
+@tar cf - sub | tar tvf -
+tar czf o.tgz a.txt sub
+tar cjf o.tar.bz2 a.txt sub
+# no xz program on the test host and no built-in xz compressor
+~tar cJf o.tar.xz a.txt sub
+tar caf o.tar.gz a.txt sub
+~tar caf o.tar.xz a.txt
+tar cf o.tar --exclude='*.c' sub
+tar cf o.tar --exclude=deep sub
+tar cf o.tar --exclude-vcs sub
+tar cf o.tar -C sub c.txt deep
+@tar cf o.tar -C sub . && tar tf o.tar
+# GNU tar also warns about hard link targets for a plain file
+~tar cf o.tar sub/./c.txt sub/../a.txt; echo rc=$?
+tar cf - /dev/null 2>&1 >/dev/null; echo rc=$?
+tar cf o.tar -T list.T
+tar cf o.tar --files-from=list.T
+# GNU tar creates the empty archive before it reads the -T list
+~tar cf o.tar -T nosuch; echo rc=$?
+printf 'a.txt\0b.txt\0' > ../l0 && tar cf o.tar --null -T ../l0
+tar cf o.tar link dangling dirlink
+tar chf o.tar link
+@tar cf o.tar --dereference dirlink
+tar cf o.tar a.txt hard
+tar cf o.tar --hard-dereference a.txt hard
+tar cf o.tar --owner=root --group=root a.txt
+tar cf o.tar --owner=0 --group=0 --numeric-owner a.txt
+tar cf o.tar --owner=foo:123 --group=bar:456 a.txt && tar tvf o.tar && tar tvf o.tar --numeric-owner
+tar cf o.tar --mode=600 a.txt
+tar cf o.tar --mtime=2015-01-01 a.txt && tar tvf o.tar
+tar cf o.tar --mtime=@1500000000 a.txt
+tar cf o.tar --sort=name sub && tar tf o.tar
+tar cf o.tar nosuch; echo rc=$?
+tar cf o.tar a.txt nosuch; echo rc=$?
+tar cf o.tar noread; echo rc=$?
+tar cf o.tar; echo rc=$?
+tar cf o.tar --format=ustar a.txt
+tar cf o.tar --format=gnu a.txt
+tar cf o.tar --format=pax a.txt
+tar cf o.tar --format=posix a.txt
+tar cf o.tar --format=v7 a.txt
+tar cf o.tar -H ustar a.txt
+mkdir -p L/$(printf '%0150d' 0) && echo x > L/$(printf '%0150d' 0)/f && tar cf o.tar L && tar tf o.tar
+mkdir -p L/$(printf '%0150d' 0) && echo x > L/$(printf '%0150d' 0)/f && tar cf o.tar --format=ustar L; echo rc=$?
+mkdir -p L/$(printf '%0120d' 0)/$(printf '%090d' 0) && echo x > L/$(printf '%0120d' 0)/$(printf '%090d' 0)/f && tar cf o.tar --format=ustar L; echo rc=$?
+tar cf o.tar a.txt && tar rf o.tar b.txt && tar tf o.tar
+tar cf o.tar a.txt && tar uf o.tar a.txt b.txt && tar tf o.tar
+# --delete, -d/--diff and -A are not built in
+~tar cf o.tar a.txt b.txt && tar --delete -f o.tar a.txt && tar tf o.tar
+~tar cf o.tar a.txt && echo extra >> a.txt && tar df o.tar; echo rc=$?
+~tar Af ustar.tar gnu.tar; tar tf ustar.tar
+tar tf nottar.tar; echo rc=$?
+tar xf nottar.tar; echo rc=$?
+tar tzf ustar.tar; echo rc=$?
+tar tzf nottar.tar; echo rc=$?
+tar tf nosuch.tar; echo rc=$?
+tar xf nosuch.tar; echo rc=$?
+# GNU tar hands gzip magic without -z to gzip; ours reports the damaged archive itself
+~tar tf bad.gz; echo rc=$?
+tar xf evil.tar; echo rc=$?
+tar tvf evil.tar; echo rc=$?
+# by design: -P still keeps extraction under the directory
+~tar xf evil.tar -P; echo rc=$?; ls -d escape.txt abs.txt 2>/dev/null
+~tar xf trunc.gz; echo rc=$?
+head -c 1000 ustar.tar > t.tar && tar tf t.tar; echo rc=$?
+head -c 2048 ustar.tar > t.tar && tar tf t.tar; echo rc=$?
+tar; echo rc=$?
+# usage wording of the shared option parser
+~tar xf; echo rc=$?
+tar -x; echo rc=$?
+# an unknown option goes to the external-tool fallback message
+~tar --bogus; echo rc=$?
+~tar tf ustar.tar --bogus; echo rc=$?
+tar ctf o.tar a.txt; echo rc=$?
+# not GNU tar
+~tar --version | head -1
+tar -tf ustar.tar --verbose
+tar -tvvf ustar.tar
+tar --list --file=ustar.tar
+tar --extract --file ustar.tar --directory=sub
+tar -cf o.tar -v a.txt b.txt
+tar -c a.txt | tar -t
+tar -czf - a.txt | tar -tzf -
+tar -cf - a.txt | gzip -c > o.tgz && tar tf o.tgz
+tar -xf ustar.tar --no-same-owner
+@tar -xf ustar.tar --same-owner; echo rc=$?
+# not built in: --totals, --occurrence, --index-file, --one-top-level, --checkpoint, --quoting-style
+~tar -xf ustar.tar --totals; echo rc=$?
+~tar -cf o.tar --totals a.txt; echo rc=$?
+~tar -tf ustar.tar --occurrence top/f1.txt
+~tar -tf ustar.tar --index-file=../idx; cat ../idx
+~tar xf ustar.tar --one-top-level; ls -d ustar
+~tar xf ustar.tar --one-top-level=OT; ls -R OT | head -3
+tar -xf ustar.tar --recursive-unlink; echo rc=$?
+tar cf o.tar --remove-files b.txt; test -e b.txt; echo rc=$?
+~tar cf o.tar --checkpoint=1 a.txt; echo rc=$?
+tar cf o.tar -b 1 a.txt && wc -c < o.tar
+tar cf o.tar a.txt && wc -c < o.tar
+tar cf o.tar --record-size=1024 a.txt && wc -c < o.tar
+tar cf o.tar --zstd a.txt && tar tf o.tar
+# GNU tar runs the decompressor in a child that reports as tar (child)
+~tar --zstd -tf o.tar; echo rc=$?
+tar cf o.tar --use-compress-program=gzip a.txt && tar tzf o.tar
+tar -I 'gzip -9' -cf o.tar a.txt && tar tf o.tar
+tar xf ustar.tar --wildcards --no-anchored 'f1*'
+tar xf ustar.tar --anchored top/f1.txt
+tar tf ustar.tar --no-wildcards 'top/*'; echo rc=$?
+tar tf ustar.tar --exclude-from=list.T
+tar -X list.T -cf o.tar a.txt b.txt sub
+tar --exclude=a.txt -cf o.tar a.txt b.txt
+tar -cf o.tar --exclude-caches sub
+tar cf o.tar --ignore-failed-read nosuch a.txt; echo rc=$?
+tar cSf o.tar a.txt && tar tf o.tar
+tar cf o.tar --sparse a.txt
+tar tf ustar.tar -v --utc
+tar tf ustar.tar --full-time -v
+~tar tf ustar.tar --quoting-style=escape
+tar cf o.tar 'sp ace.txt' "$(printf 'nl\nname')" && tar tf o.tar
+tar cf o.tar "$(printf 'nl\nname')" && tar tvf o.tar
+mkdir -p cc/x && printf 'Signature: 8a477f597d28d172789f06886806bc55' > cc/CACHEDIR.TAG && echo y > cc/f && echo z > cc/x/g && tar -cf o.tar --exclude-caches cc && tar tf o.tar
+# GNU tar also reports "Unexpected inconsistency when making directory" for the directories there
+~@tar xf ustar.tar && tar xf ustar.tar --keep-newer-files; echo rc=$?
+~tar xf ustar.tar -k 2>/dev/null; touch -d 2000-01-01 top/x.sh; tar xf ustar.tar --keep-newer-files; echo rc=$?
+tar tf ustar.tar 'top/*.txt' --no-wildcards; echo rc=$?
+tar tf ustar.tar --wildcards 'top/*.txt'; echo rc=$?

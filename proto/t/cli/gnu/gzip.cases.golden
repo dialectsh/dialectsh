@@ -1,0 +1,1841 @@
+{
+"@gzip -rv sub": {
+"err": "c3ViLy5oaWRkZW46CS0xMDAuMCUgLS0gcmVwbGFjZWQgd2l0aCBzdWIvLmhpZGRlbi5negpzdWIvYy50eHQ6CS0yOC42JSAtLSByZXBsYWNlZCB3aXRoIHN1Yi9jLnR4dC5negpzdWIvZGVlcC9kLnR4dDoJIDk5LjElIC0tIHJlcGxhY2VkIHdpdGggc3ViL2RlZXAvZC50eHQuZ3oKc3ViL2RlZXAvZS5jOgkgLTcuNyUgLS0gcmVwbGFjZWQgd2l0aCBzdWIvZGVlcC9lLmMuZ3oK",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"sub/",
+"0o755",
+"new"
+],
+[
+"sub/.hidden.gz",
+"0o644",
+1,
+1000000000,
+"244aa7266b3f",
+2
+],
+[
+"sub/c.txt.gz",
+"0o644",
+1,
+1000000000,
+"54fe197ab272",
+7
+],
+[
+"sub/deep/",
+"0o755",
+"new"
+],
+[
+"sub/deep/d.txt.gz",
+"0o644",
+1,
+1300000000,
+"af18ec005784",
+3000
+],
+[
+"sub/deep/e.c.gz",
+"0o644",
+1,
+1000000000,
+"916affe803bf",
+26
+]
+],
+[
+"sub/",
+"sub/.hidden",
+"sub/c.txt",
+"sub/deep/",
+"sub/deep/d.txt",
+"sub/deep/e.c"
+]
+]
+},
+"bzip2 -1 -k big.txt && bzip2 -t big.txt.bz2; echo rc=$?": {
+"err": "",
+"out": "cmM9MAo=",
+"rc": 0,
+"tree": [
+[
+[
+"big.txt.bz2",
+"0o644",
+1,
+1300000000,
+"4c1b5d158c74",
+38890
+]
+],
+[]
+]
+},
+"bzip2 -c a.txt b.txt | bzip2 -dc": {
+"err": "",
+"out": "aGVsbG8gaGVsbG8gaGVsbG8Kd29ybGQKaGVsbG8gaGVsbG8gaGVsbG8Kd29ybGQKaGVsbG8gaGVsbG8gaGVsbG8Kd29ybGQKc2Vjb25kIGZpbGUK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"bzip2 -c big.txt | bzip2 -d | cmp - big.txt": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"bzip2 -d bad.gz; echo rc=$?": {
+"err": "YnppcDI6IENhbid0IGd1ZXNzIG9yaWdpbmFsIG5hbWUgZm9yIGJhZC5neiAtLSB1c2luZyBiYWQuZ3oub3V0CmJ6aXAyOiBiYWQuZ3ogaXMgbm90IGEgYnppcDIgZmlsZS4K",
+"out": "cmM9Mgo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"bzip2 -f a.txt; echo rc=$?": {
+"err": "",
+"out": "cmM9MAo=",
+"rc": 0,
+"tree": [
+[
+[
+"a.txt.bz2",
+"0o644",
+1,
+1000000000,
+"959556b2d2f5",
+72
+],
+[
+"hard",
+"0o644",
+1,
+1000000000,
+"959556b2d2f5",
+72
+]
+],
+[
+"a.txt",
+"hard"
+]
+]
+},
+"bzip2 -k b.txt && bunzip2 -c b.txt.bz2 | cmp - b.txt": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"b.txt.bz2",
+"0o644",
+1,
+1300000000,
+"34e829d1c403",
+12
+]
+],
+[]
+]
+},
+"bzip2 -k b.txt && bzip2 -df b.txt.bz2; echo rc=$?": {
+"err": "",
+"out": "cmM9MAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"bzip2 -k b.txt && bzip2 -dv b.txt.bz2; echo rc=$?": {
+"err": "YnppcDI6IE91dHB1dCBmaWxlIGIudHh0IGFscmVhZHkgZXhpc3RzLgo=",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[
+[
+"b.txt.bz2",
+"0o644",
+1,
+1300000000,
+"34e829d1c403",
+12
+]
+],
+[]
+]
+},
+"bzip2 -k b.txt && bzip2 -tv b.txt.bz2": {
+"err": "ICBiLnR4dC5iejI6IG9rCg==",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"b.txt.bz2",
+"0o644",
+1,
+1300000000,
+"34e829d1c403",
+12
+]
+],
+[]
+]
+},
+"bzip2 -k b.txt && bzip2 a.txt; echo rc=$?": {
+"err": "YnppcDI6IElucHV0IGZpbGUgYS50eHQgaGFzIDEgb3RoZXIgbGluay4K",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[
+[
+"b.txt.bz2",
+"0o644",
+1,
+1300000000,
+"34e829d1c403",
+12
+]
+],
+[]
+]
+},
+"bzip2 -k b.txt && bzip2 b.txt.bz2; echo rc=$?": {
+"err": "YnppcDI6IElucHV0IGZpbGUgYi50eHQuYnoyIGFscmVhZHkgaGFzIC5iejIgc3VmZml4Lgo=",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[
+[
+"b.txt.bz2",
+"0o644",
+1,
+1300000000,
+"34e829d1c403",
+12
+]
+],
+[]
+]
+},
+"bzip2 -k b.txt && cat b.txt.bz2 b.txt.bz2 | bunzip2": {
+"err": "",
+"out": "c2Vjb25kIGZpbGUKc2Vjb25kIGZpbGUK",
+"rc": 0,
+"tree": [
+[
+[
+"b.txt.bz2",
+"0o644",
+1,
+1300000000,
+"34e829d1c403",
+12
+]
+],
+[]
+]
+},
+"bzip2 -k b.txt && head -c 30 b.txt.bz2 > t.bz2 && bzip2 -d t.bz2; echo rc=$?": {
+"err": "CmJ6aXAyOiBDb21wcmVzc2VkIGZpbGUgZW5kcyB1bmV4cGVjdGVkbHk7CglwZXJoYXBzIGl0IGlzIGNvcnJ1cHRlZD8gICpQb3NzaWJsZSogcmVhc29uIGZvbGxvd3MuCmJ6aXAyOiBObyBzdWNoIGZpbGUgb3IgZGlyZWN0b3J5CglJbnB1dCBmaWxlID0gdC5iejIsIG91dHB1dCBmaWxlID0gdAoKSXQgaXMgcG9zc2libGUgdGhhdCB0aGUgY29tcHJlc3NlZCBmaWxlKHMpIGhhdmUgYmVjb21lIGNvcnJ1cHRlZC4KWW91IGNhbiB1c2UgdGhlIC10dnYgb3B0aW9uIHRvIHRlc3QgaW50ZWdyaXR5IG9mIHN1Y2ggZmlsZXMuCgpZb3UgY2FuIHVzZSB0aGUgYGJ6aXAycmVjb3ZlcicgcHJvZ3JhbSB0byBhdHRlbXB0IHRvIHJlY292ZXIKZGF0YSBmcm9tIHVuZGFtYWdlZCBzZWN0aW9ucyBvZiBjb3JydXB0ZWQgZmlsZXMuCgpiemlwMjogRGVsZXRpbmcgb3V0cHV0IGZpbGUgdCwgaWYgaXQgZXhpc3RzLgo=",
+"out": "cmM9Mgo=",
+"rc": 0,
+"tree": [
+[
+[
+"b.txt.bz2",
+"0o644",
+1,
+1300000000,
+"34e829d1c403",
+12
+],
+[
+"t.bz2",
+"0o644",
+1,
+"new",
+"3e97b33a09f1",
+30
+]
+],
+[]
+]
+},
+"bzip2 -k b.txt && mv b.txt.bz2 q && bzip2 -d q; echo rc=$?": {
+"err": "YnppcDI6IENhbid0IGd1ZXNzIG9yaWdpbmFsIG5hbWUgZm9yIHEgLS0gdXNpbmcgcS5vdXQK",
+"out": "cmM9MAo=",
+"rc": 0,
+"tree": [
+[
+[
+"q.out",
+"0o644",
+1,
+1300000000,
+"34e829d1c403",
+12
+]
+],
+[]
+]
+},
+"bzip2 -k b.txt && mv b.txt.bz2 t.tbz2 && bunzip2 t.tbz2": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"t.tar",
+"0o644",
+1,
+1300000000,
+"",
+12,
+"untar: ReadError"
+]
+],
+[]
+]
+},
+"bzip2 -v b.txt words": {
+"err": "ICBiLnR4dDogICAgMC4yMjY6MSwgMzUuMzMzIGJpdHMvYnl0ZSwgLTM0MS42NyUgc2F2ZWQsIDEyIGluLCA1MyBvdXQuCiAgd29yZHM6ICAgIDAuNjI0OjEsIDEyLjgyOCBiaXRzL2J5dGUsIC02MC4zNCUgc2F2ZWQsIDU4IGluLCA5MyBvdXQuCg==",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"b.txt.bz2",
+"0o644",
+1,
+1300000000,
+"34e829d1c403",
+12
+],
+[
+"words.bz2",
+"0o644",
+1,
+1000000000,
+"8037b7241d2a",
+58
+]
+],
+[
+"b.txt",
+"words"
+]
+]
+},
+"bzip2 -v empty": {
+"err": "ICBlbXB0eTogICAgbm8gZGF0YSBjb21wcmVzc2VkLgo=",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"empty.bz2",
+"0o644",
+1,
+1000000000,
+"da39a3ee5e6b",
+0
+]
+],
+[
+"empty"
+]
+]
+},
+"bzip2 < b.txt | bzip2 -d": {
+"err": "",
+"out": "c2Vjb25kIGZpbGUK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"bzip2 a.txt": {
+"err": "YnppcDI6IElucHV0IGZpbGUgYS50eHQgaGFzIDEgb3RoZXIgbGluay4K",
+"out": "",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"bzip2 link; echo rc=$?": {
+"err": "YnppcDI6IElucHV0IGZpbGUgbGluayBpcyBub3QgYSBub3JtYWwgZmlsZS4K",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"bzip2 nosuch; echo rc=$?": {
+"err": "YnppcDI6IENhbid0IG9wZW4gaW5wdXQgZmlsZSBub3N1Y2g6IE5vIHN1Y2ggZmlsZSBvciBkaXJlY3RvcnkuCg==",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"bzip2 sub; echo rc=$?": {
+"err": "YnppcDI6IElucHV0IGZpbGUgc3ViIGlzIGEgZGlyZWN0b3J5Lgo=",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"cat g.txt.gz | gunzip -c": {
+"err": "",
+"out": "Z3ppcHBlZCB0ZXh0Cmd6aXBwZWQgdGV4dApnemlwcGVkIHRleHQKZ3ppcHBlZCB0ZXh0Cmd6aXBwZWQgdGV4dApnemlwcGVkIHRleHQKZ3ppcHBlZCB0ZXh0Cmd6aXBwZWQgdGV4dApnemlwcGVkIHRleHQKZ3ppcHBlZCB0ZXh0Cmd6aXBwZWQgdGV4dApnemlwcGVkIHRleHQKZ3ppcHBlZCB0ZXh0Cmd6aXBwZWQgdGV4dApnemlwcGVkIHRleHQKZ3ppcHBlZCB0ZXh0Cmd6aXBwZWQgdGV4dApnemlwcGVkIHRleHQKZ3ppcHBlZCB0ZXh0Cmd6aXBwZWQgdGV4dAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"chmod a-w sub && gunzip -c g.txt.gz > /dev/null && cp g.txt.gz sub/ 2>/dev/null; chmod a-w sub; gzip -d sub/nosuch.gz; echo rc=$?": {
+"err": "Z3ppcDogc3ViL25vc3VjaC5nejogTm8gc3VjaCBmaWxlIG9yIGRpcmVjdG9yeQo=",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[
+[
+"sub/",
+"0o555",
+1000000000
+]
+],
+[
+"sub/"
+]
+]
+},
+"chmod a-w sub && gzip sub/c.txt; echo rc=$?": {
+"err": "Cmd6aXA6IHN1Yi9jLnR4dC5nejogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[
+[
+"sub/",
+"0o555",
+1000000000
+]
+],
+[
+"sub/"
+]
+]
+},
+"cp bad.gz x.bz2 && bzip2 -d x.bz2; echo rc=$?": {
+"err": "YnppcDI6IHguYnoyIGlzIG5vdCBhIGJ6aXAyIGZpbGUuCg==",
+"out": "cmM9Mgo=",
+"rc": 0,
+"tree": [
+[
+[
+"x.bz2",
+"0o644",
+1,
+"new",
+"165d14024a18",
+14
+]
+],
+[]
+]
+},
+"cp bad.gz x.bz2 && bzip2 -t x.bz2; echo rc=$?": {
+"err": "YnppcDI6IHguYnoyOiBiYWQgbWFnaWMgbnVtYmVyIChmaWxlIG5vdCBjcmVhdGVkIGJ5IGJ6aXAyKQoKWW91IGNhbiB1c2UgdGhlIGBiemlwMnJlY292ZXInIHByb2dyYW0gdG8gYXR0ZW1wdCB0byByZWNvdmVyCmRhdGEgZnJvbSB1bmRhbWFnZWQgc2VjdGlvbnMgb2YgY29ycnVwdGVkIGZpbGVzLgoK",
+"out": "cmM9Mgo=",
+"rc": 0,
+"tree": [
+[
+[
+"x.bz2",
+"0o644",
+1,
+"new",
+"165d14024a18",
+14
+]
+],
+[]
+]
+},
+"cp g.txt.gz gfile && zforce gfile; ls gfile*": {
+"err": "",
+"out": "Z2ZpbGUgLS0gcmVwbGFjZWQgd2l0aCBnZmlsZS5negpnZmlsZS5nego=",
+"rc": 0,
+"tree": [
+[
+[
+"gfile.gz",
+"0o644",
+1,
+"new",
+"422431849724",
+260
+]
+],
+[]
+]
+},
+"cp g.txt.gz sub/ && chmod a-w sub && gunzip sub/g.txt.gz; echo rc=$?": {
+"err": "Cmd6aXA6IHN1Yi9nLnR4dDogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[
+[
+"sub/",
+"0o555",
+"new"
+],
+[
+"sub/g.txt.gz",
+"0o644",
+1,
+"new",
+"422431849724",
+260
+]
+],
+[
+"sub/"
+]
+]
+},
+"gunzip --version | head -1": {
+"err": "",
+"out": "Z3VuemlwIChnemlwKSAxLjEzCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"gunzip -c g.txt.gz | head -2": {
+"err": "",
+"out": "Z3ppcHBlZCB0ZXh0Cmd6aXBwZWQgdGV4dAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"gunzip -k g.txt.gz": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"g.txt",
+"0o644",
+1,
+1300000000,
+"422431849724",
+260
+]
+],
+[]
+]
+},
+"gunzip -t g.txt.gz bad.gz; echo rc=$?": {
+"err": "Cmd6aXA6IGJhZC5nejogbm90IGluIGd6aXAgZm9ybWF0Cg==",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"gunzip a.txt; echo rc=$?": {
+"err": "Z3ppcDogYS50eHQgaGFzIDEgb3RoZXIgbGluayAtLSBmaWxlIGlnbm9yZWQK",
+"out": "cmM9Mgo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"gunzip bad.gz; echo rc=$?": {
+"err": "Cmd6aXA6IGJhZC5nejogbm90IGluIGd6aXAgZm9ybWF0Cg==",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"gunzip g.txt.gz": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"g.txt",
+"0o644",
+1,
+1300000000,
+"422431849724",
+260
+]
+],
+[
+"g.txt.gz"
+]
+]
+},
+"gunzip trunc.gz; echo rc=$?": {
+"err": "Cmd6aXA6IHRydW5jLmd6OiB1bmV4cGVjdGVkIGVuZCBvZiBmaWxlCg==",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"gzip --best -c a.txt | gunzip": {
+"err": "",
+"out": "aGVsbG8gaGVsbG8gaGVsbG8Kd29ybGQKaGVsbG8gaGVsbG8gaGVsbG8Kd29ybGQKaGVsbG8gaGVsbG8gaGVsbG8Kd29ybGQK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"gzip --bogus; echo rc=$?": {
+"err": "Z3ppcDogdW5yZWNvZ25pemVkIG9wdGlvbiAnLS1ib2d1cycKVHJ5IGBnemlwIC0taGVscCcgZm9yIG1vcmUgaW5mb3JtYXRpb24uCg==",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"gzip --fast -c a.txt | gunzip": {
+"err": "",
+"out": "aGVsbG8gaGVsbG8gaGVsbG8Kd29ybGQKaGVsbG8gaGVsbG8gaGVsbG8Kd29ybGQKaGVsbG8gaGVsbG8gaGVsbG8Kd29ybGQK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"gzip --rsyncable -c a.txt | gunzip": {
+"err": "",
+"out": "aGVsbG8gaGVsbG8gaGVsbG8Kd29ybGQKaGVsbG8gaGVsbG8gaGVsbG8Kd29ybGQKaGVsbG8gaGVsbG8gaGVsbG8Kd29ybGQK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"gzip --version | head -1": {
+"err": "",
+"out": "Z3ppcCAxLjEzCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"gzip -1 big.txt && gzip -l big.txt.gz | tail -1 | awk '{print $2 > 0}'": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"0",
+"0o644",
+1,
+"new",
+"d8789ade2371",
+6
+],
+[
+"big.txt.gz",
+"0o644",
+1,
+1300000000,
+"4c1b5d158c74",
+38890
+]
+],
+[
+"big.txt"
+]
+]
+},
+"gzip -10 a.txt; echo rc=$?": {
+"err": "Z3ppcDogaW52YWxpZCBvcHRpb24gLS0gJzAnClRyeSBgZ3ppcCAtLWhlbHAnIGZvciBtb3JlIGluZm9ybWF0aW9uLgo=",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"gzip -9 -c big.txt | gunzip | cmp - big.txt": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"gzip -N -c a.txt > x.gz && gunzip -vN x.gz": {
+"err": "Z3ppcDogYS50eHQgYWxyZWFkeSBleGlzdHM7CW5vdCBvdmVyd3JpdHRlbgo=",
+"out": "",
+"rc": 2,
+"tree": [
+[
+[
+"x.gz",
+"0o644",
+1,
+"new",
+"959556b2d2f5",
+72
+]
+],
+[]
+]
+},
+"gzip -N -c a.txt > x.gz && gunzip -vvN x.gz": {
+"err": "Z3ppcDogYS50eHQgYWxyZWFkeSBleGlzdHM7CW5vdCBvdmVyd3JpdHRlbgo=",
+"out": "",
+"rc": 2,
+"tree": [
+[
+[
+"x.gz",
+"0o644",
+1,
+"new",
+"959556b2d2f5",
+72
+]
+],
+[]
+]
+},
+"gzip -N a.txt && mv a.txt.gz x.gz && gunzip -N x.gz": {
+"err": "Z3ppcDogYS50eHQgaGFzIDEgb3RoZXIgbGluayAtLSBmaWxlIGlnbm9yZWQK",
+"out": "",
+"rc": 2,
+"tree": [
+[],
+[]
+]
+},
+"gzip -Q a.txt; echo rc=$?": {
+"err": "Z3ppcDogaW52YWxpZCBvcHRpb24gLS0gJ1EnClRyeSBgZ3ppcCAtLWhlbHAnIGZvciBtb3JlIGluZm9ybWF0aW9uLgo=",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"gzip -S '' a.txt; echo rc=$?": {
+"err": "Z3ppcDogaW52YWxpZCBzdWZmaXggJycK",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"gzip -S .z a.txt": {
+"err": "Z3ppcDogYS50eHQgaGFzIDEgb3RoZXIgbGluayAtLSBmaWxlIGlnbm9yZWQK",
+"out": "",
+"rc": 2,
+"tree": [
+[],
+[]
+]
+},
+"gzip -c --no-name a.txt | od -An -tx1 -j4 -N4": {
+"err": "",
+"out": "IDAwIDAwIDAwIDAwCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"gzip -c < a.txt > ../o.gz; gunzip -c ../o.gz | head -1": {
+"err": "",
+"out": "aGVsbG8gaGVsbG8gaGVsbG8K",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"gzip -c a.txt > ../q && zcat ../q | head -1": {
+"err": "",
+"out": "aGVsbG8gaGVsbG8gaGVsbG8K",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"gzip -c a.txt > a.gz && zdiff a.gz a.txt; echo rc=$?": {
+"err": "",
+"out": "cmM9MAo=",
+"rc": 0,
+"tree": [
+[
+[
+"a.gz",
+"0o644",
+1,
+"new",
+"959556b2d2f5",
+72
+]
+],
+[]
+]
+},
+"gzip -c a.txt > a.gz && zdiff a.gz b.txt; echo rc=$?": {
+"err": "",
+"out": "MSw2YzEKPCBoZWxsbyBoZWxsbyBoZWxsbwo8IHdvcmxkCjwgaGVsbG8gaGVsbG8gaGVsbG8KPCB3b3JsZAo8IGhlbGxvIGhlbGxvIGhlbGxvCjwgd29ybGQKLS0tCj4gc2Vjb25kIGZpbGUKcmM9MQo=",
+"rc": 0,
+"tree": [
+[
+[
+"a.gz",
+"0o644",
+1,
+"new",
+"959556b2d2f5",
+72
+]
+],
+[]
+]
+},
+"gzip -c a.txt > x.gz && gunzip -vN x.gz": {
+"err": "Z3ppcDogYS50eHQgYWxyZWFkeSBleGlzdHM7CW5vdCBvdmVyd3JpdHRlbgo=",
+"out": "",
+"rc": 2,
+"tree": [
+[
+[
+"x.gz",
+"0o644",
+1,
+"new",
+"959556b2d2f5",
+72
+]
+],
+[]
+]
+},
+"gzip -c a.txt > x.gz && gunzip -vv x.gz": {
+"err": "eC5nejoJIDcwLjglIC0tIHJlcGxhY2VkIHdpdGggeAo=",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"x",
+"0o644",
+1,
+"new",
+"959556b2d2f5",
+72
+]
+],
+[]
+]
+},
+"gzip -c a.txt > x.gz && gzip -dvN x.gz": {
+"err": "Z3ppcDogYS50eHQgYWxyZWFkeSBleGlzdHM7CW5vdCBvdmVyd3JpdHRlbgo=",
+"out": "",
+"rc": 2,
+"tree": [
+[
+[
+"x.gz",
+"0o644",
+1,
+"new",
+"959556b2d2f5",
+72
+]
+],
+[]
+]
+},
+"gzip -c a.txt b.txt | gunzip": {
+"err": "",
+"out": "aGVsbG8gaGVsbG8gaGVsbG8Kd29ybGQKaGVsbG8gaGVsbG8gaGVsbG8Kd29ybGQKaGVsbG8gaGVsbG8gaGVsbG8Kd29ybGQKc2Vjb25kIGZpbGUK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"gzip -c a.txt | gunzip": {
+"err": "",
+"out": "aGVsbG8gaGVsbG8gaGVsbG8Kd29ybGQKaGVsbG8gaGVsbG8gaGVsbG8Kd29ybGQKaGVsbG8gaGVsbG8gaGVsbG8Kd29ybGQK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"gzip -c empty | gzip -l": {
+"err": "",
+"out": "ICAgICAgICAgY29tcHJlc3NlZCAgICAgICAgdW5jb21wcmVzc2VkICByYXRpbyB1bmNvbXByZXNzZWRfbmFtZQogICAgICAgICAgICAgICAgIDI2ICAgICAgICAgICAgICAgICAgIDAgICAwLjAlIHN0ZG91dAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"gzip -c nosuch a.txt > ../o.gz; echo rc=$?": {
+"err": "Z3ppcDogbm9zdWNoOiBObyBzdWNoIGZpbGUgb3IgZGlyZWN0b3J5Cg==",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"gzip -cd g.txt.gz trunc.gz > /dev/null; echo rc=$?": {
+"err": "Cmd6aXA6IHRydW5jLmd6OiB1bmV4cGVjdGVkIGVuZCBvZiBmaWxlCg==",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"gzip -d -r sub; echo rc=$?": {
+"err": "",
+"out": "cmM9MAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"gzip -d < bad.gz; echo rc=$?": {
+"err": "Cmd6aXA6IHN0ZGluOiBub3QgaW4gZ3ppcCBmb3JtYXQK",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"gzip -d g.txt.gz": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"g.txt",
+"0o644",
+1,
+1300000000,
+"422431849724",
+260
+]
+],
+[
+"g.txt.gz"
+]
+]
+},
+"gzip -d nosuch.gz; echo rc=$?": {
+"err": "Z3ppcDogbm9zdWNoLmd6OiBObyBzdWNoIGZpbGUgb3IgZGlyZWN0b3J5Cg==",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"gzip -d nosuch; echo rc=$?": {
+"err": "Z3ppcDogbm9zdWNoLmd6OiBObyBzdWNoIGZpbGUgb3IgZGlyZWN0b3J5Cg==",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"gzip -dc two.gz": {
+"err": "",
+"out": "cGFydCBvbmUKcGFydCB0d28K",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"gzip -dcf a.txt | head -1": {
+"err": "",
+"out": "aGVsbG8gaGVsbG8gaGVsbG8K",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"gzip -dt g.txt.gz; echo rc=$?": {
+"err": "",
+"out": "cmM9MAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"gzip -dv g.txt.gz": {
+"err": "Zy50eHQuZ3o6CSA5My4xJSAtLSByZXBsYWNlZCB3aXRoIGcudHh0Cg==",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"g.txt",
+"0o644",
+1,
+1300000000,
+"422431849724",
+260
+]
+],
+[
+"g.txt.gz"
+]
+]
+},
+"gzip -dvc g.txt.gz > /dev/null": {
+"err": "Zy50eHQuZ3o6CSA5My4xJSAtLSByZXBsYWNlZCB3aXRoIHN0ZG91dAo=",
+"out": "",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"gzip -f a.txt && gzip a.txt.gz; echo rc=$?": {
+"err": "Z3ppcDogYS50eHQuZ3ogYWxyZWFkeSBoYXMgLmd6IHN1ZmZpeCAtLSB1bmNoYW5nZWQK",
+"out": "cmM9MAo=",
+"rc": 0,
+"tree": [
+[
+[
+"a.txt.gz",
+"0o644",
+1,
+1000000000,
+"959556b2d2f5",
+72
+],
+[
+"hard",
+"0o644",
+1,
+1000000000,
+"959556b2d2f5",
+72
+]
+],
+[
+"a.txt",
+"hard"
+]
+]
+},
+"gzip -f g.txt.gz; echo rc=$?": {
+"err": "",
+"out": "cmM9MAo=",
+"rc": 0,
+"tree": [
+[
+[
+"g.txt.gz.gz",
+"0o644",
+1,
+1300000000,
+"a717b21bdd2a",
+36
+]
+],
+[
+"g.txt.gz"
+]
+]
+},
+"gzip -f hard; echo rc=$?": {
+"err": "",
+"out": "cmM9MAo=",
+"rc": 0,
+"tree": [
+[
+[
+"a.txt",
+"0o644",
+1,
+1000000000,
+"959556b2d2f5",
+72
+],
+[
+"hard.gz",
+"0o644",
+1,
+1000000000,
+"959556b2d2f5",
+72
+]
+],
+[
+"a.txt",
+"hard"
+]
+]
+},
+"gzip -f link; echo rc=$?": {
+"err": "",
+"out": "cmM9MAo=",
+"rc": 0,
+"tree": [
+[
+[
+"link.gz",
+"0o644",
+1,
+1000000000,
+"959556b2d2f5",
+72
+]
+],
+[
+"link"
+]
+]
+},
+"gzip -h | head -1": {
+"err": "",
+"out": "VXNhZ2U6IGd6aXAgW09QVElPTl0uLi4gW0ZJTEVdLi4uCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"gzip -k a.txt": {
+"err": "Z3ppcDogYS50eHQgaGFzIDEgb3RoZXIgbGluayAtLSBmaWxlIGlnbm9yZWQK",
+"out": "",
+"rc": 2,
+"tree": [
+[],
+[]
+]
+},
+"gzip -k a.txt && gzip -k a.txt; echo rc=$?": {
+"err": "Z3ppcDogYS50eHQgaGFzIDEgb3RoZXIgbGluayAtLSBmaWxlIGlnbm9yZWQK",
+"out": "cmM9Mgo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"gzip -k a.txt && gzip -kf a.txt; echo rc=$?": {
+"err": "Z3ppcDogYS50eHQgaGFzIDEgb3RoZXIgbGluayAtLSBmaWxlIGlnbm9yZWQK",
+"out": "cmM9Mgo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"gzip -k a.txt && gzip -lv a.txt.gz": {
+"err": "Z3ppcDogYS50eHQgaGFzIDEgb3RoZXIgbGluayAtLSBmaWxlIGlnbm9yZWQK",
+"out": "",
+"rc": 2,
+"tree": [
+[],
+[]
+]
+},
+"gzip -l bad.gz; echo rc=$?": {
+"err": "Cmd6aXA6IGJhZC5nejogbm90IGluIGd6aXAgZm9ybWF0Cg==",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"gzip -l g.txt.gz": {
+"err": "",
+"out": "ICAgICAgICAgY29tcHJlc3NlZCAgICAgICAgdW5jb21wcmVzc2VkICByYXRpbyB1bmNvbXByZXNzZWRfbmFtZQogICAgICAgICAgICAgICAgIDM2ICAgICAgICAgICAgICAgICAyNjAgIDkzLjElIGcudHh0Cg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"gzip -l g.txt.gz two.gz": {
+"err": "",
+"out": "ICAgICAgICAgY29tcHJlc3NlZCAgICAgICAgdW5jb21wcmVzc2VkICByYXRpbyB1bmNvbXByZXNzZWRfbmFtZQogICAgICAgICAgICAgICAgIDM2ICAgICAgICAgICAgICAgICAyNjAgIDkzLjElIGcudHh0CiAgICAgICAgICAgICAgICAgNTggICAgICAgICAgICAgICAgICAgOSAtNTQ0LjQlIHR3bwogICAgICAgICAgICAgICAgIDk0ICAgICAgICAgICAgICAgICAyNjkgIDY1LjElICh0b3RhbHMpCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"gzip -l two.gz": {
+"err": "",
+"out": "ICAgICAgICAgY29tcHJlc3NlZCAgICAgICAgdW5jb21wcmVzc2VkICByYXRpbyB1bmNvbXByZXNzZWRfbmFtZQogICAgICAgICAgICAgICAgIDU4ICAgICAgICAgICAgICAgICAgIDkgLTU0NC40JSB0d28K",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"gzip -lq g.txt.gz": {
+"err": "",
+"out": "ICAgICAgICAgICAgICAgICAzNiAgICAgICAgICAgICAgICAgMjYwICA5My4xJSBnLnR4dAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"gzip -lv g.txt.gz": {
+"err": "",
+"out": "bWV0aG9kICBjcmMgICAgIGRhdGUgIHRpbWUgICAgICAgICAgIGNvbXByZXNzZWQgICAgICAgIHVuY29tcHJlc3NlZCAgcmF0aW8gdW5jb21wcmVzc2VkX25hbWUKZGVmbGEgNzQ2OTNjOWQgTWFyIDEzIDA3OjA2ICAgICAgICAgICAgICAgICAgMzYgICAgICAgICAgICAgICAgIDI2MCAgOTMuMSUgZy50eHQK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"gzip -n a.txt && gzip -lv a.txt.gz": {
+"err": "Z3ppcDogYS50eHQgaGFzIDEgb3RoZXIgbGluayAtLSBmaWxlIGlnbm9yZWQK",
+"out": "",
+"rc": 2,
+"tree": [
+[],
+[]
+]
+},
+"gzip -q nosuch; echo rc=$?": {
+"err": "Z3ppcDogbm9zdWNoOiBObyBzdWNoIGZpbGUgb3IgZGlyZWN0b3J5Cg==",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"gzip -r sub": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"sub/",
+"0o755",
+"new"
+],
+[
+"sub/.hidden.gz",
+"0o644",
+1,
+1000000000,
+"244aa7266b3f",
+2
+],
+[
+"sub/c.txt.gz",
+"0o644",
+1,
+1000000000,
+"54fe197ab272",
+7
+],
+[
+"sub/deep/",
+"0o755",
+"new"
+],
+[
+"sub/deep/d.txt.gz",
+"0o644",
+1,
+1300000000,
+"af18ec005784",
+3000
+],
+[
+"sub/deep/e.c.gz",
+"0o644",
+1,
+1000000000,
+"916affe803bf",
+26
+]
+],
+[
+"sub/",
+"sub/.hidden",
+"sub/c.txt",
+"sub/deep/",
+"sub/deep/d.txt",
+"sub/deep/e.c"
+]
+]
+},
+"gzip -t bad.gz; echo rc=$?": {
+"err": "Cmd6aXA6IGJhZC5nejogbm90IGluIGd6aXAgZm9ybWF0Cg==",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"gzip -t g.txt.gz; echo rc=$?": {
+"err": "",
+"out": "cmM9MAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"gzip -t trunc.gz; echo rc=$?": {
+"err": "Cmd6aXA6IHRydW5jLmd6OiB1bmV4cGVjdGVkIGVuZCBvZiBmaWxlCg==",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"gzip -tv g.txt.gz; echo rc=$?": {
+"err": "Zy50eHQuZ3o6CSBPSwo=",
+"out": "cmM9MAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"gzip -tv trunc.gz; echo rc=$?": {
+"err": "dHJ1bmMuZ3o6CQpnemlwOiB0cnVuYy5nejogdW5leHBlY3RlZCBlbmQgb2YgZmlsZQo=",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"gzip -v a.txt": {
+"err": "Z3ppcDogYS50eHQgaGFzIDEgb3RoZXIgbGluayAtLSBmaWxlIGlnbm9yZWQK",
+"out": "",
+"rc": 2,
+"tree": [
+[],
+[]
+]
+},
+"gzip -vc a.txt > /dev/null": {
+"err": "YS50eHQ6CSA3MC44JSAtLSByZXBsYWNlZCB3aXRoIHN0ZG91dAo=",
+"out": "",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"gzip -vk a.txt b.txt": {
+"err": "Z3ppcDogYS50eHQgaGFzIDEgb3RoZXIgbGluayAtLSBmaWxlIGlnbm9yZWQKYi50eHQ6CS0xNi43JSAtLSBjcmVhdGVkIGIudHh0Lmd6Cg==",
+"out": "",
+"rc": 2,
+"tree": [
+[
+[
+"b.txt.gz",
+"0o644",
+1,
+1300000000,
+"34e829d1c403",
+12
+]
+],
+[]
+]
+},
+"gzip < a.txt | gunzip": {
+"err": "",
+"out": "aGVsbG8gaGVsbG8gaGVsbG8Kd29ybGQKaGVsbG8gaGVsbG8gaGVsbG8Kd29ybGQKaGVsbG8gaGVsbG8gaGVsbG8Kd29ybGQK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"gzip a.txt": {
+"err": "Z3ppcDogYS50eHQgaGFzIDEgb3RoZXIgbGluayAtLSBmaWxlIGlnbm9yZWQK",
+"out": "",
+"rc": 2,
+"tree": [
+[],
+[]
+]
+},
+"gzip a.txt && gzip a.txt; echo rc=$?": {
+"err": "Z3ppcDogYS50eHQgaGFzIDEgb3RoZXIgbGluayAtLSBmaWxlIGlnbm9yZWQK",
+"out": "cmM9Mgo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"gzip empty": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"empty.gz",
+"0o644",
+1,
+1000000000,
+"da39a3ee5e6b",
+0
+]
+],
+[
+"empty"
+]
+]
+},
+"gzip g.txt.gz; echo rc=$?": {
+"err": "Z3ppcDogZy50eHQuZ3ogYWxyZWFkeSBoYXMgLmd6IHN1ZmZpeCAtLSB1bmNoYW5nZWQK",
+"out": "cmM9MAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"gzip hard; echo rc=$?": {
+"err": "Z3ppcDogaGFyZCBoYXMgMSBvdGhlciBsaW5rIC0tIGZpbGUgaWdub3JlZAo=",
+"out": "cmM9Mgo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"gzip link; echo rc=$?": {
+"err": "Z3ppcDogbGluazogVG9vIG1hbnkgbGV2ZWxzIG9mIHN5bWJvbGljIGxpbmtzCg==",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"gzip nosuch; echo rc=$?": {
+"err": "Z3ppcDogbm9zdWNoOiBObyBzdWNoIGZpbGUgb3IgZGlyZWN0b3J5Cg==",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"gzip sub; echo rc=$?": {
+"err": "Z3ppcDogc3ViIGlzIGEgZGlyZWN0b3J5IC0tIGlnbm9yZWQK",
+"out": "cmM9Mgo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"gzip; echo rc=$?": {
+"err": "",
+"out": "H4sIAAAAAAAAAwMAAAAAAAAAAAByYz0wCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"touch -d @0 a.txt && gzip a.txt; echo rc=$?": {
+"err": "Z3ppcDogYS50eHQgaGFzIDEgb3RoZXIgbGluayAtLSBmaWxlIGlnbm9yZWQK",
+"out": "cmM9Mgo=",
+"rc": 0,
+"tree": [
+[
+[
+"a.txt",
+"0o644",
+2,
+0,
+"959556b2d2f5",
+72
+],
+[
+"hard",
+"0o644",
+2,
+0,
+"959556b2d2f5",
+72
+]
+],
+[
+"a.txt",
+"hard"
+]
+]
+},
+"touch -d @0 b.txt && gzip b.txt; echo rc=$?": {
+"err": "Z3ppcDogYi50eHQ6IHdhcm5pbmc6IGZpbGUgdGltZXN0YW1wIG91dCBvZiByYW5nZSBmb3IgZ3ppcCBmb3JtYXQK",
+"out": "cmM9Mgo=",
+"rc": 0,
+"tree": [
+[
+[
+"b.txt.gz",
+"0o644",
+1,
+0,
+"34e829d1c403",
+12
+]
+],
+[
+"b.txt"
+]
+]
+},
+"touch -d @5000000000 a.txt && gzip a.txt; echo rc=$?": {
+"err": "Z3ppcDogYS50eHQgaGFzIDEgb3RoZXIgbGluayAtLSBmaWxlIGlnbm9yZWQK",
+"out": "cmM9Mgo=",
+"rc": 0,
+"tree": [
+[
+[
+"a.txt",
+"0o644",
+2,
+5000000000,
+"959556b2d2f5",
+72
+],
+[
+"hard",
+"0o644",
+2,
+5000000000,
+"959556b2d2f5",
+72
+]
+],
+[
+"a.txt",
+"hard"
+]
+]
+},
+"touch -d @5000000000 b.txt && gzip -c b.txt > /dev/null; echo rc=$?": {
+"err": "Z3ppcDogYi50eHQ6IHdhcm5pbmc6IGZpbGUgdGltZXN0YW1wIG91dCBvZiByYW5nZSBmb3IgZ3ppcCBmb3JtYXQK",
+"out": "cmM9Mgo=",
+"rc": 0,
+"tree": [
+[
+[
+"b.txt",
+"0o644",
+1,
+5000000000,
+"34e829d1c403",
+12
+]
+],
+[
+"b.txt"
+]
+]
+},
+"uncompress g.txt.gz; echo rc=$?": {
+"err": "",
+"out": "cmM9MAo=",
+"rc": 0,
+"tree": [
+[
+[
+"g.txt",
+"0o644",
+1,
+1300000000,
+"422431849724",
+260
+]
+],
+[
+"g.txt.gz"
+]
+]
+},
+"zcat --version | head -1": {
+"err": "",
+"out": "emNhdCAoZ3ppcCkgMS4xMwo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"zcat -f a.txt; echo rc=$?": {
+"err": "",
+"out": "aGVsbG8gaGVsbG8gaGVsbG8Kd29ybGQKaGVsbG8gaGVsbG8gaGVsbG8Kd29ybGQKaGVsbG8gaGVsbG8gaGVsbG8Kd29ybGQKcmM9MAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"zcat a.txt; echo rc=$?": {
+"err": "Cmd6aXA6IGEudHh0OiBub3QgaW4gZ3ppcCBmb3JtYXQK",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"zcat bad.gz; echo rc=$?": {
+"err": "Cmd6aXA6IGJhZC5nejogbm90IGluIGd6aXAgZm9ybWF0Cg==",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"zcat g.txt.gz | wc -l": {
+"err": "",
+"out": "MjAK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"zcat two.gz": {
+"err": "",
+"out": "cGFydCBvbmUKcGFydCB0d28K",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"zcmp g.txt.gz g.txt.gz; echo rc=$?": {
+"err": "",
+"out": "cmM9MAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"zdiff g.txt.gz g.txt.gz; echo rc=$?": {
+"err": "",
+"out": "cmM9MAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"zegrep 'text|nothing' g.txt.gz | head -1": {
+"err": "",
+"out": "Z3ppcHBlZCB0ZXh0Cg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"zfgrep text g.txt.gz | head -1": {
+"err": "",
+"out": "Z3ppcHBlZCB0ZXh0Cg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"zforce 2>&1 | sed \"s|/usr/bin/||g\"": {
+"err": "",
+"out": "emZvcmNlOiBpbnZhbGlkIG51bWJlciBvZiBvcGVyYW5kczsgdHJ5IGB6Zm9yY2UgLS1oZWxwJyBmb3IgaGVscAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"zforce g.txt.gz; echo rc=$?": {
+"err": "",
+"out": "cmM9MAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"zgrep -c text g.txt.gz": {
+"err": "",
+"out": "MjAK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"zgrep -h hello a.txt": {
+"err": "",
+"out": "aGVsbG8gaGVsbG8gaGVsbG8KaGVsbG8gaGVsbG8gaGVsbG8KaGVsbG8gaGVsbG8gaGVsbG8K",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"zgrep -i GZIPPED g.txt.gz | head -1": {
+"err": "",
+"out": "Z3ppcHBlZCB0ZXh0Cg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"zgrep -l text g.txt.gz a.txt": {
+"err": "",
+"out": "Zy50eHQuZ3oK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"zgrep nosuchtext g.txt.gz; echo rc=$?": {
+"err": "",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"zgrep text g.txt.gz": {
+"err": "",
+"out": "Z3ppcHBlZCB0ZXh0Cmd6aXBwZWQgdGV4dApnemlwcGVkIHRleHQKZ3ppcHBlZCB0ZXh0Cmd6aXBwZWQgdGV4dApnemlwcGVkIHRleHQKZ3ppcHBlZCB0ZXh0Cmd6aXBwZWQgdGV4dApnemlwcGVkIHRleHQKZ3ppcHBlZCB0ZXh0Cmd6aXBwZWQgdGV4dApnemlwcGVkIHRleHQKZ3ppcHBlZCB0ZXh0Cmd6aXBwZWQgdGV4dApnemlwcGVkIHRleHQKZ3ppcHBlZCB0ZXh0Cmd6aXBwZWQgdGV4dApnemlwcGVkIHRleHQKZ3ppcHBlZCB0ZXh0Cmd6aXBwZWQgdGV4dAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"zgrep text nosuch.gz; echo rc=$?": {
+"err": "Z3ppcDogbm9zdWNoLmd6OiBObyBzdWNoIGZpbGUgb3IgZGlyZWN0b3J5Cg==",
+"out": "cmM9Mgo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"zless g.txt.gz | head -2": {
+"err": "",
+"out": "Z3ppcHBlZCB0ZXh0Cmd6aXBwZWQgdGV4dAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"zmore g.txt.gz | head -3": {
+"err": "",
+"out": "Z3ppcHBlZCB0ZXh0Cmd6aXBwZWQgdGV4dApnemlwcGVkIHRleHQK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"znew 2>&1 | sed \"s|/usr/bin/||g\"": {
+"err": "",
+"out": "em5ldzogaW52YWxpZCBudW1iZXIgb2Ygb3BlcmFuZHM7IHRyeSBgem5ldyAtLWhlbHAnIGZvciBoZWxwCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"znew a.txt; echo rc=$?": {
+"err": "",
+"out": "YS50eHQuWiBub3QgZm91bmQKcmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+}
+}

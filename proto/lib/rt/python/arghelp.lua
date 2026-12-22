@@ -27,16 +27,17 @@ local function setup(P,G,H)
     for c in P.iter(d.choices) do table.insert(names,P.str_object(c)) end
     return table.concat(names,sep)
   end
-  local function meta(d)
+  local function meta(d,fmt)
     if d.metavar then return d.metavar end
     if d.choices then return "{"..choices(d,",").."}" end
+    if fmt == G.MetavarTypeHelpFormatter then return P.attr(d.type or N,"__name__") end
     return d.pos and d.dest or d.dest:upper()
   end
-  local function arguments(d)
-    local n,v = d.nargs,meta(d)
+  local function arguments(d,fmt)
+    local n,v = d.nargs,meta(d,fmt)
     local tuple = P.kind(v) == "tuple" and H.array(v)
     if tuple then v = tuple[1] end
-    if d.children then return v.." ..." end
+    if d.children or n == G.PARSER then return v.." ..." end
     if n == "..." then return "..." end
     if n == "?" then return "["..v.."]" end
     if n == "*" then
@@ -48,20 +49,19 @@ local function setup(P,G,H)
     if n then return ((" "..v):rep(n)):sub(2) end
     return v
   end
-  local function token(d,full)
+  local function token(d,full,fmt)
     if d.pos then
-      if not full then return arguments(d) end
-      local v=meta(d)
+      if not full then return arguments(d,fmt) end
+      local v=meta(d,fmt)
       if P.kind(v)=="tuple" then
-        if #v.data~=1 then P.fail("ValueError","too many values to unpack") end
-        return v.data[1]
+        return table.concat(v.data," ")
       end
       return v
     end
     local name = d.names[1]
     if full then name = table.concat(d.names,", ")
     elseif d.boolean then name = table.concat(d.names," | ") end
-    if d.nargs ~= 0 then name = name.." "..arguments(d) end
+    if d.nargs ~= 0 then name = name.." "..arguments(d,fmt) end
     return name
   end
   local function groupPositions(actions)
@@ -89,6 +89,10 @@ local function setup(P,G,H)
       if custom == G.SUPPRESS then return "" end
       return "usage: "..custom:gsub("%%%(prog%)s",prog)
     end
+    local fmt = get(p,"formatter_class")
+    for _,group in ipairs(p.groups) do
+      if #group==0 then P.fail("ValueError","empty group") end
+    end
     local positions = groupPositions(p.actions)
     local opts,pos,done = {},{},{}
     for _,d in ipairs(p.actions) do
@@ -96,15 +100,15 @@ local function setup(P,G,H)
         local dest = d.pos and pos or opts
         local g = d.mutex
         if not g or not contiguous(g,positions) then
-          local part = token(d,false)
-          if not d.pos and not d.required then part = "["..part.."]" end
+          local part = token(d,false,fmt)
+          if not d.pos and not P.truth(P.attr(d.object,"required")) then part = "["..part.."]" end
           table.insert(dest,part)
         elseif not done[g] then
           done[g] = true
           local members = {}
           for _,a in ipairs(g) do
             if a.help ~= G.SUPPRESS then
-              local part = token(a,false)
+              local part = token(a,false,fmt)
               if a.pos and (a.nargs == "?" or a.nargs == "*") then part = part:sub(2,-2) end
               table.insert(members,part)
             end
@@ -129,6 +133,9 @@ local function setup(P,G,H)
     if indent-1 > width*0.75 then
       indent = 7
       first = first.."\n"..spaces(indent)
+      if length(line)-length(prog)-1 <= width-indent then
+        return first..line:sub(#prog+2)
+      end
     else first = first.." " end
     local result = {}
     if #opts > 0 then table.insert(result,wrap(opts,width-indent,indent)) end
@@ -162,7 +169,10 @@ local function setup(P,G,H)
     local function description(s,pad)
       if s and s ~= N and s ~= G.SUPPRESS then
         s = expand(s,prog,{})
-        if raw or fmt == G.RawDescriptionHelpFormatter then return spaces(pad)..s:gsub("\n","\n"..spaces(pad)) end
+        if raw or fmt == G.RawDescriptionHelpFormatter then
+          s = s:gsub("\n$","")
+          return spaces(pad)..s:gsub("\n","\n"..spaces(pad))
+        end
         return spaces(pad)..wrap(words(s),width-pad,pad)
       end
     end
@@ -179,12 +189,12 @@ local function setup(P,G,H)
           local help = d.help
           if help and help ~= "" then
             if fmt == G.ArgumentDefaultsHelpFormatter and not help:find("%%%(default%)") and d.default ~= G.SUPPRESS
-                and (not d.pos or d.nargs == "?" or d.nargs == "*") then
+                and not P.truth(P.attr(d.object,"required")) then
               help = help.." (default: %(default)s)"
             end
             help = expand(help,prog,d)
           end
-          row(token(d,true),help,2)
+          row(token(d,true,fmt),help,2)
           for _,r in ipairs(d.rows or {}) do row(r[1],r[2],4) end
         end
       end

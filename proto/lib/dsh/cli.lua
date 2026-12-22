@@ -54,7 +54,7 @@ M.block = {args = true, soft = true, what = "option parser",
         spec[w] = str() eol(w)
         goto continue end
       do
-        local d = {at = at}
+        local d = {at = at, line = C.lineof(at)}
         if c == "-" then
           -- option names: -v, --verbose, --[no-]color, separated by ','
           while true do
@@ -110,7 +110,7 @@ M.block = {args = true, soft = true, what = "option parser",
               if d.lo > d.hi then fail(p, "C4", "cli: int(" .. inner .. ") is an empty range") end
           elseif t == "choice" then
             d.ch = {}
-            for x in inner:gmatch("[^|]+") do
+            for x in (inner .. "|"):gmatch("([^|]*)|") do
               x = x:match("^%s*(.-)%s*$")
               if not find(x, "^[%w][%w._-]*$") then
                 fail(p, "C4", "cli: a choice is a word: choice(tar|zip)")
@@ -139,11 +139,14 @@ M.block = {args = true, soft = true, what = "option parser",
           if d.t == "count" or d.t == "list" then fail(at, "C4", "cli: a " .. d.t .. " starts empty; it has no default") end
           if sub(src, p, p + 1) == "${" then local fr, e = C.expr(p + 1) d.dexpr = fr p = e
           -- a quoted default is literal text: one with ${…} or $name in it would keep them silently, so it is refused
-        elseif sub(src, p, p) == '"' and match(src, '^"[^"]*%$[%a_{]', p) then
-          fail(p, "C4", "cli: a quoted default is literal text, so its $ would stay as written; for a computed one write = ${ \"…${env.X}…\" }")
-          elseif sub(src, p, p) == '"' then d.dlit = str()
+          elseif sub(src, p, p) == '"' then
+            local start = p
+            d.dlit = str()
+            if find(sub(src, start, p - 1), "%$[%a_{]") then
+              fail(start, "C4", "cli: a quoted default is literal text, so its $ would stay as written; for a computed one write = ${ \"…${env.X}…\" }")
+            end
         else
-          local v = match(src, "^%-?[%w._]+", p)
+          local v = match(src, d.t == "choice" and "^[%w][%w._-]*" or "^%-?[%w._]+", p)
           if not v then
             fail(p, "C4", "cli: a default is a number, a word, \"text\", true, false or ${ expression }")
           end
@@ -151,7 +154,9 @@ M.block = {args = true, soft = true, what = "option parser",
           -- a literal default must fit the type
           local v = d.dlit
           if v ~= nil then
-            if d.t == "bool" then if v ~= "true" and v ~= "false" then fail(at, "C4", "cli: a bool's default is true or false") end d.dlit = v == "true"
+            if d.t == "file" and v == "" then
+              fail(at, "C4", 'cli: a file default cannot be empty; use "." for the current directory')
+            elseif d.t == "bool" then if v ~= "true" and v ~= "false" then fail(at, "C4", "cli: a bool's default is true or false") end d.dlit = v == "true"
           elseif d.t == "int" then
             local n = int64(v)
             if not n then
@@ -222,6 +227,7 @@ M.block = {args = true, soft = true, what = "option parser",
       else
         o = J(o, lit(d.dlit))
       end
+      if d.dexpr or d.t == "file" then o = J(o, ", line = " .. d.line) end
       return J(o, ", hasdef = " .. tostring(d.dexpr ~= nil or d.dlit ~= nil or d.dnum ~= nil) .. "}") end
     local o = F(b.line, "__d.cli({line = " .. spec.line .. (C.tasks and ", tasks = true" or "") .. ", usage = " .. lit(spec.usage) .. ", about = "
         .. lit(spec.about) .. ", version = " .. lit(spec.version) .. ", opts = {")

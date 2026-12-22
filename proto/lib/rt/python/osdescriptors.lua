@@ -11,6 +11,51 @@ return function(P,G,H)
     P.tempfds[fd] = h
     return fd
   end
+  function H.descriptor(x,standard)
+    local fd=P.index(x)
+    if standard and fd>=0 and fd<=2 then return fd end
+    if P.tempfds and P.tempfds[fd] then return fd,P.tempfds[fd] end
+    for handle in pairs(P.files or {}) do
+      if handle.python_file and handle.fd==fd then return fd,handle end
+    end
+    check(nil,nil,nil,vp.strerror(9),9)
+  end
+  define("get_inheritable",1,1,function(a)
+    local fd=H.descriptor(a[1],true)
+    local info <close> = check(nil,nil,io.open("/proc/thread-self/fdinfo/"..fd,"r"))
+    local flags=tonumber(info:read("*a"):match("flags:%s*(%d+)"),8)
+    return flags & 0x80000==0
+  end)
+  define("set_inheritable",2,2,function(a)
+    local fd=H.descriptor(a[1])
+    local inherit=P.truth(a[2])
+    if inherit then check(nil,nil,vp.adopt(fd))
+    else check(nil,nil,vp.hide(fd)) end
+    return P.none
+  end)
+  define("lseek",3,3,function(a)
+    local fd=H.descriptor(a[1],true)
+    local offset,origin=P.index(a[2]),P.index(a[3])
+    local how=({[0]="set","cur","end"})[origin]
+    if not how then check(nil,nil,nil,vp.strerror(22),22) end
+    return check(nil,nil,vp.seek(fd,offset,how))
+  end)
+  define("dup",1,1,function(a)
+    local fd=H.descriptor(a[1],true)
+    return own(check(nil,nil,vp.save(fd)))
+  end)
+  define("closerange",2,2,function(a)
+    local low,high=P.index(a[1]),P.index(a[2])
+    for h in pairs(P.files or {}) do
+      local fd=h.fd
+      if fd and fd>=low and fd<high and (h.python_file or P.tempfds and P.tempfds[fd]==h) then
+        if P.tempfds then P.tempfds[fd]=nil end
+        h.fd=nil
+        vp.close(fd)
+      end
+    end
+    return P.none
+  end)
   define("fsencode",1,1,function(a)
     local s,b,obj = H.path(a[1],true)
     if b then return obj end
@@ -28,20 +73,24 @@ return function(P,G,H)
   end)
   G.O_RDONLY,G.O_WRONLY,G.O_RDWR = 0,1,2
   G.O_CREAT,G.O_EXCL,G.O_TRUNC,G.O_APPEND = 64,128,512,1024
+  G.O_NOFOLLOW = 0x20000
   define("open",2,3,function(a)
+    H.dirfd(a[4])
     local path,_,obj = H.path(a[1])
     local flags = P.index(a[2])
     local mode = a[3]~=nil and P.index(a[3]) or 511
-    if flags & ~1731 ~= 0 or flags & 3 == 3 then P.fail("ValueError","unsupported open flags") end
+    if flags & ~(1731 | 0x20000) ~= 0 or flags & 3 == 3 then P.fail("ValueError","unsupported open flags") end
     local access = flags & 3
     local how = ({"r","w","rw"})[access+1]
     local exclusive = flags & 192 == 192
     if flags & 64 ~= 0 then how = how..(exclusive and "x" or "c") end
     if flags & 512 ~= 0 then how = how.."t" end
     if flags & 1024 ~= 0 and access~=0 then how = how.."a" end
-    local h <close> = check(obj,nil,dfs.hold(path,not exclusive,R.eventmode("open")=="allow"))
+    local nofollow = flags & 0x20000 ~= 0
+    if nofollow then how = how.."N" end
+    local h <close> = check(obj,nil,dfs.hold(path,not exclusive and not nofollow,R.eventmode("open")=="allow"))
     local denied = R.fileask(R.cur,{kind="open",path=path,real=h:info(),mode="<>",excl=exclusive})
     if denied then check(obj,nil,nil,denied,13) end
     return own(check(obj,nil,h:open(how,mode & 4095)))
-  end,{path=1,flags=2,mode=3})
+  end,{path=1,flags=2,mode=3,dir_fd=4})
 end

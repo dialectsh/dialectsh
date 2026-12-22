@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: MIT
 -- pure/dval.lua: lists and maps of dialectsh script as values: keyed reads and deletes (mget, uget, mdel), the other
 -- spelling of a key (twin), map literals (MM), islist, ismap, tolist (a range too), and str, the text of any value.
--- A part of lib/rt/dshcore.lua, which loads it at once, where this code was (part("dval", I)), at both levels; I holds
+-- A part of lib/rt/dshcore.lua, which loads it at once, where this code was (part("dval", I)); I holds
 -- the locals of dshcore.lua it uses. Returns the locals of it that the rest of dshcore.lua uses.
 return function(M, I)
 local type, select, tostring, getmetatable, setmetatable = type, select, tostring, getmetatable, setmetatable

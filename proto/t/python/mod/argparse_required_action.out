@@ -1,0 +1,9 @@
+usage: app [-h] --path PATH {read} ...
+
+positional arguments:
+  {read}
+
+options:
+  -h, --help   show this help message and exit
+  --path PATH  directory
+the following arguments are required: cmd

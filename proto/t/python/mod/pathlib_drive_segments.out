@@ -1,0 +1,12 @@
+.\x:y   False
+\\?\UNC\team\files\ \\?\UNC\team\files \ True
+\\.\c: \\.\c:  True
+\\team\files\ \\team\files \ True
+\\ \\  True
+c:foo c:  False
+d:\src\x:y
+d:\x:y
+.\x:y
+True
+True
+\\server\share\

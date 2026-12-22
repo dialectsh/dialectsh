@@ -2,8 +2,8 @@
  *
  * Copyright 2007 Rob Landley <rob@landley.net>
 
-USE_READLINK(NEWTOY(readlink, "<1vnf(canonicalize)emqz[-mef][-qv]", TOYFLAG_USR|TOYFLAG_BIN))
-USE_REALPATH(NEWTOY(realpath, "<1(relative-base):R(relative-to):s(no-symlinks)LPemqz[-Ps][-LP][-me]", TOYFLAG_USR|TOYFLAG_BIN))
+USE_READLINK(NEWTOY(readlink, "<1v(verbose)n(no-newline)f(canonicalize)e(canonicalize-existing)m(canonicalize-missing)q(quiet)z(zero)[-mef][-qv]", TOYFLAG_USR|TOYFLAG_BIN|TOYFLAG_GNUOPTS))
+USE_REALPATH(NEWTOY(realpath, "<1(relative-base):R(relative-to):s(no-symlinks)(strip)L(logical)P(physical)e(canonicalize-existing)m(canonicalize-missing)q(quiet)z(zero)[-Ps][-LP][-me]", TOYFLAG_USR|TOYFLAG_BIN|TOYFLAG_GNUOPTS))
 
 config READLINK
   bool "readlink"
@@ -52,6 +52,82 @@ GLOBALS(
 // test TT.relative_base -RsmLP
 // Trim .. out early for -s and -L. TODO: in place in the input string.
 
+// dialectsh: whether a trailing slash, "." or ".." follows a FILE that is there
+// and no directory: GNU's "Not a directory" for realpath f/, f/. and f/..
+static int notdir(char *arg)
+{
+  int len = strlen(arg), tail = 0, r;
+  struct stat st;
+  char *pre;
+
+  for (;;) {
+    while (len > 1 && arg[len-1] == '/') len--, tail = 1;
+    if (len > 2 && !strncmp(arg+len-2, "/.", 2)) len -= 2;
+    else if (len > 3 && !strncmp(arg+len-3, "/..", 3)) len -= 3;
+    else break;
+    tail = 1;
+  }
+  if (!tail || !len || (len == 1 && *arg == '/')) return 0;
+  pre = xstrndup(arg, len);
+  r = !stat(pre, &st) && !S_ISDIR(st.st_mode);
+  free(pre);
+
+  return r;
+}
+
+// dialectsh: why GNU's realpath -s and -L refuse ARG (0: they do not). Each name
+// in it is looked up, through symlinks, on the path as written, .. taken off the
+// text: one may be missing unless .. or . follows it (or -e is given), nothing
+// can follow a file, and a symlink that loops is an error
+static int nolinks(char *arg)
+{
+  char *cwd = *arg == '/' ? xstrdup("") : xgetcwd(), *path, *end;
+  struct stat st;
+  int e = 0;
+
+  path = xmalloc(strlen(cwd)+strlen(arg)+3);
+  end = stpcpy(path, cwd[0] == '/' && !cwd[1] ? "" : cwd);
+  free(cwd);
+  while (!e && *(arg += strspn(arg, "/"))) {
+    int len = strcspn(arg, "/"), next, dots;
+    char *rest = arg+len;
+
+    if (len == 1 && *arg == '.') {
+      arg = rest;
+      continue;
+    }
+    if (len == 2 && !strncmp(arg, "..", 2)) {
+      while (end>path && *--end != '/');
+      *end = 0;
+      arg = rest;
+      continue;
+    }
+    end += sprintf(end, "/%.*s", len, arg);
+    // what follows: slashes alone or . or .. want a directory here
+    next = strspn(rest, "/");
+    for (dots = 0; rest[next] == '.' && rest[next+1] == '/'; dots = !rest[next])
+      next += 1+strspn(rest+next+1, "/");
+    if (!strcmp(rest+next, ".") || !strcmp(rest+next, "..")
+        || !strncmp(rest+next, "../", 3)) dots = 1;
+    if (stat(path, &st)) {
+      if (errno != ENOENT || FLAG(e) || dots) e = errno;
+    } else if (next && (dots || !rest[next]) && !S_ISDIR(st.st_mode)) e = ENOTDIR;
+    arg = rest;
+  }
+  free(path);
+
+  return e;
+}
+
+// whether S is BASE or below it
+static int under(char *s, char *base)
+{
+  int n = strlen(base);
+
+  if (n == 1 && *base == '/') return 1;
+  return !strncmp(s, base, n) && (!s[n] || s[n] == '/');
+}
+
 static char *resolve(char *arg)
 {
   int flags = FLAG(e) ? ABS_FILE : FLAG(m) ? 0 : ABS_PATH;
@@ -64,22 +140,27 @@ static char *resolve(char *arg)
     return 0;
   }
 
-  // dialectsh: -s without -e looks nothing up, so a missing parent is fine
-  // (coreutils); an unresolved path is not made relative (it crashed)
-  if (FLAG(s)) flags = (flags&ABS_FILE) | ABS_KEEP;
-  else if (FLAG(L)) arg = dd = xabspath(arg, ABS_KEEP);
-  if (!(s = xabspath(arg, flags)) && !FLAG(q)) perror_msg_raw(arg);
+  if (!FLAG(m) && (FLAG(s) || FLAG(L) ? (errno = nolinks(arg))
+      : notdir(arg) && (errno = ENOTDIR))) {
+    if (!FLAG(q)) perror_msg_raw(arg);
+    toys.exitval = 1;
+    return 0;
+  }
+
+  // dialectsh: -s takes the path as it is written (nolinks has checked it); an
+  // unresolved path is not made relative (it crashed)
+  if (FLAG(s)) flags = ABS_KEEP;
+  else if (FLAG(L)) dd = xabspath(arg, ABS_KEEP);
+  if (!(s = xabspath(dd ? : arg, flags)) && !FLAG(q)) perror_msg_raw(arg);
   free(dd);
   if (!s) return 0;
 
-  // Trim off this prefix if path under here
-
+  // (dialectsh: GNU's --relative-base: a path below it is made relative, to
+  // --relative-to when that is below it too, else to the base; with a
+  // --relative-to outside it every path stays absolute)
   if (TT.relative_base) {
-    ss = s;
-    if (strstart(&ss, TT.relative_base) && (!*ss || *ss=='/')) {
-      if (*ss=='/') ss++;
-      ss = xstrdup(!*ss ? "." : ss);
-    } else ss = 0;
+    if (under(s, TT.relative_base) && (!TT.R || under(TT.R, TT.relative_base)))
+      ss = relative_path(TT.R ? : TT.relative_base, s, 0);
   } else if (TT.R) ss = relative_path(TT.R, s, 0);
   if (ss) {
     free(s);
@@ -89,17 +170,21 @@ static char *resolve(char *arg)
   return s;
 }
 
-// Resolve command line arguments that can't take part in their own resolution
-static char *presolve(char **s)
+// dialectsh: with -e --relative-to and --relative-base want a directory, as GNU
+static char *resolve_dir(char *arg)
 {
-  char *ss = *s;
+  char *s = resolve(arg);
+  struct stat st;
 
-  if (ss) {
-    *s = 0;
-    if (!(*s = resolve(ss))) xexit();
+  if (s && FLAG(e) && !stat(s, &st) && !S_ISDIR(st.st_mode)) {
+    errno = ENOTDIR;
+    if (!FLAG(q)) perror_msg_raw(arg);
+    toys.exitval = 1;
+    free(s);
+    s = 0;
   }
 
-  return ss;
+  return s;
 }
 
 // Uses realpath flag context: flags (1 = resolve, 2 = -n)
@@ -107,10 +192,22 @@ static void do_paths(int flags)
 {
   char **arg, *s;
 
-  if (!presolve(&TT.relative_base)) presolve(&TT.R);
+  // (both, when both are given, each without the other)
+  {
+    char *base = TT.relative_base, *to = TT.R;
+
+    TT.relative_base = TT.R = 0;
+    if (base && !(base = resolve_dir(base))) xexit();
+    if (to && !(to = resolve_dir(to))) xexit();
+    TT.relative_base = base;
+    TT.R = to;
+  }
 
   for (arg = toys.optargs; *arg; arg++) {
-    if (!(s = (flags&1) ? resolve(*arg) : xreadlink(*arg))) toys.exitval = 1;
+    if (!(s = (flags&1) ? resolve(*arg) : xreadlink(*arg))) {
+      if (!(flags&1) && !FLAG(q)) perror_msg_raw(*arg);
+      toys.exitval = 1;
+    }
     else xprintf(((flags&2) && !arg[1]) ? "%s" : "%s%c", s, '\n'*!FLAG(z));
     free(s);
   }
@@ -127,9 +224,16 @@ void realpath_main(void)
 // Convert readlink flag context to realpath (feeding in -nf separately)
 void readlink_main(void)
 {
-  int nf = (toys.optflags/FLAG_f)|!!(FLAG(m)|FLAG(e));
+  int nf = (toys.optflags/FLAG_f)|!!(FLAG(m)|FLAG(e)), v = FLAG(v);
 
+  // (dialectsh: -v kept past the mask, so it tells the reason as GNU; -n with
+  // several names is ignored, as GNU says)
+  if (FLAG(n) && toys.optc > 1) {
+    error_msg("ignoring --no-newline with multiple arguments");
+    toys.exitval = 0;
+    nf &= ~2;
+  }
   toys.optflags &= FLAG_f-1;
-  if (!FLAG(v)) toys.optflags |= FLAG_q;
+  if (!v) toys.optflags |= FLAG_q;
   do_paths(nf);
 }

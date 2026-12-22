@@ -6,7 +6,7 @@
  *
  * -h and -x options come from https://man.netbsd.org/factor.6
 
-USE_FACTOR(NEWTOY(factor, "?hx", TOYFLAG_USR|TOYFLAG_BIN))
+USE_FACTOR(NEWTOY(factor, "?h(exponents)x", TOYFLAG_USR|TOYFLAG_BIN))
 
 config FACTOR
   bool "factor"

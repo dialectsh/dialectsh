@@ -25,6 +25,10 @@ printf 'print(6 * 7)\n' | build/dsh --dialect python
 These print `[0, 1, 4, 9]` and `42`, respectively. `-m MODULE` runs a module;
 `--check FILE` checks compilation without executing the file.
 
+Use `-X int_max_str_digits=640` to set the decimal conversion limit, or
+`-E` to ignore PYTHONINTMAXSTRDIGITS and PYTHONPATH. A neighboring executable
+`dialectsh-python` link to the same binary supplies `sys.executable`.
+
 For the REPL, run `build/dsh --dialect python` at a terminal. Expressions display their value;
 statements share globals. Finish compound statements with a blank line and exit with Ctrl-D or `exit()`.
 Use `-i` to force interactive input on a pipe:
@@ -49,9 +53,9 @@ are also generated on demand for supported codec names. Each module implements a
 
 `__future__` `abc` `argparse` `array` `ast` `asyncio` `atexit` `base64` `binascii`
 
-`bisect` `calendar` `cmath` `codecs` `collections` `collections.abc` `concurrent` `concurrent.futures`
+`bisect` `bz2` `calendar` `cmath` `codecs` `collections` `collections.abc` `concurrent` `concurrent.futures`
 
-`configparser` `contextlib` `contextvars` `copy` `copyreg` `csv` `dataclasses` `datetime`
+`configparser` `contextlib` `contextvars` `copy` `copyreg` `csv` `ctypes` `dataclasses` `datetime`
 
 `dbm` `dbm.dumb` `decimal` `difflib` `dis` `doctest` `email` `email.errors`
 
@@ -67,13 +71,13 @@ are also generated on demand for supported codec names. Each module implements a
 
 `inspect` `io` `ipaddress` `itertools` `json` `json.decoder` `json.encoder` `json.scanner`
 
-`keyword` `linecache` `locale` `logging` `logging.config` `logging.handlers` `marshal` `math`
+`keyword` `linecache` `locale` `logging` `logging.config` `logging.handlers` `lzma` `marshal` `math`
 
 `mimetypes` `ntpath` `numbers` `operator` `os` `pathlib` `pickle` `pickletools`
 
-`pkgutil` `platform` `posixpath` `pprint` `pydoc` `pyexpat` `queue` `random`
+`pkgutil` `platform` `posixpath` `pprint` `pwd` `pydoc` `pyexpat` `queue` `random`
 
-`re` `secrets` `select` `selectors` `shlex` `shutil` `signal` `site`
+`re` `resource` `secrets` `select` `selectors` `shlex` `shutil` `signal` `site`
 
 `socket` `socketserver` `sqlite3` `stat` `statistics` `string` `struct` `subprocess`
 
@@ -89,40 +93,57 @@ are also generated on demand for supported codec names. Each module implements a
 
 - C extensions (`.so` modules) do not load. Optional Lua replacements for `orjson`, `ujson`, `psutil`
   and `charset_normalizer` cover selected APIs; they do not enable arbitrary extension packages.
+- `ctypes` handles Python-owned character and integer buffers. Raw pointers and
+  calls to external libraries are unavailable.
 - There is no `multiprocessing` implementation.
+- `lzma` reads XZ and single-filter raw LZMA2 streams. Its writer emits uncompressed
+  blocks. Legacy .lzma files and filter chains are unsupported.
+- `marshal` accepts data and a small subset of constant-return code objects.
+- Real-time interval timers run at Python checkpoints and during supported waits.
+  They cannot interrupt arbitrary native calls.
+- `ast.parse` and `ast.walk` expose the supported grammar. Code metadata and
+  `dis.get_instructions` cover simple instruction layouts only.
+- `sys.getsizeof` estimates shallow storage using a 64-bit Python layout. It cannot measure Lua heap use.
+- On Linux, `pwd` reads local passwd records. Resource limits apply to child processes.
 - `threading`, `asyncio` and `concurrent.futures` are provisional and will be redesigned.
   Threads cooperate on one OS thread. Blocking operations can stall other tasks.
-- Python is refused under `--untrusted` at every level and under `DSH_UNTRUSTED`.
+- `tarfile` and `shutil.unpack_archive` extract safely by default, a deliberate difference from Python 3.13.
+  Without a filter they use the `data` filter and give no warning, as Python 3.14 does; 3.13 warns and trusts the
+  archive. A member that would land outside the destination, a link that leads outside it or a device file raises a
+  `tarfile.FilterError`, and stored owners are ignored. For an archive you trust, pass `filter="tar"` or
+  `filter="fully_trusted"`, which act as in 3.13 and do not keep every hostile archive inside the destination.
+- Python is refused under `--untrusted` and under `DSH_UNTRUSTED`.
 - Tracing is partial, finalization is not deterministic reference counting, and bytecode, frame and AST
   compiler APIs are incomplete. Float rounding and traceback locations can differ from CPython.
 
-Performance depends on the workload. The development benchmark runner is
-`sh t/python/bench.sh build/dsh 3` (from `proto/`); it compares identical output and median elapsed
-wall time against `python3.13`, including startup. Measurements for this documentation are below.
+Performance depends on the workload. From `proto/`, run
+`sh t/python/bench.sh build/dsh 9` to compare a development build with
+`python3.13`. The runner checks that both interpreters produce identical output.
 
-Development build on Linux x86-64 with CPython 3.13.16, on a shared host. Each case is the median of three
-runs; times include process startup and are in milliseconds. Across the 16 workloads (not counting startup),
-dialectsh took about 4.3 times as long as CPython (geometric mean).
+On a shared Linux x86-64 VM with CPython 3.13.18, dialectsh took about
+4.93 times as long as CPython across the 16 workloads (geometric mean,
+excluding the startup control). Times are median milliseconds over nine
+runs and include process startup.
 
 | Workload | dialectsh | CPython | Ratio |
 | --- | ---: | ---: | ---: |
-| keys | 93.99 | 15.12 | 6.21× |
-| lines | 144.13 | 24.03 | 6.00× |
-| keywords | 84.09 | 15.28 | 5.50× |
-| regex | 96.45 | 17.71 | 5.45× |
-| objects | 93.54 | 17.72 | 5.28× |
-| generators | 77.66 | 15.04 | 5.16× |
-| positional | 73.15 | 15.68 | 4.67× |
-| exceptions | 73.08 | 16.44 | 4.44× |
-| json_io | 82.96 | 20.03 | 4.14× |
-| containers | 82.38 | 20.19 | 4.08× |
-| attributes | 82.80 | 21.55 | 3.84× |
-| strings | 82.72 | 23.65 | 3.50× |
-| iteration | 66.36 | 19.47 | 3.41× |
-| calls | 81.64 | 25.22 | 3.24× |
-| arithmetic | 91.27 | 28.43 | 3.21× |
-| formatting | 63.75 | 23.55 | 2.71× |
-| startup | 23.39 | 12.99 | 1.80× |
+| calls | 84.32 | 13.20 | 6.39× |
+| keys | 85.86 | 13.60 | 6.32× |
+| objects | 83.91 | 13.96 | 6.01× |
+| generators | 78.43 | 14.17 | 5.54× |
+| exceptions | 70.29 | 12.82 | 5.48× |
+| regex | 94.16 | 17.66 | 5.33× |
+| positional | 74.60 | 14.22 | 5.25× |
+| attributes | 77.52 | 15.72 | 4.93× |
+| strings | 77.71 | 16.02 | 4.85× |
+| keywords | 75.65 | 15.70 | 4.82× |
+| lines | 129.96 | 26.97 | 4.82× |
+| containers | 80.23 | 16.68 | 4.81× |
+| json_io | 93.45 | 19.95 | 4.68× |
+| iteration | 63.40 | 16.66 | 3.81× |
+| arithmetic | 91.45 | 25.57 | 3.58× |
+| formatting | 63.15 | 17.99 | 3.51× |
+| startup | 27.52 | 10.63 | 2.59× |
 
 These are small end-to-end workloads, not general speed guarantees. The runner lives in
 `proto/t/python/bench/`; rerun it on your machine for useful comparisons.

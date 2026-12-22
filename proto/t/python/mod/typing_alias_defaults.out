@@ -1,0 +1,9 @@
+(<class 'int'>, <class 'NoneType'>, <class 'NoneType'>)
+(<class 'int'>, <class 'str'>, <class 'NoneType'>)
+(<class 'int'>, <class 'NoneType'>)
+(<class 'int'>, bool | None)
+(<class 'str'>, bool | None)
+Too few arguments for typing.Generator; actual 0, expected at least 1
+Too few arguments for typing.Dict; actual 1, expected 2
+Too many arguments for typing.List; actual 2, expected 1
+typing.Hashable is not a generic class

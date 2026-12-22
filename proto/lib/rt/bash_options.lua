@@ -104,6 +104,7 @@ function X.dashflags(S)
     if opton(S, f[2]) then
       o[#o + 1] = f[1]
     end
+    if f[1] == "p" and S.restricted then o[#o + 1] = "r" end
     if f[1] == "h" and S.inter then
       o[#o + 1] = "i"
     end
@@ -226,10 +227,6 @@ function setopt(S, n, on)
       S.vars.POSIXLY_CORRECT = nil
     end
   end
-  if on and n == "vi" and S.editing and not S.vinoted then
-    S.vinoted = true
-    say(S, "vi keys are not built; the emacs keys stay")
-  end
   if on and (n == "vi" or n == "emacs") then
     local other = n == "vi" and "emacs" or "vi"
     S.opts[other] = nil
@@ -259,6 +256,15 @@ local function setq(v, S)
   end
   return v
 end
+function X.restrict(S)
+  S.restricted = true
+  S.shopt.restricted_shell = true
+  for _, name in ipairs({"PATH", "SHELL", "ENV", "BASH_ENV", "HISTFILE"}) do
+    S.vars[name] = S.vars[name] or {}
+    S.vars[name].ro = true
+  end
+end
+
 BB.set = function(S, a)
   if #a == 1 then
     -- (first: the listing reads the lazy arrays)
@@ -382,10 +388,12 @@ BB.set = function(S, a)
       elseif SETO[c] then
         setopt(S, SETO[c], on)
       elseif c == "r" and on then
-        say(S, "set: -r: restricted mode is not supported by dialectsh")
-        return 2
+        X.restrict(S)
       elseif c == "r" then
-        -- (+r: passed over)
+        if S.restricted then
+          say(S, "set: +r: cannot unset")
+          return 1
+        end
       else
         say(S, "set: " .. s .. c .. ": invalid option")
         vp.write(2, SETUSAGE)

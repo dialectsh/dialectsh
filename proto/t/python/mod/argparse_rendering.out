@@ -1,0 +1,18 @@
+usage: pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp
+       [-h] [-i int] float
+
+positional arguments:
+  float
+
+options:
+  -h, --help  show this help message and exit
+  -i int
+
+usage: tool [-h]
+
+two
+  lines
+
+options:
+  -h, --help  show this help message and exit
+

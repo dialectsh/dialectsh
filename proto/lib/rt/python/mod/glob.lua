@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: MIT
 -- Python imports glob for filesystem expansion of wildcard patterns.
 local paths=R.need("python/pathglob")
+local fsname=R.need("python/fsname")
 local M = {}
 function M.init(P, G)
   local H=R.need("python/oshost").new(P,G)
@@ -52,18 +53,18 @@ function M.init(P, G)
   for _,name in ipairs({"glob0","glob1"}) do
     H.define(name,2,2,function(a)
       local root,b=H.path(a[1])
-      local pat,bytes=H.path(a[2])
+      local pat,bytes=H.path(a[2],true)
       if b~=bytes then P.fail("TypeError") end
       helpers.method(P.import_module("warnings",0),"warn",name.." is deprecated",P.builtins.DeprecationWarning)
       if name=="glob0" then
-        local path=paths.join(root,pat)
+        local path=paths.join(root,(H.path(a[2])))
         if require("dfs").stat(path,true) then return P.list({a[2]}) end
         return P.list({})
       end
       local match=paths.matcher(P)
       local out={}
       for _,entry in ipairs(require("dfs").readdir(root=="" and "." or root) or {}) do
-        local file=entry[1]
+        local file=b and entry[1] or fsname.decode(P,entry[1])
         if (file:sub(1,1)~="." or pat:sub(1,1)==".") and match(file,pat) then
           out[#out+1]=H.wrap(file,b)
         end
@@ -73,7 +74,10 @@ function M.init(P, G)
   end
   for _,key in ipairs({"glob","iglob"}) do
     H.define(key,1,1,function(a)
-      local pat,b=H.path(a[1])
+      local pat,b=H.path(a[1],true)
+      -- names are matched as strings, a bytes pattern's too
+      if b then pat=fsname.decode(P,pat) end
+      if pat:find("%z") then P.fail("ValueError","embedded null byte") end
       if a[5]~=nil and a[5]~=P.none then P.fail("NotImplementedError","dir_fd") end
       local root=""
       if a[2] and a[2]~=P.none then root=H.path(a[2]) end
@@ -81,7 +85,7 @@ function M.init(P, G)
         recursive=P.truth(a[3] or false),hidden=P.truth(a[4] or false),follow=true,
         wrap=function(path)
           if not pat:find("[*?%[]") then path=pat end
-          return H.wrap(path,b)
+          return H.wrap(b and fsname.encode(P,path) or path,b)
         end,
       })
       if key=="iglob" then return it end

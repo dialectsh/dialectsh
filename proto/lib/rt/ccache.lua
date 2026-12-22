@@ -75,18 +75,28 @@ end
 -- the compiler's fingerprint: its library files as this process loaded them (their bytecode, vp.chunk), with this
 -- file and rt/bash.lua (which say how a file is compiled). Nil when one is not known: no entry leaves this state.
 -- Each file is digested by XXH64 (some 550 KB of bytecode, hashed in every process that keeps a file: SHA-256
--- took 2 ms); the library is our own, so a digest that only has to tell versions apart is enough
+-- took 2 ms); the library is our own, so a digest that only has to tell versions apart is enough. A release build
+-- digests its own bytecode of each file (vp.libdigest), so nothing is dumped for it
 local fp
 local function fingerprint()
   if fp ~= nil then return fp end
-  R.chunkflush()
   local parts = R.feparts.bash
   if not parts then fp = false return fp end
   local l = {} for _, p in ipairs(parts) do l[#l + 1] = p end
   l[#l + 1] = LIB .. "/rt/bash.lua" l[#l + 1] = LIB .. "/rt/ccache.lua"
   table.sort(l)
   local o = {MAGIC}
-  for _, p in ipairs(l) do local bc = vp.chunk(p) if not bc then fp = false return fp end o[#o + 1] = p .. "\0" .. #bc .. "\0" .. vp.xxh64(bc) end
+  local emb = vp.libembedded()
+  if not emb then R.chunkflush() end
+  for _, p in ipairs(l) do
+    local d = emb and vp.libdigest(p)
+    if d then
+      o[#o + 1] = p .. "\0" .. d
+    else
+      if emb then R.chunkflush() emb = false end
+      local bc = vp.chunk(p) if not bc then fp = false return fp end o[#o + 1] = p .. "\0" .. #bc .. "\0" .. vp.xxh64(bc)
+    end
+  end
   fp = vp.sha256(concat(o))
   return fp
 end

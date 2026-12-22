@@ -49,6 +49,7 @@ function M.install(P)
   local Member, GetSet
   local function receiver(desc, obj)
     if kind(desc) ~= "instance" or (desc.cls ~= Member and desc.cls ~= GetSet) then fail("TypeError") end
+    if desc.compact and P.typeof(obj)==desc.owner then return end
     if not P.isinstance(obj, desc.owner) then fail("TypeError", "incompatible descriptor receiver") end
   end
   local function get(args, kw)
@@ -59,6 +60,10 @@ function M.install(P)
       return desc
     end
     receiver(desc, obj)
+    if desc.compact then
+      if kind(desc.owner)=="class" then return obj[desc.field] end
+      return P.attr(obj,desc.field)
+    end
     if desc.cls == GetSet then
       if desc.field == "__dict__" then return dictionary(obj) end
       if desc.field == "__weakref__" and P.weak_refs then return P.weak_refs[obj] or N end
@@ -72,6 +77,7 @@ function M.install(P)
       if #kw ~= 0 or #args ~= n then fail("TypeError") end
       local desc, obj, value = args[1], args[2], args[3]
       receiver(desc, obj)
+      if desc.compact then fail("AttributeError",desc.field) end
       if desc.cls == GetSet then
         if desc.field == "__dict__" then return P.replace_attributes(obj, value) end
         fail("AttributeError", desc.field)
@@ -86,6 +92,10 @@ function M.install(P)
   local function descriptor_type(name, label)
     local cls = P.class(name, {B.object}, {
       __get__=P.native_method(get),
+      __reduce__=P.native_method(function(a,k)
+        if #k~=0 or #a~=1 or kind(a[1])~="instance" or not a[1].owner then fail("TypeError") end
+        return P.reduce_method(a[1].owner,a[1].field)
+      end),
       __set__=P.native_method(write(3)),
       __delete__=P.native_method(write(2)),
       __repr__=P.native_method(function(args)
@@ -99,13 +109,23 @@ function M.install(P)
   end
   Member = descriptor_type("member_descriptor", "member")
   GetSet = descriptor_type("getset_descriptor", "attribute")
+  P.member_type,P.getset_type=Member,GetSet
 
-  local function install(cls, name, typ, index)
+  local function descriptor(cls, name, typ, index)
     local d = P.instance(typ)
     d.field, d.owner, d.index = name, cls, index
     d.attrs.__name__, d.attrs.__objclass__ = name, cls
     d.attrs.__doc__ = N
-    d.attrs.__qualname__ = P.payload(cls.qualname) .. "." .. name
+    d.attrs.__qualname__ = P.payload(cls.qualname or cls.name) .. "." .. name
+    return d
+  end
+  function P.compact_descriptor(cls,name,member)
+    local d=descriptor(cls,name,member and Member or GetSet)
+    d.compact=true
+    return d
+  end
+  local function install(cls,name,typ,index)
+    local d=descriptor(cls,name,typ,index)
     if cls.namespace[name] == nil then
       cls.namespace[name] = d
       cls.order[#cls.order+1] = name

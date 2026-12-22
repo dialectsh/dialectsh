@@ -19,6 +19,9 @@ awk -v d="$W/g" '/^== /{ n=$2; if (n in k) k[n]++; else k[n]=0; if (f != "") clo
   if ($3 == "known") { l=$0; sub(/^== [^ ]+ known /, "", l); print l > (f ".label") }; next } { print > f }' "$G"
 # c NAME [ZONES='Z...'] [VAR=VAL...] <<code: run code, compare
 c() { n=$1; shift; code=$(cat); zones=; set -- "$@"
+  if [ "$n" = strerror-http ] && [ "${DSH_SKIP_SOCKETS:-0}" = 1 ]; then
+    echo "skip $n: sockets unavailable"; return
+  fi
   case ${1-} in ZONES=*) zones=${1#ZONES=}; shift;; esac
   for z in $zones; do [ -e "/usr/share/zoneinfo/$z" ] || { echo "skip $n: no zone file $z"; return; }; done
   mkdir "$W/$n" && cd "$W/$n" || exit 2
@@ -209,7 +212,7 @@ TZ=Europe/Prague date -d "$(date -u -d @1797371178)" +%s; for z in EDT EST; do T
 TZ=Europe/Prague date -u -d "$(TZ=Europe/Prague date -d @1797371178)" +%s; TZ=Europe/Prague date -u -d "$(TZ=Europe/Prague date -d @1784144778)" +%s; TZ=America/New_York date -d 'Wed Jul 15 21:46:18 EST 2026' +%s 2>&1; echo $?; date -d 'Wed Jul 15 21:46:18 EST 2026' +%s
 E
 c stat-fmt ZONES=Asia/Kolkata <<'E'
-touch -d '2001-02-03 04:05:06.123456789' f; stat -c '%y|%Y|%x|%.3Y|%w|%W' f 2>&1; TZ=Asia/Kolkata stat -c '%y' f; ls -l --full-time f | awk '{print $6,$7,$8}'
+touch -d '2001-02-03 04:05:06.123456789' f; stat -c '%y|%Y|%x|%.3Y' f 2>&1; w=$(stat -c %W f); [ "$w" = 0 ] || [ "$w" -gt 1700000000 ]; echo $?; TZ=Asia/Kolkata stat -c '%y' f; ls -l --full-time f | awk '{print $6,$7,$8}'
 E
 # a missing locale, C or POSIX in LC_ALL or LC_TIME alone: the C names in date (its default format too), awk's
 # strftime and ls -l on every C library (a named LC_TIME is followed on glibc only: t/regress.sh date-lctime-*)
@@ -249,7 +252,7 @@ c wc-m <<'E'
 printf 'é漢😀\377\303x\n' > f; LC_ALL=C.UTF-8 wc -m f; LC_ALL=C wc -m f; LC_ALL=C.UTF-8 wc -c f
 E
 c fold LC_ALL=C.UTF-8 <<'E'
-printf '漢字漢字漢字 ééééé́́́ 😀😀😀\n' | fold -w 4; printf 'a\tb\bc\n' | fold -w 3
+printf '漢字漢字漢字 ééééé́́́ 😀😀😀\n' | fold -w 4 | tr ' ' _; printf 'a\tb\bc\n' | fold -w 3 | tr '\t' '>'
 E
 c cut-c LC_ALL=C.UTF-8 <<'E'
 echo 'é漢😀xyz' | cut -c 2-3; echo 'é漢😀xyz' | cut -b 1-2 | od -An -tx1
@@ -258,7 +261,7 @@ c expand LC_ALL=C.UTF-8 <<'E'
 printf '漢\tx\né\ty\n' | expand -t 4 | od -c | head -3
 E
 c paste-col LC_ALL=C.UTF-8 <<'E'
-printf '漢字\né\n' > a; printf '1\n2\n' > b; paste a b; type column 2>&1
+printf '漢字\né\n' > a; printf '1\n2\n' > b; paste a b; paste a b | column -t
 E
 c ls-q LC_ALL=C.UTF-8 <<'E'
 mkdir q && cd q && touch "$(printf 'a\001b')" "$(printf 'c\tx')" "$(printf '\377')" 'é' "$(printf '​')" "$(printf '\360\237\253\250')" "$(printf '͸')"; ls -q | od -c | head; ls -b
@@ -267,7 +270,7 @@ c ls-q-c LC_ALL=C <<'E'
 mkdir q && cd q && touch "$(printf 'a\001b')" 'é' "$(printf '͸')"; ls -q; ls -b
 E
 c iconv <<'E'
-printf 'é€漢\n' | iconv -f UTF-8 -t ISO-8859-1 2>&1 | od -c | head -2; printf 'é€\n' | iconv -f UTF-8 -t ASCII//TRANSLIT 2>&1; echo "/$?"; printf 'é\n' | iconv -f UTF-8 -t UTF-16 | od -An -tx1; printf '\377\n' | iconv -f UTF-8 -t UTF-16LE 2>&1 | od -c|head -2; iconv -l 2>&1 | wc -l; printf 'a\n' | iconv -f UTF-7 -t UTF-8 2>&1; printf 'é\n' | iconv -c -f UTF-8 -t ASCII; echo "/$?"; printf '\351\n' | iconv -f latin1 -t utf8
+printf 'é€漢\n' | iconv -f UTF-8 -t ISO-8859-1 2>&1 | od -c | head -2; printf 'é€\n' | iconv -f UTF-8 -t ASCII//TRANSLIT 2>&1; echo "/$?"; printf 'é\n' | iconv -f UTF-8 -t UTF-16 | od -An -tx1; printf '\377\n' | iconv -f UTF-8 -t UTF-16LE 2>&1 | od -c|head -2; iconv -l 2>&1 | grep -c "^UTF-8//$"; printf 'a\n' | iconv -f UTF-7 -t UTF-8 2>&1; printf 'é\n' | iconv -c -f UTF-8 -t ASCII; echo "/$?"; printf '\351\n' | iconv -f latin1 -t utf8
 E
 c iconv-subst <<'E'
 { printf 'a\303\251\342\202\254\346\274\242b\n' | iconv -f UTF-8 -t ISO-8859-1 2>&1; echo "/$?"; } | od -An -c; printf 'caf\303\251 *\n' | iconv -c -f UTF-8 -t ASCII 2>&1; echo "/$?"; printf 'x\342\202\254\n' | iconv -f UTF-8 -t LATIN1 2>&1; echo "/$?"; { printf '\303\251\342\202\254\n' | iconv -c -f UTF-8 -t ISO-8859-1 2>&1; echo "/$?"; } | od -An -c
@@ -276,6 +279,8 @@ E
 # of the socket's errno (core/mod_http.c: this curl has no strings of its own, so its strerror_r call shows nowhere)
 c strerror <<'E'
 ln -s lp lp; cat lp; cat /proc/self/mem; "$0" --dialect dsh -c 'try { File("lp").readText() } catch (e) { println(e.message) }'
+E
+c strerror-http <<'E'
 "$0" --dialect dsh -c 'try { http.get("http://127.0.0.1:1/") } catch (e) { println(e.message) }' | sed 's/after [0-9]* ms/after N ms/'
 E
 c errors <<'E'
@@ -326,7 +331,7 @@ c id-users <<'E'
 id -un 0 2>&1; id -gn 0 2>&1; echo ~root; id -u nonexistuser 2>&1; [ "$(ls -ld / | awk '{print $3,$4}')" = "$(stat -c '%U %G' /)" ] && echo ls=stat; [ "$(stat -c %U /)" = "$(id -un "$(stat -c %u /)" 2>&1)" ] && echo stat=id; whoami >/dev/null; echo $?; groups root 2>&1|cut -c1-4
 E
 c xxd-misc <<'E'
-printf '%s\n' a é | xxd; printf 'é漢' | rev | od -An -tx1; printf 'b\na\nB\n' | tsort 2>&1 | tr '\n' ' '; echo; printf 'abc' | strings -n 2; echo é | base64; printf 'x y\n' | xargs -n1 printf '[%s]'; echo
+printf '%s\n' a é | xxd; printf 'é漢' | rev | od -An -tx1; printf 'b\na\nB\n' | tsort 2>&1 | paste -sd' '; printf 'abc' | strings -n 2; echo é | base64; printf 'x y\n' | xargs -n1 printf '[%s]'; echo
 E
 c uniq-comm LC_ALL=C.UTF-8 <<'E'
 printf 'a\nA\né\nÉ\n' | uniq -i | tr '\n' ' '; echo; printf 'a\nb\n' > x; printf 'B\nb\n' > y; comm x y 2>&1 | tr '\n\t' '|.'; echo; printf 'é1\nÉ1\n' | uniq -i -c | tr '\n' ' '; echo

@@ -2,11 +2,11 @@
 -- pure/dstr.lua: the members of strings of dialectsh script (spec/10 "Member access", spec/16 §6.1): trim and blank,
 -- case, toAscii, split and replace (text or a regex), lines, substringBefore/After, codecs, documents, checksums,
 -- toInt and toDouble, repeat, padStart and padEnd. A part of lib/rt/dshcore.lua, which loads it at once, where this code
--- was (part("dstr", I)), at both levels; I holds the locals of dshcore.lua it uses. format stays in dshcore.lua.
+-- was (part("dstr", I)); I holds the locals of dshcore.lua it uses. format stays in dshcore.lua.
 -- Returns nothing: the rest of dshcore.lua uses none of its locals.
 return function(M, I)
 local type, select, tostring, getmetatable, setmetatable, rawequal, rawget, concat, mtype, fmt = type, select, tostring, getmetatable, setmetatable, rawequal, rawget, table.concat, math.type, string.format
-local host, memory, D, NT, LM, SM, MAXSTR, MININT = I.host, I.memory, I.D, I.NT, I.LM, I.SM, I.MAXSTR, I.MININT
+local host, D, NT, LM, SM, MAXSTR, MININT = I.host, I.D, I.NT, I.LM, I.SM, I.MAXSTR, I.MININT
 local fail, fn, count, isint, isnum, kind, numstr, str, room, newlist = I.fail, I.fn, I.count, I.isint, I.isnum, I.kind, I.numstr, I.str, I.room, I.newlist
 local sbyte, clen, cend, cstart, cfind, cindex, csub = I.sbyte, I.clen, I.cend, I.cstart, I.cfind, I.cindex, I.csub
 local function plain(s, what)
@@ -56,7 +56,41 @@ do
   end
 end
 local function blank(s) return (wsspan(s)) == nil end
-function SM.trim(s)
+-- trim("-", "_") as Kotlin's trim(vararg chars): the given characters, each a one-character string (there is no Char),
+-- come off both ends (trimStart, trimEnd: one end); without arguments whitespace does
+local function charset(what, ...)
+  local set = {}
+  for i = 1, select("#", ...) do
+    local c = select(i, ...)
+    if type(c) ~= "string" or clen(c) ~= 1 then
+      fail(what .. " takes characters, each a one-character string (" .. what .. "(\"-\", \"_\")), not "
+        .. (type(c) == "string" and "the text \"" .. c .. "\"; for a prefix or suffix write removePrefix(s), removeSuffix(s)"
+          or kind(c)))
+    end
+    set[c] = true
+  end
+  return set
+end
+local function trimset(s, set, front, back)
+  local a, z = 1, #s
+  while front and a <= z do
+    local e = cend(s, a)
+    if not set[s:sub(a, e)] then break end
+    a = e + 1
+  end
+  while back and z >= a do
+    local b = z  -- the start of the character that ends at z (a stray byte is one character)
+    while b > a and b > z - 3 and (s:byte(b) & 0xC0) == 0x80 do
+      b = b - 1
+    end
+    if cend(s, b) ~= z then b = z end
+    if not set[s:sub(b, z)] then break end
+    z = b - 1
+  end
+  return s:sub(a, z)
+end
+function SM.trim(s, ...)
+  if select("#", ...) > 0 then return trimset(s, charset("trim", ...), true, true) end
   local a, z = wsspan(s)
   if not a then return "" end
   return s:sub(a, z)
@@ -66,12 +100,14 @@ function SM.compareTo(s, t)
   return s < t and -1 or s > t and 1 or 0
 end
 -- by bytes, as < does
-function SM.trimStart(s)
+function SM.trimStart(s, ...)
+  if select("#", ...) > 0 then return trimset(s, charset("trimStart", ...), true, false) end
   local a = wsspan(s)
   if not a then return "" end
   return s:sub(a)
 end
-function SM.trimEnd(s)
+function SM.trimEnd(s, ...)
+  if select("#", ...) > 0 then return trimset(s, charset("trimEnd", ...), false, true) end
   local _, z = wsspan(s)
   return s:sub(1, z)
 end
@@ -95,6 +131,7 @@ end
 -- Kotlin's prependIndent: the indent before every line (lines split at LF, CRLF and CR, joined with LF); a blank
 -- line shorter than the indent becomes the indent, a longer one stays
 function SM.prependIndent(s, ind)
+  if getmetatable(ind) == M.NBOX then ind = ind.indent end  -- prependIndent(indent = "> "), Kotlin's parameter name
   if ind == nil then ind = "    " end
   plain(ind, "prependIndent")
   local o, n, size, indlen = {}, 0, 0, clen(ind)
@@ -110,7 +147,6 @@ function SM.prependIndent(s, ind)
     size = size + #o[n] + 1
     room(size, "prependIndent")
   end
-  if memory and size > 1048576 then memory(size) end
   return concat(o, "\n")
 end
 function SM.take(s, n)
@@ -258,7 +294,6 @@ function SM.toAscii(s, r)
   if not s:find("[\128-\255]") then return s end
   local o = M.hosttoascii(s, r, MAXSTR)
   if o == nil then room(MAXSTR + 1, "toAscii") end
-  if memory and #o > 1048576 then memory(#o) end
   return o
 end
 function SM.startsWith(s, p)
@@ -418,6 +453,7 @@ local function limitof(n)
 end
 M.limitof = limitof
 function SM.split(s, sep, limit)
+  if getmetatable(limit) == M.NBOX then limit = limit.limit end  -- split(sep, limit = 2), Kotlin's spelling
   if sep == nil then fail("split needs a separator; for runs of whitespace: s.trim().split(re { \\s+ })") end
   if kind(sep) == "a regex" then return D.m(sep, "split", s, limit) end
   plain(sep, "split")
@@ -425,22 +461,19 @@ function SM.split(s, sep, limit)
   limit = limitof(limit)
   -- an empty separator splits between characters, with an empty piece at each end, as Kotlin's ("ab" -> "", a, b, "")
   if sep == "" then
-    local c = SM.toList(s)
-    local o = newlist()
+    local o, p = newlist(), 1
     o.n = 1
+    if limit == 1 then o[1] = s return o end
     o[1] = ""
-    for i = 1, c.n do
-      if limit > 0 and o.n == limit then
-        o[o.n] = o[o.n] .. c[i]
-      else
-        o.n = o.n + 1
-        o[o.n] = c[i]
-      end
-    end
-    if not (limit > 0 and o.n == limit) then
+    -- Stop at the last piece and take the suffix once, even for a long line.
+    while p <= #s and (limit == 0 or o.n < limit - 1) do
+      local e = cend(s, p)
       o.n = o.n + 1
-      o[o.n] = ""
+      o[o.n] = s:sub(p, e)
+      p = e + 1
     end
+    o.n = o.n + 1
+    o[o.n] = s:sub(p)
     return o
   end
   local o, p = newlist(), 1

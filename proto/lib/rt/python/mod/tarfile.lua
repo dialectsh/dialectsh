@@ -15,77 +15,25 @@ function M.init(P, G)
   local H = R.need("python/stdlib")(P)
   local os = P.import_name("os",nil,0)
   local gzip = P.import_name("gzip",nil,0)
-  local function field(s,len)
-    if #s > len then P.fail("ValueError","ustar field too long") end
-    return s..string.rep("\0",len-#s)
-  end
-  local function oct(n,len)
-    if math.type(n)~="integer" then P.fail("ValueError","invalid tar number") end
-    return field(string.format("%0"..(len-1).."o",n).."\0",len)
-  end
-  local function header(name,st,size,dir,format)
-    if dir then name = name:gsub("/+$","").."/" end
-    if type(st.mtime)~="number" or math.type(st.mode)~="integer" then P.fail("ValueError","invalid tar metadata") end
-    local left = field(name,100)..oct(st.mode & 4095,8)..oct(st.uid,8)..oct(st.gid,8)
-      ..oct(size,12)..oct(math.floor(st.mtime),12)
-    local tag=st.type and P.buffer(st.type) or (dir and "5" or "0")
-    local right = field(tag,1)..field(st.linkname or "",100)..(format==GNU_FORMAT and GNU_MAGIC or POSIX_MAGIC)
-    right=right..field(st.uname or "",32)..field(st.gname or "",32)
-    local sum = CHECKSUM_SPACES
-    local data = left..right
-    for i=1,#data do sum = sum+data:byte(i) end
-    return field(left..oct(sum,7).." "..right,BLOCK_SIZE)
-  end
   local ns = {}
-  local function extended(tag,raw)
-    local attrs={mode=0,uid=0,gid=0,mtime=0,type=P.bytes(tag)}
-    local name=tag=="x" and "././@PaxHeader" or "././@LongLink"
-    return header(name,attrs,#raw,false,tag=="x" and PAX_FORMAT or GNU_FORMAT)..raw..string.rep("\0",(-#raw)%BLOCK_SIZE)
-  end
-  local function encode(name,attrs,size,dir,format)
-    for _,key in ipairs({"name","mode","uid","gid","mtime","uname","gname","linkname","size"}) do
-      if attrs[key]==P.none then P.fail("ValueError",key.." may not be None") end
-    end
-    if type(name)~="string" then P.fail("TypeError") end
-    local st={}
-    for k,v in pairs(attrs) do st[k]=v end
-    local prefix=""
-    local records={}
-    local function record(k,v)
-      if type(k)~="string" or type(v)~="string" then P.fail("TypeError") end
-      local body=" "..k.."="..v.."\n"
-      local len=#body+1
-      while len~=#body+#tostring(len) do len=#body+#tostring(len) end
-      records[#records+1]=len..body
-    end
-    local pax=st.pax_headers or P.dict()
-    if format==PAX_FORMAT then
-      if math.type(st.mtime)=="float" and P.lookup(pax,"mtime")==nil then
-        record("mtime",P.show(st.mtime))
-      end
-      for _,k in ipairs(H.array(pax)) do record(k,P.get(pax,k)) end
-    end
-    local function stringfield(key,s,n)
-      if type(s)~="string" then P.fail("TypeError") end
-      if format==PAX_FORMAT and (#s>n or s:find("[\128-\255]")) then
-        if P.lookup(pax,key)==nil then record(key,s) end
-        return s:sub(1,n):gsub("[\128-\255]","?")
-      elseif format==GNU_FORMAT and #s>n and (key=="path" or key=="linkpath") then
-        prefix=prefix..extended(key=="path" and "L" or "K",s.."\0")
-        return s:sub(1,n)
-      end
-      return s
-    end
-    st.linkname=stringfield("linkpath",st.linkname or "",100)
-    name=stringfield("path",name,dir and 99 or 100)
-    st.uname=stringfield("uname",st.uname or "",32)
-    st.gname=stringfield("gname",st.gname or "",32)
-    if #records>0 then prefix=extended("x",table.concat(records)) end
-    return prefix..header(name,st,size,dir,format)
-  end
   G.USTAR_FORMAT,G.GNU_FORMAT,G.PAX_FORMAT,G.DEFAULT_FORMAT=USTAR_FORMAT,GNU_FORMAT,PAX_FORMAT,PAX_FORMAT
   G.GNUTYPE_LONGNAME,G.XHDTYPE=P.bytes("L"),P.bytes("x")
   G.SYMTYPE,G.LNKTYPE,G.REGTYPE,G.DIRTYPE=P.bytes("2"),P.bytes("1"),P.bytes("0"),P.bytes("5")
+  G.AREGTYPE,G.CHRTYPE,G.BLKTYPE,G.FIFOTYPE=P.bytes("\0"),P.bytes("3"),P.bytes("4"),P.bytes("6")
+  G.CONTTYPE,G.GNUTYPE_LONGLINK,G.GNUTYPE_SPARSE=P.bytes("7"),P.bytes("K"),P.bytes("S")
+  G.XGLTYPE,G.SOLARIS_XHDTYPE=P.bytes("g"),P.bytes("X")
+  G.ENCODING="utf-8"
+  local exported={}
+  for name in ([[TarFile TarInfo is_tarfile TarError ReadError CompressionError StreamError ExtractError HeaderError
+    ENCODING USTAR_FORMAT GNU_FORMAT PAX_FORMAT DEFAULT_FORMAT open fully_trusted_filter data_filter tar_filter
+    FilterError AbsoluteLinkError OutsideDestinationError SpecialFileError AbsolutePathError
+    LinkOutsideDestinationError LinkFallbackError]]):gmatch("%S+") do exported[#exported+1]=name end
+  G.__all__=P.list(exported)
+  G.PAX_FIELDS=P.tuple({"path","linkpath","size","mtime","uid","gid","uname","gname"})
+  G.PAX_NAME_FIELDS=H.call(P.builtins.set,P.tuple({"path","linkpath","uname","gname"}))
+  G.PAX_NUMBER_FIELDS=P.dict()
+  for _,key in ipairs({"mtime","ctime","atime"}) do P.set(G.PAX_NUMBER_FIELDS,key,P.builtins.float) end
+  for _,key in ipairs({"uid","gid","size"}) do P.set(G.PAX_NUMBER_FIELDS,key,P.builtins.int) end
   G.NUL,G.BLOCKSIZE,G.RECORDSIZE=P.bytes("\0"),BLOCK_SIZE,RECORD_SIZE
   G.POSIX_MAGIC,G.GNU_MAGIC=P.bytes(POSIX_MAGIC),P.bytes(GNU_MAGIC)
   G.LENGTH_NAME,G.LENGTH_LINK,G.LENGTH_PREFIX=100,100,155
@@ -93,13 +41,18 @@ function M.init(P, G)
   for _,key in ipairs({"ReadError","CompressionError","StreamError","ExtractError","HeaderError","FilterError"}) do
     G[key]=P.class(key,{G.TarError},{})
   end
+  for _,key in ipairs({"InvalidHeaderError","EmptyHeaderError","TruncatedHeaderError","EOFHeaderError"}) do
+    G[key]=P.class(key,{G.HeaderError},{})
+  end
   for key,suffix in pairs({taropen="",gzopen="gz",bz2open="bz2",xzopen="xz"}) do
     ns[key]=P.native(function(a,k)
-      local v=H.bind(a,k,{"name","mode","fileobj"},{compresslevel=true,encoding=true,ignore_zeros=true,stream=true})
+      local v=H.bind(a,k,{"name","mode","fileobj"},{preset=true,compresslevel=true,encoding=true,errors=true,ignore_zeros=true,stream=true})
       local opts={}
+      if v.errors~=nil then opts[#opts+1]={"errors",v.errors} end
       if v.encoding~=nil then opts[#opts+1]={"encoding",v.encoding} end
       if v.ignore_zeros~=nil then opts[#opts+1]={"ignore_zeros",v.ignore_zeros} end
       if v.stream~=nil then opts[#opts+1]={"stream",v.stream} end
+      if v.preset~=nil then opts[#opts+1]={"preset",v.preset} end
       if v.compresslevel~=nil then opts[#opts+1]={"compresslevel",v.compresslevel} end
       return P.call(G.open,{v.name,(v.mode or "r")..":"..suffix,v.fileobj},opts)
     end)
@@ -115,6 +68,7 @@ function M.init(P, G)
   G.TarFile = H.class("TarFile",ns)
   local A=R.need("python/archive")(P)
   local info={}
+  local encode,global=R.need("python/tar_headers")(P,G,H,info,POSIX_MAGIC,GNU_MAGIC,BLOCK_SIZE,CHECKSUM_SPACES)
   info.__setattr__=P.native_method(function(a)
     a[1].attrs[a[2]]=a[3]
     return P.none
@@ -123,7 +77,8 @@ function M.init(P, G)
   G.TarInfo.constructor=P.native(function(a,k)
     local name=P.bind_slots(a,k,1,{name=1})[1] or ""
     local obj=P.instance(G.TarInfo)
-    obj.attrs={name=name,pax_headers=P.dict(),size=0,mode=420,uid=0,gid=0,mtime=0,type=G.REGTYPE,linkname="",uname="",gname=""}
+    obj.attrs={devmajor=0,devminor=0,chksum=0,offset=0,offset_data=0,
+      name=name,pax_headers=P.dict(),size=0,mode=420,uid=0,gid=0,mtime=0,type=G.REGTYPE,linkname="",uname="",gname=""}
     return obj
   end)
   info.isdir=P.native_method(function(a) return P.buffer(a[1].attrs.type)=="5" end)
@@ -137,7 +92,7 @@ function M.init(P, G)
     local v=H.bind(a,k,{"self"},keys)
     local deep=H.enabled(v.deep)
     local obj=P.instance(a[1].cls)
-    obj.data,obj.extents=a[1].data,a[1].extents
+    obj.data,obj.extents,obj.truncated=a[1].data,a[1].extents,a[1].truncated
     for key,value in pairs(a[1].attrs) do
       if v[key]~=nil then value=v[key]
       elseif deep and key=="pax_headers" then value=H.method(P.import_module("copy",0),"deepcopy",value) end
@@ -148,22 +103,39 @@ function M.init(P, G)
   for key,tag in pairs({issym="2",islnk="1",isfifo="6",ischr="3",isblk="4",issparse="S"}) do
     info[key]=P.native_method(function(a) return P.buffer(a[1].attrs.type)==tag end)
   end
+  info.get_info=P.native_method(function(a,k)
+    P.bind_slots(a,k,1,{})
+    local attrs=a[1].attrs
+    local result=P.dict()
+    for key in ("name mode uid gid size mtime chksum type linkname uname gname devmajor devminor"):gmatch("%w+") do
+      P.set(result,key,attrs[key])
+    end
+    if attrs.mode~=P.none then P.set(result,"mode",P.index(attrs.mode) & 4095) end
+    if H.method(a[1],"isdir") and attrs.name:sub(-1)~="/" then P.set(result,"name",attrs.name.."/") end
+    return result
+  end)
   info.tobuf=P.native_method(function(a,k)
-    local v=P.bind_slots(a,k,2,{format=2})
+    local v=P.bind_slots(a,k,4,{format=2,encoding=3,errors=4})
     local o=a[1].attrs
-    return P.bytes(encode(o.name,o,o.size,H.method(a[1],"isdir"),H.optional(v[2],PAX_FORMAT)))
+    return P.bytes(encode(o.name,o,o.size,H.method(a[1],"isdir"),H.optional(v[2],PAX_FORMAT),v[3],v[4]))
   end)
   local read=R.need("python/mod/tar-reader")(P,G,H,{
     blockSize=BLOCK_SIZE, sparseLimit=MAX_SPARSE_EXPANDED_BYTES,
-    checksumSpaces=CHECKSUM_SPACES, posixMagic=POSIX_MAGIC,
+    info=info, checksumSpaces=CHECKSUM_SPACES, posixMagic=POSIX_MAGIC,
   })
+  local function checkEnd(t)
+    if t.truncated then raiseConstructed(P,H,G.ReadError,"unexpected end of data") end
+  end
   ns.next=P.native_method(function(a,k)
     checkPositional(P, a, k, 1)
     local t=a[1]
     if t.attrs.closed or t.attrs.mode~="r" then P.fail("OSError","archive is not readable") end
     t.cursor=(t.cursor or 0)+1
     local obj=t.members[t.cursor]
-    if not obj then return P.none end
+    if not obj then
+      checkEnd(t)
+      return P.none
+    end
     local o=obj.attrs
     if t.pipe then t.position=math.max(t.position or 0,o.offset_data) end
     t.attrs.offset=obj.next_offset
@@ -215,11 +187,13 @@ function M.init(P, G)
     return P.none
   end)
   ns.getnames=P.native_method(function(a)
+    checkEnd(a[1])
     local names={}
     for i,e in ipairs(a[1].members) do names[i]=e.attrs.name end
     return P.list(names)
   end)
   ns.getmembers=P.native_method(function(a)
+    checkEnd(a[1])
     if a[1].pipe then a[1].position=math.maxinteger end
     return P.list(a[1].members or {})
   end)
@@ -231,28 +205,25 @@ function M.init(P, G)
         if item~=P.none then return item end
       end)
     end
-    return H.call(P.builtins.iter,P.list(t.members))
+    if not t.truncated then return H.call(P.builtins.iter,P.list(t.members)) end
+    local i=0
+    return P.iterator(function()
+      i=i+1
+      if not t.members[i] then checkEnd(t) end
+      return t.members[i]
+    end)
   end)
   ns.getmember=P.native_method(function(a)
+    checkEnd(a[1])
     local members=a[1].members or {}
+    local name=H.method(a[2],"rstrip","/")
     for i=#members,1,-1 do
-      if members[i].attrs.name==a[2] then return members[i] end
+      if members[i].attrs.name==name then return members[i] end
     end
     P.fail("KeyError",a[2])
   end)
   R.need("python/tarmember")(P,G,H,ns,os)
-  local extract=R.need("python/tarfilter")(P,G,H,ns,os,A)
-  ns.extract=P.native_method(function(a,k)
-    local v=H.bind(a,k,{"self","member","path","set_attrs"},{numeric_owner=true,filter=true})
-    if v.member==nil then P.fail("TypeError") end
-    return extract(v,{v.member})
-  end)
-  ns.extractall=P.native_method(function(a,k)
-    local v=H.bind(a,k,{"self","path","members"},{numeric_owner=true,filter=true})
-    local members=v.self.members
-    if v.members~=nil and v.members~=P.none then members=H.array(v.members) end
-    return extract(v,members)
-  end)
+  R.need("python/tarextract")(P,G,H,ns,os,A)
   ns.__enter__ = P.native_method(function(a)
     if a[1].attrs.closed then P.fail("OSError","archive is closed") end
     return a[1]
@@ -266,6 +237,10 @@ function M.init(P, G)
     checkPositional(P, a, k, 1)
     local t = a[1]
     t.attrs.closed=true
+    if t.input then
+      H.method(t.input,"close")
+      t.input=nil
+    end
     if t.output then
       write(t,string.rep("\0",2 * BLOCK_SIZE + (-(t.length + 2 * BLOCK_SIZE))%RECORD_SIZE))
       if not t.external then H.method(t.output,"close") end
@@ -277,6 +252,10 @@ function M.init(P, G)
     local t=a[1]
     if a[2]==P.none then return H.method(t,"close") end
     t.attrs.closed=true
+    if t.input then
+      H.method(t.input,"close")
+      t.input=nil
+    end
     if t.output and not t.external then H.method(t.output,"close") end
     t.output=nil
     return P.none
@@ -289,16 +268,32 @@ function M.init(P, G)
     local arc=H.optional(v.arcname,P.none)
     arc=arc==P.none and path or H.method(os,"fspath",arc)
     if type(arc)~="string" then P.fail("TypeError") end
-    local st=H.method(os,"lstat",path)
+    local deref=P.truth(P.attr(v.self,"dereference"))
+    local st=H.method(os,deref and "stat" or "lstat",path)
     local mode=P.attr(st,"st_mode")
     local kind=mode & 61440
     local obj=H.call(G.TarInfo,(arc:gsub("^/+","")))
     local o=obj.attrs
     if kind==16384 then o.type=G.DIRTYPE
-    elseif kind==32768 then o.size=P.attr(st,"st_size")
+    elseif kind==32768 then
+      -- A file seen before under another name (same inode) is stored as a hard link to it.
+      local inode=P.show(P.attr(st,"st_ino")).."/"..P.show(P.attr(st,"st_dev"))
+      v.self.inodes=v.self.inodes or {}
+      local first=v.self.inodes[inode]
+      if not deref and P.attr(st,"st_nlink")>1 and first and first~=o.name then
+        o.type,o.linkname=G.LNKTYPE,first
+      else
+        o.size=P.attr(st,"st_size")
+        v.self.inodes[inode]=o.name
+      end
     elseif kind==40960 then
       o.type=G.SYMTYPE
       o.linkname=H.method(os,"readlink",path)
+    elseif kind==4096 then o.type=G.FIFOTYPE
+    elseif kind==8192 or kind==24576 then
+      o.type=kind==8192 and G.CHRTYPE or G.BLKTYPE
+      local dev=P.attr(st,"st_rdev")
+      o.devmajor,o.devminor=H.method(os,"major",dev),H.method(os,"minor",dev)
     else return P.none end
     o.mode,o.mtime=mode,P.attr(st,"st_mtime")
     o.uid,o.gid=P.attr(st,"st_uid"),P.attr(st,"st_gid")
@@ -326,7 +321,7 @@ function M.init(P, G)
     local dir=H.method(member,"isdir")
     local descend=dir and H.enabled(opts.recursive)
     local size=member.attrs.size
-    local head=encode(member.attrs.name,member.attrs,size,dir,t.attrs.format)
+    local head=encode(member.attrs.name,member.attrs,size,dir,t.attrs.format,t.attrs.encoding,t.attrs.errors)
     local input=H.method(member,"isfile") and H.call(P.builtins.open,path,"rb")
     write(t,head)
     t.members[#t.members+1]=member
@@ -366,7 +361,7 @@ function M.init(P, G)
     if size>0 and (v.fileobj==nil or v.fileobj==P.none) and H.method(member,"isreg") then
       P.fail("ValueError","fileobj required for non zero-size regular files")
     end
-    local head=P.buffer(H.method(member,"tobuf",t.attrs.format))
+    local head=P.buffer(H.method(member,"tobuf",t.attrs.format,t.attrs.encoding,t.attrs.errors))
     local raw=""
     if size>0 and v.fileobj~=nil and v.fileobj~=P.none then
       raw=P.buffer(H.method(v.fileobj,"read",size))
@@ -378,6 +373,12 @@ function M.init(P, G)
     t.attrs.members.n=#t.members
     return P.none
   end)
+  -- a file object's read() may require a size (CPython's tarfile always passes one)
+  local function readall(file)
+    local parts={}
+    repeat parts[#parts+1]=P.buffer(H.method(file,"read",RECORD_SIZE*16)) until parts[#parts]==""
+    return table.concat(parts)
+  end
   local function append(t,opts,supplied)
     local file=opts.fileobj
     if not supplied then
@@ -404,44 +405,97 @@ function M.init(P, G)
     end
     t.output,t.external=file,supplied
   end
-  G.open = P.native(function(a,k)
-    local opts=H.bind(a,k,{"name","mode","fileobj","bufsize"},{compresslevel=true,encoding=true,ignore_zeros=true,stream=true,format=true})
+  local function read_archive(t,opts,supplied,codec,sep)
+    local src=supplied and opts.fileobj or H.call(P.builtins.open,opts.name,"rb")
+    t.attrs.fileobj=src
+    if not supplied then t.input=src end
+    local data=readall(src)
+    local compressed=false
+    if codec=="gz" or (sep=="" or codec=="*") and data:sub(1,2)=="\31\139" then
+      local ok,result=pcall(H.method,gzip,"decompress",P.bytes(data))
+      if not ok then
+        if P.is_exception(result) and (P.matches(result,P.attr(gzip,"BadGzipFile")) or t.pipe and P.matches(result,P.builtins.EOFError)) then
+          raiseConstructed(P,H,G.ReadError,"not a gzip file")
+        end
+        error(result,0)
+      end
+      data=P.buffer(result)
+      compressed=true
+    end
+    local function decompress(module)
+      local ok,result=pcall(function()
+        return P.buffer(H.method(P.import_module(module,0),"decompress",P.bytes(data)))
+      end)
+      if not ok then
+        if not P.is_exception(result) then error(result,0) end
+        raiseConstructed(P,H,G.ReadError,"not a "..module.." file")
+      end
+      return result
+    end
+    if codec=="xz" or (sep=="" or codec=="*") and data:sub(1,6)=="\2537zXZ\0" then
+      data=decompress("lzma")
+      compressed=true
+    elseif codec=="bz2" or (sep=="" or codec=="*") and data:sub(1,3)=="BZh" then
+      data=decompress("bz2")
+      compressed=true
+    end
+    if compressed then
+      if t.input then H.method(t.input,"close") end
+      t.input=H.method(P.import_module("io",0),"BytesIO",P.bytes(data))
+      t.attrs.fileobj=t.input
+    end
+    read(t,data,opts.encoding)
+  end
+  local function initialize(t,opts)
     local supplied=opts.fileobj~=nil and opts.fileobj~=P.none
     local mode=H.optional(opts.mode,"r")
     if opts.encoding~=nil and type(opts.encoding)~="string" then P.fail("TypeError") end
+    if opts.errors~=nil and type(opts.errors)~="string" then P.fail("TypeError") end
     local stream=opts.stream~=nil and P.truth(opts.stream)
     if type(mode)~="string" then P.fail("TypeError") end
     if not supplied and (opts.name==nil or opts.name==P.none) then P.fail("ValueError","nothing to open") end
     local op,sep,codec=mode:match("^([rwxa])([:|]?)(.*)$")
     if not op or sep=="" and codec~="" or sep=="|" and op~="r" and op~="w" then P.fail("ValueError","mode must be a supported tar mode") end
-    if codec~="" and codec~="gz" and not (op=="r" and codec=="*") then raiseConstructed(P,H,G.CompressionError,"unsupported mode") end
-    if opts.compresslevel~=nil and codec~="gz" then P.fail("TypeError") end
+    if codec~="" and codec~="gz" and codec~="xz" and codec~="bz2" and not (op=="r" and codec=="*") then raiseConstructed(P,H,G.CompressionError,"unsupported mode") end
+    if opts.compresslevel~=nil and codec~="gz" and codec~="bz2" then P.fail("TypeError") end
+    if opts.preset~=nil and (codec~="xz" or sep=="|") then P.fail("TypeError") end
+    if op=="a" and (codec=="xz" or codec=="bz2" or codec=="gz") then P.fail("ValueError", "mode must be 'r', 'w' or 'x'") end
+    if op=="r" and codec=="xz" and opts.preset~=nil then P.fail("ValueError","Cannot specify a preset compression level when opening a file for reading") end
     local format=H.optional(opts.format,G.DEFAULT_FORMAT)
     if format~=USTAR_FORMAT and format~=GNU_FORMAT and format~=PAX_FORMAT then P.fail("ValueError","invalid format") end
-    local t=P.instance(G.TarFile)
     t.pipe=sep=="|"
     t.attrs.closed=false
     t.attrs.name=opts.name or P.none
     if supplied and t.attrs.name==P.none then
       local name=H.get(opts.fileobj,"name")
-      if type(name)=="string" or P.kind(name)=="bytes" then t.attrs.name=name end
+      if (type(name)=="string" or P.kind(name)=="bytes") and P.truth(name) then t.attrs.name=name end
     end
     if t.attrs.name~=P.none then
       t.filename=H.method(P.attr(os,"path"),"abspath",t.attrs.name)
       t.attrs.name=t.filename
     end
     t.attrs.mode,t.attrs.format=op,format
+    for _,key in ipairs({"errorlevel","debug","dereference","copybufsize"}) do
+      if opts[key]~=nil and opts[key]~=P.none then t.attrs[key]=opts[key] end
+    end
     t.attrs.ignore_zeros=opts.ignore_zeros~=nil and P.truth(opts.ignore_zeros)
+    t.attrs.errors=opts.errors or "surrogateescape"
     t.attrs.encoding=opts.encoding or "utf-8"
+    local pax=opts.pax_headers
+    t.attrs.pax_headers=P.dict()
+    local first
+    if format==PAX_FORMAT and op~="r" and pax~=nil and pax~=P.none then
+      if P.kind(P.payload(pax))~="dict" then P.fail("TypeError") end
+      t.attrs.pax_headers=P.dict_copy(P.payload(pax))
+      if t.attrs.pax_headers.n>0 then first=global(t.attrs.pax_headers) end
+    end
     t.members={}
     t.length,t.attrs.offset=0,0
     if op=="r" then
-      local data=supplied and P.buffer(H.method(opts.fileobj,"read")) or A.read(opts.name)
-      if codec=="gz" or (sep=="" or codec=="*") and data:sub(1,2)=="\31\139" then
-        data=P.buffer(H.method(gzip,"decompress",P.bytes(data)))
-      end
-      local ok,err=pcall(read,t,data,opts.encoding)
+      local ok,err=pcall(read_archive,t,opts,supplied,codec,sep)
       if not ok then
+        if t.input then H.method(t.input,"close"); t.input=nil end
+        t.attrs.closed=true
         if (sep=="" or codec=="*") and P.is_exception(err) and P.matches(err,G.ReadError) then
           raiseConstructed(P,H,G.ReadError,"file could not be opened successfully:\n- method tar: "..P.repr(err))
         end
@@ -452,22 +506,41 @@ function M.init(P, G)
       append(t,opts,supplied)
     elseif codec=="gz" then
       t.output=H.method(gzip,"GzipFile",t.attrs.name,op.."b",H.optional(opts.compresslevel,9),opts.fileobj or P.none)
+    elseif codec=="xz" or codec=="bz2" then
+      local module=P.import_module(codec=="xz" and "lzma" or "bz2",0)
+      local kw={}
+      if codec=="xz" and opts.preset~=nil then kw[1]={"preset",opts.preset} end
+      if codec=="bz2" and opts.compresslevel~=nil then kw[1]={"compresslevel",opts.compresslevel} end
+      t.output=P.call(P.attr(module,codec=="xz" and "LZMAFile" or "BZ2File"),{supplied and opts.fileobj or opts.name,op.."b"},kw)
     elseif supplied then
       t.external=true
       t.output=opts.fileobj
     else
       t.output=H.call(P.builtins.open,opts.name,op.."b")
     end
+    if t.output then t.attrs.fileobj=t.output end
+    if first then
+      local ok,err=pcall(write,t,first)
+      if not ok then
+        if not t.external then H.method(t.output,"close") end
+        error(err,0)
+      end
+    end
     t.attrs.members=P.list(stream and op=="r" and {} or t.members)
     return t
+  end
+  G.open = P.native(function(a,k)
+    local opts=H.bind(a,k,{"name","mode","fileobj","bufsize"},{preset=true,compresslevel=true,encoding=true,errors=true,ignore_zeros=true,stream=true,format=true,pax_headers=true,
+      errorlevel=true,debug=true,dereference=true,copybufsize=true,tarinfo=true})
+    return initialize(P.instance(G.TarFile),opts)
   end)
   ns.open=G.open
-  G.TarFile.constructor=P.native(function(a,k)
-    local v=H.bind(a,k,{"name","mode","fileobj","format"},{encoding=true,ignore_zeros=true,stream=true})
+  ns.__init__=P.native_method(function(a,k)
+    local v=H.bind(a,k,{"self","name","mode","fileobj","format"},{pax_headers=true,encoding=true,errors=true,ignore_zeros=true,stream=true,
+      errorlevel=true,debug=true,dereference=true,copybufsize=true,tarinfo=true})
     if v.mode==nil or v.mode=="r" then v.mode="r:" end
-    local kw={}
-    for key,value in pairs(v) do kw[#kw+1]={key,value} end
-    return P.call(G.open,{},kw)
+    initialize(v.self,v)
+    return P.none
   end)
   G.is_tarfile=P.native(function(a,k)
     local src=H.bind(a,k,{"name"}).name

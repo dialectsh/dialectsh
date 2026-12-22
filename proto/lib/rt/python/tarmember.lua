@@ -55,6 +55,7 @@ return function(P,G,H,ns,os)
       return pos
     end
     function s.pull()
+      if pos>=#raw and obj.truncated then P.raise(H.call(G.ReadError,"unexpected end of data")) end
       if pos>=#raw then return "" end
       if t.pipe and obj.attrs.offset_data+pos<(t.position or 0) then streamerror("seeking backwards is not allowed") end
       local start=pos+1

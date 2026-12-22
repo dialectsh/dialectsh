@@ -1,0 +1,13 @@
+(T,)
+{'x': T}
+{'x': T}
+{'x': <class 'str'>}
+()
+{'x': <class 'int'>, 'return': <class 'int'>}
+{'x': <class 'int'>, 'return': <class 'int'>}
+{'x': <class 'str'>, 'return': <class 'str'>}
+(T,)
+{'x': T, 'return': T}
+{'x': T, 'return': T}
+{'x': T, 'return': T}
+cycle

@@ -29,46 +29,17 @@
 -- redir: {fd=n|nil,fdvar=name|nil,op=,w=word} or here docs {op="<<",parts=word,strip=,quoted=}
 local M = {}
 local D = require("deparse")
-local concat, sub, byte, find, match = table.concat, string.sub, string.byte, string.find, string.match
+local splicealias = require("aliases")
+local concat, sub, find, match = table.concat, string.sub, string.find, string.match
 
 local RESERVED = {}
 for w in ("if then else elif fi do done case esac while until for in { } ! [[ ]] function select time coproc"):gmatch("%S+") do RESERVED[w] = true end
 M.RESERVED = RESERVED
 local CMDRES = {} for w in pairs(RESERVED) do if w ~= "in" and w ~= "]]" then CMDRES[w] = true end end -- reserved where a command starts
 
-local ANSI = {n = "\n", t = "\t", r = "\r", a = "\a", b = "\b", f = "\f", v = "\v", e = "\27", E = "\27",
-  ["\\"] = "\\", ["'"] = "'", ['"'] = '"', ["?"] = "?"}
-
--- the text of $'...' decoded (and ${v@E}'s, which takes no \x{...}: braces false); a NUL is kept here
-function M.ansidecode(src, braces)
-  local o, i = {}, 1
-  while i <= #src do
-    local k = sub(src, i, i)
-    if k ~= "\\" then local j = find(src, "\\", i, true) or #src + 1 o[#o + 1] = sub(src, i, j - 1) i = j
-    else
-      local d = sub(src, i + 1, i + 1)
-      if ANSI[d] then o[#o + 1] = ANSI[d] i = i + 2
-      -- (\x{H...}: any number of hex digits, the low byte taken; none is NUL; a closing brace is dropped)
-      elseif d == "x" and braces and sub(src, i + 2, i + 2) == "{" then local h = match(src, "^%x*", i + 3)
-        local v = 0 for k = 1, #h do v = (v * 16 + tonumber(sub(h, k, k), 16)) & 255 end
-        o[#o + 1] = string.char(v) i = i + 3 + #h if sub(src, i, i) == "}" then i = i + 1 end
-      elseif d == "x" then local h = match(src, "^%x%x?", i + 2) o[#o + 1] = h and string.char(tonumber(h, 16)) or "\\x" i = i + 2 + #(h or "")
-      -- (\u, \U: past U+10FFFF as extended UTF-8, as bash; past 31 bits nothing)
-      elseif d == "u" or d == "U" then local h = match(src, d == "u" and "^%x%x?%x?%x?" or "^%x%x?%x?%x?%x?%x?%x?%x?", i + 2)
-        if h then local n = tonumber(h, 16)
-          -- (a character past ASCII in a locale that is not UTF-8 stays an escape, \u00E9, as bash: M.nomb, the runtime's)
-          if n > 127 and M.nomb and M.nomb() then o[#o + 1] = string.format(n <= 0xFFFF and "\\u%04X" or "\\U%08X", n)
-          else o[#o + 1] = n <= 0x7FFFFFFF and utf8.char(n) or "" end else o[#o + 1] = "\\" .. d end i = i + 2 + #(h or "")
-      -- (\cX: the low five bits, \c? is DEL; \c\\: control-backslash, both backslashes taken; \c at the end stays)
-      elseif d == "c" then local c = sub(src, i + 2, i + 2)
-        if c == "" then o[#o + 1] = "\\c" i = i + 2 else o[#o + 1] = string.char(c == "?" and 127 or byte(c) & 31) i = i + 3
-          if c == "\\" and sub(src, i, i) == "\\" then i = i + 1 end end
-      elseif match(d, "[0-7]") then local h = match(src, "^[0-7][0-7]?[0-7]?", i + 1) o[#o + 1] = string.char(tonumber(h, 8) & 255) i = i + 1 + #h
-      elseif d == "" then o[#o + 1] = "\\" i = i + 1
-      else o[#o + 1] = "\\" .. d i = i + 2 end
-    end
-  end
-  return concat(o)
+local decode = require("ansi")
+function M.ansidecode(src, braces, zsh)
+  return decode(src, braces, M.nomb, zsh)
 end
 local function syntax(m, line, eof) error({k = "syntax", m = m, line = line, eof = eof}, 0) end
 
@@ -113,37 +84,18 @@ function M.new(src, opts)
   end
   local function ch(o) local j = P.i + (o or 0) return sub(src, j, j) end
   local function at(s) return sub(src, P.i, P.i + #s - 1) == s end
-  local function name_at(i) cont(i) local m = match(src, "^[%a_][%w_]*", i) if not m then return nil end
-    while sub(src, i + #m, i + #m + 1) == "\\\n" do cont(i + #m) m = match(src, "^[%a_][%w_]*", i) end return m end
-
+  local function parameter(s, i)
+    if opts.zname and not opts.zoption("posixidentifiers") then return opts.zname(s, i) end
+    return match(s, "^[%a_][%w_]*", i)
+  end
+  local function name_at(i)
+    cont(i)
+    local m = parameter(src, i)
+    if not m then return nil end
+    while sub(src, i + #m, i + #m + 1) == "\\\n" do cont(i + #m) m = parameter(src, i) end return m end
+  local function zglob() return P.zsh and not (opts.zoption and opts.zoption("shglob")) end
   -- quoted text ----------------------------------------------------------------
-  local function ansi(parts)  -- at $'
-    -- the end first (a backslash takes the character after it, a line read on when needed), then M.ansidecode
-    local i = P.i + 2
-    local l0 = P.line -- an unterminated quote is reported where it opened
-    while true do
-      local k = sub(src, i, i)
-      if k == "" then if not more("$'") then syntax("unexpected EOF while looking for matching `''", l0, true) end
-      elseif k == "'" then break
-      elseif k == "\\" then if sub(src, i + 1, i + 1) == "" then more("$'") end i = i + 2
-      else i = i + 1 end
-    end
-    local body = sub(src, P.i + 2, i - 1)
-    local _, nl = body:gsub("\n", "") P.line = P.line + nl
-    local o = {M.ansidecode(body, true)}
-    local s0 = P.i P.i = i + 1
-    local s = concat(o) if not P.zsh then s = match(s, "^[^%z]*") end -- a NUL ends the text (\0, \000, \x00 ...), not in zsh
-    parts[#parts + 1] = {t = "lit", s = s, q = true, ansi = true, s0 = s0, s1 = i} -- (s0, s1: for the deparser)
-  end
-  local function squote(parts)
-    local e = find(src, "'", P.i + 1, true)
-    while not e and more("'") do e = find(src, "'", P.i + 1, true) end
-    if not e then syntax("unexpected EOF while looking for matching `''", P.line, true) end
-    local s = sub(src, P.i + 1, e - 1)
-    for _ in s:gmatch("\n") do P.line = P.line + 1 end
-    parts[#parts + 1] = {t = "lit", s = s, q = true}
-    P.i = e + 1
-  end
+  local ansi, squote, unquote, lits = require("quotes")(P, opts, more, syntax, M.ansidecode)
   -- the body of "..." (P.i after the opening quote); term nil: a here document body to the end
   local function dquote(parts, term, anyesc, tobrace)
     local lit = {} local n0 = #parts
@@ -162,7 +114,10 @@ function M.new(src, opts)
         P.i = P.i + 2
       elseif c == "$" then fl() dollar(parts, true)
       elseif c == "`" then fl() P.bq(parts, true, term == nil)
-      else if c == "\n" and not P.hdfix then P.line = P.line + 1 end lit[#lit + 1] = c P.i = P.i + 1 end
+      else
+        if c == "\n" and not P.hdfix then P.line = P.line + 1 end
+        local text = match(src, "^[^\\\"$`\n}]+", P.i) or c
+        lit[#lit + 1] = text P.i = P.i + #text end
     end
     fl()
     if #parts == n0 then parts[#parts + 1] = {t = "lit", s = "", q = true} end
@@ -190,7 +145,8 @@ function M.new(src, opts)
         P.i = P.i + 2
       else if c == "\n" then P.line = P.line + 1 end b[#b + 1] = c P.i = P.i + 1 end
     end
-    local p = M.new(concat(b), {line = line, aliases = opts.aliases, extglob = opts.extglob, extquote = opts.extquote, posix = opts.posix, zsh = opts.zsh})
+    local p = M.new(concat(b), {line = line, aliases = opts.aliases, extglob = opts.extglob, extquote = opts.extquote, posix = opts.posix,
+        zsh = opts.zsh, zoption = opts.zoption, zname = opts.zname})
     local okb, body = pcall(p.whole)
     if not okb then
       if type(body) ~= "table" or body.k ~= "syntax" then error(body, 0) end
@@ -243,8 +199,9 @@ function M.new(src, opts)
   P.arith_text = arith_text
 
   -- the word of ${x op word}: up to an unquoted term character at nesting level 0
-  -- inq: inside "...": single quotes are text (as for - = ? +); stops: a set of characters
-  function word_until(stops, inq)
+  -- inq: inside "...": single quotes are text (as for - = ? +); stops: a set of characters; dqb: the expansion is in
+  -- double quotes, where zsh pairs no braces (a pattern, read with inq false: "${x//{/}")
+  function word_until(stops, inq, dqb, defaultword)
     local parts, lit = {}, {}
     local function fl() if #lit > 0 then parts[#parts + 1] = {t = "lit", s = concat(lit), q = inq or false} lit = {} end end
     local depth = 0
@@ -267,7 +224,8 @@ function M.new(src, opts)
         else fl() parts[#parts + 1] = {t = "lit", s = d, q = true} end
         P.i = P.i + 2
       elseif c == "'" and not inq then fl() squote(parts)
-      elseif c == "'" then if not (opts.posix and opts.posix()) then sq = not sq end lit[#lit + 1] = c P.i = P.i + 1 -- (posix: text only)
+      -- (posix and zsh: text only, zsh's "${x:-it's}")
+      elseif c == "'" then if not (opts.posix and opts.posix()) and not P.zsh then sq = not sq end lit[#lit + 1] = c P.i = P.i + 1
       elseif c == '"' and sq then P.i = P.i + 1
       elseif c == "$" and ch(1) == "'" and not inq then fl() ansi(parts)
       elseif c == "$" and ch(1) == "'" and not sq then -- (in double quotes: decoded under extquote as it is when parsed, else text; posix: text)
@@ -279,7 +237,13 @@ function M.new(src, opts)
       elseif c == '"' then fl() P.i = P.i + 1 local n0 = #parts dquote(parts, '"', inq)
         for k = n0 + 1, #parts do parts[k].xdq = true end
       elseif c == "$" and ch(1) == '"' and inq then fl() P.i = P.i + 2 dquote(parts, '"', true)
-      elseif (c == "<" or c == ">") and ch(1) == "(" and not inq and not sq then fl() local s0 = P.i P.i = P.i + 2 local body = sub_list() parts[#parts + 1] = {t = "psub", dir = c, body = body, s0 = s0, s1 = P.i - 1}
+      elseif (c == "<" or c == ">" or defaultword and c == "=" and #parts == 0 and #lit == 0)
+          and ch(1) == "(" and not inq and not sq then
+        fl()
+        local s0 = P.i
+        P.i = P.i + 2
+        local body = sub_list()
+        parts[#parts + 1] = {t = "psub", dir = c, body = body, s0 = s0, s1 = P.i - 1}
       -- (zsh: <-> and <a-b> are numbers in a pattern, its > starts no process substitution: ${x:#<->(a|)})
       elseif c == "<" and P.zsh and match(src, "^<%d*%-%d*>", P.i) then local m = match(src, "^<%d*%-%d*>", P.i) lit[#lit + 1] = m P.i = P.i + #m
       elseif c == "$" then fl() P.dqdrop = inq and not sq dollar(parts, inq) P.dqdrop = nil
@@ -289,7 +253,7 @@ function M.new(src, opts)
       else
         if c == "\n" then P.line = P.line + 1 end
         -- (zsh: braces in the word pair up outside double quotes, ${x:-%F{green}})
-        if P.zsh and stops["}"] and not sq and not inq then if c == "{" then depth = depth + 1 elseif c == "}" then depth = depth - 1 end end
+        if P.zsh and stops["}"] and not sq and not inq and not dqb then if c == "{" then depth = depth + 1 elseif c == "}" then depth = depth - 1 end end
         lit[#lit + 1] = c P.i = P.i + 1
       end
     end
@@ -298,7 +262,7 @@ function M.new(src, opts)
   end
 
   -- an array index: text up to the matching "]", as pieces in double quotes
-  local function index_text()
+  local function index_text(zkey)
     local parts, lit, d = {}, {}, 0
     local i0 = P.i
     local function fl() if #lit > 0 then parts[#parts + 1] = {t = "lit", s = concat(lit), q = true} lit = {} end end
@@ -311,11 +275,17 @@ function M.new(src, opts)
       -- ($'...' in a subscript decoded, its quotes marked (\1: an associative key loses them, X.aindex), and $"...", as
       -- bash: ${a[$'\141']})
       if c == "$" then fl() cont(P.i + 1)
-        if ch(1) == "'" then ansi(parts) parts[#parts].s = "\1" .. parts[#parts].s .. "\1" elseif ch(1) == '"' then P.i = P.i + 2 dquote(parts, '"') else dollar(parts, true) end
+        if ch(1) == "'" then ansi(parts) if not zkey then parts[#parts].s = "\1" .. parts[#parts].s .. "\1" end elseif ch(1) == '"' then P.i = P.i + 2 dquote(parts, '"') else dollar(parts, true) end
       elseif c == "`" then fl() P.bq(parts, true)
       elseif c == "'" then fl() squote(parts)
       elseif c == '"' then fl() P.i = P.i + 1 dquote(parts, '"')
-      elseif c == "\\" then lit[#lit + 1] = ch(1) P.i = P.i + 2
+      elseif c == "\\" then
+        -- A zsh search subscript passes escaped pattern operators to the matcher.
+        if P.zsh and match(src, "^%([rRiI]", i0) and match(ch(1), "[*?()|]") then
+          lit[#lit + 1] = c
+        end
+        lit[#lit + 1] = ch(1)
+        P.i = P.i + 2
       else if c == "\n" then P.line = P.line + 1 end lit[#lit + 1] = c P.i = P.i + 1 end
     end
     fl()
@@ -465,84 +435,19 @@ function M.new(src, opts)
   -- zsh (opts.zsh): ${(flags)name[sub]op word}, nested ${${x}}, $name[sub], $name:mods, $+name, $#name ----------
   -- the piece: {t="zvar",q=,n=name|inner=piece|innerw=word,fl={{c,args...}...},len=,plus=,split=,glob=,
   --   subs={word...},op=,colon=,w=,w2=,mods={{c,...}...}}
-  local ZCLOSE = {["("] = ")", ["["] = "]", ["{"] = "}", ["<"] = ">"}
-  local ZFARGS = {j = 1, s = 1, l = 3, r = 3, Z = 1, _ = 1, I = 1, g = 1}
   local function zbad(m) syntax(m or "bad substitution", P.line) end
-  local function zdelim()
-    local d = ch() if d == "" then zbad() end
-    local close = ZCLOSE[d] or d
-    local e = find(src, close, P.i + 1, true) if not e then zbad() end
-    local a = sub(src, P.i + 1, e - 1) P.i = e + 1
-    return a, d
-  end
-  local function zflags()
-    P.i = P.i + 1
-    local fl = {}
-    while true do
-      local c = ch()
-      if c == "" then zbad() end
-      if c == ")" then P.i = P.i + 1 break end
-      P.i = P.i + 1
-      local f = {c}
-      if ZFARGS[c] then
-        local a, d = zdelim() f[2] = a
-        if ZFARGS[c] == 3 then while #f < 4 and ch() == d do local b = zdelim() f[#f + 1] = b end end
-      end
-      fl[#fl + 1] = f
-    end
-    return fl
-  end
-  -- modifiers after a colon: h t r e a A P l u q Q x c and s/l/r/, gs/l/r/ (letters, as zsh reads them)
-  local ZMOD = "^[htreaAPluqQxc]$"
-  -- (f before a modifier repeats it until the value stops changing, :fs/a/b/)
-  -- (braced: :& too, the last :s done again; after a bare $name, :& is a colon and an &)
-  local function zmodsok(braced) local k = ch(1) == "f" and 1 or 0 return ch() == ":" and (match(ch(1 + k), ZMOD) or braced and (ch(1 + k) == "&" or ch(1 + k) == "g" and ch(2 + k) == "&") or (ch(1 + k) == "s" and ch(2 + k) ~= "" and not match(ch(2 + k), "^[%w%s}]$")) or (ch(1 + k) == "g" and ch(2 + k) == "s")) end
-  local function zmods(z, braced)
-    z.mods = z.mods or {}
-    while zmodsok(braced) do
-      P.i = P.i + 1
-      local g, rep = false, false
-      if ch() == "f" then rep = true P.i = P.i + 1 end
-      if ch() == "g" then g = true P.i = P.i + 1 end
-      local c = ch() P.i = P.i + 1
-      if c == "s" then
-        local d = ch() P.i = P.i + 1
-        -- (a backslash before the delimiter makes it part of the text, :s/\//+/)
-        local function del(k) while k <= #src do local x = sub(src, k, k)
-          if x == "\\" then k = k + 2 elseif x == d then return k else k = k + 1 end end end
-        local function undel(x) return (string.gsub(x, "\\(.)", function(y) if y == d or y == "}" and braced then return y end return "\\" .. y end)) end
-        local e1 = del(P.i) if not e1 then zbad() end
-        local l = undel(sub(src, P.i, e1 - 1))
-        local e2 = del(e1 + 1)
-        -- (a backslash quotes a } too, ${x:s/a/\}/})
-        local stop = #src + 1
-        do local k = e1 + 1 while k <= #src do local x = sub(src, k, k)
-          if x == "\\" then k = k + 2 elseif find(x, braced and "}" or "[}%s\"]") then stop = k break else k = k + 1 end end end
-        local r
-        if e2 and e2 < stop then r = sub(src, e1 + 1, e2 - 1) P.i = e2 + 1 else r = sub(src, e1 + 1, stop - 1) P.i = stop end
-        z.mods[#z.mods + 1] = {"s", l, undel(r), g = g, f = rep}
-      else
-        local n = braced and match(src, "^%d+", P.i) if n and (c == "h" or c == "t") then P.i = P.i + #n else n = nil end
-        z.mods[#z.mods + 1] = {c, n and tonumber(n) ~= 0 and tonumber(n) or nil, g = g, f = rep}
-      end
-    end
+  local zmodsok, zmods, zflags, zlength, zsubs
+  if P.zsh then
+    zmodsok, zmods, zflags, zlength, zsubs = require("zmods")(P, ch, zbad, index_text, function() return src end)
   end
   local zbraced
-  local function zsubs(z)
-    while ch() == "[" do
-      P.i = P.i + 1
-      local ix = index_text()
-      if not ix then zbad() end
-      z.subs = z.subs or {} z.subs[#z.subs + 1] = ix
-    end
-  end
   function zbraced(parts, q)
     local z = {t = "zvar", q = q}
     while true do
       cont()
       local c, d = ch(), ch(1)
       if c == "(" then local f = zflags() z.fl = z.fl or {} for _, x in ipairs(f) do z.fl[#z.fl + 1] = x end
-      elseif c == "#" and d ~= "}" and not (match(d, "^[:%-=%?%+]$")) then z.len = true P.i = P.i + 1
+      elseif c == "#" and zlength(d) then z.len = true P.i = P.i + 1
       elseif c == "+" and (match(d, "^[%a_]$") or d == "{" or d == "$") then z.plus = true P.i = P.i + 1
       elseif (c == "=" or c == "~" or c == "^") and d ~= "}" then
         local key = c == "=" and "split" or c == "~" and "glob" or "rc"
@@ -551,7 +456,10 @@ function M.new(src, opts)
     end
     local c = ch()
     if c == "$" and ch(1) == "{" then P.i = P.i + 2 local inner = {} zbraced(inner, q) z.inner = inner[1]
-    elseif c == "$" then local inner = {} dollar(inner, q) z.inner = inner[1]
+    elseif c == "$" and ch(1) == "(" then
+      local inner = {}
+      dollar(inner, q)
+      z.inner = inner[1]
     elseif c == '"' then P.i = P.i + 1 local w = {} dquote(w, '"') z.innerw = w
     else
       local n = name_at(P.i) or match(src, "^%d+", P.i) or match(src, "^[@%*#%?%-%$!]", P.i)
@@ -570,7 +478,19 @@ function M.new(src, opts)
       if d == ":" and ch(2) == "=" then z.op = "=" z.colon = 2 P.i = P.i + 3
       elseif match(d, "^[%-=%?%+]$") then z.op = d z.colon = true P.i = P.i + 2
       elseif d == "#" then z.op = ":#" P.i = P.i + 2 z.w = word_until({["}"] = true}, false) P.i = P.i + 1 parts[#parts + 1] = z return
-      elseif d == "|" or d == "*" or d == "^" then z.op = ":" .. d P.i = P.i + 2 if d == "^" and ch() == "^" then z.op = ":^^" P.i = P.i + 1 end local n = name_at(P.i) if not n then zbad() end z.w2n = n P.i = P.i + #n if ch() ~= "}" then zbad() end P.i = P.i + 1 parts[#parts + 1] = z return
+      elseif d == "|" or d == "*" or d == "^" then
+        z.op = ":" .. d
+        P.i = P.i + 2
+        if d == "^" and ch() == "^" then
+          z.op = ":^^"
+          P.i = P.i + 1
+        end
+        local close = find(src, "}", P.i, true)
+        if not close then zbad() end
+        z.w2n = sub(src, P.i, close - 1)
+        P.i = close + 1
+        parts[#parts + 1] = z
+        return
       elseif d == "/" then z.op = "/" z.colon = true P.i = P.i + 1 c = "/"
       elseif zmodsok(true) then zmods(z, true) if ch() ~= "}" then zbad() end P.i = P.i + 1 parts[#parts + 1] = z return
       else
@@ -579,17 +499,17 @@ function M.new(src, opts)
         if ch() == ":" then P.i = P.i + 1 z.len2 = word_until({["}"] = true}, true) end
         P.i = P.i + 1 parts[#parts + 1] = z return
       end
-      if z.op ~= "/" then z.w = word_until({["}"] = true}, q) P.i = P.i + 1 parts[#parts + 1] = z return end
+      if z.op ~= "/" then z.w = word_until({["}"] = true}, q, false, true) P.i = P.i + 1 parts[#parts + 1] = z return end
     end
     if match(c, "^[%-=%?%+]$") then
       P.i = P.i + 1 z.op = c
-      z.w = word_until({["}"] = true}, q) P.i = P.i + 1
+      z.w = word_until({["}"] = true}, q, false, true) P.i = P.i + 1
       parts[#parts + 1] = z return
     end
     if c == "#" or c == "%" then
       P.i = P.i + 1 z.op = c
       if ch() == c then P.i = P.i + 1 z.op = c .. c end
-      z.w = word_until({["}"] = true}, false) P.i = P.i + 1
+      z.w = word_until({["}"] = true}, false, q) P.i = P.i + 1
       parts[#parts + 1] = z return
     end
     if c == "/" then
@@ -597,19 +517,30 @@ function M.new(src, opts)
       z.op = "/"
       local d = ch()
       if d == "/" or d == "#" or d == "%" then z.op = "/" .. d P.i = P.i + 1 end
-      z.w = word_until({["/"] = true, ["}"] = true}, false)
+      if z.op == "//" and (ch() == "#" or ch() == "%") then
+        z.op = "/" .. ch()
+        P.i = P.i + 1
+      end
+      if z.op == "/#" and ch() == "%" then
+        z.op = "/#%"
+        P.i = P.i + 1
+      end
+      z.w = word_until({["/"] = true, ["}"] = true}, false, q)
       if ch() == "/" then P.i = P.i + 1 z.w2 = word_until({["}"] = true}, q) end
       P.i = P.i + 1
       parts[#parts + 1] = z return
     end
-    zbad()
+    -- A closed but malformed substitution fails when the word is expanded.
+    word_until({["}"] = true}, q)
+    P.i = P.i + 1
+    parts[#parts + 1] = {t = "zvar", op = "bad", q = q}
   end
   -- $name in zsh: a subscript and modifiers may follow; $+name, $#name, $=name, $~name, $^name
   local function zdollar(parts, q)
     local c = ch(1)
     local z = {t = "zvar", q = q}
     local j = P.i + 1
-    if (c == "+" or c == "#" or c == "=" or c == "~" or c == "^") and (name_at(P.i + 2) or match(ch(2), "^%d$") or (c == "#" and match(ch(2), "^[@%*]$"))) then
+    if (c == "+" or c == "#" or c == "=" or c == "~" or c == "^") and (name_at(P.i + 2) or match(ch(2), "^%d$") or ((c == "#" or c == "^" or c == "=" or c == "~") and match(ch(2), "^[@%*]$"))) then
       if c == "+" then z.plus = true elseif c == "#" then z.len = true elseif c == "=" then z.split = true elseif c == "~" then z.glob = true else z.rc = true end
       j = j + 1
     end
@@ -640,10 +571,16 @@ function M.new(src, opts)
         P.i, P.line = s, l
       end
       local s0, l0 = P.i, P.line
+      local original = P.zsh and src
       P.i = P.i + 2
       local body = sub_list()
       -- (in a here document, its lines count from where it starts, as a ` `'s do, bash)
-      parts[#parts + 1] = {t = "csub", body = body, q = q, s0 = s0, s1 = P.i - 1, l0 = opts.hdfix and l0 or nil}
+      local p = {t = "csub", body = body, q = q, s0 = s0, s1 = P.i - 1, l0 = opts.hdfix and l0 or nil}
+      if original and original ~= src then
+        local last = p.s1 + #original - #src
+        if sub(original, last, last) == ")" then p.original = sub(original, s0, last) end
+      end
+      parts[#parts + 1] = p
       return
     end
     if c == "[" then
@@ -656,13 +593,13 @@ function M.new(src, opts)
       local rep = ch(2) == "|"
       P.i = P.i + (rep and 3 or 2)
       local save, h, cd, rx = tok, P.here, P.cond, P.regex
-      local cp, cpat, rt, lb = P.cpos, P.casepat, P.rtarget, P.lexbase
-      P.cpos = true P.casepat = nil P.rtarget = nil P.lexbase = P.lexd
+      local cp, cpat, rt, lb, decl = P.cpos, P.casepat, P.rtarget, P.lexbase, P.zdecl
+      P.cpos, P.casepat, P.rtarget, P.lexbase, P.zdecl = true, nil, nil, P.lexd, nil
       tok = nil P.here = {} P.cond = false P.regex = false
       P.csdepth = (P.csdepth or 0) + 1 P.fsdepth = (P.fsdepth or 0) + 1
       local okl, l = pcall(list, {["}"] = true})
       P.csdepth = P.csdepth - 1 P.fsdepth = P.fsdepth - 1
-      P.cpos, P.casepat, P.rtarget, P.lexbase = cp, cpat, rt, lb
+      P.cpos, P.casepat, P.rtarget, P.lexbase, P.zdecl = cp, cpat, rt, lb, decl
       if not okl then P.csxfix(l, "}") error(l, 0) end
       if not tok or tok.t ~= "word" or tok.v ~= "}" then
         if tok and tok.t == "eof" then syntax("unexpected EOF while looking for matching `}'", P.line, true) end err() end
@@ -699,8 +636,8 @@ function M.new(src, opts)
   function sub_list()
     local save, h, cd, rx = tok, P.here, P.cond, P.regex
     -- (its first word is in command position: a[1 + 1]=x there is an assignment, whatever the outer word was)
-    local cp, cpat, rt, lb = P.cpos, P.casepat, P.rtarget, P.lexbase
-    P.cpos = true P.casepat = nil P.rtarget = nil P.lexbase = P.lexd
+    local cp, cpat, rt, lb, decl = P.cpos, P.casepat, P.rtarget, P.lexbase, P.zdecl
+    P.cpos, P.casepat, P.rtarget, P.lexbase, P.zdecl = true, nil, nil, P.lexd, nil
     tok = nil P.here = {} P.cond = false P.regex = false -- a command inside [[ ]] is lexed as a command
     P.csdepth = (P.csdepth or 0) + 1
     local l0 = P.line
@@ -716,7 +653,7 @@ function M.new(src, opts)
       for k, x in ipairs(P.here) do table.insert(h, k, x) end -- read before the line's own (bash)
     end
     tok = save P.here = h P.cond = cd P.regex = rx
-    P.cpos, P.casepat, P.rtarget, P.lexbase = cp, cpat, rt, lb
+    P.cpos, P.casepat, P.rtarget, P.lexbase, P.zdecl = cp, cpat, rt, lb, decl
     return l
   end
 
@@ -767,7 +704,7 @@ function M.new(src, opts)
     local function fl() if #lit > 0 then parts[#parts + 1] = {t = "lit", s = concat(lit)} lit = {} end end
     local pd = 0
     local bspan
-    if not mode and P.cpos and not P.rtarget and #parts == 0 and not P.cond and not P.casepat then
+    if not mode and (P.cpos or P.zdecl) and not P.rtarget and #parts == 0 and not P.cond and not P.casepat then
       local nm = match(src, "^[%a_][%w_]*%[", P.i)
       if nm then bspan = subend(P.i + #nm - 1) end
     end
@@ -785,18 +722,26 @@ function M.new(src, opts)
         elseif c == "|" then lit[#lit + 1] = c P.i = P.i + 1 goto continue end
       end
       -- <( ) and >( ) anywhere in a word are process substitutions (x<(:)y, 2<(:)), as in bash
-      if (c == "<" or c == ">") and ch(1) == "(" and mode ~= "regex" then fl() local s0 = P.i P.i = P.i + 2 local body = sub_list() parts[#parts + 1] = {t = "psub", dir = c, body = body, s0 = s0, s1 = P.i - 1} goto continue end
+      local file = P.zsh and c == "=" and P.i == w0
+      if (c == "<" or c == ">" or file) and ch(1) == "(" and mode ~= "regex" then
+        fl()
+        local s0 = P.i
+        P.i = P.i + 2
+        local body = sub_list()
+        parts[#parts + 1] = {t = "psub", dir = c, body = body, s0 = s0, s1 = P.i - 1}
+        goto continue
+      end
       -- (zsh: <-> and <a-b> match numbers; a pattern, no redirection)
       if c == "<" and P.zsh and mode ~= "regex" and match(src, "^<%d*%-%d*>", P.i) then local m = match(src, "^<%d*%-%d*>", P.i) lit[#lit + 1] = m P.i = P.i + #m goto continue end
       if match(c, META) then
-        -- only under shopt extglob as the text is read (always inside [[ ]]); otherwise ( ends the word, as in bash
+        local ext = c == "(" and (not P.zsh or not opts.zoption or opts.zoption("kshglob"))
         -- (zsh: a parenthesis inside a word is a glob group or qualifiers, *(.), (a|b)*; not name=( nor name())
-        if c == "(" and P.zsh and mode ~= "regex" and (#lit > 0 or #parts > 0 or P.zword) and ch(1) ~= ")" and not (#parts == 0 and match(concat(lit), "^[%a_][%w_]*%+?=$")) and not (bspan and match(sub(src, w0, P.i - 1), "^[%a_][%w_]*%b[]%+?=$")) then
+        if c == "(" and zglob() and mode ~= "regex" and (#lit > 0 or #parts > 0 or P.zword) and ch(1) ~= ")" and not (#parts == 0 and match(concat(lit), "^[%a_][%w_]*%+?=$")) and not (bspan and match(sub(src, w0, P.i - 1), "^[%a_][%w_]*%b[]%+?=$")) then
           P.zword = nil
           extglob(parts, function() return lit end, fl)
           goto continue
         end
-        if c == "(" and #lit > 0 and match(lit[#lit], "[@!%?%+%*]$") and mode ~= "regex" and (P.cond or not opts.extglob or opts.extglob()) then
+        if ext and #lit > 0 and match(lit[#lit], "[@!%?%+%*]$") and mode ~= "regex" and (P.cond or not opts.extglob or opts.extglob()) then
           extglob(parts, function() return lit end, fl) -- to the matching paren
           goto continue
         end
@@ -850,7 +795,8 @@ function M.new(src, opts)
   local function assignment(w, raw)
     local f = w[1]
     if not f or f.t ~= "lit" or f.q then return nil end
-    local n, rest = match(f.s, "^([%a_][%w_]*)(.*)$")
+    local n = parameter(f.s, 1)
+    local rest = n and sub(f.s, #n + 1)
     -- (zsh: 0=value sets $0)
     if not n and P.zsh then n, rest = match(f.s, "^(0)(=.*)$") end
     -- (zsh: 1=value sets $1, 1+=value appends to it)
@@ -931,7 +877,7 @@ function M.new(src, opts)
       if c == ")" then P.i = P.i + 1 break end
       e0 = P.i
       -- (zsh: an element may start with a glob group, a=( (#i)*.txt (a|b)* ))
-      local zg = P.zsh and c == "(" and sub(src, P.i + 1, P.i + 1) ~= ")"
+      local zg = zglob() and c == "(" and sub(src, P.i + 1, P.i + 1) ~= ")"
       if match(c, "[;&|<>(]") and not (match(c, "[<>]") and sub(src, P.i + 1, P.i + 1) == "(") and not zg then
         -- (the whole operator is told: &&, not &)
         local op = c for _, o in ipairs({";;&", "<<<", "<<-", "&&", "||", ";;", ";&", ">>", "<<", "&>", ">&", "<&", "|&", ">|", "<>"}) do if sub(src, P.i, P.i + #o - 1) == o then op = o break end end
@@ -972,9 +918,9 @@ function M.new(src, opts)
           -- (one with an expansion or quotes and blanks, [$i + 1]=v ["a b"$k]=v: read as ${a[...]}'s subscript, bash)
           local si, sl = P.i, P.line
           P.i = P.i + 1
-          local ok, key = pcall(index_text)
+          local ok, key = pcall(index_text, P.zsh)
           local app = ok and key and at("+=")
-          if ok and key and find(key.raw, "[ \t]") and (app or at("=")) then
+          if ok and key and (app or at("=")) and find(key.raw, P.zsh and "[ \t]" or "[ \t;&|<>()]") then
             P.i = P.i + (app and 2 or 1)
             key.raw = sub(key.raw, 1, 1) == "~" and key.raw or nil
             local v = (match(ch(), "^[%s)]") or ch() == "") and {} or readword()
@@ -1024,8 +970,9 @@ function M.new(src, opts)
           if p.t == "lit" and not p.q then cur = p.s else key[#key + 1] = p cur = nil end
         end
       end
+      e.raw = sub(src, e0, P.i - 1)
       elems[#elems + 1] = e
-      raws[#raws + 1] = sub(src, e0, P.i - 1)
+      raws[#raws + 1] = e.raw
       ::continue::
     end
     return elems, raws
@@ -1068,7 +1015,7 @@ function M.new(src, opts)
         end
         if joined > 0 and h.strip then t = t:gsub("^\t+", "") end
         P.line = P.line + joined
-        if (P.csdepth or 0) > 0 and joined == 0 and sub(t, 1, #h.delim) == h.delim and sub(t, #h.delim + 1, #h.delim + 1) == ")" then
+        if (P.csdepth or 0) > 0 and joined == 0 and sub(t, 1, #h.delim) == h.delim and match(t, "^[ \t]*%)", #h.delim + 1) then
           P.warn = P.warn or {} P.warn[#P.warn + 1] = {line = P.line, m = "here-document at line " .. hl .. " delimited by end-of-file (wanted `" .. tostring(h.delim) .. "')"}
           P.i = P.i + (#l - #t) + #h.delim break end
         if t == h.delim or h.strip and t == (h.delim:gsub("^\t+", "")) then P.i = e + 1 P.line = P.line + 1 break end
@@ -1077,19 +1024,25 @@ function M.new(src, opts)
       end
       local body = concat(b)
       h.raw = body
+      if P.zsh then h.strip, h.zsh = false, true end
       if h.quoted then h.parts = {{t = "lit", s = body, q = true}}
       -- (bash expands the body at the line of the command it belongs to: its own lines are not counted)
       else
         -- a body that does not parse fails its command when it is expanded, as bash parses it only then
-        local okp, ps = pcall(function() return M.new(body, {line = h.line or line0 - 1, hdfix = true, aliases = opts.aliases, extglob = opts.extglob, extquote = opts.extquote, posix = opts.posix, zsh = opts.zsh}).heredoc() end)
+        local okp, ps = pcall(function() return M.new(body, {line = h.line or line0 - 1, hdfix = true, aliases = opts.aliases, extglob = opts.extglob, extquote = opts.extquote, posix = opts.posix,
+        zsh = opts.zsh, zoption = opts.zoption, zname = opts.zname}).heredoc() end)
         if not okp and not (type(ps) == "table" and ps.k == "syntax") then error(ps, 0) end
         if okp then h.parts = ps
         else local m = tostring(ps.m)
+          local csline
           if find(m, "matching `}'", 1, true) then m = body .. ": bad substitution"
           elseif find(body, "$((", 1, true) and find(m, "matching `)'", 1, true) then m = "bad substitution: no closing `)' in " .. body
           elseif find(body, "$[", 1, true) and find(m, "`]'", 1, true) then m = "bad substitution: no closing `]' in " .. body
+          elseif m == "unexpected EOF while looking for matching `)'" then
+            local _, lines = string.gsub(body, "\n", "")
+            csline = line0 + lines
           else m = "command substitution: " .. m end
-          h.parts = {{t = "hdbad", m = m}} end
+          h.parts = {{t = "hdbad", m = m, csline = csline}} end
       end
       if not h.quoted and h.parts[1].t ~= "hdbad" then
         -- (bash: $* there is split and joined as unquoted, by IFS's first character)
@@ -1108,21 +1061,35 @@ function M.new(src, opts)
 
   local lex
   local function lex0()
+    local c
     while true do
-      cont()
-      local c = ch()
-      if c == " " or c == "\t" then P.i = P.i + 1
-      elseif c == "#" and not P.zinpat then local e = find(src, "\n", P.i, true) P.i = e or #src + 1
+      c = sub(src, P.i, P.i)
+      if c == " " or c == "\t" then
+        P.i = find(src, "[^ \t]", P.i + 1) or #src + 1
+      elseif c == "\\" and sub(src, P.i + 1, P.i + 1) == "\n" then
+        cont()
+      elseif c == "#" and not P.zinpat then
+        P.i = find(src, "\n", P.i, true) or #src + 1
       else break end
     end
     if P.lexd <= 1 then P.ts0 = P.i end
     local line = P.line
-    local c = ch()
     if c == "" then if more() then return lex0() end return {t = "eof", line = line} end
     if c == "\n" then
       P.line = P.line + nlc(P.i) P.i = P.i + 1
       if #P.here > 0 then P.readhere() end
       return {t = "nl", line = line}
+    end
+    -- A whole literal followed by an unambiguous separator. Leave adjacent redirects,
+    -- process substitutions, open parens and regex groups to the full word scanner.
+    if not P.zsh and not P.regex then
+      local a = P.i
+      local raw = match(src, "^([%w_./%-]+)[ \t\n;&|)]", a)
+      if raw then
+        P.i = a + #raw
+        local w = {{t = "lit", s = raw}, raw = raw, a = a}
+        return {t = "word", w = w, v = raw, raw = raw, line = line, a = a, l1 = line}
+      end
     end
     if P.cond then
       -- inside [[ ]]: < > compare strings; ( ) group; && || ! combine
@@ -1148,13 +1115,20 @@ function M.new(src, opts)
       end
       -- an operator may continue over a backslash-newline; look past one only from an operator character
       -- (elsewhere, e.g. at a quote, the text ahead is not yet known to be outside quotes)
-      if match(c, "[;&|()<>]") then cont(P.i + 1) if match(ch(1), "[;&|()<>-]") then cont(P.i + 2) end end
+      if not match(c, "[;&|()<>]") then goto word end
+      cont(P.i + 1)
+      if match(ch(1), "[;&|()<>-]") then cont(P.i + 2) end
       local three, two = sub(src, P.i, P.i + 2), sub(src, P.i, P.i + 1)
-      -- (zsh: >>| and >>! append, >! clobbers, whatever NO_CLOBBER says)
-      if P.zsh and (three == ">>|" or three == ">>!") then P.i = P.i + 3 return {t = "redir", op = ">>", line = line} end
-      if P.zsh and two == ">!" then P.i = P.i + 2 return {t = "redir", op = ">|", line = line} end
+      if P.zsh and (c == ">" or c == "&") then
+        local r = require("zredir")(P, src, line)
+        if r then return r end
+      end
       -- (zsh: ;| ends a case arm and goes on testing the patterns after it, as ;;& does)
       if P.zsh and two == ";|" then P.i = P.i + 2 return {t = ";;&", line = line} end
+      if P.zsh and P.casepat and two == "||" then
+        P.i = P.i + 1
+        return {t = "|", line = line}
+      end
       if OPS3[three] then P.i = P.i + 3 if REDIR[three] then return {t = "redir", op = three, line = line} end return {t = three, line = line} end
       if (two == "<&" or two == ">&") and ch(2) == "-" and not match(ch(3), "^[%s;&|()<>]?$") then
         P.i = P.i + 3 return {t = "redir", op = two, dash = true, line = line} end
@@ -1205,7 +1179,7 @@ function M.new(src, opts)
     w.raw, w.a = raw, a -- the source text, for bash's text of the command (deparse)
     if #w == 1 and w[1].t == "lit" and not w[1].q then t.v = w[1].s end
     -- name=( ... ): a compound value
-    if not P.cond and ch() == "(" then
+    if not P.cond and nc == "(" then
       local asg = assignment(w, raw)
       if asg and #asg.v == 0 then
         local p0 = P.i
@@ -1232,9 +1206,17 @@ function M.new(src, opts)
     if P.lexd == (P.lexbase or 0) then
       if t.t == "word" then
         if P.rtarget then P.rtarget = nil
-        else local r = t.raw or "" P.zin = t.v == "in" or t.v == "function" P.cpos = (t.v and RESERVED[t.v] and t.v ~= "case") or match(r, "^[%a_][%w_]*%+?=") ~= nil or match(r, "^[%a_][%w_]*%[.*%]%+?=") ~= nil end
+        else
+          local r = t.raw or ""
+          if P.zsh and P.cpos and not P.zdecl then
+            P.zdecl = t.v == "typeset" or t.v == "declare" or t.v == "local"
+          end
+          P.zin = t.v == "in" or t.v == "function"
+          P.cpos = (t.v and RESERVED[t.v] and t.v ~= "case")
+            or find(r, "=", 1, true) ~= nil and (match(r, "^[%a_][%w_]*%+?=") ~= nil or match(r, "^[%a_][%w_]*%[.*%]%+?=") ~= nil)
+        end
       elseif t.t == "redir" then P.rtarget = t.op or true
-      else P.cpos = true end
+      else P.cpos, P.zdecl = true, nil end
     end
     return t
   end
@@ -1249,16 +1231,10 @@ function M.new(src, opts)
   -- read again; an alias is not expanded inside its own text; one ending in a blank makes the next word a candidate too
   local active, anext = {}, {}
   local function left(i) return #src - i + 1 - (P.app or 0) end -- the text after i, as it was before later lines came
-  local function expand(t)
-    local A = opts.aliases and opts.aliases()
-    if not A or t.t ~= "word" or not t.v or t.asg or not t.a then return false end
-    local al = A[t.v] if not al then return false end
-    for n, tail in pairs(active) do if left(P.i) < tail then active[n] = nil end end
-    if active[t.v] then return false end
-    local rest = sub(src, P.i) active[t.v] = left(P.i)
-    -- (the alias's last token ends with its text: alias p='echo 2' then p>&2 is no 2>&2)
-    local sep = (match(rest, "^[<>]") and not match(al, "[ \t\n]$") and al ~= "") and " " or ""
-    src = sub(src, 1, t.a - 1) .. al .. sep .. rest P.src = src P.i = t.a tok = nil
+  local function expand(t, mode)
+    local changed, al = splicealias(P, opts, src, t, mode, CMDRES, active, left(P.i))
+    if not changed then return false end
+    src, P.src, P.i, tok = changed, changed, t.a, nil
     if match(al, "[ \t]$") then anext[#anext + 1] = left(t.a + #al) end
     if find(al, "\n", 1, true) then local e = left(t.a + #al) P.alo = P.alo and math.min(P.alo, e) or e end
     return true
@@ -1277,9 +1253,11 @@ function M.new(src, opts)
     local chain -- what an alias expanded to: its first word is looked at again
     while true do local t = peek()
       if not (t.t == "word" and t.a and ((chain and t.a >= chain) or takenext(t))) then return end
-      if not expand(t) then return end chain = t.a end
+      if not expand(t, "next") then return end chain = t.a end
   end
-  local function skipnl() while peek().t == "nl" do tok = nil end end
+  local function skipnl(continued)
+    while peek().t == "nl" or continued and P.zsh and peek().t == ";" do tok = nil end
+  end
   local function kw(k) local t = peek() return t.t == "word" and t.v == k end
   local function expect(k)
     if not kw(k) then
@@ -1291,24 +1269,6 @@ function M.new(src, opts)
   P.peek, P.nextt = peek, nextt
 
   -- redirections -------------------------------------------------------------------
-  -- quote removal alone (a here-document's delimiter word)
-  local function unquote(s)
-    local o, i, dq = {}, 1, false
-    while i <= #s do
-      local c = sub(s, i, i)
-      if c == "$" and not dq and sub(s, i + 1, i + 1) == "'" then
-        local j = i + 2 while j <= #s and sub(s, j, j) ~= "'" do if sub(s, j, j) == "\\" then j = j + 1 end j = j + 1 end
-        o[#o + 1] = match(concat({M.ansidecode(sub(s, i + 2, j - 1), true)}), "^[^%z]*") i = j
-      elseif c == "$" and not dq and sub(s, i + 1, i + 1) == '"' then
-      elseif c == '"' then dq = not dq
-      elseif c == "'" and not dq then local e = find(s, "'", i + 1, true) or #s + 1 o[#o + 1] = sub(s, i + 1, e - 1) i = e
-      elseif c == "\\" and (not dq or find("$`\"\\\n", sub(s, i + 1, i + 1), 1, true)) and i < #s then o[#o + 1] = sub(s, i + 1, i + 1) i = i + 1
-      else o[#o + 1] = c end
-      i = i + 1
-    end
-    return concat(o)
-  end
-  local function lits(w) local o = {} for i, p in ipairs(w) do if p.t ~= "lit" then return nil end o[i] = p.s end return concat(o) end
   local function redir()
     local r = nextt()
     if r.dash then return {fd = r.fd, fdvar = r.fdvar, op = r.op, w = {{t = "lit", s = "-"}}, raw = "-", line = r.line} end
@@ -1326,13 +1286,16 @@ function M.new(src, opts)
       for _, p in ipairs(t.w) do if p.q then q = true end end
       x.delim = lits(t.w) or (q and unquote(t.raw)) or t.raw
       x.quoted = q
+      if not P.zsh and #P.here >= 16 then
+        syntax("maximum here-document count exceeded", r.line, true)
+      end
       P.here[#P.here + 1] = x
     end
     return x
   end
   local function redirs()
     local l
-    do local t = peek() while t.t == "word" and expand(t) do t = peek() end end
+    do local t = peek() while t.t == "word" and expand(t, P.zsh and "global" or nil) do t = peek() end end
     -- (rline: the line they start on, where the command ends: bash expands them with LINENO there)
     while peek().t == "redir" do if not l then l = {rline = peek().line} end l[#l + 1] = redir() end
     return l
@@ -1415,11 +1378,21 @@ function M.new(src, opts)
         else
           local r = peek()
           -- (zsh: a pattern may start with a group, [[ $x == (a|b)* ]])
-          if P.zsh and r.t == "(" and r.s0 then tok = nil P.i = r.s0 P.zword = true local w = readword() P.zword = nil r = {t = "word", w = w} end
+          if zglob() and r.t == "(" and r.s0 then tok = nil P.i = r.s0 P.zword = true local w = readword() P.zword = nil r = {t = "word", w = w} end
           if r.t ~= "word" or r.v == "]]" or r.op then cerr("unexpected argument `" .. tokname(r) .. "' to conditional binary operator", r, r.t == "nl" and o.v) end
           tok = nil rhs = r.w
         end
         return {t = "bin", op = o.v, l = l.w, r = rhs}
+      end
+      -- Module conditions are looked up only when that branch is tested.
+      if P.zsh and o.t == "word" and o.v ~= "]]" then
+        if match(l.v or "", "^-.") then
+          return {t = "un", unknown = true, op = l.v, w = nextt().w}
+        elseif match(o.v or "", "^-.") then
+          tok = nil
+          if kw("]]") then err() end
+          return {t = "bin", unknown = true, op = o.v, l = l.w, r = cword().w}
+        end
       end
       if not (o.t == "&&" or o.t == "||" or o.t == ")" or o.t == "word" and o.v == "]]") then
         local x = (o.t == "nl" or o.t == "eof") and "newline" or tokname(o)
@@ -1456,9 +1429,9 @@ function M.new(src, opts)
   local function group(stop)
     -- (zsh: inside { }, a } word ends the command before it, { print a })
     local zb = P.zsh and stop and stop["}"]
+    if zb then P.zbr = (P.zbr or 0) + 1 end
     -- (zsh: a semicolon may follow the keyword before the body, then; do; else;)
     if P.zsh then while peek().t == ";" or peek().t == "nl" do tok = nil end end
-    if zb then P.zbr = (P.zbr or 0) + 1 end
     local ok, l = pcall(list, stop)
     if zb then P.zbr = P.zbr - 1 end
     if not ok then error(l, 0) end
@@ -1481,7 +1454,7 @@ function M.new(src, opts)
   local function words_until_list_end()
     local ws, raw = {}, {}
     -- (each word after an alias ending in a blank is a candidate as well, bash)
-    while (aliascand() or true) and (peek().t == "word" or P.zsh and peek().t == "(" and peek().s0) do local t = nextt()
+    while (aliascand() or true) and (peek().t == "word" or zglob() and peek().t == "(" and peek().s0) do local t = nextt()
       -- (zsh: a word may start with a glob group, for f in (#i)*.txt (a|b)*)
       if t.t == "(" then local s0 = t.s0 P.i = s0 P.zword = true local w = readword() P.zword = nil if P.i == s0 then tok = t err() end t = {t = "word", w = w, raw = sub(src, s0, P.i - 1)} end
       if t.asg then syntax("syntax error near unexpected token `('", t.line) end -- name=( ) is no word here
@@ -1519,7 +1492,7 @@ function M.new(src, opts)
       if peek().t ~= ")" then err() end
       local eline = peek().line -- where it ends: the line bash reports a command killed in it at
       tok = nil
-      return {t = "subshell", body = l, rd = redirs(), line = line, eline = eline}
+      return {t = "subshell", zsh = P.zsh, body = l, rd = redirs(), line = line, eline = eline}
     end
     if t.t ~= "word" then return nil end
     local k = t.v
@@ -1556,6 +1529,7 @@ function M.new(src, opts)
       -- (its DEBUG and ERR traps see the line it starts on: sline)
       return {t = "cond", e = e, line = endl or line, sline = line, rd = redirs()}
     end
+    local shortloops = P.zsh and (not opts.zoption or opts.zoption("shortloops"))
     if k == "if" then
       tok = nil
       local n = {t = "if", arms = {}, line = line}
@@ -1564,7 +1538,7 @@ function M.new(src, opts)
       local short = false
       local function body(a)
         if P.zsh and kw("{") then tok = nil a.b = group({["}"] = true}) expect("}") short = true
-        elseif P.zsh and not kw("then") and peek().t == "word" then a.b = {command()} short = true
+        elseif shortloops and not kw("then") and peek().t == "word" then a.b = {command()} short = true
         else expect("then") a.b = group({["else"] = true, ["elif"] = true, fi = true}) short = false end
       end
       n.arms[1] = {c = group(cstop)}
@@ -1584,8 +1558,8 @@ function M.new(src, opts)
       return n
     end
     -- (zsh: repeat N do list done, repeat N { list }, repeat N command)
-    -- (zsh: foreach name (words) ... end, the csh form: refused, with the form to write instead)
-    if P.zsh and k == "foreach" then syntax("foreach ... end is not supported in zsh script mode: write for x in words; do ...; done", line) end
+    local foreach = P.zsh and k == "foreach"
+    if foreach then k = "for" end
     if P.zsh and k == "repeat" then
       tok = nil
       local w = nextt() if w.t ~= "word" then tok = w err() end
@@ -1594,7 +1568,8 @@ function M.new(src, opts)
       local b
       if kw("do") then tok = nil b = group({done = true}) expect("done")
       elseif kw("{") then tok = nil b = group({["}"] = true}) expect("}")
-      else b = {command()} end
+      elseif shortloops or opts.zoption("shortrepeat") then b = {andor()}
+      else err() end
       return {t = "repeat", w = w.w, b = b, rd = redirs(), line = line}
     end
     if k == "while" or k == "until" then
@@ -1603,17 +1578,19 @@ function M.new(src, opts)
       local b
       -- (zsh: while cond { list })
       if P.zsh and kw("{") then tok = nil b = group({["}"] = true}) expect("}")
+      elseif shortloops and not kw("do") then
+        b = {command()}
       else
-      expect("do")
-      b = group({done = true})
-      expect("done")
+        expect("do")
+        b = group({done = true})
+        expect("done")
       end
       return {t = "while", neg = k == "until", c = c, b = b, rd = redirs(), line = line}
     end
     if k == "for" or k == "select" then
       tok = nil
       -- for (( init; cond; step ))
-      if k == "for" and peek().t == "(" and ch() == "(" then
+      if k == "for" and not foreach and peek().t == "(" and ch() == "(" then
         tok = nil
         P.i = P.i + 1
         local s0 = P.i
@@ -1643,6 +1620,7 @@ function M.new(src, opts)
         skipnl()
         local b
         if kw("{") then tok = nil b = group({["}"] = true}) expect("}")
+        elseif shortloops and not kw("do") then b = {command()}
         else expect("do") b = group({done = true}) expect("done") end
         return {t = "arithfor", init = segs[1], cond = segs[2], step = segs[3], raws = raws, b = b, rd = redirs(), line = line}
       end
@@ -1672,12 +1650,17 @@ function M.new(src, opts)
           local b
           skipnl()
           if peek().t == ";" then tok = nil skipnl() end
-          if kw("{") then tok = nil b = group({["}"] = true}) expect("}")
+          if foreach then
+            b = group({["end"] = true})
+            expect("end")
+          elseif kw("{") then tok = nil b = group({["}"] = true}) expect("}")
           elseif kw("do") then tok = nil b = group({done = true}) expect("done")
-          else b = {{t = "group", body = {command()}, line = line}} end
+          elseif shortloops then b = {{t = "group", body = {andor()}, line = line}}
+          else err() end
           return {t = k, n = n.v, ns = ns, bad = bad, ws = ws, wraw = wraw, b = b, rd = redirs(), line = line}
         end
       end
+      if foreach then err() end
       local sepd = peek().t == "nl"
       skipnl()
       if kw("in") then
@@ -1693,7 +1676,7 @@ function M.new(src, opts)
       if kw("{") and not sepd then err() end
       if kw("{") then tok = nil b = group({["}"] = true}) expect("}")
       -- (zsh: a single command as the body, for x in a b; print $x)
-      elseif P.zsh and k == "for" and not kw("do") and peek().t == "word" then b = {{t = "group", body = {command()}, line = line}}
+      elseif shortloops and k == "for" and not kw("do") and peek().t == "word" then b = {{t = "group", body = {andor()}, line = line}}
       else expect("do") b = group({done = true}) expect("done") end
       return {t = k, n = n.v, ns = ns, bad = bad, ws = ws, wraw = wraw, b = b, rd = redirs(), line = line}
     end
@@ -1702,23 +1685,25 @@ function M.new(src, opts)
       aliascand()
       local w = nextt()
       -- (zsh: a word in parentheses, case ($x) in, is that text, the parentheses too)
-      if P.zsh and w.t == "(" and w.s0 then P.i = w.s0 P.zword = true w = {t = "word", w = readword()} P.zword = nil end
+      if zglob() and w.t == "(" and w.s0 then P.i = w.s0 P.zword = true w = {t = "word", w = readword()} P.zword = nil end
       if w.t ~= "word" then tok = w err() end
       if w.asg then syntax("syntax error near unexpected token `('", w.line) end
       -- (zsh: semicolons may stand before in and after it, case x; in; ...)
       local function zskip() if P.zsh then while peek().t == ";" or peek().t == "nl" do tok = nil end else skipnl() end end
       zskip()
-      expect("in")
+      local braced = P.zsh and kw("{")
+      local close = braced and "}" or "esac"
+      expect(braced and "{" or "in")
       -- (a pattern is no command word: name[ there needs no closing ], bash; casepat says so to readword)
       local cp0 = P.casepat P.casepat = true
       zskip()
-      local n = {t = "case", w = w.w, wraw = w.raw, arms = {}, line = line}
-      while not kw("esac") do
+      local n = {t = "case", zsh = P.zsh, w = w.w, wraw = w.raw, arms = {}, line = line}
+      while not kw(close) do
         local zfirst
         if peek().t == "(" then
           local t = peek()
           -- (zsh: (a|b)*) starts with a glob group, not the optional opener: more pattern follows its closing paren)
-          if P.zsh and t.s0 then
+          if zglob() and t.s0 then
             local d, j = 0, t.s0
             while j <= #src do
               local c = sub(src, j, j)
@@ -1740,7 +1725,7 @@ function M.new(src, opts)
         local function zpat()
           if not P.zsh then return nil end
           local t = peek()
-          if t.t == "(" and t.s0 then tok = nil P.i = t.s0 P.zword = true local w = readword() P.zword = nil return {t = "word", w = w} end
+          if t.t == "(" and zglob() and t.s0 then tok = nil P.i = t.s0 P.zword = true local w = readword() P.zword = nil return {t = "word", w = w} end
           if t.t == "|" or t.t == ")" and #ps > 0 then return {t = "word", w = {{t = "lit", s = "", q = true}}} end
         end
         while true do
@@ -1761,14 +1746,14 @@ function M.new(src, opts)
         if peek().t ~= ")" then err() end
         P.zinpat = nil
         P.casepat = cp0 tok = nil
-        local b = list({[";;"] = true, [";&"] = true, [";;&"] = true, esac = true})
+        local b = list({[";;"] = true, [";&"] = true, [";;&"] = true, [close] = true})
         local a = {ps = ps, b = b, term = ";;"}
         n.arms[#n.arms + 1] = a
         local tt = peek().t
         if tt == ";;" or tt == ";&" or tt == ";;&" then tok = nil a.term = tt P.casepat = true skipnl() else break end
       end
       P.casepat = cp0
-      expect("esac")
+      expect(close)
       n.rd = redirs()
       return n
     end
@@ -1795,10 +1780,13 @@ function M.new(src, opts)
   end
 
   -- zsh's anonymous function: its body, then the words it is called with
-  function P.zanon(line)
+  function P.zanon(line, trace)
     local f = funcbody("(anon)", line)
+    f.ztrace = trace
     local ws, rd = {}, nil
     while true do local t = peek()
+      while expand(t, "global") do t = peek() end
+      if t.v == "}" and (P.zbr or 0) > 0 and not (opts.zoption and (opts.zoption("ignoreclosebraces") or opts.zoption("ignorebraces"))) then break end
       if t.t == "word" then tok = nil ws[#ws + 1] = t.w
       -- (a glob group as an argument, () { } (a|b)*)
       elseif t.t == "(" and t.s0 and #ws > 0 or t.t == "(" and t.s0 and not match(src, "^%(%s*%)", t.s0) then tok = nil P.i = t.s0 P.zword = true local zw = readword() P.zword = nil if P.i == t.s0 then tok = t err() end ws[#ws + 1] = zw
@@ -1808,10 +1796,11 @@ function M.new(src, opts)
   end
   local function simple()
     local t = peek()
-    local n = {t = "simple", as = {}, ws = {}, line = t.line}
+    local n = {t = "simple", as = {}, ws = {}, line = t.line, zsh = P.zsh}
+    if P.zsh and opts.zoption then n.ztypesetbuiltin = opts.zoption("typesetbuiltin") end
     local a0 = t.s0
     -- (a command's line is where its first word ends: v="a<newline>b" f is called from the second line, bash)
-    if t.t == "word" and t.l1 then n.line = t.l1 end
+    if not P.zsh and t.t == "word" and t.l1 then n.line = t.l1 end
     local chain -- where an argument's alias text starts: its first word is a candidate as well
     while true do
       t = peek()
@@ -1819,11 +1808,14 @@ function M.new(src, opts)
         if #n.ws == 0 and #n.as > 0 then n.noal = true end
         n.rd = n.rd or {}
         n.rd[#n.rd + 1] = redir()
-      elseif t.t == "word" and P.zsh and (P.zbr or 0) > 0 and (#n.ws > 0 or #n.as > 0 or n.rd) and t.v == "}" then break
+      elseif t.t == "word" and P.zsh and (P.zbr or 0) > 0 and (#n.ws > 0 or #n.as > 0 or n.rd) and t.v == "}"
+          and not (opts.zoption and (opts.zoption("ignoreclosebraces") or opts.zoption("ignorebraces"))) then break
       elseif t.t == "word" then
         local asg = #n.ws == 0 and (t.asg or assignment(t.w, t.raw))
         if not asg and ((#n.ws == 0 and (#n.as > 0 or n.rd) and not n.noal) or (#n.ws > 0 and ((chain and t.a >= chain) or (not find(t.raw or "", "[\"'\\]") and takenext(t))))) then
-          if expand(t) then if #n.ws > 0 then chain = t.a end goto again end
+          if expand(t, #n.ws > 0 and "next") then if #n.ws > 0 then chain = t.a end goto again end
+        elseif P.zsh and #n.ws > 0 and expand(t, "global") then
+          goto again
         end
         chain = nil
         if asg then
@@ -1855,20 +1847,28 @@ function M.new(src, opts)
               return {t = "group", body = body, line = t.line}
             end
           end
-          if #n.ws == 1 and #n.as == 0 and not n.rd and peek().t == "(" then
+          if #n.ws == 1 and #n.as == 0 and not n.rd and peek().t == "(" and (not P.zsh or match(src, "^%(%s*%)", peek().s0)) then
+            -- An alias may supply a whole definition, but expanding just its name is opt-in.
+            if P.zsh and next(active) and not (opts.zoption and opts.zoption("aliasfuncdef")) then
+              for name, tail in pairs(active) do
+                if left(t.a) > tail and left(peek().s0) <= tail then
+                  syntax("defining function based on alias `" .. name .. "'", t.line)
+                end
+              end
+            end
             -- name ( ) compound-command
             tok = nil
             if peek().t ~= ")" then err() end
             tok = nil
             local fname = t.raw
             -- (zsh: ${n}() { }, as function ${n} { }: the name is what the word expands to)
-            if P.zsh and not t.v and find(fname, "$", 1, true) then local f = funcbody(fname, t.line) f.zdyn = t.w return f end
+            if P.zsh and not t.v then local f = funcbody(fname, t.line) f.zdyn = t.w return f end
             if match(fname, "[$`\"'=\\]") and not t.v then local f = funcbody(fname, t.line) f.badname = true return f end
             return funcbody(t.v or fname, t.line)
           end
         end
       -- (zsh: an argument may start with a glob group, (a|b).txt)
-      elseif t.t == "(" and #n.ws > 0 and P.zsh and t.s0 then tok = nil P.i = t.s0 P.zword = true local zw = readword() P.zword = nil if P.i == t.s0 then tok = t err() end n.ws[#n.ws + 1] = zw
+      elseif t.t == "(" and #n.ws > 0 and zglob() and t.s0 then tok = nil P.i = t.s0 P.zword = true local zw = readword() P.zword = nil if P.i == t.s0 then tok = t err() end n.ws[#n.ws + 1] = zw
       elseif t.t == "(" and #n.ws > 0 then err()
       else break end
       ::again::
@@ -1893,14 +1893,25 @@ function M.new(src, opts)
       if k == "function" then
         tok = nil
         local nm = nextt()
-        if P.zsh and nm.t == "word" and nm.v == "{" then tok = nm return P.zanon(t.line) end
+        local trace
+        if P.zsh and nm.v == "-T" then
+          trace = true
+          nm = nextt()
+        end
+        if P.zsh and nm.v == "--" then nm = nextt() end
+        local function definition()
+          local f = funcbody(nm.v or nm.raw, nm.line)
+          f.ztrace = trace
+          return f
+        end
+        if P.zsh and nm.t == "word" and nm.v == "{" then tok = nm return P.zanon(t.line, trace) end
         -- (zsh: function () { body } args, an anonymous function as () { } is)
-        if P.zsh and nm.t == "(" and match(src, "^[ \t]*%)", P.i) then P.i = find(src, ")", P.i, true) + 1 return P.zanon(t.line) end
+        if P.zsh and nm.t == "(" and match(src, "^[ \t]*%)", P.i) then P.i = find(src, ")", P.i, true) + 1 return P.zanon(t.line, trace) end
         if nm.t ~= "word" then tok = nm err() end
         if peek().t == "(" then local t1, i1, l1 = tok, P.i, P.line tok = nil
           if peek().t ~= ")" then tok, P.i, P.line = t1, i1, l1 else tok = nil nm.parens = true end end
         -- (zsh: function ${=names} { }: the names are the words the expansion gives, when it runs)
-        if P.zsh and not nm.v and find(nm.raw, "$", 1, true) then local f = funcbody(nm.raw, nm.line) f.zdyn = nm.w return f end
+        if P.zsh and not nm.v then local f = definition() f.zdyn = nm.w return f end
         if not nm.v and match(nm.raw, "[$`\"'=\\]") then local f = funcbody(nm.raw, nm.line) f.badname = true return f end
         -- (zsh: function a b c { ... } defines each name)
         local more
@@ -1908,15 +1919,19 @@ function M.new(src, opts)
         if more then
           if peek().t == "(" then local t1, i1, l1 = tok, P.i, P.line tok = nil
             if peek().t ~= ")" then tok, P.i, P.line = t1, i1, l1 else tok = nil end end
-          local f = funcbody(nm.v or nm.raw, nm.line)
+          local f = definition()
           local body = {f}
           for _, m in ipairs(more) do local g = {} for k, v in pairs(f) do g[k] = v end g.n = m body[#body + 1] = g end
           return {t = "group", body = body, line = nm.line}
         end
-        return funcbody(nm.v or nm.raw, nm.line)
+        return definition()
       end
       if k == "coproc" then
         tok = nil
+        if P.zsh then
+          local body = pipeline()
+          return {t = "coproc", n = "COPROC", b = body, line = t.line, text = "coproc " .. D.cmd(body)}
+        end
         local nx = peek()
         local name = "COPROC"
         -- (bash: any word before a compound command names it; one that is no name is refused when it runs. A word
@@ -1961,8 +1976,13 @@ function M.new(src, opts)
       else break end
     end
     -- (! or time before the end of the command: an empty pipeline, its status 0 or, negated, 1)
-    if (time or bang) and (peek().t == "nl" or peek().t == ";" or peek().t == "eof" or peek().t == "&") then
-      return {t = "pipe", s = {}, neg = neg, time = time, line = line}
+    local nextop = peek().t
+    local empty = nextop == "nl" or nextop == ";" or nextop == "eof" or nextop == "&"
+    if P.zsh and bang then
+      empty = empty or nextop == ")" or nextop == "&&" or nextop == "||" or kw("}")
+    end
+    if (time or bang) and empty then
+      return {t = "pipe", zsh = P.zsh, s = {}, neg = neg, time = time, line = line}
     end
     local s = {command()}
     local amp
@@ -1972,7 +1992,7 @@ function M.new(src, opts)
       if nextt().t == "|&" then local c = s[#s]
         if c.t == "func" or c.t == "coproc" then amp = amp or {} amp[#s] = true
         else c.rd = c.rd or {} c.rd[#c.rd + 1] = {fd = 2, op = ">&", w = {{t = "lit", s = "1"}}, line = c.line} end end
-      skipnl()
+      skipnl(true)
       s[#s + 1] = command()
     end
     if #s == 1 and not neg and not time then return s[1] end
@@ -1983,7 +2003,7 @@ function M.new(src, opts)
     local l = pipeline()
     while peek().t == "&&" or peek().t == "||" do
       local o = nextt().t
-      skipnl()
+      skipnl(true)
       l = {t = "andor", op = o, l = l, r = pipeline()}
     end
     return l

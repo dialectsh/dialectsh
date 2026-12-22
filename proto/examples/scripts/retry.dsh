@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: MIT
+// retry with exponential backoff
+fun retry(times: Int = 3, delay = 0.05, block) {
+  var wait = delay
+  for (i in 1..times) {
+    try {
+      return block()
+    } catch (e) {
+      if (i == times) throw e
+      eprintln("attempt $i failed: ${e.message}; retrying in ${wait}s")
+      sleep(wait)
+      wait *= 2
+    }
+  }
+  throw "unreachable"
+}
+var calls = 0
+val v = retry(times = 4) {
+  calls++
+  if (calls < 3) run { sh -c "exit 7" }
+  "ok after $calls"
+}
+println(v)
+try {
+  retry(2) { run { false } }
+} catch (e: CommandFailure) {
+  println("gave up: ${e.status}")
+}
+try {
+  run { sleep 3 }.timeout(0.2)
+} catch (e: Timeout) { println("timeout: ${e.message}") }

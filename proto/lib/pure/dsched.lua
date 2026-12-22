@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: MIT
 -- The scheduler of dialectsh script's async tasks (spec/16 8): fibers (Lua coroutines) on the script's one thread, a
 -- run queue, timers, wait sets, scopes with a limit, cancellation and deadlock detection. Pure Lua: the wait and the
--- clock come from outside (vp at level 2, bridge operations at level 3). MIT
+-- clock come from outside (vp). MIT
 --   new{waitset = f, now = f, onsignal = f, reap = f, control = f, max = n} -> sched
 --     waitset(cond) -> ready, ended, why   as vp.waitset
 --     now() -> seconds (monotonic)         as vp.now

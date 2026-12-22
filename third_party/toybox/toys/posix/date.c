@@ -7,7 +7,7 @@
  * Note: setting a 2 year date is 50 years back/forward from today,
  * not posix's hardwired magic dates.
 
-USE_DATE(NEWTOY(date, ">1\376(rfc-3339):R(rfc-email)(rfc-822)(rfc-2822)d(date):I(iso-8601):;r(reference):s(set):u(utc)(universal)[!dr][-IR\376]", TOYFLAG_BIN|TOYFLAG_GNUOPTS))
+USE_DATE(NEWTOY(date, ">1\375(debug)f(file):\376(rfc-3339):R(rfc-email)(rfc-822)(rfc-2822)d(date):I(iso-8601):;r(reference):s(set):u(utc)(universal)[!dr][!df][-IR\376]", TOYFLAG_BIN|TOYFLAG_GNUOPTS))
 
 config DATE
   bool "date"
@@ -74,7 +74,7 @@ config DATE
 #include "toys.h"
 
 GLOBALS(
-  char *s, *r, *I, *D, *d, *rfc, *utz;
+  char *s, *r, *I, *D, *d, *rfc, *f, *utz;
 
   unsigned nano;
 )
@@ -97,8 +97,20 @@ static void parse_date(char *str, time_t *t, int isd)
     setenv("TZ", new_tz, 1);
     tzset();
   }
-  time(t);
-  xparsedate_tz(str, t, &TT.nano, isd ? 2 : 1, TT.utz);
+  // (dialectsh: a date of relative items only, as now or 1 day, keeps the
+  // clock's nanoseconds, as GNU date: the result moves with the base)
+  {
+    struct timespec now;
+    time_t t2;
+    unsigned n2;
+
+    clock_gettime(CLOCK_REALTIME, &now);
+    *t = now.tv_sec;
+    t2 = now.tv_sec+1;
+    xparsedate_tz(str, t, &TT.nano, isd ? 2 : 1, TT.utz);
+    xparsedate_tz(str, &t2, &n2, isd ? 2 : 1, TT.utz);
+    if (t2 == *t+1) TT.nano = now.tv_nsec;
+  }
   if (new_tz) {
     if (old_tz) setenv("TZ", old_tz, 1);
     else unsetenv("TZ");
@@ -165,6 +177,10 @@ static void puts_time(char *fmt, struct tm *tm)
       if (*s == 'N') n = 9;
       else if (isdigit(*s) && s[1] == 'N') n = (*s++-'0') ?: 9;
       else if (*s == ':' && s[1] == 'z') s++, n++;
+      // (dialectsh: %::z, hours, minutes and seconds, as GNU)
+      else if (*s == ':' && s[1] == ':' && s[2] == 'z') s += 2, n = 2;
+      // (and %:::z, as short as it can be: +05:30, +00)
+      else if (!strncmp(s, ":::z", 4)) s += 3, n = 3;
       else continue;
     }
 
@@ -180,10 +196,17 @@ static void puts_time(char *fmt, struct tm *tm)
     if (*s == 'N') {
       sprintf(out, "%09u", TT.nano);
       out[n] = 0;
+    } else if (*s == 'z' && n == 3) {
+      long off = tm->tm_gmtoff, a = labs(off);
+
+      out += sprintf(out, "%c%02ld", off < 0 ? '-' : '+', a/3600);
+      if (a%3600) out += sprintf(out, ":%02ld", a%3600/60);
+      if (a%60) sprintf(out, ":%02ld", a%60);
     } else if (*s == 'z') {
       strftime(out, 10, "%z", tm);
       memmove(out+4, out+3, strlen(out+3)+1);
       out[3] = ':';
+      if (n == 2) sprintf(out+6, ":%02ld", labs(tm->tm_gmtoff)%60);
     }
     xputsn(toybuf);
     if (!*s || !*(fmt = s+1)) break;
@@ -220,6 +243,14 @@ static int date_posix(char *s)
   size_t n = strspn(s, "0123456789");
 
   if (n != 8 && n != 10 && n != 12) return 0;
+  // (the month, day, hour and minute in range: date 13011230 is invalid)
+  {
+    int v[4], i;
+
+    for (i = 0; i < 4; i++) v[i] = (s[2*i]-'0')*10+s[2*i+1]-'0';
+    if (v[0] < 1 || v[0] > 12 || v[1] < 1 || v[1] > 31 || v[2] > 23 || v[3] > 59)
+      return 0;
+  }
   if (s[n] == '.') return strspn(s+n+1, "0123456789") == 2 && !s[n+3];
 
   return !s[n];
@@ -275,7 +306,7 @@ void date_main(void)
   // (dialectsh: as GNU date, with -d or -r an operand is a +FORMAT and -s is
   // refused; the operand that sets the clock is MMDDhhmm[[CC]YY][.ss] only,
   // so "date -I hours" or "date tomorrow" is a bad date, not a new clock)
-  if (TT.d || TT.r) {
+  if (TT.d || TT.r || FLAG(f)) {
     if (setdate && *setdate != '+') {
       toys.exitval = 1;
       error_exit("the argument '%s' lacks a leading '+';\nwhen using an option"
@@ -328,7 +359,23 @@ void date_main(void)
       && format_string == default_format && vp_datefmt(date_time))
     format_string = xstrdup(vp_datefmt(date_time));
 #endif
-  puts_time(format_string, tm);
+  // (dialectsh: -f FILE, a date for each line, as GNU: a bad one is told and
+  // the status is 1)
+  if (FLAG(f)) {
+    FILE *fp = strcmp(TT.f, "-") ? fopen(TT.f, "r") : stdin;
+    char *line;
+    int bad;
+
+    if (!fp) perror_exit("%s", TT.f);
+    while ((line = xgetline(fp))) {
+      WOULD_EXIT(bad, parse_date(line, &t, 1));
+      if (bad) toys.exitval = 1;
+      else if (!(tm = localtime(&t))) error_msg("time %lld is out of range", (long long)t);
+      else puts_time(format_string, tm);
+      free(line);
+    }
+    if (fp != stdin) fclose(fp);
+  } else puts_time(format_string, tm);
 
   if (FLAG(u)) {
     if (tz) setenv("TZ", tz, 1);

@@ -34,6 +34,25 @@ function M.guard(S, fn)
           elseif type(err) == "table" then S.st = S.st == 0 and 1 or S.st
           else S.st = 125 vp.write(2, "internal error: " .. tostring(err) .. "\n") end end
 end
+-- Alt-e: the line in the user's editor ($VISUAL, $EDITOR, else vi), run as a command of the mode; what it saved comes
+-- back to be read again, not run (fish, zsh's edit-command-line). A failed editor or an empty file keeps the line
+function M.external(S, mode, line)
+  local path = os.tmpname()
+  local f = path and io.open(path, "w")
+  if not f then return line end
+  f:write(line, "\n") f:close()
+  local st, ed = S.st, R.get(S, "VISUAL") or R.get(S, "EDITOR")
+  if not ed or ed:find("^%s*$") then ed = "vi" end
+  mode.execute(S, ed .. " '" .. path:gsub("'", "'\\''") .. "'")
+  tty.sane(0)
+  local ok, back = S.st == 0, nil
+  f = io.open(path) if f then back = f:read("a") f:close() end
+  os.remove(path)
+  S.st = st
+  back = back and back:gsub("\n+$", "")
+  if not ok or not back or back == "" then return line end
+  return back
+end
 function M.run(S, mode)
   for _, n in ipairs{2, 3, 20} do
     if S.traps[n] == nil then
@@ -76,11 +95,11 @@ function M.run(S, mode)
     local d = from[#from] if not d then return end local here = vp.getcwd()
     if pcall(cd, d) then from[#from] = nil to[#to + 1] = here dirs.last = vp.getcwd() hist.dir = dirs.last hist:reset() else from[#from] = nil end end
   local ps -- (this line's prompt of the mode's own, sh's PS1: expanded once a line)
-  local ed = ED.new{hint = hint, dirs = walk, expand = mode.expand and function(b, c)
+  local ed = ED.new{hint = hint, dirs = walk, edit = true, expand = mode.expand and function(b, c)
     return mode.expand(S, b, c)
   end,prompt = function()
     return ps or M.prompt(S, F, mode)
-  end, cont = "… ", history = hist, convert = mode.convert and function(b)
+  end, indent = mode.indent, cont = "… ", history = hist, convert = mode.convert and function(b)
     return mode.convert(S, b)
   end,
     spans = function(b, c) local ok, r = pcall(mode.spans, S, b, c) return ok and r or {} end,
@@ -115,6 +134,7 @@ function M.run(S, mode)
     if vp.isatty(1) then vp.write(1, ED.style("dim", "⏎") .. (" "):rep(cols - 1) .. "\r\27[K") end -- output without a last line end stays visible
     if mode.ps then ps = mode.ps(S, 1) ed.o.cont = mode.ps(S, 2) or "… " end
     local what, line = ed:read()
+    while what == "edit" do what, line = ed:read(M.external(S, mode, line)) end
     -- sh: a stopped job is said of once, in dash's words, as its exit does (R.stoppedjobs); running ones as below
     if what == "line" and mode.name == "sh" then R.jobwarnstep(S) end
     if what == "eof" and mode.name == "sh" and R.stoppedjobs(S) then

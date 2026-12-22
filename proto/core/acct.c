@@ -5,7 +5,7 @@
 #include <stdint.h>
 #include "lua.h"
 #include "acct.h"
-// Default: 8 GiB besides a level-3 script's own 256 MiB
+// Default: 8 GiB
 Acct acct_run = {0, 8LL << 30, NULL, "R.limits.memory"};
 _Thread_local Acct *acct_hit;
 
@@ -38,8 +38,8 @@ const char *acct_msg(char *b, size_t n, const Acct *a) {
   if (a == &acct_run)
     snprintf(
         b, n,
-        "out of memory: untrusted code or code under a policy has %s in all for its strands, commands and libraries, "
-        "besides a level-3 script's own state (%s in the policy)",
+        "out of memory: untrusted code or code under a policy has %s in all for its strands, commands and libraries "
+        "(%s in the policy)",
         m, a->knob);
   else
     snprintf(b, n, "out of memory: the limit is %s (%s in the policy)", m, a && a->knob ? a->knob : "?");
@@ -107,6 +107,39 @@ size_t acct_size(void *p) {
 
 // ---- Lua states. total: what the state holds, its blocks and malloc's own for each (ACCT_OVH); when it falls to 0
 // the state's last block (lua_close frees its main block last) is gone, and so is the AcctL
+// d bytes more for the state: from the account, else from its cushion
+static int lmore(AcctL *s, long long d) {
+  if (s->force) {
+    acct_force(s->a, d);
+    return 1;
+  }
+  if (acct_charge(s->a, d))
+    return 1;
+  if (d > s->own)
+    return 0;
+  s->own -= d;
+  return 1;
+}
+// d bytes less: into the cushion first, the rest back to the account
+static void lless(AcctL *s, long long d) {
+  long long k = s->keep - s->own;
+  if (k > d)
+    k = d;
+  s->own += k;
+  if (d > k)
+    acct_charge(s->a, k - d);
+}
+int acct_lkeep(AcctL *s, long long n) {
+  if (!s || !s->a)
+    return 1;
+  if (s->own)
+    acct_charge(s->a, -s->own);
+  s->keep = s->own = 0;
+  if (n > 0 && !acct_charge(s->a, n))
+    return 0;
+  s->keep = s->own = n;
+  return 1;
+}
 void *acct_lalloc(void *ud, void *p, size_t o, size_t n) {
   AcctL *s = ud;
   size_t old = p ? o + ACCT_OVH : 0;
@@ -115,8 +148,9 @@ void *acct_lalloc(void *ud, void *p, size_t o, size_t n) {
     free(p);
     s->total -= old;
     if (a && old)
-      acct_charge(a, -(long long)old);
+      lless(s, (long long)old);
     if (old && !s->total) {
+      acct_lkeep(s, 0);
       if (s->gone)
         *s->gone = 1;
       free(s);
@@ -124,24 +158,20 @@ void *acct_lalloc(void *ud, void *p, size_t o, size_t n) {
     return NULL;
   }
   n += ACCT_OVH;
-  if (n > old && a) {
-    if (s->force)
-      acct_force(a, (long long)(n - old));
-    else if (!acct_charge(a, (long long)(n - old)))
-      return NULL;
-  }
+  if (n > old && a && !lmore(s, (long long)(n - old)))
+    return NULL;
   void *q = realloc(p, n - ACCT_OVH);
   if (!q) {
     if (n > old) {
       if (a)
-        acct_charge(a, -(long long)(n - old));
+        lless(s, (long long)(n - old));
       return NULL;
     }
     // Lua takes a shrink as done: the block stays, counted at its new size
     q = p;
   }
   if (n < old && a)
-    acct_charge(a, -(long long)(old - n));
+    lless(s, (long long)(old - n));
   s->total += n - old;
   return q;
 }
@@ -154,7 +184,7 @@ lua_State *acct_newstate(Acct *a) {
   s->total = 0;
   s->force = 0;
   s->gone = &gone;
-  s->budget = 0;
+  s->budget = s->keep = s->own = 0;
   lua_State *L = lua_newstate(acct_lalloc, s);
   if (!L) {
     if (!gone)
@@ -162,14 +192,13 @@ lua_State *acct_newstate(Acct *a) {
     return NULL;
   }
   s->gone = NULL;
-  *(AcctL **)lua_getextraspace(L) = s;
   return L;
 }
 AcctL *acct_lof(lua_State *L) {
   void *ud;
   if (lua_getallocf(L, &ud) == acct_lalloc)
     return ud;
-  return *(AcctL **)lua_getextraspace(L);
+  return NULL;
 }
 int acct_lattach(AcctL *s, Acct *a, int force) {
   if (!s || !a)
@@ -185,6 +214,7 @@ int acct_lattach(AcctL *s, Acct *a, int force) {
 void acct_ldetach(AcctL *s) {
   if (!s || !s->a)
     return;
+  acct_lkeep(s, 0);
   acct_charge(s->a, -(long long)s->total);
   s->a = NULL;
   s->force = 0;

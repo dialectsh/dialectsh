@@ -74,14 +74,6 @@ function M.install(P, globals, sys, terminal)
     end)
   end
 
-  local display = P.interactive
-  function P.interactive(value)
-    if value == P.none then return end
-    P.set(builtins, "_", P.none)
-    display(value)
-    P.set(builtins, "_", value)
-  end
-
   helper("help", "_Helper", "Type help() for interactive help, or help(object) for help about object.", function(args, kw)
     if #kw > 0 or #args > 1 then P.fail("TypeError") end
     if #args == 1 then

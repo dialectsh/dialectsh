@@ -1,19 +1,28 @@
 -- SPDX-License-Identifier: MIT
 -- run an unmodified Lua CLI (io.*, os.exit, require, arg) inside a strand. MIT
 local ROOT=(DSH_LIB or ".").."/clitools/"
-local function file(fd) local b="" local F={dsh_fd=fd}
+local function file(fd,mode)
+  local b=""
+  local F={dsh_fd=fd}
+  local size=tonumber(mode) or (fd==2 and 0 or 8192)
   function F:write(...)
     for i=1,select("#",...) do
       b=b..tostring((select(i,...)))
     end
-    if #b>8192 or fd==2 then
-      if not vp.write(fd,b) then
-        R.throw("exit",141)
-      end b=""
-    end
+    if #b>size or mode=="L" and b:find("\n",1,true) then return self:flush() end
+    if self.failed then return nil, self.message, self.errno end
     return self
   end
-  function F:flush() if b~="" then local d=b b="" if not vp.write(fd,d) then F.failed=true end end return self end
+  function F:flush()
+    if b~="" then
+      local d=b
+      b=""
+      local ok,m,e=vp.write(fd,d)
+      if not ok then self.failed,self.message,self.errno=true,m,e end
+    end
+    if self.failed then return nil,self.message,self.errno end
+    return self
+  end
   function F:read(f)
     f=f or "l"
     if math.type(f)=="integer" then
@@ -67,7 +76,9 @@ local function loadm(n,E)
   return load(b,"="..n,"b",E)
 end
 return function(script) return function(S,a)
-  local i,o,e=file(0),file(1),file(2) local loaded={} local E
+  local i,o,e=file(0),file(1,R.get(S,"_STDBUF_O")),file(2,R.get(S,"_STDBUF_E"))
+  local loaded={}
+  local E
   local xio=setmetatable({stdin=i,stdout=o,stderr=e,write=function(...)
     return o:write(...)
   end,read=function(...)
@@ -90,7 +101,9 @@ return function(script) return function(S,a)
   end,execute=function(c)
     return R.luacmd.sh(S,{"sh","-c",c})==0
   end},{__index=os})
-  E=setmetatable({vp=vp,io=xio,os=xos,arg=table.move(a,2,#a,1,{[0]=a[1]})},{__index=_G}) E._G=E E.package=setmetatable({loaded=loaded},{__index=package})
+  local invocation = a[1]
+  if S.self0 and S.self0:match("[^/]*$") == invocation then invocation = S.self0 end
+  E=setmetatable({vp=vp,io=xio,os=xos,arg=table.move(a,2,#a,1,{[0]=invocation})},{__index=_G}) E._G=E E.package=setmetatable({loaded=loaded},{__index=package})
   E.print=function(...) local t=table.pack(...) for k=1,t.n do t[k]=tostring(t[k]) end o:write(table.concat(t,"\t"),"\n") end
   E.require=function(n)
     if loaded[n]==nil then

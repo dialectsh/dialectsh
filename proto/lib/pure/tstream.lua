@@ -21,10 +21,7 @@ return function(T)
   P.WANT = 256
   local STREAM = {}
     P.STREAM = STREAM
-  local vp = rawget(_G, "vp")
-  if vp and vp.xtype then
-    vp.xtype(STREAM, false, "a TableStream cannot cross to a strand (it holds an open source): read it into a Table first with toTable()")
-  end
+  vp.xtype(STREAM, false, "a TableStream cannot cross to a strand (it holds an open source): read it into a Table first with toTable()")
 
   -- the closer: cl (the source's own close, or nil) and the closers of the streams it reads
   local CLOSER = {}

@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: MIT
+// String processing: parse key=value lines, slugify titles, wrap text, pad a table
+val conf = """
+    # comment
+    name = My App
+    port=8080
+      debug = yes
+    empty =
+    """
+val kv = [:]
+for (line in conf.lines()) {
+  val l = line.trim()
+  if (l.isEmpty() || l.startsWith("#")) continue
+  val (k, v) = l.split("=", 2).map { it.trim() }
+  kv[k] = v
+}
+println(kv)
+fun slug(s) = s.lowercase().toAscii("").replace(re { [^a-z0-9]+ }, "-").removePrefix("-").removeSuffix("-")
+println(["Hello, World!", "Ünïcödé — test", "  spaces  "].map { slug(it) })
+val words = "the quick brown fox jumps over the lazy dog again and again".split(" ")
+val out = []
+var cur = ""
+for (w in words) {
+  if (cur.length + w.length + 1 > 20 && cur != "") { out.add(cur); cur = w } else cur = if (cur == "") w else "$cur $w"
+}
+out.add(cur)
+println(out.joinToString("\n"))
+val rows = [["name", "size"], ["a.txt", "12"], ["longer-name.bin", "123456"]]
+val w = rows.map { it[0].length }.max()
+for (r in rows) println(r[0].padEnd(w) + " | " + r[1].padStart(8))
+println("abc".reversed(), "a-b-c".split("-").reversed().joinToString("-"), "Hello"[1], "Hello".substring(1, 3))
+println("x=%s y=%05.1f z=%x".format("s", 3.14159, 255))
+println("ab".compareTo("b"), "é".length, "日本語".take(2))

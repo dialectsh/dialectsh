@@ -1,0 +1,2 @@
+{urn:book}title <QName '{urn:book}title'> True True
+<ns0:title xmlns:ns0="urn:book" xmlns:ns1="urn:a" xmlns:ns2="urn:b" ns1:kind="ns2:text" />

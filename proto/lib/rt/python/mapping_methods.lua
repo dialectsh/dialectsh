@@ -37,6 +37,12 @@ return function(P,G,H)
     if a[3]~=nil then return a[3] end
     P.fail("KeyError",a[2])
   end)
+  local missing = P.call(P.builtins.object,{}, {})
+  ns.pop.parameters = function(add)
+    add("self",1)
+    add("key",1)
+    add("default",1,missing)
+  end
   ns.setdefault=m(function(a)
     local v=lookup(a[1],a[2])
     if v~=nil then return v end

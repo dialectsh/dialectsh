@@ -7,7 +7,7 @@
  * Deviations from POSIX: Lots.
  * We invented -x
 
-USE_SORT(NEWTOY(sort, USE_TOYBOX_FLOAT("g")"S:T:m" "o*k*t*" "hxVbMCcszdfirun", TOYFLAG_USR|TOYFLAG_BIN|TOYFLAG_ARGFAIL(2)|TOYFLAG_MOREHELP(CFG_TOYBOX_FLOAT)))
+USE_SORT(NEWTOY(sort, "(check):;(sort):(batch-size):\377(parallel):R(random-sort)" USE_TOYBOX_FLOAT("g(general-numeric-sort)")"S(buffer-size):T(temporary-directory):m(merge)" "o(output)*k(key)*t(field-separator)*" "h(human-numeric-sort)xV(version-sort)b(ignore-leading-blanks)M(month-sort)Ccs(stable)z(zero-terminated)d(dictionary-order)f(ignore-case)i(ignore-nonprinting)r(reverse)u(unique)n(numeric-sort)", TOYFLAG_USR|TOYFLAG_BIN|TOYFLAG_ARGFAIL(2)|TOYFLAG_MOREHELP(CFG_TOYBOX_FLOAT)|TOYFLAG_GNUOPTS))
 
 config SORT
   bool "sort"
@@ -52,12 +52,12 @@ config SORT
 
 GLOBALS(
   struct arg_list *t, *k, *o;
-  char *T, S;
+  char *T, *S, *parallel, *batch_size, *sort, *check;
   size_t tlen;
 
   void *key_list;
   unsigned linecount;
-  char **lines, *name;
+  char **lines, *name, *kspec;
 )
 
 // The sort types are n, g, and M.
@@ -462,6 +462,26 @@ static int sort_month(char *s)
   return 0;
 }
 
+// dialectsh: -R, GNU's random order: keys by a hash with a seed of this run,
+// so that equal keys stay together
+static _Thread_local unsigned long long sort_seed;
+static unsigned long long sort_hash(char *s)
+{
+  unsigned long long h = sort_seed ^ 14695981039346656037ULL;
+
+  while (*s) h = (h ^ (unsigned char)*s++) * 1099511628211ULL;
+
+  return h ^ (h >> 29);
+}
+
+static int sort_random(char *x, char *y)
+{
+  unsigned long long a = sort_hash(x), b = sort_hash(y);
+
+  if (a != b) return a < b ? -1 : 1;
+  return sort_textcmp(x, y);
+}
+
 // Perform actual comparison
 static int compare_values(int flags, char *x, char *y)
 {
@@ -486,6 +506,7 @@ static int compare_values(int flags, char *x, char *y)
 
     return dx<dy ? -1 : dx>dy;
   } else if (flags & FLAG_V) return vercmp(x, y);
+  else if (flags & FLAG_R) return sort_random(x, y);
   else if (flags & FLAG_n) return sort_numcmp(x, y);
   else if (flags & FLAG_h) return sort_humcmp(x, y);
 
@@ -571,7 +592,7 @@ static void sort_lines(char **pline, long len)
     if (TT.lines && compare_keys((void *)&TT.lines, &line)>-FLAG(u)) {
       toys.exitval = 1;
       if (FLAG(C)) xexit();
-      error_exit("%s: Check line %u", TT.name, TT.linecount+1);
+      error_exit("%s:%u: disorder: %s", TT.name, TT.linecount+1, line);
     }
     free(TT.lines);
     TT.lines = (void *)line;
@@ -605,6 +626,10 @@ static long sort_position(char **p, int part)
 
   errno = 0;
   n = strtol(start, p, 10);
+  // dialectsh: GNU's words for a zero field or offset
+  if (!n && *p != start && !errno && part != 3)
+    error_exit("%s is zero: invalid field specification '%s'",
+      part&1 ? "character offset" : "field number", TT.kspec);
   if (errno == ERANGE || *p == start || (!n && part != 3) || ((part&1) && (n<0 || *start=='-')))
     error_exit("invalid key position '%s'", start);
 
@@ -625,14 +650,60 @@ void sort_main(void)
     wchar_t wc;
 
     TT.tlen = strlen(t);
-    if (!TT.tlen || sort_mblen(t, t+TT.tlen, &wc) != TT.tlen || wc == WEOF)
-      error_exit("-t requires one separator character");
+    if (!TT.tlen) error_exit("empty tab");
+    if (sort_mblen(t, t+TT.tlen, &wc) != TT.tlen || wc == WEOF)
+      error_exit("multi-character tab '%s'", t);
     for (arg = TT.t->next; arg; arg = arg->next)
       if (strcmp(arg->arg, t)) error_exit("specify only one field separator");
+  }
+  // dialectsh: GNU's --check[=WHEN]: quiet and silent are -C, diagnose-first
+  // (and none) -c; checking takes one file
+  if (FLAG(check)) {
+    char *w = TT.check;
+
+    if (w && (!strcmp(w, "quiet") || !strcmp(w, "silent"))) toys.optflags |= FLAG_C;
+    else if (!w || !strcmp(w, "diagnose-first")) toys.optflags |= FLAG_c;
+    else {
+      fprintf(stderr, "sort: invalid argument '%s' for '--check'\nValid arguments"
+        " are:\n  - 'quiet', 'silent'\n  - 'diagnose-first'\nTry 'sort --help'"
+        " for more information.\n", w);
+      toys.exitval = 1;
+      xexit();
+    }
+  }
+  if ((FLAG(c) || FLAG(C)) && toys.optc > 1) {
+    error_msg("extra operand '%s' not allowed with -%c", toys.optargs[1],
+      FLAG(c) ? 'c' : 'C');
+    toys.exitval = 2;
+    xexit();
   }
   if (FLAG(c) && FLAG(C)) error_exit("use only one of -c and -C");
   if ((FLAG(c) || FLAG(C)) && TT.o) error_exit("cannot use -o when checking order");
   if (FLAG(u)) toys.optflags |= FLAG_s;
+  // (dialectsh: GNU's --sort=WORD is the letter's order; -S, -T,
+  // --parallel and --batch-size bound memory and temporary files, which this
+  // sort, keeping its lines in memory, does not use)
+  if (TT.S) {
+    char *e = TT.S+strspn(TT.S, "0123456789");
+
+    if (e == TT.S || (*e && (!strchr("%bkKmMgGtTpPeEzZyY", *e) || e[1])))
+      error_exit("invalid -S argument '%s'", TT.S);
+  }
+  if (TT.sort) {
+    char *w[] = {"general-numeric", "human-numeric", "month", "numeric",
+      "random", "version"};
+    long long f[] = {FLAG_g, FLAG_h, FLAG_M, FLAG_n, FLAG_R, FLAG_V};
+
+    for (idx = 0; idx<ARRAY_LEN(w); idx++) if (!strcmp(TT.sort, w[idx])) break;
+    if (idx == ARRAY_LEN(w)) {
+      fprintf(stderr, "sort: invalid argument '%s' for '--sort'\nValid arguments are:\n"
+        "  - 'general-numeric'\n  - 'human-numeric'\n  - 'month'\n  - 'numeric'\n"
+        "  - 'random'\n  - 'version'\nTry 'sort --help' for more information.\n", TT.sort);
+      toys.exitval = 1;
+      xexit();
+    }
+    toys.optflags |= f[idx];
+  }
 
   // Parse -k sort keys.
   if (TT.k) {
@@ -641,7 +712,7 @@ void sort_main(void)
       int flag;
 
       key = add_key();
-      temp = arg->arg;
+      temp = TT.kspec = arg->arg;
       for (idx = 0; ; idx++) {
         key->range[2*idx] = sort_position(&temp, 2*idx);
         if (*temp=='.') {
@@ -653,11 +724,11 @@ void sort_main(void)
           // Which flag is this, and can it apply to a key? (dialectsh: by name,
           // so that g, general numeric, is one: the bit counted from the end of
           // the option string was wrong for it)
-          optlist = "bdfghiMnrVx";
+          optlist = "bdfghiMnrVxR";
           if (!(temp2 = strchr(optlist, *temp)))
             error_exit("Unknown key option.");
           flag = (int []){FLAG_b, FLAG_d, FLAG_f, FLAG_g, FLAG_h, FLAG_i, FLAG_M, FLAG_n,
-            FLAG_r, FLAG_V, FLAG_x}[temp2-optlist];
+            FLAG_r, FLAG_V, FLAG_x, FLAG_R}[temp2-optlist];
 
           // b after the comma affects the end position.
           if (idx && flag==FLAG_b) flag = FLAG_bb;
@@ -678,7 +749,7 @@ void sort_main(void)
     int mode;
 
     if (!key->flags) key->flags = toys.optflags;
-    mode = key->flags & (FLAG_n|FLAG_g|FLAG_h|FLAG_M|FLAG_V|FLAG_x);
+    mode = key->flags & (FLAG_n|FLAG_g|FLAG_h|FLAG_M|FLAG_V|FLAG_x|FLAG_R);
     modes |= mode;
     if ((mode & (mode-1)) || (mode && mode!=FLAG_V && (key->flags & (FLAG_d|FLAG_i))))
       error_exit("incompatible ordering options for one key");
@@ -695,6 +766,7 @@ void sort_main(void)
     if (c && c[0] && !c[1]) sort_ts = *c;
   }
   toys.exitval = 0;
+  if (modes & FLAG_R) xgetrandom(&sort_seed, sizeof(sort_seed));
 
   // Open input files and read data, populating TT.lines[TT.linecount]
   loopfiles(toys.optargs, sort_read);

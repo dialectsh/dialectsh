@@ -139,21 +139,23 @@ static int do_test(char **args, int *count)
 void test_main(void)
 {
   char *s = (void *)1;
-  int pos, paren, pstack, result = 0;
+  int pos, paren, pstack, result = 0, st = 0;
 
   toys.exitval = 2;
   if (CFG_TOYBOX && *toys.which->name=='[') {
     if (toys.optc) for (s = toys.optargs[--toys.optc]; *s==']'; s++);
-    if (*s) error_exit("Missing ']'");
+    if (*s) error_exit("missing ']'");
   }
 
   // loop through command line arguments
   if (toys.optc) for (pos = paren = pstack = 0; ; pos++) {
     int len = toys.optc-pos;
 
-    if (!len) perror_exit("need arg @%d", pos);
+    // dialectsh: GNU's words
+    if (!len) error_exit("missing argument after '%s'", toys.optargs[pos-1]);
 
     // Evaluate next test
+    st = pos;
     result = do_test(toys.optargs+pos, &len);
     pos += len;
     // Single argument could be ! ( or nonempty
@@ -201,7 +203,12 @@ void test_main(void)
       // -o flushes -a even if previous test was false
       pstack &=~AND;
       if (result) pstack |= OR;
-    } else error_exit("too many arguments");
+    // (dialectsh: GNU's words, by how many arguments the test had)
+    } else if (toys.optc-st == 2)
+      error_exit("'%s': unary operator expected", toys.optargs[st]);
+    else if (toys.optc-st == 3)
+      error_exit("'%s': binary operator expected", toys.optargs[st+1]);
+    else error_exit("extra argument '%s'", s);
   }
 
   // Invert C logic to get shell logic

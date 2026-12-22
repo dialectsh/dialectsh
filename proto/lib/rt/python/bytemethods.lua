@@ -87,7 +87,8 @@ function M.install(P)
   end
   register_fixed("join", 1, 1, function(obj, source)
     local parts = {}
-    for value in P.iter(source) do parts[#parts + 1] = buffer(value, "TypeError") end
+    P.extend(parts, P.iter_object(source))
+    for i, value in ipairs(parts) do parts[i] = buffer(value, "TypeError") end
     return P[obj.tag](table.concat(parts, obj.raw))
   end)
   register_fixed("replace", 2, 3, function(obj, old, new, limit)

@@ -5,7 +5,7 @@
 return {
 ls={"list files",opts={{"-a",text="show hidden files"},{"-l",text="long listing"},{"-h",text="human readable sizes"},{"-t",text="newest first"},{"-r",text="reverse order"},{"-R",text="recurse"},{"-S",text="largest first"},{"-1",text="one per line"},{"-d",text="directories themselves"}},args={"file"}},
 cd={"change directory",args={"dir"}}, mkdir={"make directories",opts={{"-p",text="make parents, no error if it exists"},{"-m",text="mode",arg="text"}},args={"dir"}}, rmdir={"remove empty directories",args={"dir"}},
-rm={"remove files",opts={{"-r",text="recurse into directories"},{"-f",text="no questions, no error if missing"},{"-i",text="ask before each file"},{"-v",text="say what is done"}},args={"file"}},
+rm={"remove files",opts={{"-r","--recursive",text="recurse into directories"},{"-f","--force",text="no questions, no error if missing"},{"-i","--interactive",text="ask before each file"},{"-v","--verbose",text="say what is done"},{"-d","--dir",text="remove empty directories"},{"--one-file-system",text="with -r, stay on this file system"},{"--preserve-root",text="refuse to remove / (the default)"},{"--no-preserve-root",text="do not treat / specially (/ is still refused)"}},args={"file"}},
 cp={"copy files",opts={{"-r",text="recurse"},{"-a",text="keep everything"},{"-p",text="keep mode and times"},{"-i",text="ask before overwriting"},{"-n",text="never overwrite"},{"-u",text="only newer"},{"-v",text="say what is done"}},args={"file"}},
 mv={"move or rename",opts={{"-i",text="ask before overwriting"},{"-n",text="never overwrite"},{"-f",text="do not ask"},{"-v",text="say what is done"}},args={"file"}},
 ln={"make links",opts={{"-s",text="symbolic link"},{"-f",text="replace"},{"-n",text="do not follow the target link"}},args={"file"}},
@@ -34,7 +34,8 @@ man={"manual",args={"command"}}, which={"find a command",args={"command"}}, type
     command={"run without functions",opts={{"-v",text="print what would run"}},args={"command"}},
     sudo={"run as another user",opts={{"-u",text="user",arg="user"},{"-i",text="login shell"},{"-E",text="keep environment"}},args={"command"}},
 export={"export variables",args={"variable"}}, unset={"remove variables",args={"variable"}},
-    read={"read a line",opts={{"-r",text="no backslash escapes"}},args={"variable"}}, exit={"end the shell"}, fg={"bring a job forward"},
+    read={"read a line",opts={{"-r",text="no backslash escapes"}},args={"variable"}}, exit={"end the shell"}, fg={"bring a job forward",args={"job"}},
+    bg={"continue a job in the background",args={"job"}}, disown={"forget a job",args={"job"}},
     wait={"wait for a job",args={"pid"}}, source={"run a file here",args={"file"}}, ["."]={"run a file here",args={"file"}}, alias={"define an alias"},
     set={"shell options",opts={{"-e",text="stop at failure"},{"-u",text="unset variables are errors"},{"-x",text="trace"},{"-f",text="no patterns"},{"-o",text="by name",arg="text"}}}, trap={"run on signals",args={"none","signal"}},
 python3={"Python",opts={{"-m",text="module",arg="text"},{"-c",text="code",arg="text"},{"-V",text="version"}},args={"file:py"}},

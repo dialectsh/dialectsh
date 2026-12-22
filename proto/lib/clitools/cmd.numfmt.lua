@@ -756,6 +756,7 @@ local any_failed = false
 local function convert_field(raw, t, idx, more, on_suffix)
   if S.suffix and #t > #S.suffix and t:sub(-#S.suffix) == S.suffix then
     t = t:sub(1, #t - #S.suffix)
+    raw = raw:sub(1, #raw - #S.suffix)
     if on_suffix then on_suffix(#t) end
   end
   local v, prec, warn = parse_number(t, more)
@@ -887,13 +888,14 @@ local function process_line(line, term)
       end
       -- Preserve the display width of leading blanks and keep raw for an invalid field.
       local t = raw
-      if first - pos > columns then t = string.rep(" ", columns) .. txt:sub(first, fend - 1) end
       convert_field(raw, t, idx, more, on_suffix)
     else
       out(raw)
     end
     if fend > n then break end
-    pos = fend + sepwidth
+    -- Only an ASCII separator is consumed; a wide blank belongs to the
+    -- following field and is rejected by the numeric parser.
+    pos = fend + (S.delim and sepwidth or (sepwidth == 1 and 1 or 0))
     idx = idx + 1
   end
   if term then out(term) end
@@ -909,10 +911,11 @@ Convert each NUMBER argument, or read standard input if no NUMBER is given.
       --field=FIELDS   convert these fields (default: 1); see FIELDS below
       --format=FORMAT  print with a printf-like FORMAT with one %f (see below);
                          any width, including a zero-filled width, overrides --padding
+      --grouping       group digits using the current locale
       --from=UNIT      read numbers scaled by UNIT (default: none)
       --from-unit=N    one input number counts N (default: 1)
       --header[=N]     copy the first N lines unchanged (standard input only,
-                         default N: 1), including their NUL terminators with -z
+                         default N: 1), without their NUL terminators with -z
       --invalid=MODE   on a number that cannot be converted: abort (default),
                          fail, warn or ignore; see MODE below
       --padding=N      pad the output to N columns: right-aligned when N > 0,
@@ -924,6 +927,7 @@ Convert each NUMBER argument, or read standard input if no NUMBER is given.
       --to=UNIT        print numbers scaled to UNIT (default: none)
       --to-unit=N      one output number counts N (default: 1)
   -z, --zero-terminated  lines end with a NUL byte, not a newline
+      --debug          print warnings about the conversion
       --help           show this help and exit
       --version        show the version and exit
 
@@ -945,7 +949,7 @@ decimal); they combine, e.g. %-8.2f.
 MODE: abort stops at the first invalid number with exit status 2; fail goes on
 and exits with status 2; warn goes on, reports and exits with status 0; ignore
 goes on silently with status 0. The modes that continue print invalid fields
-unchanged, including any input suffix.
+with the specified input suffix removed.
 
 Examples:
   numfmt --to=iec 5242880                  prints 5.0M
@@ -1021,6 +1025,7 @@ local function main(argv)
     c:warn("no conversion option specified")
   end
   if format_text then S.format = parse_format(format_text) end
+  if S.debug and S.padding and S.format then c:warn("--padding is ignored when --format is specified") end
   if S.format and S.format.grouping then S.grouping = true end
   if S.grouping and S.to ~= "none" then c:die("grouping cannot be combined with --to") end
   if S.debug and S.grouping then c:warn("grouping has no effect in this locale") end
@@ -1045,8 +1050,9 @@ local function main(argv)
     for rec, terminated in f:records(term, nil, true) do
       if header > 0 then
         header = header - 1
-        out(rec)
-        if terminated then out(term) end
+        local nul = rec:find("\0", 1, true)
+        out(nul and rec:sub(1, nul - 1) or rec)
+        if terminated and not S.zero and not nul then out(term) end
       else
         if S.delim and S.from ~= "none" then
           -- the line's bytes, its terminator as a NUL, a NUL after it, then what earlier lines left

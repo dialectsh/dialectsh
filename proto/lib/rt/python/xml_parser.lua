@@ -11,35 +11,47 @@ return function(P,G,H)
     local expat=P.import_module("pyexpat",0)
     local parser=H.method(expat,"ParserCreate",opts.encoding or N)
     obj.parser=parser
-    obj.attrs.target=opts.target or N
+    local target=opts.target
+    if target==nil or target==N then target=H.call(G.TreeBuilder) end
+    obj.attrs.target=target
     obj.attrs.entity=P.dict()
-    if obj.attrs.target~=N then
-      local doctype=H.get(obj.attrs.target,"doctype")
-      if doctype~=N then
-        parser.emit=function(key,v)
-          if key=="doctype" then H.call(doctype,table.unpack(v.data)) end
+    parser.state.custom=obj.attrs.entity
+    parser.sep=true
+    local methods={StartElement="start",EndElement="end",CharacterData="data",Comment="comment",
+                   ProcessingInstruction="pi"}
+    for key,method in pairs(methods) do
+      parser.attrs[key.."Handler"]=H.get(target,method)
+    end
+    local start_ns, end_ns=H.get(target,"start_ns"),H.get(target,"end_ns")
+    local doctype=H.get(target,"doctype")
+    parser.emit=function(key,v)
+      if key=="start-ns" and start_ns~=N then H.call(start_ns,table.unpack(v.data))
+      elseif key=="end-ns" and end_ns~=N then H.call(end_ns,v)
+      elseif key=="doctype" then
+        if doctype~=N then H.call(doctype,table.unpack(v.data))
+        elseif H.get(obj,"doctype")~=N then
+          H.method(P.import_module("warnings",0),"warn","The doctype() method of XMLParser is ignored.",
+                   P.builtins.RuntimeWarning)
         end
       end
-      for key,method in pairs({StartElement="start",EndElement="end",CharacterData="data",Comment="comment",ProcessingInstruction="pi"}) do
-        parser.attrs[key.."Handler"]=H.get(obj.attrs.target,method)
-      end
+      if obj.notify then obj.notify(key,v) end
     end
     return N
   end)
-  ns.feed=P.native_method(function(a)
-    H.method(a[1].parser,"Parse",a[2],false)
-    return N
-  end)
-  ns.close=P.native_method(function(a)
-    local obj=a[1]
-    local ok,err=pcall(H.method,obj.parser,"Parse","",true)
+  local function feed(obj,data,final)
+    local ok,err=pcall(H.method,obj.parser,"Parse",data,final)
     if not ok then
       if P.is_exception(err) and P.matches(err,P.attr(P.import_module("pyexpat",0),"error")) then
-        P.raise(H.call(G.ParseError,P.show(err)))
+        R.need("python/xml_errors").raise(P,G,H,P.show(err),err.attrs.code,err.attrs.lineno,err.attrs.offset)
       end
       error(err,0)
     end
-    if obj.attrs.target==N then return obj.parser.root end
+    return N
+  end
+  ns.feed=P.native_method(function(a) return feed(a[1],a[2],false) end)
+  ns.close=P.native_method(function(a)
+    local obj=a[1]
+    feed(obj,"",true)
     local close=H.get(obj.attrs.target,"close")
     if close~=N then return H.call(close) end
     return N

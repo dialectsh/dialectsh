@@ -7,10 +7,10 @@ int luaopen_dfs(lua_State *);
 int luaopen_jqmath(lua_State *);
 int luaopen_dtty(lua_State *);
 int luaopen_dsql(lua_State *);
-int luaopen_usand(lua_State *);
 int luaopen_dgz(lua_State *);
 int luaopen_dzs(lua_State *);
 int luaopen_dgzc(lua_State *);
+int luaopen_dbz2(lua_State *);
 int luaopen_dsort(lua_State *);
 int luaopen_dhash(lua_State *);
 int luaopen_dhttp(lua_State *);
@@ -51,8 +51,8 @@ void dsh_mods_open(lua_State *L) {
   lua_setfield(L, -2, "dgz");
   lua_pushcfunction(L, luaopen_dgzc);
   lua_setfield(L, -2, "dgzc");
-  lua_pushcfunction(L, luaopen_usand);
-  lua_setfield(L, -2, "usand");
+  lua_pushcfunction(L, luaopen_dbz2);
+  lua_setfield(L, -2, "dbz2");
   lua_pushcfunction(L, luaopen_dsort);
   lua_setfield(L, -2, "dsort");
   lua_pushcfunction(L, luaopen_dhash);
@@ -135,7 +135,7 @@ FILE *dsh_fopen(const char *p, const char *m) {
   }
   return f;
 }
-// Lua's math library, every state's (the runtime's and the script's, core/mod_usand.c): lmathlib.c's own (renamed by
+// Lua's math library, every state's: lmathlib.c's own (renamed by
 // core/crmath.h) plus math.cbrt, CORE-MATH's correctly rounded cube root (the C library's in a build without
 // CORE-MATH), and math.atan(y) by atan, not lmathlib's atan2(y, 1): the same correctly rounded result, from the
 // function it names

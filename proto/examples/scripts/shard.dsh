@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT
+// Print the tests assigned to one worker. Workers are numbered from zero.
+val o = cli(args) {
+  usage "shard [options] TEST..."
+  -j, --jobs N: int(1..128) = 2 "number of workers"
+  -w, --worker N: int(0..127) = 0 "worker to print"
+  TEST... "test names in execution order"
+}
+if (o.worker >= o.jobs) throw "worker must be less than jobs"
+for (i in o.test.indices) {
+  if (i % o.jobs == o.worker) println(o.test[i])
+}

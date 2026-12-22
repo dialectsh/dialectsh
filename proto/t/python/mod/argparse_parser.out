@@ -1,0 +1,3 @@
+usage: app [-h] [--cmd NAME ...]
+['go', '--verbose']
+length of metavar tuple does not match nargs

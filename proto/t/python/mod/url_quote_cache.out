@@ -1,0 +1,6 @@
+urllib.parse urllib.parse 21
+A / %20 DeprecationWarning
+x%26y
+TypeError
+TypeError
+ValueError

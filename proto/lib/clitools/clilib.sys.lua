@@ -18,7 +18,11 @@ function M.caught() return nil end
 function M.finish(fd)
   local f = fd == 1 and io.stdout or io.stderr
   local ok, msg, code = f:flush()
-  if f.failed then return nil, 'write error' end
-  return ok, msg, code
+  -- A utility shares the strand stdout; close a duplicate to check delayed errors.
+  local copy, why, eno = vp.save(fd)
+  local closed
+  if copy then closed, why, eno = vp.close(copy) end
+  if not ok then return ok, msg, code end
+  return closed, why, eno
 end
 return M

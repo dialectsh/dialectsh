@@ -1,9 +1,8 @@
 -- SPDX-License-Identifier: MIT
 -- http (spec/16 §5.2): the prelude object, clients, Response and HttpFailure of dialectsh scripts, after Ktor. MIT
--- Pure: lib/rt/dshcore.lua loads it on first use (M.ext("dnet")), in the script's own state at level 3. Requests are
--- sent when made; every effect goes to M.hosthttp(op, …) (lib/rt/dsh_http.lua; at level 3 through the bridge), which
--- answers plain values or nil, why, message, status: the HttpFailure record is made here, so a catch sees it the same
--- at both levels. Also digest(alg, x), hmac(alg, key, msg) and the hash methods of String and Bytes (§6.1).
+-- Pure: lib/rt/dshcore.lua loads it on first use (M.ext("dnet")). Requests are
+-- sent when made; every effect goes to M.hosthttp(op, …) (lib/rt/dsh_http.lua), which
+-- answers plain values or nil, why, message, status: the HttpFailure record is made here. Also digest(alg, x), hmac(alg, key, msg) and the hash methods of String and Bytes (§6.1).
 local type, select, getmetatable, setmetatable, pcall, error, concat, pack, unpack, tostring = type, select, getmetatable, setmetatable, pcall, error,
     table.concat, table.pack, table.unpack, tostring
 return function(M)

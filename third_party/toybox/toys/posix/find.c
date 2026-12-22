@@ -93,6 +93,7 @@ GLOBALS(
   int regextype;
   struct arg_list *regs;
   long maxdepth, mindepth;
+  int daystart;
 )
 
 struct execdir_data {
@@ -128,6 +129,27 @@ static char *curly_subst(char *arg, char *name)
   return out;
 }
 
+// dialectsh: a diagnostic about a file, named as findutils quotes it; with a
+// message, errno is not told
+static void find_perror(struct dirtree *new, char *msg)
+{
+  int e = errno;
+  char *s = dirtree_path(new, 0), *q = gnu_quote(s);
+
+  errno = e;
+  if (msg) error_msg("%s: %s", q, msg);
+  else perror_msg_raw(q);
+  free(q);
+  free(s);
+}
+
+static char *find_errquote(char *s, int opening)
+{
+  (void)opening;
+
+  return gnu_quote(s);
+}
+
 // A command can remove the file or change its size before -size 0 -delete.
 // Refresh only when the walk or a later action or test needs the status.
 enum find_status { FIND_CURRENT, FIND_STALE, FIND_GONE };
@@ -150,8 +172,7 @@ static enum find_status find_restat(struct dirtree *new)
 
     return FIND_CURRENT;
   }
-  perror_msg("'%s'", s = dirtree_path(new, 0));
-  free(s);
+  find_perror(new, 0);
 
   return FIND_GONE;
 }
@@ -361,7 +382,7 @@ static int compare_size(long long size, char *str)
   if (*s) {
     char *u = strchr(units, *s);
 
-    if (!u || s[1]) error_exit("bad -size unit '%s'", s);
+    if (!u || s[1]) error_exit("invalid -size type `%c'", *s);
     unit = (long long []){1, 2, 512, 1024, 1<<20, 1<<30}[u-units];
   }
   v = (size+unit-1)/unit;
@@ -369,6 +390,44 @@ static int compare_size(long long size, char *str)
   if (sign == '-') return v < n;
 
   return v == n;
+}
+
+// dialectsh: -ls, a line as findutils writes it: inode, 1K blocks, ls -dils
+// columns, the name with C escapes and a link's target
+static void find_ls(struct dirtree *new)
+{
+  struct stat *st = &new->st;
+  char perm[11], when[32], *name = dirtree_path(new, 0), *u, *g, *lnk = 0;
+  struct passwd *pw = bufgetpwuid(st->st_uid);
+  struct group *gr = bufgetgrgid(st->st_gid);
+  time_t t = st->st_mtime;
+  long long age = (long long)TT.now - t;
+  char *p;
+
+  mode_to_string(st->st_mode, perm);
+  strftime(when, sizeof(when), (age > 31556952/2 || age < -3600)
+    ? "%b %e  %Y" : "%b %e %H:%M", localtime(&t));
+  u = pw ? xstrdup(pw->pw_name) : xmprintf("%u", (unsigned)st->st_uid);
+  g = gr ? xstrdup(gr->gr_name) : xmprintf("%u", (unsigned)st->st_gid);
+  xprintf("%9llu %6llu %s %3lu %-8s %-8s %8llu %s ",
+    (unsigned long long)st->st_ino, (unsigned long long)(st->st_blocks+1)/2,
+    perm, (unsigned long)st->st_nlink, u, g,
+    (unsigned long long)st->st_size, when);
+  for (p = name; *p; p++) {
+    if (*p == '\\') xputsn("\\\\");
+    else if (*p == '\n') xputsn("\\n");
+    else if (*p == '\t') xputsn("\\t");
+    else if ((unsigned char)*p < 32 || *p == 127) xprintf("\\%03o", (unsigned char)*p);
+    else xputc(*p);
+  }
+  if (S_ISLNK(st->st_mode))
+    lnk = xreadlinkat(dirtree_parentfd(new), new->name);
+  if (lnk) xprintf(" -> %s", lnk);
+  xputc('\n');
+  free(lnk);
+  free(u);
+  free(g);
+  free(name);
 }
 
 // dialectsh: -Xmin N and -Xtime N without a unit as findutils counts: minutes
@@ -451,6 +510,18 @@ static void find_printf(struct dirtree *new, char *fmt, enum find_status *status
         if (new) fflush(stdout);
         return;
       }
+      // dialectsh: an unknown escape is told once and kept, as findutils
+      if (f[1] && !strchr("abfnrtv\\01234567xuU", f[1])) {
+        if (!new) {
+          int keep = toys.exitval;
+
+          error_msg("warning: unrecognized escape `\\%c'", f[1]);
+          toys.exitval = keep;
+        }
+        else putchar('\\'), putchar(f[1]);
+        f++;
+        continue;
+      }
       u = unescape2(&f, 0);
       if (new) {
         if (u<128) putchar(u);
@@ -480,8 +551,17 @@ static void find_printf(struct dirtree *new, char *fmt, enum find_status *status
         error_exit("-printf: bad %%%c%c (the time directives are %%%cK with K a strftime letter, @ or +)", ch, k ? k : ' ', ch);
     } else if (ch == 'F' || ch == 'S')
       error_exit("-printf: %%%c (%s) is not supported", ch, ch == 'F' ? "file system type" : "sparseness");
-    else if (!strchr("abcdDfgGhHiklmMnpPstuUyYZ", ch))
-      error_exit("-printf: unknown directive %%%c", ch);
+    else if (!strchr("abcdDfgGhHiklmMnpPstuUyYZ", ch)) {
+      // dialectsh: an unknown directive is told once and printed as it is
+      if (!new) {
+        int keep = toys.exitval;
+
+        error_msg("warning: unrecognized format directive `%%%c'", ch);
+        toys.exitval = keep;
+      }
+      else printf("%.*s", (int)(f-ff+1), ff);
+      continue;
+    }
     if (!new) continue;
     if (*status == FIND_STALE && !strchr("dfhHpP", ch))
       *status = find_restat(new);
@@ -609,8 +689,7 @@ static int do_find(struct dirtree *new)
     // Handle stat failures first.
     if (new->again&DIRTREE_STATLESS) {
       if (!new->parent || errno != ENOENT) {
-        perror_msg("'%s'", s = dirtree_path(new, 0));
-        free(s);
+        find_perror(new, 0);
       }
       return 0;
     }
@@ -637,8 +716,7 @@ static int do_find(struct dirtree *new)
 
         for (n = new->parent; n; n = n->parent) {
           if (same_file(&n->st, &new->st)) {
-            error_msg("'%s': loop detected", s = dirtree_path(new, 0));
-            free(s);
+            find_perror(new, "loop detected");
 
             return 0;
           }
@@ -699,7 +777,7 @@ static int do_find(struct dirtree *new)
 
       // Pop status, apply deferred not to test
       } else if (*s == ')') {
-        if (--pcount < 0) goto error;
+        if (--pcount < 0) error_exit("you have too many ')'");
         // Pop active state, apply deferred not (which was only set if checking)
         active = (toybuf[pcount]>>1)&1;
         if (active && (toybuf[pcount]&1)) test = !test;
@@ -718,7 +796,25 @@ static int do_find(struct dirtree *new)
       if (status == FIND_GONE && statest) check = test = 0;
     }
 
+    // dialectsh: -anewer and -cnewer are -neweram and -newercm (findutils)
+    if (!strcmp(s, "anewer")) s = "neweram";
+    else if (!strcmp(s, "cnewer")) s = "newercm";
+
     if (!strcmp(s, "xdev") || !strcmp(s, "mount")) TT.xdev = 1;
+    // dialectsh: -daystart measures -Xtime and -Xmin from the end of today
+    // (local time), as findutils
+    else if (!strcmp(s, "daystart")) {
+      if (!new && !TT.daystart) {
+        struct tm *tm = localtime(&TT.now);
+
+        TT.now += 86400-(tm->tm_hour*3600+tm->tm_min*60+tm->tm_sec);
+        TT.nowns = 0;
+        TT.daystart = 1;
+      }
+    } else if (!strcmp(s, "ls")) {
+      print++;
+      if (check) find_ls(new);
+    }
     // (dialectsh: -follow, the older spelling of -L, still in scripts)
     else if (!strcmp(s, "follow")) {
       if (!new) toys.optflags = (toys.optflags&~(FLAG_H|FLAG_P))|FLAG_L;
@@ -735,9 +831,10 @@ static int do_find(struct dirtree *new)
         test = !unlinkat(dirtree_parentfd(new), new->name,
           S_ISDIR(new->st.st_mode) ? AT_REMOVEDIR : 0);
         if (!test && !(status == FIND_GONE && errno == ENOENT)) {
-          char *p = dirtree_path(new, 0);
+          char *p = dirtree_path(new, 0), *q = gnu_quote(p);
 
-          perror_msg("cannot delete '%s'", p);
+          perror_msg("cannot delete %s", q);
+          free(q);
           free(p);
         }
       }
@@ -859,7 +956,11 @@ static int do_find(struct dirtree *new)
         char *mode = arg+(match_min || match_any);
 
         if (!new) {
-          if (isdigit(*mode) && xstrtol(mode, 0, 8) > 07777) goto error;
+          // dialectsh: findutils' wording for a bad mode
+          if ((isdigit(*mode) && (xstrtol(mode, 0, 8) > 07777
+              || strspn(mode, "01234567") != strlen(mode)))
+              || (!isdigit(*mode) && !*mode))
+            error_exit("invalid mode '%s'", mode);
           dlist_add(&TT.argdata, (void *)(long)string_to_mode(mode, 0));
         } else {
           mode_t m1 = (long)((struct double_list *)llist_pop(&argdata))->data,
@@ -874,7 +975,8 @@ static int do_find(struct dirtree *new)
 
           if (!*p) error_exit("-%s needs a type letter", s);
           for (;;) {
-            if (stridx("bcdlpfs", *p) < 0) error_exit("bad -%s '%c'", s, *p);
+            if (stridx("bcdlpfs", *p) < 0)
+              error_exit("Unknown argument to -%s: %c", s, *p);
             if (strchr(p+1, *p) || (p[1] && (p[1] != ',' || !p[2])))
               error_exit("bad -%s '%s' (use distinct letters separated by commas)", s, arg);
             if (!p[1]) break;
@@ -895,6 +997,8 @@ static int do_find(struct dirtree *new)
       } else if (*s && strchr("acm", *s)
         && (!strcmp(s+1, "time") || !strcmp(s+1, "min")))
       {
+        if (!new && arg && !isdigit(arg[*arg == '+' || *arg == '-']))
+          error_exit("invalid argument `%s' to `-%s'", arg, s);
         if (!new && arg) find_number(arg, "dhms", s[1]=='m' ? 60000000000LL : 1);
         if (check) {
           time_t thyme = (int []){new->st.st_atime, new->st.st_ctime,
@@ -929,7 +1033,8 @@ static int do_find(struct dirtree *new)
       } else if (!strcmp(s, "mindepth") || !strcmp(s, "maxdepth")) {
         // (dialectsh: global, see the start of the walk above; here true)
         if (!new && arg) {
-          if (!isdigit(*arg)) goto error;
+          if (!isdigit(*arg))
+            error_exit("Expected a positive decimal integer argument to -%s, but got '%s'", s, arg);
           *(s[1] == 'i' ? &TT.mindepth : &TT.maxdepth) = find_number(arg, "", 1);
         }
         if (check) test = 1;
@@ -961,10 +1066,10 @@ static int do_find(struct dirtree *new)
                 // A dangling timestamp reference keeps the link's own time.
                 if (!FLAG(L) && !FLAG(H)) {
                   if (lstat(arg, &st))
-                    perror_exit(*s=='s' ? "%s" : "Can't stat %s", arg);
+                    perror_exit("%s", gnu_quote(arg));
                 } else if (stat(arg, &st) && (*s=='s' ||
                     (errno != ENOENT && errno != ENOTDIR) || lstat(arg, &st)))
-                  perror_exit("Can't stat %s", arg);
+                  perror_exit("%s", gnu_quote(arg));
                 if (*s=='s') udl->di.dev = st.st_dev, udl->di.ino = st.st_ino;
                 else udl->tm = *(struct timespec *)(((char *)&st)
                                + macoff[!s[5] ? 0 : stridx("ac", s[6])+1]);
@@ -979,8 +1084,17 @@ static int do_find(struct dirtree *new)
                 udl->tm.tv_nsec = nano;
               }
             } else if (!*arg) goto error;
-            else if (*s == 'u') udl->uid = xgetuid(arg);
-            else udl->gid = xgetgid(arg);
+            else {
+              // dialectsh: findutils' wording for a user or group not known
+              int num = strspn(arg, "0123456789") == strlen(arg);
+
+              if (*s == 'u' && !num && !getpwnam(arg))
+                error_exit("invalid user name or UID argument to -user: '%s'", arg);
+              if (*s == 'g' && !num && !getgrnam(arg))
+                error_exit("invalid group name or GID argument to -group: '%s'", arg);
+              if (*s == 'u') udl->uid = xgetuid(arg);
+              else udl->gid = xgetgid(arg);
+            }
           }
         } else {
           udl = (void *)llist_pop(&argdata);
@@ -1010,7 +1124,7 @@ static int do_find(struct dirtree *new)
           int len, substitutions = 0;
 
           // catch "-exec" with no args and "-exec \;"
-          if (!arg || !strcmp(arg, ";")) error_exit("'%s' needs 1 arg", s);
+          if (!arg || !strcmp(arg, ";")) error_exit("missing argument to `-%s'", s);
 
           dlist_add_nomalloc(&TT.argdata, (void *)(aa = xzalloc(sizeof(*aa))));
           aa->dir = !!strchr(s, 'd');
@@ -1033,8 +1147,7 @@ static int do_find(struct dirtree *new)
               }
             } else aa->argsize += sizeof(char *) + strlen(ss[len]) + 1;
           }
-          if (!ss[len]) error_exit("-exec without %s",
-            aa->curly!=-1 ? "\\;" : "{}");
+          if (!ss[len]) error_exit("missing argument to `-%s'", s);
           ss += len;
           aa->arglen = len;
           if (TT.topdir == -1) TT.topdir = xopenro(".");
@@ -1098,7 +1211,7 @@ static int do_find(struct dirtree *new)
       } else goto error;
 
       // Unknown predicates have already been diagnosed above.
-      if (!arg) error_exit("'%s' needs 1 arg", s-1);
+      if (!arg) error_exit("missing argument to `%s'", s-1);
     }
 cont:
     // Apply pending "!" to result
@@ -1136,6 +1249,7 @@ void find_main(void)
   char **ss = (char *[]){"."};
 
   TT.topdir = TT.maxdepth = -1;
+  toys.errquote = find_errquote;
   TT.max_bytes = sysconf(_SC_ARG_MAX) - environ_bytes();
 
   // Distinguish paths from filters

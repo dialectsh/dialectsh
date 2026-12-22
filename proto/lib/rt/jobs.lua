@@ -53,7 +53,7 @@ B.trap = function(S, a)
         say(S, "trap: " .. a[j] .. ": bad trap")
         return 1
       end
-      if tonumber(n) and R.startign(S, n) then
+      if not S.zsh and tonumber(n) and R.startign(S, n) then
         if S.inter then
           S.traps[n] = nil
           vp.trapmask(n, true, true)
@@ -84,7 +84,7 @@ B.trap = function(S, a)
       status = 1
       goto skip
     end
-    if tonumber(n) and not S.inter and R.startign(S, n) then goto skip end
+    if not S.zsh and tonumber(n) and not S.inter and R.startign(S, n) then goto skip end
     if tonumber(n) then vp.trapmask(n, true, act == "") end
     if n == 9 or n == 19 then
       if S.bash then S.traps[n] = act end
@@ -170,7 +170,8 @@ B.kill = function(S, a)
   -- a job that ended but is still in the table is a zombie: a signal to it is no error (bash: by its job spec only;
   -- sh as dash: it was reaped, so kill fails). bash continues a stopped job only after TERM or HUP sent by its job
   -- spec; to a pid, or another signal, the job stays stopped with the signal pending (kill -INT %1 is 130 after a CONT)
-  for j = i, #a do
+  local j = i
+  while j <= #a do
     local id = a[j]
     local jn = id:match("^%%")
     local amb
@@ -196,10 +197,10 @@ B.kill = function(S, a)
         st = 2
       elseif jn then
         if not amb then say(S, "kill: " .. a[j] .. ": no such job") end
-        st = 1
+        st = S.zsh and st + 1 or 1
       else
         say(S, "kill: `" .. a[j] .. "': not a pid or valid job spec")
-        st = 1
+        st = S.zsh and st + 1 or 1
       end
     else
       local ended
@@ -207,16 +208,29 @@ B.kill = function(S, a)
         if x.id == math.abs(id) and jn and S.bash and R.jpoll(S, x) then ended = true end
       end
       local ok, e = true
-      if not ended then ok, e = vp.kill(id, sig, grp, S.bash, S.bash and (jn and 2 or 1) or nil) end
+      if not ended then
+        local more
+        if id >= 8388608 and S.bash and not jn and sig ~= 0 and a[j + 1] then
+          more = {}
+          for k = j + 1, math.min(j + 32, #a) do
+            local pid = a[k]:match("^%d+$") and tonumber(a[k])
+            if not pid or pid < 8388608 or pid > 2147483647 then break end
+            more[#more + 1] = pid
+          end
+        end
+        ok, e = vp.kill(id, sig, grp, S.bash, S.bash and (jn and 2 or 1) or nil, more)
+        if more and ok then j = j + ok end
+      end
       if not ok then
         say(S, S.bash and "kill: (" .. a[j] .. ") - " .. e or "kill: " .. e)
-        st = 1
+        st = S.zsh and st + 1 or 1
       else
         sent = true
       end
     end
+    j = j + 1
   end
-  local r = S.bash and sent and 0 or st
+  local r = S.bash and not S.zsh and sent and 0 or st
   S.st = r
   checksig(S)
   return r
@@ -297,15 +311,18 @@ function R.dropjob(S, j)
   end
   jfix(S)
   R.chldjob(S, j)
+  -- S.bgst: pid -> status; S.bgsto: those pids, oldest first, at most 1024. Two tables: a pid is an integer, and
+  -- once pids wrapped to small numbers one kept as a key overwrote the list's own entries (a long-running shell
+  -- with many jobs died with "table index is nil")
   if j.st then
-    local b = S.bgst
+    local b, o = S.bgst, S.bgsto
     if not b then
-      b = {}
-      S.bgst = b
+      b, o = {}, {}
+      S.bgst, S.bgsto = b, o
     end
     if not b[j.id] then
-      b[#b + 1] = j.id
-      if #b > 1024 then b[table.remove(b, 1)] = nil end
+      o[#o + 1] = j.id
+      if #o > 1024 then b[table.remove(o, 1)] = nil end
     end
     b[j.id] = j.st
   end
@@ -422,10 +439,20 @@ B.wait = function(S, a)
       end
     end
     local o = S.st
-    if sg and S.bash then S.st = 128 + sg end
+    if sg and S.bash then
+      S.st = 128 + sg
+      -- wait may be blocked on one job while another dies by signal.
+      -- Bash reports those deaths at trap entry (line 1), even when
+      -- the trap exits. Leave the statuses available for a later wait.
+      R.bgtake(S)
+      local frame = S.frameline
+      S.frameline = 1
+      R.bx.bgnote(S)
+      S.frameline = frame
+    end
     R.runtraps(S)
     S.st = o
-    return not c
+    return not c, sg
   end
   -- bash: a job that a signal killed is reported by the wait that takes its end, as a killed foreground command is
   -- (not TERM); one whose end was taken before (between commands, as bash's SIGCHLD handler does) is not
@@ -438,29 +465,38 @@ B.wait = function(S, a)
       S.frameline = fl
     end
   end
+  local function completed(j, st, sg, co, blocked)
+    j.st, j.sig = st, sg
+    bgrep(j, sg, co)
+    if S.dialect == "sh" then
+      -- A signal sent just before completion may still be in the wakeup
+      -- thread, or a Lua hook may already have queued its trap.
+      vp.settle()
+      local n = vp.pending()
+      while n ~= 0 do
+        __onsignal(n)
+        n = vp.pending()
+      end
+      local caught, sig = traps()
+      if caught then return nil, 128 + sig end
+    elseif blocked then
+      local n = vp.pending()
+      if n ~= 0 then
+        __onsignal(n)
+        if traps() then return nil, 128 + n end
+      end
+    end
+    return st, nil, sg
+  end
   local function w(j)
     do
       local st, _, sg, co = vp.wait(j.id, true)
-      if st then
-        j.st, j.sig = st, sg
-        bgrep(j, sg, co)
-        return st, nil, sg
-      end
+      if st then return completed(j, st, sg, co, false) end
     end
-    -- (wait took its end: reported)
     while true do
       if traps() then return nil, 128 + (S.lasttrap or 0) end
       local st, e, sg, co = vp.wait(j.id)
-      if st then
-        j.st, j.sig = st, sg
-        bgrep(j, sg, co)
-        local n = vp.pending()
-        if n ~= 0 then
-          __onsignal(n)
-          if traps() then return nil, 128 + n end
-        end
-        return st, nil, sg
-      end
+      if st then return completed(j, st, sg, co, true) end
       if e == -1 then return 127 end
       if e == -4 and not fstop then return 128 + (vp.stopped(j.id) or 20) end
       local n = vp.pending()
@@ -489,7 +525,7 @@ B.wait = function(S, a)
     i = i + 1
   end
   -- -p: the variable is unset first; it is set only to the id of a job whose end wait takes
-  if pv and S.bash and not R.bx.lvname(pv) then
+  if pv and S.bash and not R.bx.lvname(S, pv) then
     say(S, "wait: `" .. pv .. "': not a valid identifier")
     return 1
   end
@@ -505,7 +541,9 @@ B.wait = function(S, a)
     local en, ex
     if pv then en, ex = pv:match("^([%a_][%w_]*)%[(.*)%]$") end
     if en and id then
-      R.bx.assign(S, en, R.bx.aindex(S, en, ex, nil, true), false, tostring(id))
+      local literal = S.shopt.array_expand_once and (S.vars[R.bx.deref(S, en)] or {}).A
+      local key = literal and ex or R.bx.aindex(S, en, ex, nil, true)
+      R.bx.assign(S, en, key, false, tostring(id))
     elseif pv and id then
       R.bx.assign(S, pv, nil, false, tostring(id))
     elseif pv and not en then
@@ -525,8 +563,11 @@ B.wait = function(S, a)
       if not j then
         if S.bash and anyn then
           say(S, "wait: " .. x .. ": no such job")
-        elseif S.bash then
-          j = {msg = "wait: " .. (amb and at .. ": ambiguous job spec" or x .. ": no such job"), st = 127}
+        elseif S.bash or S.dialect == "sh" then
+          -- Keep the error in operand order so the last argument determines
+          -- the status. In sh a bad job spec differs from an unknown PID.
+          local why = amb and at .. ": ambiguous job spec" or x .. ": no such job"
+          j = {msg = "wait: " .. why, st = S.bash and 127 or 2}
         end
         st = 127
       end
@@ -588,7 +629,7 @@ B.wait = function(S, a)
       for _, j in ipairs(sel) do
         if j.gone then g[j.id] = j end
       end
-      for _, id in ipairs(S.bgst) do
+      for _, id in ipairs(S.bgsto) do
         local j = g[id]
         if j then
           if S.bash and S.opts.posix then S.bgst[j.id] = nil end
@@ -739,7 +780,7 @@ B.wait = function(S, a)
       end
     end
   end
-  S.bgst = nil
+  S.bgst, S.bgsto = nil, nil
   if keep then
     S.jcur = nil
     S.jprev = nil
@@ -813,7 +854,19 @@ B.jobs = function(S, a)
         say(S, "jobs: warning: " .. x .. ": job specification requires leading `%'")
         x = "%" .. x
       end
-      local j = R.jobspec(S, x, list, "jobs")
+      local j
+      if S.dialect == "sh" and x:match("^%d+$") then
+        -- A bare process ID (often $!) is distinct from a %job number.
+        local pid = tonumber(x)
+        for _, job in ipairs(list) do
+          if job.id == pid then
+            j = job
+            break
+          end
+        end
+      else
+        j = R.jobspec(S, x, list, "jobs")
+      end
       if j then
         sel[#sel + 1] = j
       else
@@ -877,6 +930,8 @@ local function jobcmd(S, a)
   end
   return j
 end
+-- (bash's, for sh too: dash has none, but a script that ends with a job it does not wait for needs a way to say so)
+B.disown = function(S, a) return R.need("disown").run(S, a, say) end
 B.fg = function(S, a)
   local j = jobcmd(S, a)
   if not j then return 1 end

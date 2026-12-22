@@ -26,6 +26,13 @@ function M.init(P, G)
     o.contextvars = o.contextvars or new()
     return o.contextvars
   end
+  -- Make c the context of the running task or thread and return the one it replaces (nil: none yet).
+  function P.swap_context(c)
+    local o = owner()
+    local old = o.contextvars
+    o.contextvars = c
+    return old
+  end
   G.Context.constructor = P.native(function(a,k)
     check(a,k,0)
     return new()

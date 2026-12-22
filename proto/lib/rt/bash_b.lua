@@ -14,6 +14,81 @@ local setopt = Options.setopt
 local SETO = Options.SETO
 local SHOPTSET = Options.SHOPTSET
 
+-- X.field1(S, out, k, v): R.fields(S, out, {{k, v}}) for one piece of kind 1 (an unquoted literal) or 2 (an
+-- unquoted expansion), without the tables where R.fields's own short cut would add v as it is
+function X.field1(S, out, k, v)
+  local ifs = S.vars.IFS
+  if v ~= "" and (k == 1 or ifs == nil or not ifs.n and (ifs.v == " \t\n" or ifs.v == nil))
+        and not find(v, k == 1 and "[%*%?%[]" or "[%s%*%?%[]") and not (S.shopt.extglob and find(v, "[+@!]%(")) then
+    out[#out + 1] = v
+    return out
+  end
+  if v == "[" and not find(R.getv(S, "IFS") or "", "[", 1, true) then
+    out[#out + 1] = v
+    return out
+  end
+  return R.fields(S, out, {{k, v}})
+end
+-- X.field1v(S, out, n): an unquoted plain $n as a command's argument
+function X.field1v(S, out, n)
+  local r = S.vars[n]
+  if r and type(r.v) == "string" and not r.n then return X.field1(S, out, 2, r.v) end
+  return R.fields(S, out, {X.argvar(S, n, nil, 2)})
+end
+-- In command arguments "$ref" can supply several fields when ref names
+-- array[@]. Braced references and scalar contexts still use the joined string.
+function X.argvar(S, n, out, tag)
+  local r = S.vars[n]
+  if r and r.v and not r.n then
+    if out then out[#out + 1] = r.v return end
+    return {tag, r.v}
+  end
+  local v = X.sv(S, n, false, true)
+  if out then
+    if type(v) == "table" then table.move(v, 1, #v, #out + 1, out)
+    else out[#out + 1] = v end
+  elseif type(v) == "table" then
+    return {tag == 3 and 4 or 5, v}
+  else
+    return {tag, v}
+  end
+end
+
+-- Run DEBUG before expanding any words. A finished coprocess loses its variables
+-- before those expansions, but only if DEBUG lets the command run.
+function X.startcmd(S, line, text)
+  S.line = line
+  if text and not S.trapping then S.bashcmd = text end
+  if text ~= false and S.dbg and X.debug(S) then return false end
+  if S.coprocs then X.coprocpoll(S) end
+  S.csubst = nil
+  return true
+end
+
+-- A literal argument list has no expansions that need to wait for DEBUG.
+function X.literalcmd(S, line, text, argv, neg)
+  if X.startcmd(S, line, text) then
+    return X.simple(S, argv, nil, nil, line, neg)
+  end
+end
+
+function X.casehead(S, line, text)
+  S.line = line
+  if S.dbg then X.debug(S, text) end
+  S.csubst = nil
+  if not S.trapping then S.bashcmd = text end
+  if S.opts.xtrace then X.xt(S, sub(text, 1, -2)) end
+end
+
+-- Assignment-only command without redirections.
+function X.assigncmd(S, f)
+  S.inasg = true
+  local ok, e = pcall(f, S)
+  S.inasg = nil
+  if not ok then error(e, 0) end
+  X.astatus(S)
+end
+
 -- The core precompiles bash_b alongside the parser. Compile each other group on first use.
 -- Register every name now so that builtin lookup and enumeration also see unloaded groups.
 -- Each module replaces its entries, so subsequent calls go directly to the functions.
@@ -37,7 +112,6 @@ defer("bash_traps", X, "trapview")
 defer("bash_command", BB, "source . eval return break continue times exit type command builtin unalias getopts caller")
 defer("bash_command", X, "noexempt mins checkdot")
 defer("bash_jobs", BB, "kill disown")
-defer("bash_jobs", R.bx, "disowned")
 defer("bash_complete", BB, "complete compopt compgen enable")
 defer("bash_complete", X, "cgnames")
 defer("bash_hash", BB, "hash")
@@ -46,7 +120,7 @@ defer("bash_history", BB, "history fc")
 defer("bash_history", X, "histjoin histlimit histtrim histpush histread histreplace histappend histcut histload histsave histexp histadd")
 defer("bash_help", BB, "help")
 defer("bash_test", BB, "test [")
-defer("bash_test", X, "rpat")
+defer("bash_test", X, "rpat condcmd")
 defer("bash_dirs", BB, "dirs pwd pushd popd wait umask")
 
 -- builtins whose assignment to a readonly variable fails them, not the line (see R.exec)
@@ -158,11 +232,16 @@ BB.cd = function(S, a, who)
     end
     return false
   end
-  if S.shopt.cdable_vars and a[i] and isname(a[i]) and (vp.stat(a[i]) or {}).type ~= "d" and not incdpath(a[i]) then
-    local v = R.get(S, a[i])
-    if v and v ~= "" and (vp.stat(v) or {}).type == "d" then
-      a[i] = v
-      cv = true
+  local zcd = S.zsh and X.Z.opt(S, "cdablevars")
+  local dir = a[i]
+  if (zcd or S.shopt.cdable_vars) and dir and (vp.stat(dir) or {}).type ~= "d" and not incdpath(dir) then
+    local name, rest = dir, ""
+    if zcd then name, rest = match(dir, "^([^/]+)(.*)$") end
+    local v = name and zcd and S.zdirs and S.zdirs[name]
+    if not v and name and isname(name) then v = R.get(S, name) end
+    if v and v ~= "" and (not zcd or sub(v, 1, 1) == "/") and (vp.stat(v .. rest) or {}).type == "d" then
+      a[i] = v .. rest
+      cv = not zcd
     end
   end
   local ok, r = pcall(B.cd, S, {"cd", phys and "-P" or "-L", "--", a[i]}, who)
@@ -215,7 +294,7 @@ Long options:\
 Shell options:\
 \t-ils or -c command or -O shopt_option\t\t(invocation only)\
 \t-abefhkmnptuvxBCEHPT or -o option\
-Not supported: restricted mode (-r, --restricted), --debug, --debugger, --dump-strings,\
+Restricted mode (-r, --restricted) is partial. Unsupported: --debug, --debugger, --dump-strings,\
 --dump-po-strings, --pretty-print and -D.\
 More help: bash -c \"help set\" lists the shell options, bash -c help the builtin commands.\
 docs/frontends/bash.md in the dialectsh source says what differs from GNU bash.\
@@ -239,6 +318,7 @@ local LONGOPT = {norc = 1, noprofile = 1, noediting = 1, login = 1, posix = 1, v
   version = 1, restricted = 1, dump = 1, debug = 1, debugger = 1, ["dump-po-strings"] = 1, ["dump-strings"] = 1, help = 1, ["pretty-print"] = 1}
 function X.args(S, argv)
   X.init(S)
+  if S.as_sh then setopt(S, "posix", true) end
   -- $BASH: the path this shell was started by
   local a0 = argv[0] or "bash"
   -- (as invoked: what the shell's own startup messages are told under)
@@ -288,11 +368,7 @@ function X.args(S, argv)
     if short and match(x, "^%-%-.") then
       return X.badopt("--", S)
     end
-    -- restricted mode is not there: refused, not run as an ordinary shell (+r: off, as it is)
-    if x == "--restricted" or match(x, "^%-[^-]") and find(x, "r", 2, true) then
-      vp.write(2, "bash: restricted mode (-r) is not supported by dialectsh\n")
-      return 2
-    end
+    if x == "--restricted" then x = "-r" end
     if x == "--norc" or x == "--noprofile" or x == "--noediting" or x == "--login" or x == "--posix" then
       if x == "--posix" then
         setopt(S, "posix", true)
@@ -361,7 +437,7 @@ function X.args(S, argv)
             S.wantinter = true
           end
         elseif c == "r" then
-          -- (+r: restricted mode stays off)
+          S.restricted = on
         elseif SETO[c] then
           setopt(S, SETO[c], on)
         else
@@ -402,6 +478,7 @@ function X.args(S, argv)
   if S.vars.POSIXLY_CORRECT and not S.opts.posix then
     setopt(S, "posix", true)
   end
+  if S.restricted then X.restrict(S) end
   X.importfns(S)
   if dashc then
     if not argv[i] then
@@ -503,8 +580,15 @@ local function sshrc(S)
   if S.inter or S.norc or S.loginsh or not S.script or S.sub then
     return
   end
-  if not (S.vars.SSH_CLIENT or S.vars.SSH2_CLIENT or vp.isnetconn(0)) then
-    return
+  if not (S.vars.SSH_CLIENT or S.vars.SSH2_CLIENT) then
+    if not vp.isnetconn(0) then
+      return
+    end
+    -- A sandbox can deny getpeername even for a pipe or a regular file.
+    local input = vp.stat("/proc/thread-self/fd/0")
+    if input and input.type ~= "s" then
+      return
+    end
   end
   if (tonumber(S.vars.SHLVL and S.vars.SHLVL.v) or 0) >= 2 then
     return
@@ -560,6 +644,7 @@ function X.logout(S)
   end
 end
 function X.main(S)
+  R.need("bash_locale").changed(S, "LC_ALL", true)
   if S.zsh then
     X.Z.setup(S)
   end
@@ -630,6 +715,7 @@ function X.main(S)
     end
   end
   -- the main shell catches and drops SIGQUIT in any mode (bash; its subshells and commands have it as it was)
+  if S.zsh and not S.sub and R.startign(S, 3) then S.traps[3] = "" end
   if not S.sub and not R.startign(S, 3) then
     S.qign = true
     vp.trapmask(3, true, false)
@@ -989,6 +1075,7 @@ function X.runfile(S)
     end
   else
     X.init(S)
+    if S.as_sh then setopt(S, "posix", true) end
     X.importfns(S)
     S.mainsrc = S.file
   end
@@ -1012,13 +1099,22 @@ function X.bashcmd(S, a)
   for i = 2, #a do
     argv[#argv + 1] = a[i]
   end
+  N.as_sh = a[1] == "sh"
   N.bargv = argv
-  local id = R.strand(N, R.worker'local S=... R.bx.newpid(S, S.bargv) local r=R.bx.args(S,S.bargv) if r then return r end S.bargv=nil return R.main(S)')
-  local st = R.waitfor(S, id)
-  if S.wsig then
-    X.sigreport(S, id, S.wsig, S.wcore, S.bashcmd or concat(a, " "))
+  local nested = N.vars.DSH_UNTRUSTED and R.need("nestedshell")
+  local own = nested and nested.asks(N)
+  local id = own and nested.start(S, a[1] == "sh" and "sh" or "bash", table.move(argv, 1, #argv, 2, {argv[0]}), {_ = S.cmdpath})
+  if own and not id then return 126 end
+  id = id or R.strand(N, R.worker'local S=... R.bx.newpid(S, S.bargv) local r=R.bx.args(S,S.bargv) if r then return r end S.bargv=nil return R.main(S)')
+  local function waited()
+    local st = R.waitfor(S, id)
+    if S.wsig then
+      X.sigreport(S, id, S.wsig, S.wcore, S.bashcmd or concat(a, " "))
+    end
+    return st
   end
-  return st
+  if own then return nested.wait(S, id, a, waited) end
+  return waited()
 end
 X.pscmd = R.need("bash_ps").pscmd
 return X

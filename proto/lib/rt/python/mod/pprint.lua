@@ -52,12 +52,41 @@ function M.init(P, G)
     lines[#lines+1]=literal(part)
     return prefix..table.concat(lines,"\n"..spaces(col))..suffix
   end
-  local function format(value,opts)
+  local expand=R.need("python/pprint_objects")(P,H)
+  local function format(value,opts,context,initial)
     local width,indent = opts.width or 80,opts.indent or 1
     if width == 0 or indent < 0 then P.fail("ValueError") end
     local active,recursive,readable = {},false,true
-    local function render(v,col,extra,level)
+    local printer=opts.printer
+    local custom=printer and P.special_raw(printer,"format")~=G.PrettyPrinter.namespace.format
+    local function override(v,level)
+      local seen=context and H.call(B.dict,context) or P.dict()
+      for obj in pairs(active) do P.set(seen,H.call(B.id,obj),1) end
+      local result=H.method(printer,"format",v,seen,opts.depth or N,level)
+      local text,ok,cycle=table.unpack(H.array(result))
+      if not P.truth(ok) then readable=false end
+      if P.truth(cycle) then recursive=true end
+      return text
+    end
+    local function render(v,col,extra,level,ordered)
+      if custom and level~=initial then
+        local text=override(v,level)
+        if not col or col+length(text)+extra<=width then return text end
+      end
       local t = P.kind(v)
+      if active[v] and t=="instance" then return "..." end
+      local constructor
+      if t=="instance" and v.storage then
+        local slot=P.special_raw(v,"__repr__")
+        if P.kind(slot)=="native" and slot.storage_repr then
+          local tag=P.kind(v.storage)
+          if tag=="set" or tag=="frozenset" then constructor=v.cls.name end
+          if constructor or tag=="list" or tag=="dict" or tag=="tuple" then
+            if v.storage.n==0 then return P.repr(v) end
+            v,t=v.storage,tag
+          end
+        end
+      end
       if t=="instance" and col then
         local collections=P.lookup(P.modules,"collections")
         if collections and collections~=N then
@@ -69,12 +98,18 @@ function M.init(P, G)
           end
         end
       end
-      local dict,tuple,set = t=="dict",t=="tuple",t=="set"
+      local dict,tuple,set = t=="dict",t=="tuple",t=="set" or t=="frozenset"
       if not dict and not tuple and not set and t ~= "list" then
         if P.truth(H.optional(opts.underscore_numbers,false)) and P.typeof(v)==B.int then
           return H.call(B.format,v,"_")
         end
         local text = P.repr(v)
+        if t=="instance" and col and col+extra+length(text)>width then
+          active[v]=true
+          local result=expand(v,col,extra,level,render)
+          active[v]=nil
+          if result then return result end
+        end
         if (t=="bytes" or t=="bytearray") and col and col+extra+#text>width then
           local raw=P.buffer(v)
           if #raw>4 then return wrap_bytes(raw,t=="bytearray",col,extra,width) end
@@ -83,17 +118,28 @@ function M.init(P, G)
         if t == "string" and col and col+extra+length(text)>width then return wrap(v,col,extra,width) end
         return text
       end
-      if active[v] then
+      if active[v] or context and P.has(context,H.call(B.id,v)) then
         recursive,readable=true,false
         return "<Recursion on "..t.." with id="..P.show(H.call(B.id,v))..">" end
       if v.n == 0 then return P.repr(v) end
       local left,right = "{","}"
+      if set then
+        local text=P.repr(v)
+        if constructor then
+          if t=="frozenset" then text=text:sub(11,-2) end
+          text=constructor.."("..text..")"
+        end
+        if not col or col+extra+length(text)<=width then return text end
+        if constructor or t=="frozenset" then
+          left,right=(constructor or t).."({","})"
+        end
+      end
       if tuple then left,right = "(",v.n == 1 and ",)" or ")"
       elseif t == "list" then left,right = "[","]" end
       if opts.depth and opts.depth ~= N and level >= opts.depth then return left.."..."..right end
       active[v] = true
       local items = H.array(v)
-      if (dict and H.enabled(opts.sort_dicts)) or set then
+      if (dict and not ordered and H.enabled(opts.sort_dicts)) or set then
         local ok,result = pcall(H.call,B.sorted,P.list(items))
         if ok then items = result.data
         elseif P.is_exception(result) and P.matches(result,B.TypeError) then
@@ -108,7 +154,7 @@ function M.init(P, G)
       for i,x in ipairs(items) do
         local label = ""
         if dict then
-          label = P.repr(x)..": "
+          label = (custom and override(x,level+1) or P.repr(x))..": "
           x = P.get(v,x)
         end
         labels[i],values[i] = label,x
@@ -116,7 +162,7 @@ function M.init(P, G)
       end
       local text = left..table.concat(parts,", ")..right
       if col and col+extra+length(text)>width then
-        local start = col+indent
+        local start = col+indent+length(left)-1
         local compact=not dict and not set and P.truth(opts.compact or false)
         local lines={}
         for i,x in ipairs(values) do
@@ -134,7 +180,7 @@ function M.init(P, G)
       active[v] = nil
       return text
     end
-    local text=render(value,0,0,0)
+    local text=render(value,0,0,initial or 0)
     return text,readable,recursive
   end
   local function options(a,k,printer,stream)
@@ -185,8 +231,15 @@ function M.init(P, G)
   G.PrettyPrinter = H.class("PrettyPrinter",{
     __init__=nativeMethod(function(a,k)
       a[1].opts = options(a,k,true,false)
+      a[1].opts.printer=a[1]
       a[1].opts.object=nil
       return N
+    end),
+    format=nativeMethod(function(a,k)
+      checkPositional(P,a,k,5)
+      local opts={width=math.maxinteger,depth=a[4],printer=a[1],
+        sort_dicts=a[1].opts.sort_dicts,underscore_numbers=a[1].opts.underscore_numbers}
+      return P.tuple({format(a[2],opts,a[3],P.index(a[5]))})
     end),
     isrecursive=nativeMethod(function(a) return inspect("isrecursive",a[2]) end),
     isreadable=nativeMethod(function(a) return inspect("isreadable",a[2]) end),

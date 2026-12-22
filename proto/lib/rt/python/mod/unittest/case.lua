@@ -2,6 +2,7 @@
 -- Python imports unittest.case for test APIs from unittest and the outcome state used during a run.
 local M = {}
 function M.init(P, G)
+  G.DIFF_OMITTED="\nDiff is %s characters long. Set self.maxDiff to None to see it."
   local bindOptions = R.need("python/testargs")(P)
   local H = R.need("python/stdlib")(P)
   local U = P.import_module("unittest",0)
@@ -17,7 +18,8 @@ function M.init(P, G)
     local opts = bindOptions(a,k,"self result",1)
     local state = a[1].attrs
     state.result = H.optional(opts.result,P.none)
-    state.success,state.expectingFailure,state.expectedFailure = true,false,P.none
+    P.write_attribute(a[1],"success",true)
+    state.expectingFailure,state.expectedFailure = false,P.none
     state.result_supports_subtests = H.call(P.builtins.hasattr,state.result,"addSubTest")
     return P.none
   end)

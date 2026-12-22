@@ -1,0 +1,9 @@
+42 True
+[42]
+err x
+True True True
+invalid
+slept True False
+[7]
+[7, ValueError('x')]
+soon

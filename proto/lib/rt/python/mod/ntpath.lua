@@ -84,7 +84,7 @@ function M.init(P, G)
       end
       if drive~="" then d = drive end
     end
-    if d~="" and d:sub(-1)~=":" and r=="" and t~="" then r = "\\" end
+    if d~="" and not d:find("[:\\/]$") and r=="" and t~="" then r = "\\" end
     return H.wrap(d..r..t,b)
   end)
 end

@@ -1,0 +1,2 @@
+['yes\\']
+new-line character seen in unquoted field - do you need to open the file with newline=''?

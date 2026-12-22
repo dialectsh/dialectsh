@@ -216,7 +216,7 @@ After `open --raw stock.csv | into string` or `open stock.csv | get tag | str jo
 ## Measured
 
 nu-conformance, a community test suite for the nu language (not a Nushell project), run unmodified at its nu 0.117
-level: 1,441 of 1,441 tests pass (measured 2026-12-13, development build of the 0.1 code, openSUSE Tumbleweed host).
+level: 1,441 of 1,441 tests pass (0.1.2 release build, openSUSE Tumbleweed host).
 
 The suite tests the language: parsing, types, operators and errors. It is not a measure of how many real nu
 scripts run, and many of nu's commands are not built.

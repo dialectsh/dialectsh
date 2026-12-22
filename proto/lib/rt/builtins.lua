@@ -42,6 +42,15 @@ B["."] = function(S, a)
         break
       end
     end
+    -- Only the source extension falls back to the current directory.
+    if not hit and a[1] == "source" and S.dialect == "sh" then
+      if not S.opts.posix and vp.access(p, "r") and (vp.stat(p) or {}).type == "f" then
+        hit = p
+      else
+        say(S, "source: " .. p .. ": not found")
+        return 127
+      end
+    end
     if not hit then R.die(S, ".: " .. p .. ": not found", 2) end
     p = hit
   end
@@ -51,9 +60,10 @@ B["."] = function(S, a)
     return 0
   end
   -- (a directory: nothing read, as dash)
-  local t, e = R.source(S, p)
+  local t, e, _, no = R.source(S, p)
   if not t then
     say(S, p .. ": " .. tostring(e))
+    if a[1] == "source" and S.dialect == "sh" then return no == 2 and 127 or 1 end
     error({k = "exit", n = 2, err = true}, 0)
   end
   local l = S.loops
@@ -72,9 +82,9 @@ B["."] = function(S, a)
   end
   return S.st
 end
-local function nn(S, a, d)
+local function nn(S, a, d, limit)
   local x = a and math.tointeger(tonumber(a))
-  if a and (not x or x < 0 or not a:match("^%d+$")) then
+  if a and (not x or x < 0 or (limit and x > limit) or not a:match("^%d+$")) then
     say(S, "Illegal number: " .. a)
     error({k = "exit", n = 2, err = true}, 0)
   end
@@ -103,7 +113,9 @@ end
 -- (return or exit with no number in a trap's own commands: the status before the trap)
 B["return"] = function(S, a)
   local ts = S.trapst
-  throw("ret", nn(S, a[2], ts and ts[2] == S.depth and ts[1] or S.st) & 255)
+  -- Preserve the function status within sh. Only process exit truncates it.
+  local n = nn(S, a[2], ts and ts[2] == S.depth and ts[1] or S.st, S.dialect == "sh" and 2147483647)
+  throw("ret", S.dialect == "sh" and n or (n & 255))
 end
 -- an interactive shell's exit (or end of input) with a job stopped: said once, and the shell goes on; the exit that
 -- follows it (the next command, as bash's and dash's) ends the shell. S.jobwarn: 2 when said, 1 for the next command
@@ -124,6 +136,12 @@ function R.stoppedjobs(S, pre, eof)
 end
 function R.jobwarnstep(S) S.jobwarn = S.jobwarn == 2 and 1 or nil end
 B.exit = function(S, a)
+  -- A signal received before exit can still be queued for delivery to
+  -- this strand. Give its trap the same chance to run as in bash.
+  if S.dialect == "sh" and not S.intrap and not S.trapping then
+    vp.settle()
+    R.checksig(S)
+  end
   local ts = S.trapst
   if S.prompt and S.dialect == "sh" and R.stoppedjobs(S) then return 0 end
   throw("exit", nn(S, a[2], S.intrap or ts and ts[2] == S.depth and ts[1] or S.st) & 255)
@@ -210,7 +228,7 @@ B.exec = function(S, a)
 end
 -- bash names a directory with control characters in $'...' form
 local function cdq(d)
-  if d:find("[%c\127]") then return R.bx.quote(d) end
+  if R.bx.needc(d) then return R.bx.quote(d) end
   return d
 end
 -- (bash: a CDPATH candidate is looked at by its logical name, its .. taken off the text, unless -P)
@@ -287,12 +305,16 @@ B.cd = function(S, a, who)
       say(S, (who or "cd") .. ": OLDPWD not set")
       return S.bash and 1 or 2
     end
-    sh = S.bash and d or true
+    sh = not S.zsh and (S.bash and d or true)
   end
   -- (CDPATH: an empty entry is the working directory, and a directory found there is not printed)
   -- (bash: a directory there it cannot enter is passed over for the next)
   if d:sub(1, 1) ~= "/" and not d:match("^%.%.?/") and d ~= "." and d ~= ".." then
     local cp = R.get(S, "CDPATH")
+    if S.zsh and cp then
+      local entries = ":" .. cp .. ":"
+      if not entries:find(":.:", 1, true) and not entries:find("::", 1, true) then cp = ":" .. cp end
+    end
     if cp then
       for p in (cp .. ":"):gmatch("([^:]*):") do
         if p == "" then
@@ -306,7 +328,7 @@ B.cd = function(S, a, who)
           -- is the directory then entered, under -P the name it was found by)
           if cddir(S, lc) and (lc == c or cdprefok(c)) or S.bash and not S.opts.posix and lc ~= c and cddir(S, c) then
             d = c
-            sh = phys and S.bash and lc or true
+            sh = not S.zsh and (phys and S.bash and lc or true)
             break
           end
         end
@@ -461,8 +483,25 @@ B.cd = function(S, a, who)
   end
   -- (bash shows the name it went by: OLDPWD as it was, a CDPATH directory without its .., not the physical one)
   S.cwd = t
+  -- A search that crossed a relative directory can have a new winner
+  -- after cd, even if the cached executable was an absolute path.
+  local cache = S.owncache
+  if cache and cache.relative then
+    for name, entry in pairs(cache.t) do
+      if entry.relative then cache.t[name] = nil end
+    end
+    cache.relative = nil
+  end
   R.set(S, "PWD", t)
-  if sh and t then R.out((type(sh) == "string" and sh or t) .. "\n") end
+  if sh and t then
+    -- In interactive sh the destination is a courtesy announcement.
+    -- Losing it must not make a successful directory change look undone.
+    if S.inter and S.dialect == "sh" then
+      vp.write(1, t .. "\n")
+    else
+      R.out(t .. "\n")
+    end
+  end
   return st
 end
 B.pwd = function(S, a)
@@ -478,8 +517,12 @@ B.pwd = function(S, a)
   return 0
 end
 B.echo = function(S, a)
-  local i, n, escapes, extended = 2, false, true, false
-  while a[i] and a[i]:match("^%-[neE]+$") do
+  -- In explicit POSIX mode keep the traditional -n form and pass other
+  -- arguments through literally, including -e and backslashes.
+  local literal = S.dialect == "sh" and S.opts.posix
+  local i, n, escapes, extended = 2, false, not literal, false
+  if literal and a[2] == "-n" then i, n = 3, true end
+  while not literal and a[i] and a[i]:match("^%-[neE]+$") do
     for flag in a[i]:sub(2):gmatch(".") do
       if flag == "n" then
         n = true
@@ -502,7 +545,12 @@ B.echo = function(S, a)
   return ok and 0 or 1
 end
 local bs = {a = "\a", b = "\b", f = "\f", n = "\n", r = "\r", t = "\t", v = "\v", ["\\"] = "\\"}
+local function codepoint(n)
+  if n < 0 or n > 0x10ffff or n >= 0xd800 and n <= 0xdfff then n = 0xfffd end
+  return utf8.char(n)
+end
 function R.bslash(t, mode)
+  local stop
   local o, i = {}, 1
   while i <= #t do
     local c = t:sub(i, i)
@@ -514,15 +562,21 @@ function R.bslash(t, mode)
       if bs[d] then
         o[#o + 1] = bs[d]
         i = i + 2
-      elseif mode == "echo" and d == "e" then
+      elseif (mode == "echo" or mode == "print" or mode == "printf") and d == "e" then
         o[#o + 1] = "\27"
         i = i + 2
-      elseif mode == "echo" and d == "x" and t:match("^%x", i + 2) then
+      elseif (mode == "echo" or mode == "print") and d == "x" and t:match("^%x", i + 2) then
         local hex = t:match("^%x%x?", i + 2)
         o[#o + 1] = string.char(tonumber(hex, 16))
         i = i + 2 + #hex
+      elseif mode == "print" and (d == "u" or d == "U") and t:match("^%x", i + 2) then
+        local hex = t:sub(i + 2, i + (d == "u" and 5 or 9)):match("^%x+")
+        o[#o + 1] = codepoint(tonumber(hex, 16))
+        i = i + 2 + #hex
       elseif d == "c" then
-        return concat(o), true
+        if mode ~= "print" then return concat(o), true end
+        i = i + 2
+        stop = true
       elseif d == "0" then
         local n = t:match("^[0-7]?[0-7]?[0-7]?", i + 2)
         o[#o + 1] = string.char((tonumber(n, 8) or 0) & 255)
@@ -537,7 +591,70 @@ function R.bslash(t, mode)
       end
     end
   end
-  return concat(o)
+  return concat(o), stop
+end
+
+-- Korn shell print. Unlike echo, -r passes its arguments literally and
+-- backslash-c suppresses only the final newline.
+function R.shprint(S, a)
+  local i, raw, newline, fd, codes = 2, false, true, 1, false
+  while a[i] and a[i]:match("^%-.") do
+    local opts = a[i]
+    i = i + 1
+    if opts == "--" then break end
+    for j = 2, #opts do
+      local c = opts:sub(j, j)
+      if c == "n" then
+        newline = false
+      elseif c == "A" then
+        codes = true
+      elseif c == "r" then
+        raw = true
+      elseif c == "u" then
+        local dest = opts:sub(j + 1)
+        if dest == "" then
+          dest = a[i]
+          i = i + 1
+        end
+        fd = dest and dest:match("^%d+$") and tonumber(dest)
+        if not fd or fd >= 512 then
+          say(S, "print: invalid file descriptor")
+          return 2
+        end
+        break
+      else
+        say(S, "print: invalid option -" .. c)
+        return 2
+      end
+    end
+  end
+  local text
+  if codes then
+    local bytes, mb = {}, R.bx.ismb(S)
+    for j = i, #a do
+      local arg = a[j]
+      local n
+      if arg:match("^[+-]?%d+$") or arg:match("^[+-]?0[xX]%x+$") or arg:match("^[+-]?%d+#[%w@_]+$") then
+        n = R.arith(S, arg, 0, true)
+      end
+      if not n then
+        say(S, "print: invalid character code: " .. arg)
+        return 2
+      end
+      bytes[#bytes + 1] = mb and codepoint(n) or string.char(n & 255)
+    end
+    text = concat(bytes)
+  else
+    text = concat(a, " ", i)
+  end
+  if not codes and not raw and text:find("\\", 1, true) then
+    local stop
+    text, stop = R.bslash(text, "print")
+    if stop then newline = false end
+  end
+  local ok, e, no = vp.write(fd, newline and text .. "\n" or text)
+  if not ok and R.wtold(S, no) then say(S, "print: write error: " .. tostring(e)) end
+  return ok and 0 or 1
 end
 B.printf = function(S, a)
   local f = a[2]
@@ -644,7 +761,7 @@ B.printf = function(S, a)
           i = i + 1 + #oct
         else
           local d = f:sub(i + 1, i + 1)
-          out[#out + 1] = bs[d] or (d == '"' and '"') or (d == "'" and "'") or ("\\" .. d)
+          out[#out + 1] = bs[d] or (d == "e" and "\27") or (d == '"' and '"') or (d == "'" and "'") or ("\\" .. d)
           i = i + 2
         end
       elseif c ~= "%" then
@@ -673,6 +790,12 @@ B.printf = function(S, a)
           if p == ".*" then
             p = "." .. num(a[ai])
             ai = ai + 1
+          end
+          -- (a width or precision past INT_MAX: C's printf fails with EOVERFLOW, and bash says so; it was a Lua error)
+          if (tonumber(w) or 0) > 2147483647 or (tonumber(p:sub(2)) or 0) > 2147483647 then
+            say(S, "printf: Value too large for defined data type")
+            st, stop = 1, true
+            break
           end
           local x = a[ai]
           ai = ai + 1
@@ -785,7 +908,7 @@ B["local"] = function(S, a)
     if fr[n] == nil then
       fr[n] = S.vars[n] or false
       local o = S.vars[n]
-      S.vars[n] = {x = o and o.x}
+      S.vars[n] = {x = o and o.x, v = o and o.v, ro = o and o.ro}
     end
     if v then R.set(S, n, v) end
   end
@@ -804,8 +927,11 @@ B.unset = function(S, a)
     m = opt:sub(-1)
   end
   for j = i, #a do
+    local name, sub = a[j]:match("^([%a_][%w_]*)%[(.+)%]$")
     if m == "f" then
       S.funcs[a[j]] = nil
+    elseif name and S.dialect == "sh" then
+      R.sharrays.unset(S, name, sub)
     else
       if S.dialect == "sh" and not a[j]:match("^[%a_][%w_]*$") then
         R.die(S, "unset: " .. a[j] .. ": bad variable name")
@@ -813,10 +939,27 @@ B.unset = function(S, a)
       local v = S.vars[a[j]]
       if v and v.ro then
         say(S, "unset: " .. a[j] .. ": is read only")
-        error({k = "exit", n = 1, err = true}, 0)
+        error({k = "exit", n = 2, err = true}, 0)
       end
-      S.vars[a[j]] = nil
-      if a[j] == "PATH" then S.owncache = nil end
+      -- Removing a function's typeset binding exposes the next enclosing
+      -- variable. Ordinary local keeps its scope until the function returns.
+      local n = a[j]
+      S.vars[n] = nil
+      if v and v.typesetlocal then
+        for depth = #S.frames, 1, -1 do
+          local frame = S.frames[depth]
+          if frame[n] ~= nil then
+            S.vars[n] = frame[n] or nil
+            frame[n] = nil
+            break
+          end
+        end
+      end
+      if n == "LINENO" and S.dialect == "sh" then
+        S.undyn = S.undyn or {}
+        S.undyn.LINENO = true
+      end
+      if n == "PATH" then S.owncache = nil end
     end
   end
   return 0
@@ -832,7 +975,7 @@ B.shift = function(S, a)
 end
 local optc = {
   e = "errexit", u = "nounset", f = "noglob", x = "xtrace", n = "noexec", a = "allexport", C = "noclobber",
-  v = "verbose", b = "notify", m = "monitor", h = "hashall"
+  E = "errtrace", v = "verbose", b = "notify", m = "monitor", h = "hashall"
 }
 -- the names set -o takes in sh: dash's and bash's (a bash script run as sh keeps working), and the ones above
 local SHOPTN = {}
@@ -843,22 +986,38 @@ for n in ("pipefail ignoreeof interactive stdin vi emacs nolog debug posix brace
 end
 for _, v in pairs(optc) do SHOPTN[v] = true end
 function R.quote(s) return "'" .. s:gsub("'", "'\\''") .. "'" end
+local function setargs(S, a, i)
+  S.pos = table.move(a, i, #a, 1, {})
+  -- The next implicit getopts starts on the new vector. Leave OPTIND
+  -- visible until then, and preserve scans over explicit arguments.
+  local go = S.dialect == "sh" and S.vars.OPTIND and S.vars.OPTIND.go
+  if go and type(go.src) == "table" then go.restart = S.pos end
+end
 B.set = function(S, a)
   if #a == 1 then
     local k = {}
     for n in pairs(S.vars) do k[#k + 1] = n end
+    if S.dialect == "sh" and not S.vars.PIPESTATUS then k[#k + 1] = "PIPESTATUS" end
     table.sort(k)
     for _, n in ipairs(k) do
-      if S.vars[n].v then R.out(n .. "=" .. R.quote(S.vars[n].v) .. "\n") end
+      -- Escape carriage returns and other terminal controls. Preserve ordinary
+      -- quoted newlines in the traditional sh listing.
+      local value = S.vars[n] and S.vars[n].v
+      if S.dialect == "sh" and (not S.vars[n] or S.vars[n].items) then
+        R.sharrays.list(S, n)
+      elseif value then
+        local quoted = S.dialect == "sh" and value:find("[\1-\8\11-\31\127]") and R.bx.quote(value) or R.quote(value)
+        R.out(n .. "=" .. quoted .. "\n")
+      end
     end
     return 0
   end
-  local i = 2
+  local i, sortargs = 2, false
   while a[i] do
     local x = a[i]
     if x == "--" then
-      S.pos = table.move(a, i + 1, #a, 1, {})
-      return 0
+      i = i + 1
+      break
     elseif x == "-" then
       S.opts.xtrace = nil
       S.opts.verbose = nil
@@ -871,17 +1030,21 @@ B.set = function(S, a)
     local s, fl = x:match("^([-+])(.+)$")
     if not s then break end
     local on = s == "-"
-    for c in fl:gmatch(".") do
+    for pos, c in fl:gmatch("()(.)") do
       if c == "o" then
         local n = a[i + 1]
         if not n then
           local k = {}
           for name in pairs(SHOPTN) do k[#k + 1] = name end
+          if S.opts.utf8 ~= nil then k[#k + 1] = "utf8" end
           table.sort(k)
           for _, v in ipairs(k) do
             R.out(on and string.format("%-16s%s\n", v, S.opts[v] and "on" or "off")
               or ("set " .. (S.opts[v] and "-o " or "+o ") .. v .. "\n"))
           end
+        elseif S.dialect == "sh" and n == "utf8" then
+          i = i + 1
+          S.opts.utf8 = on
         else
           i = i + 1
           if not S.bash and not SHOPTN[n] then
@@ -890,6 +1053,20 @@ B.set = function(S, a)
           end
           S.opts[n] = on or nil
         end
+      elseif c == "s" and S.dialect == "sh" then
+        sortargs = on
+      elseif c == "A" and S.dialect == "sh" and pos == #fl then
+        -- The name ends option parsing. A following -- is optional,
+        -- and the values can themselves begin with a dash.
+        local start = a[i + 2] == "--" and i + 3 or i + 2
+        local values = table.move(a, start, #a, 1, {})
+        if sortargs then table.sort(values) end
+        R.sharrays.assign(S, a[i + 1], values, false, s .. "A")
+        return 0
+      elseif c == "U" and S.dialect == "sh" then
+        -- An explicit +U must override even a UTF-8 locale. Absence of
+        -- the option leaves character handling under LC_CTYPE control.
+        S.opts.utf8 = on
       elseif optc[c] then
         S.opts[optc[c]] = on or nil
       else
@@ -900,6 +1077,9 @@ B.set = function(S, a)
     i = i + 1
     ::nextoption::
   end
-  if i <= #a then S.pos = table.move(a, i, #a, 1, {}) end
+  if i <= #a or a[i - 1] == "--" then
+    setargs(S, a, i)
+    if sortargs then table.sort(S.pos) end
+  end
   return 0
 end

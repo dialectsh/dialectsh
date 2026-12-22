@@ -1,0 +1,3 @@
+{'args': typing.Unpack[tuple[int, str]]}
+{'x': <class 'int'>, 'y': <class 'str'>}
+nested qualifier

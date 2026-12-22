@@ -8,6 +8,8 @@ function M.init(P, G)
       local dumps=P.attr(P.import_module("json",0),"dumps")
       return P.call(dumps,a,{{"ensure_ascii",name=="encode_basestring_ascii"}})
     end)
+    G[name].function_name=name
+    G[name].function_module="json.encoder"
   end
 end
 return M

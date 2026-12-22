@@ -50,6 +50,7 @@ True" "" --dialect python "$P/smoke/state_arguments.py"
   check emit-error 0 "'next\n'" "" --dialect python "$P/smoke/r4_17.py"
   check archive-arguments 0 "True
 True" "" --dialect python "$P/smoke/archive_arguments.py"
+  check tar-safe-default 0 "$(cat "$P/smoke/tar_safe_default.out")" "" --dialect python "$P/smoke/tar_safe_default.py"
 )
 # Run as a real script. The differential exec wrapper retains its globals.
 check generator-shutdown 0 "$(cat "$P/smoke/generator_shutdown.out")" "" --dialect python "$P/smoke/generator_shutdown.py"
@@ -91,6 +92,12 @@ extdir="$P/../../lib/rt/python/ext"
 disabled=$(dirname "$(readlink -f "$D")")/no-pyext
 for f in "$P"/mod/*.py; do
   base=${f##*/}
+  if [ "${DSH_SKIP_SOCKETS:-0}" = 1 ]; then
+    case $base in
+      http_loopback.py|logging_handlers_net.py|socket_dgram.py|socket_listen.py|socket_wake.py|socketserver_*.py)
+        echo "skip mod-${base%.py}: sockets unavailable"; continue;;
+    esac
+  fi
   if [ -f "$disabled" ] && [ -f "$extdir/${base%%_*}.lua" ]; then continue; fi
   check "mod-$(basename "$f" .py)" 0 "$(cat "${f%.py}.out")" "" --dialect python "$f"
 done
@@ -341,15 +348,15 @@ True ['"'"'C'"'"', '"'"'B'"'"', '"'"'A'"'"', '"'"'object'"'"']' '' --dialect pyt
 check script-spec 0 'None True' '' --dialect python -c 'print(__spec__, "__spec__" in globals())'
 check trace 1 'cleanup' 'line 5, in fail' --dialect python "$P/edge/uncaught_frames.py"
 check untrusted 2 '' 'cannot run untrusted' --untrusted --dialect python -c 'print(1)'
-check untrusted3 2 '' 'cannot run untrusted' --untrusted=3 --dialect python -c 'print(1)'
+check untrusted3-removed 2 '' 'was removed after 0.1.1' --untrusted=3 --dialect python -c 'print(1)'
 check untrusted2 2 '' 'cannot run untrusted' --untrusted=2 --dialect python -c 'print(1)'
-(export DSH_UNTRUSTED=3; check untrusted-env 2 '' 'cannot run untrusted' --dialect python -c 'print(1)')
-check untrusted-file 2 '' 'cannot run untrusted' --untrusted=3 --dialect python "$P/language/bigint.py"
+(export DSH_UNTRUSTED=1; check untrusted-env 2 '' 'cannot run untrusted' --dialect python -c 'print(1)')
+check untrusted-file 2 '' 'cannot run untrusted' --untrusted --dialect python "$P/language/bigint.py"
 # the frontend's own name, beside the real binary (a development build makes it)
 V=$("$D" --dialect lua -c 'io.write(R.VERSION)')
 D0=$D D=$(dirname "$(readlink -f "$D0")")/dialectsh-python
 check own-name 0 '42' '' -c 'print(6 * 7)'
-check own-name-untrusted 2 '' 'cannot run untrusted' --untrusted=3 -c 'print(1)'
+check own-name-untrusted 2 '' 'cannot run untrusted' --untrusted -c 'print(1)'
 check version 0 "dialectsh $V (Python 3.13 subset, experimental)" '' --version
 D=$D0
 # Separate compiler invocations on the same VM must not share interpreter state.
@@ -452,11 +459,11 @@ check async-yield-from 1 '' 'inside async function' --dialect python -c 'async d
 check async-return 1 '' 'return with value in async generator' --dialect python -c 'async def f():
     return 0
     yield'
-# Deep trees are a syntax error before the recursive passes run (no Lua stack overflow, no quadratic memory).
-check deep-chain 0 'SyntaxError ok' '' --dialect python -c 'try: compile("1" + "+1" * 5000, "s", "eval")
-except SyntaxError: print("SyntaxError", eval("1" + "+1" * 2000) == 2001 and "ok")'
-check deep-unary 0 'SyntaxError' '' --dialect python -c 'try: compile("-" * 100000 + "1", "s", "eval")
-except SyntaxError: print("SyntaxError")'
+# Bound trees before recursive passes. CPython also raises RecursionError on this long chain.
+check deep-chain 0 'RecursionError ok' '' --dialect python -c 'try: compile("1" + "+1" * 20000, "s", "eval")
+except RecursionError: print("RecursionError", eval("1" + "+1" * 2000) == 2001 and "ok")'
+check deep-unary 0 'MemoryError' '' --dialect python -c 'try: compile("-" * 100000 + "1", "s", "eval")
+except MemoryError: print("MemoryError")'
 check deep-lambdas 0 'SyntaxError 1' '' --dialect python -c 'try: compile("lambda:" * 1001 + "1", "s", "eval")
 except SyntaxError: print("SyntaxError", eval("lambda:" * 50 + "1") is not None and 1)'
 # Lua's own stack limits (a deep repr, generators nested by yield from) reach Python handlers as RecursionError.

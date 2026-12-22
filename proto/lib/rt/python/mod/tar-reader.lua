@@ -21,6 +21,7 @@ return function(P,G,H,limits)
       return n
     end
     local text=block:sub(start,start+len-1):match("^[^%z]*")
+    if text:match("^%s*$") then return 0 end
     local n=tonumber(text,8)
     if not n or n<0 then bad() end
     return n
@@ -38,7 +39,7 @@ return function(P,G,H,limits)
     local checksum=readNumber(block,149,8)
     if sum~=checksum and signed~=checksum then bad() end
   end
-  local function readPax(payload,pax,map,global,kind)
+  local function readPax(payload,pax,map,global,kind,decode)
     local pos=1
     while pos<=#payload do
       local len=tonumber(payload:match("^(%d+) ",pos))
@@ -48,6 +49,9 @@ return function(P,G,H,limits)
       if key=="GNU.sparse.offset" or key=="GNU.sparse.numbytes" then
         if not val:match("^%d+$") then bad() end
         map[#map+1]=tonumber(val)
+      end
+      if key=="path" or key=="linkpath" or key=="uname" or key=="gname" then
+        if pax.hdrcharset=="BINARY" or not utf8.len(val) then val=decode(val) end
       end
       if kind=="g" then global[key]=val end
       pax[key]=val
@@ -68,37 +72,39 @@ return function(P,G,H,limits)
   end
 
   local function buildMember(archive,header)
-    local data,encoding=archive.data,archive.encoding
+    local data,decode=archive.data,archive.decode
     local block,name,kind,size=header.block,header.name,header.kind,header.size
     local pax,map,i=header.pax,header.map,header.index
     if block:sub(258,265)==POSIX_MAGIC then
       local prefix=block:sub(346,500):match("^[^%z]*")
-      if prefix~="" then name=prefix.."/"..name end
+      if prefix~="" then name=decode(prefix).."/"..name end
     end
     if pax.size then
       size=tonumber(pax.size)
       if math.type(size)~="integer" or size<0 or size>#data-i-(BLOCK_SIZE - 1) then bad() end
     end
-    if pax.path and not utf8.len(pax.path) then pax.path=P.codec.decode(pax.path,encoding or "utf-8","surrogateescape") end
     name=pax["GNU.sparse.name"] or pax.path or name
-    local link=pax.linkpath or block:sub(158,257):match("^[^%z]*")
+    local link=pax.linkpath or decode(block:sub(158,257):match("^[^%z]*"))
     if pax["GNU.sparse.size"] or pax["GNU.sparse.realsize"] then kind="S" end
+    if kind=="\0" and name:sub(-1)=="/" then kind="5" end
     if kind=="5" then name=name:gsub("/+$","") end
     local obj=H.call(G.TarInfo,name)
     local o=obj.attrs
     o.size,o.type=size,P.bytes(kind)
     o.mode,o.uid,o.gid,o.mtime=readNumber(block,101,8),readNumber(block,109,8),readNumber(block,117,8),readNumber(block,137,12)
+    o.chksum=readNumber(block,149,8)
     o.linkname=link
     if kind=="3" or kind=="4" then
       o.devmajor,o.devminor=readNumber(block,330,8),readNumber(block,338,8)
     end
-    o.uname=block:sub(266,297):match("^[^%z]*")
-    o.gname=block:sub(298,329):match("^[^%z]*")
+    o.uname=decode(block:sub(266,297):match("^[^%z]*"))
+    o.gname=decode(block:sub(298,329):match("^[^%z]*"))
     for key,value in pairs(pax) do
       P.set(o.pax_headers,key,value)
       if key=="uid" or key=="gid" or key=="mtime" then o[key]=tonumber(value) or 0
       elseif key=="uname" or key=="gname" then o[key]=value end
     end
+    if header.only then return obj end
     o.offset,o.offset_data=header.offset,i+(BLOCK_SIZE - 1)
     if kind:match("^[1-6]$") then size=0 end
     local nextOffset=i+(BLOCK_SIZE - 1)+size+(-size)%BLOCK_SIZE
@@ -114,46 +120,82 @@ return function(P,G,H,limits)
     return obj,size
   end
 
+  limits.info.frombuf=P.native(function(a,k)
+    local v=H.bind(a,k,{"buf","encoding","errors"})
+    if v.buf==nil or v.encoding==nil or v.errors==nil then P.fail("TypeError") end
+    local block=P.buffer(v.buf)
+    if #block==0 then raiseConstructed(P,H,G.EmptyHeaderError,"empty header") end
+    if #block~=BLOCK_SIZE then raiseConstructed(P,H,G.TruncatedHeaderError,"truncated header") end
+    if block==("\0"):rep(BLOCK_SIZE) then raiseConstructed(P,H,G.EOFHeaderError,"end of file header") end
+    local function decode(raw) return P.codec.decode(raw,v.encoding,v.errors) end
+    local ok,result=pcall(function()
+      checkChecksum(block)
+      return buildMember({decode=decode},{
+        only=true, block=block, name=decode(block:sub(1,100):match("^[^%z]*")),
+        kind=block:sub(157,157), size=readNumber(block,125,12), pax={},
+      })
+    end)
+    if ok then return result end
+    if P.matches(result,G.ReadError) then raiseConstructed(P,H,G.InvalidHeaderError,"invalid header") end
+    error(result,0)
+  end)
+
+  local function checkedSize(block)
+    checkChecksum(block)
+    local size=readNumber(block,125,12)
+    if size<0 then bad() end
+    return size
+  end
   local function read(t,data,encoding)
     t.members={}
     -- Lua indexes data from one. Tar member offsets count bytes from zero.
+    local function decode(raw)
+      return P.codec.decode(raw,encoding or "utf-8",t.attrs.errors)
+    end
     local i,pax,offset=1,{},0
     local global={}
     local archive={
-      data=data, encoding=encoding, sparse=R.need("python/tarsparse"),
+      data=data, decode=decode, sparse=R.need("python/tarsparse"),
       remaining=limits.sparseLimit,
     }
     local map={}
     while i+(BLOCK_SIZE - 1)<=#data do
       local block=data:sub(i,i+(BLOCK_SIZE - 1))
-      if t.attrs.ignore_zeros and t.attrs.mode=="r" then
-        local ok,err=pcall(checkChecksum,block)
-        if not ok then
-          if not P.matches(err,G.ReadError) then error(err,0) end
-          i=i+BLOCK_SIZE
-          offset=i-1
-          goto continue
+      local ignore=t.attrs.ignore_zeros and t.attrs.mode=="r"
+      if not ignore and block==("\0"):rep(BLOCK_SIZE) then return i-1 end
+      local ok,size=pcall(checkedSize,block)
+      if not ok then
+        if not P.is_exception(size) or not P.matches(size,G.ReadError) then error(size,0) end
+        if not ignore then
+          if t.attrs.mode=="r" and #t.members>0 and i==offset+1 then return offset end
+          error(size,0)
         end
-      else
-        if block==("\0"):rep(BLOCK_SIZE) then return i-1 end
-        checkChecksum(block)
+        i=i+BLOCK_SIZE
+        offset=i-1
+        goto continue
       end
-      local size=readNumber(block,125,12)
-      if size<0 or size>#data-i-(BLOCK_SIZE - 1) then bad() end
+      if size>math.maxinteger-#data-BLOCK_SIZE then bad() end
+      local short=size>#data-i-(BLOCK_SIZE - 1)
+      if short then
+        local code=block:sub(157,157)
+        if t.attrs.mode~="r" or (code~="0" and code~="\0") or next(pax) then bad() end
+      end
       local name=block:sub(1,100):match("^[^%z]*")
-      if encoding then name=P.codec.decode(name,encoding,"strict") end
+      name=decode(name)
       local kind=block:sub(157,157)
-      if kind=="\0" then kind=name:sub(-1)=="/" and "5" or "0" end
       local total
       if kind=="S" then
         i,total=readSparseHeaders(archive.sparse,map,block,data,i,size)
       end
       if kind=="L" or kind=="K" then
         local value=data:sub(i+BLOCK_SIZE,i+(BLOCK_SIZE - 1)+size):match("^[^%z]*")
-        pax[kind=="L" and "path" or "linkpath"]=encoding and P.codec.decode(value,encoding,"strict") or value
+        pax[kind=="L" and "path" or "linkpath"]=decode(value)
       elseif kind=="x" or kind=="g" or kind=="X" then
         local payload=data:sub(i+BLOCK_SIZE,i+(BLOCK_SIZE - 1)+size)
-        readPax(payload,pax,map,global,kind)
+        readPax(payload,pax,map,global,kind,decode)
+        if kind=="g" then
+          for key,value in pairs(global) do P.set(t.attrs.pax_headers,key,value) end
+        end
       else
         local obj
         -- Sparse blocks advance the data index without moving the first header offset.
@@ -161,15 +203,20 @@ return function(P,G,H,limits)
           block=block, name=name, kind=kind, size=size, pax=pax,
           index=i, offset=offset, map=map, total=total,
         })
+        if short and size>0 then
+          obj.truncated=true
+          t.truncated=true
+        end
         offset=obj.next_offset
         pax,map={},{}
         for key,value in pairs(global) do pax[key]=value end
         t.members[#t.members+1]=obj
       end
       i=i+BLOCK_SIZE+size+(-size)%BLOCK_SIZE
+      if kind=="g" then offset=i-1 end
       ::continue::
     end
-    if i==1 then bad() end
+    if i==1 or i>offset+1 then bad() end
   end
   return read
 end

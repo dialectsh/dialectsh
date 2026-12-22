@@ -1036,17 +1036,13 @@ BB.fc = function(S, a)
   local wok = vp.write(fd, concat(ks, "\n") .. "\n")
   vp.close(fd)
   if not wok then
-    if R.askreplace(S, tmp) then
-      os.remove(tmp)
-    end
+    R.remove(tmp)
     say(S, "fc: cannot create a temporary file")
     return 1
   end
   local r = X.eval(S, ed .. " " .. R.quote(tmp), "fc")
   local t = R.source(S, tmp)
-  if R.askreplace(S, tmp) then
-    os.remove(tmp)
-  end
+  R.remove(tmp)
   if r ~= 0 or not t then
     if held then
       histdel(S, cur)

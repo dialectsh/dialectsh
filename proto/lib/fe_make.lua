@@ -25,7 +25,8 @@ local function top(s, set, i)
     local ch = sub(s, i, i)
     if ch == "$" then local d = sub(s, i + 1, i + 1)
       -- A deferred reference in a prerequisite may itself contain assignment punctuation.
-      if d == "$" and match(sub(s, i + 2, i + 2), "[({]") then
+      -- The inline recipe delimiter is recognized before deferred expansion.
+      if set ~= ";" and d == "$" and match(sub(s, i + 2, i + 2), "[({]") then
         i = i + 1
         d = sub(s, i + 1, i + 1)
       end
@@ -57,7 +58,29 @@ local function nocomment(s)
 local function continuation(text)
   local n = #(match(text, "(\\+)$") or "")
   if n % 2 == 0 then return text, false end
-  return gsub(sub(text, 1, #text - n) .. string.rep("\\", n // 2), "%s+$", ""), true end
+  local prefix = sub(text, 1, #text - n) .. string.rep("\\", n // 2)
+  return gsub(prefix, "%s+$", ""), true, prefix end
+-- Makefile text may be read under .POSIX, possibly set by an include.
+-- Keep both forms until the line runs. Recipe text keeps the original
+-- continuations with just one leading prefix character removed.
+local function foldedLine(lines, i, pre)
+  local text = lines[i]
+  local part, more, preserved = continuation(text)
+  if not more or i == #lines then return i, text, nil, text end
+  local parts, raws, posixParts = {}, {text}, {}
+  while more and i < #lines do
+    if part ~= "" or #parts == 0 then parts[#parts + 1] = part end
+    posixParts[#posixParts + 1] = preserved
+    i = i + 1
+    local nx = lines[i]
+    if sub(nx, 1, 1) == pre then nx = sub(nx, 2) end
+    raws[#raws + 1] = nx
+    part, more, preserved = continuation(match(lines[i], "^%s*(.*)$"))
+  end
+  parts[#parts + 1] = part
+  posixParts[#posixParts + 1] = part
+  return i, concat(parts, " "), concat(raws, "\n"), concat(posixParts, " ")
+end
 -- NAME OP VALUE -> name, op, value; or nil and the position of a rule's colon
 local function assignment(s)
   local p = top(s, ":=") if not p then return nil end
@@ -124,6 +147,10 @@ local function translate(src, pre, check)
   local out = {}
   -- (a CR before the newline goes, as GNU make reads lines: a makefile with CRLF endings runs `echo`, not `echo\r`)
   local lines = {} for l in (src:gsub("\n$", "") .. "\n"):gmatch("([^\n]*)\n") do lines[#lines + 1] = (gsub(l, "\r$", "")) end
+  -- A continuation ending at EOF still folds its newline.
+  if sub(src, -1) == "\n" and #(match(lines[#lines], "(\\+)$") or "") % 2 == 1 then
+    lines[#lines + 1] = ""
+  end
   local i, depth, inrule = 1, 0, false
   -- elsed[depth]: that conditional has had its plain else (a second one is GNU's error)
   local elsed = {}
@@ -198,7 +225,7 @@ local function translate(src, pre, check)
     local recipe = sub(text, 1, 1) == pre
     -- a line ending in an odd number of backslashes continues: a recipe keeps `\` and the line end (minus the
     -- next line's tab), other lines join with one space (raw: joined as a recipe, for one after `;`)
-    local raw
+    local raw, posixText
     if recipe then
       while #(match(lines[i], "(\\+)$") or "") % 2 == 1 and i < #lines do
         i = i + 1
@@ -206,20 +233,7 @@ local function translate(src, pre, check)
         text = text .. "\n" .. nx
       end
     else
-      local part, more = continuation(text)
-      if more and i < #lines then
-        local parts, raws = {}, {text}
-        while more and i < #lines do
-          if part ~= "" or #parts == 0 then parts[#parts + 1] = part end
-          i = i + 1
-          local nx = lines[i] if sub(nx, 1, 1) == pre then nx = sub(nx, 2) end
-          raws[#raws + 1] = nx
-          part, more = continuation(match(lines[i], "^%s*(.*)$"))
-        end
-        parts[#parts + 1] = part
-        text = concat(parts, " ")
-        raw = concat(raws, "\n")
-      end
+      i, text, raw, posixText = foldedLine(lines, i, pre)
     end
     i = i + 1
     local w = match(text, "^%s*(%S+)")
@@ -239,18 +253,12 @@ local function translate(src, pre, check)
       if not name then name, op = header, "=" end
       if extra and extra ~= "" then emit(l0, "__m.extra(" .. l0 .. ", 'define')") end
       if not name or name == "" then fail(l0, "empty variable name") end
-      local vals, nest = {}, 0
-      while true do if i > #lines then fail(l0, "missing 'endef', unterminated 'define'") end
-        local l = lines[i] i = i + 1
-        local part, more = continuation(l)
-        if more and i <= #lines then
-          local parts = {}
-          while more and i <= #lines do
-            if part ~= "" or #parts == 0 then parts[#parts + 1] = part end
-            part, more = continuation(match(lines[i], "^%s*(.*)$")) i = i + 1 end
-          parts[#parts + 1] = part
-          l = concat(parts, " ")
-        end
+      local vals, posixVals, nest = {}, {}, 0
+      while true do
+        if i > #lines then fail(l0, "missing 'endef', unterminated 'define'") end
+        local l, original, alt
+        i, l, original, alt = foldedLine(lines, i, pre)
+        i = i + 1
         if match(l, "^%s*endef%f[%s%z#]") then
           if nest == 0 then
             if trim(nocomment(l)) ~= "endef" then emit(i - 1, "__m.extra(" .. (i - 1) .. ", 'endef')") end
@@ -258,9 +266,13 @@ local function translate(src, pre, check)
           end
           nest = nest - 1
         elseif match(l, "^%s*define%s") or match(l, "^%s*%a+%s+define%s") then nest = nest + 1 end
-        vals[#vals + 1] = l end
+        vals[#vals + 1] = l
+        posixVals[#posixVals + 1] = alt
+      end
       inrule = false
-      emit(l0, "__m.set(" .. l0 .. ", " .. q(name) .. ", " .. q(op) .. ", " .. q(concat(vals, "\n")) .. ", " .. q(flags .. "d") .. ")")
+      local body, alt = q(concat(vals, "\n")), q(concat(posixVals, "\n"))
+      if body ~= alt then body = "(__m.posix() and " .. alt .. " or " .. body .. ")" end
+      emit(l0, "__m.set(" .. l0 .. ", " .. q(name) .. ", " .. q(op) .. ", " .. body .. ", " .. q(flags .. "d") .. ")")
     elseif wc then
       local body = nocomment(text)
       if COND[w] then depth = depth + 1 elsed[depth] = false emit(l0, "__m.cond(" .. l0 .. ", " .. cond(l0, w, match(body, "^%s*%S+%s*(.-)%s*$")) .. ")")
@@ -271,7 +283,17 @@ local function translate(src, pre, check)
           emit(l0, "__m.elsecond(" .. l0 .. ", " .. cond(l0, w2, arg) .. ")")
         else elsed[depth] = true emit(l0, "__m.elsecond(" .. l0 .. ")") end
       else if depth == 0 then fail(l0, "extraneous 'endif'") end depth = depth - 1 emit(l0, "__m.endif(" .. l0 .. ")") end
-    else local code = plain(l0, text, raw) if code then emit(l0, code) end
+    else
+      -- .POSIX can be conditional or come from an include, so choose
+      -- between the two whitespace rules only when executing the line.
+      local code = plain(l0, text, raw)
+      if posixText and posixText ~= text then
+        local alt = plain(l0, posixText, raw)
+        if alt ~= code then
+          code = "if __m.posix() then " .. (alt or "") .. " else " .. (code or "") .. " end"
+        end
+      end
+      if code then emit(l0, code) end
       -- .RECIPEPREFIX = X: lines after it that start with X are recipe lines; it must be known while reading
       local rp = match(nocomment(text), "^%s*%.RECIPEPREFIX%s*:?:?=%s*(.-)%s*$")
       if rp then

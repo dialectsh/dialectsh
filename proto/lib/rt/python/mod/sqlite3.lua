@@ -28,6 +28,7 @@ function M.init(P, G)
     defineClassNamespace(name,G.DatabaseError)
   end
   local function programming(s) raiseConstructed(P,H,G.ProgrammingError,s) end
+  local database_error=R.need("python/sqlite_error")(P,G,H)
   local function check(x,e)
     if x then return x,e end
     if e=="prepare takes one statement" then programming("You can only execute one statement at a time.") end
@@ -37,7 +38,7 @@ function M.init(P, G)
     elseif e=="file is not a database" or e=="not authorized" or e:find("^access to .* is prohibited$") then
       cls=G.DatabaseError
     end
-    raiseConstructed(P,H,cls,e)
+    database_error(cls,e)
   end
   local function query(db,sql,values)
     local _,rows=check(db:exec(sql,values or {},values and 1 or 0))
@@ -52,17 +53,27 @@ function M.init(P, G)
     if not ok then error(row,0) end
     return row
   end
-  G.apilevel,G.paramstyle,G.version="2.0","qmark","2.6.0"
+  G.apilevel,G.paramstyle="2.0","qmark"
   G.LEGACY_TRANSACTION_CONTROL,G.PARSE_DECLTYPES,G.PARSE_COLNAMES=LEGACY_TRANSACTION_CONTROL,PARSE_DECLTYPES,PARSE_COLNAMES
   local probe=check(open(":memory:","rwc"))
   G.sqlite_version=query(probe,"select sqlite_version()")[1]
-  probe:close()
+  local serialized=query(probe,"select sqlite_compileoption_used('THREADSAFE=1'),sqlite_compileoption_used('THREADSAFE=2')")
+  G.threadsafety=serialized[1]==1 and 3 or serialized[2]==1 and 1 or 0
   local parts={}
   for v in G.sqlite_version:gmatch("%d+") do parts[#parts+1]=tonumber(v) end
-  G.sqlite_version_info,G.version_info=P.tuple(parts),P.tuple({2,6,0})
+  G.sqlite_version_info=P.tuple(parts)
   local function warn(message)
     method(P.import_module("warnings",0),"warn",message,B.DeprecationWarning)
   end
+  local versions={version="2.6.0",version_info=P.tuple({2,6,0})}
+  G.__getattr__=P.native(function(a,k)
+    if #k~=0 or #a~=1 then P.fail("TypeError") end
+    local name=a[1]
+    if name=="dbapi2" then return P.import_module("sqlite3.dbapi2",0) end
+    if not versions[name] then P.fail("AttributeError","module 'sqlite3' has no attribute "..P.repr(name)) end
+    warn(name.." is deprecated and will be removed in Python 3.14")
+    return versions[name]
+  end)
   local function positional_warning(name)
     warn("Passing more than 1 positional argument to "..name.."() is deprecated. "..
       "Parameters 'timeout', 'detect_types', 'isolation_level', 'check_same_thread', "..
@@ -87,12 +98,12 @@ function M.init(P, G)
   local function bindMethod(keys,min,f,positional,warning,limit)
     return bindNative(P.native_method,"self "..keys,min+1,f,positional,warning,limit)
   end
-  local function property(get,set)
+  local function property(get,set,delete_error)
     return call(B.property,P.native(function(a) return get(a[1]) end),
       set and P.native(function(a)
         set(a[1],a[2])
         return N
-      end) or N)
+      end) or N,delete_error and P.native(function() P.fail("AttributeError",delete_error) end) or N)
   end
   G.complete_statement=bindNative(P.native,"statement",1,function(sql)
     if type(sql)~="string" then P.fail("TypeError") end
@@ -145,28 +156,32 @@ function M.init(P, G)
       if key=="__conform__" then obj,arg=v,protocol end
       f=H.get(obj,key)
       if f~=N then
-        local result=call(f,arg)
-        if result~=N then return result end
+        local ok,result=pcall(call,f,arg)
+        if not ok and not P.matches(result,B.TypeError) then error(result,0) end
+        if ok and result~=N then return result end
       end
     end
     if alt~=nil then return alt end
     programming("can't adapt")
   end
   G.adapt=bindNative(P.native,"obj protocol alt",1,adapt,"adapt")
-  local function bindingAt(statement,index,dict,raw,seq)
+  local function bindingAt(statement,index,dict,params)
     local name=statement.names[index]
     if dict then
       if not name then programming("Binding "..index.." has no name, but you supplied a dictionary (which has only names).") end
       local key=name:sub(2)
-      local value=P.lookup(raw,key)
-      if value==nil then programming("You did not supply a value for binding parameter :"..key..".") end
-      return value
+      local ok,value=pcall(P.get,params,key)
+      if ok then return value end
+      if P.is_exception(value) and P.matches(value,B.KeyError) then
+        programming("You did not supply a value for binding parameter :"..key..".")
+      end
+      error(value,0)
     end
     if name and name:sub(1,1)~="?" then
       warn("Binding "..index.." ('"..name.."') is a named parameter, but you supplied a sequence "..
         "which requires nameless (qmark) placeholders. Starting with Python 3.14 an sqlite3.ProgrammingError will be raised.")
     end
-    return seq[index]
+    return P.get(params,index-1)
   end
 
   local function encodeBinding(value,index)
@@ -187,20 +202,23 @@ function M.init(P, G)
   local function parameters(s,params)
     local raw=P.payload(params)
     local dict=P.kind(raw)=="dict"
-    local seq={}
-    if not dict and params~=nil then
-      local tag=P.kind(raw)
-      if tag~="tuple" and tag~="list" and tag~="string" and tag~="range" and not P.byte_kind(tag) then
-        programming("parameters are of unsupported type")
+    if not dict then
+      local count=0
+      if params~=nil then
+        local tag=P.kind(raw)
+        if tag~="tuple" and tag~="list" and tag~="string" and tag~="range" and not P.byte_kind(tag)
+            and not P.special(params,"__getitem__") then
+          programming("parameters are of unsupported type")
+        end
+        count=P.length(params)
       end
-      seq=H.array(params)
-    end
-    if not dict and #seq~=s.n then
-      programming(("Incorrect number of bindings supplied. The current statement uses %d, and there are %d supplied."):format(s.n,#seq))
+      if count~=s.n then
+        programming(("Incorrect number of bindings supplied. The current statement uses %d, and there are %d supplied."):format(s.n,count))
+      end
     end
     local values,blob={},{}
     for i=1,s.n do
-      local value=bindingAt(s,i,dict,raw,seq)
+      local value=bindingAt(s,i,dict,params)
       -- SQL NULL leaves a hole, so bind by slot instead of appending.
       values[i],blob[i]=encodeBinding(value,i)
     end
@@ -229,14 +247,58 @@ function M.init(P, G)
     a[1].attrs.arraysize=batch_size(a[2])
     return N
   end),P.native(function() P.fail("AttributeError","arraysize cannot be deleted") end))
+  local function thread_id()
+    local task=P.scheduler and P.scheduler.current
+    return task and task.thread and task.thread.attrs.ident or 1
+  end
   local function db(connection)
     if not connection then programming("Base Cursor.__init__ not called.") end
+    if not connection.cursors then programming("Base Connection.__init__ not called.") end
+    if connection.owner and connection.owner~=thread_id() then
+      programming("SQLite objects created in a thread can only be used in that same thread. "..
+        "The object was created in thread id "..connection.owner.." and this is thread id "..thread_id()..".")
+    end
     if connection.inCallback then programming("Cannot use a connection from its own callback.") end
     if not connection.h then programming("Cannot operate on a closed database.") end
     return connection.h
   end
+  local check_size=R.need("python/sqlite_limits")(P,G,H,conn,bindMethod,db,programming,probe)
   R.need("python/sqlite_blob")(P,G,conn,defineClassNamespace,bindMethod,db,check,programming)
   R.need("python/sqlite_callbacks")(P,G,conn,bindMethod,db,check,warn,quiet)
+  local function setting(op)
+    op=P.index(op)
+    if op==G.SQLITE_DBCONFIG_ENABLE_FKEY then return "foreign_keys" end
+    if op==G.SQLITE_DBCONFIG_LEGACY_ALTER_TABLE then return "legacy_alter_table" end
+    P.fail("ValueError","unknown config '"..op.."'")
+  end
+  conn.getconfig=bindMethod("op",1,function(cx,op)
+    local key=setting(op)
+    return hidden(db(cx),"PRAGMA "..key)[1]~=0
+  end,"getconfig")
+  conn.setconfig=bindMethod("op enable",1,function(cx,op,enable)
+    local key=setting(op)
+    local value=(enable==nil or P.truth(enable)) and 1 or 0
+    local h=db(cx)
+    hidden(h,"PRAGMA "..key.."="..value)
+    if hidden(h,"PRAGMA "..key)[1]~=value then
+      raiseConstructed(P,H,G.OperationalError,"cannot change "..key.." during a transaction")
+    end
+    return N
+  end,"setconfig")
+  local statement=P.class("Statement",{},{__module__="sqlite3"})
+  statement.constructor=P.native(function() P.fail("TypeError","cannot create sqlite3.Statement instances") end)
+  G.Blob.constructor=P.native(function() P.fail("TypeError","cannot create sqlite3.Blob instances") end)
+  conn.__call__=P.native_method(function(a,k)
+    local handle=db(a[1])
+    local sql=P.payload(a[2])
+    if #k~=0 or #a~=2 or type(sql)~="string" then P.fail("TypeError") end
+    if not utf8.len(sql) then method(sql,"encode") end
+    if sql:find("\0") then programming("the query contains a null character") end
+    check_size(a[1],sql)
+    local obj=P.instance(statement)
+    if not statements.scan(sql).empty then obj.statement=check(handle:prepare(sql)) end
+    return obj
+  end)
   local function command(connection,sql)
     return query(db(connection),sql)
   end
@@ -255,6 +317,7 @@ function M.init(P, G)
   end
   local function isolation(level)
     if level==N then return N end
+    level=P.payload(level)
     if type(level)~="string" then P.fail("TypeError","isolation_level must be str or None") end
     level=level:upper()
     if level~="" and level~="DEFERRED" and level~="IMMEDIATE" and level~="EXCLUSIVE" then
@@ -275,14 +338,14 @@ function M.init(P, G)
     v=isolation(v)
     if v==N then finish(connection,"COMMIT") end
     connection.level=v
-  end)
+  end,"cannot delete attribute")
   conn.autocommit=property(function(connection) db(connection) return connection.auto end,function(connection,v)
     local dbHandle=db(connection)
     autocommit(v)
     if v==true and dbHandle:intx() then command(connection,"COMMIT")
     elseif v==false and not dbHandle:intx() then command(connection,"BEGIN") end
     connection.auto=v
-  end)
+  end,"cannot delete autocommit attribute")
   local function pathmode(path,uri)
     if type(path)~="string" then path=P.payload(method(P.import_module("os",0),"fspath",path)) end
     if P.kind(path)=="bytes" then path=P.buffer(path) end
@@ -308,14 +371,24 @@ function M.init(P, G)
     if type(timeout)~="number" or timeout~=timeout then P.fail("TypeError") end
     detect=P.index(H.optional(detect,0))
     level=isolation(H.optional(level,""))
-    if same~=nil then P.truth(same) end
+    local owner=(same==nil or P.truth(same)) and thread_id()
     if cache~=nil then P.index(cache) end
     auto=autocommit(H.optional(auto,LEGACY_TRANSACTION_CONTROL))
     local file,mode=pathmode(path,uri~=nil and P.truth(uri))
+    if connection.h then
+      db(connection)
+      connection.close_warning.open=false
+      connection.h,connection.cursors=nil,nil
+    end
     local dbHandle=open(file,mode)
     if not dbHandle then check(nil,"unable to open database file") end
     dbHandle:busy(math.floor(math.max(0,math.min(timeout,3600))*1000))
     if auto==false then query(dbHandle,"BEGIN") end
+    connection.owner=owner
+    connection.close_warning=setmetatable({open=true},{__gc=function(g)
+      if g.open then P.queue_gc_warning("ResourceWarning","unclosed database in <sqlite3.Connection object>") end
+    end})
+    connection.limits={}
     connection.h,connection.level,connection.auto,connection.detect=dbHandle,level,auto,detect
     connection.attrs.row_factory,connection.attrs.text_factory=N,B.str
     connection.cursors=setmetatable({},{__mode="k"})
@@ -348,16 +421,19 @@ function M.init(P, G)
     cursor.st,cursor.pending=nil,nil
   end
   conn.close=bindMethod("",0,function(connection)
+    if not connection.cursors then programming("Base Connection.__init__ not called.") end
     if connection.h then
       db(connection)
       if connection.auto==false and connection.h:intx() then command(connection,"ROLLBACK") end
       for cursor in pairs(connection.cursors) do reset(cursor) end
       connection.h:close()
+      connection.close_warning.open=false
       connection.h=nil
     end
     return N
   end)
   cur.__init__=bindMethod("connection",1,function(cursor,connection)
+    if cursor.busy then programming("Recursive use of cursors not allowed.") end
     if not P.isinstance(connection,G.Connection) then P.fail("TypeError") end
     db(connection)
     connection.cursors[cursor]=true
@@ -369,7 +445,9 @@ function M.init(P, G)
   end)
   conn.cursor=bindMethod("factory",0,function(connection,factory)
     db(connection)
-    return call(H.optional(factory,G.Cursor),connection)
+    local cursor=call(H.optional(factory,G.Cursor),connection)
+    if not P.isinstance(cursor,G.Cursor) then P.fail("TypeError","factory must return a cursor, not "..P.attr(call(B.type,cursor),"__name__")) end
+    return cursor
   end)
   local function active(cursor)
     if cursor.busy then programming("Recursive use of cursors not allowed.") end
@@ -383,6 +461,9 @@ function M.init(P, G)
     cursor.closed=true
     return N
   end)
+  local function ignoreSize() return N end
+  cur.setinputsizes=bindMethod("sizes",1,ignoreSize,"Cursor.setinputsizes")
+  cur.setoutputsize=bindMethod("size column",1,ignoreSize,"Cursor.setoutputsize")
   row.__init__=bindMethod("cursor data",2,function(r,cursor,data)
     if not P.isinstance(cursor,G.Cursor) or P.kind(data)~="tuple" then P.fail("TypeError") end
     r.data,r.desc=data,cursor.attrs.description
@@ -394,17 +475,27 @@ function M.init(P, G)
     return P.list(keys)
   end)
   row.__getitem__=bindMethod("key",1,function(r,key)
-    if type(key)~="string" then return P.get(r.data,key) end
+    key=P.payload(key)
+    if type(key)~="string" then
+      if P.kind(key)~="slice" and not P.ints.isint(key) and type(key)~="boolean" then
+        P.fail("IndexError","Index must be int or string")
+      end
+      return P.get(r.data,key)
+    end
     for i,d in ipairs(r.desc.data or {}) do
       local name=d.data[1]
       if name==key or not key:find("[\128-\255]") and not name:find("[\128-\255]") and name:lower()==key:lower() then
         return r.data.data[i]
       end
     end
+    if r.desc==N then P.fail("IndexError","No item with key "..P.repr(key)) end
     P.fail("IndexError","No item with that key")
   end)
   row.__iter__=bindMethod("",0,function(r) return call(B.iter,r.data) end)
   row.__len__=bindMethod("",0,function(r) return r.data.n end)
+  row.__hash__=bindMethod("",0,function(r)
+    return call(B.hash,r.desc) ~ call(B.hash,r.data)
+  end)
   row.__eq__=bindMethod("other",1,function(r,o)
     return P.isinstance(o,G.Row) and P.eq(r.desc,o.desc) and P.eq(r.data,o.data)
   end)
@@ -472,7 +563,11 @@ function M.init(P, G)
     elseif cursor.types:sub(index,index)=="b" then v=P.bytes(v)
     elseif type(v)=="string" then
       if factory~=B.str then v=call(factory,P.bytes(v))
-      elseif not utf8.len(v) then raiseConstructed(P,H,G.OperationalError,"Could not decode to UTF-8") end
+      elseif not utf8.len(v) then
+        local name=cursor.attrs.description.data[index].data[1]
+        local text=method(P.bytes(v),"decode","utf-8","replace")
+        raiseConstructed(P,H,G.OperationalError,"Could not decode to UTF-8 column '"..name.."' with text '"..text.."'")
+      end
     end
     return v
   end
@@ -528,6 +623,7 @@ function M.init(P, G)
       local _,result=check(dbHandle:exec(sql,{arg},arg and 1 or 0))
       return result
     end
+    if #rows("PRAGMA foreign_key_check")>0 then table.insert(lines,1,"PRAGMA foreign_keys=OFF;") end
     local pattern=type(filter)=="string" and filter or "%"
     local schema="SELECT name,sql FROM sqlite_master WHERE sql IS NOT NULL AND name LIKE ? AND "
     for _,entry in ipairs(rows(schema.."type='table' ORDER BY name",pattern)) do
@@ -578,6 +674,14 @@ function M.init(P, G)
     local sql=s.sql
     if s.empty then return end
     -- Keep the original column labels even when rewritten SQL supplies blob values.
+    local limit=connection.limits[G.SQLITE_LIMIT_LENGTH]
+    if limit then
+      for i=1,s.n do
+        if type(values[i])=="string" and #values[i]>(blob and blob[i] and 2*limit or limit) then
+          check(nil,"string or blob too big")
+        end
+      end
+    end
     local names,st=check(dbHandle:iter(sql,values,s.n))
     if text~=sql then
       st:close()
@@ -600,15 +704,19 @@ function M.init(P, G)
       local prefix=script and "executescript() argument" or batch and "executemany() argument 1" or "execute() argument 1"
       P.fail("TypeError",prefix.." must be str, not "..P.typeof(sql).name)
     end
+    if not utf8.len(sql) then method(sql,"encode") end
     if script and sql:find("\0") then P.fail("ValueError","embedded null character") end
     if sql:find("\0") then programming("the query contains a null character") end
     local connection=cursor.c
+    check_size(connection,sql)
     if script then
       if connection.auto==LEGACY_TRANSACTION_CONTROL then finish(connection,"COMMIT") end
       command(connection,sql)
       return cursor
     end
     local s=statements.scan(sql)
+    local bound=connection.limits[G.SQLITE_LIMIT_VARIABLE_NUMBER]
+    if bound and s.n>bound then raiseConstructed(P,H,G.OperationalError,"too many SQL variables") end
     local readonly=isReadonly(dbHandle,sql,s.empty)
     if batch and readonly then programming("executemany() can only execute DML statements.") end
     local iter=batch and P.iter(args)

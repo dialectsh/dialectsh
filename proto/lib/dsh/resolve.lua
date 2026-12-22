@@ -69,7 +69,6 @@ return function(I)
     end
   end
   local named = {}  -- how often each name was used: `val x = if (…) x …` names itself
-  local onexitat  -- the first line that names onExit: level 3 refuses the script before it starts
   local laterp  -- while a default is resolved: the names of the parameters after it
   -- inside the trailing lambda of an http verb: Ktor's names get their hint
   local inhttp = 0
@@ -102,7 +101,7 @@ return function(I)
     end
     return nearhint(c, n) or ""
   end
-  local function use(e, write)  -- a name node: e.v (a declared name), e.pre (the prelude) or e.free (the editor)
+  local function use(e, write, op)  -- a name node: e.v (a declared name), e.pre (the prelude) or e.free (the editor)
     local n, p = e.n, e.at
     if laterp and laterp[n] then
       fail(p, "D5", "'" .. n .. "' is a later parameter; a default sees only the parameters before it (as in Kotlin): put " .. n .. " first")
@@ -112,19 +111,15 @@ return function(I)
     if v then
       if write and v.kind ~= "var" then
         fail(p, "D4", "'" .. n .. "' is a " .. (v.what or v.kind == "fun" and "function" or v.kind == "param" and "parameter" or "val")
-          .. "; only a var can be assigned" .. (v.kind == "val" and not v.what and ": declare it var " .. n .. " to change it" or ""))
+          .. "; only a var can be assigned" .. (v.kind == "val" and not v.what and ": declare it var " .. n .. " to change it" or "")
+          .. (v.kind == "val" and v.coll and (op == "+" or op == "-") and "; to change the list or map it holds write "
+            .. n .. (op == "+" and ".add(x), " .. n .. ".addAll(ys) or " .. n .. "[k] = v" or ".remove(x)") or ""))
       end
       -- a script's top-level val or var is known before its line in function bodies (spec/10 "Hoisting"), not in plain code
       if v.pending then
         if not curbody then
           if PRELUDE[n] and not write then
             e.pre = true
-            if n == "onExit" and not onexitat then
-              onexitat = lineof(p)
-              if CK.on then
-                CK.on.onexit = onexitat
-              end
-            end
             if n == "task" then
               C.tasks = true
             end
@@ -164,12 +159,6 @@ return function(I)
         fail(p, "D4", "'" .. n .. "' cannot be assigned")
       end
       e.pre = true
-      if n == "onExit" and not onexitat then
-        onexitat = lineof(p)
-        if CK.on then
-          CK.on.onexit = onexitat
-        end
-      end
       -- a task script: its top-level cli(args) leaves the task names to the task runner (lib/dsh/cli.lua)
       if n == "task" then
         C.tasks = true
@@ -869,6 +858,7 @@ return function(I)
     s.selfref = (named[s.n] or 0) > k
     s.v = vdecl(s.n, s.kind, s.na)
     s.v.pos, s.v.line = s.at, s.l
+    s.v.coll = s.e and (s.e.k == "list" or s.e.k == "map" or s.e.k == "emptymap") -- (D4's hint for xs += x)
     if s.ty then
       local w = s.kind .. " " .. s.n
       local sp = TY.decl(s, s.ty, w, s.e)
@@ -1106,7 +1096,7 @@ return function(I)
       elvisjump(s, "rhs")
     end
     if s.lv.k == "name" then
-      use(s.lv, true)
+      use(s.lv, true, s.rhs and s.op)
     else
       rx(s.lv)
     end
@@ -1269,5 +1259,5 @@ return function(I)
       v.pre = true
     end  -- every top-level name is a local of line 1, so the jumps below enter no scope
   end
-  return CK, TY, STMTWORD, failline, top, tops, spilled, hoist, marks, onexitat
+  return CK, TY, STMTWORD, failline, top, tops, spilled, hoist, marks
 end

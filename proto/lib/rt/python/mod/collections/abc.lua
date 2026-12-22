@@ -54,6 +54,7 @@ function M.init(P, G)
   defineClass("AsyncGenerator",{G.AsyncIterator},"__aiter__ __anext__ asend athrow aclose")
   defineClass("Buffer",{},"__buffer__")
   R.need("python/collection_mixins")(P,G,H)
+  R.need("python/collection_views")(P,G,H)
   G.Callable.instance_protocol = function(obj) return H.call(B.callable,obj) end
   G.Hashable.instance_protocol = function(obj)
     local tag = P.kind(obj)
@@ -87,7 +88,6 @@ function M.init(P, G)
   register(G.MutableSet,"set")
   register(G.Set,"frozenset")
   register(G.Buffer,"bytes bytearray memoryview")
-  register(G.Hashable,"str int tuple bytes float complex range frozenset")
   for _,x in ipairs({P.list({}),P.tuple({}),P.dict(),"",P.setof({}),H.call(B.range,1)}) do
     H.method(G.Iterator,"register",P.typeof(P.iter_object(x)))
   end

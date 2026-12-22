@@ -10,6 +10,15 @@ local function install(P,G,H)
   local entry,scan = {},{}
   G.DirEntry = P.class("DirEntry",{G.PathLike},entry)
   local Scanner = P.class("ScandirIterator",{},scan)
+  for _,cls in ipairs({G.DirEntry,Scanner}) do
+    cls.namespace.__module__="posix"
+    cls.namespace.__new__=P.native(function()
+      P.fail("TypeError","cannot create '"..cls.name.."' instances")
+    end)
+    cls.namespace.__reduce_ex__=P.native_method(function()
+      P.fail("TypeError","cannot pickle '"..cls.name.."' object")
+    end)
+  end
   local function method(ns,key,fn,follow)
     ns[key] = P.native_method(function(a,k)
       if #a ~= 1 or #k > 1 then P.fail("TypeError") end
@@ -19,8 +28,13 @@ local function install(P,G,H)
   end
   method(entry,"__fspath__",function(e) return e.path end)
   method(entry,"__repr__",function(e) return "<DirEntry "..P.repr(e.name)..">" end)
-  method(entry,"stat",function(e,nf) return H.stat(e.path,nf) end,true)
-  method(entry,"inode",function(e) return H.check(e.path,nil,dfs.stat(e.raw,true)).ino end)
+  method(entry,"stat",function(e,nf)
+    local key=nf and e.ft=="l" and "link_stat" or "file_stat"
+    if not e[key] then e[key]=H.stat(e.path,nf) end
+    return e[key]
+  end,true)
+  method(entry,"is_junction",function() return false end)
+  method(entry,"inode",function(e) return e.ino or H.check(e.path,nil,dfs.stat(e.raw,true)).ino end)
   method(entry,"is_symlink",function(e) return e.ft == "l" end)
   for key,ft in pairs({is_dir="d",is_file="f"}) do
     method(entry,key,function(e,nf)
@@ -30,7 +44,11 @@ local function install(P,G,H)
       return H.check(e.path,nil,st,msg,n).type == ft
     end,true)
   end
+  local iterator_mt={__gc=function(it)
+    if not it.closed then P.queue_gc_warning("ResourceWarning","unclosed scandir iterator") end
+  end}
   local function close(it)
+    it.closed=true
     it.rows = {}
     return N
   end
@@ -41,10 +59,14 @@ local function install(P,G,H)
   method(scan,"__next__",function(it)
     it.i = it.i+1
     local row = it.rows[it.i]
-    if not row then P.fail("StopIteration") end
+    if not row then
+      close(it)
+      P.fail("StopIteration")
+    end
     local e = P.instance(G.DirEntry)
     e.raw,e.ft = join(it.dir,row[1]),row[2]
-    e.name,e.path = H.wrap(row[1],it.b),H.wrap(e.raw,it.b)
+    e.ino=(dfs.stat(e.raw,true) or {}).ino
+    e.name,e.path = H.host(row[1],it.b),H.host(e.raw,it.b)
     P.write_attribute(e,"name",e.name)
     P.write_attribute(e,"path",e.path)
     return e
@@ -54,10 +76,10 @@ local function install(P,G,H)
       local dir,b,obj = H.path((a[1] == nil or a[1] == N) and "." or a[1])
       local rows = H.check(obj,nil,dfs.readdir(dir))
       if key == "listdir" then
-        for i,row in ipairs(rows) do rows[i] = H.wrap(row[1],b) end
+        for i,row in ipairs(rows) do rows[i] = H.host(row[1],b) end
         return P.list(rows)
       end
-      local it = P.instance(Scanner)
+      local it = setmetatable(P.instance(Scanner),iterator_mt)
       it.dir,it.b,it.rows,it.i = dir,b,rows,0
       return it
     end,{path=1})
@@ -80,14 +102,14 @@ local function install(P,G,H)
         local ft = row[2]
         if ft == "l" then ft = (dfs.stat(join(dir,row[1])) or {}).type end
         local target = ft == "d" and dirs or files
-        target[#target+1] = H.wrap(row[1],b)
+        target[#target+1] = H.host(row[1],b)
       end
       local names = P.list(dirs)
       local result = P.tuple({obj,names,P.list(files)})
       if down then P.yieldval(result) end
       for name in P.iter(names) do
         local child = join(dir,H.path(name))
-        if follow or (dfs.stat(child,true) or {}).type ~= "l" then visit(H.wrap(child,b)) end
+        if follow or (dfs.stat(child,true) or {}).type ~= "l" then visit(H.host(child,b)) end
       end
       if not down then P.yieldval(result) end
     end

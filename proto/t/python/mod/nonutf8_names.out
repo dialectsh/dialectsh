@@ -1,0 +1,19 @@
+open [b'a\xff']
+listdir ['a\udcff']
+stat 1
+exists (True, True, True)
+mkdir [b'a\xff', b'da\xff']
+ren [b'a\xff2', b'da\xff']
+sym (None, 'a\udcff', b'a\xff')
+walk [('.', ['da\udcff'], ['a\udcff2', 'l']), ('./da\udcff', [], [])]
+scandir ['a\udcff2', 'da\udcff', 'l']
+bad "UnicodeEncodeError('utf-8', '\\ud800', 0, 1, 'surrogates not allowed')"
+badopen "UnicodeEncodeError('utf-8', '\\ud800', 0, 1, 'surrogates not allowed')"
+path [b'a\xff2', b'a\xffp', b'da\xff', b'l']
+real 'a\udcff2'
+glob ['a\udcff2', 'a\udcffp', 'da\udcff', 'l']
+rm [b'a\xffp', b'da\xff', b'l']
+rmtree [b'a\xffp', b'l']
+utime (None, None)
+bytes [b'a\xffp', b'l']
+tar [b'ta\xff']

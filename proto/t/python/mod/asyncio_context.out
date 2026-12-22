@@ -1,0 +1,6 @@
+outer
+in-task outer
+in-task outer
+['outer', 'outer']
+before-run
+[] [] before-run

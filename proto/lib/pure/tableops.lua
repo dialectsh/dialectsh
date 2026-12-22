@@ -218,7 +218,7 @@ return function(T)
     return string.format("%.17g", x)
   end
   O.ftext = ftext
-  -- the civil date of a day count since 1970-01-01 (H. Hinnant's algorithm; no os.date, which level 3 has not)
+  -- the civil date of a day count since 1970-01-01 (H. Hinnant's algorithm)
   local function civil(z)
     z = z + 719468
     local era = (z >= 0 and z or z - 146096) // 146097
@@ -366,7 +366,7 @@ return function(T)
   -- one key whose cells are all numbers or all strings (nulls, missing and NaN aside): sorted on the bare values, with
   -- the same order as cmp: NaN after the numbers, null and missing last, each group in input order. -> false when the
   -- column is mixed (cmp's general path then)
-  local PERM do local r = rawget(_G, "require") local ok, d = pcall(r or error, "dsort") PERM = ok and type(d) == "table" and d.perm or nil end
+  local PERM = require("dsort").perm
   local function fastsort(rows, idx, n, k)
     local j, dir, ty = k[1], k[2], k[3]
     if ty == "datetime" or ty == "bytes" then return false end

@@ -3,28 +3,214 @@
 ## Versions and tags
 
 Releases are tagged `vMAJOR.MINOR.PATCH`; the first one is `v0.1.0`. `dialectsh --version` prints the whole version
-(`dialectsh 0.1.1`; 0.1.0 itself printed the short form, `dialectsh 0.1`).
+(`dialectsh 0.1.2`; 0.1.0 itself printed the short form, `dialectsh 0.1`).
 
 Before 1.0 there is no compatibility promise between minor versions: 0.2 will change names, interfaces and the
 script language. In this repository 0.2 will land as a new commit on top of 0.1. History is never rewritten and
 never force-pushed, so the `v0.1.0` tag and every commit under it stay as they are, and existing clones can pull.
 
-## Unreleased
+## 0.1.2 - 2026-12-22
 
-Changes on `main` since 0.1.1, not yet tagged:
+The bundled utilities are much closer to the GNU tools, shell scripts start and run faster, and several faults that
+lost data or passed a policy hook are fixed. Read the first two groups before you update: some things are removed, and
+some output and statuses changed.
 
-- Python (experimental): about 4.3 times CPython's time across `t/python/bench`, was 4.8; error output matches
-  CPython in 46 of 47 diagnostic fixtures; the REPL uses the shell's line editor (history, Ctrl-R, completion);
-  CJK codecs (Shift JIS, GBK, GB18030, Big5, EUC-KR and others), loaded on first use; many standard library fixes
-  found with CPython's `Lib/test`.
-- Compatibility suites: jq 629 of 629; GNU make's own tests 113 of 136 (was 72); busybox ash 326 of 357 (was
-  279); bash's own tests 61 of 83 (was 47); zsh's test files 900 of 2110 (was 779); gawk programs 375 of 608 (was
-  279); POSIX utilities 1836 of 2213 (was 1773); tar archives from libarchive 64 of 70 and from Go 36 of 43;
-  toybox 73 of 122.
-- `make -j` echoes each recipe line before it runs; zsh rejects invalid `Z` flags; `cp` and `mv` messages keep
-  the whole file name.
-- `install.sh` makes the `dialectsh-NAME` links; a copied development build explains where its library is.
-- The build no longer fails on binary size; it reports the native code and embedded library sizes.
+### Security and policy
+
+- **Python under a policy.** In 0.1.1, under a policy with `R.cooperative = true`, a Python script could start programs
+  (`subprocess`, `os.system`, `os.popen`) without the policy hook being asked. Fixed: every start raises the `exec`
+  event, which can refuse it (`PermissionError`), answer a status or rewrite its arguments. A policy without that
+  setting refused Python scripts in 0.1.1 and still does.
+- Python's `os`, `shutil` and `tempfile` now ask the hook about the files they make, change, rename and remove. In 0.1.1
+  they raised no event.
+- The bundled utilities ask about more of what they do: the directories and links that `cp -r`, `tar -x`, `unzip`, `cpio`
+  and `install` make, `touch`, and `mktemp -d`. In 0.1.1 only the files they opened were asked about.
+- `watch` under a policy runs its command in dialectsh's own sh, so the hook sees each command in it, not only
+  `/bin/sh -c`. A utility written in Lua (`env`, `timeout`) that is started in the background raises one `exec` event, not
+  two.
+- **`DSH_UNTRUSTED` counts for a nested `sh` or `bash`.** `DSH_UNTRUSTED=1 sh -c ...` inside a script now gives a
+  restricted shell, and a bad value is refused (status 2). In 0.1.1 such a shell ran trusted whatever the value. A policy
+  with `R.cooperative = true` no longer drops the `1` that a script sets for a nested dialectsh.
+- [SECURITY.md](SECURITY.md) is shorter and says only what holds: the hooks and `--untrusted` catch mistakes and are not
+  a sandbox. See [Hooks and policy](docs/architecture.md#hooks-and-policy).
+
+### Removed and changed
+
+- **Removed: untrusted level 3** (`--untrusted=3`, `DSH_UNTRUSTED=3`, `R.dshlevel = 3` in a policy), the script in a Lua
+  state of its own with a cap of 256 MiB. Asking for it is an error and nothing runs (status 2; 125 from a policy). Use
+  `--untrusted`, and limit memory from outside: `ulimit -v`, a cgroup (`systemd-run -p MemoryMax=...`) or a container.
+- **Removed: the library write budget** (`R.limits.write` in a policy; 1 GiB by default for untrusted scripts). A command
+  in `run { }` could always write past it. A policy that sets it does not load (status 125). Limit writes from outside:
+  `ulimit -f`, a disk quota or a file system of a fixed size.
+- **Output, messages and statuses of many utilities changed to GNU's.** Scripts that read the old forms may notice:
+  `df -P` counts blocks of 1024 bytes, not 512; `tar -tv` and `diff -c` print GNU's columns and dates; `tar` ends with
+  status 2 on an error, not 1.
+- The binary started under a name it does not know (a link called `foo`) prints `not found` and ends with status 127. It
+  ran dialectsh script. Names such as `dialectsh-0.1` still work.
+- `ln -r` without `-s` is an error, `mktemp` refuses an absolute template with `-p`, `--tmpdir` or `-t`, and `touch -t`
+  refuses a date with a digit missing, all as GNU's.
+- dialectsh script: a stored lambda that ends in a `try` where only one body gives a value is refused by `map`, `filter`
+  and the other methods that use its value, as the same lambda written inline is. It gave quiet nulls.
+
+### Data loss fixed
+
+- A utility started by its own name (through a link called `unlink`, for example) read `--help` as an operand:
+  `unlink --help` removed a file of that name, and `yes --help` printed it for ever. The bundled utilities now answer
+  `--help` and `--version` before they do anything, as GNU's do.
+- `cpio -i` wrote members named `../file` outside the directory. It strips the leading `../` and says so.
+- `dos2unix -n IN OUT` and `unix2dos -n` converted IN in place and made no OUT.
+- `cp FILE FIFO` with no reader waiting returned at once with status 0, and the data was lost. It waits for the reader.
+- `cp -R dir/sub/.. target` copied into the parent of `target` and could overwrite files there.
+- `ln -f a/x b/x dir` replaced the link it had just made. It now refuses the second one.
+- `rm -ri` asked twice about an empty directory, so the second answer in a prepared list went to the wrong question.
+- `mkdir -m =rx` ignored the umask, so others could read a directory that GNU `mkdir` keeps private.
+- `gzip` and `sed -i` write the new file beside the old one and put it in place only when it is complete. When that
+  fails, the old file stays or is put back.
+
+### GNU compatibility of the utilities
+
+- The utilities are compared with Debian 13's GNU tools on 3,098 recorded cases: output, messages, statuses and, for
+  most, the files left behind. 104 are known differences, each marked in the case files; the others match.
+- `grep`, `sed`, `diff`, `cmp`, `diff3`, `sdiff` and `patch`: GNU's option parsing, messages and statuses, and most
+  missing options. `diff` is built in; 0.1.1 needed the system's. It refuses `-l`,
+  `--ignore-file-name-case`, and `-B` and `-I` side by side (`-y`, `sdiff`).
+  `patch` applies context, normal and git diffs (with renames, copies and modes), uses fuzz and offsets, and writes
+  `.rej` files.
+- **New built-in utilities:** `bzip2`, `bunzip2`, `b2sum`, `column`, `csplit`, `diff3`, `envsubst`, `fmt`, `getent`,
+  `locale`, `pr`, `sdiff`, `stdbuf`, `tput` and `who`. In sh, make and dialectsh script they work without the
+  system's programs. bash and zsh mode want the name on `PATH`, as those shells do; a link to dialectsh will do.
+- `ls`, `cp`, `sort`, `date`, `stat`, `du`, `df`, `od`, `tail`, `head`, `wc`, `cut`, `split`, `install` and the other
+  coreutils: many GNU options that went to the system's program, or failed without one. Among them are backups (`cp -b`,
+  `mv -b`, `ln -b`, `install -b`), `tail --follow=name --pid`, `ls --quoting-style`, `stat --printf`, `df --output`,
+  `du --exclude`, `sort --sort`, the checksum tools' `--tag`, and more date forms (`date -d '10:30 pm'`).
+- `tar`: appending and updating (`-r`, `-u`), `--format`, `--remove-files`, `--exclude-vcs`, `--same-owner` and others;
+  archives padded as GNU's; `tar -cj` without a system `bzip2`.
+- `tar` extracts sparse files in GNU's PAX formats 0.0 and 0.1, from a file or a pipe; 0.1.1 refused them. It checks the
+  map of the file before it writes anything.
+- `find -ls`, `-daystart`, `-anewer` and `-cnewer`; `xargs -d`, with GNU's statuses; and the format language
+  of `hexdump -e`.
+- `awk` has more of gawk: arrays of arrays, two-way pipes (`|&`), indirect calls, `RS='\0'`, `gensub`,
+  and pretty-printing with `-o`.
+- `seq` counts whole numbers of any size exactly. It repeated one number for ever past 2^64.
+- Several [known issues](#known-issues) of 0.1.0 are gone, among them: `cp -T` onto an empty directory, `cpio -p`,
+  `tar rf` without a dash, `split` past 676 parts and on a pipe, `stat -c %W`, `sed`'s `F`, and `grep`'s `--` between
+  files.
+
+### Shells
+
+- **sh and bash** pass many more cases of the public suites (table below): in sh, `set -A` arrays, `${v:offset:length}`,
+  `function`, `let`, `read -n`, `-d` and `-t`, and `printf '\x41'`; in bash, arrays, name references, `globstar`
+  and readonly variables.
+- **bash prompt.** With a slow `PROMPT_COMMAND` and text typed meanwhile, a prompt of several lines was drawn twice.
+  An unchanged prompt is now drawn again only after Ctrl-L, a resize, a signal or a new read.
+- `disown` works in sh too. `DIALECTSH_EXIT_JOBS=wait` makes an sh or bash script wait for its `&` jobs when it ends; the
+  default stays `leave`, as in other shells. See
+  [when a script ends with jobs running](docs/ENVIRONMENT.md#when-a-script-ends-with-jobs-running).
+- `bash -r` and `set -r` give bash's restricted shell in part, for compatibility only; it does not confine anything. `DIALECTSH_SH=bash` runs `sh` as
+  bash in POSIX mode.
+- Scripts on a file system mounted `noexec` run through the interpreter in their `#!` line.
+- **At the prompt:** basic vi keys in bash (`set -o vi`, or `.inputrc`), completion of processes for `kill`, of files after
+  `NAME=` and `--file=`, and of jobs; Alt-e edits the line in `$EDITOR`; the cursor moves correctly over wide and
+  accented text; the history file is trimmed to `DSH_HISTSIZE` entries.
+- **zsh:** 608 of 711 files from oh-my-zsh, pure, zsh-defer and the zsh-users plugins behave as in zsh when sourced; 98 of
+  the others need interactive zsh and are refused with a message. New are `colors`, `zstat`, `zparseopts -M`, and the
+  prompt escapes for bold and underline.
+- **make:** `-O` (`--output-sync`), `-W`, `--trace`, `--debug` and `--shuffle`, archive members (`lib.a(x.o)`) and
+  `.EXTRA_PREREQS`. `make -j` prints each recipe line before it runs.
+- **jq** matches all 629 recorded cases.
+
+### Python (experimental)
+
+- **Tar archives are extracted safely by default,** a deliberate difference from Python 3.13. Without a filter,
+  `tarfile` and `shutil.unpack_archive` use the `data` filter and give no warning, as Python 3.14 does. For an archive you
+  trust, pass `filter="tar"` or `filter="fully_trusted"`. Links and FIFOs are now extracted, which 0.1.1 refused.
+- New modules: `bz2`, `lzma`, `ctypes` (Python-owned buffers only), `pwd` and `resource`; `asyncio.Future`; `os.link`,
+  `os.mkfifo`, `os.mknod` and `os.chown`. `tarfile` reads and writes `.tar.bz2` and `.tar.xz`.
+- The codecs for Chinese, Japanese and Korean text (Shift JIS, EUC-JP, GBK, GB18030, Big5, EUC-KR and others), loaded on
+  first use.
+- Exceptions keep their arguments when they are pickled.
+- The REPL uses the shell's line editor: history, Ctrl-R and completion. Error output follows CPython's more closely:
+  position markers in tracebacks, syntax errors with their source line, qualified exception names.
+- Of the tests in 57 modules of CPython 3.13's `Lib/test`, 13,260 pass, 160 fail, 128 end with an error and 1,590 are
+  skipped. 19 of the failures come from the safe tar default.
+- It takes about 4.9 times as long as CPython 3.13 over 16 small workloads. The
+  [Python page](docs/frontends/python.md) has the table.
+
+### dialectsh script
+
+- `trim`, `trimStart` and `trimEnd` take the characters to remove, `split` takes `limit`, and lists and maps have
+  `lastOrNull`, `mapKeys` and `putAll`, as in Kotlin.
+- Errors in CSV, JSON and SQL name the line of the data or the statement, and more messages say what to write instead
+  of a shell habit (`cd`, `source`, `type` in `run { }`).
+- A long line in CSV or JSON Lines, a long run of blank lines and long single-line JSON are read in linear time.
+- `File.glob` counts characters, not bytes, for `?`, and a glob that starts with an escaped dot finds hidden files.
+- `val x = a and b` (and `or`, `shl`, `shr`, `ushr`, `xor`) gets the hint that an argument already got.
+- Eighteen tested example scripts are in `proto/examples/scripts/`.
+
+### Speed
+
+Measured against the 0.1.1 release build on one machine, interleaved, medians of five runs on a busy host:
+
+- **Start-up:** `dialectsh-sh -c true` takes 1.8 ms (0.1.1: 6.6 ms), `dialectsh-bash -c true` 3.3 ms (13.4 ms) and
+  `dialectsh -c 'println(1)'` 4.0 ms (20.1 ms). dash takes 0.2 ms and bash 0.5 ms there.
+- **Loops:** shell loops with arithmetic, function calls and string expansions run 1.7 to 2.2 times faster in sh and 2.0
+  to 3.7 times faster in bash. They still take 1.2 to 1.8 times as long as GNU bash in sh, and 1.8 to 2.7 times in bash.
+- Command substitutions, subshells and short pipelines cost about what they did in 0.1.1.
+- Globs with many matches are checked in time linear in their number.
+- See [what it costs and what it saves](docs/architecture.md#what-it-costs-and-what-it-saves) for the figures against dash
+  and bash.
+
+### Compatibility suites
+
+Cases that match, 0.1.1 against 0.1.2, both release builds on one openSUSE Tumbleweed host with the
+[compatibility repository](https://github.com/dialectsh/dialectsh-tests):
+
+| Suite | Cases | 0.1.1 | 0.1.2 |
+| --- | ---: | ---: | ---: |
+| POSIX sh (FreeBSD, Oils, mksh) | 2,213 | 1,774 | 2,038 |
+| busybox ash | 357 | 276 | 324 |
+| bash's own tests | 83 | 47 | 67 |
+| zsh's own tests | 2,110 | 779 | 1,314 |
+| GNU make's own tests | 136 | 72 | 131 |
+| gawk programs | 608 | 279 | 583 |
+| jq | 629 | 595 | 629 |
+| tar archives from libarchive | 70 | 38 | 69 |
+| tar archives from Go | 43 | 27 | 39 |
+
+The zsh reference itself passes 1,387 of its cases in this harness.
+
+### Build and install
+
+- `install.sh` installs a release binary with its `dialectsh-NAME` links. `dialectsh --list-frontends` prints the names.
+- **Hardened builds:** `DSH_HARDEN=1 ./build.sh` adds fortified C library calls, zeroed locals, stack protection, CET or
+  PAC/BTI and a position-independent executable. It is off by default. Shell loops ran 5 to 7% slower with it, other work
+  about the same. See [docs/hardening.md](docs/hardening.md).
+- **Sanitizer builds:** `DSH_SANITIZE=address,undefined ./build.sh`, and `t/sancheck.sh` runs the test suites on one.
+- For embedding: `DSH_DEFAULT_PATH`, `DSH_SH=bash` and `DSH_EXIT_JOBS` set the first `PATH`, the language of `sh` and the
+  end of scripts with running jobs at build time. See [docs/ENVIRONMENT.md](docs/ENVIRONMENT.md#build-settings-for-embedded-shells).
+- The build no longer fails on the size of the binary; it reports the sizes. A copied development build says where its
+  library is and how to fix it.
+- `t/check.sh` runs its suites in parallel (`-j N`).
+
+### Android
+
+Android builds are still not tested on a device. A static x86_64 build that ran on an ordinary Linux kernel showed these
+faults, which are fixed:
+
+- `grep`, `md5sum -c` and `date -f` reported a read error at the end of an empty file.
+- Character classes, case and widths outside ASCII did not work in static builds (`grep -i`, `[[:alpha:]]`, `${x^^}`,
+  `ls -C`).
+- `seq 0.3 -0.1 0` ended in `-0.0`.
+
+### New known issues
+
+The [known issues](#known-issues) of 0.1.0 that are not named above still hold. Two are new:
+
+- In `dialectsh-bash`, now and then and mostly on a busy machine, `wait PID` can return 0 instead of 128 plus the signal's number when the job
+  itself sends the shell a trapped signal and ends at once, and the notice about another killed job can be missing. The
+  trap still runs.
+- dialectsh script on musl (Alpine): `glob("dir/\\.x*")`, with the leading dot escaped, finds nothing. Write
+  `glob("dir/.x*")`.
 
 ## 0.1.1 - 2026-12-20
 
@@ -242,7 +428,7 @@ imitates, and it is not a sandbox (see [SECURITY.md](SECURITY.md)).
   Without a policy, the runtime passes options it recognizes as unsupported to the next program of that name
   on `PATH`. Under a policy these calls fail with status 2 by default (see [docs/architecture.md](docs/architecture.md)).
 - **Policy hooks** (`DSH_POLICY`): the commands of every language reach the same hooks after expansion, for audit
-  logs and dry runs. They are not a security boundary.
+  logs. They are not a dry run (a redirection has already opened its file) and not a security boundary.
 - **Interactive prompts** for dialectsh script, sh and bash, with a line editor, completion and history. zsh and nu
   run scripts only.
 - **Builds** with only a POSIX sh and a C11 compiler: a development build that reads its Lua runtime from disk, and

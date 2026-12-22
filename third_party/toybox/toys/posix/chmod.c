@@ -6,7 +6,7 @@
  *
  * Deviations from posix: -cfv
 
-USE_CHMOD(NEWTOY(chmod, "<2?cvfR[-cvf]", TOYFLAG_BIN))
+USE_CHMOD(NEWTOY(chmod, "<1?\377(reference):c(changes)v(verbose)f(silent)(quiet)R(recursive)[-cvf]", TOYFLAG_BIN|TOYFLAG_GNUOPTS))
 
 config CHMOD
   bool "chmod"
@@ -45,6 +45,8 @@ config CHMOD
 #include "toys.h"
 
 GLOBALS(
+  char *ref;
+
   char *mode;
 )
 
@@ -87,8 +89,20 @@ static int do_chmod(struct dirtree *try)
 
 void chmod_main(void)
 {
-  TT.mode = *toys.optargs;
-  char **file;
+  char **file, *first = toys.optargs[0];
+
+  // (dialectsh: --reference takes the mode of a file; then every operand is
+  // a file; without it a mode and a file are needed, in GNU's words)
+  if (FLAG(X7F)) {
+    struct stat st;
+
+    if (stat(TT.ref, &st)) perror_exit("failed to get attributes of '%s'", TT.ref);
+    TT.mode = xmprintf("%o", (int)(st.st_mode&07777));
+    toys.optargs--;
+  } else {
+    TT.mode = first;
+    if (toys.optc < 2) help_exit("missing operand after '%s'", first);
+  }
 
   // -f means discard stderr, so replace it with the read end of a pipe
   if (FLAG(f)) {
@@ -106,6 +120,8 @@ void chmod_main(void)
 
     if (stat(*file, &st) && lstat(*file, &st))
       perror_msg("cannot access '%s'", *file);
+    else if (S_ISLNK(st.st_mode))
+      error_msg("cannot operate on dangling symlink '%s'", *file);
     else dirtree_flagread(*file, DIRTREE_SYMFOLLOW, do_chmod);
   }
 }

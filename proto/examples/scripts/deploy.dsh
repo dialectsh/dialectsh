@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: MIT
+// Small deploy: build a release dir, switch a symlink, roll back on failure
+val src = File("app")
+val root = File("releases")
+val stamp = now().utcText("%Y%m%d%H%M%S")
+val rel = root / stamp
+val current = root / "current"
+
+fun log(msg) = eprintln("[${now().utcText("%H:%M:%S")}] $msg")
+
+root.mkdirs()
+val previous = if (current.exists()) current.realpath() else null
+try {
+  log("building $rel")
+  src.copyRecursively(rel)
+  run { tar -czf $rel/../${stamp}.tgz -C $rel . }
+  if ("--fail" in args) run { sh -c "echo health check failed >&2; exit 3" }
+  run { ln -sfn $stamp $current }
+  log("deployed $stamp")
+} catch (e: CommandFailure) {
+  log("deploy failed: ${e.message} (status ${e.status})")
+  rel.deleteRecursively()
+  if (previous != null) log("still on ${previous.name}")
+  exit(1)
+} finally {
+  log("done")
+}
+println(current.realpath().name == stamp)

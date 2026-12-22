@@ -8,6 +8,7 @@ function M.init(P, G)
   function T.defineClassNamespace(name,base)
     local ns={__module__="datetime"}
     G[name]=P.class(name,{base},ns)
+    G[name].native_name="datetime."..name
     return ns
   end
   -- The duration installer consumes this hook.

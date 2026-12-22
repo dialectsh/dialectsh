@@ -80,17 +80,17 @@ function M.install(P)
 
   -- Object ids are local to this run. Repr must never disclose a Lua address.
   local identities = setmetatable({}, {__mode = "k"})
-  local floats, next_id, nan, neg_zero = {}, 0, {}, {}
+  local floats, neg_zero = {}, {}
   function P.object_id(obj)
     local ids = identities
     if type(obj) == "number" and math.type(obj) == "float" then
       ids = floats
-      if obj ~= obj then obj = nan
+      if obj ~= obj then obj = string.pack("d", obj)
       elseif obj == 0 and 1 / obj < 0 then obj = neg_zero end
     end
     if not ids[obj] then
-      next_id = next_id + 1
-      ids[obj] = next_id
+      P.identity.counter = P.identity.counter + 1
+      ids[obj] = P.identity.counter
     end
     return ids[obj]
   end
@@ -169,11 +169,19 @@ function M.install(P)
     local ok, out = pcall(function()
       local items = {}
       for item in P.iter(v) do items[#items + 1] = item end
-      return "dict_" .. v.view .. "(" .. render(P.list(items), true, active) .. ")"
+      return (v.ordered and "odict_" or "dict_") .. v.view .. "(" .. render(P.list(items), true, active) .. ")"
     end)
     active[v] = nil
     if not ok then error(out, 0) end
     return out
+  end
+
+  function P.set_subclass_repr(v,active)
+    local raw=v.storage
+    active=active or {}
+    if active[raw] then return v.cls.name .. "(...)" end
+    if raw.n == 0 then return v.cls.name .. "()" end
+    return v.cls.name .. "(" .. collection(raw, active, "{", "}", v.cls.name .. "(...)") .. ")"
   end
 
   local function render_instance(v, repr, active, preserve)
@@ -187,9 +195,7 @@ function M.install(P)
       local rtag = kind(raw)
       if rtag == "bytearray" then return P.bytes_repr(raw, v.cls.name) end
       if rtag == "set" or rtag == "frozenset" then
-        if active[raw] then return v.cls.name .. "(...)" end
-        if raw.n == 0 then return v.cls.name .. "()" end
-        return v.cls.name .. "(" .. collection(raw, active, "{", "}", v.cls.name .. "(...)") .. ")"
+        return P.set_subclass_repr(v,active)
       end
       return render(raw, true, active)
     end

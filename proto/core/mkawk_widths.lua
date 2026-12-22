@@ -9,9 +9,23 @@ local old = table.concat({
   "\telse if (vp == fwloc)",
   "\t\tFATAL(\"FIELDWIDTHS (gawk's fixed-width fields) is not supported; use substr() or FPAT\");"
 }, "\n")
+-- Validate the new value at assignment, including an unused END-time
+-- setting, before a subsequent record can be read with a bad spec.
+edit('tran.c', 'gawkvar(vp, f != 0);', '', 1)
+edit('tran.c', 'return vp->fval = f;', [[vp->fval = f;
+    gawkvar(vp, f != 0);
+    return f;]], 1)
+edit('tran.c', ' && strcmp(s, "0") != 0', '', 1)
+edit('tran.c', "gawkvar(vp, s != NULL && *s != '\\0');", '', 1)
+edit('tran.c', 'vp->sval = t;', [[vp->sval = t;
+    gawkvar(vp, *t != 0);]], 1)
 edit('tran.c', old, [[if (vp == fsloc || vp == fpatloc || vp == fwloc) {
         widthmode = vp == fwloc;
         fpatmode = vp == fpatloc;
+        if (widthmode) {
+            extern int fixed_fields(const char *, const char *);
+            fixed_fields(NULL, getsval(vp));
+        }
         Cell *info = lookup("PROCINFO", symtab);
         if (info && isarr(info))
             setsval(setsymtab("FS", "", 0, STR, (Array *)info->sval), vp->nval);
@@ -27,39 +41,43 @@ edit('lib.c', 'inputfpat = fpatmode;', [[inputfpat = fpatmode;
     xfree(inputWidths);
     inputWidths = widthmode ? tostring(getsval(lookup("FIELDWIDTHS", symtab))) : NULL;]], 1)
 edit('lib.c', 'void fldbld(void)', [[
-static long awk_width(const char **spec)
+static long awk_width(const char **spec, int field)
 {
     char *end;
+    errno = 0;
     long width = strtol(*spec, &end, 10);
-    if (!isdigit((unsigned char)**spec) || width < 0 || width > INT_MAX)
-        FATAL("invalid FIELDWIDTHS");
+    if (!isdigit((unsigned char)**spec) || width <= 0 || width > INT_MAX || errno == ERANGE)
+        GAWK_FATAL("invalid FIELDWIDTHS value, for field %d, near `%s'", field, *spec);
     *spec = end;
     return width;
 }
 
-static int fixed_fields(const char *s, const char *spec)
+/* A NULL record checks the entire specification without splitting. */
+int fixed_fields(const char *s, const char *spec)
 {
-    int count = 0;
+    int count = 0, field = 0;
     while (*spec) {
-        spec += strspn(spec, " \t\n");
+        spec += strspn(spec, " \t\n\r\f\v");
         if (!*spec)
             break;
-        long width = *spec == '*' ? 0 : awk_width(&spec);
+        field++;
+        const char *start_width = spec;
+        long width = *spec == '*' ? 0 : awk_width(&spec, field);
         if (*spec == ':') {
-            spec++;
-            while (*s && width-- > 0)
+            start_width = ++spec;
+            while (s && *s && width-- > 0)
                 s += u8_nextlen(s);
-            width = *spec == '*' ? 0 : awk_width(&spec);
+            width = *spec == '*' ? 0 : awk_width(&spec, field);
         }
-        if (*spec == '*') {
+        if (*start_width == '*') {
             spec++;
             width = INT_MAX;
-            if (spec[strspn(spec, " \t\n")])
-                FATAL("FIELDWIDTHS remainder must be last");
+            if (spec[strspn(spec, " \t\n\r\f\v")])
+                GAWK_FATAL("`*' must be the last designator in FIELDWIDTHS");
         }
-        if (!width || (*spec && !isspace((unsigned char)*spec)))
-            FATAL("invalid FIELDWIDTHS");
-        if (!*s)
+        if (*spec && !isspace((unsigned char)*spec))
+            GAWK_FATAL("invalid FIELDWIDTHS value, for field %d, near `%s'", field, start_width);
+        if (!s || !*s)
             continue;
         const char *start = s;
         while (*s && width-- > 0)

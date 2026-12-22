@@ -278,7 +278,8 @@ static void eval_primary(struct value *ret)
   char *op = *TT.tok, *s;
   long long i, j;
 
-  if (!op) error_exit("need arg @%td", TT.tok-toys.optargs);
+  // dialectsh: GNU's words
+  if (!op) error_exit("syntax error: missing argument after '%s'", TT.tok[-1]);
   if (!strcmp(op, "(")) {
     TT.tok++;
     eval_expr(ret, 1);        // We're inside ( ), so min_prec = 1
@@ -377,8 +378,11 @@ void expr_main(void)
   struct value ret = {0};
 
   TT.tok = toys.optargs; // initialize global token
+  // (dialectsh: a first -- ends the options, and no operand is GNU's error)
+  if (*TT.tok && !strcmp(*TT.tok, "--")) TT.tok++;
+  if (!*TT.tok) help_exit("missing operand");
   eval_expr(&ret, 1);
-  if (*TT.tok) error_exit("Unexpected extra input '%s'\n", *TT.tok);
+  if (*TT.tok) error_exit("syntax error: unexpected argument '%s'", *TT.tok);
 
   if (ret.s) printf("%s\n", ret.s);
   else printf("%lld\n", ret.i);

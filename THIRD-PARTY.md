@@ -21,6 +21,7 @@ licence in a source or HTML file.
 | PCRE2 | 10.45 | https://github.com/PCRE2Project/pcre2 | BSD-3-Clause WITH PCRE2-exception | `third_party/pcre2-10.45/LICENCE.md` |
 | zlib | 1.3.1 | https://zlib.net/ | Zlib | `third_party/zlib-1.3.1/LICENSE` |
 | Zstandard, including its bundled xxHash | 1.5.7 | https://github.com/facebook/zstd | BSD-3-Clause | `third_party/zstd-1.5.7/LICENSE`; xxHash's choice is stated in `lib/common/xxhash.h` in that directory |
+| bzip2 (libbzip2), for Python's `bz2` | 1.0.8, unmodified | https://sourceware.org/bzip2/ | bzip2-1.0.6 | `third_party/bzip2-1.0.8/LICENSE` |
 | SQLite | 3.54.1 | https://www.sqlite.org/2026/sqlite-amalgamation-3540100.zip | blessing (public-domain dedication) | `third_party/sqlite-3.54.1/sqlite3.c` (opening `sqliteInt.h` notice); also `sqlite3.h` |
 | Mbed TLS | 3.6.8 LTS | https://github.com/Mbed-TLS/mbedtls | Apache-2.0 (dual-licensed Apache-2.0 OR GPL-2.0-or-later upstream) | `third_party/mbedtls-3.6.8/LICENSE` (Apache option) |
 | CORE-MATH, 13 binary64 functions (exp, log, log2, log10, sin, cos, tan, asin, acos, atan, atan2, pow, cbrt) | upstream commit `a7efb970`, unmodified | https://core-math.gitlabpages.inria.fr/ | MIT | `third_party/core-math/LICENSE`; each source file repeats the notice with its authors' copyright (`third_party/core-math/ORIGIN.toml` lists the files) |
@@ -152,3 +153,9 @@ content in these files is listed above: the Unicode data in `clilib.quote.lua`,
 and in `proto/lib/rt/jq.lua` the `PRELUDE` from jq's `src/builtin.jq` and the
 JSON parser ported from jq's `src/jv_parse.c`, plus the help text in
 `proto/lib/cmd/jq.lua`, all under jq's MIT notice.
+
+# Third-party notices
+
+| Source | License | Use |
+| --- | --- | --- |
+| Appubox contributors, `appu_exec.c` and `appu_exec.h` | 0BSD | Script execution rules adapted in [noexec.lua](proto/lib/rt/noexec.lua), which includes the original notice |

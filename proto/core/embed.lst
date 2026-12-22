@@ -7,3 +7,18 @@
 # Lua library already uses below DSH_LIB, so a development build (files on disk) and a release build read the same names.
 # `exclude NAME` leaves out a file, or every file below a directory, by that name under the library root.
 lib                             .
+# `plain NAME...`: the bytecode of these files is stored as it is, not zstd-compressed, so a start takes it without
+# decompressing it (it was a quarter of `sh -c true`): the files every start of sh, bash and dialectsh reads.
+# More bytes in the binary (about 1 MB), none read that a start does not need. A name that is no file stops the build
+plain runtime.lua rt/entry.lua rt/expand.lua rt/policy.lua rt/loops.lua rt/strands.lua rt/resolve.lua rt/exec.lua
+plain rt/shfast.lua rt/shebang.lua rt/builtins.lua rt/jobs.lua rt/utilbuiltins.lua fe_sh.lua
+plain fe_bash.lua rt/bash.lua rt/bash_b.lua pure/vbuf.lua rt/bash_acomp.lua rt/bash_arith.lua rt/bash_extglob.lua
+plain rt/bash_fdvars.lua rt/bash_glob.lua rt/bash_locale.lua rt/bash_lvname.lua rt/bash_options.lua rt/bash_pestr.lua
+plain rt/bash_ps.lua rt/bash_simple.lua rt/bash_trim.lua bash/aliases.lua bash/ansi.lua bash/brace.lua
+plain bash/deparse.lua bash/parse.lua bash/quotes.lua bash/sublines.lua bash/tilde.lua
+plain fe_dsh.lua rt/dsh.lua rt/dshcore.lua rt/dsh_sqlcb.lua rt/sh.lua dsh/awk.lua dsh/blockparse.lua dsh/blocks.lua
+plain dsh/cli.lua dsh/emit.lua dsh/hints.lua dsh/jq.lua dsh/json.lua dsh/lexer.lua dsh/make.lua dsh/operators.lua
+plain dsh/parse.lua dsh/re.lua dsh/resolve.lua dsh/run.lua dsh/sel.lua dsh/sh.lua dsh/sql.lua
+plain pure/darith.lua pure/dchar.lua pure/dflow.lua pure/djson.lua pure/dlist.lua pure/dmap.lua pure/dnumm.lua
+plain pure/dobjs.lua pure/dops.lua pure/dstr.lua pure/dval.lua pure/dwide.lua pure/jsontext.lua pure/kotlinname.lua
+plain pure/lamuse.lua pure/numtext.lua pure/othername.lua pure/selq.lua pure/shline.lua pure/suggest.lua

@@ -16,7 +16,7 @@
 #define DSH_LOCALE 1
 #endif
 #include "translit.h"
-static int is_mark(unsigned c) {
+int dsh_is_mark(unsigned c) {
   size_t lo = 0, hi = sizeof tl_mark / sizeof *tl_mark / 2;
   while (lo < hi) {
     size_t m = (lo + hi) / 2;
@@ -31,7 +31,7 @@ static int is_mark(unsigned c) {
 }
 #if !DSH_LOCALE
 int dsh_translit(unsigned c, const char **s) {
-  if (is_mark(c)) {
+  if (dsh_is_mark(c)) {
     *s = "";
     return 0;
   }
@@ -42,7 +42,7 @@ int dsh_translit(unsigned c, const char **s) {
 }
 #else
 int dsh_translit(unsigned c, const char **s) {
-  if (is_mark(c)) {
+  if (dsh_is_mark(c)) {
     *s = "";
     return 0;
   }

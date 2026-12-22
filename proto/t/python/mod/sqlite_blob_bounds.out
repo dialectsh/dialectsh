@@ -1,0 +1,4 @@
+no such table: missing.t
+byte must be in range(0, 256)
+Blob index out of range
+b'\x00\x00\xff\x00'

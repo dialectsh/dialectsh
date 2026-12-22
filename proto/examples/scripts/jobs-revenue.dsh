@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT
+// Sum paid invoices for the requested teams. Pass team names as arguments.
+sql {
+  CREATE TABLE invoices (team TEXT, cents INTEGER, paid INTEGER);
+  INSERT INTO invoices VALUES ('web', 400, 1), ('web', 900, 0),
+    ('ops', 500, 1), ('web', 125, 1), ('support', 300, 1);
+}
+val report = sql {
+  SELECT team, SUM(cents) AS total FROM invoices
+  WHERE paid AND team IN ($args /* selected teams */)
+  GROUP BY team ORDER BY total DESC, team
+}
+for (row in report) println(row.team, row.total)

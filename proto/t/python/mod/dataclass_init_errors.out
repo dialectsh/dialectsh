@@ -1,0 +1,4 @@
+Entry.__init__() missing 3 required positional arguments: 'a', 'b', and 'c'
+Entry.__init__() missing 2 required positional arguments: 'b' and 'c'
+Entry.__init__() got an unexpected keyword argument 'z'
+Entry.__init__() missing 1 required keyword-only argument: 'd'

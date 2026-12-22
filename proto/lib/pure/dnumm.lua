@@ -2,7 +2,7 @@
 -- pure/dnumm.lua: the members of numbers of dialectsh script (spec/10 "Numbers"): toInt, toDouble, roundToInt,
 -- floorDiv and mod, compareTo and coerceIn, the time stubs (now, toEpoch, utcText ...), decimal(n) and the text of a
 -- number with n places (dectext). A part of lib/rt/dshcore.lua, which loads it at once, where this code was
--- (part("dnumm", I)), at both levels; I holds the locals of dshcore.lua it uses. Returns dectext, which dshcore.lua
+-- (part("dnumm", I)); I holds the locals of dshcore.lua it uses. Returns dectext, which dshcore.lua
 -- declares earlier and its number text and format call.
 return function(M, I)
 local type, select, tostring, getmetatable, setmetatable = type, select, tostring, getmetatable, setmetatable

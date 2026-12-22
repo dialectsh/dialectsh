@@ -1,0 +1,32 @@
+(wrapper, wrapped, assigned=('__module__', '__name__', '__qualname__', '__doc__', '__annotations__', '__type_params__'), updated=('__dict__',))
+0
+(wrapped, assigned=('__module__', '__name__', '__qualname__', '__doc__', '__annotations__', '__type_params__'), updated=('__dict__',))
+0
+()
+0
+()
+0
+(name, /)
+0
+(uidobj, /)
+0
+(object, /)
+0
+(object, /)
+0
+(*args, **kwargs)
+0
+(*args, **kwargs)
+0
+(self, instance, owner=None, /)
+0
+(self, instance, value, /)
+0
+(self, instance, /)
+0
+(self, instance, owner=None, /)
+0
+(self, instance, value, /)
+0
+(self, instance, /)
+0

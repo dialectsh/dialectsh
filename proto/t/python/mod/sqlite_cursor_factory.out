@@ -1,0 +1,3 @@
+factory must return a cursor, not NoneType
+Recursive use of cursors not allowed.
+(42,)

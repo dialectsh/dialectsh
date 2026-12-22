@@ -1,19 +1,15 @@
 -- SPDX-License-Identifier: MIT
 -- the pure part of the dsh runtime: values, operators, members of lists, maps, strings and ranges, JSON, loops, try.
 -- MIT
--- No R, vp, io, os, debug or load: it runs in the shell's state (lib/rt/dsh.lua: trusted and level 2) and inside the
--- separate state of an untrusted script (lib/rt/dprelude.lua: level 3). The host gives what differs:
---   where() -> source, line of the script now;  untrusted() -> Boolean;  json() -> lib/pure/jsontext.lua;  control(e)
--- -> an error no catch takes
---   spec(o, mt) -> the registered type of an object (default: M.register's list);  iter(x, mt) -> f(x) giving a for
--- loop's values, or nil
---   memory(n) (optional) -> fails when a string of n bytes would not fit (level 3: the state's cap)
+-- No R, vp, io, os, debug or load; the host (lib/rt/dsh.lua) gives:
+--   where() -> source, line of the script now;  untrusted() -> Boolean;  json() -> lib/pure/jsontext.lua
+--   iter(x, mt) -> f(x) giving a for loop's values, or nil
 --   ucase() -> lib/pure/ucase.lua (case tables, asked for on first use);  numtext() -> lib/pure/numtext.lua (exact
 -- number text)
---   source (optional) -> this file's text, from which the methods' numbers of arguments are read (ARITY)
---   lib(n) -> the function of lib/pure/<n>.lua (extensions);  libtext(n) -> its text;  libchunk(n, text) -> the
--- function of lib/pure/<n>.lua from that text, as lib(n) gives it (the parts of this file: one read for both)
---   trace(e, flags, [thread, line]...) (optional) -> records the script's frames now, for the trace of e if it ends the
+--   arity(f) -> a Lua function's fixed number of parameters, nil for a vararg or C one (ARITY)
+--   lib(n) -> what lib/pure/<n>.lua returns (extensions);  libpart(n) -> the same for a part of this file, which stays
+-- loaded
+--   trace(e, flags, [thread, line]...) -> records the script's frames now, for the trace of e if it ends the
 --     script (M.traced); first the stacks of the async tasks e came through, each with the line where it started
 local host = ...
 local M = {}
@@ -60,8 +56,7 @@ function M.streamseq(f)
   )
 end
 local CONTROL = {sig = true, exit = true, cancel = true, ret = true}
--- memory(n): a string of n bytes fits, or it fails
-local untrusted, where, hostcontrol, iter, memory = host.untrusted, host.where, host.control, host.iter, host.memory
+local untrusted, where, iter = host.untrusted, host.where, host.iter
 -- registered object types: metatable -> {name, get = {p = f(o)}, any = f(o, n), set = {p = f(o, n, v)}, setany = f(o,
 -- n, v), m = {n = f(o, …)}, str = f(o)}.
 -- Script code reaches members of objects only through these lists; other tables and userdata are opaque when untrusted.
@@ -71,25 +66,20 @@ function M.register(mt, s)
   OBJ[mt] = s
   return mt
 end
--- the host's handles, then this state's own (stdin)
-local spec = host.spec and function(o, m) return host.spec(o, m) or OBJ[m] end or function(_, m) return OBJ[m] end
 -- a value whose metatable names the module that registers it (__ext), and that came here before the module was
 -- loaded (a Table or a Row copied from a strand): the module is loaded, then asked again
-do
-  local spec0 = spec
-  spec = function(o, m)
-    local s = spec0(o, m)
-    if s or type(m) ~= "table" then return s end
-    local e = rawget(m, "__ext")
-    if type(e) ~= "string" or M.EXT[e] then return nil end
-    M.ext(e)
-    return spec0(o, m)
-  end
+local function spec(_, m)
+  local s = OBJ[m]
+  if s or type(m) ~= "table" then return s end
+  local e = rawget(m, "__ext")
+  if type(e) ~= "string" or M.EXT[e] then return nil end
+  M.ext(e)
+  return OBJ[m]
 end
 local MAXSTR = 1 << 26                           -- the longest string repeat, pad, replace and format make (and SQLite when untrusted)
 M.MAXSTR = MAXSTR
 local function control(e)
-  return type(e) == "table" and CONTROL[e.k] or hostcontrol ~= nil and hostcontrol(e)
+  return type(e) == "table" and CONTROL[e.k] or false
 end
 M.control = control
 
@@ -132,14 +122,8 @@ local function room(n, what)
 end
 M.room = room
 -- a part of this file kept in lib/pure/<n>.lua (CODE-SHAPE.md: the file is split by topic): loaded at once, where its
--- code was, as an extension is, with M and I, the locals of this file it uses (host.libchunk(n, text)(M, I)); its
--- text is kept for ARITY, which reads it after this file's
-local PARTS = {}
-local function part(n, I)
-  local t = host.libtext(n)
-  PARTS[#PARTS + 1] = t
-  return host.libchunk(n, t)(M, I)
-end
+-- code was, as an extension is, with M and I, the locals of this file it uses
+local function part(n, I) return host.libpart(n)(M, I) end
 
 -- numbers (spec/10 "Numbers"): exact by default. An Int is a Lua integer, the full signed 64 bits (-2^63 to 2^63 - 1).
 -- A Rational p/q is a box {neg, |p|, q}: reduced, 1 <= |p| <= 2^63 - 1 (so negation never fails), 2 <= q <= 2^63 - 1.
@@ -468,11 +452,14 @@ do
 end
 
 -- operators -------------------------------------------------------------------
-local function num(x, op)
+local function num(x, op, right)
   if type(x) ~= "number" and getmetatable(x) ~= BOX then
     fail("'" .. op .. "' needs numbers, not " .. kind(x)
       .. (type(x) == "string" and op == "*" and "; a repeated string is s.repeat(n)"
-        or type(x) == "string" and op == "%" and "; to format write \"%s\".format(x)" or ""))
+        or type(x) == "string" and op == "%" and "; to format write \"%s\".format(x)"
+        or op == "-" and not right and getmetatable(x) == LIST and "; for the list without some elements write xs.minus(x) (a list: each of them)"
+        or op == "-" and not right and getmetatable(x) == MAP and not x.cls and "; for the map without a key write m.filter { k, v -> k != key }"
+        or ""))
   end
   return x
 end
@@ -487,11 +474,8 @@ local function othername(n, k)
 end
 -- the part every script shares; each script gets a copy with its own I/O
 local D = {}
--- run { }.stream() in generated code (lib/dsh/run.lua); level 3 hands it the Sequence lib/rt/dprelude.lua made already
-function D.streamseq(f)
-  if type(f) == "function" then return M.streamseq(f) end
-  return f
-end
+-- run { }.stream() in generated code (lib/dsh/run.lua)
+D.streamseq = M.streamseq
 function D.L(...) return L(...) end
 function D.M(...) return MM(...) end
 function D.Lx(...)
@@ -538,8 +522,7 @@ function D.notbuilt(what)
   fail((w or what) .. ": not built yet" .. (h or ""))
 end
 -- the lazy extension loader (spec/16 §12): lib/pure/<n>.lua returns function(M) -> its module, loaded on first use by
--- a member or a prelude name, so start-up does not grow. host.lib(n) gives the chunk's function (level 3: through the
--- bridge)
+-- a member or a prelude name, so start-up does not grow. host.lib(n) gives the chunk's function
 M.EXT = {}
 function M.ext(n)
   local e = M.EXT[n]
@@ -612,7 +595,7 @@ end
 local uparts, eq, mixed
 do
   local r = part("darith", {
-    memory = memory, spec = spec, D = D, NT = NT, OBJ = OBJ, BOX = BOX, LIST = LIST, MAP = MAP, RANGE = RANGE,
+    spec = spec, D = D, NT = NT, OBJ = OBJ, BOX = BOX, LIST = LIST, MAP = MAP, RANGE = RANGE,
     NOKEY = NOKEY, MAXI = MAXI, MININT = MININT, fail = fail, numover = numover, isexact = isexact, isint = isint,
     israt = israt, isnum = isnum, islist = islist, ismap = ismap, kind = kind, numstr = numstr, str = str,
     keyof = keyof, twin = twin, num = num, parts = parts, pack = pack, ratio = ratio, gcd = gcd, asdouble = asdouble,
@@ -624,7 +607,7 @@ do
 end
 -- sets of values, ranges, templates, 'is', declared types, abs ... ln: lib/pure/dops.lua, a part of this file
 local CMDT = part("dops", {
-  where = where, control = control, memory = memory, spec = spec, D = D, LM = LM, BOX = BOX, LIST = LIST, MAP = MAP,
+  where = where, control = control, spec = spec, D = D, LM = LM, BOX = BOX, LIST = LIST, MAP = MAP,
   RANGE = RANGE, THROWN = THROWN, MININT = MININT, fail = fail, numover = numover, isexact = isexact, isint = isint,
   israt = israt, isnum = isnum, islist = islist, kind = kind, numstr = numstr, str = str, fracway = fracway, num = num,
   ratio = ratio, asdouble = asdouble, todouble = todouble, ncmp = ncmp, rb = rb, rsteps = rsteps, eq = eq, mixed = mixed
@@ -847,7 +830,11 @@ local VALUSE
 -- x.let(f) whose own value is used (the compiler knows that, and asks): f ending in a command alone is refused
 function D.cmduse(f, what)
   local b = CMDT[f]
-  if b then
+  if type(b) == "table" then
+    fail(what .. " uses the lambda's value, but the lambda ends in a try where " .. b[1] .. " gives a value and "
+      .. b[2] .. " gives none, so its value would be a quiet null " .. (b[2] == "the catch" and "when it fails" or "when it works")
+      .. "; end " .. b[2] .. " with a value (null if that is meant)")
+  elseif b then
     fail(what .. " uses the lambda's value, but the lambda ends in " .. b
       .. " { }, which runs the command and gives null; write " .. b
       .. " { … }.ok() for a test, .text() for the output, .status() for the exit status")
@@ -891,13 +878,13 @@ do
   local r = part("dmap", {
     host = host, D = D, NT = NT, CLS = CLS, CMDT = CMDT, MAP = MAP, MMETH = MMETH, MPROP = MPROP, fail = fail, fn = fn,
     grew = grew, keyof = keyof, mdel = mdel, mget = mget, uget = uget, twin = twin, put = put, str = str,
-    newlist = newlist, newmap = newmap
+    newlist = newlist, newmap = newmap, kind = kind
   })
   mapget, mapset = r.mapget, r.mapset
 end
 -- the members of strings (isBlank ... padEnd; format below): lib/pure/dstr.lua, a part of this file
 part("dstr", {
-  host = host, memory = memory, D = D, NT = NT, LM = LM, SM = SM, MAXSTR = MAXSTR, MININT = MININT, fail = fail,
+  host = host, D = D, NT = NT, LM = LM, SM = SM, MAXSTR = MAXSTR, MININT = MININT, fail = fail,
   fn = fn, count = count, isint = isint, isnum = isnum, kind = kind, numstr = numstr, str = str, room = room,
   newlist = newlist, sbyte = sbyte, clen = clen, cend = cend, cstart = cstart, cfind = cfind, cindex = cindex,
   csub = csub
@@ -1103,50 +1090,20 @@ dectext = part("dnumm", {
   ratio = ratio, int64 = int64, bitlen = bitlen, badd = badd, bcmp = bcmp, bdiv = bdiv, bdivw = bdivw, big = big,
   bint = bint, bmul = bmul, bsub = bsub, btrim = btrim
 }).dectext
-local ARITY = {LM = {}, SM = {}, MMETH = {}, NUMM = {}}
--- a definition may be indented (inside a do block of a part, one statement per line), as an alias may.
--- The text is read a line at a time (a match takes the whole line, so no other place is tried): the definitions
--- "function X.y(...)" first, then X["y"] = function(...) (SM["repeat"]: a Lua keyword), then the aliases X.y = Z.w,
--- each kind in the order of the text, as three passes over it would find them, in a quarter of the time
-if host.source then
-  local src = host.source
-  for _, t in ipairs(PARTS) do src = src .. "\n" .. t end
-  local sbyte, match = string.byte, string.match
-  local DEF, KEY, ALIAS = {}, {}, {}
-  for p in src:gmatch("\n[ ]*()[^\n]*") do
-    local c = sbyte(src, p)
-    if c == 102 then
-      local t, n, ps = match(src, "^function (%u+)%.([%w_]+)%(([^)]*)%)", p)
-      if t then DEF[#DEF + 1] = {t, n, ps} end
-    elseif c and c >= 65 and c <= 90 then
-      local t, n, ps = match(src, '^(%u+)%["([%w_]+)"%] = function%(([^)]*)%)', p)
-      if t then KEY[#KEY + 1] = {t, n, ps} end
-      local t1, n1, t2, n2 = match(src, "^(%u+)%.([%w_]+) = (%u+)%.([%w_]+)", p)
-      if t1 then ALIAS[#ALIAS + 1] = {t1, n1, t2, n2} end
-    end
-  end
-  local function each(f)
-    for _, d in ipairs(DEF) do f(d[1], d[2], d[3]) end
-    for _, d in ipairs(KEY) do f(d[1], d[2], d[3]) end
-  end
-  each(function(t, n, ps)
-    if ARITY[t] then
-      local k = 0
-      for p in ps:gmatch("[^,%s]+") do
-        if p == "..." then
-          k = nil
-          break
-        end
-        k = k + 1
-      end
-      ARITY[t][n] = k and k - 1 or false
-    end
-  end)
-  for _, a in ipairs(ALIAS) do
-    local t, n, t2, n2 = a[1], a[2], a[3], a[4]
-    if ARITY[t] and ARITY[t2] then ARITY[t][n] = ARITY[t2][n2] end
-  end
+-- the methods' numbers of arguments, self not counted (false: any number, a vararg method), from the functions
+-- themselves: host.arity(f) gives a Lua function's fixed parameters (nil for a vararg or C one). Each is read the
+-- first time it is asked for, once the method exists
+local function arityof(tab)
+  return setmetatable({}, {__index = function(a, n)
+    local f = tab[n]
+    if f == nil then return nil end
+    local k = type(f) == "function" and host.arity(f)
+    k = k and k - 1 or false
+    rawset(a, n, k)
+    return k
+  end})
 end
+local ARITY = {LM = arityof(LM), SM = arityof(SM), MMETH = arityof(MMETH), NUMM = arityof(NUMM)}
 local AL, AS, AM, AN = ARITY.LM, ARITY.SM, ARITY.MMETH, ARITY.NUMM
 -- These overloads use varargs to distinguish add(null) from add(i, null).
 AL.add, AL.addAll = 2, 2
@@ -1329,6 +1286,7 @@ M.OPTS.LM.toYaml, M.OPTS.LM.toYamlAll, M.OPTS.MMETH.toYaml, M.OPTS.MMETH.toToml,
 M.OPTS.LM.mapAsync = {"limit"}
 M.OPTS.SM.parseYaml, M.OPTS.SM.parseYamlAll = {"leadingZero"}, {"leadingZero"}
 M.OPTS.SM.parseCsv, M.OPTS.SM.parseCsvRows, M.OPTS.LM.toCsv = {"sep"}, {"sep"}, {"sep"}
+M.OPTS.SM.split, M.OPTS.SM.prependIndent = {"limit"}, {"indent"}
 function LM.mapAsync(l, ...) return M.ext("dasync").mapAsync(l, ...) end
 function LM.awaitAll(l, ...)
   if select("#", ...) > 0 then fail("awaitAll takes no arguments on a list: tasks.awaitAll()") end
@@ -1351,8 +1309,8 @@ function D.N(...)
   end
   return b
 end
--- a box's names against the method's (D.m, for every call: also one a level-3 state sends); a handle's spec with
--- anyopts leaves the check to its own side (a stub: the call says it is not built)
+-- a box's names against the method's (D.m, for every call); a spec with anyopts leaves the check to the call (a stub:
+-- it says it is not built)
 function M.checkopts(o, n, b)
   local t, m = type(o), getmetatable(o)
   local acc

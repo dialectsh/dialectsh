@@ -4,7 +4,7 @@
  *
  * See http://pubs.opengroup.org/onlinepubs/9699919799/utilities/expand.html
 
-USE_EXPAND(NEWTOY(expand, "t*", TOYFLAG_USR|TOYFLAG_BIN))
+USE_EXPAND(NEWTOY(expand, "i(initial)t(tabs)*", TOYFLAG_USR|TOYFLAG_BIN|TOYFLAG_GNUOPTS))
 
 config EXPAND
   bool "expand"
@@ -39,7 +39,7 @@ GLOBALS(
 // "+N" stop repeats (as GNU expand), else a tab is one space
 static void do_expand(int fd, char *name)
 {
-  int i, len, x=0, stop = 0, have = 0, mb = MB_CUR_MAX>1;
+  int i, len, x=0, stop = 0, have = 0, mb = MB_CUR_MAX>1, lead = 1;
 
   for (;;) {
     len = readall(fd, toybuf+have, sizeof(toybuf)-have);
@@ -60,6 +60,7 @@ static void do_expand(int fd, char *name)
         break;
       }
       if (width > 1) {
+        lead = 0;
         if (1 != fwrite(toybuf+i, width, 1, stdout))
           perror_exit("stdout");
         i += width-1;
@@ -75,8 +76,10 @@ static void do_expand(int fd, char *name)
         if (c == '\b') width = x ? -1 : 0;
         if (c == '\n') {
           x = stop = 0;
+          lead = 1;
           continue;
         }
+        if (c != ' ') lead = 0;
       } else {
         if (TT.tabcount < 2 && !TT.rep) {
           width = TT.tabcount ? *TT.tab : 8;
@@ -91,7 +94,9 @@ static void do_expand(int fd, char *name)
             else width = TT.rep - (x-last)%TT.rep;
           }
         }
-        xprintf("%*c", width, ' ');
+        // (dialectsh: -i leaves a tab after the first nonblank one)
+        if (FLAG(i) && !lead) putchar('\t');
+        else xprintf("%*c", width, ' ');
       }
       x += width;
     }

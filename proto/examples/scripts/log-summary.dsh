@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT
+// Log summary: requests per IP, status counts, top paths, bytes
+val file = File(args.getOrNull(0) ?: "access.log")
+val pat = re { ^(\S+) \S+ \S+ \[([^\]]+)\] "(\S+) (\S+) [^"]*" (\d{3}) (\d+) }
+var bad = 0
+val hits = []
+for (line in file.readLines()) {
+  val m = pat.find(line)
+  if (m == null) { bad += 1; continue }
+  hits.add([ip: m.groups[1], method: m.groups[3], path: m.groups[4], status: m.groups[5].toInt(), bytes: m.groups[6].toInt()])
+}
+println("parsed ${hits.size} lines, $bad unparsable")
+val byIp = hits.groupBy { it.ip }
+for ((ip, hs) in byIp.entries.sortedByDescending { it.value.size }) {
+  println("%-15s %3d req %8d bytes".format(ip, hs.size, hs.sumOf { it.bytes }))
+}
+println(hits.groupBy { it.status }.mapValues { it.value.size })
+val errors = hits.filter { it.status >= 400 }
+errors.forEach { println("ERR ${it.status} ${it.method} ${it.path}") }
+println("total MB: " + (hits.sumOf { it.bytes } / 1048576).decimal(3))

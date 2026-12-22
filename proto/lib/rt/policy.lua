@@ -18,38 +18,40 @@ local hostfallback = false
 -- event kinds (spec/16 §9.1); events: the ones the policy declares
 local EVKINDS = {exec = true, open = true, look = true, fs = true, net = true}
 local events = {}
--- R.limits (spec/16 §1, §6.7): the library write budget of untrusted scripts, their number of live strands, the memory
+-- R.limits (spec/16 §1, §6.7): the number of live strands of untrusted scripts, the memory
 -- untrusted code or code under a policy may hold besides the main state (the run account, core/acct.h) and SQLite's
 -- part of it, checked at load, kept here (strands and memory: in C), removed from R
-local writelimit, sqlmemory = 1 << 30, 256 << 20
+local sqlmemory = 256 << 20
 local function limitsload(text)
   local l = R.limits
   R.limits = nil
   if not text or l == nil then return end
   if type(l) ~= "table" then
     error(
-      "R.limits is a table: R.limits = {write = 1 << 30, memory = 512 << 20, sqlmemory = 256 << 20, strands = 1000}",
+      "R.limits is a table: R.limits = {memory = 512 << 20, sqlmemory = 256 << 20, strands = 1000}",
       0
     )
   end
+  if l.write ~= nil then
+    -- never ignored: the author of the policy would believe that it holds
+    error("R.limits.write was removed after 0.1.1: it counted what the library wrote, not what commands wrote; limit "
+      .. "writes from outside: ulimit -f (the size of each file), a disk quota or a file system of a fixed size", 0)
+  end
   for k, v in pairs(l) do
-    if k ~= "write" and k ~= "memory" and k ~= "sqlmemory" and k ~= "strands" then
-      error("R.limits: unknown limit '" .. tostring(k) .. "'; the limits are write, memory, sqlmemory and strands", 0)
+    if k ~= "memory" and k ~= "sqlmemory" and k ~= "strands" then
+      error("R.limits: unknown limit '" .. tostring(k) .. "'; the limits are memory, sqlmemory and strands", 0)
     end
-    if (k == "write" or k == "memory" or k == "sqlmemory") and (math.type(v) ~= "integer" or v < 0) then
+    if (k == "memory" or k == "sqlmemory") and (math.type(v) ~= "integer" or v < 0) then
       error("R.limits." .. k .. " is a number of bytes (an integer, 0 or more)", 0)
     end
     if k == "strands" and (math.type(v) ~= "integer" or v < 1 or v > 0x7fffffff) then
       error("R.limits.strands is a number of live strands (an integer, 1 or more)", 0)
     end
   end
-  if l.write then writelimit = l.write end
   if l.sqlmemory then sqlmemory = l.sqlmemory end
   if l.strands then vp.strandlimit(l.strands) end
   if l.memory then vp.memlimit(l.memory) end
 end
--- the byte budget of what the library writes for an untrusted script (File API, codec streams), every strand together
-function R.writelimit() return writelimit end
 -- the bytes SQLite may hold at once for untrusted code or code under a policy, every connection and strand together
 function R.sqlmemory() return sqlmemory end
 -- R.net (spec/16 §5.3): the declarative network list, checked at load (lib/rt/netpol.lua), kept here, removed from R
@@ -129,9 +131,17 @@ function R.fbgate(S, name, a, why, assigns)
   if not fbenv("DSH_NOFALLBACK") and not fbenv("DSH_FALLBACK_LOG") then return false end
   return R.need("fallback").gate(S, name, a, why, assigns)
 end
+-- the refusal of the level that was removed: what asked for it, and what to write instead. Never a quiet level 2
+function R.level3gone(what, use)
+  return what .. " (a separate, memory-capped state) was removed after 0.1.1; use " .. use .. ", and limit memory from "
+    .. "outside: ulimit -v, a cgroup (systemd-run -p MemoryMax=...) or a container"
+end
 function __policy(text, name)
   __policy = nil
   if text then
+    -- A new strand loads the runtime from cached bytecode. Drop the temporary strings before
+    -- the run account has to take on the whole state at once (getstate in core/vp.c).
+    collectgarbage()
     local f, e = load(text, "@" .. name, "t")
     if not f then error(e, 0) end
     f()
@@ -142,11 +152,12 @@ function __policy(text, name)
     if math.type(k) ~= "integer" or type(f) ~= "function" then error("hooks are a list of functions", 0) end
   end
   if text and n == 0 then error("the policy has no hook", 0) end
-  if text and R.dshlevel ~= nil and R.dshlevel ~= 2 and R.dshlevel ~= 3 then
-    error("R.dshlevel is 2 or 3", 0)
+  -- the level of untrusted code (spec/10-dsh.md): 2 is the only one left, and what a policy without it gets too
+  if text and R.dshlevel == 3 then
+    error(R.level3gone("R.dshlevel = 3", "R.dshlevel = 2 (or leave it out)"), 0)
   end
-  -- level of untrusted dsh the policy asks for (spec/10-dsh.md)
-  R.dshlevel = text and R.dshlevel or nil
+  if text and R.dshlevel ~= nil and R.dshlevel ~= 2 then error("R.dshlevel is 2 (or unset)", 0) end
+  R.dshlevel = nil
   for i = 1, n do hooks[i] = R.hooks[i] or error("hooks are a list without holes", 0) end
   strictinterp = text ~= nil and R.strictinterp == true
   R.strictinterp = nil
@@ -184,13 +195,13 @@ function __policy(text, name)
   netload(text)
   envload(text)
   -- the trust mode is chosen here, once, before any prompt, script or dialect is picked: a policy makes the session
-  -- untrusted (no Lua dialect, no dsh prompt, dsh at the policy's level) unless it says R.cooperative = true: trusted
+  -- untrusted (no Lua dialect, no dsh prompt, dsh at level 2) unless it says R.cooperative = true: trusted
   -- code runs and the hooks audit what passes R.exec (spec/06). A child loads the same sealed policy: the same choice
   if text then
     local coop = R.cooperative == true
     R.cooperative = nil
     R.trustmode = coop and "cooperative" or "untrusted"
-    if not coop then vp.untrusted(R.dshlevel == 3 and 3 or true) end
+    if not coop then vp.untrusted(true) end
   end
   R.hooks = setmetatable({}, {
     __len = function() return #hooks end,
@@ -426,6 +437,15 @@ function R.askreplace(S, path)
   if e == true then return nil, "Permission denied", 13 end
   return ok, e
 end
+-- the "dfs" module for code that acts on names a script gives (python's os, shutil and tempfile): under a policy the one
+-- that asks (lib/rt/cmdguard.lua)
+function R.dfs() return #hooks > 0 and R.need("cmdguard").dfs or require("dfs") end
+-- the runtime removes a file by its name (make's target of a failed recipe, a history file's copy): os.remove, under a
+-- policy asked as a write of that name, and the entry asked about is what goes
+function R.remove(path)
+  if #hooks == 0 then return os.remove(path) end
+  return R.need("cmdguard").os.remove(path)
+end
 -- a new file without a name (O_TMPFILE, 0600) in directory dir, open for reading and writing: a descriptor, nil,true
 -- when denied, or nil and the reason. With a policy (ask = true: io.tmpfile) the directory is held and asked about
 -- once, as an exclusive write {path = dir/, real = where it leads/, mode = ">", excl = true, tmp = true}, and the file
@@ -516,6 +536,7 @@ local function redir1(S, r, undo)
     t, e = t(S)
     if t == nil then return nil, e end
   end
+  if type(t) == "table" then return nil, "ambiguous redirect" end
   -- nil,message: the word was refused (ambiguous)
   -- (a {var} one's descriptor, found once its word is expanded: see fdvars in rt/bash.lua)
   if type(fd) == "function" then
@@ -558,6 +579,10 @@ local function redir1(S, r, undo)
   end
   -- (keep: a {var} descriptor, open after the command)
   if op == "<&" or op == ">&" then
+    if S.zsh and t == "p" then
+      if not S.zcoproc then return nil, "coprocess: bad file descriptor" end
+      t = tostring(op == ">&" and S.zcoproc.w or S.zcoproc.r)
+    end
     if t == "-" then
       closefd(S, fd)
       return true
@@ -586,13 +611,11 @@ local function redir1(S, r, undo)
     end
     -- bash: a word other than a number is ambiguous, blanks around one too (none: a bad descriptor); a bad
     -- descriptor is named as its word was written
-    local n
-    if S.bash then
-      n = tonumber(t:match("^%d+$"))
-    else
-      n = tonumber(t)
-    end
+    local n = tonumber(t:match("^%d+$"))
     if not n then
+      -- A malformed descriptor word is a syntax error in noninteractive sh.
+      -- A valid number naming a closed descriptor still fails just the command.
+      if S.dialect == "sh" and not S.inter then R.die(S, t .. ": bad file descriptor", 2) end
       if not S.bash then return nil, t .. ": bad file descriptor" end
       if t == "" then return nil, bad() .. ": Bad file descriptor" end
       return nil, (r.vn or t) .. ": ambiguous redirect"
@@ -610,7 +633,10 @@ local function redir1(S, r, undo)
       end
       return true
     end
-    if not vp.dup2(n, fd) then return nil, bad() .. ": Bad file descriptor" end
+    if not vp.dup2(n, fd) then
+      S.rdst = 1
+      return nil, bad() .. ": Bad file descriptor"
+    end
     return true
   end
   local h, e
@@ -633,6 +659,9 @@ local function redir1(S, r, undo)
       h, e = vp.textfd(t)
     end
   else
+    local forceAppend = op == ">>|"
+    if forceAppend then op = ">>" end
+    if S.restricted and op ~= "<" then return nil, tostring(t) .. ": restricted: cannot redirect output" end
     local m = op == "<" and "r" or op == ">" and S.opts.noclobber and "C" or op == ">>" and "a" or op == "<>" and "+"
       or "w"
 
@@ -655,6 +684,16 @@ local function redir1(S, r, undo)
         vp.write(2, S.arg0 .. ": connect: " .. tostring(e) .. "\n")
       end
     else
+      if S.zsh and S.opts.noclobber then
+        if m == "a" and not forceAppend and not vp.stat(t) then
+          return nil, t .. ": no such file or directory"
+        end
+        if m == "C" and R.bx.Z.opt(S, "clobberempty") then
+          local st = vp.stat(t)
+          -- Avoid truncating data written between the size check and open.
+          if st and st.type == "f" and st.size == 0 then m = "a" end
+        end
+      end
       h, e = R.open(S, t, m, op)
       if not h and t == "" and not S.bash then S.rdst = 1 end
     end
@@ -677,7 +716,7 @@ local function redir1(S, r, undo)
   return true
 end
 R.redir1 = redir1
-local function undoall(u)
+local function undoall(u, launching)
   for i = #u, 1, -1 do
     local f, s = u[i][1], u[i][2]
     if s then
@@ -686,6 +725,10 @@ local function undoall(u)
     else
       vp.close(f)
     end
+  end
+  if u.helpers and not launching then
+    for _, id in ipairs(u.helpers) do vp.wait(id) end
+    u.helpers = nil
   end
 end
 -- redirections in force: R.simple and R.with push their undo lists. In a bash string context (S.sctx, see rt/bash.lua)
@@ -720,13 +763,18 @@ function R.exitundo(S, all)
 end
 -- (a failure already told: e false; its status in S.rdst, which R.rdfail takes before the default)
 -- (an error raised in expanding a redirection's word is marked inrd: bash contains it in a command it forks)
-local function redir1m(S, r, undo)
-  local okp, ok, e = pcall(redir1, S, r, undo)
+local function redir1m(S, list, i, undo, multi)
+  local okp, ok, e, last
+  if multi then
+    okp, ok, e, last = pcall(multi.apply, S, list, i, undo, redir1)
+  else
+    okp, ok, e = pcall(redir1, S, list[i], undo)
+  end
   if not okp then
     if type(ok) == "table" then ok.inrd = true end
     error(ok, 0)
   end
-  return ok, e
+  return ok, e, last
 end
 -- (bash: a redirection's word is expanded without the exemption from set -e of a tested command: < <(false; x)
 -- stops at false there, as a substitution in a here-string does under inherit_errexit)
@@ -744,8 +792,10 @@ end
 -- (after: what follows a redirection made, a {var}'s assignment; false,message: it failed)
 function R.redirs0(S, list, undo)
   S.rdst = nil
-  for i = 1, #list do
-    local ok, e = redir1m(S, list[i], undo)
+  local multi = S.zsh and undo and R.bx.Z.opt(S, "multios") and R.need("zsh_multios")
+  local i = 1
+  while i <= #list do
+    local ok, e, last = redir1m(S, list, i, undo, multi)
     if ok and list[i].after then
       local a, m = list[i].after(S)
       if a == false then ok, e = false, m end
@@ -759,13 +809,14 @@ function R.redirs0(S, list, undo)
       end
       return false
     end
+    i = (last or i) + 1
   end
   return true
 end
--- sh reports 2 for a simple command's redirection error. Compound
--- commands and an empty pathname keep the ordinary failure status.
-function R.rdfail(S, compound)
-  local n = S.rdst or ((S.bash or compound) and 1 or 2)
+-- sh reports 2 for a regular command's file open error. Compound
+-- commands, assignments, exec and an empty pathname keep status 1.
+function R.rdfail(S, ordinary)
+  local n = S.rdst or ((S.bash or ordinary) and 1 or 2)
   S.rdst = nil
   return n
 end

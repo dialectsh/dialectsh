@@ -1,0 +1,6306 @@
+{
+"@tar -xf ustar.tar --same-owner; echo rc=$?": {
+"err": "dGFyOiBFeGl0aW5nIHdpdGggZmFpbHVyZSBzdGF0dXMgZHVlIHRvIHByZXZpb3VzIGVycm9ycwp0YXI6IHRvcC9mMS50eHQ6IENhbm5vdCBjaGFuZ2Ugb3duZXJzaGlwIHRvIHVpZCAxMjM0LCBnaWQgMTIzNDogT3BlcmF0aW9uIG5vdCBwZXJtaXR0ZWQKdGFyOiB0b3Avc2w6IENhbm5vdCBjaGFuZ2Ugb3duZXJzaGlwIHRvIHVpZCAxMjM0LCBnaWQgMTIzNDogT3BlcmF0aW9uIG5vdCBwZXJtaXR0ZWQKdGFyOiB0b3Avc3ViL2YyLnR4dDogQ2Fubm90IGNoYW5nZSBvd25lcnNoaXAgdG8gdWlkIDEyMzQsIGdpZCAxMjM0OiBPcGVyYXRpb24gbm90IHBlcm1pdHRlZAp0YXI6IHRvcC9zdWI6IENhbm5vdCBjaGFuZ2Ugb3duZXJzaGlwIHRvIHVpZCAxMjM0LCBnaWQgMTIzNDogT3BlcmF0aW9uIG5vdCBwZXJtaXR0ZWQKdGFyOiB0b3AveC5zaDogQ2Fubm90IGNoYW5nZSBvd25lcnNoaXAgdG8gdWlkIDEyMzQsIGdpZCAxMjM0OiBPcGVyYXRpb24gbm90IHBlcm1pdHRlZAp0YXI6IHRvcDogQ2Fubm90IGNoYW5nZSBvd25lcnNoaXAgdG8gdWlkIDEyMzQsIGdpZCAxMjM0OiBPcGVyYXRpb24gbm90IHBlcm1pdHRlZAo=",
+"out": "cmM9Mgo=",
+"rc": 0,
+"tree": [
+[
+[
+"top/",
+"0o755",
+1300000000
+],
+[
+"top/f1.txt",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"top/hl",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"top/sl",
+"link",
+"f1.txt"
+],
+[
+"top/x.sh",
+"0o755",
+1,
+1300000000,
+"2fee795c31e8",
+17
+],
+[
+"top/sub/",
+"0o750",
+1300000000
+],
+[
+"top/sub/f2.txt",
+"0o600",
+1,
+1300000000,
+"813d94d9ae3b",
+400
+]
+],
+[]
+]
+},
+"@tar cf - a.txt sub | tar tf -": {
+"err": "",
+"out": "YS50eHQKc3ViLwpzdWIvLmhpZGRlbgpzdWIvYy50eHQKc3ViL2RlZXAvCnN1Yi9kZWVwL2QudHh0CnN1Yi9kZWVwL2UuYwo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"@tar cf - sub | tar tvf -": {
+"err": "",
+"out": "LXJ3LXItLXItLSBVU0VSL3VzZXJzICAgICAgICAyIDIwMDEtMDktMDkgMDE6NDYgc3ViLy5oaWRkZW4KLXJ3LXItLXItLSBVU0VSL3VzZXJzICAgICAgICA3IDIwMDEtMDktMDkgMDE6NDYgc3ViL2MudHh0Ci1ydy1yLS1yLS0gVVNFUi91c2VycyAgICAgICAyNiAyMDAxLTA5LTA5IDAxOjQ2IHN1Yi9kZWVwL2UuYwotcnctci0tci0tIFVTRVIvdXNlcnMgICAgIDMwMDAgMjAxMS0wMy0xMyAwNzowNiBzdWIvZGVlcC9kLnR4dApkcnd4ci14ci14IFVTRVIvdXNlcnMgICAgICAgIDAgMjAwMS0wOS0wOSAwMTo0NiBzdWIvCmRyd3hyLXhyLXggVVNFUi91c2VycyAgICAgICAgMCAyMDExLTAzLTEzIDA3OjA2IHN1Yi9kZWVwLwo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"@tar cf o.tar --dereference dirlink": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"ustar  \u0000",
+10240,
+[
+[
+"dirlink",
+"5",
+"0o755",
+0,
+"",
+"",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"dirlink/.hidden",
+"0",
+"0o644",
+2,
+"",
+"244aa7266b",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"dirlink/c.txt",
+"0",
+"0o644",
+7,
+"",
+"54fe197ab2",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"dirlink/deep",
+"5",
+"0o755",
+0,
+"",
+"",
+1300000000,
+"USER",
+"GROUP"
+],
+[
+"dirlink/deep/d.txt",
+"0",
+"0o644",
+3000,
+"",
+"af18ec0057",
+1300000000,
+"USER",
+"GROUP"
+],
+[
+"dirlink/deep/e.c",
+"0",
+"0o644",
+26,
+"",
+"916affe803",
+1000000000,
+"USER",
+"GROUP"
+]
+]
+]
+],
+[]
+]
+},
+"@tar cf o.tar -C sub . && tar tf o.tar": {
+"err": "",
+"out": "Li8KLi8uaGlkZGVuCi4vYy50eHQKLi9kZWVwLwouL2RlZXAvZC50eHQKLi9kZWVwL2UuYwo=",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"ustar  \u0000",
+10240,
+[
+[
+".",
+"5",
+"0o755",
+0,
+"",
+"",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"./.hidden",
+"0",
+"0o644",
+2,
+"",
+"244aa7266b",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"./c.txt",
+"0",
+"0o644",
+7,
+"",
+"54fe197ab2",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"./deep",
+"5",
+"0o755",
+0,
+"",
+"",
+1300000000,
+"USER",
+"GROUP"
+],
+[
+"./deep/d.txt",
+"0",
+"0o644",
+3000,
+"",
+"af18ec0057",
+1300000000,
+"USER",
+"GROUP"
+],
+[
+"./deep/e.c",
+"0",
+"0o644",
+26,
+"",
+"916affe803",
+1000000000,
+"USER",
+"GROUP"
+]
+]
+]
+],
+[]
+]
+},
+"@tar cvf o.tar a.txt sub": {
+"err": "",
+"out": "YS50eHQKc3ViLwpzdWIvLmhpZGRlbgpzdWIvYy50eHQKc3ViL2RlZXAvCnN1Yi9kZWVwL2QudHh0CnN1Yi9kZWVwL2UuYwo=",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"ustar  \u0000",
+10240,
+[
+[
+"a.txt",
+"0",
+"0o644",
+72,
+"",
+"959556b2d2",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"sub",
+"5",
+"0o755",
+0,
+"",
+"",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"sub/.hidden",
+"0",
+"0o644",
+2,
+"",
+"244aa7266b",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"sub/c.txt",
+"0",
+"0o644",
+7,
+"",
+"54fe197ab2",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"sub/deep",
+"5",
+"0o755",
+0,
+"",
+"",
+1300000000,
+"USER",
+"GROUP"
+],
+[
+"sub/deep/d.txt",
+"0",
+"0o644",
+3000,
+"",
+"af18ec0057",
+1300000000,
+"USER",
+"GROUP"
+],
+[
+"sub/deep/e.c",
+"0",
+"0o644",
+26,
+"",
+"916affe803",
+1000000000,
+"USER",
+"GROUP"
+]
+]
+]
+],
+[]
+]
+},
+"@tar xf ustar.tar && tar xf ustar.tar --keep-newer-files; echo rc=$?": {
+"err": "dGFyOiBDdXJyZW50ICd0b3AvZjEudHh0JyBpcyBuZXdlciBvciBzYW1lIGFnZQp0YXI6IEN1cnJlbnQgJ3RvcC9obCcgaXMgbmV3ZXIgb3Igc2FtZSBhZ2UKdGFyOiBDdXJyZW50ICd0b3Avc2wnIGlzIG5ld2VyIG9yIHNhbWUgYWdlCnRhcjogQ3VycmVudCAndG9wL3N1Yi9mMi50eHQnIGlzIG5ld2VyIG9yIHNhbWUgYWdlCnRhcjogQ3VycmVudCAndG9wL3guc2gnIGlzIG5ld2VyIG9yIHNhbWUgYWdlCnRhcjogRXhpdGluZyB3aXRoIGZhaWx1cmUgc3RhdHVzIGR1ZSB0byBwcmV2aW91cyBlcnJvcnMKdGFyOiB0b3Avc3ViOiBVbmV4cGVjdGVkIGluY29uc2lzdGVuY3kgd2hlbiBtYWtpbmcgZGlyZWN0b3J5CnRhcjogdG9wOiBVbmV4cGVjdGVkIGluY29uc2lzdGVuY3kgd2hlbiBtYWtpbmcgZGlyZWN0b3J5Cg==",
+"out": "cmM9Mgo=",
+"rc": 0,
+"tree": [
+[
+[
+"top/",
+"0o755",
+1300000000
+],
+[
+"top/f1.txt",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"top/hl",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"top/sl",
+"link",
+"f1.txt"
+],
+[
+"top/x.sh",
+"0o755",
+1,
+1300000000,
+"2fee795c31e8",
+17
+],
+[
+"top/sub/",
+"0o750",
+1300000000
+],
+[
+"top/sub/f2.txt",
+"0o600",
+1,
+1300000000,
+"813d94d9ae3b",
+400
+]
+],
+[]
+]
+},
+"head -c 1000 ustar.tar > t.tar && tar tf t.tar; echo rc=$?": {
+"err": "",
+"out": "dG9wLwpyYz0wCg==",
+"rc": 0,
+"tree": [
+[
+[
+"t.tar",
+"0o644",
+1,
+"new",
+"ustar\u000000",
+1000,
+[
+[
+"top",
+"5",
+"0o755",
+0,
+"",
+"",
+1300000000,
+"u1",
+"g1"
+]
+]
+]
+],
+[]
+]
+},
+"head -c 2048 ustar.tar > t.tar && tar tf t.tar; echo rc=$?": {
+"err": "",
+"out": "dG9wLwp0b3AvZjEudHh0CnRvcC9zdWIvCnJjPTAK",
+"rc": 0,
+"tree": [
+[
+[
+"t.tar",
+"0o644",
+1,
+"new",
+"ustar\u000000",
+2048,
+[
+[
+"top",
+"5",
+"0o755",
+0,
+"",
+"",
+1300000000,
+"u1",
+"g1"
+],
+[
+"top/f1.txt",
+"0",
+"0o644",
+4,
+"",
+"c7059bb194",
+1300000000,
+"u1",
+"g1"
+],
+[
+"top/sub",
+"5",
+"0o750",
+0,
+"",
+"",
+1300000000,
+"u1",
+"g1"
+]
+]
+]
+],
+[]
+]
+},
+"mkdir -p L/$(printf '%0120d' 0)/$(printf '%090d' 0) && echo x > L/$(printf '%0120d' 0)/$(printf '%090d' 0)/f && tar cf o.tar --format=ustar L; echo rc=$?": {
+"err": "dGFyOiBMLzAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMC86IGZpbGUgbmFtZSBpcyB0b28gbG9uZyAoY2Fubm90IGJlIHNwbGl0KTsgbm90IGR1bXBlZAp0YXI6IEV4aXRpbmcgd2l0aCBmYWlsdXJlIHN0YXR1cyBkdWUgdG8gcHJldmlvdXMgZXJyb3JzCg==",
+"out": "cmM9Mgo=",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"ustar\u000000",
+10240,
+[
+[
+"L",
+"5",
+"0o755",
+0,
+"",
+"",
+"new",
+"USER",
+"GROUP"
+]
+]
+],
+[
+"L/",
+"0o755",
+"new"
+],
+[
+"L/000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000/",
+"0o755",
+"new"
+],
+[
+"L/000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000/000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000/",
+"0o755",
+"new"
+],
+[
+"L/000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000/000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000/f",
+"0o644",
+1,
+"new",
+"6fcf9dfbd479",
+2
+]
+],
+[]
+]
+},
+"mkdir -p L/$(printf '%0150d' 0) && echo x > L/$(printf '%0150d' 0)/f && tar cf o.tar --format=ustar L; echo rc=$?": {
+"err": "dGFyOiBMLzAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMC86IGZpbGUgbmFtZSBpcyB0b28gbG9uZyAoY2Fubm90IGJlIHNwbGl0KTsgbm90IGR1bXBlZAp0YXI6IEV4aXRpbmcgd2l0aCBmYWlsdXJlIHN0YXR1cyBkdWUgdG8gcHJldmlvdXMgZXJyb3JzCg==",
+"out": "cmM9Mgo=",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"ustar\u000000",
+10240,
+[
+[
+"L",
+"5",
+"0o755",
+0,
+"",
+"",
+"new",
+"USER",
+"GROUP"
+]
+]
+],
+[
+"L/",
+"0o755",
+"new"
+],
+[
+"L/000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000/",
+"0o755",
+"new"
+],
+[
+"L/000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000/f",
+"0o644",
+1,
+"new",
+"6fcf9dfbd479",
+2
+]
+],
+[]
+]
+},
+"mkdir -p L/$(printf '%0150d' 0) && echo x > L/$(printf '%0150d' 0)/f && tar cf o.tar L && tar tf o.tar": {
+"err": "",
+"out": "TC8KTC8wMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAvCkwvMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwL2YK",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"ustar  \u0000",
+10240,
+[
+[
+"L",
+"5",
+"0o755",
+0,
+"",
+"",
+"new",
+"USER",
+"GROUP"
+],
+[
+"L/000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+"5",
+"0o755",
+0,
+"",
+"",
+"new",
+"USER",
+"GROUP"
+],
+[
+"L/000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000/f",
+"0",
+"0o644",
+2,
+"",
+"6fcf9dfbd4",
+"new",
+"USER",
+"GROUP"
+]
+]
+],
+[
+"L/",
+"0o755",
+"new"
+],
+[
+"L/000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000/",
+"0o755",
+"new"
+],
+[
+"L/000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000/f",
+"0o644",
+1,
+"new",
+"6fcf9dfbd479",
+2
+]
+],
+[]
+]
+},
+"mkdir -p cc/x && printf 'Signature: 8a477f597d28d172789f06886806bc55' > cc/CACHEDIR.TAG && echo y > cc/f && echo z > cc/x/g && tar -cf o.tar --exclude-caches cc && tar tf o.tar": {
+"err": "",
+"out": "Y2MvCmNjL0NBQ0hFRElSLlRBRwo=",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"ustar  \u0000",
+10240,
+[
+[
+"cc",
+"5",
+"0o755",
+0,
+"",
+"",
+"new",
+"USER",
+"GROUP"
+],
+[
+"cc/CACHEDIR.TAG",
+"0",
+"0o644",
+43,
+"",
+"a841ba867b",
+"new",
+"USER",
+"GROUP"
+]
+]
+],
+[
+"cc/",
+"0o755",
+"new"
+],
+[
+"cc/CACHEDIR.TAG",
+"0o644",
+1,
+"new",
+"a841ba867b07",
+43
+],
+[
+"cc/f",
+"0o644",
+1,
+"new",
+"9063a9f0e032",
+2
+],
+[
+"cc/x/",
+"0o755",
+"new"
+],
+[
+"cc/x/g",
+"0o644",
+1,
+"new",
+"3a710d2a84f8",
+2
+]
+],
+[]
+]
+},
+"printf 'a.txt\\0b.txt\\0' > ../l0 && tar cf o.tar --null -T ../l0": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"ustar  \u0000",
+10240,
+[
+[
+"a.txt",
+"0",
+"0o644",
+72,
+"",
+"959556b2d2",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"b.txt",
+"0",
+"0o644",
+12,
+"",
+"34e829d1c4",
+1300000000,
+"USER",
+"GROUP"
+]
+]
+]
+],
+[]
+]
+},
+"tar --bogus; echo rc=$?": {
+"err": "dGFyOiB1bnJlY29nbml6ZWQgb3B0aW9uICctLWJvZ3VzJwpUcnkgJ3RhciAtLWhlbHAnIG9yICd0YXIgLS11c2FnZScgZm9yIG1vcmUgaW5mb3JtYXRpb24uCg==",
+"out": "cmM9NjQK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"tar --exclude=a.txt -cf o.tar a.txt b.txt": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"ustar  \u0000",
+10240,
+[
+[
+"b.txt",
+"0",
+"0o644",
+12,
+"",
+"34e829d1c4",
+1300000000,
+"USER",
+"GROUP"
+]
+]
+]
+],
+[]
+]
+},
+"tar --extract --file ustar.tar --directory=sub": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"sub/",
+"0o755",
+"new"
+],
+[
+"sub/top/",
+"0o755",
+1300000000
+],
+[
+"sub/top/f1.txt",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"sub/top/hl",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"sub/top/sl",
+"link",
+"f1.txt"
+],
+[
+"sub/top/x.sh",
+"0o755",
+1,
+1300000000,
+"2fee795c31e8",
+17
+],
+[
+"sub/top/sub/",
+"0o750",
+1300000000
+],
+[
+"sub/top/sub/f2.txt",
+"0o600",
+1,
+1300000000,
+"813d94d9ae3b",
+400
+]
+],
+[
+"sub/"
+]
+]
+},
+"tar --list --file=ustar.tar": {
+"err": "",
+"out": "dG9wLwp0b3AvZjEudHh0CnRvcC9zdWIvCnRvcC9zdWIvZjIudHh0CnRvcC94LnNoCnRvcC9zbAp0b3AvaGwK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"tar --version | head -1": {
+"err": "",
+"out": "dGFyIChHTlUgdGFyKSAxLjM1Cg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"tar --zstd -tf o.tar; echo rc=$?": {
+"err": "dGFyIChjaGlsZCk6IG8udGFyOiBDYW5ub3Qgb3BlbjogTm8gc3VjaCBmaWxlIG9yIGRpcmVjdG9yeQp0YXIgKGNoaWxkKTogRXJyb3IgaXMgbm90IHJlY292ZXJhYmxlOiBleGl0aW5nIG5vdwp0YXI6IENoaWxkIHJldHVybmVkIHN0YXR1cyAyCnRhcjogRXJyb3IgaXMgbm90IHJlY292ZXJhYmxlOiBleGl0aW5nIG5vdwo=",
+"out": "cmM9Mgo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"tar -C sub -xf ustar.tar": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"sub/",
+"0o755",
+"new"
+],
+[
+"sub/top/",
+"0o755",
+1300000000
+],
+[
+"sub/top/f1.txt",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"sub/top/hl",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"sub/top/sl",
+"link",
+"f1.txt"
+],
+[
+"sub/top/x.sh",
+"0o755",
+1,
+1300000000,
+"2fee795c31e8",
+17
+],
+[
+"sub/top/sub/",
+"0o750",
+1300000000
+],
+[
+"sub/top/sub/f2.txt",
+"0o600",
+1,
+1300000000,
+"813d94d9ae3b",
+400
+]
+],
+[
+"sub/"
+]
+]
+},
+"tar -I 'gzip -9' -cf o.tar a.txt && tar tf o.tar": {
+"err": "",
+"out": "YS50eHQK",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"",
+134,
+"untar: ReadError"
+]
+],
+[]
+]
+},
+"tar -X list.T -cf o.tar a.txt b.txt sub": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"ustar  \u0000",
+10240,
+[
+[
+"b.txt",
+"0",
+"0o644",
+12,
+"",
+"34e829d1c4",
+1300000000,
+"USER",
+"GROUP"
+],
+[
+"sub",
+"5",
+"0o755",
+0,
+"",
+"",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"sub/.hidden",
+"0",
+"0o644",
+2,
+"",
+"244aa7266b",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"sub/deep",
+"5",
+"0o755",
+0,
+"",
+"",
+1300000000,
+"USER",
+"GROUP"
+],
+[
+"sub/deep/d.txt",
+"0",
+"0o644",
+3000,
+"",
+"af18ec0057",
+1300000000,
+"USER",
+"GROUP"
+],
+[
+"sub/deep/e.c",
+"0",
+"0o644",
+26,
+"",
+"916affe803",
+1000000000,
+"USER",
+"GROUP"
+]
+]
+]
+],
+[]
+]
+},
+"tar -c a.txt | tar -t": {
+"err": "",
+"out": "YS50eHQK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"tar -cf - a.txt | gzip -c > o.tgz && tar tf o.tgz": {
+"err": "",
+"out": "YS50eHQK",
+"rc": 0,
+"tree": [
+[
+[
+"o.tgz",
+"0o644",
+1,
+"new",
+"ustar  \u0000",
+10240,
+[
+[
+"a.txt",
+"0",
+"0o644",
+72,
+"",
+"959556b2d2",
+1000000000,
+"USER",
+"GROUP"
+]
+]
+]
+],
+[]
+]
+},
+"tar -cf o.tar --exclude-caches sub": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"ustar  \u0000",
+10240,
+[
+[
+"sub",
+"5",
+"0o755",
+0,
+"",
+"",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"sub/.hidden",
+"0",
+"0o644",
+2,
+"",
+"244aa7266b",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"sub/c.txt",
+"0",
+"0o644",
+7,
+"",
+"54fe197ab2",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"sub/deep",
+"5",
+"0o755",
+0,
+"",
+"",
+1300000000,
+"USER",
+"GROUP"
+],
+[
+"sub/deep/d.txt",
+"0",
+"0o644",
+3000,
+"",
+"af18ec0057",
+1300000000,
+"USER",
+"GROUP"
+],
+[
+"sub/deep/e.c",
+"0",
+"0o644",
+26,
+"",
+"916affe803",
+1000000000,
+"USER",
+"GROUP"
+]
+]
+]
+],
+[]
+]
+},
+"tar -cf o.tar --totals a.txt; echo rc=$?": {
+"err": "VG90YWwgYnl0ZXMgd3JpdHRlbjogMTAyNDAgKDEwS2lCLCA1NU1pQi9zKQo=",
+"out": "cmM9MAo=",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"ustar  \u0000",
+10240,
+[
+[
+"a.txt",
+"0",
+"0o644",
+72,
+"",
+"959556b2d2",
+1000000000,
+"USER",
+"GROUP"
+]
+]
+]
+],
+[]
+]
+},
+"tar -cf o.tar -v a.txt b.txt": {
+"err": "",
+"out": "YS50eHQKYi50eHQK",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"ustar  \u0000",
+10240,
+[
+[
+"a.txt",
+"0",
+"0o644",
+72,
+"",
+"959556b2d2",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"b.txt",
+"0",
+"0o644",
+12,
+"",
+"34e829d1c4",
+1300000000,
+"USER",
+"GROUP"
+]
+]
+]
+],
+[]
+]
+},
+"tar -czf - a.txt | tar -tzf -": {
+"err": "",
+"out": "YS50eHQK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"tar -tf ustar.tar --index-file=../idx; cat ../idx": {
+"err": "",
+"out": "dG9wLwp0b3AvZjEudHh0CnRvcC9zdWIvCnRvcC9zdWIvZjIudHh0CnRvcC94LnNoCnRvcC9zbAp0b3AvaGwK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"tar -tf ustar.tar --occurrence top/f1.txt": {
+"err": "",
+"out": "dG9wL2YxLnR4dAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"tar -tf ustar.tar --verbose": {
+"err": "",
+"out": "ZHJ3eHIteHIteCB1MS9nMSAgICAgICAgICAgICAwIDIwMTEtMDMtMTMgMDc6MDYgdG9wLwotcnctci0tci0tIHUxL2cxICAgICAgICAgICAgIDQgMjAxMS0wMy0xMyAwNzowNiB0b3AvZjEudHh0CmRyd3hyLXgtLS0gdTEvZzEgICAgICAgICAgICAgMCAyMDExLTAzLTEzIDA3OjA2IHRvcC9zdWIvCi1ydy0tLS0tLS0gdTEvZzEgICAgICAgICAgIDQwMCAyMDExLTAzLTEzIDA3OjA2IHRvcC9zdWIvZjIudHh0Ci1yd3hyLXhyLXggdTEvZzEgICAgICAgICAgICAxNyAyMDExLTAzLTEzIDA3OjA2IHRvcC94LnNoCmxyd3hyd3hyd3ggdTEvZzEgICAgICAgICAgICAgMCAyMDExLTAzLTEzIDA3OjA2IHRvcC9zbCAtPiBmMS50eHQKaHJ3LXItLXItLSB1MS9nMSAgICAgICAgICAgICAwIDIwMTEtMDMtMTMgMDc6MDYgdG9wL2hsIGxpbmsgdG8gdG9wL2YxLnR4dAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"tar -tvf pax.tar --numeric-owner": {
+"err": "",
+"out": "ZHJ3eHIteHIteCAxMjM0LzEyMzQgICAgICAgICAwIDIwMTEtMDMtMTMgMDc6MDYgdG9wLwotcnctci0tci0tIDEyMzQvMTIzNCAgICAgICAgIDQgMjAxMS0wMy0xMyAwNzowNiB0b3AvZjEudHh0CmRyd3hyLXgtLS0gMTIzNC8xMjM0ICAgICAgICAgMCAyMDExLTAzLTEzIDA3OjA2IHRvcC9zdWIvCi1ydy0tLS0tLS0gMTIzNC8xMjM0ICAgICAgIDQwMCAyMDExLTAzLTEzIDA3OjA2IHRvcC9zdWIvZjIudHh0Ci1yd3hyLXhyLXggMTIzNC8xMjM0ICAgICAgICAxNyAyMDExLTAzLTEzIDA3OjA2IHRvcC94LnNoCmxyd3hyd3hyd3ggMTIzNC8xMjM0ICAgICAgICAgMCAyMDExLTAzLTEzIDA3OjA2IHRvcC9zbCAtPiBmMS50eHQKaHJ3LXItLXItLSAxMjM0LzEyMzQgICAgICAgICAwIDIwMTEtMDMtMTMgMDc6MDYgdG9wL2hsIGxpbmsgdG8gdG9wL2YxLnR4dAotcnctci0tci0tIDEyMzQvMTIzNCAgICAgICAgIDUgMjAxMS0wMy0xMyAwNzowNiB0b3AvTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExML25ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5uLnR4dAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"tar -tvvf ustar.tar": {
+"err": "",
+"out": "ZHJ3eHIteHIteCB1MS9nMSAgICAgICAgICAgICAwIDIwMTEtMDMtMTMgMDc6MDYgdG9wLwotcnctci0tci0tIHUxL2cxICAgICAgICAgICAgIDQgMjAxMS0wMy0xMyAwNzowNiB0b3AvZjEudHh0CmRyd3hyLXgtLS0gdTEvZzEgICAgICAgICAgICAgMCAyMDExLTAzLTEzIDA3OjA2IHRvcC9zdWIvCi1ydy0tLS0tLS0gdTEvZzEgICAgICAgICAgIDQwMCAyMDExLTAzLTEzIDA3OjA2IHRvcC9zdWIvZjIudHh0Ci1yd3hyLXhyLXggdTEvZzEgICAgICAgICAgICAxNyAyMDExLTAzLTEzIDA3OjA2IHRvcC94LnNoCmxyd3hyd3hyd3ggdTEvZzEgICAgICAgICAgICAgMCAyMDExLTAzLTEzIDA3OjA2IHRvcC9zbCAtPiBmMS50eHQKaHJ3LXItLXItLSB1MS9nMSAgICAgICAgICAgICAwIDIwMTEtMDMtMTMgMDc6MDYgdG9wL2hsIGxpbmsgdG8gdG9wL2YxLnR4dAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"tar -x; echo rc=$?": {
+"err": "dGFyOiBUaGlzIGRvZXMgbm90IGxvb2sgbGlrZSBhIHRhciBhcmNoaXZlCnRhcjogRXhpdGluZyB3aXRoIGZhaWx1cmUgc3RhdHVzIGR1ZSB0byBwcmV2aW91cyBlcnJvcnMK",
+"out": "cmM9Mgo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"tar -xf gnu.tar": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"top/",
+"0o755",
+1300000000
+],
+[
+"top/f1.txt",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"top/hl",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"top/sl",
+"link",
+"f1.txt"
+],
+[
+"top/x.sh",
+"0o755",
+1,
+1300000000,
+"2fee795c31e8",
+17
+],
+[
+"top/LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL/",
+"0o755",
+"new"
+],
+[
+"top/sub/",
+"0o750",
+1300000000
+],
+[
+"top/LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL/nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.txt",
+"0o644",
+1,
+1300000000,
+"4aaf8f1bc676",
+5
+],
+[
+"top/sub/f2.txt",
+"0o600",
+1,
+1300000000,
+"813d94d9ae3b",
+400
+]
+],
+[]
+]
+},
+"tar -xf pax.tar": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"top/",
+"0o755",
+1300000000
+],
+[
+"top/f1.txt",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"top/hl",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"top/sl",
+"link",
+"f1.txt"
+],
+[
+"top/x.sh",
+"0o755",
+1,
+1300000000,
+"2fee795c31e8",
+17
+],
+[
+"top/LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL/",
+"0o755",
+"new"
+],
+[
+"top/sub/",
+"0o750",
+1300000000
+],
+[
+"top/LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL/nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.txt",
+"0o644",
+1,
+1300000000,
+"4aaf8f1bc676",
+5
+],
+[
+"top/sub/f2.txt",
+"0o600",
+1,
+1300000000,
+"813d94d9ae3b",
+400
+]
+],
+[]
+]
+},
+"tar -xf ustar.tar --no-same-owner": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"top/",
+"0o755",
+1300000000
+],
+[
+"top/f1.txt",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"top/hl",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"top/sl",
+"link",
+"f1.txt"
+],
+[
+"top/x.sh",
+"0o755",
+1,
+1300000000,
+"2fee795c31e8",
+17
+],
+[
+"top/sub/",
+"0o750",
+1300000000
+],
+[
+"top/sub/f2.txt",
+"0o600",
+1,
+1300000000,
+"813d94d9ae3b",
+400
+]
+],
+[]
+]
+},
+"tar -xf ustar.tar --recursive-unlink; echo rc=$?": {
+"err": "",
+"out": "cmM9MAo=",
+"rc": 0,
+"tree": [
+[
+[
+"top/",
+"0o755",
+1300000000
+],
+[
+"top/f1.txt",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"top/hl",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"top/sl",
+"link",
+"f1.txt"
+],
+[
+"top/x.sh",
+"0o755",
+1,
+1300000000,
+"2fee795c31e8",
+17
+],
+[
+"top/sub/",
+"0o750",
+1300000000
+],
+[
+"top/sub/f2.txt",
+"0o600",
+1,
+1300000000,
+"813d94d9ae3b",
+400
+]
+],
+[]
+]
+},
+"tar -xf ustar.tar --totals; echo rc=$?": {
+"err": "VG90YWwgYnl0ZXMgcmVhZDogMTAyNDAgKDEwS2lCLCA1ODBLaUIvcykK",
+"out": "cmM9MAo=",
+"rc": 0,
+"tree": [
+[
+[
+"top/",
+"0o755",
+1300000000
+],
+[
+"top/f1.txt",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"top/hl",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"top/sl",
+"link",
+"f1.txt"
+],
+[
+"top/x.sh",
+"0o755",
+1,
+1300000000,
+"2fee795c31e8",
+17
+],
+[
+"top/sub/",
+"0o750",
+1300000000
+],
+[
+"top/sub/f2.txt",
+"0o600",
+1,
+1300000000,
+"813d94d9ae3b",
+400
+]
+],
+[]
+]
+},
+"tar Af ustar.tar gnu.tar; tar tf ustar.tar": {
+"err": "",
+"out": "dG9wLwp0b3AvZjEudHh0CnRvcC9zdWIvCnRvcC9zdWIvZjIudHh0CnRvcC94LnNoCnRvcC9zbAp0b3AvaGwKdG9wLwp0b3AvZjEudHh0CnRvcC9zdWIvCnRvcC9zdWIvZjIudHh0CnRvcC94LnNoCnRvcC9zbAp0b3AvaGwKdG9wL0xMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTC9ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubi50eHQK",
+"rc": 0,
+"tree": [
+[
+[
+"ustar.tar",
+"0o644",
+1,
+"new",
+"ustar\u000000",
+20480,
+[
+[
+"top",
+"5",
+"0o755",
+0,
+"",
+"",
+1300000000,
+"u1",
+"g1"
+],
+[
+"top",
+"5",
+"0o755",
+0,
+"",
+"",
+1300000000,
+"u1",
+"g1"
+],
+[
+"top/LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL/nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.txt",
+"0",
+"0o644",
+5,
+"",
+"4aaf8f1bc6",
+1300000000,
+"u1",
+"g1"
+],
+[
+"top/f1.txt",
+"0",
+"0o644",
+4,
+"",
+"c7059bb194",
+1300000000,
+"u1",
+"g1"
+],
+[
+"top/f1.txt",
+"0",
+"0o644",
+4,
+"",
+"c7059bb194",
+1300000000,
+"u1",
+"g1"
+],
+[
+"top/hl",
+"1",
+"0o644",
+0,
+"top/f1.txt",
+"",
+1300000000,
+"u1",
+"g1"
+],
+[
+"top/hl",
+"1",
+"0o644",
+0,
+"top/f1.txt",
+"",
+1300000000,
+"u1",
+"g1"
+],
+[
+"top/sl",
+"2",
+"0o777",
+0,
+"f1.txt",
+"",
+1300000000,
+"u1",
+"g1"
+],
+[
+"top/sl",
+"2",
+"0o777",
+0,
+"f1.txt",
+"",
+1300000000,
+"u1",
+"g1"
+],
+[
+"top/sub",
+"5",
+"0o750",
+0,
+"",
+"",
+1300000000,
+"u1",
+"g1"
+],
+[
+"top/sub",
+"5",
+"0o750",
+0,
+"",
+"",
+1300000000,
+"u1",
+"g1"
+],
+[
+"top/sub/f2.txt",
+"0",
+"0o600",
+400,
+"",
+"813d94d9ae",
+1300000000,
+"u1",
+"g1"
+],
+[
+"top/sub/f2.txt",
+"0",
+"0o600",
+400,
+"",
+"813d94d9ae",
+1300000000,
+"u1",
+"g1"
+],
+[
+"top/x.sh",
+"0",
+"0o755",
+17,
+"",
+"2fee795c31",
+1300000000,
+"u1",
+"g1"
+],
+[
+"top/x.sh",
+"0",
+"0o755",
+17,
+"",
+"2fee795c31",
+1300000000,
+"u1",
+"g1"
+]
+]
+]
+],
+[
+"ustar.tar"
+]
+]
+},
+"tar cJf o.tar.xz a.txt sub": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar.xz",
+"0o644",
+1,
+"new",
+"ustar  \u0000",
+10240,
+[
+[
+"a.txt",
+"0",
+"0o644",
+72,
+"",
+"959556b2d2",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"sub",
+"5",
+"0o755",
+0,
+"",
+"",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"sub/.hidden",
+"0",
+"0o644",
+2,
+"",
+"244aa7266b",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"sub/c.txt",
+"0",
+"0o644",
+7,
+"",
+"54fe197ab2",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"sub/deep",
+"5",
+"0o755",
+0,
+"",
+"",
+1300000000,
+"USER",
+"GROUP"
+],
+[
+"sub/deep/d.txt",
+"0",
+"0o644",
+3000,
+"",
+"af18ec0057",
+1300000000,
+"USER",
+"GROUP"
+],
+[
+"sub/deep/e.c",
+"0",
+"0o644",
+26,
+"",
+"916affe803",
+1000000000,
+"USER",
+"GROUP"
+]
+]
+]
+],
+[]
+]
+},
+"tar cSf o.tar a.txt && tar tf o.tar": {
+"err": "",
+"out": "YS50eHQK",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"ustar  \u0000",
+10240,
+[
+[
+"a.txt",
+"0",
+"0o644",
+72,
+"",
+"959556b2d2",
+1000000000,
+"USER",
+"GROUP"
+]
+]
+]
+],
+[]
+]
+},
+"tar caf o.tar.gz a.txt sub": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar.gz",
+"0o644",
+1,
+"new",
+"ustar  \u0000",
+10240,
+[
+[
+"a.txt",
+"0",
+"0o644",
+72,
+"",
+"959556b2d2",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"sub",
+"5",
+"0o755",
+0,
+"",
+"",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"sub/.hidden",
+"0",
+"0o644",
+2,
+"",
+"244aa7266b",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"sub/c.txt",
+"0",
+"0o644",
+7,
+"",
+"54fe197ab2",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"sub/deep",
+"5",
+"0o755",
+0,
+"",
+"",
+1300000000,
+"USER",
+"GROUP"
+],
+[
+"sub/deep/d.txt",
+"0",
+"0o644",
+3000,
+"",
+"af18ec0057",
+1300000000,
+"USER",
+"GROUP"
+],
+[
+"sub/deep/e.c",
+"0",
+"0o644",
+26,
+"",
+"916affe803",
+1000000000,
+"USER",
+"GROUP"
+]
+]
+]
+],
+[]
+]
+},
+"tar caf o.tar.xz a.txt": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar.xz",
+"0o644",
+1,
+"new",
+"ustar  \u0000",
+10240,
+[
+[
+"a.txt",
+"0",
+"0o644",
+72,
+"",
+"959556b2d2",
+1000000000,
+"USER",
+"GROUP"
+]
+]
+]
+],
+[]
+]
+},
+"tar cf - /dev/null 2>&1 >/dev/null; echo rc=$?": {
+"err": "",
+"out": "dGFyOiBSZW1vdmluZyBsZWFkaW5nIGAvJyBmcm9tIG1lbWJlciBuYW1lcwpyYz0wCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"tar cf ../o.tar a.txt b.txt && tar tvf ../o.tar": {
+"err": "",
+"out": "LXJ3LXItLXItLSBVU0VSL3VzZXJzICAgICAgIDcyIDIwMDEtMDktMDkgMDE6NDYgYS50eHQKLXJ3LXItLXItLSBVU0VSL3VzZXJzICAgICAgIDEyIDIwMTEtMDMtMTMgMDc6MDYgYi50eHQK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"tar cf o.tar \"$(printf 'nl\\nname')\" && tar tvf o.tar": {
+"err": "",
+"out": "LXJ3LXItLXItLSBVU0VSL3VzZXJzICAgICAgICA4IDIwMDEtMDktMDkgMDE6NDYgbmxcbm5hbWUK",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"ustar  \u0000",
+10240,
+[
+[
+"nl\nname",
+"0",
+"0o644",
+8,
+"",
+"032a384df4",
+1000000000,
+"USER",
+"GROUP"
+]
+]
+]
+],
+[]
+]
+},
+"tar cf o.tar 'sp ace.txt' \"$(printf 'nl\\nname')\" && tar tf o.tar": {
+"err": "",
+"out": "c3AgYWNlLnR4dApubFxubmFtZQo=",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"ustar  \u0000",
+10240,
+[
+[
+"nl\nname",
+"0",
+"0o644",
+8,
+"",
+"032a384df4",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"sp ace.txt",
+"0",
+"0o644",
+6,
+"",
+"bdd24c7863",
+1000000000,
+"USER",
+"GROUP"
+]
+]
+]
+],
+[]
+]
+},
+"tar cf o.tar --checkpoint=1 a.txt; echo rc=$?": {
+"err": "dGFyOiBXcml0ZSBjaGVja3BvaW50IDEK",
+"out": "cmM9MAo=",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"ustar  \u0000",
+10240,
+[
+[
+"a.txt",
+"0",
+"0o644",
+72,
+"",
+"959556b2d2",
+1000000000,
+"USER",
+"GROUP"
+]
+]
+]
+],
+[]
+]
+},
+"tar cf o.tar --exclude-vcs sub": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"ustar  \u0000",
+10240,
+[
+[
+"sub",
+"5",
+"0o755",
+0,
+"",
+"",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"sub/.hidden",
+"0",
+"0o644",
+2,
+"",
+"244aa7266b",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"sub/c.txt",
+"0",
+"0o644",
+7,
+"",
+"54fe197ab2",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"sub/deep",
+"5",
+"0o755",
+0,
+"",
+"",
+1300000000,
+"USER",
+"GROUP"
+],
+[
+"sub/deep/d.txt",
+"0",
+"0o644",
+3000,
+"",
+"af18ec0057",
+1300000000,
+"USER",
+"GROUP"
+],
+[
+"sub/deep/e.c",
+"0",
+"0o644",
+26,
+"",
+"916affe803",
+1000000000,
+"USER",
+"GROUP"
+]
+]
+]
+],
+[]
+]
+},
+"tar cf o.tar --exclude='*.c' sub": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"ustar  \u0000",
+10240,
+[
+[
+"sub",
+"5",
+"0o755",
+0,
+"",
+"",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"sub/.hidden",
+"0",
+"0o644",
+2,
+"",
+"244aa7266b",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"sub/c.txt",
+"0",
+"0o644",
+7,
+"",
+"54fe197ab2",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"sub/deep",
+"5",
+"0o755",
+0,
+"",
+"",
+1300000000,
+"USER",
+"GROUP"
+],
+[
+"sub/deep/d.txt",
+"0",
+"0o644",
+3000,
+"",
+"af18ec0057",
+1300000000,
+"USER",
+"GROUP"
+]
+]
+]
+],
+[]
+]
+},
+"tar cf o.tar --exclude=deep sub": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"ustar  \u0000",
+10240,
+[
+[
+"sub",
+"5",
+"0o755",
+0,
+"",
+"",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"sub/.hidden",
+"0",
+"0o644",
+2,
+"",
+"244aa7266b",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"sub/c.txt",
+"0",
+"0o644",
+7,
+"",
+"54fe197ab2",
+1000000000,
+"USER",
+"GROUP"
+]
+]
+]
+],
+[]
+]
+},
+"tar cf o.tar --files-from=list.T": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"ustar  \u0000",
+10240,
+[
+[
+"a.txt",
+"0",
+"0o644",
+72,
+"",
+"959556b2d2",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"sub/c.txt",
+"0",
+"0o644",
+7,
+"",
+"54fe197ab2",
+1000000000,
+"USER",
+"GROUP"
+]
+]
+]
+],
+[]
+]
+},
+"tar cf o.tar --format=gnu a.txt": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"ustar  \u0000",
+10240,
+[
+[
+"a.txt",
+"0",
+"0o644",
+72,
+"",
+"959556b2d2",
+1000000000,
+"USER",
+"GROUP"
+]
+]
+]
+],
+[]
+]
+},
+"tar cf o.tar --format=pax a.txt": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"ustar\u000000",
+10240,
+[
+[
+"a.txt",
+"0",
+"0o644",
+72,
+"",
+"959556b2d2",
+1000000000,
+"USER",
+"GROUP"
+]
+]
+]
+],
+[]
+]
+},
+"tar cf o.tar --format=posix a.txt": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"ustar\u000000",
+10240,
+[
+[
+"a.txt",
+"0",
+"0o644",
+72,
+"",
+"959556b2d2",
+1000000000,
+"USER",
+"GROUP"
+]
+]
+]
+],
+[]
+]
+},
+"tar cf o.tar --format=ustar a.txt": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"ustar\u000000",
+10240,
+[
+[
+"a.txt",
+"0",
+"0o644",
+72,
+"",
+"959556b2d2",
+1000000000,
+"USER",
+"GROUP"
+]
+]
+]
+],
+[]
+]
+},
+"tar cf o.tar --format=v7 a.txt": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000",
+10240,
+[
+[
+"a.txt",
+"\u0000",
+"0o644",
+72,
+"",
+"959556b2d2",
+1000000000,
+"",
+""
+]
+]
+]
+],
+[]
+]
+},
+"tar cf o.tar --hard-dereference a.txt hard": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"ustar  \u0000",
+10240,
+[
+[
+"a.txt",
+"0",
+"0o644",
+72,
+"",
+"959556b2d2",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"hard",
+"0",
+"0o644",
+72,
+"",
+"959556b2d2",
+1000000000,
+"USER",
+"GROUP"
+]
+]
+]
+],
+[]
+]
+},
+"tar cf o.tar --ignore-failed-read nosuch a.txt; echo rc=$?": {
+"err": "dGFyOiBub3N1Y2g6IFdhcm5pbmc6IENhbm5vdCBzdGF0OiBObyBzdWNoIGZpbGUgb3IgZGlyZWN0b3J5Cg==",
+"out": "cmM9MAo=",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"ustar  \u0000",
+10240,
+[
+[
+"a.txt",
+"0",
+"0o644",
+72,
+"",
+"959556b2d2",
+1000000000,
+"USER",
+"GROUP"
+]
+]
+]
+],
+[]
+]
+},
+"tar cf o.tar --mode=600 a.txt": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"ustar  \u0000",
+10240,
+[
+[
+"a.txt",
+"0",
+"0o600",
+72,
+"",
+"959556b2d2",
+1000000000,
+"USER",
+"GROUP"
+]
+]
+]
+],
+[]
+]
+},
+"tar cf o.tar --mtime=2015-01-01 a.txt && tar tvf o.tar": {
+"err": "",
+"out": "LXJ3LXItLXItLSBVU0VSL3VzZXJzICAgICAgIDcyIDIwMTUtMDEtMDEgMDA6MDAgYS50eHQK",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"ustar  \u0000",
+10240,
+[
+[
+"a.txt",
+"0",
+"0o644",
+72,
+"",
+"959556b2d2",
+1420070400,
+"USER",
+"GROUP"
+]
+]
+]
+],
+[]
+]
+},
+"tar cf o.tar --mtime=@1500000000 a.txt": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"ustar  \u0000",
+10240,
+[
+[
+"a.txt",
+"0",
+"0o644",
+72,
+"",
+"959556b2d2",
+1500000000,
+"USER",
+"GROUP"
+]
+]
+]
+],
+[]
+]
+},
+"tar cf o.tar --owner=0 --group=0 --numeric-owner a.txt": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"ustar  \u0000",
+10240,
+[
+[
+"a.txt",
+"0",
+"0o644",
+72,
+"",
+"959556b2d2",
+1000000000,
+"",
+""
+]
+]
+]
+],
+[]
+]
+},
+"tar cf o.tar --owner=foo:123 --group=bar:456 a.txt && tar tvf o.tar && tar tvf o.tar --numeric-owner": {
+"err": "",
+"out": "LXJ3LXItLXItLSBmb28vYmFyICAgICAgICAgIDcyIDIwMDEtMDktMDkgMDE6NDYgYS50eHQKLXJ3LXItLXItLSAxMjMvNDU2ICAgICAgICAgIDcyIDIwMDEtMDktMDkgMDE6NDYgYS50eHQK",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"ustar  \u0000",
+10240,
+[
+[
+"a.txt",
+"0",
+"0o644",
+72,
+"",
+"959556b2d2",
+1000000000,
+"foo",
+"bar"
+]
+]
+]
+],
+[]
+]
+},
+"tar cf o.tar --owner=root --group=root a.txt": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"ustar  \u0000",
+10240,
+[
+[
+"a.txt",
+"0",
+"0o644",
+72,
+"",
+"959556b2d2",
+1000000000,
+"root",
+"root"
+]
+]
+]
+],
+[]
+]
+},
+"tar cf o.tar --record-size=1024 a.txt && wc -c < o.tar": {
+"err": "",
+"out": "MjA0OAo=",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"ustar  \u0000",
+2048,
+[
+[
+"a.txt",
+"0",
+"0o644",
+72,
+"",
+"959556b2d2",
+1000000000,
+"USER",
+"GROUP"
+]
+]
+]
+],
+[]
+]
+},
+"tar cf o.tar --remove-files b.txt; test -e b.txt; echo rc=$?": {
+"err": "",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"ustar  \u0000",
+10240,
+[
+[
+"b.txt",
+"0",
+"0o644",
+12,
+"",
+"34e829d1c4",
+1300000000,
+"USER",
+"GROUP"
+]
+]
+]
+],
+[
+"b.txt"
+]
+]
+},
+"tar cf o.tar --sort=name sub && tar tf o.tar": {
+"err": "",
+"out": "c3ViLwpzdWIvLmhpZGRlbgpzdWIvYy50eHQKc3ViL2RlZXAvCnN1Yi9kZWVwL2QudHh0CnN1Yi9kZWVwL2UuYwo=",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"ustar  \u0000",
+10240,
+[
+[
+"sub",
+"5",
+"0o755",
+0,
+"",
+"",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"sub/.hidden",
+"0",
+"0o644",
+2,
+"",
+"244aa7266b",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"sub/c.txt",
+"0",
+"0o644",
+7,
+"",
+"54fe197ab2",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"sub/deep",
+"5",
+"0o755",
+0,
+"",
+"",
+1300000000,
+"USER",
+"GROUP"
+],
+[
+"sub/deep/d.txt",
+"0",
+"0o644",
+3000,
+"",
+"af18ec0057",
+1300000000,
+"USER",
+"GROUP"
+],
+[
+"sub/deep/e.c",
+"0",
+"0o644",
+26,
+"",
+"916affe803",
+1000000000,
+"USER",
+"GROUP"
+]
+]
+]
+],
+[]
+]
+},
+"tar cf o.tar --sparse a.txt": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"ustar  \u0000",
+10240,
+[
+[
+"a.txt",
+"0",
+"0o644",
+72,
+"",
+"959556b2d2",
+1000000000,
+"USER",
+"GROUP"
+]
+]
+]
+],
+[]
+]
+},
+"tar cf o.tar --use-compress-program=gzip a.txt && tar tzf o.tar": {
+"err": "",
+"out": "YS50eHQK",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"",
+141,
+"untar: ReadError"
+]
+],
+[]
+]
+},
+"tar cf o.tar --zstd a.txt && tar tf o.tar": {
+"err": "",
+"out": "YS50eHQK",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"",
+115,
+"untar: ReadError"
+]
+],
+[]
+]
+},
+"tar cf o.tar -C sub c.txt deep": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"ustar  \u0000",
+10240,
+[
+[
+"c.txt",
+"0",
+"0o644",
+7,
+"",
+"54fe197ab2",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"deep",
+"5",
+"0o755",
+0,
+"",
+"",
+1300000000,
+"USER",
+"GROUP"
+],
+[
+"deep/d.txt",
+"0",
+"0o644",
+3000,
+"",
+"af18ec0057",
+1300000000,
+"USER",
+"GROUP"
+],
+[
+"deep/e.c",
+"0",
+"0o644",
+26,
+"",
+"916affe803",
+1000000000,
+"USER",
+"GROUP"
+]
+]
+]
+],
+[]
+]
+},
+"tar cf o.tar -H ustar a.txt": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"ustar\u000000",
+10240,
+[
+[
+"a.txt",
+"0",
+"0o644",
+72,
+"",
+"959556b2d2",
+1000000000,
+"USER",
+"GROUP"
+]
+]
+]
+],
+[]
+]
+},
+"tar cf o.tar -T list.T": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"ustar  \u0000",
+10240,
+[
+[
+"a.txt",
+"0",
+"0o644",
+72,
+"",
+"959556b2d2",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"sub/c.txt",
+"0",
+"0o644",
+7,
+"",
+"54fe197ab2",
+1000000000,
+"USER",
+"GROUP"
+]
+]
+]
+],
+[]
+]
+},
+"tar cf o.tar -T nosuch; echo rc=$?": {
+"err": "dGFyOiBub3N1Y2g6IENhbm5vdCBzdGF0OiBObyBzdWNoIGZpbGUgb3IgZGlyZWN0b3J5CnRhcjogRXJyb3IgaXMgbm90IHJlY292ZXJhYmxlOiBleGl0aW5nIG5vdwo=",
+"out": "cmM9Mgo=",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"",
+0,
+"untar: ReadError"
+]
+],
+[]
+]
+},
+"tar cf o.tar -b 1 a.txt && wc -c < o.tar": {
+"err": "",
+"out": "MjA0OAo=",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"ustar  \u0000",
+2048,
+[
+[
+"a.txt",
+"0",
+"0o644",
+72,
+"",
+"959556b2d2",
+1000000000,
+"USER",
+"GROUP"
+]
+]
+]
+],
+[]
+]
+},
+"tar cf o.tar a.txt && echo extra >> a.txt && tar df o.tar; echo rc=$?": {
+"err": "",
+"out": "YS50eHQ6IE1vZCB0aW1lIGRpZmZlcnMKYS50eHQ6IFNpemUgZGlmZmVycwpyYz0xCg==",
+"rc": 0,
+"tree": [
+[
+[
+"a.txt",
+"0o644",
+2,
+"new",
+"8daf5c7d5c30",
+78
+],
+[
+"hard",
+"0o644",
+2,
+"new",
+"8daf5c7d5c30",
+78
+],
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"ustar  \u0000",
+10240,
+[
+[
+"a.txt",
+"0",
+"0o644",
+72,
+"",
+"959556b2d2",
+1000000000,
+"USER",
+"GROUP"
+]
+]
+]
+],
+[
+"a.txt",
+"hard"
+]
+]
+},
+"tar cf o.tar a.txt && tar rf o.tar b.txt && tar tf o.tar": {
+"err": "",
+"out": "YS50eHQKYi50eHQK",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"ustar  \u0000",
+10240,
+[
+[
+"a.txt",
+"0",
+"0o644",
+72,
+"",
+"959556b2d2",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"b.txt",
+"0",
+"0o644",
+12,
+"",
+"34e829d1c4",
+1300000000,
+"USER",
+"GROUP"
+]
+]
+]
+],
+[]
+]
+},
+"tar cf o.tar a.txt && tar uf o.tar a.txt b.txt && tar tf o.tar": {
+"err": "",
+"out": "YS50eHQKYi50eHQK",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"ustar  \u0000",
+10240,
+[
+[
+"a.txt",
+"0",
+"0o644",
+72,
+"",
+"959556b2d2",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"b.txt",
+"0",
+"0o644",
+12,
+"",
+"34e829d1c4",
+1300000000,
+"USER",
+"GROUP"
+]
+]
+]
+],
+[]
+]
+},
+"tar cf o.tar a.txt && wc -c < o.tar": {
+"err": "",
+"out": "MTAyNDAK",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"ustar  \u0000",
+10240,
+[
+[
+"a.txt",
+"0",
+"0o644",
+72,
+"",
+"959556b2d2",
+1000000000,
+"USER",
+"GROUP"
+]
+]
+]
+],
+[]
+]
+},
+"tar cf o.tar a.txt b.txt && tar --delete -f o.tar a.txt && tar tf o.tar": {
+"err": "",
+"out": "Yi50eHQK",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"ustar  \u0000",
+10240,
+[
+[
+"b.txt",
+"0",
+"0o644",
+12,
+"",
+"34e829d1c4",
+1300000000,
+"USER",
+"GROUP"
+]
+]
+]
+],
+[]
+]
+},
+"tar cf o.tar a.txt hard": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"ustar  \u0000",
+10240,
+[
+[
+"a.txt",
+"0",
+"0o644",
+72,
+"",
+"959556b2d2",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"hard",
+"1",
+"0o644",
+0,
+"a.txt",
+"",
+1000000000,
+"USER",
+"GROUP"
+]
+]
+]
+],
+[]
+]
+},
+"tar cf o.tar a.txt nosuch; echo rc=$?": {
+"err": "dGFyOiBub3N1Y2g6IENhbm5vdCBzdGF0OiBObyBzdWNoIGZpbGUgb3IgZGlyZWN0b3J5CnRhcjogRXhpdGluZyB3aXRoIGZhaWx1cmUgc3RhdHVzIGR1ZSB0byBwcmV2aW91cyBlcnJvcnMK",
+"out": "cmM9Mgo=",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"ustar  \u0000",
+10240,
+[
+[
+"a.txt",
+"0",
+"0o644",
+72,
+"",
+"959556b2d2",
+1000000000,
+"USER",
+"GROUP"
+]
+]
+]
+],
+[]
+]
+},
+"tar cf o.tar a.txt sub": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"ustar  \u0000",
+10240,
+[
+[
+"a.txt",
+"0",
+"0o644",
+72,
+"",
+"959556b2d2",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"sub",
+"5",
+"0o755",
+0,
+"",
+"",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"sub/.hidden",
+"0",
+"0o644",
+2,
+"",
+"244aa7266b",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"sub/c.txt",
+"0",
+"0o644",
+7,
+"",
+"54fe197ab2",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"sub/deep",
+"5",
+"0o755",
+0,
+"",
+"",
+1300000000,
+"USER",
+"GROUP"
+],
+[
+"sub/deep/d.txt",
+"0",
+"0o644",
+3000,
+"",
+"af18ec0057",
+1300000000,
+"USER",
+"GROUP"
+],
+[
+"sub/deep/e.c",
+"0",
+"0o644",
+26,
+"",
+"916affe803",
+1000000000,
+"USER",
+"GROUP"
+]
+]
+]
+],
+[]
+]
+},
+"tar cf o.tar link dangling dirlink": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"ustar  \u0000",
+10240,
+[
+[
+"dangling",
+"2",
+"0o777",
+0,
+"nowhere",
+"",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"dirlink",
+"2",
+"0o777",
+0,
+"sub",
+"",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"link",
+"2",
+"0o777",
+0,
+"a.txt",
+"",
+1000000000,
+"USER",
+"GROUP"
+]
+]
+]
+],
+[]
+]
+},
+"tar cf o.tar noread; echo rc=$?": {
+"err": "dGFyOiBub3JlYWQ6IENhbm5vdCBvcGVuOiBQZXJtaXNzaW9uIGRlbmllZAp0YXI6IEV4aXRpbmcgd2l0aCBmYWlsdXJlIHN0YXR1cyBkdWUgdG8gcHJldmlvdXMgZXJyb3JzCg==",
+"out": "cmM9Mgo=",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000",
+10240,
+[]
+]
+],
+[]
+]
+},
+"tar cf o.tar nosuch; echo rc=$?": {
+"err": "dGFyOiBub3N1Y2g6IENhbm5vdCBzdGF0OiBObyBzdWNoIGZpbGUgb3IgZGlyZWN0b3J5CnRhcjogRXhpdGluZyB3aXRoIGZhaWx1cmUgc3RhdHVzIGR1ZSB0byBwcmV2aW91cyBlcnJvcnMK",
+"out": "cmM9Mgo=",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000",
+10240,
+[]
+]
+],
+[]
+]
+},
+"tar cf o.tar sub/./c.txt sub/../a.txt; echo rc=$?": {
+"err": "dGFyOiBSZW1vdmluZyBsZWFkaW5nIGBzdWIvLi4vJyBmcm9tIG1lbWJlciBuYW1lcwp0YXI6IFJlbW92aW5nIGxlYWRpbmcgYHN1Yi8uLi8nIGZyb20gaGFyZCBsaW5rIHRhcmdldHMK",
+"out": "cmM9MAo=",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"ustar  \u0000",
+10240,
+[
+[
+"a.txt",
+"0",
+"0o644",
+72,
+"",
+"959556b2d2",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"sub/./c.txt",
+"0",
+"0o644",
+7,
+"",
+"54fe197ab2",
+1000000000,
+"USER",
+"GROUP"
+]
+]
+]
+],
+[]
+]
+},
+"tar cf o.tar; echo rc=$?": {
+"err": "dGFyOiBDb3dhcmRseSByZWZ1c2luZyB0byBjcmVhdGUgYW4gZW1wdHkgYXJjaGl2ZQpUcnkgJ3RhciAtLWhlbHAnIG9yICd0YXIgLS11c2FnZScgZm9yIG1vcmUgaW5mb3JtYXRpb24uCg==",
+"out": "cmM9Mgo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"tar chf o.tar link": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"ustar  \u0000",
+10240,
+[
+[
+"link",
+"0",
+"0o644",
+72,
+"",
+"959556b2d2",
+1000000000,
+"USER",
+"GROUP"
+]
+]
+]
+],
+[]
+]
+},
+"tar cjf o.tar.bz2 a.txt sub": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar.bz2",
+"0o644",
+1,
+"new",
+"ustar  \u0000",
+10240,
+[
+[
+"a.txt",
+"0",
+"0o644",
+72,
+"",
+"959556b2d2",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"sub",
+"5",
+"0o755",
+0,
+"",
+"",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"sub/.hidden",
+"0",
+"0o644",
+2,
+"",
+"244aa7266b",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"sub/c.txt",
+"0",
+"0o644",
+7,
+"",
+"54fe197ab2",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"sub/deep",
+"5",
+"0o755",
+0,
+"",
+"",
+1300000000,
+"USER",
+"GROUP"
+],
+[
+"sub/deep/d.txt",
+"0",
+"0o644",
+3000,
+"",
+"af18ec0057",
+1300000000,
+"USER",
+"GROUP"
+],
+[
+"sub/deep/e.c",
+"0",
+"0o644",
+26,
+"",
+"916affe803",
+1000000000,
+"USER",
+"GROUP"
+]
+]
+]
+],
+[]
+]
+},
+"tar ctf o.tar a.txt; echo rc=$?": {
+"err": "dGFyOiBZb3UgbWF5IG5vdCBzcGVjaWZ5IG1vcmUgdGhhbiBvbmUgJy1BY2R0cnV4JywgJy0tZGVsZXRlJyBvciAgJy0tdGVzdC1sYWJlbCcgb3B0aW9uClRyeSAndGFyIC0taGVscCcgb3IgJ3RhciAtLXVzYWdlJyBmb3IgbW9yZSBpbmZvcm1hdGlvbi4K",
+"out": "cmM9Mgo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"tar czf o.tgz a.txt sub": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"o.tgz",
+"0o644",
+1,
+"new",
+"ustar  \u0000",
+10240,
+[
+[
+"a.txt",
+"0",
+"0o644",
+72,
+"",
+"959556b2d2",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"sub",
+"5",
+"0o755",
+0,
+"",
+"",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"sub/.hidden",
+"0",
+"0o644",
+2,
+"",
+"244aa7266b",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"sub/c.txt",
+"0",
+"0o644",
+7,
+"",
+"54fe197ab2",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"sub/deep",
+"5",
+"0o755",
+0,
+"",
+"",
+1300000000,
+"USER",
+"GROUP"
+],
+[
+"sub/deep/d.txt",
+"0",
+"0o644",
+3000,
+"",
+"af18ec0057",
+1300000000,
+"USER",
+"GROUP"
+],
+[
+"sub/deep/e.c",
+"0",
+"0o644",
+26,
+"",
+"916affe803",
+1000000000,
+"USER",
+"GROUP"
+]
+]
+]
+],
+[]
+]
+},
+"tar tJf ustar.tar.xz": {
+"err": "",
+"out": "dG9wLwp0b3AvZjEudHh0CnRvcC9zdWIvCnRvcC9zdWIvZjIudHh0CnRvcC94LnNoCnRvcC9zbAp0b3AvaGwK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"tar tf bad.gz; echo rc=$?": {
+"err": "dGFyOiBUaGlzIGRvZXMgbm90IGxvb2sgbGlrZSBhIHRhciBhcmNoaXZlCgpnemlwOiBzdGRpbjogbm90IGluIGd6aXAgZm9ybWF0CnRhcjogQ2hpbGQgcmV0dXJuZWQgc3RhdHVzIDEKdGFyOiBFcnJvciBpcyBub3QgcmVjb3ZlcmFibGU6IGV4aXRpbmcgbm93Cg==",
+"out": "cmM9Mgo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"tar tf gnu.tar": {
+"err": "",
+"out": "dG9wLwp0b3AvZjEudHh0CnRvcC9zdWIvCnRvcC9zdWIvZjIudHh0CnRvcC94LnNoCnRvcC9zbAp0b3AvaGwKdG9wL0xMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTC9ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubi50eHQK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"tar tf nosuch.tar; echo rc=$?": {
+"err": "dGFyOiBub3N1Y2gudGFyOiBDYW5ub3Qgb3BlbjogTm8gc3VjaCBmaWxlIG9yIGRpcmVjdG9yeQp0YXI6IEVycm9yIGlzIG5vdCByZWNvdmVyYWJsZTogZXhpdGluZyBub3cK",
+"out": "cmM9Mgo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"tar tf nottar.tar; echo rc=$?": {
+"err": "dGFyOiBUaGlzIGRvZXMgbm90IGxvb2sgbGlrZSBhIHRhciBhcmNoaXZlCnRhcjogU2tpcHBpbmcgdG8gbmV4dCBoZWFkZXIKdGFyOiBFeGl0aW5nIHdpdGggZmFpbHVyZSBzdGF0dXMgZHVlIHRvIHByZXZpb3VzIGVycm9ycwo=",
+"out": "cmM9Mgo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"tar tf pax.tar": {
+"err": "",
+"out": "dG9wLwp0b3AvZjEudHh0CnRvcC9zdWIvCnRvcC9zdWIvZjIudHh0CnRvcC94LnNoCnRvcC9zbAp0b3AvaGwKdG9wL0xMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTC9ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubi50eHQK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"tar tf ustar.tar": {
+"err": "",
+"out": "dG9wLwp0b3AvZjEudHh0CnRvcC9zdWIvCnRvcC9zdWIvZjIudHh0CnRvcC94LnNoCnRvcC9zbAp0b3AvaGwK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"tar tf ustar.tar 'top/*.txt' --no-wildcards; echo rc=$?": {
+"err": "dGFyOiB0b3AvKi50eHQ6IE5vdCBmb3VuZCBpbiBhcmNoaXZlCnRhcjogRXhpdGluZyB3aXRoIGZhaWx1cmUgc3RhdHVzIGR1ZSB0byBwcmV2aW91cyBlcnJvcnMK",
+"out": "cmM9Mgo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"tar tf ustar.tar 'top/*.txt'; echo rc=$?": {
+"err": "dGFyOiBQYXR0ZXJuIG1hdGNoaW5nIGNoYXJhY3RlcnMgdXNlZCBpbiBmaWxlIG5hbWVzCnRhcjogVXNlIC0td2lsZGNhcmRzIHRvIGVuYWJsZSBwYXR0ZXJuIG1hdGNoaW5nLCBvciAtLW5vLXdpbGRjYXJkcyB0byBzdXBwcmVzcyB0aGlzIHdhcm5pbmcKdGFyOiB0b3AvKi50eHQ6IE5vdCBmb3VuZCBpbiBhcmNoaXZlCnRhcjogRXhpdGluZyB3aXRoIGZhaWx1cmUgc3RhdHVzIGR1ZSB0byBwcmV2aW91cyBlcnJvcnMK",
+"out": "cmM9Mgo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"tar tf ustar.tar --bogus; echo rc=$?": {
+"err": "dGFyOiB1bnJlY29nbml6ZWQgb3B0aW9uICctLWJvZ3VzJwpUcnkgJ3RhciAtLWhlbHAnIG9yICd0YXIgLS11c2FnZScgZm9yIG1vcmUgaW5mb3JtYXRpb24uCg==",
+"out": "cmM9NjQK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"tar tf ustar.tar --exclude-from=list.T": {
+"err": "",
+"out": "dG9wLwp0b3AvZjEudHh0CnRvcC9zdWIvCnRvcC9zdWIvZjIudHh0CnRvcC94LnNoCnRvcC9zbAp0b3AvaGwK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"tar tf ustar.tar --full-time -v": {
+"err": "",
+"out": "ZHJ3eHIteHIteCB1MS9nMSAgICAgICAgICAgICAwIDIwMTEtMDMtMTMgMDc6MDY6NDAgdG9wLwotcnctci0tci0tIHUxL2cxICAgICAgICAgICAgIDQgMjAxMS0wMy0xMyAwNzowNjo0MCB0b3AvZjEudHh0CmRyd3hyLXgtLS0gdTEvZzEgICAgICAgICAgICAgMCAyMDExLTAzLTEzIDA3OjA2OjQwIHRvcC9zdWIvCi1ydy0tLS0tLS0gdTEvZzEgICAgICAgICAgIDQwMCAyMDExLTAzLTEzIDA3OjA2OjQwIHRvcC9zdWIvZjIudHh0Ci1yd3hyLXhyLXggdTEvZzEgICAgICAgICAgICAxNyAyMDExLTAzLTEzIDA3OjA2OjQwIHRvcC94LnNoCmxyd3hyd3hyd3ggdTEvZzEgICAgICAgICAgICAgMCAyMDExLTAzLTEzIDA3OjA2OjQwIHRvcC9zbCAtPiBmMS50eHQKaHJ3LXItLXItLSB1MS9nMSAgICAgICAgICAgICAwIDIwMTEtMDMtMTMgMDc6MDY6NDAgdG9wL2hsIGxpbmsgdG8gdG9wL2YxLnR4dAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"tar tf ustar.tar --no-wildcards 'top/*'; echo rc=$?": {
+"err": "dGFyOiB0b3AvKjogTm90IGZvdW5kIGluIGFyY2hpdmUKdGFyOiBFeGl0aW5nIHdpdGggZmFpbHVyZSBzdGF0dXMgZHVlIHRvIHByZXZpb3VzIGVycm9ycwo=",
+"out": "cmM9Mgo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"tar tf ustar.tar --quoting-style=escape": {
+"err": "",
+"out": "dG9wLwp0b3AvZjEudHh0CnRvcC9zdWIvCnRvcC9zdWIvZjIudHh0CnRvcC94LnNoCnRvcC9zbAp0b3AvaGwK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"tar tf ustar.tar --transform 's/top/TOP/'": {
+"err": "",
+"out": "dG9wLwp0b3AvZjEudHh0CnRvcC9zdWIvCnRvcC9zdWIvZjIudHh0CnRvcC94LnNoCnRvcC9zbAp0b3AvaGwK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"tar tf ustar.tar --wildcards 'top/*.txt'; echo rc=$?": {
+"err": "",
+"out": "dG9wL2YxLnR4dAp0b3Avc3ViL2YyLnR4dApyYz0wCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"tar tf ustar.tar -v --utc": {
+"err": "",
+"out": "ZHJ3eHIteHIteCB1MS9nMSAgICAgICAgICAgICAwIDIwMTEtMDMtMTMgMDc6MDYgdG9wLwotcnctci0tci0tIHUxL2cxICAgICAgICAgICAgIDQgMjAxMS0wMy0xMyAwNzowNiB0b3AvZjEudHh0CmRyd3hyLXgtLS0gdTEvZzEgICAgICAgICAgICAgMCAyMDExLTAzLTEzIDA3OjA2IHRvcC9zdWIvCi1ydy0tLS0tLS0gdTEvZzEgICAgICAgICAgIDQwMCAyMDExLTAzLTEzIDA3OjA2IHRvcC9zdWIvZjIudHh0Ci1yd3hyLXhyLXggdTEvZzEgICAgICAgICAgICAxNyAyMDExLTAzLTEzIDA3OjA2IHRvcC94LnNoCmxyd3hyd3hyd3ggdTEvZzEgICAgICAgICAgICAgMCAyMDExLTAzLTEzIDA3OjA2IHRvcC9zbCAtPiBmMS50eHQKaHJ3LXItLXItLSB1MS9nMSAgICAgICAgICAgICAwIDIwMTEtMDMtMTMgMDc6MDYgdG9wL2hsIGxpbmsgdG8gdG9wL2YxLnR4dAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"tar tf ustar.tar.bz2": {
+"err": "",
+"out": "dG9wLwp0b3AvZjEudHh0CnRvcC9zdWIvCnRvcC9zdWIvZjIudHh0CnRvcC94LnNoCnRvcC9zbAp0b3AvaGwK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"tar tf ustar.tar.gz": {
+"err": "",
+"out": "dG9wLwp0b3AvZjEudHh0CnRvcC9zdWIvCnRvcC9zdWIvZjIudHh0CnRvcC94LnNoCnRvcC9zbAp0b3AvaGwK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"tar tf ustar.tar.xz": {
+"err": "",
+"out": "dG9wLwp0b3AvZjEudHh0CnRvcC9zdWIvCnRvcC9zdWIvZjIudHh0CnRvcC94LnNoCnRvcC9zbAp0b3AvaGwK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"tar tf ustar.tgz": {
+"err": "",
+"out": "dG9wLwp0b3AvZjEudHh0CnRvcC9zdWIvCnRvcC9zdWIvZjIudHh0CnRvcC94LnNoCnRvcC9zbAp0b3AvaGwK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"tar tjf ustar.tar.bz2": {
+"err": "",
+"out": "dG9wLwp0b3AvZjEudHh0CnRvcC9zdWIvCnRvcC9zdWIvZjIudHh0CnRvcC94LnNoCnRvcC9zbAp0b3AvaGwK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"tar tvf evil.tar; echo rc=$?": {
+"err": "dGFyOiBSZW1vdmluZyBsZWFkaW5nIGAuLi8nIGZyb20gbWVtYmVyIG5hbWVzCnRhcjogUmVtb3ZpbmcgbGVhZGluZyBgLycgZnJvbSBtZW1iZXIgbmFtZXMK",
+"out": "LXJ3LXItLXItLSAwLzAgICAgICAgICAgICAgICAyIDIwMTEtMDMtMTMgMDc6MDYgLi4vZXNjYXBlLnR4dAotcnctci0tci0tIDAvMCAgICAgICAgICAgICAgIDIgMjAxMS0wMy0xMyAwNzowNiAvYWJzLnR4dAotcnctci0tci0tIDAvMCAgICAgICAgICAgICAgIDIgMjAxMS0wMy0xMyAwNzowNiBvay50eHQKcmM9MAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"tar tvf gnu.tar": {
+"err": "",
+"out": "ZHJ3eHIteHIteCB1MS9nMSAgICAgICAgICAgICAwIDIwMTEtMDMtMTMgMDc6MDYgdG9wLwotcnctci0tci0tIHUxL2cxICAgICAgICAgICAgIDQgMjAxMS0wMy0xMyAwNzowNiB0b3AvZjEudHh0CmRyd3hyLXgtLS0gdTEvZzEgICAgICAgICAgICAgMCAyMDExLTAzLTEzIDA3OjA2IHRvcC9zdWIvCi1ydy0tLS0tLS0gdTEvZzEgICAgICAgICAgIDQwMCAyMDExLTAzLTEzIDA3OjA2IHRvcC9zdWIvZjIudHh0Ci1yd3hyLXhyLXggdTEvZzEgICAgICAgICAgICAxNyAyMDExLTAzLTEzIDA3OjA2IHRvcC94LnNoCmxyd3hyd3hyd3ggdTEvZzEgICAgICAgICAgICAgMCAyMDExLTAzLTEzIDA3OjA2IHRvcC9zbCAtPiBmMS50eHQKaHJ3LXItLXItLSB1MS9nMSAgICAgICAgICAgICAwIDIwMTEtMDMtMTMgMDc6MDYgdG9wL2hsIGxpbmsgdG8gdG9wL2YxLnR4dAotcnctci0tci0tIHUxL2cxICAgICAgICAgICAgIDUgMjAxMS0wMy0xMyAwNzowNiB0b3AvTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExML25ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5uLnR4dAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"tar tvf pax.tar": {
+"err": "",
+"out": "ZHJ3eHIteHIteCB1MS9nMSAgICAgICAgICAgICAwIDIwMTEtMDMtMTMgMDc6MDYgdG9wLwotcnctci0tci0tIHUxL2cxICAgICAgICAgICAgIDQgMjAxMS0wMy0xMyAwNzowNiB0b3AvZjEudHh0CmRyd3hyLXgtLS0gdTEvZzEgICAgICAgICAgICAgMCAyMDExLTAzLTEzIDA3OjA2IHRvcC9zdWIvCi1ydy0tLS0tLS0gdTEvZzEgICAgICAgICAgIDQwMCAyMDExLTAzLTEzIDA3OjA2IHRvcC9zdWIvZjIudHh0Ci1yd3hyLXhyLXggdTEvZzEgICAgICAgICAgICAxNyAyMDExLTAzLTEzIDA3OjA2IHRvcC94LnNoCmxyd3hyd3hyd3ggdTEvZzEgICAgICAgICAgICAgMCAyMDExLTAzLTEzIDA3OjA2IHRvcC9zbCAtPiBmMS50eHQKaHJ3LXItLXItLSB1MS9nMSAgICAgICAgICAgICAwIDIwMTEtMDMtMTMgMDc6MDYgdG9wL2hsIGxpbmsgdG8gdG9wL2YxLnR4dAotcnctci0tci0tIHUxL2cxICAgICAgICAgICAgIDUgMjAxMS0wMy0xMyAwNzowNiB0b3AvTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExML25ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5uLnR4dAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"tar tvf ustar.tar": {
+"err": "",
+"out": "ZHJ3eHIteHIteCB1MS9nMSAgICAgICAgICAgICAwIDIwMTEtMDMtMTMgMDc6MDYgdG9wLwotcnctci0tci0tIHUxL2cxICAgICAgICAgICAgIDQgMjAxMS0wMy0xMyAwNzowNiB0b3AvZjEudHh0CmRyd3hyLXgtLS0gdTEvZzEgICAgICAgICAgICAgMCAyMDExLTAzLTEzIDA3OjA2IHRvcC9zdWIvCi1ydy0tLS0tLS0gdTEvZzEgICAgICAgICAgIDQwMCAyMDExLTAzLTEzIDA3OjA2IHRvcC9zdWIvZjIudHh0Ci1yd3hyLXhyLXggdTEvZzEgICAgICAgICAgICAxNyAyMDExLTAzLTEzIDA3OjA2IHRvcC94LnNoCmxyd3hyd3hyd3ggdTEvZzEgICAgICAgICAgICAgMCAyMDExLTAzLTEzIDA3OjA2IHRvcC9zbCAtPiBmMS50eHQKaHJ3LXItLXItLSB1MS9nMSAgICAgICAgICAgICAwIDIwMTEtMDMtMTMgMDc6MDYgdG9wL2hsIGxpbmsgdG8gdG9wL2YxLnR4dAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"tar tzf nottar.tar; echo rc=$?": {
+"err": "Cmd6aXA6IHN0ZGluOiBub3QgaW4gZ3ppcCBmb3JtYXQKdGFyOiBDaGlsZCByZXR1cm5lZCBzdGF0dXMgMQp0YXI6IEVycm9yIGlzIG5vdCByZWNvdmVyYWJsZTogZXhpdGluZyBub3cK",
+"out": "cmM9Mgo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"tar tzf ustar.tar.gz": {
+"err": "",
+"out": "dG9wLwp0b3AvZjEudHh0CnRvcC9zdWIvCnRvcC9zdWIvZjIudHh0CnRvcC94LnNoCnRvcC9zbAp0b3AvaGwK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"tar tzf ustar.tar; echo rc=$?": {
+"err": "Cmd6aXA6IHN0ZGluOiBub3QgaW4gZ3ppcCBmb3JtYXQKdGFyOiBDaGlsZCByZXR1cm5lZCBzdGF0dXMgMQp0YXI6IEVycm9yIGlzIG5vdCByZWNvdmVyYWJsZTogZXhpdGluZyBub3cK",
+"out": "cmM9Mgo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"tar xJf ustar.tar.xz": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"top/",
+"0o755",
+1300000000
+],
+[
+"top/f1.txt",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"top/hl",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"top/sl",
+"link",
+"f1.txt"
+],
+[
+"top/x.sh",
+"0o755",
+1,
+1300000000,
+"2fee795c31e8",
+17
+],
+[
+"top/sub/",
+"0o750",
+1300000000
+],
+[
+"top/sub/f2.txt",
+"0o600",
+1,
+1300000000,
+"813d94d9ae3b",
+400
+]
+],
+[]
+]
+},
+"tar xOf ustar.tar top/f1.txt": {
+"err": "",
+"out": "b25lCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"tar xf evil.tar -P; echo rc=$?; ls -d escape.txt abs.txt 2>/dev/null": {
+"err": "dGFyOiAvYWJzLnR4dDogQ2Fubm90IG9wZW46IFBlcm1pc3Npb24gZGVuaWVkCnRhcjogRXhpdGluZyB3aXRoIGZhaWx1cmUgc3RhdHVzIGR1ZSB0byBwcmV2aW91cyBlcnJvcnMK",
+"out": "cmM9Mgo=",
+"rc": 2,
+"tree": [
+[
+[
+"ok.txt",
+"0o644",
+1,
+1300000000,
+"6fcf9dfbd479",
+2
+]
+],
+[]
+]
+},
+"tar xf evil.tar; echo rc=$?": {
+"err": "dGFyOiBSZW1vdmluZyBsZWFkaW5nIGAuLi8nIGZyb20gbWVtYmVyIG5hbWVzCnRhcjogLi4vZXNjYXBlLnR4dDogTWVtYmVyIG5hbWUgY29udGFpbnMgJy4uJwp0YXI6IFJlbW92aW5nIGxlYWRpbmcgYC8nIGZyb20gbWVtYmVyIG5hbWVzCnRhcjogRXhpdGluZyB3aXRoIGZhaWx1cmUgc3RhdHVzIGR1ZSB0byBwcmV2aW91cyBlcnJvcnMK",
+"out": "cmM9Mgo=",
+"rc": 0,
+"tree": [
+[
+[
+"abs.txt",
+"0o644",
+1,
+1300000000,
+"6fcf9dfbd479",
+2
+],
+[
+"ok.txt",
+"0o644",
+1,
+1300000000,
+"6fcf9dfbd479",
+2
+]
+],
+[]
+]
+},
+"tar xf nosuch.tar; echo rc=$?": {
+"err": "dGFyOiBub3N1Y2gudGFyOiBDYW5ub3Qgb3BlbjogTm8gc3VjaCBmaWxlIG9yIGRpcmVjdG9yeQp0YXI6IEVycm9yIGlzIG5vdCByZWNvdmVyYWJsZTogZXhpdGluZyBub3cK",
+"out": "cmM9Mgo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"tar xf nottar.tar; echo rc=$?": {
+"err": "dGFyOiBUaGlzIGRvZXMgbm90IGxvb2sgbGlrZSBhIHRhciBhcmNoaXZlCnRhcjogU2tpcHBpbmcgdG8gbmV4dCBoZWFkZXIKdGFyOiBFeGl0aW5nIHdpdGggZmFpbHVyZSBzdGF0dXMgZHVlIHRvIHByZXZpb3VzIGVycm9ycwo=",
+"out": "cmM9Mgo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"tar xf trunc.gz; echo rc=$?": {
+"err": "Cmd6aXA6IHN0ZGluOiB1bmV4cGVjdGVkIGVuZCBvZiBmaWxlCnRhcjogVGhpcyBkb2VzIG5vdCBsb29rIGxpa2UgYSB0YXIgYXJjaGl2ZQp0YXI6IFNraXBwaW5nIHRvIG5leHQgaGVhZGVyCnRhcjogQ2hpbGQgcmV0dXJuZWQgc3RhdHVzIDEKdGFyOiBFcnJvciBpcyBub3QgcmVjb3ZlcmFibGU6IGV4aXRpbmcgbm93Cg==",
+"out": "cmM9Mgo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"tar xf ustar.tar": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"top/",
+"0o755",
+1300000000
+],
+[
+"top/f1.txt",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"top/hl",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"top/sl",
+"link",
+"f1.txt"
+],
+[
+"top/x.sh",
+"0o755",
+1,
+1300000000,
+"2fee795c31e8",
+17
+],
+[
+"top/sub/",
+"0o750",
+1300000000
+],
+[
+"top/sub/f2.txt",
+"0o600",
+1,
+1300000000,
+"813d94d9ae3b",
+400
+]
+],
+[]
+]
+},
+"tar xf ustar.tar && echo changed > top/f1.txt && tar xf ustar.tar --keep-old-files; echo rc=$?; cat top/f1.txt": {
+"err": "dGFyOiB0b3AvZjEudHh0OiBDYW5ub3Qgb3BlbjogRmlsZSBleGlzdHMKdGFyOiB0b3Avc3ViL2YyLnR4dDogQ2Fubm90IG9wZW46IEZpbGUgZXhpc3RzCnRhcjogdG9wL3guc2g6IENhbm5vdCBvcGVuOiBGaWxlIGV4aXN0cwp0YXI6IHRvcC9zbDogQ2Fubm90IGNyZWF0ZSBzeW1saW5rIHRvICdmMS50eHQnOiBGaWxlIGV4aXN0cwp0YXI6IEV4aXRpbmcgd2l0aCBmYWlsdXJlIHN0YXR1cyBkdWUgdG8gcHJldmlvdXMgZXJyb3JzCg==",
+"out": "cmM9MgpjaGFuZ2VkCg==",
+"rc": 0,
+"tree": [
+[
+[
+"top/",
+"0o755",
+1300000000
+],
+[
+"top/f1.txt",
+"0o644",
+2,
+"new",
+"2f6933b5ee0f",
+8
+],
+[
+"top/hl",
+"0o644",
+2,
+"new",
+"2f6933b5ee0f",
+8
+],
+[
+"top/sl",
+"link",
+"f1.txt"
+],
+[
+"top/x.sh",
+"0o755",
+1,
+1300000000,
+"2fee795c31e8",
+17
+],
+[
+"top/sub/",
+"0o750",
+1300000000
+],
+[
+"top/sub/f2.txt",
+"0o600",
+1,
+1300000000,
+"813d94d9ae3b",
+400
+]
+],
+[]
+]
+},
+"tar xf ustar.tar && echo changed > top/f1.txt && tar xf ustar.tar --overwrite; echo rc=$?; cat top/f1.txt": {
+"err": "",
+"out": "cmM9MApvbmUK",
+"rc": 0,
+"tree": [
+[
+[
+"top/",
+"0o755",
+1300000000
+],
+[
+"top/f1.txt",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"top/hl",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"top/sl",
+"link",
+"f1.txt"
+],
+[
+"top/x.sh",
+"0o755",
+1,
+1300000000,
+"2fee795c31e8",
+17
+],
+[
+"top/sub/",
+"0o750",
+1300000000
+],
+[
+"top/sub/f2.txt",
+"0o600",
+1,
+1300000000,
+"813d94d9ae3b",
+400
+]
+],
+[]
+]
+},
+"tar xf ustar.tar && echo changed > top/f1.txt && tar xf ustar.tar --skip-old-files; echo rc=$?; cat top/f1.txt": {
+"err": "",
+"out": "cmM9MApjaGFuZ2VkCg==",
+"rc": 0,
+"tree": [
+[
+[
+"top/",
+"0o755",
+1300000000
+],
+[
+"top/f1.txt",
+"0o644",
+2,
+"new",
+"2f6933b5ee0f",
+8
+],
+[
+"top/hl",
+"0o644",
+2,
+"new",
+"2f6933b5ee0f",
+8
+],
+[
+"top/sl",
+"link",
+"f1.txt"
+],
+[
+"top/x.sh",
+"0o755",
+1,
+1300000000,
+"2fee795c31e8",
+17
+],
+[
+"top/sub/",
+"0o750",
+1300000000
+],
+[
+"top/sub/f2.txt",
+"0o600",
+1,
+1300000000,
+"813d94d9ae3b",
+400
+]
+],
+[]
+]
+},
+"tar xf ustar.tar && echo changed > top/f1.txt && tar xkf ustar.tar; echo rc=$?; cat top/f1.txt": {
+"err": "dGFyOiB0b3AvZjEudHh0OiBDYW5ub3Qgb3BlbjogRmlsZSBleGlzdHMKdGFyOiB0b3Avc3ViL2YyLnR4dDogQ2Fubm90IG9wZW46IEZpbGUgZXhpc3RzCnRhcjogdG9wL3guc2g6IENhbm5vdCBvcGVuOiBGaWxlIGV4aXN0cwp0YXI6IHRvcC9zbDogQ2Fubm90IGNyZWF0ZSBzeW1saW5rIHRvICdmMS50eHQnOiBGaWxlIGV4aXN0cwp0YXI6IEV4aXRpbmcgd2l0aCBmYWlsdXJlIHN0YXR1cyBkdWUgdG8gcHJldmlvdXMgZXJyb3JzCg==",
+"out": "cmM9MgpjaGFuZ2VkCg==",
+"rc": 0,
+"tree": [
+[
+[
+"top/",
+"0o755",
+1300000000
+],
+[
+"top/f1.txt",
+"0o644",
+2,
+"new",
+"2f6933b5ee0f",
+8
+],
+[
+"top/hl",
+"0o644",
+2,
+"new",
+"2f6933b5ee0f",
+8
+],
+[
+"top/sl",
+"link",
+"f1.txt"
+],
+[
+"top/x.sh",
+"0o755",
+1,
+1300000000,
+"2fee795c31e8",
+17
+],
+[
+"top/sub/",
+"0o750",
+1300000000
+],
+[
+"top/sub/f2.txt",
+"0o600",
+1,
+1300000000,
+"813d94d9ae3b",
+400
+]
+],
+[]
+]
+},
+"tar xf ustar.tar && rm top/sl && echo f > top/sl && tar xf ustar.tar; echo rc=$?; ls -l top/sl | cut -c1": {
+"err": "",
+"out": "cmM9MApsCg==",
+"rc": 0,
+"tree": [
+[
+[
+"top/",
+"0o755",
+1300000000
+],
+[
+"top/f1.txt",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"top/hl",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"top/sl",
+"link",
+"f1.txt"
+],
+[
+"top/x.sh",
+"0o755",
+1,
+1300000000,
+"2fee795c31e8",
+17
+],
+[
+"top/sub/",
+"0o750",
+1300000000
+],
+[
+"top/sub/f2.txt",
+"0o600",
+1,
+1300000000,
+"813d94d9ae3b",
+400
+]
+],
+[]
+]
+},
+"tar xf ustar.tar && tar xkf ustar.tar; echo rc=$?": {
+"err": "dGFyOiB0b3AvZjEudHh0OiBDYW5ub3Qgb3BlbjogRmlsZSBleGlzdHMKdGFyOiB0b3Avc3ViL2YyLnR4dDogQ2Fubm90IG9wZW46IEZpbGUgZXhpc3RzCnRhcjogdG9wL3guc2g6IENhbm5vdCBvcGVuOiBGaWxlIGV4aXN0cwp0YXI6IHRvcC9zbDogQ2Fubm90IGNyZWF0ZSBzeW1saW5rIHRvICdmMS50eHQnOiBGaWxlIGV4aXN0cwp0YXI6IEV4aXRpbmcgd2l0aCBmYWlsdXJlIHN0YXR1cyBkdWUgdG8gcHJldmlvdXMgZXJyb3JzCg==",
+"out": "cmM9Mgo=",
+"rc": 0,
+"tree": [
+[
+[
+"top/",
+"0o755",
+1300000000
+],
+[
+"top/f1.txt",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"top/hl",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"top/sl",
+"link",
+"f1.txt"
+],
+[
+"top/x.sh",
+"0o755",
+1,
+1300000000,
+"2fee795c31e8",
+17
+],
+[
+"top/sub/",
+"0o750",
+1300000000
+],
+[
+"top/sub/f2.txt",
+"0o600",
+1,
+1300000000,
+"813d94d9ae3b",
+400
+]
+],
+[]
+]
+},
+"tar xf ustar.tar --anchored top/f1.txt": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"top/",
+"0o755",
+"new"
+],
+[
+"top/f1.txt",
+"0o644",
+1,
+1300000000,
+"c7059bb19433",
+4
+]
+],
+[]
+]
+},
+"tar xf ustar.tar --exclude='*.sh'": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"top/",
+"0o755",
+1300000000
+],
+[
+"top/f1.txt",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"top/hl",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"top/sl",
+"link",
+"f1.txt"
+],
+[
+"top/sub/",
+"0o750",
+1300000000
+],
+[
+"top/sub/f2.txt",
+"0o600",
+1,
+1300000000,
+"813d94d9ae3b",
+400
+]
+],
+[]
+]
+},
+"tar xf ustar.tar --exclude=sub": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"top/",
+"0o755",
+1300000000
+],
+[
+"top/f1.txt",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"top/hl",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"top/sl",
+"link",
+"f1.txt"
+],
+[
+"top/x.sh",
+"0o755",
+1,
+1300000000,
+"2fee795c31e8",
+17
+]
+],
+[]
+]
+},
+"tar xf ustar.tar --keep-newer-files; echo rc=$?": {
+"err": "",
+"out": "cmM9MAo=",
+"rc": 0,
+"tree": [
+[
+[
+"top/",
+"0o755",
+1300000000
+],
+[
+"top/f1.txt",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"top/hl",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"top/sl",
+"link",
+"f1.txt"
+],
+[
+"top/x.sh",
+"0o755",
+1,
+1300000000,
+"2fee795c31e8",
+17
+],
+[
+"top/sub/",
+"0o750",
+1300000000
+],
+[
+"top/sub/f2.txt",
+"0o600",
+1,
+1300000000,
+"813d94d9ae3b",
+400
+]
+],
+[]
+]
+},
+"tar xf ustar.tar --no-same-permissions": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"top/",
+"0o755",
+1300000000
+],
+[
+"top/f1.txt",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"top/hl",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"top/sl",
+"link",
+"f1.txt"
+],
+[
+"top/x.sh",
+"0o755",
+1,
+1300000000,
+"2fee795c31e8",
+17
+],
+[
+"top/sub/",
+"0o750",
+1300000000
+],
+[
+"top/sub/f2.txt",
+"0o600",
+1,
+1300000000,
+"813d94d9ae3b",
+400
+]
+],
+[]
+]
+},
+"tar xf ustar.tar --one-top-level; ls -d ustar": {
+"err": "dGFyOiB1c3Rhci90b3AvaGw6IENhbm5vdCBoYXJkIGxpbmsgdG8gJ3RvcC9mMS50eHQnOiBObyBzdWNoIGZpbGUgb3IgZGlyZWN0b3J5CnRhcjogRXhpdGluZyB3aXRoIGZhaWx1cmUgc3RhdHVzIGR1ZSB0byBwcmV2aW91cyBlcnJvcnMK",
+"out": "dXN0YXIK",
+"rc": 0,
+"tree": [
+[
+[
+"ustar/",
+"0o755",
+"new"
+],
+[
+"ustar/top/",
+"0o755",
+1300000000
+],
+[
+"ustar/top/f1.txt",
+"0o644",
+1,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"ustar/top/sl",
+"link",
+"f1.txt"
+],
+[
+"ustar/top/x.sh",
+"0o755",
+1,
+1300000000,
+"2fee795c31e8",
+17
+],
+[
+"ustar/top/sub/",
+"0o750",
+1300000000
+],
+[
+"ustar/top/sub/f2.txt",
+"0o600",
+1,
+1300000000,
+"813d94d9ae3b",
+400
+]
+],
+[]
+]
+},
+"tar xf ustar.tar --one-top-level=OT; ls -R OT | head -3": {
+"err": "dGFyOiBPVC90b3AvaGw6IENhbm5vdCBoYXJkIGxpbmsgdG8gJ3RvcC9mMS50eHQnOiBObyBzdWNoIGZpbGUgb3IgZGlyZWN0b3J5CnRhcjogRXhpdGluZyB3aXRoIGZhaWx1cmUgc3RhdHVzIGR1ZSB0byBwcmV2aW91cyBlcnJvcnMK",
+"out": "T1Q6CnRvcAoK",
+"rc": 0,
+"tree": [
+[
+[
+"OT/",
+"0o755",
+"new"
+],
+[
+"OT/top/",
+"0o755",
+1300000000
+],
+[
+"OT/top/f1.txt",
+"0o644",
+1,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"OT/top/sl",
+"link",
+"f1.txt"
+],
+[
+"OT/top/x.sh",
+"0o755",
+1,
+1300000000,
+"2fee795c31e8",
+17
+],
+[
+"OT/top/sub/",
+"0o750",
+1300000000
+],
+[
+"OT/top/sub/f2.txt",
+"0o600",
+1,
+1300000000,
+"813d94d9ae3b",
+400
+]
+],
+[]
+]
+},
+"tar xf ustar.tar --strip-components 2": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"f2.txt",
+"0o600",
+1,
+1300000000,
+"813d94d9ae3b",
+400
+]
+],
+[]
+]
+},
+"tar xf ustar.tar --strip-components=1": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"f1.txt",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"hl",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"sl",
+"link",
+"f1.txt"
+],
+[
+"x.sh",
+"0o755",
+1,
+1300000000,
+"2fee795c31e8",
+17
+],
+[
+"sub/",
+"0o750",
+1300000000
+],
+[
+"sub/f2.txt",
+"0o600",
+1,
+1300000000,
+"813d94d9ae3b",
+400
+]
+],
+[
+"x.sh",
+"sub/"
+]
+]
+},
+"tar xf ustar.tar --to-stdout top/f1.txt": {
+"err": "",
+"out": "b25lCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"tar xf ustar.tar --touch": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"top/",
+"0o755",
+"new"
+],
+[
+"top/f1.txt",
+"0o644",
+2,
+"new",
+"c7059bb19433",
+4
+],
+[
+"top/hl",
+"0o644",
+2,
+"new",
+"c7059bb19433",
+4
+],
+[
+"top/sl",
+"link",
+"f1.txt"
+],
+[
+"top/x.sh",
+"0o755",
+1,
+"new",
+"2fee795c31e8",
+17
+],
+[
+"top/sub/",
+"0o750",
+"new"
+],
+[
+"top/sub/f2.txt",
+"0o600",
+1,
+"new",
+"813d94d9ae3b",
+400
+]
+],
+[]
+]
+},
+"tar xf ustar.tar --transform 's,^top/,,'": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"f1.txt",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"hl",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"sl",
+"link",
+"f1.txt"
+],
+[
+"x.sh",
+"0o755",
+1,
+1300000000,
+"2fee795c31e8",
+17
+],
+[
+"sub/",
+"0o750",
+1300000000
+],
+[
+"top/",
+"0o755",
+1300000000
+],
+[
+"sub/f2.txt",
+"0o600",
+1,
+1300000000,
+"813d94d9ae3b",
+400
+]
+],
+[
+"x.sh",
+"sub/"
+]
+]
+},
+"tar xf ustar.tar --transform 's/top/TOP/'": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"TOP/",
+"0o755",
+1300000000
+],
+[
+"TOP/f1.txt",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"TOP/hl",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"TOP/sl",
+"link",
+"f1.txt"
+],
+[
+"TOP/x.sh",
+"0o755",
+1,
+1300000000,
+"2fee795c31e8",
+17
+],
+[
+"TOP/sub/",
+"0o750",
+1300000000
+],
+[
+"TOP/sub/f2.txt",
+"0o600",
+1,
+1300000000,
+"813d94d9ae3b",
+400
+]
+],
+[]
+]
+},
+"tar xf ustar.tar --wildcards '*.txt'": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"top/",
+"0o755",
+"new"
+],
+[
+"top/f1.txt",
+"0o644",
+1,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"top/sub/",
+"0o755",
+"new"
+],
+[
+"top/sub/f2.txt",
+"0o600",
+1,
+1300000000,
+"813d94d9ae3b",
+400
+]
+],
+[]
+]
+},
+"tar xf ustar.tar --wildcards 'top/*.txt'": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"top/",
+"0o755",
+"new"
+],
+[
+"top/f1.txt",
+"0o644",
+1,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"top/sub/",
+"0o755",
+"new"
+],
+[
+"top/sub/f2.txt",
+"0o600",
+1,
+1300000000,
+"813d94d9ae3b",
+400
+]
+],
+[]
+]
+},
+"tar xf ustar.tar --wildcards --no-anchored 'f1*'": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"top/",
+"0o755",
+"new"
+],
+[
+"top/f1.txt",
+"0o644",
+1,
+1300000000,
+"c7059bb19433",
+4
+]
+],
+[]
+]
+},
+"tar xf ustar.tar --xform='s/\\.txt$/.text/'": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"top/",
+"0o755",
+1300000000
+],
+[
+"top/f1.text",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"top/hl",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"top/sl",
+"link",
+"f1.text"
+],
+[
+"top/x.sh",
+"0o755",
+1,
+1300000000,
+"2fee795c31e8",
+17
+],
+[
+"top/sub/",
+"0o750",
+1300000000
+],
+[
+"top/sub/f2.text",
+"0o600",
+1,
+1300000000,
+"813d94d9ae3b",
+400
+]
+],
+[]
+]
+},
+"tar xf ustar.tar -C nosuchdir; echo rc=$?": {
+"err": "dGFyOiBub3N1Y2hkaXI6IENhbm5vdCBvcGVuOiBObyBzdWNoIGZpbGUgb3IgZGlyZWN0b3J5CnRhcjogRXJyb3IgaXMgbm90IHJlY292ZXJhYmxlOiBleGl0aW5nIG5vdwo=",
+"out": "cmM9Mgo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"tar xf ustar.tar -C sub": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"sub/",
+"0o755",
+"new"
+],
+[
+"sub/top/",
+"0o755",
+1300000000
+],
+[
+"sub/top/f1.txt",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"sub/top/hl",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"sub/top/sl",
+"link",
+"f1.txt"
+],
+[
+"sub/top/x.sh",
+"0o755",
+1,
+1300000000,
+"2fee795c31e8",
+17
+],
+[
+"sub/top/sub/",
+"0o750",
+1300000000
+],
+[
+"sub/top/sub/f2.txt",
+"0o600",
+1,
+1300000000,
+"813d94d9ae3b",
+400
+]
+],
+[
+"sub/"
+]
+]
+},
+"tar xf ustar.tar -O top/f1.txt top/x.sh": {
+"err": "",
+"out": "b25lCiMhL2Jpbi9zaAplY2hvIHgK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"tar xf ustar.tar -k 2>/dev/null; touch -d 2000-01-01 top/x.sh; tar xf ustar.tar --keep-newer-files; echo rc=$?": {
+"err": "dGFyOiB0b3A6IFVuZXhwZWN0ZWQgaW5jb25zaXN0ZW5jeSB3aGVuIG1ha2luZyBkaXJlY3RvcnkKdGFyOiBDdXJyZW50ICd0b3AvZjEudHh0JyBpcyBuZXdlciBvciBzYW1lIGFnZQp0YXI6IHRvcC9zdWI6IFVuZXhwZWN0ZWQgaW5jb25zaXN0ZW5jeSB3aGVuIG1ha2luZyBkaXJlY3RvcnkKdGFyOiBDdXJyZW50ICd0b3Avc3ViL2YyLnR4dCcgaXMgbmV3ZXIgb3Igc2FtZSBhZ2UKdGFyOiBDdXJyZW50ICd0b3Avc2wnIGlzIG5ld2VyIG9yIHNhbWUgYWdlCnRhcjogQ3VycmVudCAndG9wL2hsJyBpcyBuZXdlciBvciBzYW1lIGFnZQp0YXI6IEV4aXRpbmcgd2l0aCBmYWlsdXJlIHN0YXR1cyBkdWUgdG8gcHJldmlvdXMgZXJyb3JzCg==",
+"out": "cmM9Mgo=",
+"rc": 0,
+"tree": [
+[
+[
+"top/",
+"0o755",
+"new"
+],
+[
+"top/f1.txt",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"top/hl",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"top/sl",
+"link",
+"f1.txt"
+],
+[
+"top/x.sh",
+"0o755",
+1,
+1300000000,
+"2fee795c31e8",
+17
+],
+[
+"top/sub/",
+"0o750",
+1300000000
+],
+[
+"top/sub/f2.txt",
+"0o600",
+1,
+1300000000,
+"813d94d9ae3b",
+400
+]
+],
+[]
+]
+},
+"tar xf ustar.tar top/f1.txt": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"top/",
+"0o755",
+"new"
+],
+[
+"top/f1.txt",
+"0o644",
+1,
+1300000000,
+"c7059bb19433",
+4
+]
+],
+[]
+]
+},
+"tar xf ustar.tar top/nosuch; echo rc=$?": {
+"err": "dGFyOiB0b3Avbm9zdWNoOiBOb3QgZm91bmQgaW4gYXJjaGl2ZQp0YXI6IEV4aXRpbmcgd2l0aCBmYWlsdXJlIHN0YXR1cyBkdWUgdG8gcHJldmlvdXMgZXJyb3JzCg==",
+"out": "cmM9Mgo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"tar xf ustar.tar top/sub": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"top/",
+"0o755",
+"new"
+],
+[
+"top/sub/",
+"0o750",
+1300000000
+],
+[
+"top/sub/f2.txt",
+"0o600",
+1,
+1300000000,
+"813d94d9ae3b",
+400
+]
+],
+[]
+]
+},
+"tar xf ustar.tar.xz": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"top/",
+"0o755",
+1300000000
+],
+[
+"top/f1.txt",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"top/hl",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"top/sl",
+"link",
+"f1.txt"
+],
+[
+"top/x.sh",
+"0o755",
+1,
+1300000000,
+"2fee795c31e8",
+17
+],
+[
+"top/sub/",
+"0o750",
+1300000000
+],
+[
+"top/sub/f2.txt",
+"0o600",
+1,
+1300000000,
+"813d94d9ae3b",
+400
+]
+],
+[]
+]
+},
+"tar xf; echo rc=$?": {
+"err": "dGFyOiBPbGQgb3B0aW9uICdmJyByZXF1aXJlcyBhbiBhcmd1bWVudC4KVHJ5ICd0YXIgLS1oZWxwJyBvciAndGFyIC0tdXNhZ2UnIGZvciBtb3JlIGluZm9ybWF0aW9uLgo=",
+"out": "cmM9Mgo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"tar xjf ustar.tar.bz2": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"top/",
+"0o755",
+1300000000
+],
+[
+"top/f1.txt",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"top/hl",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"top/sl",
+"link",
+"f1.txt"
+],
+[
+"top/x.sh",
+"0o755",
+1,
+1300000000,
+"2fee795c31e8",
+17
+],
+[
+"top/sub/",
+"0o750",
+1300000000
+],
+[
+"top/sub/f2.txt",
+"0o600",
+1,
+1300000000,
+"813d94d9ae3b",
+400
+]
+],
+[]
+]
+},
+"tar xmf ustar.tar": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"top/",
+"0o755",
+"new"
+],
+[
+"top/f1.txt",
+"0o644",
+2,
+"new",
+"c7059bb19433",
+4
+],
+[
+"top/hl",
+"0o644",
+2,
+"new",
+"c7059bb19433",
+4
+],
+[
+"top/sl",
+"link",
+"f1.txt"
+],
+[
+"top/x.sh",
+"0o755",
+1,
+"new",
+"2fee795c31e8",
+17
+],
+[
+"top/sub/",
+"0o750",
+"new"
+],
+[
+"top/sub/f2.txt",
+"0o600",
+1,
+"new",
+"813d94d9ae3b",
+400
+]
+],
+[]
+]
+},
+"tar xpf ustar.tar": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"top/",
+"0o755",
+1300000000
+],
+[
+"top/f1.txt",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"top/hl",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"top/sl",
+"link",
+"f1.txt"
+],
+[
+"top/x.sh",
+"0o755",
+1,
+1300000000,
+"2fee795c31e8",
+17
+],
+[
+"top/sub/",
+"0o750",
+1300000000
+],
+[
+"top/sub/f2.txt",
+"0o600",
+1,
+1300000000,
+"813d94d9ae3b",
+400
+]
+],
+[]
+]
+},
+"tar xvf ustar.tar": {
+"err": "",
+"out": "dG9wLwp0b3AvZjEudHh0CnRvcC9zdWIvCnRvcC9zdWIvZjIudHh0CnRvcC94LnNoCnRvcC9zbAp0b3AvaGwK",
+"rc": 0,
+"tree": [
+[
+[
+"top/",
+"0o755",
+1300000000
+],
+[
+"top/f1.txt",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"top/hl",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"top/sl",
+"link",
+"f1.txt"
+],
+[
+"top/x.sh",
+"0o755",
+1,
+1300000000,
+"2fee795c31e8",
+17
+],
+[
+"top/sub/",
+"0o750",
+1300000000
+],
+[
+"top/sub/f2.txt",
+"0o600",
+1,
+1300000000,
+"813d94d9ae3b",
+400
+]
+],
+[]
+]
+},
+"tar xvf ustar.tar --strip-components=1": {
+"err": "",
+"out": "dG9wL2YxLnR4dAp0b3Avc3ViLwp0b3Avc3ViL2YyLnR4dAp0b3AveC5zaAp0b3Avc2wKdG9wL2hsCg==",
+"rc": 0,
+"tree": [
+[
+[
+"f1.txt",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"hl",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"sl",
+"link",
+"f1.txt"
+],
+[
+"x.sh",
+"0o755",
+1,
+1300000000,
+"2fee795c31e8",
+17
+],
+[
+"sub/",
+"0o750",
+1300000000
+],
+[
+"sub/f2.txt",
+"0o600",
+1,
+1300000000,
+"813d94d9ae3b",
+400
+]
+],
+[
+"x.sh",
+"sub/"
+]
+]
+},
+"tar xzf ustar.tar.gz": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"top/",
+"0o755",
+1300000000
+],
+[
+"top/f1.txt",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"top/hl",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"top/sl",
+"link",
+"f1.txt"
+],
+[
+"top/x.sh",
+"0o755",
+1,
+1300000000,
+"2fee795c31e8",
+17
+],
+[
+"top/sub/",
+"0o750",
+1300000000
+],
+[
+"top/sub/f2.txt",
+"0o600",
+1,
+1300000000,
+"813d94d9ae3b",
+400
+]
+],
+[]
+]
+},
+"tar; echo rc=$?": {
+"err": "dGFyOiBZb3UgbXVzdCBzcGVjaWZ5IG9uZSBvZiB0aGUgJy1BY2R0cnV4JywgJy0tZGVsZXRlJyBvciAnLS10ZXN0LWxhYmVsJyBvcHRpb25zClRyeSAndGFyIC0taGVscCcgb3IgJ3RhciAtLXVzYWdlJyBmb3IgbW9yZSBpbmZvcm1hdGlvbi4K",
+"out": "cmM9Mgo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"umask 077; tar xf ustar.tar": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"top/",
+"0o700",
+1300000000
+],
+[
+"top/f1.txt",
+"0o600",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"top/hl",
+"0o600",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"top/sl",
+"link",
+"f1.txt"
+],
+[
+"top/x.sh",
+"0o700",
+1,
+1300000000,
+"2fee795c31e8",
+17
+],
+[
+"top/sub/",
+"0o700",
+1300000000
+],
+[
+"top/sub/f2.txt",
+"0o600",
+1,
+1300000000,
+"813d94d9ae3b",
+400
+]
+],
+[]
+]
+},
+"umask 077; tar xpf ustar.tar": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"top/",
+"0o755",
+1300000000
+],
+[
+"top/f1.txt",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"top/hl",
+"0o644",
+2,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"top/sl",
+"link",
+"f1.txt"
+],
+[
+"top/x.sh",
+"0o755",
+1,
+1300000000,
+"2fee795c31e8",
+17
+],
+[
+"top/sub/",
+"0o750",
+1300000000
+],
+[
+"top/sub/f2.txt",
+"0o600",
+1,
+1300000000,
+"813d94d9ae3b",
+400
+]
+],
+[]
+]
+}
+}

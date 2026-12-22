@@ -1,0 +1,22 @@
+True 150
+False
+missing member
+plain member False
+False False
+gz member False
+False True
+bz2 member False
+False True
+xz member False
+False True
+incomplete 0 False
+incomplete 1 False
+incomplete 511 False
+owned plain owned False
+True
+owned gz owned False
+True
+owned bz2 owned False
+True
+owned xz owned False
+True

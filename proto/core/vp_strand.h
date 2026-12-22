@@ -22,6 +22,7 @@ struct Vp {
   struct rlimit rl[RLIM_NLIMITS];
   unsigned rlset; // ulimit: limits for the processes this strand starts (rlset: which); the shell's own stay
   int id, kind, status, done, reaped;
+  long maxrss; // K_PROC: peak resident size in KiB from wait4, protected by mu
   pid_t tid;
   pthread_t th;
   _Atomic unsigned long long pend; // pending signals, one bit each (64 is bit 0): a second one never replaces the first
@@ -45,7 +46,7 @@ struct Vp {
   int pipew; /* writing to a command it started (popen "w"): a closed reader is EPIPE there, not SIGPIPE */
   _Atomic unsigned long long trapmask, ignmask;
   unsigned long long told; /* mu: signals passed to it */
-  int untrusted;           /* the script's Lua runs in a state of its own; inherited, never taken back */
+  int untrusted;           /* runs untrusted code (--untrusted, or a policy); inherited, never taken back */
   int jctl;                /* a strand: its terminal, +1. A process: in a group of its own */
   int again;               /* keep what was passed: it is tried another way */
   int rfd;                 /* a strand as a process: its result */

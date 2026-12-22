@@ -2,7 +2,7 @@
  *
  * Copyright 2011 Rob Landley <rob@landley.net>
 
-USE_TRUNCATE(NEWTOY(truncate, "<1s:|c", TOYFLAG_USR|TOYFLAG_BIN))
+USE_TRUNCATE(NEWTOY(truncate, "<1r(reference):s(size):c(no-create)", TOYFLAG_USR|TOYFLAG_BIN|TOYFLAG_GNUOPTS))
 
 config TRUNCATE
   bool "truncate"
@@ -24,9 +24,9 @@ config TRUNCATE
 #include "toys.h"
 
 GLOBALS(
-  char *s;
+  char *s, *r;
 
-  long long size;
+  long long size, rsize;
   int type;
 )
 
@@ -38,17 +38,20 @@ static void do_truncate(int fd, char *name)
 
   if (TT.type == -1) size = TT.size;
   else {
-    size = fdlength(fd);
-    if (!TT.type) grow = TT.size;
-    else if (TT.type==1) size -= minof(size, TT.size);
+    // (dialectsh: with -r the relative size works from the reference's)
+    long long amount = FLAG(r) ? TT.rsize : TT.size;
+
+    size = FLAG(r) ? TT.size : fdlength(fd);
+    if (!TT.type) grow = amount;
+    else if (TT.type==1) size -= minof(size, amount);
     else if (TT.type<4) {
-      if ((TT.type==2) ? (size <= TT.size) : (size >= TT.size)) return;
-      size = TT.size;
+      if ((TT.type==2) ? (size <= amount) : (size >= amount)) return;
+      size = amount;
     } else {
-      long long rem = size%TT.size;
+      long long rem = size%amount;
 
       if (TT.type==4) size -= rem;
-      else if (rem) grow = TT.size-rem;
+      else if (rem) grow = amount-rem;
     }
     if (__builtin_add_overflow(size, grow, &size)) {
       error_msg("size overflow: %s", name);
@@ -61,9 +64,24 @@ static void do_truncate(int fd, char *name)
 void truncate_main(void)
 {
   int cr = !FLAG(c);
+  struct stat st;
 
-  if (-1 != (TT.type = stridx("+-<>/%", *TT.s))) TT.s++;
-  TT.size = atolx_range(TT.s, TT.type>=4 ? 1 : 0, LLONG_MAX);
+  // dialectsh: -r/--reference, and GNU's words
+  if (!FLAG(s) && !FLAG(r))
+    help_exit("you must specify either '--size' or '--reference'");
+  if (FLAG(s)) {
+    if (-1 != (TT.type = stridx("+-<>/%", *TT.s))) TT.s++;
+    TT.size = atolx_range(TT.s, TT.type>=4 ? 1 : 0, LLONG_MAX);
+  } else TT.type = -1;
+  if (FLAG(r)) {
+    if (stat(TT.r, &st)) perror_exit("cannot stat '%s'", TT.r);
+    if (FLAG(s) && TT.type == -1)
+      help_exit("you must specify a relative '--size' with '--reference'");
+    // the reference's size is the base the relative size works from
+    TT.rsize = TT.size;
+    TT.size = st.st_size;
+    if (TT.type == -1) TT.size = st.st_size;
+  }
 
   // Create files with mask rwrwrw.
   // Nonexistent files are only an error if we're supposed to create them.

@@ -3,12 +3,13 @@
 // take is pending: the patched VM (core/mklvm.lua) sets it when it sees one, on the OS thread that runs the code,
 // and the hook clears it once nothing is left. Here: which state's code runs on this thread (a stack, as a policy
 // hook's state runs nested inside a strand's), and the clearing. Everything runs on the owning thread; nothing is
-// done from a signal handler. Also vp.ccalls, the C calls a state has room for, and vp_errtext. MIT
+// done from a signal handler. Also the string library's polls (core/mklstrlib.lua), vp.ccalls, the C calls a state has room for, and vp_errtext. MIT
 #include <stdlib.h>
 #include <string.h>
 #include "lauxlib.h"
 #include "vp_poll.h"
 #include "vp_int.h"
+#include "modio.h"
 // the pending word outside strand code: never set (not const: a 64-bit atomic load may write on some 32-bit targets)
 static _Atomic unsigned long long hk_zero;
 static const int hk_nomask;
@@ -76,6 +77,28 @@ void hk_done(lua_State *L, lua_Hook h, int took) {
   lua_sethook(L, 0, 0, 0);
   if (want() && hk_mine(L))
     lua_sethook(L, h, LUA_MASKCOUNT, 1);
+}
+// from lstrlib (core/mklstrlib.lua): a pattern that backtracks is stopped by a signal too, each 0x4000 steps; a plain
+// string.find counts the bytes it looks at (dsh_weight), for the state dsh_findL named
+static _Thread_local lua_State *fl;
+static _Thread_local size_t fw;
+void dsh_step(lua_State *L) {
+  static _Thread_local unsigned n;
+  if (++n & 0x3fff)
+    return;
+  if (vp_pending_sig())
+    vp_checkint(L);
+}
+void dsh_findL(lua_State *L) {
+  fl = L;
+}
+void dsh_weight(size_t n) {
+  fw += n + 16;
+  if (fw > (1 << 26)) {
+    fw = 0;
+    if (vp_pending_sig())
+      vp_checkint(fl);
+  }
 }
 // vp.ccalls() -> the nested C calls of this Lua state and its limit (LUAI_MAXCCALLS, build.sh): a shell function call
 // deeper than its room ends as bash's FUNCNEST does, where the room runs out, not as Lua's "C stack overflow" at the

@@ -34,7 +34,7 @@ local function word(w)
   if type(w) ~= "table" then return tostring(w or "") end
   local raw = w.raw
   if not raw then local o = {} for i, p in ipairs(w) do if p.t ~= "lit" then return "" end o[i] = p.s end return concat(o) end
-  if not w.a then return raw end
+  if not w.a or not match(raw, "[$(]") then return raw end
   local cs = {}
   local function take(l) for _, p in ipairs(l) do
     if (p.t == "csub" and not p.bq or p.t == "psub" or p.ansi) and p.s0 and p.s1 then cs[#cs + 1] = p end
@@ -44,6 +44,8 @@ local function word(w)
   for k = #cs, 1, -1 do local p = cs[k] local i, j = p.s0 - w.a + 1, p.s1 - w.a + 1
     if p.loc then -- ($"...": its $ dropped)
       if i >= 1 and sub(raw, i, i + 1) == '$"' then raw = sub(raw, 1, i - 1) .. sub(raw, i + 1) end
+    elseif p.original and i >= 1 and j <= #raw then
+      raw = sub(raw, 1, i - 1) .. p.original .. sub(raw, j + 1)
     elseif p.ansi and p.xq then -- (in double quotes: the text itself)
       if i >= 1 and j <= #raw and sub(raw, i, i + 1) == "$'" and sub(raw, j, j) == "'" then raw = sub(raw, 1, i - 1) .. p.s .. sub(raw, j + 1) end
     elseif p.ansi then -- $'...' shows as the text it stands for, single-quoted
@@ -77,7 +79,11 @@ local function redir(r, hd)
 end
 local function redirs(rd, hd) if not rd or #rd == 0 then return "" end local o = {} for i, r in ipairs(rd) do o[i] = redir(r, hd) end return " " .. concat(o, " ") end
 -- heredoc bodies, printed after the line that holds them
-local function bodies(hd) local o = {} for _, r in ipairs(hd) do o[#o + 1] = "\n" .. (r.raw or "") .. (r.delim or "") end return concat(o) .. "\n" end
+local function bodies(hd)
+  local o = {}
+  for _, r in ipairs(hd) do o[#o + 1] = "\n" .. (r.raw or "") .. (r.delim or "") end
+  return concat(o) .. (hd[1] and hd[1].zsh and "" or "\n")
+end
 
 local cmd
 -- a list: c.job lays { } ( ) lists on one line; lvl is the indentation of its lines
@@ -154,6 +160,9 @@ local function func(n, c, nested)
   return ((nested or match(n.n, "^[%a_][%w_]*%+?=")) and "function " or "") .. n.n .. " () \n" .. c.ind(c.lvl) .. t
 end
 
+local declarations = {typeset = true, declare = true, ["local"] = true, integer = true,
+  float = true, export = true, readonly = true}
+
 function cmd(n, c, hd)
   local t = n.t
   if t == "simple" then
@@ -165,12 +174,22 @@ function cmd(n, c, hd)
     for _, w in ipairs(n.ws or {}) do o[#o + 1] = word(w) end
     local suffix = redirs(n.rd, hd)
     if #o == 0 then return sub(suffix, 2) end
+    if n.zsh and suffix == "" and (#n.ws == 0 or
+        declarations[o[#n.as + 1]] and (n.kw or n.wasg)) then
+      suffix = " "
+    end
     return concat(o, " ") .. suffix
   elseif t == "pipe" then
+    if n.zsh and n.neg and not n.time and #n.s == 0 then return "!" end
     local o = {}
     for i, s in ipairs(n.s) do
       local h = {}
       o[#o + 1] = cmd(s, c, h)
+      -- zsh prints all here-documents after the complete pipeline.
+      if h[1] and h[1].zsh then
+        for _, r in ipairs(h) do hd[#hd + 1] = r end
+        h = {}
+      end
       if i < #n.s then
         -- (|& shows as 2>&1 |, bash)
         local bar = "|" if n.amp and n.amp[i] then o[#o] = o[#o] .. " 2>&1" end
@@ -185,7 +204,12 @@ function cmd(n, c, hd)
     return l .. op .. cmd(n.r, c, hd)
   elseif t == "bg" then return cmd(n.b, c, hd) .. " &"
   elseif t == "group" then return group(n.body, c) .. redirs(n.rd, hd)
-  elseif t == "subshell" then return "( " .. D.list(n.body, c, not c.job) .. " )" .. redirs(n.rd, hd)
+  elseif t == "subshell" then
+    if n.zsh and not c.job and not c.flat then
+      local cc = {job = false, lvl = c.lvl + 1, ind = c.ind}
+      return "(\n" .. cc.ind(cc.lvl) .. D.list(n.body, cc, true) .. "\n" .. c.ind(c.lvl) .. ")" .. redirs(n.rd, hd)
+    end
+    return "( " .. D.list(n.body, c, not c.job) .. " )" .. redirs(n.rd, hd)
   elseif t == "arith" then return (n.src and "((" .. n.src .. "))" or "(( " .. (n.raw or "") .. " ))") .. redirs(n.rd, hd) -- (as written, bash)
   elseif t == "cond" then return "[[ " .. cond(n.e) .. " ]]" .. redirs(n.rd, hd)
   elseif t == "if" then
@@ -215,15 +239,33 @@ function cmd(n, c, hd)
 
       .. body(n.b, c, c.lvl + 1, hd) .. c.ind(c.lvl) .. "done" .. redirs(n.rd, hd)
   elseif t == "case" then
-    local o = {"case " .. word(n.w) .. " in \n"}
+    local zsh = n.zsh and not c.job and not c.flat
+    local o = {"case " .. word(n.w) .. (zsh and " in\n" or " in \n")}
     for _, a in ipairs(n.arms) do
       local ps = {} for i, p in ipairs(a.ps) do ps[i] = word(p) end
-      -- (a first pattern esac is written with its opening parenthesis, as bash writes it: it reads back so)
-      o[#o + 1] = c.ind(c.lvl + 1) .. (ps[1] == "esac" and "(" or "") .. concat(ps, " | ") .. ")\n"
-      if #a.b > 0 then local cc = {job = c.job, lvl = c.lvl + 2, ind = c.ind} local s = D.list(a.b, cc, true) o[#o + 1] = cc.ind(cc.lvl) .. s end
-      o[#o + 1] = "\n" .. c.ind(c.lvl + 1) .. a.term .. "\n"
+      local cc = {job = c.job, lvl = c.lvl + 2, ind = c.ind}
+      local commands = D.list(a.b, cc, true)
+      local indent = c.ind(c.lvl + 1)
+      if zsh then
+        local term = a.term == ";;&" and ";|" or a.term
+        o[#o + 1] = indent .. "(" .. concat(ps, " | ") .. ") " .. commands .. " " .. term .. "\n"
+      else
+        -- A first pattern esac needs the opening parenthesis to read back correctly.
+        o[#o + 1] = indent .. (ps[1] == "esac" and "(" or "") .. concat(ps, " | ") .. ")\n"
+        if #a.b > 0 then o[#o + 1] = cc.ind(cc.lvl) .. commands end
+        o[#o + 1] = "\n" .. indent .. a.term .. "\n"
+      end
     end
     return concat(o) .. c.ind(c.lvl) .. "esac" .. redirs(n.rd, hd)
+  elseif t == "anon" then
+    local args = {"() " .. cmd(n.f.b, c, hd)}
+    for _, w in ipairs(n.ws) do args[#args + 1] = word(w) end
+    return concat(args, " ") .. redirs(n.rd, hd)
+  elseif t == "always" then
+    return group(n.body, c) .. " always " .. group(n.fin, c) .. redirs(n.rd, hd)
+  elseif t == "repeat" then
+    return "repeat " .. word(n.w) .. "\n" .. c.ind(c.lvl) .. "do\n"
+      .. body(n.b, c, c.lvl + 1, hd) .. c.ind(c.lvl) .. "done" .. redirs(n.rd, hd)
   elseif t == "func" then return func(n, c, true)
   elseif t == "coproc" then -- (a compound command's coproc shows its name, COPROC too; a simple command's none, bash)
     local b = n.b while type(b) == "table" and b.t == "pipe" and #b.s == 1 and not b.neg and not b.time do b = b.s[1] end
@@ -240,6 +282,24 @@ function D.cmd(n, withhd)
   if withhd and #hd > 0 then s = s .. bodies(hd) end
   return s
 end
+-- Noninteractive zsh passes an empty history line and two renderings of
+-- the command to preexec. A function body is elided in the short form.
+function D.preexec(list, q)
+  if #list == 0 then return "" end
+  local compact, full = {}, {}
+  for i, n in ipairs(list) do
+    if n.t == "func" and n.src then
+      compact[i] = n.n .. " () { ... }"
+      full[i] = n.n .. " () " .. n.src:gsub("^{ *\n", "{\n"):gsub("\n    ", "\n\t")
+    else
+      compact[i] = D.cmd(n)
+      full[i] = D.cmd(n, true)
+    end
+  end
+  return "R.bx.Z.preexec(S,"
+    .. q(concat(compact, "; ")) .. "," .. q(concat(full, "\n")) .. ") "
+end
+
 -- a job's text: bash leaves out the `!` of its pipeline
 function D.job(n)
   if n.t == "pipe" and n.neg then local c = {} for k, v in pairs(n) do c[k] = v end c.neg = false n = c end

@@ -5769,14 +5769,20 @@ static void bc_vm_clean()
 
 static BcStatus bc_vm_process(char *text, int is_stdin) {
 
-  BcStatus s;
+  BcStatus s, quit = BC_STATUS_SUCCESS;
   uint16_t *flags;
 
   s = bc_parse_text(&BC_VM->prs, text);
   if (s) goto err;
 
+  // dialectsh: quit ends the input where it is read, but what came before
+  // it still runs (bc -q f with x*x then quit prints, as GNU bc)
   while (BC_VM->prs.l.t != BC_LEX_EOF) {
     s = bc_parse_parse(&BC_VM->prs);
+    if (s == BC_STATUS_QUIT) {
+      quit = s;
+      break;
+    }
     if (s) goto err;
   }
 
@@ -5788,6 +5794,7 @@ static BcStatus bc_vm_process(char *text, int is_stdin) {
   if (BC_PARSE_NO_EXEC(&BC_VM->prs)) goto err;
 
   s = bc_program_exec(&BC_VM->prog);
+  if (!s) s = quit;
   if (FLAG(i)) fflush(stdout);
 
 err:

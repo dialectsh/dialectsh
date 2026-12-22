@@ -2,7 +2,7 @@
 -- pure/dflow.lua: stdin, stdout and stderr and destructuring loops of dialectsh script, values to and from the sh
 -- library (command words, awk variables, sh(name = x) { }), json { } numbers, Lua's errors in dsh words, what catch
 -- gets, try / catch / finally and call traces (spec/10 "Errors", "Call traces"). A part of lib/rt/dshcore.lua, which
--- loads it at once, where this code was (part("dflow", I)), at both levels; I holds the locals of dshcore.lua it uses.
+-- loads it at once, where this code was (part("dflow", I)); I holds the locals of dshcore.lua it uses.
 -- Returns nothing: it is the last part of dshcore.lua.
 return function(M, I)
 local type, select, tostring, getmetatable, setmetatable = type, select, tostring, getmetatable, setmetatable
@@ -433,13 +433,13 @@ local function placed(e)
   return e
 end
 M.placed = placed
--- call traces (spec/10 "Call traces"): an error on its way out is traced where it was raised, by the host (host.trace:
--- level 2 reads this state's frames, level 3 the C side reads the script's state). A try that lets the error through
+-- call traces (spec/10 "Call traces"): an error on its way out is traced where it was raised, by the host (host.trace
+-- reads this state's frames). A try that lets the error through
 -- (finally only, or no catch of its kind) traces it in its handler, as the frames are gone once it is raised again,
 -- unless a try around it will take it; M.pendtr is the error traced last, so the raise again, seen by an outer handler,
 -- keeps the first trace. A catch that takes the error forgets it
 function M.traced(e)
-  if host.trace == nil or control(e) then return end
+  if control(e) then return end
   if M.pendtr ~= nil and rawequal(M.pendtr, e) then return end
   M.pendtr = e
   -- flags: 1 while the script's end runs its tasks (the top level's line there is not the script's), 2 when e is a
@@ -510,14 +510,13 @@ end
 -- as pcall, for a runtime block that runs the script's code, cleans up and raises its error again (db.use { },
 -- useWriter { }, a task's body …): the error keeps the trace of where it was raised
 function M.tpcall(f, ...) return xpcall(f, M.placedt, ...) end
--- exit and signals (control) go through catch at once, at both levels (spec/10). finally runs on them, in the main body
+-- exit and signals (control) go through catch at once (spec/10). finally runs on them, in the main body
 -- as in an async task, and on a task's cancellation (spec/16 §8.3); the main body's
--- finally blocks share the onExit budget (M.unwinding). At level 3 none runs on a signal (M.NOSIGFINALLY: the bridge is
--- closed)
+-- finally blocks share the onExit budget (M.unwinding)
 function M.runsfinally(e)
-  if type(e) ~= "table" then return M.exitreq == true end
+  if type(e) ~= "table" then return false end
   if e.k == "cancel" then return true end
-  if e.k == "exit" or e.k == "sig" and not M.NOSIGFINALLY then
+  if e.k == "exit" or e.k == "sig" then
     if M.unwinding then M.unwinding() end
     return true
   end

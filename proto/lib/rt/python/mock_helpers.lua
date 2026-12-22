@@ -9,8 +9,20 @@ return function(P,G,H,Call,Patch,resolve,methods)
     cls.has_dict=true
     G[name]=cls
   end
-  G._Call,G._patch,G._callable=Call,Patch,B.callable
+  G._Call,G._patch=Call,Patch
+  G._callable=f(function(a)
+    local obj=a[1]
+    if P.kind(obj)=="bound" then obj=obj.fn end
+    if P.isinstance(obj,B.classmethod) or P.isinstance(obj,B.staticmethod) then obj=obj.callable end
+    return call(B.callable,obj)
+  end)
   G._CallList=P.class("_CallList",{B.list},{
+    __repr__=m(function(a)
+      local items=call(B.list,a[1])
+      local text=P.repr(items)
+      if #text<=80 then return text end
+      return method(P.import_module("pprint",0),"pformat",items)
+    end),
     __contains__=m(function(a)
       local history,wanted=a[1],a[2]
       if P.kind(P.payload(wanted))~="list" then return method(B.list,"__contains__",history,wanted) end
@@ -92,20 +104,25 @@ return function(P,G,H,Call,Patch,resolve,methods)
       if key=="assert_awaited_once_with" then method(a[1],"assert_awaited_once") end
       for item in P.iter(calls) do
         if key~="assert_any_await" then item=P.attr(a[1],"await_args") end
-        if P.eq(expected,item) then return N end
+        if P.eq(item,expected) then return N end
       end
-      P.fail("AssertionError","await not found")
+      if key=="assert_awaited_with" and P.length(calls)==0 then P.fail("AssertionError","Not awaited") end
+      P.fail("AssertionError","expected await not found")
     end)
   end
   G.create_autospec=f(function(a,k)
     local fields,kw={},{}
     for _,pair in ipairs(k) do
       local key=pair[1]
-      local dest=(key=="spec" or key=="spec_set" or key=="instance") and fields or kw
+      local dest=(key=="spec" or key=="spec_set" or key=="instance" or key=="unsafe") and fields or kw
       dest[#dest+1]=pair
     end
-    local opts=bind_named(a,fields,"spec spec_set instance",1)
+    local opts=bind_named(a,fields,"spec spec_set instance unsafe",1,3)
+    R.need("python/mod/unittest-patch").check_options(P,opts.unsafe,kw)
     local spec=opts.spec
+    if P.isinstance(spec,B.classmethod) or P.isinstance(spec,B.staticmethod) then
+      spec=method(spec,"__get__",N,B.object)
+    end
     if P.kind(spec)=="list" or P.kind(spec)=="tuple" then spec=P.typeof(spec) end
     local instance=opts.instance~=nil and P.truth(opts.instance)
     local inspect=P.import_module("inspect",0)
@@ -141,22 +158,58 @@ return function(P,G,H,Call,Patch,resolve,methods)
     end
     local obj=P.call(cls,{},kw)
     obj.autospec,obj.strict,obj.as_instance=spec,strict,instance
-    if P.kind(spec)=="function" then P.setattr(obj,"mock",obj) end
+    if P.kind(spec)=="function" then
+      P.write_attribute(obj,"mock",obj)
+      P.setattr(obj.cls,"__get__",m(function(args)
+        if args[2]==N then return args[1] end
+        return {tag="bound",fn=args[1],receiver=args[2]}
+      end))
+      local rv=obj.children.return_value
+      if rv and rv.parent==obj then rv.parent,rv.key=nil,nil end
+      local name=P.attr(spec,"__name__")
+      P.write_attribute(obj,"__name__",name=="<lambda>" and "funcopy" or name)
+    end
     if sig then
       obj.check_call=P.attr(sig,"bind")
-      P.setattr(obj,"__signature__",sig)
+      P.write_attribute(obj,"__signature__",sig)
     end
     return obj
   end)
   G.mock_open=f(function(a,k)
     local o=bind_named(a,k,"mock read_data",0)
-    local opener=o.mock
-    if not opener or opener==N then opener=call(G.MagicMock) end
-    local file=P.attr(opener,"return_value")
     local data=H.optional(o.read_data,"")
-    local stream=method(P.import_module("io",0),P.kind(data)=="bytes" and "BytesIO" or "StringIO",data)
-    for _,name in ipairs({"read","readline","readlines"}) do P.setattr(P.attr(file,name),"side_effect",P.attr(stream,name)) end
+    local io=P.import_module("io",0)
+    local kind=P.kind(data)=="bytes" and "BytesIO" or "StringIO"
+    local stream=method(io,kind,data)
+    local opener=o.mock
+    if opener==nil or opener==N then opener=call(G.MagicMock) end
+    local file=P.attr(opener,"return_value")
+    P.setattr(opener,"side_effect",f(function()
+      stream=method(io,kind,data)
+      return G.DEFAULT
+    end))
+    for _,name in ipairs({"read","readline","readlines"}) do
+      local reader=P.attr(file,name)
+      P.setattr(reader,"return_value",N)
+      P.setattr(reader,"side_effect",f(function(args,kw)
+        if P.attr(reader,"return_value")~=N then return G.DEFAULT end
+        return P.call(P.attr(stream,name),args,kw)
+      end))
+    end
+    local function line()
+      local value=method(file,"readline")
+      if not P.truth(value) then P.fail("StopIteration") end
+      return value
+    end
+    P.setattr(P.attr(file,"__next__"),"side_effect",f(line))
+    P.setattr(P.attr(file,"__iter__"),"side_effect",f(function()
+      return call(B.iter,P.attr(file,"readline"),P.kind(data)=="bytes" and P.bytes("") or "")
+    end))
     P.setattr(P.attr(file,"__enter__"),"return_value",file)
+    P.setattr(P.attr(file,"__exit__"),"side_effect",f(function()
+      method(file,"close")
+      return false
+    end))
     return opener
   end)
   local thread={DEFAULT_TIMEOUT=N}

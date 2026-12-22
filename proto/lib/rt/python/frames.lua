@@ -6,11 +6,12 @@ local M = {}
 function M.install(P)
   local stacks = setmetatable({}, {__mode="k"})
   local N = P.none
-  local mt = {}
+  -- Share the type tag so depth fits alongside span and value in eight hash slots.
+  local mt = {__index = {tag="frame"}}
 
-  function P.code(name, firstline, cells, free, fields, context, qualname, nested, globals, attributes)
+  function P.code(name, firstline, cells, free, fields, context, qualname, nested, globals, attributes, info)
     return {tag="code", name=name, filename=context.filename, firstline=firstline, future_flags=context.future_flags,
-      global_reads=globals, attribute_reads=attributes,
+      global_reads=globals, attribute_reads=attributes, info=info,
       qualname=qualname, nested=nested, cells=P.tuple(cells), free=P.tuple(free), fields=P.tuple(fields)}
   end
 
@@ -19,7 +20,7 @@ function M.install(P)
   local pending = setmetatable({}, {__mode="k"})
   function P.reserve_frame(driver, env, fn)
     local free = fn and fn.owners or {}
-    local frame = setmetatable({tag="frame", line=driver.code.firstline, code=driver.code}, mt)
+    local frame = setmetatable({line=driver.code.firstline, code=driver.code}, mt)
     frame.env, frame.free = env, free
     frame.context = fn and fn.context or P.current_context()
     pending[driver.thread] = frame
@@ -43,17 +44,27 @@ function M.install(P)
     if result~=N then frame.callback=result end
   end
 
-  function P.frame(code, context, env, mapping, free, thread)
-    thread = thread or coroutine.running()
+  -- A call consumes depth. Other scopes inherit it. Restoring the active
+  -- frame on unwind also restores the coroutine's recursion budget.
+  function P.frame(code, context, env, mapping, free, called)
+    local thread = coroutine.running()
+    local parent = stacks[thread]
+    local depth = parent and parent.depth or 0
+    if called then
+      depth = depth + 1
+      if depth >= P.recursion_limit then
+        P.fail("RecursionError", "maximum recursion depth exceeded")
+      end
+    end
     local frame = pending[thread]
     if frame then
       pending[thread] = nil
-      frame.parent, frame.context = stacks[thread], context
+      frame.parent, frame.context, frame.depth = parent, context, depth
       frame.env, frame.mapping, frame.free = env, mapping, free
     else
       -- Leave room for span and value in an ordinary function frame.
       frame = setmetatable({
-        tag="frame", line=code.firstline, code=code, parent=stacks[thread],
+        depth=depth, line=code.firstline, code=code, parent=parent,
         context=context, env=env,
       }, mt)
       if mapping then frame.mapping = mapping end
@@ -147,7 +158,7 @@ function M.install(P)
     stacks[coroutine.running()] = parent
     -- Retained tracebacks keep their Python callers reachable. Execution
     -- follows the stack above, independent of this inspection link.
-    if type(err) == "table" and err.python then
+    if err and type(err) == "table" and err.python then
       -- The synthetic group merging except* results has no raise site in
       -- this frame. Its children already carry the originating tracebacks.
       if reraised[self] ~= err and

@@ -35,6 +35,13 @@ return function(P,G,H)
     if H.enabled(allow_fragments) and path:find("#") then path,fragment=path:match("^([^#]*)#(.*)") end
     if path:find("?") then path,query=path:match("^([^?]*)%?(.*)") end
     if path:sub(1,2)=="//" then netloc,path=path:match("^//([^/?#]*)(.*)") end
+    if netloc:find("[\128-\255]") then
+      local text=netloc:gsub("[@:#%?]","")
+      local normalized=R.need("python/mod/unicodedata").normalize(text,true,true,false)
+      if normalized:find("[/:#%?@]") then
+        P.fail("ValueError","netloc "..P.repr(netloc).." contains invalid characters under NFKC normalization")
+      end
+    end
     if netloc:find("[%[%]]") then
       local host=netloc:match("^.*@(.*)$") or netloc
       local literal,rest=host:match("^%[([^%[%]]+)%](.*)$")

@@ -1,0 +1,3 @@
+Cannot overwrite attribute __gt__ in class Entry Consider using functools.total_ordering
+dataclass() got an unexpected keyword argument 'sort'
+make_dataclass() got an unexpected keyword argument 'sort'

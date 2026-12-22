@@ -168,30 +168,40 @@ static void unknown(char *name)
 }
 
 // Parse --help and --version for (almost) all commands
+// (dialectsh: on in every build, as the GNU programs read them, so neither is ever taken as an operand such as a
+// file to remove; --help prints the applet's own help without toybox's banner, --version names dialectsh's
+// version. lib/args.c asks only when no long option of the applet's own matched)
 void check_help(char **arg)
 {
   long flags = toys.which->flags;
 
-  if (!CFG_TOYBOX_HELP_DASHDASH || !*arg) return;
+  if (!*arg) return;
   if (!CFG_TOYBOX || toys.which!=toy_list) if (flags&TOYFLAG_NOHELP) return;
+  // (echo, printf and expr, as the GNU ones, only when it is the one argument: echo --help x prints it)
+  if ((!strcmp(toys.which->name, "echo") || !strcmp(toys.which->name, "printf")
+      || !strcmp(toys.which->name, "expr")) && (arg != toys.argv+1 || arg[1])) return;
 
   if (!strcmp(*arg, "--help")) {
+    // (while the options are parsed exitval is the applet's status for a bad one)
+    toys.exitval = 0;
     if (CFG_TOYBOX && toys.which == toy_list && arg[1]) {
       toys.which = 0;
       if (!(toys.which = toy_find(arg[1]))) unknown(arg[1]);
     }
-    show_help(HELP_HEADER);
+    show_help(0);
     xexit();
   }
 
   if (!strcmp(*arg, "--version")) {
-    // Lie to autoconf when it asks stupid questions, so configure regexes
-    // that look for "GNU sed version %f" greater than some old buggy number
-    // don't fail us for not matching their narrow expectations.
-    *toybuf = 0;
-    if (flags&TOYFLAG_AUTOCONF)
-      sprintf(toybuf, " (is not GNU %s 9.0)", toys.which->name);
-    xprintf("toybox %s%s\n", toybox_version, toybuf);
+    toys.exitval = 0;
+#ifdef DSH_VERSION
+    // (an applet that follows GNU coreutils says so, as dialectsh's grep,
+    // sed and diff do: scripts that look for "GNU coreutils" find it)
+    xprintf("%s (dialectsh) %s%s\n", toys.which->name, DSH_VERSION,
+      (flags&TOYFLAG_GNUOPTS) ? ", compatible with GNU coreutils 9.7" : "");
+#else
+    xprintf("toybox %s\n", toybox_version);
+#endif
     xexit();
   }
 }

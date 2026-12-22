@@ -28,13 +28,13 @@ function M.init(P, G)
     return word(I.negative(x) and -#parts or #parts) .. table.concat(parts)
   end
   local function dumps(value,version,allow)
-    if allow ~= nil then P.truth(allow) end
+    allow = allow == nil or P.truth(allow)
     if version == nil then version = 4 end
     version = P.index(version)
     local out,refs,count = {},{},0
     local function emit(s) out[#out+1] = s end
     local function floating(x)
-      if version >= 2 then return string.pack("<d",x) end
+      if version >= 2 then return string.pack("<d",P.write_float(x)) end
       return string.pack("s1",string.format("%.17g",x))
     end
     local function write(x,depth)
@@ -42,6 +42,8 @@ function M.init(P, G)
       if x == N then return emit("N") end
       if x == true then return emit("T") end
       if x == false then return emit("F") end
+      if x == P.builtins.Ellipsis then return emit(".") end
+      if x == P.builtins.StopIteration then return emit("S") end
       local k,flag = P.kind(x),0
       if version >= 3 and type(x) == "table" then
         if refs[x] then return emit("r"..word(refs[x])) end
@@ -62,9 +64,13 @@ function M.init(P, G)
       elseif k == "instance" and x.cls == P.builtins.complex then
         tag(version >= 2 and "y" or "x")
         emit(floating(x.real)..floating(x.imag))
-      elseif k == "string" or k == "bytes" then
+      elseif k == "code" then
+        if not allow then P.fail("ValueError","marshalling code objects is disallowed") end
+        tag("c")
+        R.need("python/marshal_code").write(P,x,emit,write,depth+1,invalid)
+      elseif k == "string" or k == "bytes" or k == "bytearray" or P.is_memoryview(x) then
         local c = "s"
-        if k == "bytes" then x = x.raw
+        if k ~= "string" then x = P.buffer(x)
         elseif version >= 4 and not x:find("[\128-\255]") then c = #x < 256 and "z" or "a"
         else c = "u" end
         tag(c)
@@ -91,7 +97,7 @@ function M.init(P, G)
   local function loads(data,allow)
     local k = P.kind(data)
     if k ~= "bytes" and k ~= "bytearray" then P.fail("TypeError") end
-    if allow ~= nil then P.truth(allow) end
+    allow = allow == nil or P.truth(allow)
     local raw,pos,refs = data.raw,1,{}
     local function bad() P.fail("ValueError","bad marshal data") end
     local function take(n)
@@ -103,7 +109,7 @@ function M.init(P, G)
     local function byte() return take(1):byte() end
     local function int() return (string.unpack("<i4",take(4))) end
     local function floating(binary)
-      if binary then return (string.unpack("<d",take(8))) end
+      if binary then return P.read_float(string.unpack("<d",take(8))) end
       return P.call(P.builtins.float,{take(byte())},{})
     end
     local function readlong()
@@ -125,7 +131,7 @@ function M.init(P, G)
       x = I.add(I.shift(x,bits,true),buffer)
       return n < 0 and I.neg(x) or x
     end
-    local function read(depth)
+    local function read(depth,container)
       check(depth)
       local b = byte()
       local c = string.char(b & 127)
@@ -138,10 +144,13 @@ function M.init(P, G)
         if slot then refs[slot] = v end
         return v
       end
+      if c == "0" then P.fail("TypeError","NULL object in marshal data for "..(container or "object")) end
       if c == "r" then return refs[int()+1] or bad() end
       if c == "N" then return N end
       if c == "F" then return false end
       if c == "T" then return true end
+      if c == "." then return P.builtins.Ellipsis end
+      if c == "S" then return P.builtins.StopIteration end
       if c == "i" then return save(int()) end
       if c == "l" then return save(readlong()) end
       if c == "g" or c == "f" then return save(floating(c == "g")) end
@@ -156,7 +165,8 @@ function M.init(P, G)
         local d = save(P.dict())
         while raw:sub(pos,pos) ~= "0" do
           local key = read(depth+1)
-          P.set(d,key,read(depth+1))
+          if raw:sub(pos,pos) == "0" then pos = pos+1
+          else P.set(d,key,read(depth+1)) end
         end
         pos = pos+1
         return d
@@ -165,17 +175,23 @@ function M.init(P, G)
         local n = c == ")" and byte() or int()
         if n < 0 then bad() end
         local set = c == "<" or c == ">"
-        local obj = set and P.setof({}) or c == "[" and P.list({}) or P.tuple({})
+        local name = set and "set" or c == "[" and "list" or "tuple"
+        if name == "tuple" and n == 0 then return save(P.tuple({})) end
+        -- A recursive tuple needs private storage before decoding its items.
+        local obj = set and P.setof({}) or {tag=name,data={},n=0}
         if c ~= ">" then save(obj) end
         for i = 1,n do
-          local item = read(depth+1)
+          local item = read(depth+1,name)
           if set then P.push(obj,item)
           else obj.data[i],obj.n = item,i end
         end
         if c == ">" then obj.tag = "frozenset" end
         return save(obj)
       end
-      if c == "c" then invalid() end
+      if c == "c" then
+        if not allow then P.fail("ValueError","unmarshalling code objects is disallowed") end
+        return save(R.need("python/marshal_code").read(P,int,read,depth+1,bad))
+      end
       bad()
     end
     return read(0)

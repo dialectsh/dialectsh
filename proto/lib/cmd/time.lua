@@ -1,19 +1,101 @@
 -- SPDX-License-Identifier: MIT
--- time [-p] COMMAND [ARG]...: wall time from the monotonic clock; user/sys from getrusage deltas (process-wide, so approximate while other
--- strands run). Output on stderr like bash's/POSIX: -p gives "real 0.00", default "real\t0m0.000s". Other flags (-v, -f, -o) -> external time.
-local R,NAME=...
-local function parse(a) local i,p=2,false while a[i] and a[i]:sub(1,1)=="-" and a[i]~="--" do if a[i]=="-p" or a[i]=="--portability" then p=true else return nil end i=i+1 end if a[i]=="--" then i=i+1 end return p,R.subargv(a,i) end
-return {accepts=function(a) return parse(a)~=nil end,
-  run=function(S,a)
-    local p,cmd=parse(a) if p==nil then return 125 end
-    if #cmd==0 then vp.write(2,"time: missing command\n") return 125 end
-    local dfs=require "dfs"
-    if not R.resolve(S,cmd[1],"util") then vp.write(2,"time: cannot run "..cmd[1]..": No such file or directory\n") return 127 end
-    local t0=vp.now() local u0,s0,cu0,cs0=dfs.times()
-    local st=R.exec(S,cmd,nil,"util")
-    local t1=vp.now() local u1,s1,cu1,cs1=dfs.times()
-    local real,user,sys=t1-t0,(u1-u0)+(cu1-cu0),(s1-s0)+(cs1-cs0)
-    local function f(x) if p then return string.format("%.2f",x) end return string.format("%dm%.3fs",x//60,x%60) end
-    if p then vp.write(2,string.format("real %s\nuser %s\nsys %s\n",f(real),f(user),f(sys)))
-    else vp.write(2,string.format("\nreal\t%s\nuser\t%s\nsys\t%s\n",f(real),f(user),f(sys))) end
-    return st end}
+-- Wall time is monotonic. CPU deltas are process-wide so concurrent strands
+-- may contribute. In-process utilities share the shell's peak resident size.
+local R = ...
+local fmt = string.format
+local escapes = {t = "\t", n = "\n", ["\\"] = "\\"}
+local function format_parts(s)
+  local parts = {}
+  local i = 1
+  while i <= #s do
+    local j = s:find("[%%\\]", i)
+    if not j then
+      parts[#parts + 1] = s:sub(i)
+      break
+    end
+    parts[#parts + 1] = s:sub(i, j - 1)
+    local c = s:sub(j + 1, j + 1)
+    if s:sub(j, j) == "\\" then
+      if not escapes[c] then return end
+      parts[#parts + 1] = escapes[c]
+    elseif c == "%" then
+      parts[#parts + 1] = "%"
+    elseif c:match("[eEUSMPxC]") then
+      parts[#parts + 1] = {c}
+    else
+      return
+    end
+    i = j + 2
+  end
+  return parts
+end
+
+local function parse(a)
+  local i, portable, parts = 2, false
+  while a[i] and a[i]:sub(1, 1) == "-" do
+    local opt = a[i]
+    if opt == "--" then
+      i = i + 1
+      break
+    elseif opt == "-p" or opt == "--portability" then
+      portable, parts = true, nil
+    else
+      local s = opt:match("^%-f(.+)$") or opt:match("^%-%-format=(.*)$")
+      if opt == "-f" or opt == "--format" then
+        i = i + 1
+        s = a[i]
+      end
+      parts = s and format_parts(s)
+      if not parts then return nil end
+      portable = false
+    end
+    i = i + 1
+  end
+  return portable, R.subargv(a, i), parts
+end
+
+local function elapsed(t)
+  local cs = math.floor(t * 100)
+  local minutes = cs // 6000
+  if minutes >= 60 then return fmt("%d:%02d:%02d", minutes // 60, minutes % 60, cs // 100 % 60) end
+  return fmt("%d:%02d.%02d", minutes, cs // 100 % 60, cs % 100)
+end
+
+local function run(S, a)
+  local portable, cmd, parts = parse(a)
+  if portable == nil then return 125 end
+  if #cmd == 0 then
+    vp.write(2, "time: missing command\n")
+    return 125
+  end
+  if not R.resolve(S, cmd[1], "util") then
+    vp.write(2, "time: cannot run " .. cmd[1] .. ": No such file or directory\n")
+    return 127
+  end
+  local mark = parts and vp.peakrss()
+  local t0 = vp.now()
+  local u0, s0, cu0, cs0 = vp.rusage()
+  local st = R.exec(S, cmd, nil, "util")
+  local real = vp.now() - t0
+  local u, s, cu, cs = vp.rusage()
+  local user, sys = (u - u0) + (cu - cu0), (s - s0) + (cs - cs0)
+  if parts then
+    local values = {
+      e = fmt("%.2f", real), E = elapsed(real), U = fmt("%.2f", user), S = fmt("%.2f", sys),
+      M = vp.peakrss(mark), x = st, C = table.concat(cmd, " "),
+      P = real > 0 and fmt("%d%%", math.floor(100 * (user + sys) / real)) or "?%"
+    }
+    for i, part in ipairs(parts) do
+      if type(part) == "table" then parts[i] = values[part[1]] end
+    end
+    vp.write(2, table.concat(parts) .. "\n")
+  elseif portable then
+    vp.write(2, fmt("real %.2f\nuser %.2f\nsys %.2f\n", real, user, sys))
+  else
+    local function f(x) return fmt("%dm%.3fs", x // 60, x % 60) end
+    vp.write(2, fmt("\nreal\t%s\nuser\t%s\nsys\t%s\n", f(real), f(user), f(sys)))
+  end
+  return st
+end
+
+return {accepts = function(a) return parse(a) ~= nil end, run = run}

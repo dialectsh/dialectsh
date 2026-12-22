@@ -9,11 +9,18 @@ function M.init(P, G)
   local B,N,nativeMethod = P.builtins,P.none,P.native_method
   local put,get = P.write_attribute,P.read_attribute
   local sys = P.import_name("sys",nil,0)
+  G._sys=sys
   local function stream(name) return P.attr(sys,name) end
   local function defineClass(name,methods)
     G[name] = P.class(name,{},methods or {},{})
     return G[name]
   end
+  G.__all__ = P.list({
+    "ArgumentParser","ArgumentError","ArgumentTypeError","BooleanOptionalAction","FileType","HelpFormatter",
+    "ArgumentDefaultsHelpFormatter","RawDescriptionHelpFormatter","RawTextHelpFormatter","MetavarTypeHelpFormatter",
+    "Namespace","Action","ONE_OR_MORE","OPTIONAL","PARSER","REMAINDER","SUPPRESS","ZERO_OR_MORE",
+  })
+  G.PARSER = "A..."
   G.SUPPRESS,G.REMAINDER,G.OPTIONAL,G.ZERO_OR_MORE,G.ONE_OR_MORE = "==SUPPRESS==","...","?","*","+"
   local function label(d)
     if P.kind(d.label)=="tuple" then return H.method(", ","join",d.label) end
@@ -148,11 +155,32 @@ function M.init(P, G)
   local function prefix(p,s)
     return #s > 0 and p.prefix:find(s:sub(1,1),1,true)
   end
+  local function remove(items,value)
+    for i,item in ipairs(items) do
+      if item==value then
+        table.remove(items,i)
+        return
+      end
+    end
+  end
+  local function resolveConflict(p,name,old)
+    remove(p.keys,name)
+    remove(old.names,name)
+    put(old.object,"option_strings",P.list(old.names))
+    old.label=table.concat(old.names,"/")
+    if #old.names==0 then
+      remove(p.actions,old)
+      for _,section in ipairs(p.sections) do remove(section,old) end
+      if old.mutex then remove(old.mutex,old) end
+    end
+  end
   local function register(p,d,s)
     local obj = d.custom or P.instance(d.children and Sub or Action)
     obj.data,d.object = d,obj
     for _,name in ipairs(d.names) do
-      if p.options[name] then
+      if p.options[name] and p.conflict=="resolve" then
+        resolveConflict(p,name,p.options[name])
+      elseif p.options[name] then
         raiseConstructed(P,H,G.ArgumentError,obj,"conflicting option string: "..name)
       end
     end
@@ -222,13 +250,32 @@ function M.init(P, G)
     if pos then d.required = d.nargs ~= "?" and d.nargs ~= "*" end
     d.required = d.required~=nil and P.truth(d.required)
   end
+  parser.register=nativeMethod(function(a,k)
+    local o=bindOptions(a,k,"self registry_name value object",4)
+    local registries=(o.self.parent or o.self).registries
+    local registry=P.lookup(registries,o.registry_name)
+    if not registry then
+      registry=P.dict()
+      P.set(registry,o.value,o.object)
+      P.set(registries,o.registry_name,registry)
+    else
+      P.set(registry,o.value,o.object)
+    end
+    return N
+  end)
+  group.register=parser.register
+  local function resolve(p,name,value)
+    local registry=P.lookup(p.registries,name)
+    if registry then return H.optional(P.lookup(registry,value),value) end
+    return value
+  end
   local function add(owner,names,d)
     local p = owner.parent or owner
     local pos = #names == 0 or (#names == 1 and not prefix(p,names[1]))
     if d.type==G.FileType then
       P.fail("ValueError",P.repr(d.type).." is a FileType class object, instance of it must be passed")
     end
-    local action = d.action or "store"
+    local action = resolve(p,"action",H.optional(d.action,"store"))
     local boolean = action == G.BooleanOptionalAction
     local custom=not boolean and H.call(B.callable,action)
     if not custom and not flags[action] and not boolean and action ~= "store" and action ~= "append" and action ~= "extend" then
@@ -262,8 +309,8 @@ function M.init(P, G)
     if flags[action] or d.boolean then d.nargs = 0 end
     if d.nargs == N then d.nargs = nil end
     if d.type == N then d.type = nil end
-    if d.type and not H.call(B.callable,d.type) then P.fail("ValueError",P.repr(d.type).." is not callable") end
-    if d.nargs and d.nargs ~= "*" and d.nargs ~= "?" and d.nargs ~= "+" and d.nargs ~= "..." then
+    if d.type~=nil and not H.call(B.callable,resolve(p,"type",d.type)) then P.fail("ValueError",P.repr(d.type).." is not callable") end
+    if d.nargs and d.nargs ~= "*" and d.nargs ~= "?" and d.nargs ~= "+" and d.nargs ~= "..." and d.nargs ~= G.PARSER then
       if math.type(d.nargs) ~= "integer" or d.nargs < 0 then P.fail("ValueError","invalid nargs value") end
       if d.nargs == 0 and not custom and not flags[action] and not d.boolean then
         P.fail("ValueError","nargs for "..action.." actions must be != 0; if you have nothing to store, "..
@@ -284,13 +331,14 @@ function M.init(P, G)
     applyDefaults(p,d,action,pos)
     d.label = pos and (d.metavar or d.dest) or table.concat(names,"/")
     if owner.mutex then
+      if d.required then P.fail("ValueError","mutually exclusive arguments must be optional") end
       d.mutex = owner.mutex
       table.insert(d.mutex,d)
     end
     return register(p,d,owner.section or p.sections[pos and 1 or 2])
   end
   local function inherit(p,parent)
-    if not P.isinstance(parent,G.ArgumentParser) then P.fail("AttributeError","_action_groups") end
+    if not P.isinstance(parent,G.ArgumentParser) then P.fail("TypeError","parents must be ArgumentParser instances") end
     local owners,groups={},{}
     for _,src in ipairs(parent.sections) do
       local dest
@@ -310,6 +358,7 @@ function M.init(P, G)
     for _,action in ipairs(parent.actions) do
       local d={}
       for key,v in pairs(action) do d[key]=v end
+      d.names={table.unpack(action.names)}
       if d.mutex then
         d.mutex=groups[d.mutex]
         table.insert(d.mutex,d)
@@ -328,6 +377,11 @@ function M.init(P, G)
       P.fail("TypeError")
     end
     put(p,"fromfile_prefix_chars",H.optional(o.fromfile_prefix_chars,N))
+    local conflict=H.optional(o.conflict_handler,"error")
+    if conflict~="resolve" and conflict~="error" then P.fail("ValueError","invalid conflict_resolution value: "..P.repr(conflict)) end
+    p.conflict=conflict
+    put(p,"conflict_handler",conflict)
+    p.registries=P.dict()
     p.actions,p.pos,p.options,p.keys,p.sections,p.groups,p.defaults = {},{},{},{},{},{},{}
     p.prefix,p.abbrev,p.exit_on_error = o.prefix_chars or "-",H.enabled(o.allow_abbrev),H.enabled(o.exit_on_error)
     p.argument_default = o.argument_default
@@ -364,8 +418,9 @@ function M.init(P, G)
   parser.add_mutually_exclusive_group = nativeMethod(function(a,kw)
     local obj,owner = P.instance(Group),a[1]
     obj.parent,obj.section = owner.parent or owner,owner.section
-    local required=H.options(kw).required
+    local required=bindOptions(a,kw,"self required",1).required
     obj.mutex = {required=required~=nil and P.truth(required)}
+    put(obj,"required",obj.mutex.required)
     table.insert(obj.parent.groups,obj.mutex)
     return obj
   end)
@@ -422,31 +477,45 @@ function M.init(P, G)
       if d.children[alias] then raiseConstructed(P,H,G.ArgumentError,a[1],"conflicting subparser alias: "..alias) end
     end
     if not o.prog then table.insert(options,{"prog",d.prog.." "..name}) end
+    local deprecated = o.deprecated ~= nil and P.truth(o.deprecated)
     local child = P.call(G.ArgumentParser,{},options)
     local label = name
     if #aliases > 0 then label = label.." ("..table.concat(aliases,", ")..")" end
     if o.help then table.insert(d.rows,{label,o.help}) end
+    d.deprecated_commands = d.deprecated_commands or {}
     table.insert(aliases,1,name)
     for _,k in ipairs(aliases) do
+      d.deprecated_commands[k] = deprecated
       d.children[k] = child
       H.method(d.choices,"append",k)
     end
     return child
+  end)
+  parser._print_message=nativeMethod(function(a,kw)
+    local o=R.need("python/testargs")(P)(a,kw,"self message file",2)
+    if not P.truth(o.message) then return N end
+    local file=o.file
+    if file==nil or file==N then file=stream("stderr") end
+    local ok,err=pcall(H.method,file,"write",o.message)
+    if not ok and not (P.is_exception(err) and (P.matches(err,B.AttributeError) or P.matches(err,B.OSError))) then
+      error(err,0)
+    end
+    return N
   end)
   for _,what in ipairs({"help","usage"}) do
     parser["format_"..what] = nativeMethod(function(a) return format(a[1],what) end)
     parser["print_"..what] = nativeMethod(function(a,kw)
       local file = a[2] or H.options(kw).file
       if not file or file == N then file = stream("stdout") end
-      H.method(file,"write",format(a[1],what))
+      H.method(a[1],"_print_message",format(a[1],what),file)
       return N
     end)
   end
   parser.exit = nativeMethod(function(a,kw)
     local o = H.options(kw)
     local msg = a[3] or o.message
-    if msg and msg ~= N then H.method(stream("stderr"),"write",msg) end
-    raiseConstructed(P,H,B.SystemExit,a[2] or o.status or 0)
+    if msg and msg ~= N then H.method(a[1],"_print_message",msg,stream("stderr")) end
+    return H.method(sys,"exit",H.optional(a[2],H.optional(o.status,0)))
   end)
   parser.error = nativeMethod(function(a)
     H.method(a[1],"print_usage",stream("stderr"))

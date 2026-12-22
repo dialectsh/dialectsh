@@ -4,7 +4,7 @@
  *
  * See http://opengroup.org/onlinepubs/9699919799/utilities/dirname.html
 
-USE_DIRNAME(NEWTOY(dirname, "<1", TOYFLAG_USR|TOYFLAG_BIN))
+USE_DIRNAME(NEWTOY(dirname, "<1z(zero)", TOYFLAG_USR|TOYFLAG_BIN|TOYFLAG_GNUOPTS))
 
 config DIRNAME
   bool "dirname"
@@ -15,6 +15,7 @@ config DIRNAME
     Show directory portion of path.
 */
 
+#define FOR_dirname
 #include "toys.h"
 
 void dirname_main(void)
@@ -25,6 +26,7 @@ void dirname_main(void)
   for (arg = toys.optargs; *arg; ++arg) {
     char *d = dirname(*arg);
 
-    puts(*d == '/' && !d[strspn(d, "/")] ? "/" : d);
+    // (dialectsh: -z ends each with NUL)
+    printf("%s%c", *d == '/' && !d[strspn(d, "/")] ? "/" : d, FLAG(z) ? 0 : '\n');
   }
 }

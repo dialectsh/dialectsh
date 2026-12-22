@@ -6,6 +6,10 @@ local raiseConstructed = helpers.raiseConstructed
 local M = {}
 function M.init(P, G)
   local H = R.need("python/stdlib")(P)
+  G.__all__=P.list({"QUOTE_MINIMAL","QUOTE_ALL","QUOTE_NONNUMERIC","QUOTE_NONE","QUOTE_STRINGS",
+    "QUOTE_NOTNULL","Error","Dialect","excel","excel_tab","field_size_limit","reader","writer",
+    "register_dialect","get_dialect","list_dialects","Sniffer","unregister_dialect","DictReader",
+    "DictWriter","unix_dialect"})
   G.Error = P.class("Error",{P.builtins.Exception},{__module__="csv"})
   G.QUOTE_MINIMAL, G.QUOTE_ALL, G.QUOTE_NONNUMERIC, G.QUOTE_NONE = 0, 1, 2, 3
   G.QUOTE_STRINGS, G.QUOTE_NOTNULL = 4, 5
@@ -45,6 +49,11 @@ function M.init(P, G)
   local ns={delimiter=P.none,quotechar=P.none,escapechar=P.none,lineterminator=P.none,quoting=P.none,
     skipinitialspace=false,doublequote=false}
   G.Dialect=H.class("Dialect",ns)
+  local function immutable() P.fail("AttributeError","readonly attribute") end
+  local function unpicklable() P.fail("TypeError","cannot pickle 'Dialect' instances") end
+  local snapshot=P.class("Dialect",{},{__module__="_csv",
+    __setattr__=P.native_method(immutable),__delattr__=P.native_method(immutable),
+    __reduce__=P.native_method(unpicklable),__reduce_ex__=P.native_method(unpicklable)})
   local function dialect(kw,extra,base)
     local opts = {}
     if base~=nil and H.options(kw).dialect~=nil then P.fail("TypeError") end
@@ -78,16 +87,19 @@ function M.init(P, G)
     d.doublequote=flag(opts,"doublequote",true)
     d.strict=flag(opts,"strict",false)
     d.escapechar=char(opts,"escapechar",P.none)
-    for _,key in ipairs({"delimiter","quotechar","escapechar"}) do
+    local seen={}
+    for _,key in ipairs({"delimiter","escapechar","quotechar"}) do
       local ch=d[key]
       if ch~=P.none then
+        if seen[ch] then P.fail("ValueError","bad "..seen[ch].." or "..key.." value") end
+        seen[ch]=key
         if ch==" " and key~="delimiter" and d.skipinitialspace then P.fail("ValueError","bad "..key.." value") end
         if ch=="\r" or ch=="\n" or ending:find(ch,1,true) then
           P.fail("ValueError","bad "..key.." value")
         end
       end
     end
-    local obj=P.instance(G.Dialect)
+    local obj=P.instance(snapshot)
     for key,v in pairs(d) do obj.attrs[key]=v end
     d.obj=obj
     return d,opts
@@ -115,10 +127,20 @@ function M.init(P, G)
   G.excel=P.class("excel",{G.Dialect},registry.excel.attrs)
   G.excel_tab=P.class("excel_tab",{G.excel},{delimiter="\t"})
   G.unix_dialect=P.class("unix_dialect",{G.Dialect},registry.unix.attrs)
-  G.register_dialect=P.native(function(a,k) return register(a[1],dialect(k,nil,a[2])) end)
-  G.list_dialects=P.native(function() return P.list({table.unpack(names)}) end)
-  G.get_dialect=P.native(function(a) return registry[a[1]] or raiseCsvError("unknown dialect") end)
-  G.unregister_dialect=P.native(function(a)
+  G.register_dialect=P.native(function(a,k)
+    if #a>2 or type(a[1])~="string" then P.fail("TypeError") end
+    return register(a[1],dialect(k,nil,a[2]))
+  end)
+  G.list_dialects=P.native(function(a,k)
+    checkPositional(P,a,k,0)
+    return P.list({table.unpack(names)})
+  end)
+  G.get_dialect=P.native(function(a,k)
+    checkPositional(P,a,k,1)
+    return registry[a[1]] or raiseCsvError("unknown dialect")
+  end)
+  G.unregister_dialect=P.native(function(a,k)
+    checkPositional(P,a,k,1)
     if not registry[a[1]] then raiseCsvError("unknown dialect") end
     registry[a[1]]=nil
     for i,name in ipairs(names) do
@@ -135,7 +157,12 @@ function M.init(P, G)
     local rows=P.iter(H.call(G.reader,H.method(sample,"splitlines",true),d))
     local first=H.array(rows())
     local types={}
-    local function classify(value) return tonumber(value) and "number" or P.length(value) end
+    local function classify(value)
+      local ok,result=pcall(H.call,P.builtins.complex,value)
+      if ok then return "number" end
+      if not P.matches(result,P.builtins.ValueError) then error(result,0) end
+      return P.length(value)
+    end
     for i=1,20 do
       local row=rows()
       if not row then break end
@@ -253,8 +280,8 @@ function M.init(P, G)
           if closed and ch~=sep and ch~="\n" and ch~="\r" then
             if d.strict then raiseCsvError("'"..sep.."' expected after '"..quote.."'") end
             closed=false
-          end
-          if ch==d.escapechar then
+            part[#part+1]=ch
+          elseif ch==d.escapechar then
             local nextch=line:match(utf8.charpattern,i+width)
             continued=not quoted and (not nextch or nextch=="\n" or nextch=="\r")
             part[#part+1]=nextch or "\n"
@@ -269,7 +296,7 @@ function M.init(P, G)
             -- Stay at the start of the field even when the delimiter is a space.
           elseif ch==sep then finish()
           elseif ch=="\r" or ch=="\n" then
-            if line:find("[^\r\n]",i) then raiseCsvError("new-line character seen in unquoted field") end
+            if line:find("[^\r\n]",i) then raiseCsvError("new-line character seen in unquoted field - do you need to open the file with newline=''?") end
             break
           elseif not was and #part==0 and ch==quote then quoted,was=true,true
           elseif was or #part>0 or not skip or ch~=" " then part[#part+1]=ch end
@@ -286,7 +313,12 @@ function M.init(P, G)
   local Reader=H.class("reader",{
     __iter__=P.native_method(function(a) return a[1] end),
     __next__=P.native_method(function(a)
-      local row=a[1].record()
+      local reader=a[1]
+      if reader.busy then raiseCsvError("reader is already executing") end
+      reader.busy=true
+      local ok,row=pcall(reader.record)
+      reader.busy=false
+      if not ok then error(row,0) end
       if not row then P.fail("StopIteration") end
       return P.list(row)
     end)
@@ -342,11 +374,17 @@ function M.init(P, G)
     local d = dialect(k,nil,a[2])
     local ending,sep,quote = d.lineterminator,d.delimiter,d.quotechar
     local mode=d.quoting
-    local write = P.attr(a[1],"write")
+    local write=H.get(a[1],"write")
+    if not H.call(P.builtins.callable,write) then P.fail("TypeError",'argument 1 must have a "write" method') end
     local function row(values)
       local fields = {}
       local null
-      for value in P.iter(values) do
+      local ok,step=pcall(P.iter,values)
+      if not ok then
+        if P.matches(step,P.builtins.TypeError) then raiseCsvError("iterable expected, not "..P.typeof(values).name) end
+        error(step,0)
+      end
+      for value in step do
         null=value==P.none
         local s=null and "" or P.payload(P.str_object(value))
         local numeric=mode==2 and number(value)

@@ -9,7 +9,6 @@ else
   echo "BAD bash-startup: $got"
   bad=1
 fi
-# This probe also works through untrusted3.sh's wrapper, which refuses the Lua dialect.
 if ! buildprobe=$(DSH_OWNED=1 timeout 10 env -u DSH_POLICY -u DSH_UNTRUSTED "$D" --dialect dsh -c 'println("build-probe")' 2>&1); then
   echo "BAD build probe: $buildprobe"; exit 1
 fi
@@ -23,7 +22,7 @@ esac
 NT=1
 uu() { NT=; u "$@"; NT=1; }
 # a release build has no lua dialect to refuse as trusted code: the name is unknown there (the session's own env is scrubbed, so DSH_TEST_LUA does not reach it)
-LW='*trusted code*'; [ "$(env -u DSH_LIB "${STRANDS_BIN:-$D}" --dialect lua -c 'io.write(tostring(vp.libembedded()))' 2>/dev/null)" = true ] && LW="*unknown dialect 'lua'*"
+LW='*trusted code*'; [ "$(env -u DSH_LIB "$D" --dialect lua -c 'io.write(tostring(vp.libembedded()))' 2>/dev/null)" = true ] && LW="*unknown dialect 'lua'*"
 u() { n=$1 want=$2; shift 2; cat > s.dsh; got=$(DSH_NOTRACE=$NT timeout 15 "$D" $DF s.dsh "$@" 2>&1 </dev/null); st=$?; got=$(printf %s "$got" | sed '/^  [ 0-9]* | /d'); got=$(printf %s "$got" | sed 's,[^ ]*s\.dsh:,s:,g' | tr '\n\t' '  ')/$st; case $got in $want) echo "ok $n";; *) echo "BAD $n: want '$want' got '$got'"; bad=1;; esac; }
 # k NAME MS: the script on stdin is ended by one TERM within MS milliseconds
 k() { n=$1 want=$2; cat > s.dsh; "$D" s.dsh </dev/null >o 2>&1 & p=$!; sleep 0.6; t0=$(date +%s%N); kill -TERM $p; ( sleep 6; kill -KILL $p 2>/dev/null ) & w=$!; wait $p 2>/dev/null; st=$?; ms=$(( ($(date +%s%N)-t0)/1000000 )); kill $w 2>/dev/null; if [ $st = 143 ] && [ $ms -lt $want ]; then echo "ok $n"; else echo "BAD $n: status $st after $ms ms: $(head -c 200 o)"; bad=1; fi; }
@@ -440,7 +439,7 @@ fun work(db) {
 val db = sqlite.open(":memory:")
 db.use { work(it) }
 E
-# a deep stack: its inner and outer end, the calls between left out (level 3: core/mod_usand.c trace())
+# a deep stack: its inner and outer end, the calls between left out
 uu trace-deep "start s:2: too many nested calls (stack overflow); does a function call itself without end?   at f s:2)   (* more of the line above)   ...   at f s:2)   (* more of the line above)   at s:3/1" <<'E'
 println("start")
 fun f(n) = f(n + 1) + 1
@@ -636,7 +635,7 @@ E
 # Where a seccomp filter refuses unshare(CLONE_FILES | CLONE_FS) (some container runners), strands run as processes:
 # the cases that test thread strands skip there, with the reason, rather than fail.
 printf '%s\n' 'local S=R.newstate() R.cur=S S.dialect="sh" R.eval(S,"(true)") print(vp.nounshare() and "processes" or "threads")' > strands.lua
-strands=$(env -u DSH_POLICY -u DSH_UNTRUSTED "${STRANDS_BIN:-$D}" --dialect lua strands.lua 2>&1)
+strands=$(env -u DSH_POLICY -u DSH_UNTRUSTED "$D" --dialect lua strands.lua 2>&1)
 for m in policy trusted; do
   if [ "$strands" = processes ]; then echo "skip strand-nomem-$m (unshare refused: strands are processes, outside this memory limit)"; continue; fi
   got=$(if [ $m = trusted ]; then unset DSH_POLICY; fi; ulimit -c 0; ulimit -v 1200000; DSH_NOTRACE=1 timeout -k 2 60 "$D" $DF mem.dsh 2>&1 </dev/null; echo "/$?")
@@ -652,7 +651,6 @@ val k = run { X=$big cat }.input("hi\n").start()
 println("not waited")
 E
 got=$(DSH_POLICY=$T/p48.lua DSH_NOTRACE=1 timeout -k 2 30 "$D" late.dsh 2>&1 </dev/null; echo "/$?")
-# (at level 3 the second start() may already fail at its line: the launcher has no room for it then)
 case $(printf %s "$got" | tr '\n' ' ') in "caught launch 126 "*"late.dsh:4: cat: cannot create strand: out of memory: "*"/126") echo "ok strand-late-unwaited" ;; *) echo "BAD strand-late-unwaited: $got"; bad=1 ;; esac
 # a detached job nobody waits for says so too, and the status stays 0; the sh family prints the message and keeps
 # status 0, as bash does
@@ -662,10 +660,9 @@ run { X=$big cat }.input("hi\n").start().detach()
 run { sleep 0.3 }.run()
 println("after")
 E
-for l in 2 3; do
-  got=$(DSH_POLICY=$T/p48.lua DSH_NOTRACE=1 timeout -k 2 30 "$D" --untrusted=$l latedet.dsh 2>&1 </dev/null; echo "/$?")
-  # (the message comes when the job is next looked at: before or after the line that follows, both are right)
-  case $(printf %s "$got" | tr '\n' ' ') in *"latedet.dsh:2: cat: cannot create strand: out of memory: "*"R.limits.memory in the policy) "*/0) case $got in *after*) echo "ok strand-late-detached-$l" ;; *) echo "BAD strand-late-detached-$l: $got"; bad=1 ;; esac ;; *) echo "BAD strand-late-detached-$l: $got"; bad=1 ;; esac; done
+got=$(DSH_POLICY=$T/p48.lua DSH_NOTRACE=1 timeout -k 2 30 "$D" --untrusted=2 latedet.dsh 2>&1 </dev/null; echo "/$?")
+# (the message comes when the job is next looked at: before or after the line that follows, both are right)
+case $(printf %s "$got" | tr '\n' ' ') in *"latedet.dsh:2: cat: cannot create strand: out of memory: "*"R.limits.memory in the policy) "*/0) case $got in *after*) echo "ok strand-late-detached-2" ;; *) echo "BAD strand-late-detached-2: $got"; bad=1 ;; esac ;; *) echo "BAD strand-late-detached-2: $got"; bad=1 ;; esac
 printf '%s\n' 'big=$(head -c 20000000 /dev/zero | tr "\0" x)' 'X=$big cat </dev/null &' 'sleep 0.3' 'echo after' > latesh.sh
 got=$(DSH_POLICY=$T/p48.lua timeout -k 2 30 "$D" latesh.sh 2>&1 </dev/null; echo "/$?")
 case $(printf %s "$got" | tr '\n' ' ') in "latesh.sh: 2: cat: cannot create strand: out of memory: "*" after /0") echo "ok strand-late-sh" ;; *) echo "BAD strand-late-sh: $got"; bad=1 ;; esac
@@ -732,8 +729,8 @@ for k in record code; do for m in policy trusted; do
   got=$(if [ $m = trusted ]; then unset DSH_POLICY; fi; ulimit -c 0; DSH_TESTNOMEM=$k DSH_NOTRACE=1 timeout 20 "$D" $DF norec.dsh 2>&1 </dev/null; echo "/$?")
   case $(printf %s "$got" | tr '\n' ' ') in "caught "*"cannot create strand: Cannot allocate memory caught "*"cannot create strand: Cannot allocate memory alive /0"|"caught "*"cannot create strand: Out of memory caught "*"cannot create strand: Out of memory alive /0") echo "ok $k-nomem-$m" ;; *) echo "BAD $k-nomem-$m: $got"; bad=1 ;; esac; done; done
 fi
-# DSH_UNTRUSTED takes 1, 2 or 3; another value is refused, never read as a level
+# DSH_UNTRUSTED takes 1 or 2 (3 was removed: untrusted-flag.sh level3-env); another value is refused, never read as a level
 for v in 0 x 10 " 3"; do echo 'println(1)' > v.dsh; got=$(DSH_UNTRUSTED="$v" timeout 10 "$D" v.dsh 2>&1 </dev/null); got=$got/$?
-  case $got in "dialectsh: DSH_UNTRUSTED must be 1, 2 or 3 (or unset)/2") echo "ok untrusted-value [$v]" ;; *) echo "BAD untrusted-value [$v]: $got"; bad=1 ;; esac; done
+  case $got in "dialectsh: DSH_UNTRUSTED must be 1 or 2 (or unset)/2") echo "ok untrusted-value [$v]" ;; *) echo "BAD untrusted-value [$v]: $got"; bad=1 ;; esac; done
 
 cd /; rm -rf "$T"; exit $bad

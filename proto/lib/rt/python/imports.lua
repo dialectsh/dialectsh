@@ -105,6 +105,7 @@ function M.install(P)
     if P.is_exception(value) and P.matches(value, B.AttributeError) then return nil end
     error(value, 0)
   end
+  local name_classes = R.need("python/module_classes")(P)
   local Spec = P.class("ModuleSpec", {}, {})
   Spec.has_dict = true
   local function find(name, owner, key)
@@ -154,7 +155,7 @@ function M.install(P)
     local paths = record.package and P.list(record.dirs or {}) or N
     local spec = P.instance(Spec)
     spec.attrs.name, spec.attrs.parent = name, package
-    spec.attrs.origin = record.filename or N
+    spec.attrs.origin = record.filename or record.origin or N
     spec.attrs.has_location = record.filename ~= nil
     spec.attrs.submodule_search_locations = paths
     return spec
@@ -181,11 +182,26 @@ function M.install(P)
     if record.package then P.set(mapping, "__path__", paths) end
     obj.extension = extension
     obj.package, obj.origin = record.package, record.filename
+    if obj.initializing then spec.attrs._initializing = true end
+    local guard <close> = setmetatable({}, {__close=function()
+      if obj.initializing then spec.attrs._initializing = false end
+    end})
+    local first = P.class_serial
     source.execute(P, record, mapping)
+    if record.init and not record.filename then name_classes(name, mapping, first) end
   end
 
   local function cached(name)
     local value = cache[name]
+    if value ~= nil and value ~= N then
+      -- A spec descriptor can replace or remove the module while it runs.
+      local spec = optional(value,"__spec__")
+      if spec ~= nil and spec ~= N then
+        local initializing = optional(spec,"_initializing")
+        if initializing ~= nil then P.truth(initializing) end
+      end
+      value = cache[name]
+    end
     if value == N then missing(name, "import of " .. name .. " halted; None in sys.modules") end
     return value
   end

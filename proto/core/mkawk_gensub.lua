@@ -74,7 +74,10 @@ static Cell *awk_gensub(Node *arg)
     Cell *how = execute(arg);
     const char *selector = getsval(how);
     bool global = *selector == 'g' || *selector == 'G';
-    double which = global ? 0 : trunc(getfval(how));
+    double nth = global ? 0 : getfval(how);
+    if (!global && nth <= 0)
+        GAWK_WARNING("gensub: third argument `%s' treated as 1", selector);
+    double which = trunc(nth);
     if (which < 1)
         which = 1;
     tempfree(how);

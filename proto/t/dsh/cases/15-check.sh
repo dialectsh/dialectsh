@@ -53,10 +53,6 @@ val a = nope
 println(1 + )
 val b = alsoNope
 E
-ck check-level3-onexit "s:1:1: onExit (anywhere in the script) is not available to untrusted scripts (level 3): after a"\
-" signal they get no more time to run; clean up in try { } finally { } (it runs on exit(), not on a signal)/1" --untrusted=3 <<'E'
-onExit { println("bye") }
-E
 ck check-level2-onexit "/0" --untrusted <<'E'
 onExit { println("bye") }
 E
@@ -65,18 +61,11 @@ case $got in
   *"nosuch.dsh: cannot open"*/2) echo "ok check-unreadable";;
   *) echo "BAD check-unreadable: $got"; bad=1;;
 esac
-# the check loads the code (Lua's limits); level 3's onExit refusal comes with the
-# other errors; dsh-dsh checks a file without .dsh as it runs one; -c is refused; a file that is not dsh is not read
+# the check loads the code (Lua's limits); dsh-dsh checks a file without .dsh as it runs one; -c is refused; a file that is not dsh is not read
 "$D" --dialect lua -c 'print("fun big() {")
 for i = 0, 209 do print("  val v"..i.." = "..i) end
 print("  return v0 }")
 print("println(big())")' | ck check-lua-limit "s:201:3: too many names in one function (more than 200); split it into smaller functions/1"
-ck check-level3-onexit-more "s:1:1: onExit (anywhere in the script) is not available to untrusted scripts (level 3): after a"\
-" signal they get no more time to run; clean up in try { } finally { } (it runs on exit(), not on a signal) s:2:9: unknown"\
-" name 'nope' [D5]/1" --untrusted=3 <<'E'
-onExit { println(1) }
-val y = nope
-E
 printf 'val x = nope\n' > noext; ln -sf "$D" dsh-dsh
 got=$(timeout 15 ./dsh-dsh --help 2>&1) && case $got in
   *"POSIX sh"*|*"--install-links"*|*"--dialect"*) false;;
@@ -90,14 +79,8 @@ case $got in
   *"--check takes files, not -c"*/2) echo "ok check-dashc";;
   *) echo "BAD check-dashc: $got"; bad=1;;
 esac
-# at level 3 the check loads the code beside the onExit refusal; dsh-sh and dsh-dsh hold
+# dsh-sh and dsh-dsh hold
 # --check to the dialects they run (a .dsh file through dsh-sh, --dialect sh through dsh-dsh, as they run them)
-"$D" --dialect lua -c 'print("onExit { println(1) }")
-print("fun big() {")
-for i = 0, 209 do print("  val v"..i.." = "..i) end
-print("  return v0 }")' | ck check-level3-onexit-limit "s:1:1: onExit (anywhere in the script) is not available to untrusted"\
-" scripts (level 3): after a signal they get no more time to run; clean up in try { } finally { } (it runs on exit(), not on"\
-" a signal) s:202:3: too many names in one function (more than 200); split it into smaller functions/1" --untrusted=3
 ln -sf "$D" dsh-sh; printf 'println(1)\n' > okc.dsh
 for c in "./dsh-dsh --dialect bash --check noext|only dialectsh script/2" \
     "./dsh-sh --dialect dsh --check okc.dsh|only sh/2" \
@@ -116,7 +99,7 @@ case $got in
 esac
 # --check also checks the text of sh { }, re { }, make { } and jq { } (the
 # fixed parts of a block with values: a value's place holds an empty group in a re, its variable in jq), each error at
-# its place in the .dsh file, at every level; nothing runs. Columns count characters ("é" is one)
+# its place in the .dsh file, untrusted too; nothing runs. Columns count characters ("é" is one)
 cat > blk.dsh <<'E'
 val s = "é" + nope
 sh { touch ranblk; if true; then echo; }
@@ -145,7 +128,6 @@ BLKW="s:1:15: unknown name 'nope'; did you mean 'nope2'? [D5] s:2:1: sh: syntax 
 " defined here), not the script's nope2; a script value goes in as \${nope2} [Q2] s:19:15: unknown name 'undefinedTwo' [D5]/1"
 ck check-blocks "$BLKW" < blk.dsh
 ck check-blocks/2 "$BLKW" --untrusted < blk.dsh
-ck check-blocks/3 "$BLKW" --untrusted=3 < blk.dsh
 t check-blocks-ran-nothing "no/0" <<'E'
 println(if (File("ranblk").exists()) "ran" else "no")
 E
@@ -169,7 +151,6 @@ println(r, j)
 E
 ck check-blocks-clean "/0" < blk.dsh
 ck check-blocks-clean/2 "/0" --untrusted < blk.dsh
-ck check-blocks-clean/3 "/0" --untrusted=3 < blk.dsh
 # O3: the findings are on stdout, stderr stays empty
 printf 'val a = nope\n' > so.dsh; got=$(timeout 15 "$D" --check so.dsh 2>err.txt; echo "/$?"); [ "$got" = "so.dsh:1:9: unknown name 'nope' [D5]
 /1" ] && [ ! -s err.txt ] && echo "ok check-stdout" || { echo "BAD check-stdout: $got $(cat err.txt)"; bad=1; }

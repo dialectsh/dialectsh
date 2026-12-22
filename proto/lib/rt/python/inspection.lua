@@ -6,7 +6,8 @@ local M = {}
 function M.install(P)
   local B, kind, fail, N = P.builtins, P.kind, P.fail, P.none
   B.id = P.native(function(args, kw)
-    if #args ~= 1 or #kw ~= 0 then fail("TypeError") end
+    if #kw ~= 0 then fail("TypeError", "id() takes no keyword arguments") end
+    if #args ~= 1 then fail("TypeError", "id() takes exactly one argument (" .. #args .. " given)") end
     return P.object_id(args[1])
   end)
   B.ascii = P.native(function(args, kw)
@@ -30,6 +31,14 @@ function M.install(P)
       add("__parameters__")
       if tag == "alias" or obj.typing then add("__origin__") end
       if tag == "alias" and obj.origin.annotated then add("__metadata__") end
+      if tag == "alias" and kind(obj.origin)=="class" then
+        local origin=obj.origin.typing_origin or obj.origin
+        for _,base in ipairs(origin.mro or {}) do
+          for name in pairs(base.namespace) do
+            if not name:match("^__.*__$") then add(name) end
+          end
+        end
+      end
     end
     if tag == "instance" and obj.module_name then
       return obj.attributes
@@ -58,13 +67,21 @@ function M.install(P)
       local mapping = P.locals()
       return sorted(P.call(P.attr(mapping, "keys"), {}, {}))
     end
+    -- A module's own __dir__ function comes first, as module.__dir__ does it.
+    if kind(args[1]) == "instance" and args[1].module_name then
+      local hook = P.read_attribute(args[1], "__dir__")
+      if hook ~= nil and hook ~= B.object.namespace.__dir__ then return sorted(P.call(hook, {}, {})) end
+      return sorted(P.directory(args[1]))
+    end
     local hook = P.special(args[1], "__dir__")
     if hook ~= nil then return sorted(P.call(hook, {}, {})) end
-    if kind(args[1]) == "instance" and args[1].module_name then
-      hook = P.read_attribute(args[1], "__dir__")
-      if hook ~= nil then return sorted(P.call(hook, {}, {})) end
-    end
     return sorted(P.directory(args[1]))
+  end)
+  -- object.__dir__, reached through super().__dir__() in a class's own __dir__.
+  B.object.namespace.__dir__ = P.checked_method(1, function(obj)
+    local names = {}
+    for _, key in ipairs(P.payload(P.directory(obj)).keys) do names[#names + 1] = key end
+    return P.list(names)
   end)
 
   local Proxy = P.class("FrameLocalsProxy", {B.object}, {__hash__=N})

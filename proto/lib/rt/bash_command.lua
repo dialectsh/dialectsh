@@ -15,10 +15,11 @@ local out = Options.out
 local opton = Options.opton
 
 -- source, eval, return ------------------------------------------------------------------------------
-local function findsrc(S, p)
+local function findsrc(S, p, cmd)
   if find(p, "/", 1, true) then
     return p
   end
+  if S.zsh and cmd == "source" and (vp.stat(p) or {}).type == "f" then return p end
   -- (nor with sourcepath off)
   if S.shopt.sourcepath ~= false then
     for d in ((scalar(S, "PATH") or "") .. ":"):gmatch("([^:]*):") do
@@ -30,7 +31,7 @@ local function findsrc(S, p)
         return f
       end
     end
-    if S.opts.posix then
+    if S.opts.posix or S.zsh then
       return nil
     end
     -- (posix mode: not from the working directory)
@@ -90,25 +91,25 @@ BB.source = function(S, a)
     end
     if not f then
       say(S, a[1] .. ": " .. p .. ": file not found")
-      return pf(S, 1, true)
+      return pf(S, S.zsh and 127 or 1, true)
     end
   else
-    f = findsrc(S, p)
+    f = findsrc(S, p, a[1])
     if not f then
       say(S, a[1] .. ": " .. p .. ": file not found")
-      return pf(S, 1, true)
+      return pf(S, S.zsh and 127 or 1, true)
     end
   end
   local fs = vp.stat(f)
   -- (not fatal, posix mode too)
   if fs and fs.type == "d" then
     say(S, a[1] .. ": " .. p .. ": is a directory")
-    return 1
+    return S.zsh and 127 or 1
   end
   local text, e = R.source(S, f)
   if not text then
     say(S, p .. ": " .. (type(e) == "string" and e ~= "" and e or "No such file or directory"))
-    return pf(S, 1, true)
+    return pf(S, S.zsh and 127 or 1, true)
   end
   if find(text, "\0", 1, true) then
     -- (bash: more than 512 NUL bytes make the file binary; fewer are taken out, each one with the byte after it let
@@ -165,20 +166,20 @@ BB.source = function(S, a)
   S.xlev = (S.xlev or 0) + 1
   -- (the DEBUG trap reaches a sourced file's commands only with set -T)
   local dctx = S.dbgoff
-  if not S.opts.functrace then
+  if not S.zsh and not S.opts.functrace then
     S.dbgoff = true
     X.dbgsync(S)
   end
   -- (return in the file, in a trap's commands too: $? as the file left it, not the status before the trap)
   -- (_ from its own words waits until it has completed: what sets a status in the file leaves _ as it was, bash)
-  local ts0, pl0 = S.trapst, S.pendlast
+  local ts0, pl0, pa0 = S.trapst, S.pendlast, S.pendarg
   S.trapst = nil
   S.pendlast = nil
   local bc0 = S.bashcmd
   local ehad = S.traps.ERR
   local ok, er = pcall(X.script, S, text, f, true)
   S.trapst = ts0
-  S.pendlast = pl0
+  S.pendlast, S.pendarg = pl0, pa0
   S.sourcing = S.sourcing - 1
   S.xlev = S.xlev - 1
   S.loops = loops
@@ -285,6 +286,7 @@ BB.eval = function(S, a)
     S.traps.ERR = oe
   end
   if not ok then
+    if S.zsh and type(r) == "table" and r.zunset then return r.n end
     error(r, 0)
   end
   -- (an ERR trap it set is not run for its own status: one is run for a command only when it was there as that
@@ -716,12 +718,14 @@ BB.command = function(S, a)
     if not a[i] then return 0 end
   end
   local argv = table.move(a, i, #a, 1, {})
+  -- Native zsh command bypasses builtins as well as functions.
+  local lookup = S.zsh and not X.Z.opt(S, "posixbuiltins") and "exec" or true
   if p and not find(argv[1], "/", 1, true) then
     -- (the standard PATH searched, the hash table not looked at, bash)
     local hs = S.hashed
     S.hashed = nil
     stdpath()
-    local kind, impl, fc = R.resolve(S, argv[1], true)
+    local kind, impl, fc = R.resolve(S, argv[1], lookup)
     local path = X.bwhich(S, argv[1])
     back()
     -- (the host's copy under a collating locale: a hand-over the gate may refuse, as for a plain call; R.exec)
@@ -738,6 +742,7 @@ BB.command = function(S, a)
       impl = path
     end
     if kind == "external" or (kind == "lua" or kind == "applet") and path then
+      if a.jobtail then S.tail = true end
       return R.exec(S, argv, nil, true, {kind, impl, path, check = true})
     end
     -- (not found: command_not_found_handle, when there is one, runs for it, bash)
@@ -759,7 +764,8 @@ BB.command = function(S, a)
   S.incmd = (S.incmd or 0) + 1
   -- (traced once, as command's own)
   S.xtdone = true
-  local ok, r = pcall(R.exec, S, argv, nil, true)
+  if a.jobtail then S.tail = true end
+  local ok, r = pcall(R.exec, S, argv, nil, lookup)
   S.incmd = S.incmd - 1
   if not ok then
     error(r, 0)

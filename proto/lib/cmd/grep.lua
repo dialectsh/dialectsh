@@ -1,18 +1,19 @@
 -- grep: adds -P (PCRE2) to the toybox grep; without -P the toybox applet runs as before (same children count).
 -- With -P: -e -f -i -v -c -l -L -n -H -h -o -w -x -q -s -m -A -B -C -r -R -a -I -Z --include --exclude --exclude-dir --binary-files --label.
--- Anything else with -P (several patterns, -z, -b, --color=always, ...) goes to the external grep. SPDX-License-Identifier: MIT
+-- Other unsupported -P options go to the external grep. SPDX-License-Identifier: MIT
 local R,NAME=...
 local pcre=require "pcre"
 local dfs=require "dfs"
 local M={}
-local SUPPORTED_FLAG={H=1,h=1,i=1,y=1,c=1,L=1,l=1,n=1,o=1,v=1,w=1,x=1,q=1,s=1,a=1,I=1,P=1,r=1,R=1,Z=1}
+local options=R.pure("grep_options")
+local SUPPORTED_FLAG={H=1,h=1,i=1,y=1,c=1,L=1,l=1,n=1,o=1,v=1,w=1,x=1,q=1,s=1,a=1,I=1,P=1,r=1,R=1,Z=1,z=1}
 local LONGF={["ignore-case"]="i",["no-ignore-case"]="noi",["invert-match"]="v",["count"]="c",["files-with-matches"]="l",["files-without-match"]="L",["line-number"]="n",["with-filename"]="H",["no-filename"]="h",["only-matching"]="o",["word-regexp"]="w",["line-regexp"]="x",["quiet"]="q",["silent"]="q",["no-messages"]="s",["recursive"]="r",["dereference-recursive"]="R",["perl-regexp"]="P",["text"]="a",["null"]="Z",["line-buffered"]="lb"}
 local LONGV={regexp="e",file="f",["max-count"]="m",["after-context"]="A",["before-context"]="B",context="C",include="inc",exclude="exc",["exclude-dir"]="excd",["binary-files"]="bf",
   label="label"}
 -- returns o | nil (not for us: no -P) | false and the word refused (-P with something we cannot do; the word for
 -- the host-fallback gate, lib/rt/fallback.lua, when there is one)
 function M.parse(a)
-  local o={pos={},inc={},exc={},excd={},pats={},pf={}} local i=2 local sawP=false
+  local o={group="--",pos={},inc={},exc={},excd={},pats={},pf={}} local i=2 local sawP=false
   local function val(k,v,w)
     if k=="e" then o.pats[#o.pats+1]=v elseif k=="f" then o.pf[#o.pf+1]=v
     elseif k=="m" then o.max=tonumber(v) if not o.max then o.err=o.err or "invalid max count" end
@@ -28,7 +29,13 @@ function M.parse(a)
     elseif x:sub(1,2)=="--" then local nm,eq,v=x:match("^%-%-([^=]+)(=?)(.*)$")
       if LONGF[nm] then if eq~="" then o.unsup=o.unsup or x end o[LONGF[nm]]=true if nm=="perl-regexp" then sawP=true end
       elseif LONGV[nm] then if eq=="" then i=i+1 v=a[i] if v==nil then return false,x end end val(LONGV[nm],v,x)
-      elseif nm=="color" or nm=="colour" then if v~="never" and v~="auto" then o.unsup=o.unsup or x end
+      elseif nm=="initial-tab" then o.tab=true
+      elseif nm=="directories" then o.skip=v=="skip"
+      elseif nm=="no-group-separator" then o.group=false
+      elseif nm=="group-separator" then
+        if eq=="" then i=i+1 v=a[i] end
+        o.group=v
+      elseif nm=="color" or nm=="colour" then o.color=v
       else o.unsup=o.unsup or x end
     elseif x:match("^%-.") then local k=2
       while k<=#x do local ch=x:sub(k,k)
@@ -45,10 +52,14 @@ function M.parse(a)
   if o.unsup or o.bad then return false,o.unsup or o.bad end
   if o.E or o.F or o.G then return false end
   if o.R then o.r=true end
-  if #o.pats+#o.pf>1 then return false end
+  if o.z and (o.A or o.B or o.C) then return false,"-Pz-context" end
+  if #o.pats+#o.pf>1 then o.err="the -P option only supports a single pattern" end
   if #o.pats==0 and #o.pf==0 and #o.pos==0 then return false end
   return o end
 function M.accepts(a)
+  local err,info
+  a,err,info=options.normalize(a)
+  if err or info then return true end
   local o,w=M.parse(a)
   -- no -P: toybox grep decides (GNU's \| \+ \? of a basic regex too: its engine is third_party/freebsd-regex)
   if o==nil then local f=getmetatable(R.accepts).__index(R.accepts,"grep") return f(a) end
@@ -66,13 +77,20 @@ function M.ttyreader(a)
   return false
 end
 local function utf8loc(S)
-  for _,k in ipairs{"LC_ALL","LC_CTYPE","LANG"} do
+  local function env(k)
     local v=R.get(S,k)
-    if v and v~="" then
-      return v:lower():find("utf%-?8")~=nil
+    return v and v~="" and v or nil
+  end
+  if not env("LC_ALL") then
+    local checked
+    for cat in ("COLLATE MESSAGES TIME NUMERIC MONETARY PAPER NAME ADDRESS TELEPHONE MEASUREMENT IDENTIFICATION"):gmatch("%S+") do
+      local name=env("LC_"..cat) or env("LANG")
+      if name and name~=checked and not vp.codeset(name) then return false end
+      checked=name
     end
   end
-  return false
+  local loc=env("LC_ALL") or env("LC_CTYPE") or env("LANG") or "C"
+  return vp.codeset(loc)=="UTF-8"
 end
 -- (path "-": standard input, left open)
 local function readall(path) local fd,err if path=="-" then fd=0 else fd,err=vp.open(path,"r") end if not fd then return nil,err end
@@ -91,8 +109,20 @@ local function readall(path) local fd,err if path=="-" then fd=0 else fd,err=vp.
   return table.concat(t)
 end
 function M.run(S,a)
+  local err,info,status
+  a,err,info,status=options.normalize(a,R.get(S,"POSIXLY_CORRECT"),function(s) vp.write(2,"grep: "..s.."\n") end)
+  if err then vp.write(2,err) return status or 2 end
+  if info then vp.write(1,info) return 0 end
+  local term=R.get(S,"TERM")
+  if a.color=="always" or a.color=="auto" and vp.isatty(1) and term and term~="dumb" then
+    local w=options.colorwarning(R.get(S,"GREP_COLOR"),R.get(S,"GREP_COLORS"))
+    if w then vp.write(2,w) end
+  end
   local o=M.parse(a)
-  if o==nil then -- no -P: the toybox applet, in this strand's fd table
+  if o==nil then
+    local rangeerr=R.pure("grep_ranges").check(a,S,R)
+    if rangeerr then vp.write(2,"grep: "..rangeerr.."\n") return 2 end
+    -- no -P: the toybox applet, in this strand's fd table
     if not getmetatable(R.accepts).__index(R.accepts,"grep")(a) then
       local p=R.which(S,"grep",true)
       if p and R.nohost(S,"grep",a) then
@@ -114,19 +144,13 @@ function M.run(S,a)
     src=t=="" and "(?!)" or t:gsub("\n$","")
   else src=o.pats[1] or table.remove(o.pos,1) end
   if src:find("\n",1,true) then
-    local p=R.which(S,"grep",true)
-    if not p then
-      say("needs the real grep, which is not on PATH")
-      return 127
-    end
-    if R.nohost(S,"grep",a,"-P-newline-pattern") then
-      return 2
-    end
-    return R.exec(S,a,nil,"util",{"external",p,fallback=true})
+    say("the -P option only supports a single pattern")
+    return 2
   end
   if o.w then src="(?<!\\w)(?:"..src..")(?!\\w)" end if o.x then src="^(?:"..src..")$" end
   local u=utf8loc(S)
-  local re,e=pcre.compile(src,(u and "u" or "")..((o.i or o.y) and not o.noi and "i" or ""))
+  -- Tolerate invalid UTF subjects. In UTF-8 \w, \s, \b and [[:alpha:]] know every letter and \d is 0 to 9, as GNU grep
+  local re,e=pcre.compile((u and "(?aD)" or "")..src,(u and "u" or "")..((o.i or o.y) and not o.noi and "i" or ""))
   if not re then say(tostring(e)) return 2 end
   if o.max==0 and not o.L then return 1 end
   local A=o.A or o.C or 0 local B=o.B or o.C or 0
@@ -149,7 +173,20 @@ function M.run(S,a)
     on=on+1 ob[on]=s osz=osz+#s
     if osz>65536 or (o.lb and s:sub(-1)=="\n") then flush() end
   end
-  local sep=o.Z and "\0" or ":"
+  local function plain(_,value) return value end
+  local paint,highlight=plain,plain
+  if o.color=="always" or o.color=="yes" or o.color=="force" then
+    paint,highlight=options.colors(R.get(S,"GREP_COLORS"),R.get(S,"GREP_COLOR"),o.v)
+  end
+  local sep=o.Z and "\0" or paint("se",":")
+  local width=0
+  local function prefix(disp,line,sc)
+    local delim=paint("se",sc)
+    local file=withfn and (paint("fn",disp)..(o.Z and "\0" or delim)) or ""
+    local num=o.n and (paint("ln",string.format("%"..width.."d",line))..delim) or ""
+    local tab=o.tab and (withfn or o.n) and "\t" or ""
+    return file..num..tab
+  end
   local ok,rc=pcall(function()
     local anymatch,haserr=false,false local stop=false local printed_any=false
     -- --include, --exclude and --exclude-dir globs match as fnmatch does (a [ that closes nothing is itself)
@@ -174,21 +211,14 @@ function M.run(S,a)
       local n=#buf local count=st.count
       local lcur,loff=st.lines+1,0 local function lineno(off) if off>loff then lcur=lcur+pcre.countnl(buf,loff,off) loff=off end return lcur end
       local quiet=o.c or o.l or o.L or o.q
-      local printed_upto,after=0,st.after local ctx=(A>0 or B>0) and not quiet and not binary and not o.o
+      local printed_upto,after=0,st.after local ctx=(o.A or o.B or o.C) and not quiet and not binary and not o.o
       local function eol(p) local e=buf:find("\n",p+1,true) return e and e-1 or n end
-      local function prefix(ls,sc)
-        local b={}
-        if withfn then
-          b[#b+1]=disp b[#b+1]=o.Z and "\0" or sc
-        end
-        if o.n then
-          b[#b+1]=lineno(ls) b[#b+1]=sc
-        end
-        return table.concat(b)
+      local function lead(ls,sc)
+        return prefix(disp,o.n and lineno(ls),sc)
       end
       local function pctx(p,t,left)
         while p<t and left>0 do
-          local le=eol(p) out(prefix(p,"-")) out(buf:sub(p+1,le)) out("\n")
+          local le=eol(p) out(lead(p,"-")) out(highlight(re,buf:sub(p+1,le),true)) out("\n")
           p=math.min(n,le+1) left=left-1
         end
         return p,left
@@ -205,7 +235,7 @@ function M.run(S,a)
             if ctx then
               printed_upto,after=pctx(printed_upto,ls,after)
               local ws=math.max(pcre.back(buf,ls,B),printed_upto)
-              if printed_any and (not filehas or st.gap or ws>printed_upto) then out("--\n") end
+              if printed_any and (not filehas or st.gap or ws>printed_upto) and o.group then out(paint("se",o.group).."\n") end
               st.gap=false
               pctx(ws,ls,B)
             end
@@ -218,10 +248,10 @@ function M.run(S,a)
                 if e2<s then
                   init=s+1
                 else
-                  out(prefix(ls,":")) out(line:sub(s,e2)) out("\n") init=e2+1
+                  out(lead(ls,":")) out(paint("ms",line:sub(s,e2))) out("\n") init=e2+1
                 end
               end
-            else out(prefix(ls,":")) out(buf:sub(ls+1,le)) out("\n") end
+            else out(lead(ls,":")) out(highlight(re,buf:sub(ls+1,le),false)) out("\n") end
             printed_any=true filehas=true
             if ctx then printed_upto=math.min(n,le+1) after=A end end
           if o.max and count>=o.max then
@@ -245,13 +275,17 @@ function M.run(S,a)
       if (o.l and count>0) or (st.unread and st.after==0) then st.done=true end
       if not last and not st.done then return end
       if count>0 then anymatch=true end
-      if o.c and not o.l and not o.L then out((withfn and (disp..(o.Z and "\0" or ":")) or "")..count.."\n") end
-      if o.l and count>0 then out(disp..(o.Z and "\0" or "\n")) end
-      if o.L and count==0 then out(disp..(o.Z and "\0" or "\n")) end
+      if o.c and not o.l and not o.L then out((withfn and (paint("fn",disp)..sep) or "")..count.."\n") end
+      if o.l and count>0 then out(paint("fn",disp)..(o.Z and "\0" or "\n")) end
+      if o.L and count==0 then out(paint("fn",disp)..(o.Z and "\0" or "\n")) end
     end
     local dest
     if not (o.q or o.c or o.l or o.L or o.max==1) then dest=dfs.fstat(1) end
     local function stream(fd,disp)
+      if o.tab then
+        local stat=dfs.fstat(fd)
+        width=#tostring(stat and stat.type=="f" and stat.size or math.maxinteger)
+      end
       if dest and dest.type=="f" then
         local src=dfs.fstat(fd)
         if src and src.dev==dest.dev and src.ino==dest.ino then
@@ -259,6 +293,45 @@ function M.run(S,a)
           if not o.s then say(disp..": input file is also the output") end
           return
         end
+      end
+      if o.z then
+        local chunks={}
+        while true do
+          local d,e=vp.read(fd,98304)
+          if not d then haserr=true if not o.s then say(disp..": "..tostring(e)) end return end
+          if d=="" then break end
+          chunks[#chunks+1]=d
+        end
+        local data=table.concat(chunks)
+        local pos,count,line=1,0,0
+        while pos<=#data do
+          local last=data:find("\0",pos,true) or (#data+1)
+          local record=data:sub(pos,last-1)
+          line=line+1
+          local hit=re:find(record)~=nil
+          if o.v then hit=not hit end
+          if hit then
+            count=count+1 anymatch=true
+            if o.q then stop=true return end
+            if not (o.c or o.l or o.L) then
+              local head=prefix(disp,line,":")
+              if o.o then
+                local init=1
+                while init<=#record do
+                  local first,finish=re:find(record,init)
+                  if not first then break end
+                  if finish>=first then out(head..paint("ms",record:sub(first,finish)).."\0") end
+                  init=math.max(first,finish)+1
+                end
+              else out(head..highlight(re,record,false).."\0") end
+            end
+            if o.l or (o.max and count>=o.max) then break end
+          end
+          pos=last+1
+        end
+        if o.c then out((withfn and (paint("fn",disp)..sep) or "")..count.."\n") end
+        if (o.l and count>0) or (o.L and count==0) then out(paint("fn",disp)..(o.Z and "\0" or "\n")) end
+        return
       end
       local st={count=0,lines=0,has=false,before="",after=0}
       local carry={}
@@ -284,7 +357,7 @@ function M.run(S,a)
     end
     local function search(path,disp)
       -- Only -L needs file names when the limit is zero.
-      if o.max==0 then out(disp..(o.Z and "\0" or "\n")) return end
+      if o.max==0 then out(paint("fn",disp)..(o.Z and "\0" or "\n")) return end
       if not path then return stream(0,disp) end
       local fd,err=vp.open(path,"r")
       if not fd then haserr=true if not o.s then say(disp..": "..tostring(err)) end return end
@@ -330,7 +403,7 @@ function M.run(S,a)
           local base=f:match("[^/]+/*$") or f
           local skip=#o.pos>0 and glob(excd,base)
           if not skip then walk(f,f=="." and #o.pos==0 and "" or f,nil,st) end
-        else haserr=true if not o.s then say(f..": Is a directory") end end
+        elseif not o.skip then haserr=true if not o.s then say(f..": Is a directory") end end
         -- (--include and --exclude hold for a file named on the command line too, GNU grep)
         elseif allowed(f) then search(f,f) end end end
     flush()

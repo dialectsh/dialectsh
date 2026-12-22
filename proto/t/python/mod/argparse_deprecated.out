@@ -1,0 +1,3 @@
+app: warning: option '-v' is deprecated
+app: warning: argument 'item' is deprecated
+app: warning: command 'o' is deprecated

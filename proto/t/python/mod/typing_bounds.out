@@ -1,0 +1,8 @@
+ForwardRef('Future')
+TypeError
+TypeError
+None
+Future
+typing.Union
+(<class 'int'>, <class 'str'>)
+None

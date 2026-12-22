@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: MIT
 -- Python imports posixpath for POSIX path joining, normalization and resolution.
 local dfs = require("dfs")
+local fsname = R.need("python/fsname")
 local function absolute(s) return s:sub(1,1) == "/" end
 local function join(a,b)
   if absolute(b) or a == "" then return b end
@@ -129,7 +130,9 @@ function M.init(P, G)
   define("realpath",1,1,function(a)
     local s,b,obj = H.path(a[1])
     local full = rooted(s,b)
-    if P.truth(a[2] or false) then return wrap(H.check(obj,nil,vp.realpath(full)),b) end
+    -- ALLOW_MISSING is strict except that missing components are kept as they are.
+    local missing_ok = a[2] == G.ALLOW_MISSING
+    if not missing_ok and P.truth(a[2] or false) then return wrap(H.check(obj,nil,vp.realpath(full)),b) end
     local pending,links,dir = {},0,"/"
     local function push(path)
       local parts = components(path)
@@ -142,6 +145,16 @@ function M.init(P, G)
         dir = split(dir)
       else
         local path = join(dir,part)
+        if missing_ok then
+          -- Only a missing name may stay unresolved: past any other error (a path too long, no search
+          -- permission) links would go unseen, and tarfile's filters judge by the result.
+          local st,msg,num = dfs.stat(path,true)
+          if not st and num ~= 2 then H.check(wrap(path,b),nil,nil,msg,num) end
+          if st and st.type ~= "l" and st.type ~= "d" and #pending > 0 then
+            H.check(wrap(path,b),nil,nil,vp.strerror(20),20)
+          end
+          if st and st.type == "l" and links >= 40 then H.check(wrap(path,b),nil,nil,vp.strerror(40),40) end
+        end
         local target = links < 40 and dfs.readlink(path)
         if target then
           links = links+1
@@ -152,7 +165,7 @@ function M.init(P, G)
         end
       end
     end
-    return wrap(dir,b)
+    return H.host(dir,b)
   end,{filename=1,strict=2})
   for name,ft in pairs({lexists="*",exists="*",isfile="f",isdir="d",islink="l"}) do
     define(name,1,1,function(a)
@@ -164,6 +177,11 @@ function M.init(P, G)
       if name=="exists" and math.type(a[1])=="integer" then return dfs.stat("/proc/self/fd/"..a[1])~=nil end
       local s = arg(a[1])
       if s:find("%z") then return false end
+      if type(P.payload(H.fspath(a[1]))) == "string" then
+        local ok,name = pcall(fsname.encode,P,s)
+        if not ok then return false end
+        s = name
+      end
       local st = dfs.stat(s,ft == "l" or name == "lexists")
       return st ~= nil and (ft == "*" or st.type == ft)
     end,{path=1})

@@ -12,9 +12,16 @@ function M.init(P, G)
     parser[key]=nativeMethod(unsupported)
   end
   G.ParserBase=P.class("ParserBase",{},parser)
-  G.PurePathBase=P.class("PurePathBase",{P.attr(P.import_module("os",0),"PathLike")},{})
+  G.PurePathBase=P.class("PurePathBase",{},{})
   G.PathBase=P.class("PathBase",{G.PurePathBase},{})
   local base=G.PathBase.namespace
+  for key in ("stat open iterdir expanduser readlink symlink_to hardlink_to mkdir touch rename replace "..
+    "chmod lchmod unlink rmdir owner group as_uri"):gmatch("%S+") do
+    base[key]=nativeMethod(unsupported)
+  end
+  for _,key in ipairs({"cwd","home","from_uri"}) do
+    base[key]=H.call(P.builtins.classmethod,P.native(unsupported))
+  end
   local function entries(dir,follow,onerror)
     local rows={}
     local ok,err=pcall(function()
@@ -49,6 +56,7 @@ function M.init(P, G)
   for _,key in ipairs({"glob","rglob"}) do
     base[key]=nativeMethod(function(a,k)
       local v=H.bind(a,k,{"self","pattern"},{case_sensitive=true,recurse_symlinks=true})
+      if P.typeof(P.attr(v.self,"parser"))==G.ParserBase then unsupported() end
       local pat=v.pattern
       if type(pat)~="string" then
         if not pat or not H.call(P.builtins.isinstance,pat,G.PurePathBase) then P.fail("TypeError") end
@@ -56,13 +64,13 @@ function M.init(P, G)
       end
       if pat:sub(1,1)=="/" then P.fail("NotImplementedError") end
       if key=="rglob" then pat="**/"..pat end
-      local function wrap(path)
-        if path=="" then return v.self end
+      local function wrap(path,result)
+        if path=="" and not (result and (pat:sub(-1)=="/" or pat:sub(-2)=="**")) then return v.self end
         return H.method(v.self,"joinpath",path)
       end
       local follow=P.truth(v.recurse_symlinks or false)
       return R.need("python/pathglob").scan(P,"",pat,{
-        path=true,hidden=true,recursive=true,sensitive=v.case_sensitive,wrap=wrap,
+        path=true,preserve_slash=true,hidden=true,recursive=true,sensitive=v.case_sensitive,wrap=wrap,
         isdir=function(path) return P.truth(H.method(wrap(path),"is_dir")) end,
         exists=function(path)
           return P.truth(P.call(P.attr(wrap(path),"exists"),{},{{"follow_symlinks",false}}))
@@ -99,7 +107,7 @@ function M.init(P, G)
       local anchor=P.attr(path,"anchor")
       if anchor~="" then dir=make(anchor) end
       for name in P.iter(P.attr(path,"parts")) do
-        if name~=anchor then
+        if name~=anchor and name~="." and name~="" then
           local child=H.method(dir,"joinpath",name)
           if name==".." then
             dir=normalized(P.show(child))
@@ -147,7 +155,18 @@ function M.init(P, G)
     return false
   end
   base.is_junction=nativeMethod(absent)
-  base.is_mount=nativeMethod(absent)
+  base.is_mount=nativeMethod(function(a,k)
+    H.bind(a,k,{"self"})
+    local obj=a[1]
+    if not H.method(obj,"is_dir") then return false end
+    local here=H.method(obj,"stat")
+    local ok,other=pcall(H.method,P.attr(obj,"parent"),"stat")
+    if not ok then
+      if P.is_exception(other) and P.matches(other,P.builtins.OSError) then return false end
+      error(other,0)
+    end
+    return P.attr(here,"st_dev")~=P.attr(other,"st_dev") or P.attr(here,"st_ino")==P.attr(other,"st_ino")
+  end)
   local kinds={
     is_dir=16384,is_file=32768,is_symlink=40960,exists=0,
     is_fifo=4096,is_socket=49152,is_block_device=24576,is_char_device=8192

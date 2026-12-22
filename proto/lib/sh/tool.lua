@@ -124,7 +124,11 @@ function M.scan(src, cur)
       elseif c == close then return p
       elseif mode == "pat" and (c == "(" or c == "|") then span("operator", p, p) p = p + 1
       elseif mode == "pat" and c == ")" then span("operator", p, p) p = p + 1 mode = "body" reset()
-      elseif c == ";" and sub(src, p + 1, p + 1) == ";" then span("operator", p, p + 1) p = p + 2 mode = "pat"
+      elseif c == ";" and find(src, "^;[;&|]", p) then
+        local len = sub(src, p, p + 2) == ";;&" and 3 or 2
+        span("operator", p, p + len - 1)
+        p = p + len
+        mode = "pat"
     elseif find(c, "[;&|]") then
       local o = match(src, "^&&", p) or match(src, "^||", p) or c span("operator", p, p + #o - 1) p = p + #o reset()
       if mode ~= "body" then
@@ -136,7 +140,12 @@ function M.scan(src, cur)
         else span("operator", p, p) p = commands(p + 1, ")") if sub(src, p, p) == ")" then span("operator", p, p) p = p + 1 end cmdpos = false end
       elseif c == ")" then span("error", p, p) p = p + 1
       elseif find(src, "^%d*[<>]", p) then local d, op = match(src, "^(%d*)([<>][<>&|%-]*)", p)
-        if op:sub(1, 3) ~= "<<-" then op = op:sub(1, 2) if not set"<< >> <& >& >| <>"[op] then op = op:sub(1, 1) end else op = "<<-" end
+        if op:sub(1, 3) == "<<-" or op:sub(1, 3) == "<<<" then
+          op = op:sub(1, 3)
+        else
+          op = op:sub(1, 2)
+          if not set"<< >> <& >& >| <>"[op] then op = op:sub(1, 1) end
+        end
         span("redirect", p, p + #d + #op - 1) p = p + #d + #op redir = op
       else
         local st, e = word(p, close)
@@ -146,9 +155,9 @@ function M.scan(src, cur)
         local raw = sub(src, p, e - 1)
         if redir then
           where("redirect")
-          if redir:sub(1, 2) == "<<" then
+          if redir == "<<" or redir == "<<-" then
             here[#here + 1] = {delim = st.text or raw, strip = redir == "<<-"}
-          elseif not st.dyn then
+          elseif redir ~= "<<<" and not st.dyn then
             names[#names + 1] = {kind = "path", a = p, b = e - 1, text = st.text}
           end redir = nil
         elseif mode == "for" then where("name") span("variable", p, e - 1) mode = "in"
@@ -170,7 +179,7 @@ function M.scan(src, cur)
               words = {raw}
             end
           end
-        elseif cmdpos and find(raw, "^[%a_][%w_]*=") then local q = #match(raw, "^[%a_][%w_]*=")
+        elseif cmdpos and find(raw, "^[%a_][%w_]*%+?=") then local q = #match(raw, "^[%a_][%w_]*%+?=")
           span("assign", p, p + q - 1)
           if cx then
             if cx.first + q <= cur then

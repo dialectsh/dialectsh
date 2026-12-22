@@ -42,7 +42,7 @@ program directly, regardless of `PATH`.
 
 ## Measured
 
-Measured on 2026-12-13 against just 1.59.0, with the development build of the 0.1 code, on an openSUSE Tumbleweed host:
+Measured against just 1.59.0, with the development build of 0.1.2, on an openSUSE Tumbleweed host:
 
 - 883 feature cases, written by this project, each run under just and dialectsh-just: 879 are identical. The other
   4 are one justfile whose backtick reads an unset variable under `set -u` (see Known differences).

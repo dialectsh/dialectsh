@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: MIT
 -- structured documents of the dsh library (spec/16 §7.1, §7.4): YAML, TOML, INI and XML to and from dsh values; the
 -- XmlNode and DateTime kinds; the span edits yamlSet, tomlSet and jsonSet. MIT
--- Pure: lib/rt/dshcore.lua loads it on first use (M.ext("ddoc")), in the script's own state at level 3. The parsers are
+-- Pure: lib/rt/dshcore.lua loads it on first use (M.ext("ddoc")). The parsers are
 -- lib/pure/yamltext.lua, tomltext.lua and xmltext.lua (nu uses the first two too); bad input is a ParseFailure.
 local concat, find, sub, match, mtype = table.concat, string.find, string.sub, string.match, math.type
 return function(M)
@@ -165,8 +165,7 @@ return function(M)
       return dcmp(a, b, "'" .. op .. "'")
     end,
     add = function(a, b) return shift(a, nanos(b, "'+'"), "'+'") end,
-    sub = function(a, b) if isdt(b) then return diff(a, b) end return shift(a, -nanos(b, "'-'"), "'-'") end,
-    cross = function(o) return {Dt = o.t} end})
+    sub = function(a, b) if isdt(b) then return diff(a, b) end return shift(a, -nanos(b, "'-'"), "'-'") end})
 
   -- numbers as dsh reads them: an integer in 64 bits, a decimal exact (as parseJson and a literal), else an error
   local function number(fmt, what, text, x)

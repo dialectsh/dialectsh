@@ -4,7 +4,7 @@
  *
  * See http://opengroup.org/onlinepubs/9699919799/utilities/cksum.html
 
-USE_CKSUM(NEWTOY(cksum, "HIPLN", TOYFLAG_BIN))
+USE_CKSUM(NEWTOY(cksum, "\377(untagged)a(algorithm):HIPLN", TOYFLAG_BIN|TOYFLAG_GNUOPTS))
 USE_CRC32(NEWTOY(crc32, 0, TOYFLAG_BIN))
 
 config CKSUM
@@ -34,6 +34,29 @@ config CRC32
 #define FOR_cksum
 #define FORCE_FLAGS
 #include "toys.h"
+
+GLOBALS(
+  char *a;
+)
+
+// dialectsh: cksum -a with a digest, as GNU cksum: "MD5 (FILE) = HEX", or
+// with --untagged as md5sum prints it
+static void do_digest(int fd, char *name)
+{
+  char *tag = TT.a, hex[129], up[16];
+  int i;
+
+  if (hash_by_name(fd, xmprintf("%ssum", tag), hex)) {
+    perror_msg_raw(name);
+    return;
+  }
+  if (FLAG(X7F)) xprintf("%s  %s\n", hex, name);
+  else {
+    for (i = 0; tag[i] && i<15; i++) up[i] = toupper(tag[i]);
+    up[i] = 0;
+    xprintf("%s (%s) = %s\n", up, name, hex);
+  }
+}
 
 static void do_cksum(int fd, char *name)
 {
@@ -66,6 +89,19 @@ static void do_cksum(int fd, char *name)
 
 void cksum_main(void)
 {
+  char *names[] = {"md5", "sha1", "sha224", "sha256", "sha384", "sha512", 0};
+  int i;
+
+  if (TT.a && strcmp(TT.a, "crc")) {
+    for (i = 0; names[i]; i++) if (!strcmp(TT.a, names[i])) break;
+    if (!names[i]) help_exit("invalid argument '%s' for '--algorithm'", TT.a);
+    if (!toys.optc) {
+      char *dash[] = {"-", 0};
+
+      loopfiles(dash, do_digest);
+    } else loopfiles(toys.optargs, do_digest);
+    return;
+  }
   loopfiles(toys.optargs, do_cksum);
 }
 

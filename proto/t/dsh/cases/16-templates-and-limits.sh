@@ -19,7 +19,7 @@ for (s in [{ "$m.key" }, { "$xs.size" }, { "$p.name" }, { "$f.name" }]) { try { 
 E
 # "$x.w" is an error for every built-in object that has the member w (a range, Bytes,
 # a regex, env, math, an XmlNode, script, an Error), a method named as a call; without the member the text stays
-# (t/dsh/stdlib.sh has it at levels 2 and 3)
+# (t/dsh/stdlib.sh has it untrusted)
 t template-dot-objects "a.txt 1..3.foo Bytes(size=2).foo a+.foo env.NO_SUCH_VAR_DOT math.foo XmlNode(#document).foo"\
 " script.foo \${r.last} \${r.map()} \${b.size} \${b.toHex()} \${rx.pattern} \${rx.find()} \${env.PATH} \${env.toMap()}"\
 " \${math.PI} \${math.sqrt()} \${x.name} \${x.elements()} \${script.name} \${e.message}/0" <<'E'

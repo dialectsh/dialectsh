@@ -128,6 +128,21 @@ static int pst(lua_State *L, struct stat *s) {
   lua_setfield(L, -2, "gid");
   lua_pushinteger(L, s->st_nlink);
   lua_setfield(L, -2, "nlink");
+  // (zsh's zstat: the times in whole seconds, the device a special file is, and the block counts)
+  lua_pushinteger(L, s->st_mtim.tv_sec);
+  lua_setfield(L, -2, "mtime_s");
+  lua_pushinteger(L, s->st_atim.tv_sec);
+  lua_setfield(L, -2, "atime_s");
+  lua_pushinteger(L, s->st_ctim.tv_sec);
+  lua_setfield(L, -2, "ctime_s");
+  lua_pushinteger(L, (lua_Integer)s->st_rdev);
+  lua_setfield(L, -2, "rdev");
+  lua_pushinteger(L, s->st_blksize);
+  lua_setfield(L, -2, "blksize");
+  lua_pushinteger(L, s->st_blocks);
+  lua_setfield(L, -2, "blocks");
+  lua_pushinteger(L, s->st_mode);
+  lua_setfield(L, -2, "fullmode");
   return 1;
 }
 static int l_fstat(lua_State *L) {
@@ -153,8 +168,6 @@ static int l_stat(lua_State *L) {
   lua_setfield(L, -2, "rdev_major");
   lua_pushinteger(L, minor(s.st_rdev));
   lua_setfield(L, -2, "rdev_minor");
-  lua_pushinteger(L, s.st_mode);
-  lua_setfield(L, -2, "fullmode");
   return 1;
 }
 static int l_readlink(lua_State *L) {
@@ -212,6 +225,23 @@ static int l_chmod(lua_State *L) {
 static int l_symlink(lua_State *L) {
   return pk(L, symlink(dfs_ckpath(L, 1), dfs_ckpath(L, 2)));
 }
+// dfs.link(src, dst): a hard link; a symlink src is linked itself
+static int l_link(lua_State *L) {
+  return pk(L, linkat(AT_FDCWD, dfs_ckpath(L, 1), AT_FDCWD, dfs_ckpath(L, 2), 0));
+}
+// dfs.mknod(path, mode, dev): a FIFO (S_IFIFO in mode) or a device node; dev is the packed device number
+static int l_mknod(lua_State *L) {
+  mode_t mode = (mode_t)luaL_checkinteger(L, 2);
+  dev_t dev = (dev_t)luaL_optinteger(L, 3, 0);
+  return pk(L, mknod(dfs_ckpath(L, 1), mode, dev));
+}
+// dfs.chown(path, uid, gid, nofollow): -1 keeps an id; nofollow changes a symlink itself
+static int l_chown(lua_State *L) {
+  uid_t uid = (uid_t)luaL_checkinteger(L, 2);
+  gid_t gid = (gid_t)luaL_checkinteger(L, 3);
+  int flags = lua_toboolean(L, 4) ? AT_SYMLINK_NOFOLLOW : 0;
+  return pk(L, fchownat(AT_FDCWD, dfs_ckpath(L, 1), uid, gid, flags));
+}
 static int l_utime(lua_State *L) {
   double t = luaL_checknumber(L, 2);
   struct timespec ts[2];
@@ -233,7 +263,6 @@ static int l_rename(lua_State *L) {
 #include <stdio.h>
 #include <stdint.h>
 #include <limits.h>
-#include <stdatomic.h>
 #include <time.h>
 #include <sys/xattr.h>
 #include <sys/random.h>
@@ -631,18 +660,14 @@ static int l_read(lua_State *L) {
 // dfs.write(fd, text) -> true | nil, msg, errno, bytes written before the failure (all of it)
 static int l_writeall(lua_State *L) {
   int fd = (int)luaL_checkinteger(L, 1);
-  size_t n, done = 0;
+  size_t n;
   const char *s = luaL_checklstring(L, 2, &n);
   while (n) {
     ssize_t k = mio_write(fd, s, n);
-    if (k < 0) {
-      dfs_fderr(L, errno);
-      lua_pushinteger(L, (lua_Integer)done);
-      return 4;
-    }
+    if (k < 0)
+      return dfs_fderr(L, errno);
     s += k;
     n -= (size_t)k;
-    done += (size_t)k;
   }
   lua_pushboolean(L, 1);
   return 1;
@@ -893,31 +918,6 @@ static int l_keepid(lua_State *L) {
   lua_pushboolean(L, 1);
   return 1;
 }
-// the library write budget (spec/16 §1): bytes the File API and codec streams wrote, per process (every strand)
-static _Atomic long long budget_used;
-// n more bytes against the budget -> 1 (counted) or 0 (past the limit, not counted); *used: the total after (or before
-// a refusal). Lua's dfs.budget and SQLite's file writes (core/mod_sqlite.c) share it
-int dfs_budget(long long n, long long lim, long long *used) {
-  long long now = atomic_fetch_add(&budget_used, n) + n;
-  if (lim >= 0 && now > lim) {
-    atomic_fetch_sub(&budget_used, n);
-    if (used)
-      *used = now - n;
-    return 0;
-  }
-  if (used)
-    *used = now;
-  return 1;
-}
-// dfs.budget(n, limit) -> true, used | false, used : n more bytes; past the limit (limit < 0: none) they are not
-// counted
-static int l_budget(lua_State *L) {
-  long long n = (long long)luaL_checkinteger(L, 1), lim = (long long)luaL_checkinteger(L, 2), used;
-  int ok = dfs_budget(n, lim, &used);
-  lua_pushboolean(L, ok);
-  lua_pushinteger(L, used);
-  return 2;
-}
 int luaopen_dfs(lua_State *L) {
   static const luaL_Reg F[] = {{"readdir", l_readdir},   {"fstat", l_fstat},         {"isreg", l_isreg},
                                {"stat", l_stat},         {"readlink", l_readlink},   {"mkdir", l_mkdir},
@@ -928,8 +928,9 @@ int luaopen_dfs(lua_State *L) {
                                {"write", l_writeall},    {"copy", l_copy},           {"fdatasync", l_fdatasync},
                                {"closefd", l_closefd},   {"borrow", l_borrow},       {"fsync", l_fsync},
                                {"fchmod", l_fchmod},     {"blocking", l_blocking},   {"keepid", l_keepid},
-                               {"zstdmeta", l_zstdmeta}, {"budget", l_budget},       {"sysconf", l_sysconf},
-                               {"username", l_username}, {"groupname", l_groupname}, {0, 0}};
+                               {"zstdmeta", l_zstdmeta}, {"sysconf", l_sysconf},     {"username", l_username},
+                               {"groupname", l_groupname}, {"link", l_link},         {"mknod", l_mknod},
+                               {"chown", l_chown},       {0, 0}};
   dfs_heldopen(L);
   luaL_newlib(L, F);
   return 1;

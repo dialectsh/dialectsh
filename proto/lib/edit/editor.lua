@@ -2,6 +2,7 @@
 -- line editor: keys, drawing, suggestion, menu. Knows no language: the input mode gives it callbacks. MIT
 -- new{ prompt()->{ {text,style} | {text,raw=true} (zero width, written as it is) | {nl=true}... }, cont, spans(buf)->{ {class,a,b} }, complete(buf,cur)->{items,first,last},
 --      enter(buf)->"run"|"more", history, facts, fd? (output, 1), ctrl? {[byte]=key|false} (overrides), signal(n)?, searchrun?, cancelmark? (shown after a line Ctrl-C dropped), hint(buf)->rest|nil,"pending"?, expand(buf,cur)->buf,cur?, dirs(step)? }   complete may answer nil,"pending": it is asked again when a fact arrives            item = {text=inserted, show=, desc=, space=bool}
+--      edit? (true: Alt-e, Alt-v and Ctrl-X Ctrl-E end read with "edit", buf; the caller edits it and reads again)
 local tty, WT = require("dtty"), R.pure("width")
 local sub, byte, rep, concat = string.sub, string.byte, string.rep, table.concat
 local M = {}
@@ -161,6 +162,8 @@ function E:abbr() local x = self.o.expand if not x then return end local b, c = 
 
 -- menu -----------------------------------------------------------------------------
 function E:common(items)
+  -- A shared numeric prefix could signal an unrelated process if accepted as a command.
+  if items[1].kind == "pid" then return "" end
   local c = items[1].text
   for i = 2, #items do
     local t = items[i].text
@@ -210,6 +213,22 @@ function E:tab(back, again)
   self.menu = r end
 
 -- drawing ----------------------------------------------------------------------------
+-- the prompt's segments as one string: equal strings draw equal rows at the same width
+local function promptkey(prompt, cols)
+  local k = {cols}
+  for _, seg in ipairs(prompt) do k[#k + 1] = seg.nl and "\n" or (seg.raw and "\1" or "\2") .. seg[1] .. "\0" .. (seg[2] or "") end
+  return concat(k, "\0") end
+-- A prompt already on the screen, as the last draw left it, is not written again: o[from..to] (its rows) become a move
+-- past it to row pr, column pc. Its colours are set again, as the text after it may be in them. Typed-ahead keys, a
+-- slow PROMPT_COMMAND and every key would otherwise repaint the whole prompt (and tests that count it see two).
+local function keepprompt(o, from, to, prompt, pr, pc)
+  local sgr = {}
+  for _, seg in ipairs(prompt) do
+    if seg.raw then for m in seg[1]:gmatch("\27%[[%d;:]*m") do sgr[#sgr + 1] = m end end
+  end
+  for i = from, to do o[i] = "" end
+  o[from] = (pr > 0 and "\27[" .. pr .. "B" or "") .. (pc > 0 and "\27[" .. pc .. "C" or "") .. concat(sgr)
+end
 function E:draw(final)
   local cols, rows = tty.size(0)
   self.cols, self.rows = cols, rows
@@ -244,10 +263,19 @@ function E:draw(final)
       o[#o + 1] = style(st, concat(run))
     end
   end
-  for _, seg in ipairs(self.o.prompt()) do if seg.nl then nl() elseif seg.raw then o[#o + 1] = seg[1] else puts(seg[1], seg[2]) end end
+  local prompt = self.o.prompt()
+  for _, seg in ipairs(prompt) do if seg.nl then nl() elseif seg.raw then o[#o + 1] = seg[1] else puts(seg[1], seg[2]) end end
+  local promptend, pr, pc, pkey = #o, r, c, promptkey(prompt, cols)
+  local indent
+  if self.o.indent and buf:find("\n", 1, true) then
+    local ok, padding = pcall(self.o.indent, buf)
+    if ok then indent = padding end
+  end
   local p = 1
   while p <= #buf do
-    if byte(buf, p) == 10 then if p == cur then cr, cc = r, c end nl() puts(self.o.cont or "> ", "dim") p = p + 1
+    if byte(buf, p) == 10 then if p == cur then cr, cc = r, c end nl() puts(self.o.cont or "> ", "dim")
+      if indent then puts(indent[p], "dim") end
+      p = p + 1
     else local n, w, s = cluster(buf, p) if c + w > cols then nl() end
       -- While a cluster is arriving, draw at its start and keep the insertion byte for the next read.
       if p <= cur and cur < n then cr, cc = r, c end
@@ -271,7 +299,7 @@ function E:draw(final)
         end
       end
       -- Keep descriptions alongside short lists. For long lists show the selected one below.
-      local inline = m.hasdesc and n <= lines
+      local inline = m.hasdesc and (n <= lines or m.items[1].described)
       local limit = inline and cols // 2 or n > lines and math.max(16, cols // 3) or cols
       local w = math.max(0, math.min(m.w, limit, cols - 2))
       local per = inline and 1 or math.max(1, cols // (w + 2))
@@ -310,6 +338,7 @@ function E:draw(final)
   -- Only emit the visible rows. Cursor motion on the next draw is relative
   -- to this window, even after jumping between the ends of a long paste.
   if r >= rows then
+    self.shown = nil -- (the prompt may be out of the window)
     local top = math.max(0, math.min(cr - rows // 2, r - rows + 1))
     local bottom = top + rows - 1
     local visible = {concat(o, "", 1, start[0] - 1)}
@@ -324,6 +353,9 @@ function E:draw(final)
     end
     if bottom < r then c = cols end
     o, r, cr = visible, rows - 1, cr - top
+  else
+    if self.shown == pkey and promptend >= start[0] then keepprompt(o, start[0], promptend, prompt, pr, pc) end
+    self.shown = pkey
   end
   -- (a full row is not erased from its last column, which would take its last character; rows drawn the last time
   -- below this end are erased from the next row down)
@@ -334,15 +366,28 @@ function E:draw(final)
 
 -- keys ---------------------------------------------------------------------------------
 local K = {}
-local function up(e) local a = e:bol(e.cur) if a > 1 then local col = e.cur - a local pa = e:bol(a - 1) e.cur = e:snap(math.min(pa + col, a - 1)) else
-    local t, at = e.o.history:older(e.buf) if t then e:set(t) e.hl = at and {at, at + #e.o.history.pre - 1} end end end
+-- Keep the display column within the editable text, independent of prompt widths.
+local function vertical(e, start, target)
+  local col = width(sub(e.buf, start, e.cur - 1))
+  while target <= #e.buf and byte(e.buf, target) ~= 10 do
+    local nextpos, w = cluster(e.buf, target)
+    if w > col then break end
+    target, col = nextpos, col - w
+  end
+  e.cur = target
+end
+local function up(e)
+  local a = e:bol(e.cur)
+  if a > 1 then return vertical(e, a, e:bol(a - 1)) end
+  local t, at = e.o.history:older(e.buf)
+  if t then e:set(t) e.hl = at and {at, at + #e.o.history.pre - 1} end
+end
 local function down(e)
   local z = e:eol(e.cur)
-  if z <= #e.buf then
-    local col = e.cur - e:bol(e.cur)
-    local a = z + 1 e.cur = e:snap(math.min(a + col, e:eol(a)))
-  else
-    local t, at = e.o.history:newer() if t then e:set(t) e.hl = at and {at, at + #e.o.history.pre - 1} end end end
+  if z <= #e.buf then return vertical(e, e:bol(e.cur), z + 1) end
+  local t, at = e.o.history:newer()
+  if t then e:set(t) e.hl = at and {at, at + #e.o.history.pre - 1} end
+end
 local function menunav(d) return function(e) local m = e.menu if #m.items == 0 then return end
   m.sel = m.sel + d if m.sel < 1 then m.sel = #m.items elseif m.sel > #m.items then m.sel = 1 end end end
 K.left = function(e) e.cur = e:left(e.cur) end
@@ -374,7 +419,7 @@ K.killeol = function(e) local z = e:eol(e.cur) if z == e.cur and z <= #e.buf the
 K.killbol = function(e) local a = e:bol(e.cur) if a == e.cur then a = 1 end e:delete(a, e.cur, true) end   -- at a line's start: all before it (bash's ^U)
 K.yank = function(e) e:insert(e.kill) end
 K.undo = function(e) local u = e.undo local t = table.remove(u) while t and t[1] == e.buf do t = table.remove(u) end if t then e.buf, e.cur = t[1], t[2] end end
-K.clear = function(e) vp.write(e.fd, "\27[H\27[2J") e.crow, e.lastrow = 0, 0 end
+K.clear = function(e) vp.write(e.fd, "\27[H\27[2J") e.crow, e.lastrow, e.shown = 0, 0, nil end
 K.newline = function(e) e:insert("\n") end
 K.search = function(e) e.search = "" e.saved = {e.buf, e.cur} e:find() end
 -- text of another language becomes this one: shown, with what differs; undo brings the old text back
@@ -451,6 +496,7 @@ function E:key(k)
   self.note = nil if k ~= "up" and k ~= "down" then self.hl = nil end
   if self.menu then
     local m = self.menu
+    if k == "abort" then self:escape() return end
     if k == "tab" or k == "btab" then self:tab(k == "btab") return
     elseif (k == "pagedown" or k == "pageup") and #m.items > 0 then
       local step = m.page or 1
@@ -502,6 +548,10 @@ function E:text(s)
 function E:enter()
   if self.guard and vp.now() < self.guard then return false end self.guard = nil
   local m = self.menu
+  if self.search and not (m and m.items[m.sel]) then
+    self:escape()
+    return false
+  end
   if m and m.items[m.sel] then
     if self.search then
       self.search = nil self.menu = nil self:recall(m.items[m.sel])
@@ -531,26 +581,43 @@ function E:feed()
     if self.paste then
       local a, b = s:find("\27[201~", 1, true)
       if a then
-        self.o.history:reset(true) self:insert(((self.paste .. sub(s, 1, a - 1)):gsub("\r\n?", "\n"):gsub("\n+$", function(x)
-          return #self.buf == 0 and "" or x
-        end))) self.paste = nil self.pend = sub(s, b + 1)
-    else
-      local keep = 0
-      for k = math.min(5, #s), 1, -1 do
-        if sub(s, -k) == sub("\27[201~", 1, k) then
-          keep = k
-          break
+        local text = (self.paste .. sub(s, 1, a - 1)):gsub("\r\n?", "\n")
+        if self.search then
+          self:text((text:gsub("\n+$", "")))
+        else
+          self.o.history:reset(true)
+          if self.buf == "" then text = text:gsub("\n+$", "") end
+          self:insert(text)
         end
-      end self.paste = self.paste .. sub(s, 1, #s - keep) self.pend = sub(s, #s - keep + 1)
-      return
-    end
+        self.paste = nil
+        self.pend = sub(s, b + 1)
+      else
+        local keep = 0
+        for k = math.min(5, #s), 1, -1 do
+          if sub(s, -k) == sub("\27[201~", 1, k) then
+            keep = k
+            break
+          end
+        end self.paste = self.paste .. sub(s, 1, #s - keep) self.pend = sub(s, #s - keep + 1)
+        return
+      end
     else
       local b = byte(s)
       local prefix = self.ctrlx
       self.ctrlx = nil
       if b == 27 then
         local seq = s:match("^\27(%[[%d;:<=>?]*[ -/]*[@-~])") or s:match("^\27(O[@-~])")
-        if seq then self.pend = sub(s, 2 + #seq) if seq == "[200~" then self.paste = "" self.menu = nil elseif SEQ[seq] then self:key(SEQ[seq]) end
+        if seq then
+          self.pend = sub(s, 2 + #seq)
+          if seq == "[200~" then
+            self.paste = ""
+            if not self.search then self.menu = nil end
+          elseif SEQ[seq] then self:key(SEQ[seq]) end
+        elseif self.o.vi and not self.search and (self.late or #s > 1 and sub(s, 2, 2) ~= "[") then
+          self.pend = sub(s, 2)
+          self.late = nil
+          self:escape()
+          self.o.vi.normal(self)
       elseif s == "\27" or s == "\27O" or s:find("^\27%[[%d;:<=>?]*[ -/]*$") then
         if not self.late or (#s >= 4 and sub("\27[200~", 1, #s) == s) then
           self.late = nil
@@ -559,8 +626,19 @@ function E:feed()
         else local n = sub(s, 2, 2) self.pend = sub(s, 3)
           if self.o.emacs and n == "#" then self:key("comment") return "line"
           elseif self.o.emacs and n == "t" then self:key("transposewords")
-          elseif ALT[n] then self:key(ALT[n]) else self:escape() self.pend = n .. self.pend end end
-      elseif self.o.emacs and b == 24 then
+          -- Alt-e, Alt-v: the line in $VISUAL or $EDITOR (fish); the caller runs it and reads the line again
+          elseif (n == "e" or n == "v") and self.o.edit and not self.search then return "edit"
+          elseif ALT[n] then self:key(ALT[n])
+          -- an Alt key without a function types nothing (zsh, fish): Alt-e no longer leaves an e in the line
+          elseif byte(n) > 32 and byte(n) ~= 127 then
+            self:escape()
+            local u = s:match("^\27[\192-\247][\128-\191]*") if u then self.pend = sub(s, #u + 1) end
+          else self:escape() self.pend = n .. self.pend end end
+      elseif self.normal and b >= 32 and b < 127 then
+        self.pend = sub(s, 2)
+        self.o.vi.key(self, sub(s, 1, 1))
+      elseif prefix and b == 5 and self.o.edit and not self.search then self.pend = sub(s, 2) return "edit" -- Ctrl-X Ctrl-E
+      elseif (self.o.emacs or self.o.edit) and b == 24 then
         self.pend = sub(s, 2)
         if prefix then self:key("exchange") else self.ctrlx = true end
       elseif self.o.operate and b == 15 then
@@ -682,8 +760,9 @@ function E:wait() local s = self.pend if s == "" then return 250 elseif self.wan
   if s == "\27" then return 250 elseif s == "\27O" or s:find("^\27%[[%d;:<=>?]*[ -/]*$") then return 500 end return 40 end
 -- reads one line: "line", text | "cancel" | "eof"
 function E:read(initial)
+  self.normal, self.viop = nil, nil
   self.ylast, self.ychain, self.ylnext = nil, nil, nil
-  self.lastrow = 0 self.buf, self.cur, self.menu, self.search, self.note, self.undo, self.crow, self.paste, self.gkey, self.want, self.late,
+  self.lastrow, self.shown = 0, nil self.buf, self.cur, self.menu, self.search, self.note, self.undo, self.crow, self.paste, self.gkey, self.want, self.late,
       self.hl = "", 1, nil, nil, nil, {}, 0, nil, nil, nil, nil, nil
   self.pointmark, self.ctrlx = 1, nil
   if initial then self:set(initial) end
@@ -696,14 +775,14 @@ function E:read(initial)
     while true do
       local l = self.o.facts:fds{{fd = 0}}
       local p = vp.poll(l, self:wait())
-      if not p then local n = vp.pending() if self.o.signal then if n ~= 0 then self.o.signal(n) end elseif n == 1 or n == 15 then R.throw("sig", n) end
+      if not p then local n = vp.pending() if self.o.signal then if n ~= 0 then self.shown = nil self.o.signal(n) end elseif n == 1 or n == 15 then R.throw("sig", n) end
       else
         local news, again for i = 2, #l do if p[i] then self.o.facts:done(l[i].job) news = true end end
         if news then local w = self.want self:resume() again = w == "tab" and self.want ~= "tab" end
         if p[1] then
           local d = self:take() if not d then return hungup() end if d == "" then return "eof" end
           -- Keep a split arrow or Emacs Alt-# and Alt-t together. Esc then Enter still aborts a search.
-          if self.pend == "\27" and not self.paste and self.want ~= "tab" and not d:find("^[%[O]") and not (self.o.emacs and d:find("^[#t]")) then
+          if self.pend == "\27" and not self.o.vi and not self.paste and self.want ~= "tab" and not d:find("^[%[O]") and not (self.o.emacs and d:find("^[#t]")) then
             self.pend = "" self:escape()
           end
           self.pend = self.pend .. d again = true
@@ -716,7 +795,7 @@ function E:read(initial)
           if cols ~= self.cols or rows ~= self.rows then
             -- resized: start at the top
             vp.write(self.fd, "\27[H\27[J")
-            self.crow, self.lastrow = 0, 0
+            self.crow, self.lastrow, self.shown = 0, 0, nil
             self:draw()
           end
         end

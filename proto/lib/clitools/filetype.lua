@@ -237,8 +237,16 @@ local function describe_text(s, executable, ex)
     end
   end
   if not ex.soft and charset ~= "utf-16le" and charset ~= "utf-16be" then
+    if body:match("^%s*#%s*include%s*[<\"]") then
+      return "C source, "..enc.." text"..lines, "text/x-c", charset
+    end
     local lower = body:sub(1, 512):lower()
     local lead = lower:match("^%s*(.*)$")
+    while lead:match("^<!%-%-") do
+      local tail=lead:match("^<!%-%-.-%-%->%s*(.*)$")
+      if not tail then break end
+      lead=tail
+    end
     if lead:match("^<!doctype html") or lead:match("^<html") or lead:match("^<head") then
       return "HTML document, " .. enc .. " text" .. lines, "text/html", charset
     end
@@ -709,6 +717,7 @@ end
 function M.buffer(s, opts, fh, size)
   opts = opts or {}
   if #s == 0 then return "empty", "inode/x-empty", "binary" end
+  if #s == 1 and s ~= "\n" then return "very short file (no magic)", "application/octet-stream", "binary" end
   -- a parser error on odd/truncated input must not abort the run: fall back to text/data detection
   local ex = opts.ex or {}
   local okb, d, mime
@@ -728,6 +737,11 @@ function M.buffer(s, opts, fh, size)
     return d, mime, cs
   end
   local td, tmime, charset = describe_text(s, opts.executable, ex)
+  if not td and s:find("%z") then
+    local stripped=s:gsub("%z+$", "")
+    local desc,kind=describe_text(stripped, opts.executable, ex)
+    if desc and kind=="text/x-c" then td,tmime,charset=desc,kind,"binary" end
+  end
   if ex.encoding then
     if td and td:find("text executable", 1, true) then td = td:gsub("^(.-), .* text executable.*$", "%1 executable (binary data)"):gsub(" text executable.*$", " executable (binary data)") end
     charset = "binary"

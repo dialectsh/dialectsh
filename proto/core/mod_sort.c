@@ -4,7 +4,7 @@
 // for anything else (the caller falls back to its own comparison). -0.0 and 0.0 are one key. desc: largest first,
 // equal keys still in their order.
 // dsort.getrandom(n): n bytes from getrandom(2) (n up to 65536).
-// dsort.u7(ms, r): the clock of uuid7(), one for the process (every Lua state, both trust levels): ms << 12 | seq,
+// dsort.u7(ms, r): the clock of uuid7(), one for the process (every Lua state, trusted or not): ms << 12 | seq,
 // where ms never goes back and seq counts up within one millisecond (RFC 9562 6.2 method 1); r: random bits for a new
 // seq.
 #include <stdlib.h>

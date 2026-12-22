@@ -1,0 +1,3 @@
+Kind.A Kind.A Kind.B [<Kind.A: 10>, <Kind.B: 20>]
+NameError
+ValueError

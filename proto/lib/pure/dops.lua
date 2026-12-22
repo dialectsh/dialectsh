@@ -1,12 +1,12 @@
 -- SPDX-License-Identifier: MIT
 -- pure/dops.lua: more operators of dialectsh script: sets of values under its equality (distinct, minus), ranges and
 -- steps, string templates, destructuring, 'is', tables, declared types and CMDT, abs, min, max, pow and ln, assert.
--- A part of lib/rt/dshcore.lua, which loads it at once, where this code was (part("dops", I)), at both levels; I holds
+-- A part of lib/rt/dshcore.lua, which loads it at once, where this code was (part("dops", I)); I holds
 -- the locals of dshcore.lua it uses. Returns CMDT, which the rest of dshcore.lua uses too.
 return function(M, I)
 local type, select, tostring, getmetatable, setmetatable = type, select, tostring, getmetatable, setmetatable
 local rawequal, rawget, concat, mtype, fmt = rawequal, rawget, table.concat, math.type, string.format
-local where, control, memory, spec, D, LM = I.where, I.control, I.memory, I.spec, I.D, I.LM
+local where, control, spec, D, LM = I.where, I.control, I.spec, I.D, I.LM
 local BOX, LIST, MAP, RANGE, THROWN = I.BOX, I.LIST, I.MAP, I.RANGE, I.THROWN
 local MININT, fail, numover, isexact, isint, israt, isnum, islist, kind = I.MININT, I.fail, I.numover, I.isexact, I.isint, I.israt, I.isnum, I.islist, I.kind
 local numstr, str, fracway, num, ratio, asdouble, todouble, ncmp = I.numstr, I.str, I.fracway, I.num, I.ratio, I.asdouble, I.todouble, I.ncmp
@@ -226,11 +226,6 @@ function D.tcat(names, ...)
       o[i] = M.shown(x)
     end
   end
-  if memory then
-    local k = 0
-    for i = 1, n do k = k + #o[i] end
-    if k > 1048576 then memory(k) end
-  end
   return concat(o)
 end
 -- ${m.key} in a template: a key the map does not have is the cause to name, with the keys it has
@@ -247,7 +242,7 @@ function D.tget(o, k, nm)
 end
 -- "$x.w": whether a built-in object x has the member w: "" a property, "()" a method (named as a call), nil none.
 -- A registered type answers by its spec: its own member(o, w) where get and m do not tell (env, the lazy prelude
--- objects, a level-3 handle), else get and m
+-- objects), else get and m
 function M.member(v, w)
   local mt = getmetatable(v)
   if mt == nil or mt == BOX then return nil end
@@ -287,11 +282,6 @@ function D.cat(...)
   local n = select("#", ...)
   local o = {}
   for i = 1, n do o[i] = M.shown((select(i, ...))) end
-  if memory then
-    local k = 0
-    for i = 1, n do k = k + #o[i] end
-    if k > 1048576 then memory(k) end
-  end
   return concat(o)
 end
 -- val (a, b) = x: a list's first elements, an entry's key and value, a data class value's fields in their order
@@ -432,6 +422,12 @@ function D.cmdtail(f, name)
   CMDT[f] = name
   return f
 end
+-- a lambda that ends in a try where one body gives a value and the other none (D28 where it is written at a method
+-- that uses its value): registered the same way, as {yes, no}, the bodies' names ("the try", "the catch")
+function D.mixtry(f, yes, no)
+  if not CMDT[f] then CMDT[f] = {yes, no} end
+  return f
+end
 do
   local cache = {}
   local function parse(s)
@@ -541,7 +537,7 @@ do
         .. (np == 0 and "none: { … }" or np == 1 and "one: { x -> … }" or np))
     end
     local cb = CMDT[f]
-    if cb and rt.k ~= "Unit" and not ok(nil, rt) then
+    if type(cb) == "string" and rt.k ~= "Unit" and not ok(nil, rt) then
       fail(what .. " is declared " .. tname(t) .. ", but the lambda ends in " .. cb
         .. " { }, which runs the command and gives null; write " .. cb
         .. " { … }.text() for the output, .ok() for a test, .status() for the exit status")

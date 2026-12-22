@@ -8,6 +8,9 @@ local throw, environ, utilenv, checksig = R.throw, R.environ, R.utilenv, R.check
 local POL = R.need("policy")
 local hooks, hook, fbenv, undoall, rdpush, rdpop = POL.hooks, POL.hook, POL.fbenv, POL.undoall, POL.rdpush, POL.rdpop
 local ttyreader = R.need("resolve").ttyreader
+local shfast = R.need("shfast")
+-- (loaded when a shell needs a process: every strand loads this file)
+local function shellenv(...) return R.need("nestedshell").env(...) end
 -- bash's exec names a relative path that fails as a whole one, made from where the shell is (cd /; exec ../x: /../x)
 local function wholepath(S, p)
   if p:sub(1, 1) == "/" then return p end
@@ -71,9 +74,13 @@ function R.callfn(S, f, argv)
   local sp = S.pos
   S.pos = table.move(argv, 2, #argv, 1, {})
   S.frames[#S.frames + 1] = {}
+  -- In sh a helper function can break or continue the caller's loop.
+  -- Unwind its local frame and positional arguments before propagating it.
   local l = S.loops
-  S.loops = 0
+  if S.dialect ~= "sh" then S.loops = 0 end
+  local callerline, arg0 = S.line, S.arg0
   local ok, e = pcall(fn, S)
+  S.line, S.arg0 = callerline, arg0
   local fr = table.remove(S.frames)
   for k, v in pairs(fr) do S.vars[k] = v or nil end
   S.pos = sp
@@ -88,65 +95,8 @@ function R.callfn(S, f, argv)
   end
   return S.st
 end
--- interpreters we stand in for: the system's own shells (by real path) and our own binary; anything else (a private
--- bash, another env) runs as itself
-local SYSSH = {bash = true, sh = true, dash = true, ash = true}
-local ourexe
-local function standin(p)
-  local r = p and vp.realpath(p)
-  if not r then return false end
-  ourexe = ourexe or vp.realpath("/proc/self/exe")
-  if r == ourexe then return true end
-  local d, b = r:match("^(.*)/([^/]*)$")
-  return (d == "/usr/bin" or d == "/bin") and SYSSH[b] == true
-end
--- env: /usr/bin/env or /bin/env wherever they lead (uutils coreutils' lead into /usr/lib/cargo/bin/coreutils/), a path
--- named env that leads to one of them, or one that leads to a file of another name (a multicall binary such as
--- busybox or ours, which acts as env by the name it is called by); an env of its own elsewhere runs as itself
-local function sysenv(p)
-  local r = p and p:match("/env$") and vp.realpath(p)
-  if not r then return false end
-  return r == "/usr/bin/env" or r == "/bin/env" or p == "/usr/bin/env" or p == "/bin/env" or r:match("[^/]*$") ~= "env"
-end
--- #!/usr/bin/env NAME (no options): the program env would run, found as env finds it (PATH); nil if not that form
-local function envprog(S, prog)
-  if prog == "" or prog:find("^%-") or prog:find("[ \t]") then return nil end
-  if prog:find("/", 1, true) then return prog end
-  return S and R.which(S, prog)
-end
-local function shebang(path, h, S)
-  if not h then
-    local f = vp.open(path, "r")
-    if not f then return end
-    h = vp.read(f, 200) or ""
-    vp.close(f)
-  end
-  if h:sub(1, 4) == "\127ELF" then return "elf" end
-  -- Linux separates the interpreter and its one argument with spaces and tabs. A CR is part of the name or argument.
-  local i = h:match("^#!([^\n]*)")
-  if i and i:find("[^ \t]") then
-    local prog, o = i:match("^[ \t]*([^ \t]+)[ \t]*(.-)[ \t]*$")
-    local viaenv = sysenv(prog)
-    local lead = viaenv and o or prog
-    if viaenv then
-      prog, o = envprog(S, o), nil
-    elseif o == "" then
-      o = nil
-    end
-    local bn = prog and prog:match("[^/]*$")
-    if not standin(prog) then return "other" end
-    -- (third: the interpreter's words as ps would show them before the script's path; env passes the name as written)
-    if o then lead = lead .. " " .. o end
-    if bn == "bash" and not os.getenv("DSH_REALBASH") then return "bash", o, lead end
-    if bn == "sh" or bn == "dash" or bn == "ash" or bn == "dialectsh-sh" then
-      if o and not o:find("^%-[aefnuvxC]+$") then return "other" end
-      return "sh", o, lead
-    end
-    return "other"
-  end
-  return "text"
-end
-R.shebang = shebang
+local interpreters = R.need("shebang")
+local sysenv, envprog, shebang = interpreters.sysenv, interpreters.envprog, R.shebang
 -- a utility as a process of our own binary
 -- tail: the strand's last command or an exec: a signal that kills it kills the strand (whose death is reported),
 -- as for an external
@@ -163,7 +113,7 @@ function R.appletproc(S, argv, envx, rdl, tail, fg)
   if S.lsh then S.lsh.ran = true end
   if rdl and not rdl.done then
     rdl.done = true
-    undoall(rdl.u)
+    undoall(rdl.u, true)
     for k = #rdl.u, 1, -1 do rdl.u[k] = nil end
   end
   if fg then
@@ -193,7 +143,7 @@ local function launched(l, id)
   if l and not l.done then
     l.done = true
     local m = vp.mask(1)
-    local ok, e = pcall(undoall, l.u)
+    local ok, e = pcall(undoall, l.u, true)
     vp.mask(m)
     for k = #l.u, 1, -1 do l.u[k] = nil end
     if id then vp.go(id) end
@@ -219,7 +169,7 @@ local function tryexec(S, ...)
 end
 -- Give a shell reading the terminal the same process group and stop handling as an external command.
 local function fgshell(S, av, envx, rdl, argv)
-  local pid, e = vp.spawn("/proc/self/exe", av, environ(S, envx), nil, S.inter)
+  local pid, e = vp.spawn("/proc/self/exe", av, shellenv(S, environ(S, envx), av[1]:match("[^/]*$"), true), nil, S.inter)
   if not pid then
     lfail(S, argv[1], e)
     return 126
@@ -227,6 +177,23 @@ local function fgshell(S, av, envx, rdl, argv)
   launched(rdl)
   S.extat = vp.now()
   return R.fgwait(S, pid, argv, nil, rdl)
+end
+-- Leave diagnostics on the shell's stderr only for commands that
+-- inherited it. In particular, keep a child's 2>/dev/null quiet.
+local function shreport(S, rdl)
+  if S.inter or S.lsh or S.quietsig or S.bgign then return end
+  if rdl then
+    for _, saved in ipairs(rdl.u) do
+      if saved[1] == 2 then return end
+    end
+  end
+  return true
+end
+-- Keep ordinary pipeline closes and interrupts quiet.
+local function shsignal(st, sg)
+  if sg > 0 and st == 128 + sg and sg ~= 2 and sg ~= 13 then
+    vp.write(2, R.sigdesc(sg) .. "\n")
+  end
 end
 function R.launch(S, kind, impl, argv, envx, direct, rec)
   local finish
@@ -276,6 +243,7 @@ function R.launch(S, kind, impl, argv, envx, direct, rec)
   end
   -- GNU ls exits 2 for a missing operand
   if kind == "external" then
+    local head
     if rec then
       if rec.type ~= "f" or not rec.x then
         rec.close()
@@ -288,7 +256,9 @@ function R.launch(S, kind, impl, argv, envx, direct, rec)
         lfail(S, impl, "No such file or directory")
         return 127
       end
-      if (st0 and st0.type ~= "f") or not vp.access(impl, "x") then
+      local runnable = vp.access(impl, "x")
+      if not runnable and st0 and #hooks == 0 then head = R.need("noexec").script(impl, st0) end
+      if (st0 and st0.type ~= "f") or not (runnable or head) then
         local n = S.bash and impl or argv[1]
         if S.execreal and S.bash and impl:find("/", 1, true) then n = wholepath(S, impl) end
         lfail(S, n, (st0 and st0.type == "d") and "Is a directory" or "Permission denied")
@@ -299,8 +269,18 @@ function R.launch(S, kind, impl, argv, envx, direct, rec)
     if rec and rec.unread then
       k = "elf"
     else
-      k, so, lead = shebang(impl, rec and rec.head, S)
+      k, so, lead = shebang(impl, head or rec and rec.head, S)
     end
+    if head and k == "other" then
+      local lookup = envx and envx.PATH and R.envstate(S, envx) or S
+      local ip, av = R.need("noexec").interpreter(lookup, impl, argv, head)
+      if not ip then
+        lfail(S, argv[1], av)
+        return 126
+      end
+      impl, argv = ip, av
+    end
+    local as_sh = k == "sh" and R.bashsh(S)
     -- A held script stays on the descriptor-backed path below.
     if not rec and (k == "sh" or k == "text" or k == "bash")
           and (S.execreal or last or S.prompt and vp.isatty(0) and vp.jobctl()) then
@@ -321,18 +301,27 @@ function R.launch(S, kind, impl, argv, envx, direct, rec)
       table.move(argv, 2, #argv, #av + 1, av)
       if fg then return fgshell(S, av, envx, rdl, argv) end
       S.execreal = nil
-      tryexec(S, "/proc/self/exe", av, environ(S, envx))
+      tryexec(S, "/proc/self/exe", av, shellenv(S, environ(S, envx), sn))
     end
-    if k == "bash" or (k == "text" and S.bash) then
+    local N = (k == "sh" or k == "text" or k == "bash") and R.envstate(S, envx)
+    if N and N.vars.DSH_UNTRUSTED and R.need("nestedshell").asks(N) then
+      local id = held(rdl, function() return R.need("nestedshell").script(S, impl, argv, k, so, envx) end)
+      if rec then rec.close() end
+      if not id then return 126 end
+      if S.lsh then S.lsh.ran = true end
+      launched(rdl, id)
+      return R.need("nestedshell").wait(S, id, argv, R.waitfor)
+    end
+    if as_sh or k == "bash" or (k == "text" and S.bash) then
       -- a bash script: a strand with a fresh bash state
-      local N = R.envstate(S, envx)
       R.startvars(N, S.cwd)
       N.arg0 = impl
       N.pos = table.move(argv, 2, #argv, 1, {})
       N.argv0pos = table.move(argv, 2, #argv, 1, {})
       N.pid = S.pid
       N.file = impl
-      if k == "bash" then N.sbopt = so end
+      N.as_sh = as_sh
+      if as_sh or k == "bash" then N.sbopt = so end
       N.ppid = R.bx.bashpid(S)
       N.lead = lead
       if rec then
@@ -354,8 +343,8 @@ function R.launch(S, kind, impl, argv, envx, direct, rec)
     end
     if k == "sh" or k == "text" then
       -- scripts run as a strand with a fresh state: no child
-      local N = R.envstate(S, envx)
       R.startvars(N)
+      R.shpath(N)
       N.arg0 = impl
       N.pos = table.move(argv, 2, #argv, 1, {})
       N.pid = S.pid
@@ -393,20 +382,11 @@ function R.launch(S, kind, impl, argv, envx, direct, rec)
       if R.isself(impl) then env[#env + 1] = "DSH_AS=" .. impl:match("[^/]*$") end
     end
     local wasexec = S.execreal
-    -- a foreign interpreter opens the script by its name, after the hook approved the file we hold: refused when the
-    -- policy asks for exact mediation (R.strictinterp), else the name must still be that file now (a narrower window)
-    if rec and rec.iargv then
-      if POL.strictinterp() then
-        rec.close()
-        lfail(S, argv[1], "denied by policy: " .. tostring(rec.interp) .. " would open the script by its name")
-        return 126
-      end
-      local a, b = vp.stat(impl), vp.stat("/proc/thread-self/fd/" .. rec.fd)
-      if not a or not b or a.ino ~= b.ino or a.dev ~= b.dev then
-        rec.close()
-        lfail(S, argv[1], "denied: the script changed after it was approved")
-        return 126
-      end
+    local why = rec and R.scriptrefused(impl, rec)
+    if why then
+      rec.close()
+      lfail(S, argv[1], why)
+      return 126
     end
     if last and not S.execreal and not xo then
       -- the last thing a job process does: become the command (busy elsewhere: no-op)
@@ -473,6 +453,7 @@ function R.launch(S, kind, impl, argv, envx, direct, rec)
       return no == 2 and 127 or 126
     end
     if S.lsh then S.lsh.ran = true end
+    local report = S.dialect == "sh" and not (last or wasexec) and shreport(S, rdl)
     launched(rdl)
     if S.lsh then
       S.lsh.at = vp.now()
@@ -489,7 +470,7 @@ function R.launch(S, kind, impl, argv, envx, direct, rec)
         if not (sg > 0 and st == 128 + sg and (last or wasexec)) then
           R.bx.sigreport(S, pid, sg, co, S.bashcmd or concat(argv, " "))
         end
-      end)
+      end or report and shsignal)
     local sg = S.wsig
     if S.wstop then
       S.wstop = nil
@@ -597,6 +578,20 @@ local function record(path, S)
   end
   return r
 end
+R.launchrecord = record
+-- a foreign interpreter opens the script by its name, after the hook approved the file we hold: refused when the
+-- policy asks for exact mediation (R.strictinterp), else the name must still be that file now (a narrower window).
+-- -> why it does not run | nil
+function R.scriptrefused(impl, rec)
+  if not rec.iargv then return nil end
+  if POL.strictinterp() then
+    return "denied by policy: " .. tostring(rec.interp) .. " would open the script by its name"
+  end
+  local a, b = vp.stat(impl), vp.stat("/proc/thread-self/fd/" .. rec.fd)
+  if not a or not b or a.ino ~= b.ino or a.dev ~= b.dev then
+    return "denied: the script changed after it was approved"
+  end
+end
 -- force: {kind, impl}: what runs was chosen already (a utility that hands over to an applet or the system's program,
 -- `builtin NAME`); it is authorized as what it is, with the held record of a file, like any other command
 -- (forced: not traced again; the command that chose it was)
@@ -624,6 +619,185 @@ function R.subargv(a, i)
   if a.ins then cmd.ins = table.move(a.ins, i, #a, 1, {}) end
   return cmd
 end
+local function shtrace(S, argv)
+  local o = {}
+  for i = 1, #argv do
+    local w = argv[i]
+    o[i] = w:match("^[%w%%+,%-%./:=@_]+$") and w or R.bx.quote(w)
+  end
+  local ps = R.get(S, "PS4") or "+ "
+  if ps:find("[$`]") then
+    S.opts.xtrace = nil
+    local ok, f = pcall(R.word, S, ps)
+    if ok then ps = f end
+    S.opts.xtrace = true
+  end
+  vp.write(2, ps .. concat(o, " ") .. "\n")
+end
+-- Keep error handling and caller state identical for direct and resolved calls.
+local function invoke(S, argv, kind, impl, nofunc, last, rdl)
+  local name = argv[1]
+  if last and kind == "lua" and S.bash then vp.setname(concat(argv, " ")) end
+  -- the strand's last command: bash would have exec'd it (ps shows it so)
+  local ox, ol = S.asexec, S.aslast
+  S.asexec = last and kind == "lua" and S.bash or nil
+  -- (and its children see the strand's parent as theirs)
+  S.aslast = last and kind == "lua" or nil
+  -- _ for a utility of ours (bash): its path; one started by another utility of ours keeps that one's (as it would
+  -- inherit it from a separate utility's environment); exec passes the inherited one while no command has completed
+  -- (R.launch)
+  local ocp = S.cmdpath
+  if kind == "lua" and S.bash then
+    if S.execreal then
+      S.cmdpath = S.inhunder
+    else
+      S.cmdpath = S.cmdpath or R.which(S, argv[1]) or argv[1]
+    end
+  elseif kind == "function" then
+    S.cmdpath = nil
+  end
+  local oiu = S.inutil
+  if kind == "lua" and S.bash then S.inutil = true end
+  -- A utility such as grep can dispatch the same arguments again. Keep the job text with them.
+  if kind == "lua" and rdl and rdl.jobtext then argv.jobtext = rdl.jobtext end
+  if last and S.sub and S.bash and name == "command" and kind == "builtin" then argv.jobtail = true end
+  local wb = S.bash and (kind == "builtin" or kind == "special")
+  if wb then
+    S.wfail = nil
+    S.pfatal = nil
+  end
+  local ws = not S.bash and S.dialect == "sh" and kind == "builtin"
+  if ws then S.wfail = nil end
+  local ob, obk = S.bltn, S.bltnk
+  -- (the builtin running: an assignment it makes reports under its name; a crash names it too, core/vp_crash.c)
+  S.bltn = kind ~= "function" and name or nil
+  S.bltnk = kind == "lua" and "u" or "b"
+  vp.crashtag(S.bltn, S.bltnk)
+  local ok, r
+  if kind == "function" then
+    ok, r = pcall(R.callfn, S, impl, argv)
+  else
+    ok, r = pcall(impl, S, argv)
+  end
+  S.bltn, S.bltnk = ob, obk
+  vp.crashtag(ob, obk)
+  S.asexec = ox
+  S.aslast = ol
+  S.cmdpath = ocp
+  S.inutil = oiu
+  if wb and S.wfail then
+    local w = S.wfail
+    S.wfail = nil
+    if ok then r = R.bx.wfail(S, name, w[1], w[2]) end
+  end
+  if ws and S.wfail then
+    if ok then
+      r = R.shwfail(S, name)
+    else
+      S.wfail = nil
+    end
+  end
+  -- (bash: an assignment a builtin makes to a readonly variable, or with a bad subscript, fails that builtin; the
+  -- line goes on)
+  if wb and not ok and type(r) == "table" and r.k == "abort" and (r.ro or r.badix or r.badnm) and R.bx.ROSOFT[name] then
+    ok, r = true, 1
+    if R.bx.PSPECIAL[name] then S.pfatal = S.pfatal or 1 end
+  end
+  if wb and S.pfatal then
+    local pfl = S.pfatal
+    S.pfatal = nil
+    if ok and S.opts.posix and not S.inter and R.bx.PSPECIAL[name] and not nofunc
+          and (pfl == 2 or (S.noerr or 0) == 0) and not (pfl ~= 2 and S.bash and S.traps.ERR and S.traps.ERR ~= "") then
+      error({k = "exit", n = r or 1, err = true}, 0)
+    end
+  end
+  if kind == "lua" and ok then
+    R.chld(S)
+    R.chldpoll(S)
+    R.bgtake(S)
+  end
+  return ok, r
+end
+R.invoke = invoke -- (the bash short cut in rt/bash_simple.lua)
+
+-- Install temporary bindings and apply the builtin's persistence rules on return.
+local function assigned(S, argv, assigns, kind, impl, nofunc, last, rdl)
+  local name = argv[1]
+  local sv = {}
+  local lay = S.bash and {sv = sv, fn = kind == "function", depth = S.depth, cmd = name} or nil
+  for i = 1, #assigns do
+    local n = assigns[i][1]
+    if sv[n] == nil then
+      local o = S.vars[n]
+      sv[n] = o or false
+      if o and o.ro then R.die(S, n .. ": is read only", 2) end
+    end
+    S.vars[n] = {v = assigns[i][2], x = true, tmp = lay}
+  end
+  -- (posix mode follows POSIXLY_CORRECT, also one for the command only, bash)
+  if S.bash and sv.POSIXLY_CORRECT ~= nil then
+    lay.aliases = S.shopt.expand_aliases
+    R.bx.posixsync(S)
+  end
+  local ok, r = invoke(S, argv, kind, impl, nofunc, last, rdl)
+  -- (bash: export and readonly of a name assigned before them make it stay, x=v export x)
+  -- (through builtin and command too: builtin export x)
+  -- (declare and typeset too when they give an attribute; export -n only a name it assigns; export -f none)
+  local en, ei = name, 2
+  while S.bash and (en == "builtin" or en == "command") and argv[ei] do
+    if en == "command" and (argv[ei] == "-p" or argv[ei] == "--") then
+      ei = ei + 1
+    elseif argv[ei]:find("^%-") then
+      break
+    else
+      en = argv[ei]
+      ei = ei + 1
+    end
+  end
+  if ok and S.bash and (en == "export" or en == "readonly" or en == "declare" or en == "typeset") then
+    local fl = ""
+    for i = ei, #argv do
+      if argv[i] == "--" then break end
+      if argv[i]:find("^%-.") then fl = fl .. argv[i]:sub(2) end
+    end
+    local attr = (en ~= "declare" and en ~= "typeset") or fl:find("[^pfFgI]")
+    local only = en == "export" and fl:find("n")
+    if attr and not fl:find("[fF]") then
+      for i = ei, #argv do
+        local nm = not argv[i]:find("^[-+]") and argv[i]:match("^([%a_][%w_]*)")
+        if nm and sv[nm] ~= nil and (not only or argv[i]:find("=")) then sv[nm] = nil end
+      end
+    end
+  end
+  -- (posix mode on since, bash keeps a special builtin's assignments as posix mode does)
+  if S.bash and S.opts.posix and R.bx.PSPECIAL[name] then sv = nil end
+  -- (bash: what printf -v, getopts and let assign to a variable given for the command only goes on to the variable
+  -- itself, through its attributes: x=1 printf -v x 2 leaves x=2)
+  local prop
+  if sv and ok and S.bash
+        and (en == "printf" or en == "getopts" or en == "let" or en == "cd" or en == "pushd" or en == "popd") then
+    for k in pairs(sv) do
+      local c = S.vars[k]
+      if c and c.tw and c.v ~= nil and not c.a and not c.A then
+        prop = prop or {}
+        prop[k] = c.v
+      end
+    end
+  end
+  if sv then
+    for k, v in pairs(sv) do S.vars[k] = v or nil end
+    if S.bash and sv.POSIXLY_CORRECT ~= nil then
+      R.bx.posixsync(S)
+      S.shopt.expand_aliases = lay.aliases
+    end
+  end
+  if prop then
+    for k, v in pairs(prop) do R.bx.assign(S, k, nil, false, v) end
+  end
+  if not ok then error(r, 0) end
+  return r or 0
+end
+
 function R.exec(S, argv, assigns, nofunc, force, lookup)
   lookup = lookup or S
   local name = argv[1]
@@ -643,19 +817,18 @@ function R.exec(S, argv, assigns, nofunc, force, lookup)
   elseif S.opts.xtrace and S.bash then
     R.bx.xtcmd(S, argv, assigns)
   elseif S.opts.xtrace then
-    local o = {}
-    for i = 1, #argv do
-      local w = argv[i]
-      o[i] = w:match("^[%w%%+,%-%./:=@_]+$") and w or R.quote(w)
+    shtrace(S, argv)
+  end
+  if S.restricted then
+    if name:find("/", 1, true) then
+      lfail(S, name, "restricted: cannot specify `/' in command names")
+      return 1
     end
-    local ps = R.get(S, "PS4") or "+ "
-    if ps:find("[$`]") then
-      S.opts.xtrace = nil
-      local ok, f = pcall(R.word, S, ps)
-      if ok then ps = f end
-      S.opts.xtrace = true
+    if name == "cd" or name == "exec" or name == "pushd" or name == "popd"
+        or (name == "." or name == "source") and argv[2] and argv[2]:find("/", 1, true) then
+      lfail(S, name, "restricted")
+      return 1
     end
-    vp.write(2, ps .. concat(o, " ") .. "\n")
   end
   -- bash: an assignment before a command to a name reference is one to the variable it names
   if S.bash and assigns then
@@ -675,16 +848,16 @@ function R.exec(S, argv, assigns, nofunc, force, lookup)
   -- bash: an assignment to a readonly variable before a command is reported and dropped (the command runs, the
   -- variable keeps its value, in its environment too); in posix mode the shell exits
   if S.bash and assigns then
-    local keep, bad = {}, false
+    local keep
     for i = 1, #assigns do
       if R.bx.isro(S, assigns[i][1]) then
         say(S, assigns[i][1] .. ": readonly variable")
-        bad = true
-      else
+        keep = keep or table.move(assigns, 1, i - 1, 1, {})
+      elseif keep then
         keep[#keep + 1] = assigns[i]
       end
     end
-    if bad then
+    if keep then
       if S.opts.errexit then error({k = "exit", n = 1, err = true}, 0) end
       if S.opts.posix then
         if R.bx.PSPECIAL[argv[1]] and not S.inter then error({k = "exit", n = 1, err = true}, 0) end
@@ -707,7 +880,9 @@ function R.exec(S, argv, assigns, nofunc, force, lookup)
   local kind, impl, rec, eenv, level, fgreader
   local argv0 = argv
   local fb, termshell
-  local em, emwhy = R.eventmode("exec")
+  local last, mainc, job
+  local em, emwhy
+  if #hooks > 0 then em, emwhy = R.eventmode("exec") end
   for try = 1, 5 do
     name = argv[1]
     fb = force and argv == argv0 and force.fallback or nil
@@ -715,7 +890,21 @@ function R.exec(S, argv, assigns, nofunc, force, lookup)
       kind, impl = force[1], force[2]
     else
       local fc
+      -- In native zsh exec may call a function or builtin. Its body runs normally
+      -- before exec exits the shell, so nested commands must not replace the process.
+      if S.zsh and S.execreal and nofunc == "exec" and not R.bx.Z.opt(S, "posixbuiltins") then
+        nofunc = nil
+      end
       kind, impl, fc = R.resolve(lookup, name, nofunc, assigns)
+      if S.zsh and S.execreal and (kind == "function" or kind == "builtin" or kind == "special") then
+        S.execreal, S.execopt = nil, nil
+      end
+      -- Ordinary bash calls need neither launch preparation nor command rewriting.
+      -- Keep the shared invocation below for temporary variables, errors and trap handling.
+      if (kind == "builtin" or kind == "function" or kind == "special") and #hooks == 0
+            and S.bash and not S.opts.posix and pp == nil and not S.lsh and not one and not S.tail then
+        goto invoke
+      end
       if fc then fb = #hooks > 0 or nil end
       -- (bash: a utility of ours compares bytes; under another collation the host's runs, which the gate refuses)
       if fc == "collate" and R.nohost(S, name, argv, "collation", assigns) then
@@ -733,6 +922,7 @@ function R.exec(S, argv, assigns, nofunc, force, lookup)
     if not (force and argv == argv0 and not force.check)
           and (kind == "applet" or (kind == "lua" and rawget(R.accepts, name)))
           and not (kind == "applet" and name == "toybox" and argv[2] and vp.tbopts(argv[2]))
+          and not (R.helpcall(argv) and vp.isapplet(name) or kind == "lua" and R.helpcall(argv))
           and not R.accepts[name](argv, assigns) then
       local p = force and argv == argv0 and force[3]
       if p and R.isself(p) then p = nil end
@@ -743,6 +933,8 @@ function R.exec(S, argv, assigns, nofunc, force, lookup)
       end
       if p then
         kind, impl, fb = "external", p, true
+      elseif kind == "applet" and R.ownok[name] and R.ownok[name](argv, assigns) then
+        -- (another program is preferred for this call, but with none ours runs it: sort -S)
       elseif kind == "applet" then
         if pp ~= nil then S.vars.PATH = pp or nil end
         vp.write(2, name .. ": option or input not supported by the built-in " .. name .. " (and no external " .. name
@@ -802,6 +994,8 @@ function R.exec(S, argv, assigns, nofunc, force, lookup)
       lfail(S, name, emwhy)
       return 126
     end
+    -- (the hook saw this utility where this process was started; one chosen here instead of it is asked about)
+    if force and force.asked and argv == argv0 and kind == force[1] then break end
     rec = kind == "external" and record(impl, S) or nil
     local d = hook(
       S,
@@ -870,6 +1064,10 @@ function R.exec(S, argv, assigns, nofunc, force, lookup)
   end
   if not kind then
     S.execmiss = true
+    if impl then
+      lfail(S, name, impl)
+      return 126
+    end
     if S.execreal and S.bash and name:find("/", 1, true) then
       local p = wholepath(S, name)
       local _, e, no = vp.stat(name)
@@ -931,12 +1129,12 @@ function R.exec(S, argv, assigns, nofunc, force, lookup)
   end
   if one and kind == "builtin" and name == "command" then S.oneshot = true end
   -- `command env` last: env is it
-  local last = S.tail
+  last = S.tail
   S.tail = nil
   -- bash -c: the last command of the string, a simple one without redirections, becomes the shell (exec) when no
   -- trap is set and no job is running
   -- Keep the session and its stderr until the dispatch counts have been printed.
-  local mainc = last and one and S.bash and not S.sub and S.cname and not S.inter
+  mainc = last and one and S.bash and not S.sub and S.cname and not S.inter
     and not (S.trapq or R.trapset(S) or S.inlast or os.getenv("DSH_STATS"))
   if mainc then
     for _, j in ipairs(S.jobs or {}) do
@@ -946,7 +1144,9 @@ function R.exec(S, argv, assigns, nofunc, force, lookup)
       end
     end
   end
-  if last and not mainc and (not S.sub or S.trapq or R.trapset(S) or S.inlast) then last = nil end
+  -- A simple asynchronous external replaces its job process even under errtrace.
+  job = S.simplejob and kind == "external"
+  if last and not mainc and (not S.sub or S.trapq or R.trapset(S, job) or S.inlast) then last = nil end
   -- inlast: a lastpipe stage run by this shell, which goes on
   -- bash: our bash as the last command of a process (a job's, or the -c string's) is that process, as bash execs
   -- it: a signal sent to it reaches the nested shell and its traps. A real execve; in a strand it stays a fresh state
@@ -965,13 +1165,13 @@ function R.exec(S, argv, assigns, nofunc, force, lookup)
     end
     local xo = S.execopt
     local env = xo and xo.c and {} or environ(S, ex)
-    env[#env + 1] = "DSH_AS=" .. name
+    shellenv(S, env, name)
     tryexec(S, "/proc/self/exe", table.move(argv, 2, #argv, 2, {xo and xo.a0 or name}), env)
   end
   -- the ps front (for strands) as the last command or exec: no strand is left to show, so the system's ps it stands
   -- for is what the shell becomes (busy: no-op, run here). Under the gate (DSH_NOFALLBACK) ours answers unless the
   -- allowlist names "ps (exec)"
-  if (mainc or S.execreal) and (kind == "lua" or kind == "applet") and name == "ps" and not R.luacmd.ps and #hooks == 0 then
+  if (mainc or S.execreal) and (kind == "lua" or kind == "applet") and name == "ps" and #hooks == 0 then
     local p = R.which(S, "ps")
     if p
           and (not (fbenv("DSH_NOFALLBACK") or fbenv("DSH_FALLBACK_LOG"))
@@ -986,7 +1186,7 @@ function R.exec(S, argv, assigns, nofunc, force, lookup)
   -- exec of a utility that runs as a process of ours (ulimit set, or isolated): this process becomes it, as for an
   -- external (busy: launched as a child, below)
   if last and not S.execreal and not S.shblock and (DSH_CHILD or mainc)
-          and (kind == "applet" or kind == "lua" and R.luacmd[name])
+          and (kind == "applet" or kind == "lua" and R.luacmd[name] and (name ~= "ps" or impl == R.luacmd.ps))
         or S.execreal and kind == "applet" and not S.shblock then
     -- the last thing a job process does is a utility or a shell of ours: become it, by name (ps and /proc show
     -- `sleep 3`, as for bash's exec'd child; a shell gets its own signals and traps); a utility is authorized
@@ -1000,7 +1200,15 @@ function R.exec(S, argv, assigns, nofunc, force, lookup)
     end
     local env = utilenv(S, name, ex)
     local shell = name == "sh" or name == "bash"
+    if shell then shellenv(S, env, name) end
     tryexec(S, "/proc/self/exe", table.move(argv, 2, #argv, 2, {name}), env, nil, nil, not shell)
+  end
+  -- In sh a prefix on local assigns in the current scope before the
+  -- declaration saves it. A temporary binding here would restore the
+  -- outer value inside the function and the prefix on return.
+  if assigns and name == "local" and kind == "builtin" and S.dialect == "sh" and #S.frames > 0 then
+    R.setall(S, assigns)
+    assigns = nil
   end
   -- a special builtin's assignments stay (POSIX); bash's are exported then, and outside posix mode they last only
   -- for the command, as a builtin's do (`x=1 exec env` passes x)
@@ -1076,160 +1284,17 @@ function R.exec(S, argv, assigns, nofunc, force, lookup)
     -- (posix mode)
     return r or 0
   end
+  ::invoke::
+  -- Zsh keeps assignments on special builtins without making them exported.
+  -- With a command to run, exec still needs the temporary environment.
+  if assigns and S.zsh and (kind == "builtin" or kind == "special") and R.bx.PSPECIAL[name]
+      and R.bx.Z.opt(S, "posixbuiltins") and (name ~= "exec" or not argv[2]) then
+    for _, pair in ipairs(assigns) do R.set(S, pair[1], pair[2]) end
+    assigns = nil
+  end
   if kind == "function" or kind == "builtin" or kind == "lua" or kind == "special" then
-    -- (a special one here: bash's, outside posix mode)
-    local sv, lay
-    if assigns then
-      sv = {}
-      lay = S.bash and {sv = sv, fn = kind == "function", depth = S.depth, cmd = name} or nil
-      for i = 1, #assigns do
-        local n = assigns[i][1]
-        if sv[n] == nil then
-          local o = S.vars[n]
-          sv[n] = o or false
-          if o and o.ro then R.die(S, n .. ": is read only", 2) end
-        end
-        S.vars[n] = {v = assigns[i][2], x = true, tmp = lay}
-      end
-      -- (posix mode follows POSIXLY_CORRECT, also one for the command only, bash)
-      if S.bash and sv.POSIXLY_CORRECT ~= nil then
-        lay.aliases = S.shopt.expand_aliases
-        R.bx.posixsync(S)
-      end
-    end
-    if last and kind == "lua" and S.bash then vp.setname(concat(argv, " ")) end
-    -- the strand's last command: bash would have exec'd it (ps shows it so)
-    local ox, ol = S.asexec, S.aslast
-    S.asexec = last and kind == "lua" and S.bash or nil
-    -- (and its children see the strand's parent as theirs)
-    S.aslast = last and kind == "lua" or nil
-    -- _ for a utility of ours (bash): its path; one started by another utility of ours keeps that one's (as it would
-    -- inherit it from a separate utility's environment); exec passes the inherited one while no command has completed
-    -- (R.launch)
-    local ocp = S.cmdpath
-    if kind == "lua" and S.bash then
-      if S.execreal then
-        S.cmdpath = S.inhunder
-      else
-        S.cmdpath = S.cmdpath or R.which(S, argv[1]) or argv[1]
-      end
-    elseif kind == "function" then
-      S.cmdpath = nil
-    end
-    local oiu = S.inutil
-    if kind == "lua" and S.bash then S.inutil = true end
-    -- A utility such as grep can dispatch the same arguments again. Keep the job text with them.
-    if kind == "lua" and rdl and rdl.jobtext then argv.jobtext = rdl.jobtext end
-    local wb = S.bash and (kind == "builtin" or kind == "special")
-    if wb then
-      S.wfail = nil
-      S.pfatal = nil
-    end
-    local ws = not S.bash and S.dialect == "sh" and kind == "builtin"
-    if ws then S.wfail = nil end
-    local ob, obk = S.bltn, S.bltnk
-    -- (the builtin running: an assignment it makes reports under its name; a crash names it too, core/vp_crash.c)
-    S.bltn = kind ~= "function" and name or nil
-    S.bltnk = kind == "lua" and "u" or "b"
-    vp.crashtag(S.bltn, S.bltnk)
-    local ok, r
-    if kind == "function" then
-      ok, r = pcall(R.callfn, S, impl, argv)
-    else
-      ok, r = pcall(impl, S, argv)
-    end
-    S.bltn, S.bltnk = ob, obk
-    vp.crashtag(ob, obk)
-    S.asexec = ox
-    S.aslast = ol
-    S.cmdpath = ocp
-    S.inutil = oiu
-    if wb and S.wfail then
-      local w = S.wfail
-      S.wfail = nil
-      if ok then r = R.bx.wfail(S, name, w[1], w[2]) end
-    end
-    if ws and S.wfail then
-      if ok then
-        r = R.shwfail(S, name)
-      else
-        S.wfail = nil
-      end
-    end
-    -- (bash: an assignment a builtin makes to a readonly variable, or with a bad subscript, fails that builtin; the
-    -- line goes on)
-    if wb and not ok and type(r) == "table" and r.k == "abort" and (r.ro or r.badix or r.badnm) and R.bx.ROSOFT[name] then
-      ok, r = true, 1
-      if R.bx.PSPECIAL[name] then S.pfatal = S.pfatal or 1 end
-    end
-    if wb and S.pfatal then
-      local pfl = S.pfatal
-      S.pfatal = nil
-      if ok and S.opts.posix and not S.inter and R.bx.PSPECIAL[name] and not nofunc
-            and (pfl == 2 or (S.noerr or 0) == 0) and not (pfl ~= 2 and S.bash and S.traps.ERR and S.traps.ERR ~= "") then
-        error({k = "exit", n = r or 1, err = true}, 0)
-      end
-    end
-    if kind == "lua" and ok then
-      R.chld(S)
-      R.chldpoll(S)
-      R.bgtake(S)
-    end
-    -- bash ran it as its child
-    -- (bash: export and readonly of a name assigned before them make it stay, x=v export x)
-    -- (through builtin and command too: builtin export x)
-    -- (declare and typeset too when they give an attribute; export -n only a name it assigns; export -f none)
-    local en, ei = name, 2
-    while S.bash and (en == "builtin" or en == "command") and argv[ei] do
-      if en == "command" and (argv[ei] == "-p" or argv[ei] == "--") then
-        ei = ei + 1
-      elseif argv[ei]:find("^%-") then
-        break
-      else
-        en = argv[ei]
-        ei = ei + 1
-      end
-    end
-    if sv and ok and S.bash and (en == "export" or en == "readonly" or en == "declare" or en == "typeset") then
-      local fl = ""
-      for i = ei, #argv do
-        if argv[i] == "--" then break end
-        if argv[i]:find("^%-.") then fl = fl .. argv[i]:sub(2) end
-      end
-      local attr = (en ~= "declare" and en ~= "typeset") or fl:find("[^pfFgI]")
-      local only = en == "export" and fl:find("n")
-      if attr and not fl:find("[fF]") then
-        for i = ei, #argv do
-          local nm = not argv[i]:find("^[-+]") and argv[i]:match("^([%a_][%w_]*)")
-          if nm and sv[nm] ~= nil and (not only or argv[i]:find("=")) then sv[nm] = nil end
-        end
-      end
-    end
-    -- (posix mode on since, bash keeps a special builtin's assignments as posix mode does)
-    if sv and S.bash and S.opts.posix and R.bx.PSPECIAL[name] then sv = nil end
-    -- (bash: what printf -v, getopts and let assign to a variable given for the command only goes on to the variable
-    -- itself, through its attributes: x=1 printf -v x 2 leaves x=2)
-    local prop
-    if sv and ok and S.bash
-          and (en == "printf" or en == "getopts" or en == "let" or en == "cd" or en == "pushd" or en == "popd") then
-      for k in pairs(sv) do
-        local c = S.vars[k]
-        if c and c.tw and c.v ~= nil and not c.a and not c.A then
-          prop = prop or {}
-          prop[k] = c.v
-        end
-      end
-    end
-    if sv then
-      for k, v in pairs(sv) do S.vars[k] = v or nil end
-      if S.bash and sv.POSIXLY_CORRECT ~= nil then
-        R.bx.posixsync(S)
-        S.shopt.expand_aliases = lay.aliases
-      end
-    end
-    if prop then
-      for k, v in pairs(prop) do R.bx.assign(S, k, nil, false, v) end
-    end
+    if assigns then return assigned(S, argv, assigns, kind, impl, nofunc, last, rdl) end
+    local ok, r = invoke(S, argv, kind, impl, nofunc, last, rdl)
     if not ok then error(r, 0) end
     return r or 0
   end
@@ -1250,6 +1315,21 @@ local function simpledone(S, st, neg)
   checksig(S)
   return R.status(S, st)
 end
+-- R.exec under a command's redirections; sh's short cut takes a builtin or function (S.rdl is only for a launch)
+local function rdexec(S, argv, assigns)
+  if not assigns and not S.bash and S.dialect == "sh" then
+    local l = S.rdl
+    S.rdl = nil
+    local st = shfast(S, argv, invoke)
+    if st then return st end
+    S.rdl = l
+  end
+  if not assigns and S.bash and argv[1] then
+    local st = R.bx.rdexec(S, argv)
+    if st then return st end
+  end
+  return R.exec(S, argv, assigns)
+end
 function R.simple(S, argv, assigns, rd, line, neg)
   S.line = line
   if #argv == 0 then
@@ -1268,7 +1348,7 @@ function R.simple(S, argv, assigns, rd, line, neg)
       end
       undoall(u)
       if not okp then error(ok, 0) end
-      if not ok then return R.status(S, R.rdfail(S)) end
+      if not ok then return R.status(S, R.rdfail(S, assigns ~= nil)) end
     elseif assigns then
       R.setall(S, assigns)
     end
@@ -1295,10 +1375,41 @@ function R.simple(S, argv, assigns, rd, line, neg)
       vp.close(n)
     end
   end
-  if not rd then return simpledone(S, R.exec(S, argv, assigns), neg) end
-  -- bash expands a command's assignments, then shows it (xtrace), then makes its redirections
-  if S.bash and S.opts.xtrace then
-    R.bx.xtcmd(S, argv, assigns)
+  if not rd then
+    -- In ordinary bash lookup a function wins, then an enabled bash builtin.
+    -- Leave tracing, hooks and launch state to R.exec.
+    if S.bash and not S.restricted and not S.zsh and not S.opts.posix and not S.opts.xtrace
+          and #hooks == 0 and not S.lsh and not S.stagefn and not S.tail and not S.oneshot
+          and not R.direct and not S.rdl and not S.xtdone then
+      local name = argv[1]
+      local fn = S.funcs[name]
+      local impl = fn or not (S.bdisabled and S.bdisabled[name]) and R.bx.BB[name]
+      if impl and not name:find("\0", 1, true) then
+        local kind = fn and "function" or "builtin"
+        if assigns then
+          -- A single ordinary prefix (often IFS= read) has no PATH, readonly
+          -- or nameref processing before the temporary binding is installed.
+          local n = assigns[1] and assigns[1][1]
+          if #assigns == 1 and n ~= "PATH" and not (S.vars[n] and S.vars[n].n) and not R.bx.isro(S, n) then
+            return simpledone(S, assigned(S, argv, assigns, kind, impl), neg)
+          end
+          return simpledone(S, R.exec(S, argv, assigns), neg)
+        end
+        local ok, st = invoke(S, argv, kind, impl)
+        if not ok then error(st, 0) end
+        return simpledone(S, st or 0, neg)
+      end
+    end
+    if not assigns and not S.bash and S.dialect == "sh" then
+      local st = shfast(S, argv, invoke)
+      if st then return simpledone(S, st, neg) end
+    end
+    return simpledone(S, R.exec(S, argv, assigns), neg)
+  end
+  -- A simple command's trace goes to the enclosing stderr. A group's
+  -- redirections are already active, the command's own are still pending.
+  if S.opts.xtrace then
+    if S.bash then R.bx.xtcmd(S, argv, assigns) else shtrace(S, argv) end
     S.xtdone = true
   end
   if (argv[1] == "exec" and not (S.bash and S.funcs.exec and not S.opts.posix))
@@ -1322,7 +1433,7 @@ function R.simple(S, argv, assigns, rd, line, neg)
       undoall(u)
       S.xtdone = nil
       if S.bash and not S.opts.posix then return R.status(S, R.rdfail(S)) end
-      throw("exit", R.rdfail(S))
+      throw("exit", R.rdfail(S, true))
     end
     if assigns then assigns = R.assigns(S, assigns) end
     -- (a command exec could not run, the shell going on (execfail): its redirections were the command's, undone, bash)
@@ -1369,10 +1480,10 @@ function R.simple(S, argv, assigns, rd, line, neg)
     local l = {u = u, jobtext = S.prompt and (rd.jobtext or S.bashcmd)}
     S.rdl = l
     local k = rdpush(S, u, true)
-    ok, r = pcall(R.exec, S, argv, assigns)
+    ok, r = pcall(rdexec, S, argv, assigns)
     rdpop(S, k)
     S.rdl = nil
-    if l.done then u = {} end
+    -- Early undo clears the numbered entries. Wait for multios after the child has run.
   end
   undoall(u)
   if not ok then error(r, 0) end

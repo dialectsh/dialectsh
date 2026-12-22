@@ -168,13 +168,19 @@ def compare(reference, target):
 
 
 def run_case(case, options):
-    reference = invoke(
-        [sys.executable, "-I", "-B", "-X", "utf8", "-c", REFERENCE, case.path], options.timeout,
-    )
+    # CPython loses a race of its own now and then (a socket a test server has closed): it is asked up to three times.
+    # dialectsh gets one try
+    for _ in range(3):
+        reference = invoke(
+            [sys.executable, "-I", "-B", "-X", "utf8", "-c", REFERENCE, case.path], options.timeout,
+        )
+        failed = reference.problem or (reference.status != 0 or reference.stderr) and exception(reference, True) is None
+        if reference.timed_out or not failed:
+            break
     backend = "cpython"
     if reference.timed_out:
         status, message = "timeout", describe(reference)
-    elif reference.problem or (reference.status != 0 or reference.stderr) and exception(reference, True) is None:
+    elif failed:
         status, message = "reference_error", describe(reference)
     else:
         backend = "dialect"

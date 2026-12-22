@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT
+// Validate sales exports before combining them. A quoted record may span several lines.
+var bad = 0
+for (name in args) {
+  try {
+    val rows = File(name).readText().parseCsv()
+    println("$name OK ${rows.size}")
+  } catch (e: ParseFailure) {
+    println("$name:${e.docLine} ${e.message}")
+    bad += 1
+  }
+}
+if (bad > 0) exit(1)

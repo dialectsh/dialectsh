@@ -59,7 +59,7 @@ do local function same(a, b) if #a ~= #b then return false end for i = 1, #a do 
     end
   end
 end
--- every method of lists, strings and maps has its number of arguments (dshcore ARITY, read from its definition)
+-- every method of lists, strings and maps has its number of arguments (dshcore ARITY, read from the function)
 for t, tab in pairs{LM = RT.LM, SM = RT.SM, MMETH = RT.MMETH} do
   for m in pairs(tab) do
     N = N + 1
@@ -99,12 +99,12 @@ do N = N + 1 local t = fe.tree("val a = 1\nfun f(x) = x + a\nprintln(\"${ sql { 
   local ok = t[1].k == "decl" and t[1].at == 1 and t[2].k == "fun" and t[2].l == 2 and t[3].k == "expr" and t[3].e.args[1].parts[1].node.k == "block"
   if not ok then BAD = BAD + 1 print("BAD", "tree shape") end end
 -- a table map { }'s static shape: __d.tmap with the shape, or
--- plain __d.m for a lambda whose shape the compiler cannot see
+-- plain __d.m for a lambda whose shape the compiler cannot see (a val of the block is followed: val z = it; z)
 for src, want in pairs{["t.map { it }"] = '__d.tmap(t, "same"', ["t.map { r -> r }"] = '__d.tmap(t, "same"',
   ["t.map { it.copy(size = 0) }"] = '__d.tmap(t, "same"', ["t.map { it.copy([\"a b\": 0]) }"] = '__d.tmap(t, "same"',
   ["t.map { [n: it.name, \"d d\": 1] }"] = '__d.tmap(t, {"n", "d d"}', ["t.map { if (it.a) [a: 1, b: 2] else [a: 0, b: 0] }"] = '__d.tmap(t, {"a", "b"}',
   ["t.map { when { it.a -> [a: 1]; else -> [a: 2] } }"] = '__d.tmap(t, {"a"}', ["t.map(columns = [\"a\"]) { it }"] = '__d.tmap(t, "same"',
-  ["t.map { val z = it; z }"] = '__d.m[1]?%(t, "map"', ["t.map { x -> [1].map { x } }"] = '__d.m[1]?%(t, "map"',
+  ["t.map { val z = it; z }"] = '__d.tmap(t, "same"', ["t.map { x -> [1].map { x } }"] = '__d.m[1]?%(t, "map"',
       ["t.map { f(it) }"] = '__d.m[1]?%(t, "map"', ["t.map { it.toMap() + [a: 1] }"] = '__d.m[1]?%(t, "map"',
   ["t.map { if (it.a) [a: 1] else [b: 2] }"] = '__d.m[1]?%(t, "map"', ["t.map { [a: 1, a: 2] }"] = '__d.m[1]?%(t, "map"',
   ["t.map { x }"] = '__d.m[1]?%(t, "map"', ["t?.map { it }"] = '__d.sm', ["t.map { k, v -> v }"] = '__d.m%(t, "map"'} do

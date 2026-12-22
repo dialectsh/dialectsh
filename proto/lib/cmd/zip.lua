@@ -183,17 +183,16 @@ return {accepts=function(a) return parse(a)~=nil end,
       end
       return rc end
     -- the new archive is renamed over zipname: with a policy, asked first as a write of that name
-    if vp.askreplace then
-      local ok,ae=vp.askreplace(zipname)
-      if not ok then
-        warn("zip error: Could not create output file ("..tostring(ae)..")\n")
-        return 15
-      end
-    end
-    local tmp=zipname..".dsh"..tostring(math.random(1e6))..".tmp"
-    local fd,e=vp.open(tmp,"x") if not fd then warn("zip error: Could not create output file ("..tostring(e)..")\n") return 15 end
-    -- a failure removes the new file by its name: with a policy, asked first as a write of that name
-    local function rmtmp() if not vp.askreplace or vp.askreplace(tmp) then os.remove(tmp) end end
+    -- (dst and tmp are held paths: the names are asked about, and what is renamed is what was written)
+    local tmpname=zipname..".dsh"..tostring(math.random(1e6))..".tmp"
+    local dst <close>,e=dfs.hold(zipname,false)
+    local tmp <close>,te=dfs.hold(tmpname,false)
+    local ok=dst and tmp
+    if ok then ok,e=dst:claim() end
+    local fd
+    if ok then fd,e=tmp:open("wx",384) end
+    if not fd then warn("zip error: Could not create output file ("..tostring(e or te)..")\n") return 15 end
+    local function rmtmp() tmp:unlink() end
     local all=table.concat(parts)
     local pos=1
     while pos<=#all do
@@ -203,7 +202,7 @@ return {accepts=function(a) return parse(a)~=nil end,
         return 14
       end pos=pos+(1<<20)
     end
+    local um=vp.umask(0) vp.umask(um) dfs.fchmod(fd,438&~(um or 18))
     vp.close(fd)
-    local um=vp.umask(0) vp.umask(um) dfs.chmod(tmp,438&~(um or 18))
-    local r,er=dfs.rename(tmp,zipname) if not r then rmtmp() warn("zip error: Could not replace archive\n") return 15 end
+    local r=dfs.renameh(tmp,dst) if not r then rmtmp() warn("zip error: Could not replace archive\n") return 15 end
     flush() return rc end}

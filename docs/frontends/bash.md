@@ -7,7 +7,7 @@ $ dialectsh-bash script.sh args
 $ dialectsh-bash -c 'declare -A m=([x]=1 [y]=2); echo "${#m[@]} keys, BASH_VERSION=$BASH_VERSION"'
 2 keys, BASH_VERSION=5.3.0(1)-release
 $ dialectsh-bash --version | head -n 1
-dialectsh 0.1.1 (GNU bash 5.3 compatible)
+dialectsh 0.1.2 (GNU bash 5.3 compatible)
 ```
 
 A link named `bash` runs the same mode, and so does `dialectsh --dialect bash`. `BASH_VERSION` and `BASH_VERSINFO`
@@ -129,6 +129,9 @@ The most recently stopped job gets `+` in `jobs` and is the default for `fg` and
 The listing includes output redirections so you can distinguish `grep hi >one` from `grep hi >two`.
 Ctrl-C during `wait %1` returns status 130 and leaves the background jobs running.
 
+A script that ends leaves its jobs running, as in bash, unless dialectsh was built or run to
+[wait for them](../ENVIRONMENT.md#when-a-script-ends-with-jobs-running).
+
 Ctrl-E moves to the end of the line without accepting a suggestion. At the end of the line, press Right,
 End or Ctrl-F to accept it. Moving the cursor in a recalled command keeps your draft available with Down
 or Ctrl-N. `Alt-.` and `Alt-_` use the same word boundaries as history expansion, so `Q1\ report.txt` and
@@ -150,17 +153,15 @@ the input, suggestions and menus. History settings still apply.
 
 ## Measured
 
-281 differential cases, written by this project. Each one runs under GNU bash 5.3.20 and under dialectsh-bash, and
-stdout, stderr, the exit status and the files left behind must all match. On the GitHub runner, in the
-compatibility repository's sandbox, 273 of the 281 match and 8 fail (measured with the cases synced on 2026-12-15).
-Those 8 fail because of the sandbox, not dialectsh: six print process ids, whose width depends on how many
-processes each shell has started in the sandbox's own PID namespace; one raises a process limit that the sandbox
-caps; one compares with a coreutils that counts bytes, not characters, in a UTF-8 locale.
+281 differential cases, written by this project. Each one runs under GNU bash 5.3 and under dialectsh-bash, and
+stdout, stderr, the exit status and the files left behind must all match. With the 0.1.2 release build on openSUSE
+Tumbleweed, in the compatibility repository's sandbox, 272 of the 281 match the recorded results of bash. Six of the
+9 others print process ids or depend on a process limit, which the sandbox changes; three depend on the locale or on
+tools of the machine (`sort` keys, multibyte utilities, `xxd`).
 
 bash's own test suite runs too: the 83 `run-*` drivers of bash 5.2.37's `tests/` directory, each run with dialectsh
-as the shell under test and compared with the same driver under the reference bash. 46 of the 83 match and 37 fail
-on the GitHub runner (measured 2026-12-15). The sandbox explanation above is not about these: many of the 37 use
-features dialectsh-bash does not implement.
+as the shell under test and compared with the same driver under the reference bash. 67 of the 83 match (0.1.0: 46).
+The 16 others use features dialectsh-bash does not implement, or print what differs from one machine to the next.
 
 Neither suite says that a bash script picked at random will run.
 
@@ -172,26 +173,35 @@ Both suites are in the compatibility repository,
 
 These stop with a message rather than doing something different:
 
-- restricted mode (`bash -r`, `set -r`);
 - loadable builtins (`enable -f`);
 - `history -p` (history expansion, including `^old^new^`) and `history -n`. The `-p` operation fails
   before printing any arguments, even plain text.
 - `bind -x` and key macros such as `bind 'Control-o: "echo hello"'` in interactive shells.
   This includes key sequences containing an escaped quote, such as `bind '"\C-x\"": "hello"'`.
-  Other `bind` settings have no effect. The editor does not read `~/.inputrc`.
+  Other `bind` settings have no effect.
 - `suspend` at a terminal.
 
 ```console
-$ dialectsh-bash -r -c 'echo hi'
-bash: restricted mode (-r) is not supported by dialectsh
+$ dialectsh-bash -r -c 'cd /'
+bash: line 1: cd: restricted
 ```
 
 ## Known differences
 
-- At a terminal, programmable completion (`complete -F` and the like at the prompt) and vi keys are not built.
+- At a terminal, programmable completion (`complete -F` and the like at the prompt) is not built.
+  Use `set -o vi` or `set editing-mode vi` in INPUTRC or `~/.inputrc` for basic vi keys including Esc, b and cw.
+  Application blocks such as `$if bash` apply to the named application. Use `set -o emacs` to switch back.
   `read` ignores `-e`, `-E` and the initial text supplied with `-i`.
 - The utilities are dialectsh's own (from toybox), not GNU coreutils. See [sh](sh.md#known-differences).
 - `$$` is the single dialectsh process and `$PPID` its parent, because subshells are threads, not forks.
 - In Bats, interrupting a background test suite with Ctrl-C can leave the test running until its timeout
   and prevent file teardown. Large suites that repeatedly launch Bash can also exceed an outer time limit.
 - `OSTYPE` is `linux-gnu`. Some Bash builds report `linux`, which also affects skip messages in test logs.
+
+### Restricted invocation
+
+`set -r`, `-r` and `--restricted` implement a subset of Bash restrictions. They set
+`restricted_shell`, mark PATH, SHELL, ENV, BASH_ENV and HISTFILE readonly,
+and reject ordinary directory changes, exec, output file redirections and
+commands containing a slash. This is for script compatibility only. It
+does not confine commands or provide a security boundary.

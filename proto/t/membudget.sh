@@ -10,7 +10,7 @@ H=$(realpath "$(dirname "$0")/.."); D=${1:-$H/build${V:-}/dsh}; case $D in /*) ;
 case ${V:-}/${TSAN_OPTIONS:-} in */*suppressions=*|/*) ;; *) TSAN_OPTIONS="${TSAN_OPTIONS:-} suppressions=$H/t/tsan.supp"; export TSAN_OPTIONS;; esac
 export DSH_TEST_LUA=1 # the runtime's own dialect, which a release build refuses without it
 c() { n=$1 want=$2; shift 2; got=$(timeout 60 "$@" 2>&1 </dev/null); st=$?; if [ "$got/$st" = "$want" ]; then echo "ok $n"; else echo "BAD $n: want '$want' got '$got/$st'"; bad=1; fi; }
-mmsg() { echo "out of memory: untrusted code or code under a policy has $1 in all for its strands, commands and libraries, besides a level-3 script's own state (R.limits.memory in the policy)"; }
+mmsg() { echo "out of memory: untrusted code or code under a policy has $1 in all for its strands, commands and libraries (R.limits.memory in the policy)"; }
 echo 'R.cooperative=true R.limits={memory=1048576} R.hooks[1]=function(S,ev) end' > p.lua
 P="env DSH_POLICY=$T/p.lua"; U="env -u DSH_POLICY"
 # print with spaces between values
@@ -187,4 +187,81 @@ fiber hi4 true/0"
 # longjmp buf", even in a 5-line program): the strand case is left out, the process case runs)
 case ${V:-} in *tsan*) echo "skip proc (TSan cannot follow toybox's siglongjmp)";; *) c proc "$want" $U "$D" --dialect lua proc.lua;; esac
 c proc-process "$want" $U env DSH_NOUNSHARE=1 "$D" --dialect lua proc.lua
+
+# a session at the edge of its account, in steps finer than what a strand needs to start (an abort in the middle of
+# a result's copy; pipelines that ran under a limit and not under a larger one). A fixed environment, so the edge
+# stays where it is
+E="env -i PATH=/usr/bin:/bin LC_ALL=C DSH_TEST_LUA=1 DSH_POLICY=$T/e.lua"
+lim() { echo "R.cooperative=true R.limits={memory=$1} R.hooks[1]=function(S,ev) end" > e.lua; }
+# no run crashes: each pipeline gives its result or is refused
+cat > pipe.dsh <<'E'
+for (i in 1..6) { try { println("ok " + run { echo hi | cat | tr a-z A-Z }.text().trim()) } catch (e) { println("refused " + e.why) } }
+E
+m=850000 n=0 odd=
+while [ $m -le 1150000 ]; do lim $m; got=$($E timeout 20 "$D" --dialect dsh pipe.dsh 2>&1 </dev/null)
+  odd=$odd$(printf '%s\n' "$got" | grep -v '^ok HI$\|^refused launch$\|out of memory: untrusted' | head -2); n=$((n+1)); m=$((m+2000)); done
+if [ -z "$odd" ]; then echo "ok edge-no-crash"; else echo "BAD edge-no-crash: in $n runs: $odd"; bad=1; fi
+# a pipeline that runs under one limit runs under the larger ones too. Below the room of all its stages at once it runs
+# only when one ends before the next starts, which on a busy machine it now and then does not: a limit counts as
+# refused when three tries in a row are, and at most 4 of some 100 may be. The ok line says how many limits were refused
+# once or twice and then ran
+for d in sh:760000:1000000 bash:1840000:2140000; do l=${d%%:*} r=${d#*:}; m=${r%:*} first='' late='' k=0 one=0
+  while [ $m -le ${r#*:} ]; do lim $m; t=0; while [ $t -lt 3 ]; do t=$((t+1))
+      got=$($E timeout 20 "$D" --dialect $l -c 'echo hi | cat | tr a-z A-Z' 2>&1 </dev/null)
+      { [ "$got" != HI ] && [ -n "$first" ]; } || break; done
+    if [ "$got" = HI ]; then first=${first:-$m}; [ $t = 1 ] || one=$((one + 1)); elif [ -n "$first" ]; then late="$late $m" k=$((k+1)); fi; m=$((m+2500)); done
+  if [ -n "$first" ] && [ $k -le 4 ]; then echo "ok edge-$l (single refusals: $one)"; else echo "BAD edge-$l: ran from ${first:-no limit}, not at$late"; bad=1; fi; done
+# the applet registry when its first read fails, the file not loaded or its chunk out of memory (both injected in place
+# of the loader resolve.lua holds): each look fails, and the next one, the loader back, finds every row
+cat > reg.lua <<'L'
+local function holder(f, name, d)
+  for i = 1, 60 do
+    local n, v = debug.getupvalue(f, i)
+    if not n then return nil end
+    if n == name then return f, i, v end
+    if type(v) == "function" and d > 0 then
+      local g, k, w = holder(v, name, d - 1)
+      if g then return g, k, w end
+    end
+  end
+end
+local f, i, real = holder(getmetatable(R.applets).__index, "libload", 2)
+local asked = 0
+local function look(with)
+  debug.setupvalue(f, i, with)
+  local ok, r = pcall(R.inproc, "cat")
+  debug.setupvalue(f, i, real)
+  return ok and "found " .. tostring(r) or "failed"
+end
+local a = look(function() asked = asked + 1 return nil, "not enough memory" end)
+local b = look(function() asked = asked + 1 return function() error("not enough memory", 0) end end)
+vp.write(1, table.concat({a, b, asked, tostring(R.inproc("cat")), tostring(R.inproc("wc")), tostring(R.inproc("nosuch"))}, " ") .. "\n")
+L
+c registry-retry "failed failed 2 true true false/0" $U "$D" --dialect lua reg.lua
+# a stage that has started has the memory to launch its command, whatever room is left: the least room a stage's launch
+# takes is looked for, then 60 KB over it are tried in 500 byte steps, each time with all the stage gives back after its
+# start taken at once, as another strand would. A file loaded late, or a charge the launch did not make, ends it early
+cat > stage.lua <<'L'
+local S, sh, t = R.newstate({}), R.need("sh"), vp.membudget()
+R.cur, R.softstrand = S, true
+local function room() local lim, used = vp.memlimit() return lim - used end
+local function launch(r)
+  t:add(room() - r)
+  local ok, id = pcall(R.launchfds, S, sh.STAGE, {}, {argv = {"sleep", "30"}, name = "sleep", rd = {}, unset = {}}, nil, true)
+  if not ok then t:release() return "refused" end
+  local till = vp.now() + 0.01
+  while vp.now() < till do local f = room() if f > 0 then t:add(f) end end
+  local st = vp.wait(id, true)
+  local runs = st == nil or st < 0
+  if runs then vp.kill(id, 9) vp.wait(id) end
+  t:release()
+  return runs and "runs" or "early"
+end
+local lo, hi = 100000, 3000000
+while hi - lo > 500 do local m = (lo + hi) // 2 if launch(m) == "refused" then lo = m else hi = m end end
+local n = {runs = 0, early = 0, refused = 0}
+for r = hi, hi + 60000, 500 do local w = launch(r) n[w] = n[w] + 1 end
+vp.write(1, "runs " .. n.runs .. " early " .. n.early .. " refused " .. n.refused .. "\n")
+L
+lim 8000000; c edge-stage "runs 121 early 0 refused 0/0" $E "$D" --dialect lua stage.lua
 exit $bad

@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: MIT
+// Probe service URLs concurrently, then report in argument order.
+val checks = args.mapAsync(limit = 3) { url ->
+  val response = http.get(url, expectSuccess = false)
+  [status: response.status, ok: response.ok]
+}
+for ((i, check) in checks.withIndex()) println(i + 1, check.status)
+if (checks.any { !it.ok }) exit(1)

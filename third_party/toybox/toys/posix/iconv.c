@@ -118,9 +118,33 @@ void iconv_main(void)
   if (!TT.t) TT.t = "UTF-8";
   if (!TT.f) TT.f = "UTF-8";
 
-  if ((iconv_t)-1 == (TT.ic = iconv_open(TT.t, TT.f)))
-    perror_exit("%s/%s", TT.t, TT.f);
-  loopfiles(toys.optargs, do_iconv);
+  // dialectsh: GNU iconv's words for the side that is not supported
+  if ((iconv_t)-1 == (TT.ic = iconv_open(TT.t, TT.f))) {
+    iconv_t from = iconv_open("UTF-8", TT.f), to = iconv_open(TT.t, "UTF-8");
+    char *msg;
+
+    if (from != (iconv_t)-1) iconv_close(from);
+    if (to != (iconv_t)-1) iconv_close(to);
+    if (from == (iconv_t)-1 && to == (iconv_t)-1)
+      msg = xmprintf("conversions from `%s' and to `%s' are not supported", TT.f, TT.t);
+    else if (from == (iconv_t)-1) msg = xmprintf("conversion from `%s' is not supported", TT.f);
+    else if (to == (iconv_t)-1) msg = xmprintf("conversion to `%s' is not supported", TT.t);
+    else msg = xmprintf("conversion from `%s' to `%s' is not supported", TT.f, TT.t);
+    error_msg("%s\nTry `iconv --help' or `iconv --usage' for more information.", msg);
+    xexit();
+  }
+  // (dialectsh: an input that will not open is named as GNU iconv names it)
+  if (!toys.optc) do_iconv(0, "-");
+  else for (char **ss = toys.optargs; *ss; ss++) {
+    int fd = strcmp(*ss, "-") ? open(*ss, O_RDONLY|O_CLOEXEC) : 0;
+
+    if (fd < 0) {
+      error_msg("cannot open input file `%s': %s", *ss, strerror(errno));
+      continue;
+    }
+    do_iconv(fd, *ss);
+    if (fd) close(fd);
+  }
   // dialectsh: return a stateful encoding to its initial shift state
   {
     char *out = toybuf+2048;

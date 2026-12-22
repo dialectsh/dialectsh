@@ -71,6 +71,8 @@ function M.init(P, G)
     return make(s,str(I.mul(pair[1],I.pow(5,n))),-n)
   end
   local function parse(c,v)
+    v=R.need("python/unicode").numeric_ascii(v)
+    if not v then return invalid(c,"ConversionSyntax") end
     local sign,text=v:lower():gsub("_",""):match("^%s*([+-]?)(.-)%s*$")
     local s=sign=="-" and -1 or 1
     if text=="inf" or text=="infinity" then return inf(s) end
@@ -85,22 +87,29 @@ function M.init(P, G)
     if e<G.MIN_ETINY or e+#d-1>G.MAX_EMAX then return invalid(c) end
     return make(s,d,e)
   end
+  local function component(v)
+    check(I.isint(P.payload(v)) or type(v)=="boolean","ValueError")
+    return P.wide_index(v)
+  end
   local function tuple(c,v)
     local a=H.array(v)
     check(#a==3,"ValueError")
-    local s,e=P.index(a[1]),a[3]
+    local s,e=component(a[1]),a[3]
     check(s==0 or s==1,"ValueError")
     s=1-2*s
+    local kind=P.kind(P.payload(a[2]))
+    check(kind=="tuple" or kind=="list","ValueError")
     if e=="F" then return inf(s) end
     local d=H.array(a[2])
     for i,n in ipairs(d) do
-      n=P.index(n)
-      check(n>=0 and n<=9,"ValueError")
+      n=component(n)
+      check(math.type(n)=="integer" and n>=0 and n<=9,"ValueError")
       d[i]=n
     end
     d=table.concat(d)
     if e=="n" or e=="N" then return make(s,trim(d),0,e) end
-    e=P.index(e)
+    e=component(e)
+    if type(e)=="table" then return invalid(c) end
     if e<G.MIN_ETINY or e>G.MAX_EMAX then return invalid(c) end
     return make(s,digits(d),e)
   end

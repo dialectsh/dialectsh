@@ -1,0 +1,6 @@
+True
+True 0
+'memo' attribute must be a PicklerMemoProxy object or dict, not NoneType
+attribute deletion is not supported
+'memo' attribute must be an UnpicklerMemoProxy object or dict, not NoneType
+attribute deletion is not supported

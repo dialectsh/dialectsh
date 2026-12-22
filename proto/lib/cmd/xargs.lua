@@ -5,15 +5,33 @@
 -- Exit status as GNU: 123 any status 1-254, 124 status 255, 125 killed by a
 -- signal; a command that cannot be found or run (127/126) is told when it first would run. -L N (-l[N], --max-lines) takes N
 -- non-blank input lines a command, a line ending in a blank going on to the next; the last of -L and -n wins (GNU). Not
--- supported (-> external xargs): -L with -0 or -d, -e, -p, -o, -i (deprecated alias is accepted as -I{}). Blanks are space, tab and newline only (GNU).
+-- supported (-> external xargs): -L with -0 or -d, -p, -o (-e[EOF] and -i[REPL], the deprecated forms, are accepted). Blanks are space, tab and newline only (GNU).
 -- Gaps: default size limit is 131072 bytes of arguments, not GNU's computed one.
 local R,NAME=...
+local dfs=require "dfs"
 local worker=R.worker[[
   local S,a=...
   S.quietsig=true S.wsig=nil
   S.st=R.exec(S,a.argv,a.assigns,"util")
   if S.wsig and S.wsig>0 and S.st==128+S.wsig then vp.died(S.wsig) end
 ]]
+-- -d's argument: one character or a backslash escape (\n \t \xHH \0NNN \NNN ...), as GNU xargs
+local ESC={n="\n",t="\t",r="\r",a="\a",b="\b",f="\f",v="\v",["\\"]="\\"}
+local function delimiter(d)
+  if #d==1 then return d end
+  if d:sub(1,1)~="\\" then return nil end
+  if #d==2 and ESC[d:sub(2)] then return ESC[d:sub(2)] end
+  local h=d:match("^\\x(%x%x?)$") if h then return string.char(tonumber(h,16)) end
+  local oc=d:match("^\\([0-7][0-7]?[0-7]?[0-7]?)$")
+  if oc and tonumber(oc,8)<256 then return string.char(tonumber(oc,8)) end
+end
+-- a numeric option's value, or a usage error as GNU xargs words it
+local function count(o,v,flag)
+  local n=v and v:match("^%s*%d+$") and tonumber(v)
+  if not n then o.usage='invalid number "'..tostring(v)..'" for -'..flag..' option' return nil end
+  if n<1 and flag~="P" then o.usage="value "..n.." for -"..flag.." option should be >= 1" return nil end
+  return n
+end
 local function parse(a)
   local o={n=nil,P=1,limit=131072} local i=2
   local function val() i=i+1 return a[i] end
@@ -23,6 +41,7 @@ local function parse(a)
     elseif x=="-E" or x:match("^%-E.") or x:match("^%-%-eof=") then
       o.eof=x:match("^%-E(.+)$") or x:match("^%-%-eof=(.*)$") or val()
       if not o.eof then return nil end
+    elseif x:match("^%-e") then o.eof=x:sub(3)
     elseif x=="--process-slot-var" or x:match("^%-%-process%-slot%-var=") then
       o.slot=x:match("=(.*)$") or val()
       if not o.slot or not o.slot:match("^[%a_][%w_]*$") then return nil end
@@ -32,23 +51,20 @@ local function parse(a)
     elseif x=="-d" or x:match("^%-%-delimiter") or x:match("^%-d.") then
       local d=x=="-d" and val() or x:match("^%-%-delimiter=(.*)$") or x:match("^%-d(.+)$") if x=="--delimiter" then d=val() end
       if not d then return nil end
-      if d=="\\n" then d="\n" elseif d=="\\t" then d="\t" elseif d=="\\0" then d="\0" elseif d=="\\\\" then d="\\" end
-      if #d~=1 then return nil end o.delim=d
-    elseif x=="-n" or x:match("^%-n%d") or x:match("^%-%-max%-args") then
-      local v=x=="-n" and val() or x:match("^%-n(%d+)$") or x:match("=(.*)$") or (x=="--max-args" and val()) o.n=tonumber(v)
-      if not o.n or o.n<1 then
-        return nil
-      end
+      o.delim=delimiter(d)
+      if not o.delim then o.usage="invalid input delimiter "..d..": give one character or a backslash escape" o.badd=true return o end
+    elseif x=="-n" or x:match("^%-n.") or x:match("^%-%-max%-args") then
+      local v=x=="-n" and val() or x:match("^%-n(.+)$") or x:match("=(.*)$") or (x=="--max-args" and val()) o.n=count(o,v,"n")
+      if not o.n then return o end
+      if o.I then o.n=nil end
       if o.L then o.L=nil o.warn="--max-lines" end
-    elseif x=="-L" or x:match("^%-L%d") or x:match("^%-l%d*$") or x:match("^%-%-max%-lines") then
-      local v=x=="-L" and val() or x:match("^%-[Ll](%d+)$") or x:match("=(.*)$") or "1" o.L=tonumber(v)
-      if not o.L or o.L<1 then return nil end
+    elseif x=="-L" or x:match("^%-L.") or x:match("^%-l%d*$") or x:match("^%-%-max%-lines") then
+      local v=x=="-L" and val() or x:match("^%-[Ll](.+)$") or x:match("=(.*)$") or "1" o.L=count(o,v,"L")
+      if not o.L then return o end
       if o.n then o.n=nil o.warn="--max-args/-n" end
-    elseif x=="-P" or x:match("^%-P%d") or x:match("^%-%-max%-procs") then
-      local v=x=="-P" and val() or x:match("^%-P(%d+)$") or x:match("=(.*)$") or (x=="--max-procs" and val()) o.P=tonumber(v)
-      if not o.P or o.P<0 then
-        return nil
-      end
+    elseif x=="-P" or x:match("^%-P.") or x:match("^%-%-max%-procs") then
+      local v=x=="-P" and val() or x:match("^%-P(.+)$") or x:match("=(.*)$") or (x=="--max-procs" and val()) o.P=count(o,v,"P")
+      if not o.P then return o end
       if o.P==0 then
         o.P=64
       end
@@ -59,7 +75,8 @@ local function parse(a)
       end
     elseif x=="-I" or x:match("^%-I.") or x:match("^%-%-replace") then
       o.I=(x=="-I" and val()) or x:match("^%-I(.+)$") or x:match("^%-%-replace=(.*)$") or (x=="--replace" and "{}") if not o.I or o.I=="" then return nil end
-    elseif x=="-i" then o.I="{}"
+      if o.n then o.n=nil o.warnn=true end
+    elseif x=="-i" or x:match("^%-i.") then o.I=#x>2 and x:sub(3) or "{}" if o.n then o.n=nil o.warnn=true end
     elseif x=="-a" or x:match("^%-%-arg%-file") then o.file=x=="-a" and val() or x:match("=(.*)$") or val() if not o.file then return nil end
     elseif x:sub(1,1)=="-" and #x>1 then return nil
     else break end
@@ -72,13 +89,19 @@ local QERR=" quote (quotes group words here; -0 or -d reads them as plain charac
 return {accepts=function(a) return parse(a)~=nil end,
   run=function(S,a)
     local o=parse(a) if not o then vp.write(2,"xargs: unsupported option\n") return 125 end
-    if o.I and o.n then vp.write(2,"xargs: warning: -I replaces one input line at a time, so the earlier -n is dropped\n") o.n=nil end
+    if o.usage then
+      vp.write(2,"xargs: "..o.usage.."\n"..(o.badd and "" or "Try 'xargs --help' for more information.\n")) return 1
+    end
+    if o.warnn then vp.write(2,"xargs: warning: -I replaces one input line at a time, so the earlier -n is dropped\n") end
     if o.warn then vp.write(2,"xargs: warning: -L and -n are mutually exclusive, the earlier "..o.warn.." is dropped\n") end
     -- Keep the argument stream on an internal descriptor. Restore the caller's stdin even on a failed launch.
     if o.file=="-" then o.file=nil end
     local fd,e
     if o.file then fd,e=vp.open(o.file,"r") else fd,e=vp.save(0) end
-    if not fd then vp.write(2,"xargs: "..(o.file or "stdin")..": "..tostring(e).."\n") return 1 end
+    if not fd then
+      vp.write(2,"xargs: "..(o.file and "Cannot open input file "..R.lquote(S,o.file) or "stdin")..": "..tostring(e).."\n")
+      return 1
+    end
     local input <close> = setmetatable({},{__close=function()
       if not o.file then vp.dup2(fd,0) end
       vp.close(fd) end})
@@ -109,7 +132,8 @@ return {accepts=function(a) return parse(a)~=nil end,
       if stop then return end
       if not found then local kind,impl=R.resolve(S,o.cmd[1],"util")
         if not kind then vp.write(2,"xargs: failed to run command "..R.lquote(S,o.cmd[1])..": No such file or directory\n") status=127 stop=true return end
-        if kind=="external" and type(impl)=="string" and not vp.access(impl,"x") then
+        local st=kind=="external" and type(impl)=="string" and dfs.stat(impl)
+        if st and (st.type=="d" or not vp.access(impl,"x")) then
           vp.write(2,"xargs: failed to run command "..R.lquote(S,o.cmd[1])..": Permission denied\n") status=126 stop=true
           return
         end

@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: MIT
 -- pure/dmap.lua: the members of maps of dialectsh script (spec/10 "Member access"): size, keys and values, entries,
 -- a record's fields (mapget, mapset), copy, count, forEach, map and filter. A part of lib/rt/dshcore.lua, which loads
--- it at once, where this code was (part("dmap", I)), at both levels; I holds the locals of dshcore.lua it uses.
+-- it at once, where this code was (part("dmap", I)); I holds the locals of dshcore.lua it uses.
 -- Returns mapget and mapset, which dshcore.lua declares earlier and its index operators call.
 return function(M, I)
 local type, select, tostring, getmetatable, setmetatable, rawequal, rawget, concat, mtype, fmt = type, select, tostring, getmetatable, setmetatable, rawequal, rawget, table.concat, math.type, string.format
@@ -48,7 +48,7 @@ do
     ITL[f] = true
     return f
   end
-  local function unary(f) return ITL[f] or (host.arity and host.arity(f) == 1) end
+  local function unary(f) return ITL[f] or host.arity(f) == 1 end
   function NT.kvf(f)
     if unary(f) then return function(k, v) return f(entry(k, v)) end end
     return f
@@ -61,7 +61,7 @@ do
   function M.needs(f)
     if NEED[f] then return NEED[f] end
     if ITL[f] then return 1 end
-    return host.arity and host.arity(f)
+    return host.arity(f)
   end
   -- w, a wrapper that calls f (n: its declared parameters): what f is to a map's method, a declared type and a table's
   -- map
@@ -215,6 +215,18 @@ function MMETH.mapValues(m, f)
   for _, k in ipairs(m.k) do put(o, k, f(k, m.v[k])) end
   return o
 end
+-- Kotlin's mapKeys: a new map with each key replaced (a later entry wins when two keys come out the same)
+function MMETH.mapKeys(m, f)
+  f = NT.watch(m, NT.kvf(fn(f, "mapKeys")), "mapKeys")
+  local o = newmap()
+  for _, k in ipairs(m.k) do put(o, f(k, m.v[k]), m.v[k]) end
+  return o
+end
+-- Kotlin's putAll: the entries of another map, in its order, into this one
+function MMETH.putAll(m, other)
+  if getmetatable(other) ~= MAP or other.cls then fail("putAll takes a map, not " .. I.kind(other)) end
+  for _, k in ipairs(other.k) do put(m, k, other.v[k]) end
+end
 function MMETH.getOrDefault(m, k, d)
   if type(k) ~= "string" and mtype(k) ~= "integer" then
     k = keyof(k, true)
@@ -240,7 +252,7 @@ function MMETH.toSortedMap(m)
   return o
 end
 -- the compiler's call for one of these with a one-parameter lambda: Kotlin's it would be an entry, dsh passes k, v
-local MAPKV = {forEach = true, map = true, filter = true, mapValues = true, count = true}
+local MAPKV = {forEach = true, map = true, filter = true, mapValues = true, mapKeys = true, count = true}
 -- the lambda gets the entry [key: k, value: v],
 -- as for (e in m) does; a stored lambda (m.map(f)) is not marked: kvf reads its parameters
 function D.m1(o, n, f)

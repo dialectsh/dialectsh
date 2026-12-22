@@ -1,0 +1,12 @@
+dotdot, OutsideDestinationError, contained, contained, contained, contained, True
+absolute, no error, contained, contained, contained, contained, True
+through symlink, LinkOutsideDestinationError, contained, contained, contained, contained, True
+absolute symlink, AbsoluteLinkError, contained, contained, contained, contained, True
+symlink then file, LinkOutsideDestinationError, contained, contained, contained, contained, True
+hard link, LinkOutsideDestinationError, contained, contained, contained, contained, True
+chain, LinkOutsideDestinationError, contained, contained, contained, contained, True
+long path, OSError, contained, contained, contained, contained, True
+['f', 'h', 's'] f text
+['keep'] kept
+None
+('dotdot', 'no error', 'ESCAPED') ('dotdot', 'no error', 'ESCAPED')

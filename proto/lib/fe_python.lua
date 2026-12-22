@@ -8,15 +8,17 @@ local gen = require("gen")
 local future = require("future")
 local fe = {program=true, chunk=true, trace_source=true, environment="python"}
 fe.tokens = require("lex").tokens
+fe.parse = parser.parse
+fe.operations = require("codeinfo").operations
 
-function fe.compile(src, mode, inherited, optimize, interactive)
-  local body = parser.parse(src, mode, interactive)
+function fe.compile(src, mode, inherited, optimize, interactive, digit_limit)
+  local body = parser.parse(src, mode, interactive, digit_limit)
   local flags = future.prepare(body, inherited)
   return gen.compile(body, mode, flags, optimize), flags
 end
 
 function fe.units(src, opts)
-  local code = fe.compile(src, "exec")
+  local code = fe.compile(src, "exec", nil, nil, nil, opts and opts.digit_limit)
   return function()
     local unit = code
     code = nil

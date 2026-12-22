@@ -28,9 +28,15 @@ static void mkcloc(void) {
   cbytes = newlocale(LC_CTYPE_MASK, "C", 0);
 }
 static locale_t tblocale(const char *n);
+static pthread_once_t ctype_once = PTHREAD_ONCE_INIT;
+// awk -b requests byte classification without changing the environment.
+void vp_ctype_bytes(void) {
+  pthread_once(&ctype_once, mkcloc);
+  if (cbytes)
+    uselocale(cbytes);
+}
 void vp_ctype(void) {
-  static pthread_once_t once = PTHREAD_ONCE_INIT;
-  pthread_once(&once, mkcloc);
+  pthread_once(&ctype_once, mkcloc);
   const char *n = vp_getenv("LC_ALL");
   if (!n || !*n)
     n = vp_getenv("LC_CTYPE");

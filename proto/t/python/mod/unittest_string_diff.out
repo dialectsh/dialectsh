@@ -1,0 +1,7 @@
+"'red' != 'blue'\n- red\n+ blue\n"
+"'' != 'word'\n+ word\n"
+"'x' != 'x\\n'\n  x\n+ \n"
+small
+Diff is 3 characters long. Set self.maxDiff to None to see it.
+'øøøø[35 chars]øøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøø1' != 'øøøø[35 chars]øøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøøø2'
+True

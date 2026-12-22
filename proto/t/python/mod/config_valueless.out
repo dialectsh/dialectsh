@@ -1,0 +1,3 @@
+None xy
+'[build]\nfast\ntext = x${fast}y\nquiet\n\n'
+<string> 3   continued

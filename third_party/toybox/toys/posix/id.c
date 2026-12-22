@@ -6,10 +6,10 @@
  *
  * See http://opengroup.org/onlinepubs/9699919799/utilities/id.html
 
-USE_ID(NEWTOY(id, ">1"SKIP_TOYBOX_LSM_NONE("Z")"nGgru[!"SKIP_TOYBOX_LSM_NONE("Z")"Ggu]", TOYFLAG_USR|TOYFLAG_BIN|TOYFLAG_MOREHELP(!CFG_TOYBOX_LSM_NONE)))
+USE_ID(NEWTOY(id, ">1"SKIP_TOYBOX_LSM_NONE("Z(context)")"n(name)G(groups)g(group)r(real)u(user)", TOYFLAG_USR|TOYFLAG_BIN|TOYFLAG_MOREHELP(!CFG_TOYBOX_LSM_NONE)|TOYFLAG_GNUOPTS))
 USE_GROUPS(NEWTOY(groups, NULL, TOYFLAG_USR|TOYFLAG_BIN))
 USE_LOGNAME(NEWTOY(logname, ">0", TOYFLAG_USR|TOYFLAG_BIN))
-USE_WHOAMI(OLDTOY(whoami, logname, TOYFLAG_USR|TOYFLAG_BIN))
+USE_WHOAMI(OLDTOY(whoami, logname, TOYFLAG_USR|TOYFLAG_BIN|TOYFLAG_GNUOPTS))
 
 config ID
   bool "id"
@@ -114,11 +114,12 @@ static void do_id(char *username)
   // check if a username is given
   if (username) {
     pw = getpwnam(username);
-    if (!pw) {
+    // (dialectsh: a number is a user ID; GNU's words for neither)
+    if (!pw && *username && strspn(username, "0123456789") == strlen(username)) {
       uid = atolx_range(username, 0, INT_MAX);
       if ((pw = bufgetpwuid(uid))) username = pw->pw_name;
     }
-    if (!pw) error_exit("no such user '%s'", username);
+    if (!pw) error_exit("'%s': no such user", username);
     uid = euid = pw->pw_uid;
     gid = egid = pw->pw_gid;
     if (TT.is_groups) printf("%s : ", pw->pw_name);
@@ -184,6 +185,9 @@ static void do_id(char *username)
 
 void id_main(void)
 {
+  // (dialectsh: one of -G -g -u -Z, in GNU's words)
+  if (!!FLAG(G)+!!FLAG(g)+!!FLAG(u)+!!(toys.optflags&FLAG_Z) > 1)
+    error_exit("cannot print \"only\" of more than one choice");
   if (toys.optc) while(*toys.optargs) do_id(*toys.optargs++);
   else do_id(NULL);
 }

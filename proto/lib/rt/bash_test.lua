@@ -62,8 +62,9 @@ local function tbin(S, name, op, x, y)
   return X.test2(S, op, x, y)
 end
 local function tun(S, op, x, name)
-  -- (test: a -v operand's subscript is expanded once; not in [[ ]])
-  local ok, r = pcall(X.test1, S, op, x, true)
+  -- With array_expand_once, test and [ receive an already expanded subscript.
+  local expand = S.dialect ~= "bash" or op ~= "-v" or not S.shopt.array_expand_once
+  local ok, r = pcall(X.test1, S, op, x, expand)
   if not ok then
     if type(r) == "table" and r.k == "cond2" then
       error({k = "test", m = (r.cmd and r.m) and (name .. ": " .. r.m) or r.m}, 0)
@@ -81,7 +82,11 @@ local function texpr(S, name, t)
     if x == nil then
       error({k = "test", m = name .. ": argument expected"}, 0)
     end
-    if x == "!" then
+    -- In a zsh test chain, a quoted value can itself be a bang. A following
+    -- comparison or logical separator makes it an operand.
+    local nextword = t[p + 1]
+    local operand = S.zsh and (not nextword or nextword == "-a" or nextword == "-o" or BIN[nextword])
+    if x == "!" and not operand then
       p = p + 1
       return not prim()
     end
@@ -192,7 +197,31 @@ local function test(S, name, t)
   end
   return go()
 end
+-- the common forms without a copy or a pcall: one word, -n and -z, string equality, and integer comparison of two
+-- plain decimal numbers (as tnum reads them); nil for the rest. a[i..j] are the operands
+local ICMP = {
+  ["-eq"] = function(x, y) return x == y end, ["-ne"] = function(x, y) return x ~= y end,
+  ["-lt"] = function(x, y) return x < y end, ["-le"] = function(x, y) return x <= y end,
+  ["-gt"] = function(x, y) return x > y end, ["-ge"] = function(x, y) return x >= y end
+}
+local function plainint(x) return #x <= 18 and match(x, "^%-?%d+$") and tonumber(x) end
+local function quick(a, i, j)
+  local k = j - i + 1
+  if k == 1 then return a[i] ~= "" end
+  if k == 2 then
+    if a[i] == "-n" then return a[j] ~= "" elseif a[i] == "-z" then return a[j] == "" end
+    return nil
+  end
+  if k ~= 3 then return nil end
+  local op, x, y = a[i + 1], a[i], a[j]
+  if op == "=" or op == "==" then return x == y elseif op == "!=" then return x ~= y end
+  local c = ICMP[op]
+  local u, v = c and plainint(x), c and plainint(y)
+  if u and v then return c(u, v) end
+end
 BB.test = function(S, a)
+  local q = quick(a, 2, #a)
+  if q ~= nil then return q and 0 or 1 end
   local t = table.move(a, 2, #a, 1, {})
   local ok, r = pcall(test, S, "test", t)
   if not ok then
@@ -211,6 +240,8 @@ BB["["] = function(S, a)
     say(S, "[: missing `]'")
     return 2
   end
+  local q = quick(a, 2, #a - 1)
+  if q ~= nil then return q and 0 or 1 end
   local t = table.move(a, 2, #a - 1, 1, {})
   local ok, r = pcall(test, S, "[", t)
   if not ok then
@@ -229,6 +260,11 @@ local sub, find, gsub, concat = string.sub, string.find, string.gsub, table.conc
 -- the right side of =~: quoted parts match themselves (] and } with no escape: alone they are themselves, bash)
 -- (st: whether an unquoted [ has opened a bracket expression, across the pieces)
 function X.rpat(S, fr, st)
+  -- A lone unquoted fragment needs no escaping. Bracket state matters
+  -- only when another fragment follows, including in an enclosing list.
+  if not st and #fr == 1 and (fr[1][1] == 1 or fr[1][1] == 2) then
+    return fr[1][2]
+  end
   local outer = not st
   st = st or {out = {}}
   local o = st.out
@@ -271,4 +307,30 @@ function X.rpat(S, fr, st)
     for i, v in pairs(st.pending) do o[i] = v end
   end
   return concat(o)
+end
+
+-- Compound conditional commands.
+local kstatus = X.kstatus
+function X.condcmd(S, f, sl, line, text)
+  S.line = sl
+  if text and not S.trapping then S.bashcmd = text end
+  if text ~= false and S.dbg and X.debug(S) then return end
+  S.line = line
+  local ic = S.incond S.incond = true
+  local ok, r = pcall(f, S)
+  -- (its operands read at the line it ends on; what it then says, and its ERR trap, at the line it starts on)
+  if sl then S.line = sl end
+  -- (PIPESTATUS as the last pipeline left it while the operands are read, bash)
+  if ok then X.jumpnow(S) else S.pendjump = nil end
+  S.incond = ic
+  local last = S.clast
+  S.clast = nil
+  if ok and (last == 3 or last == 2 and not r) then return kstatus(S, last) end
+  if not ok then
+    if type(r) == "table" and r.k == "cond2" then if r.m then say(S, (r.cmd and "[[: " or "") .. r.m) end return kstatus(S, 2) end
+    if type(r) == "table" and r.k == "cond1" then return kstatus(S, 1) end
+    S.pipestatus = nil
+    error(r, 0)
+  end
+  return kstatus(S, r and 0 or 1)
 end

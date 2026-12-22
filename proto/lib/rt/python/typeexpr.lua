@@ -18,6 +18,27 @@ function M.install(P)
     end)
   end
 
+  local none_members=P.dict()
+  none_type.members=none_members
+  P.set(none_members,"__doc__","The type of the None singleton.")
+  local function none_slot(name,n,fn)
+    local descriptor=P.native_method(function(a,k)
+      if #a~=n or #k~=0 or a[1]~=N then fail("TypeError") end
+      return fn(a[2])
+    end)
+    descriptor.slot_name,descriptor.slot_owner=name,none_type
+    P.set(none_members,name,descriptor)
+  end
+  none_slot("__hash__",1,function() return P.call(B.hash,{N},{}) end)
+  none_slot("__bool__",1,function() return false end)
+  none_slot("__repr__",1,function() return "None" end)
+  for _,name in ipairs({"__eq__","__ne__","__lt__","__le__","__gt__","__ge__"}) do
+    none_slot(name,2,function(other)
+      if other==N and (name=="__eq__" or name=="__ne__") then return name=="__eq__" end
+      return P.notimpl
+    end)
+  end
+
   function P.singleton_attr(obj,name)
     local value = singletons[obj]
     local bound = value == nil
@@ -26,6 +47,13 @@ function M.install(P)
       value = obj
     end
     local cls = P.typeof(value)
+    if value==N then
+      local item=P.lookup(none_members,name)
+      if item and item.descriptor then
+        if bound then return {tag="bound",fn=item,receiver=N} end
+        return item
+      end
+    end
     if name == "__new__" then
       return P.native(function(a,k)
         if #a ~= 1 or a[1] ~= cls or #k ~= 0 then fail("TypeError") end
@@ -55,7 +83,13 @@ function M.install(P)
     if kind(key)~="tuple" or key.n~=2 then fail("TypeError","Callable requires two arguments") end
     local params,result=table.unpack(key.data)
     if kind(params)=="list" then
-      params=P.tuple({table.unpack(params.data)})
+      local items={table.unpack(params.data)}
+      if cls.typing_form then
+        for i,v in ipairs(items) do
+          if v==N then items[i]=none_type end
+        end
+      end
+      params=P.tuple(items)
     end
     if kind(params)=="tuple" then
       if params.n==1 and P.parameter_expression(params.data[1]) then params=params.data[1] end
@@ -131,7 +165,7 @@ function M.install(P)
       if kind(v) == "instance" and (v.parameter or v.type_alias or v.forward or v.param and v.param.unpack == v) then return true end
       return v == N or kind(v) == "union" or kind(v) == "alias" or P.is_type(v)
     end
-    if (left == N and right == N) or not valid(left) or not valid(right) then fail("TypeError") end
+    if not typing and ((left == N and right == N) or not valid(left) or not valid(right)) then fail("TypeError") end
     local items = {}
     local function add(value)
       if value == N then value = none_type end
@@ -149,9 +183,22 @@ function M.install(P)
     return {tag="union", args=P.tuple(items), typing=typing}
   end
 
+  function P.literal_contains(items,value)
+    for _,item in ipairs(items) do
+      if P.typeof(item)==P.typeof(value) and (rawequal(item,value) or P.truth(P.eq(item,value))) then return true end
+    end
+    return false
+  end
+
   function P.typeexpr_equal(a, b)
     if kind(a) == "alias" then
-      return a.origin == b.origin and a.unpacked == b.unpacked and P.eq(a.args, b.args)
+      if a.origin~=b.origin or a.unpacked~=b.unpacked then return false end
+      if not a.origin.literal_form then return P.eq(a.args,b.args) end
+      if a.args.n~=b.args.n then return false end
+      for _,item in ipairs(a.args.data) do
+        if not P.literal_contains(b.args.data,item) then return false end
+      end
+      return true
     end
     if a.args.n ~= b.args.n then return false end
     for _, member in ipairs(a.args.data) do
@@ -166,11 +213,15 @@ function M.install(P)
 
   function P.typeexpr_hash(value)
     local hash = 0
-    if kind(value) == "alias" then
+    if kind(value)=="alias" and value.origin.literal_form then
+      for _,item in ipairs(value.args.data) do
+        hash=hash ~ member_hash(P.tuple({P.typeof(item),item}))
+      end
+    elseif kind(value) == "alias" then
       hash = member_hash(value.origin) ~ member_hash(value.args)
     else
-      -- Union equality is independent of order.
-      for _, item in ipairs(value.args.data) do hash = hash ~ (member_hash(item) * 1000003) end
+      -- Union hashes follow frozenset equality, including order independence.
+      hash=member_hash(P.call(B.frozenset,{value.args},{}))
     end
     return hash == -1 and -2 or hash
   end
@@ -180,7 +231,7 @@ function M.install(P)
   function P.generic_method(cls)
     for _, base in ipairs(cls.mro or {cls}) do
       if base.namespace and base.namespace.__class_getitem__ ~= nil then return end
-      if base.parameters then
+      if base.parameters and not (base.callable_alias and base.parameters.n==0) then
         return unary(function(args) return P.specialize_class(cls, base.parameters, args) end)
       end
       if base.generic or base == B.list or base == B.dict or base == B.tuple or base == B.set
@@ -216,7 +267,7 @@ function M.install(P)
     if kind(result) == "instance" then
       local ok, err = pcall(P.setattr, result, "__orig_class__", value)
       if not ok and not matches(err, B.AttributeError) and not matches(err, B.TypeError) then
-        if not value.origin.typing_form or not matches(err, B.Exception) then error(err, 0) end
+        if P.typeexpr_type(value)==P.typeexpr_types.alias or not matches(err, B.Exception) then error(err, 0) end
       end
     end
     return result
@@ -240,12 +291,18 @@ function M.install(P)
   -- receive the same original tuple, retained as __orig_bases__ on success.
   function P.resolve_bases(bases)
     local resolved, original = {}, nil
-    local generic, after
+    local generic,after,explicit
+    local direct={}
+    for _,base in ipairs(bases) do
+      if kind(base)=="class" then direct[base]=true end
+    end
     for _, base in ipairs(bases) do
       local form = kind(base) == "alias" and base.origin or base
-      if kind(form) == "class" and form.typing_origin then
-        generic = form.typing_generic
-        after = #resolved + 1
+      local typing = kind(form) == "class" and form.typing_origin
+      if kind(form)=="class" and form.generic_root then
+        if form==base then fail("TypeError","Cannot inherit from plain Generic") end
+        if explicit then fail("TypeError","Cannot inherit from Generic[...] multiple times") end
+        explicit=form
       end
       local method
       if kind(base) == "class" then
@@ -258,7 +315,9 @@ function M.install(P)
       elseif not P.is_type(base) then
         method = optional(base, "__mro_entries__")
       end
-      if method == nil then
+      if typing and direct[typing] then
+        original=original or P.tuple(bases)
+      elseif method == nil then
         resolved[#resolved+1] = base
       else
         original = original or P.tuple(bases)
@@ -266,19 +325,31 @@ function M.install(P)
         if kind(entries) ~= "tuple" then fail("TypeError", "__mro_entries__ must return a tuple") end
         for _, cls in ipairs(entries.data) do resolved[#resolved+1] = cls end
       end
+      if typing then generic,after=form.typing_generic,#resolved end
     end
-    if generic then
-      for _, cls in ipairs(resolved) do
-        if kind(cls) == "class" and P.issubclass(cls, generic) then return resolved, original end
+    if explicit then
+      local later=false
+      for i=#resolved,1,-1 do
+        local cls=resolved[i]
+        if cls==explicit and later then table.remove(resolved,i)
+        elseif kind(cls)=="class" and P.issubclass(cls,explicit) then later=true end
       end
-      table.insert(resolved, after + 1, generic)
+    elseif generic then
+      for i=after+1,#resolved do
+        local cls=resolved[i]
+        if kind(cls)=="class" and P.issubclass(cls,generic) then return resolved,original end
+      end
+      table.insert(resolved,after+1,generic)
     end
     return resolved, original
   end
 
   function P.typeexpr_attr(value, name)
     if value.typing then
-      if name=="__origin__" then return P.typing_union end
+      if name=="__mro_entries__" then
+        return unary(function() fail("TypeError","Cannot subclass "..P.repr(value)) end)
+      end
+      if name=="__origin__" then return value.union_origin or P.typing_union end
       if name=="__module__" then return "typing" end
       if name=="__name__" or name=="__qualname__" then
         if value.args.n==2 and contains(value.args.data,none_type) then return "Optional" end
@@ -286,19 +357,27 @@ function M.install(P)
       end
     end
     if kind(value) == "alias" and value.origin.annotated then
+      if not name:match("^__.*__$") then return P.attr(value.args.data[1],name) end
       if name == "__origin__" then return value.args.data[1] end
       if name == "__args__" then return P.tuple({value.args.data[1]}) end
       if name == "__mro_entries__" then return unary(function() return P.tuple({value.args.data[1]}) end) end
       if name == "__metadata__" then return P.tuple({table.unpack(value.args.data,2)}) end
     end
     if name == "__args__" then return P.callable_args(value,true) end
-    if name == "__parameters__" then return P.type_parameters(value.args) end
+    if name == "__parameters__" then return P.alias_parameters(value) end
     if kind(value) == "alias" then
       local origin = value.origin
       if name == "__origin__" then return origin.typing_origin or origin end
       if name == "__unpacked__" then return value.unpacked end
       if name == "__mro_entries__" then
-        return unary(function()
+        return unary(function(bases)
+          if origin.generic_marker and kind(bases)=="tuple" then
+            for _,base in ipairs(bases.data) do
+              if kind(base)=="class" and base.generic_marker and base~=origin and P.issubclass(base,origin) then
+                return P.tuple({})
+              end
+            end
+          end
           if origin.special_form then fail("TypeError", "Cannot subclass "..P.repr(value)) end
           return P.tuple({origin.typing_origin or origin})
         end)
@@ -307,7 +386,7 @@ function M.install(P)
       if name == "__bases__" then fail("AttributeError", name) end
       if P.is_type(origin) then
         if name == "__module__" then return origin.module or (origin.namespace and origin.namespace.__module__) or "builtins" end
-        if name == "__qualname__" then return origin.name end
+        if name == "__qualname__" then return origin.qualname or origin.name end
       end
       return P.attr(origin, name)
     end
@@ -318,13 +397,14 @@ function M.install(P)
   local function type_name(value)
     local module = value.module or (value.namespace and value.namespace.__module__)
     local prefix = type(module) == "string" and module ~= "builtins" and module .. "." or ""
-    return prefix .. value.name
+    return prefix .. (value.qualname or value.name)
   end
 
   function P.typeexpr_repr(value, render, active)
     local union = kind(value) == "union"
     local function part(item)
-      if union and item == none_type then return "None" end
+      if union and value.typing and kind(item)=="function" then return P.attr(item,"__name__") end
+      if union and item == none_type then return value.typing and "NoneType" or "None" end
       if item == B.Ellipsis then return "..." end
       local generic = kind(value.origin) == "class" and (value.origin.parameters or value.origin.callable_alias)
       if (generic and kind(item) == "tuple") or (not generic and kind(item) == "list") then

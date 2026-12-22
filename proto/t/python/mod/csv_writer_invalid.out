@@ -1,0 +1,3 @@
+TypeError argument 1 must have a "write" method
+Error iterable expected, not NoneType
+''

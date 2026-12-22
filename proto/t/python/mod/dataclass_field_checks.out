@@ -1,0 +1,8 @@
+number
+read only
+astuple() should be called on dataclass instances
+(1,)
+asdict() should be called on dataclass instances
+{'x': 1}
+False
+mutable

@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: MIT
 -- tstore.lua: the table store (Lua chunks), behind the store interface (spec/05 "Store"). MIT
--- Pure: no runtime, no IO; it runs in the script's state at level 3 too. Operators and adapters reach chunks only
+-- Pure: no runtime, no IO. Operators and adapters reach chunks only
 -- through this interface, so a later C store can stand behind the same calls (the store test set, t/table/store.lua,
 -- is what any store must pass).
 --   schema: immutable {n, cols = {names}, idx = {name -> j}, types = {type}}; S.schema(cols, types) checks it
@@ -15,11 +15,8 @@
 -- null is nil in every column; a cell the row does not have is S.MISSING (vp.MISSING, a light userdata).
 local S = {}
 local mtype, type, concat, floor = math.type, type, table.concat, math.floor
-local vp = rawget(_G, "vp")
 
-S.MISSING = vp and vp.MISSING or nil
--- level 3 (no vp in the script's state): the adapter gives the value the bridge passes for vp.MISSING
-function S.setmissing(m) S.MISSING = m end
+S.MISSING = vp.MISSING
 -- caps (design §2, §3, §9.3)
 S.ROWS, S.BYTES, S.COLS, S.NAMELEN, S.DEPTH, S.MAXSTR = 4096, 1 << 20, 2000, 1024, 40, 1 << 26
 S.TYPES = {int = true, float = true, bool = true, string = true, bytes = true, filesize = true, duration = true, datetime = true, any = true}
@@ -35,17 +32,13 @@ function S.errmsg(e) if type(e) == "table" and e.tstore then return e.msg end re
 -- strand copier refuses userdata): CHARGE maps each charged chunk to its token, weakly, so the release comes when
 -- the last chunk of a charge is gone. A chunk that shares rows with others (slice, pick, gather, collect: the rows
 -- are the same tables) pins them (PIN, an ephemeron table: chunk -> parent or list of parents), so a parent is never
--- released while a view still holds its rows; a view of charged chunks is charged its own array only. Without
--- vp.membudget (the script's state at level 3, whose own cap covers it) charging costs nothing
+-- released while a view still holds its rows; a view of charged chunks is charged its own array only
 local CHARGE = setmetatable({}, {__mode = "k"})
 local PIN = setmetatable({}, {__mode = "k"})
 S.PIN = PIN
-local NOBUDGET = {add = function() return true end, release = function() end}
 -- a token holding n bytes; refused: an error naming the limit (the account's message)
 function S.budget(n)
-  local mb = vp and vp.membudget
-  if not mb then return NOBUDGET end
-  local tok, m = mb(n or 0)
+  local tok, m = vp.membudget(n or 0)
   if not tok then fail("memory", m or "not enough memory for the table") end
   return tok
 end
@@ -207,7 +200,7 @@ function S.get(c, i, j) return c[i][j] end
 function S.row(c, i) local r, w, src = {}, c.s.n, c[i] for j = 1, w do r[j] = src[j] end return r end
 -- the stored row itself (read only): what operators use to avoid a copy
 function S.rowref(c, i) return c[i] end
--- cells i0 .. i0+n-1 of column j as one array (a level-3 store bounds and splits this)
+-- cells i0 .. i0+n-1 of column j as one array
 function S.col(c, j, i0, n) local o = {} for k = 0, n - 1 do o[k + 1] = c[i0 + k][j] end return o end
 -- slice and pick share the rows of c: the result pins c
 -- (a view's bytes are its share of c's: it is charged its array only while c's rows are)
@@ -243,7 +236,7 @@ S.TABLE = TABLE
 TABLE.__ext = "dtable"
 -- a Table copied to another state (a strand, or its result back) is charged there
 TABLE.__xrebuild = function(t) S.charge(t.chunks) end
-if vp and vp.xtype then vp.xtype(TABLE, "tstore.Table") end
+vp.xtype(TABLE, "tstore.Table")
 function S.table(s, chunks)
   local at, n = {}, 0
   for k, c in ipairs(chunks) do at[k] = n + 1 n = n + c.n end
@@ -268,7 +261,7 @@ function S.fromrows(s, rows, checked)
   return S.table(s, cs)
 end
 
--- the modules over this store, loaded on first use through need (R.pure, or the level-3 loader of pure modules), which tcodec and tablefmt also use for jsontext and width:
+-- the modules over this store, loaded on first use through need (R.pure), which tcodec and tablefmt also use for jsontext and width:
 -- S.all(need) -> {store, stream, ops, codec, fmt}
 local FILES = {stream = "tstream", ops = "tableops", codec = "tcodec", fmt = "tablefmt"}
 local ALL

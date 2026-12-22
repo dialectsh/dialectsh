@@ -105,7 +105,10 @@ function M.complete(S, buf, cur, xo)
   if ctx.dynamic then -- $VAR/… : only plain leading variables are followed, for file names
     local v, rest = ctx.raw:match('^"?%$(%b{})(.*)$') if v then v = v:sub(2, -2) else v, rest = ctx.raw:match('^"?%$([%a_][%w_]*)(.*)$') end
     if rest and ctx.raw:find('^"') then rest = rest:gsub('^"/', "/") end -- "$HOME"/…: the quotes hold only the name
-    local val = v and v:find("^[%a_][%w_]*$") and R.get(S, v) if not val or not rest:find("^/") or rest:find("[$`\\'\"]") then return nil end
+    local val = v and v:find("^[%a_][%w_]*$") and R.get(S, v)
+    if not val or not rest:find("^/") or rest:find("[$'`\"]") then return nil end
+    -- The scanner omits the variable and decodes escapes such as the space in $HOME/sub\ dir/.
+    rest = ctx.prefix
     local l = F:need("paths", where(S, val .. rest), val .. rest, "file", home(S)).list local want = (val .. rest):match("[^/]*$")
     local lead = ctx.raw:match("^(.*/)")
     local items, more = C.filter(l, want, 5000)
@@ -133,6 +136,10 @@ function M.complete(S, buf, cur, xo)
     return commandnames(S, xo)
   end, variables = function()
     return variables(S)
+  end, jobs = function()
+    local o = {}
+    for i, j in ipairs(S.jobs) do o[#o + 1] = {text = "%" .. (j.n or i), desc = j.text or "job", keep = true} end
+    return o
   end}
   if prefix:find("^~[^/]*$") and ctx.quote == "" then -- ~user: the users the system knows, as their home directory
     items = {}
@@ -155,10 +162,10 @@ function M.complete(S, buf, cur, xo)
   local l, m2 = C.filter(items, want, 5000)
   local out = {} local eat = ctx.quote ~= "" and buf:sub(cur, cur) == ctx.quote -- the closing quote after the cursor: taken over
   for i, it in ipairs(l) do
-    local text = it.text if text:find("^%-") and ctx.pos ~= "command" and it.match then text = "./" .. text end -- a file name must not become an option
+    local text = it.text if text:find("^%-") and ctx.pos ~= "command" and it.match and not it.valueof then text = "./" .. text end -- a file name must not become an option
     local qt, closed = T.quote(text, ctx.quote, text:find("^~[%w._-]*/") ~= nil)
     if ctx.quote ~= "" and not closed and (eat or not it.nospace) then qt = qt .. ctx.quote end
-    out[i] = {text = qt, show = it.show or it.text, desc = it.desc, space = not it.nospace and not (it.text:find("=$")), kind = it.kind} end
+    out[i] = {text = qt, show = it.show or it.text, desc = it.desc, described = it.described, space = not it.nospace and not (it.text:find("=$")), kind = it.kind} end
   return {items = out, first = ctx.first, last = eat and ctx.last + 1 or ctx.last, more = more or m2} end
 
 -- is the text complete? asked of the real parser
@@ -173,7 +180,7 @@ function M.state(S, buf)
 local function execute(S, line)
   local state, e = M.state(S, line)
   if state == "error" then
-    vp.write(2, "sh: " .. (e.line and e.line > 1 and "line " .. e.line .. ": " or "") .. "syntax error: " .. tostring(e.m):gsub("^syntax error ", "")
+    vp.write(2, "sh: " .. (e.line and e.line > 1 and "line " .. e.line .. ": " or "") .. "syntax error: " .. tostring(e.m):gsub("^syntax error:? ?", "")
         .. "\n") S.st = 2
     return
   end
@@ -181,8 +188,9 @@ local function execute(S, line)
 -- PS1 and PS2 when set (dash's prompts; unset, the input mode's own), expanded as a double-quoted word; $? stays.
 -- PS1 as the editor's prompt segments (a colour sequence in it written as it is, taking no room), PS2 as the text
 -- before each further line (control characters left out)
-local function ps(S, n) local v = R.get(S, "PS" .. n) if not v then return nil end
-  local st = S.st local ok, t = pcall(R.word, S, v) S.st = st if not ok or type(t) ~= "string" then t = v end
+local function ps(S, n)
+  local t = R.shprompttext(S, n)
+  if not t then return nil end
   local function plain(x) return (x:gsub("[%z\1-\8\11-\31\127]", "")) end
   if n == 2 then return plain(t) end
   local o = {}
@@ -194,10 +202,7 @@ local function ps(S, n) local v = R.get(S, "PS" .. n) if not v then return nil e
 function M.run(S)
   BUILTIN.history = "list or clear history"
   BUILTIN.fc = "list recent commands"
-  local function history(S, a)
-    return S.editorhist:command(a[3] and " " or a[2] or "", a[1] == "fc")
-  end
-  R.builtin.history, R.builtin.fc = history, history
+  R.builtin.history, R.builtin.fc = R.histbuiltin, R.histbuiltin
   return SES.run(S, {name = "sh", spans = M.spans, complete = M.complete, state = M.state, execute = execute, ps = ps, facts = function(f)
     F = f
   end})

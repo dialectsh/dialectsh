@@ -247,31 +247,11 @@ def("save", {ins="any", pos={"any"}, flags={force={short="f"}, append={short="a"
   if not f.append and not f.force and vp.stat(p) then
     N.fail("nu::shell::error", "Destination file already exists", "Destination file '"..p.."' already exists", "you can use -f, --force to force overwriting the destination")
   end
-  -- save is a library file writer: untrusted, its bytes count against R.limits.write. They are checked
-  -- before the file is opened (and truncated) and charged once it is open, so a denied or failed open costs nothing;
-  -- a redirection (o> f) is a command's output and stays outside the budget
-  local charge
-  if vp.untrusted() and #text > 0 then
-    local dfs, lim = require("dfs"), R.writelimit()
-    local function over(used)
-      throw("save: " .. #text .. " bytes would pass the library write budget of " .. lim .. " bytes (" .. used .. " written so far; R.limits.write in the policy)")
-    end
-    local _, used = dfs.budget(0, lim)
-    if lim >= 0 and used + #text > lim then
-      over(used)
-    end
-    charge = function()
-      local ok, u = dfs.budget(#text, lim)
-      if not ok then
-        over(u)
-      end
-    end
-  end
   local parent = p:match("^(.+)/[^/]+$")
   if f.force and parent and not vp.stat(parent) then
     N.call(S, C.mkdir, NULL, {parent}, {})
   end
-  N.redir_write(S, p, text, f.append, charge, inp)
+  N.redir_write(S, p, text, f.append, inp)
   return NULL
 end)
 -- ls, ps and the SQLite commands: rt/vsrc.lua

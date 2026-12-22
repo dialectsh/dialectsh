@@ -191,6 +191,7 @@ function M.init(P, G)
   local function name(a,peer)
     local x=a[1]
     local fd=peer and open(x) or own(x)
+    if x.paired then return "" end
     local family,host,port,flow,scope=vp.sockname(fd,peer)
     if not family then raiseSocketError(host,port) end
     return address(family,host,port,flow,scope)
@@ -250,6 +251,44 @@ function M.init(P, G)
     P.sockfds=P.sockfds or {}
     P.sockfds[fd]=true
     return N
+  end)
+  -- The host exposes Unix stream sockets but no socketpair primitive.
+  -- Rendezvous in a fresh private directory and unlink before returning.
+  G.socketpair=P.native(function(a,k)
+    local o=H.bind(a,k,{"family","type","proto"})
+    local family=H.optional(o.family,G.AF_UNIX)
+    if family==N then family=G.AF_UNIX end
+    if P.index(family)~=G.AF_UNIX or P.index(H.optional(o.type,1))~=1 or P.index(H.optional(o.proto,0))~=0 then
+      P.fail("NotImplementedError","socketpair supports Unix stream sockets")
+    end
+    local temp=P.import_module("tempfile",0)
+    local os=P.import_module("os",0)
+    local dir=H.method(temp,"mkdtemp")
+    local path=dir.."/s"
+    local listener,client,server
+    local function connect()
+      listener=check(nil,nil,vp.socket("unix",false))
+      check(nil,nil,vp.bind(listener,path))
+      check(nil,nil,vp.listen(listener,1))
+      client=check(nil,nil,vp.socket("unix",false))
+      check(nil,nil,vp.connect(client,path))
+      server=check(nil,nil,vp.accept(listener))
+    end
+    local ok,err=pcall(connect)
+    if listener then vp.close(listener) end
+    pcall(H.method,os,"unlink",path)
+    pcall(H.method,os,"rmdir",dir)
+    if not ok then
+      if client then vp.close(client) end
+      error(err,0)
+    end
+    local function endpoint(fd)
+      local x=P.instance(G.socket)
+      new(x,G.AF_UNIX,1,fd)
+      x.paired,x.connected=true,true
+      return x
+    end
+    return P.tuple({endpoint(client),endpoint(server)})
   end)
   ns.fileno=nativeMethod(function(a) return a[1].handle.fd or -1 end)
   local function release(x)

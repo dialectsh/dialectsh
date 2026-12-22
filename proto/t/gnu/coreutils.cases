@@ -1,0 +1,1641 @@
+# SPDX-License-Identifier: MIT
+# GNU coreutils 9.7 (Debian 13) differential cases for t/gnu/run.py; one bash command line each, run in the fixture of
+# run.py with TZ=UTC and LC_ALL=C. After a change here run t/gnu/record.sh to refresh coreutils.golden.
+# Cases only ever touch the fixture directory; nothing here may remove or change anything outside it.
+# ls
+ls
+ls -a
+ls -A
+ls -1 d
+ls -R d
+ls -F
+ls -p
+ls -l a.txt old.txt ro.txt exe.sh
+ls -l ln-a dangling
+ls -lL ln-a
+ls -ln a.txt
+ls -lo a.txt
+ls -lg a.txt
+ls -lh bin.dat long.txt
+ls -ls a.txt
+ls -ld d e emptydir | sed -E 's/ +[0-9]+ Jan/ N Jan/'
+ls -d d ln-d
+ls -dF ln-d d exe.sh ln-a dangling
+ls -t a.txt old.txt
+ls -tr a.txt old.txt
+ls -S a.txt b.txt bin.dat long.txt
+ls -Sr a.txt b.txt bin.dat long.txt
+ls -r
+ls -X
+ls -v ver.txt d
+ls -i a.txt | wc -w
+ls -Q a.txt 'sp ace.txt'
+ls -b 'sp ace.txt'
+ls 'sp ace.txt'
+ls -l --time-style=long-iso a.txt old.txt
+ls -l --time-style=full-iso a.txt
+ls -l --time-style=iso a.txt old.txt
+ls -l --time-style=+%Y/%m/%d a.txt
+ls --full-time a.txt
+ls -l --color=never a.txt
+ls -m d
+ls -x d
+ls -C d
+ls --indicator-style=slash d
+ls --group-directories-first
+ls -1 --sort=size a.txt b.txt bin.dat
+ls -1 --sort=none a.txt b.txt | sort
+ls nosuch
+ls nosuch a.txt
+ls -l nosuch
+ls -z
+ls --bogus
+ls -w 20 d
+ls -l d | grep -v '^[dt]'
+ls -n d/x
+ls -c a.txt
+ls -u old.txt
+ls -I '*.txt'
+ls --hide='*.txt'
+ls -B
+ls -l --si bin.dat
+ls -l --block-size=K bin.dat
+ls -k -s bin.dat
+ls -1d */
+ls ln-d
+ls -L ln-d
+ls -H ln-d
+ls -N 'sp ace.txt'
+ls --quoting-style=shell 'sp ace.txt'
+ls --quoting-style=shell-escape 'sp ace.txt'
+ls --quoting-style=c 'sp ace.txt'
+ls --quoting-style=escape 'sp ace.txt'
+ls --quoting-style=literal 'sp ace.txt'
+# known: coreutils 9.12 writes a newline in a name as ? off a terminal too (ours, t/bash/cases/utils-files.sh); 9.7 writes it raw
+~touch $'tab\tname' $'nl\nname'; ls
+~touch $'tab\tname' $'nl\nname'; ls -1 | cat
+touch $'tab\tname' $'nl\nname'; ls -b
+touch $'tab\tname' $'nl\nname'; ls -q
+LC_ALL=C.UTF-8 ls utf8.txt
+ls -l --dereference-command-line ln-d | grep -v '^[dt]'
+ls -1 --zero d | od -c
+# cp
+cp a.txt new.txt; cat new.txt
+cp a.txt d; ls d
+cp a.txt b.txt d/
+cp nosuch x
+cp a.txt
+cp
+cp d x
+cp -r d x; ls -R x
+cp -R d x
+cp -a d x
+cp -p old.txt x
+cp -v a.txt x
+# (directory order differs between file systems: sorted)
+cp -rv d x | sort
+cp -i a.txt b.txt </dev/null
+echo n | cp -i a.txt b.txt
+echo y | cp -i a.txt b.txt
+cp -n a.txt b.txt; echo $?
+cp -u old.txt a.txt
+cp -f ro.txt x; cp -f a.txt x
+cp a.txt ro.txt
+cp -f a.txt ro.txt
+cp ln-a x
+cp -P ln-a x
+cp -d ln-a x
+cp -L ln-a x
+cp -r ln-d x
+cp -rL ln-d x
+cp -rH ln-d x
+cp a.txt a.txt
+cp a.txt ./a.txt
+cp -t d a.txt b.txt
+cp -T a.txt x
+cp a.txt b.txt nodir
+cp a.txt b.txt c.txt
+# known: copying a directory into itself: ours refuses before copying (rare in scripts)
+~cp -r d d/sub
+cp --parents d/x e
+cp -l a.txt hard; stat -c %h a.txt
+cp -s a.txt soft
+cp --preserve=mode exe.sh x
+cp --no-preserve=mode ro.txt x
+cp --backup=numbered a.txt b.txt; cp --backup=numbered a.txt b.txt
+cp -b a.txt b.txt
+cp --suffix=.bak -b a.txt b.txt
+cp -r emptydir x; cp -r emptydir x
+cp -rT d e
+cp dangling x
+cp -P dangling x
+cp a.txt nodir/sub/x
+cp --attributes-only old.txt x; stat -c %s x
+cp -x a.txt x
+cp --sparse=always bin.dat x
+cp --reflink=auto a.txt x
+cp -r d/ x/
+# mv
+mv a.txt new.txt
+mv a.txt d
+mv a.txt b.txt d
+mv nosuch x
+mv a.txt
+mv -v a.txt x
+mv -i a.txt b.txt </dev/null
+echo n | mv -i a.txt b.txt
+mv -n a.txt b.txt
+mv -f a.txt ro.txt
+mv d e
+mv d e/
+mv d emptydir
+mv emptydir d
+mv a.txt b.txt nodir
+mv -t d a.txt b.txt
+# (a rename over a non-empty directory fails with EEXIST or ENOTEMPTY by file system)
+{ mv -T d e; echo $?; } 2>&1 | sed 's/Directory not empty/File exists/'
+mv -T d emptydir
+mv d d/sub
+mv a.txt a.txt
+mv ln-d x
+mv dangling x
+mv -b a.txt b.txt
+mv --backup=numbered a.txt b.txt
+mv -u old.txt a.txt
+mv a.txt ./
+mv d/ x/
+# rm (only inside the fixture)
+rm a.txt
+rm nosuch
+rm -f nosuch
+rm d
+rm -r d
+rm -rf d nosuch
+rm -d emptydir
+rm -d d
+rm -v a.txt b.txt
+rm -rv d | sort
+rm
+rm -f
+rm ro.txt </dev/null
+rm -i a.txt </dev/null
+echo y | rm -i a.txt
+echo n | rm -i a.txt
+rm -I a.txt b.txt c.txt d.txt </dev/null
+rm ln-d
+rm ln-d/
+rm -- -x
+touch ./-x; rm -x
+touch ./-x; rm -- -x
+rm dangling
+rm -r d/sub d
+rm --one-file-system -r d
+rm -R d
+rm --dir emptydir
+# mkdir rmdir
+mkdir n; ls -ld n | cut -c1-10
+mkdir d
+mkdir -p d
+mkdir -p n/m/o; ls -R n
+mkdir n/m
+mkdir -v n
+mkdir -pv n/m/o
+mkdir -m 700 n; stat -c %a n
+mkdir -m u=rwx,g=rx n; stat -c %a n
+mkdir -m 1777 n; stat -c %a n
+mkdir -p a.txt/b
+mkdir a.txt
+mkdir
+mkdir -m bogus n
+umask 077; mkdir n; stat -c %a n
+umask 077; mkdir -p n/m; stat -c %a n n/m
+rmdir emptydir
+rmdir d
+rmdir nosuch
+rmdir a.txt
+rmdir -p d/sub
+mkdir -p n/m/o; rmdir -p n/m/o
+mkdir -p n/m/o; rmdir -pv n/m/o
+rmdir --ignore-fail-on-non-empty d
+rmdir -v emptydir
+rmdir
+rmdir ln-d
+rmdir emptydir/
+# ln
+ln -s a.txt s; readlink s
+ln a.txt h; stat -c %h a.txt h
+ln a.txt b.txt
+ln -f a.txt b.txt
+ln -s a.txt b.txt
+ln -sf a.txt b.txt; readlink b.txt
+ln -s nosuch s; ls -l s | cut -c1-10
+ln nosuch h
+ln -s a.txt d; ls -l d/a.txt | cut -c 1
+ln -sv a.txt s
+ln -s a.txt b.txt d
+ln -t d -s ../a.txt; readlink d/a.txt
+ln d h
+ln -sn a.txt ln-d; readlink ln-d
+ln -sf a.txt ln-d; readlink ln-d/a.txt
+ln -sfn a.txt ln-d; readlink ln-d
+ln -sfT a.txt ln-d; readlink ln-d
+ln -sr d/x rel; readlink rel
+ln -sr a.txt d/sub/rel; readlink d/sub/rel
+ln
+ln -s
+ln -sb a.txt b.txt; ls b.txt*
+ln -L ln-a h; stat -c %F h
+ln -P ln-a h; stat -c %F h
+ln a.txt
+ln -s a.txt; ls -l a.txt
+ln -s /nonexist/x .; readlink x
+# touch
+touch new; stat -c %s new
+touch -d '2001-02-03 04:05:06' a.txt; stat -c %Y a.txt
+touch -d @1234567890 a.txt; stat -c %Y a.txt
+touch -t 200102030405 a.txt; stat -c %Y a.txt
+touch -t 200102030405.06 a.txt; stat -c %Y a.txt
+touch -t 0102030405 a.txt; stat -c %Y a.txt
+touch -r old.txt a.txt; stat -c %Y a.txt
+touch -c nosuch; ls nosuch
+touch -m -d @1000 a.txt; stat -c %Y a.txt
+touch -a -d @1000 a.txt; stat -c %X a.txt
+touch -d 'tomorrow' n; echo $(( ($(stat -c %Y n) - $(date +%s) + 600) / 3600 )); rm n
+touch -d bogus a.txt
+touch -t 2001 a.txt
+touch nodir/x
+touch
+touch -h -d @5000 ln-a; stat -c %Y ln-a a.txt
+touch -d '2020-05-06T07:08:09Z' a.txt; stat -c %Y a.txt
+touch -d '2020-05-06 07:08:09 +0200' a.txt; stat -c %Y a.txt
+touch -d '1 day ago' n; echo $(( ($(date +%s) - $(stat -c %Y n) + 600) / 3600 )); rm n
+touch -d 2020-05-06 a.txt; stat -c %y a.txt
+touch -r nosuch a.txt
+touch -d '2001-02-03 04:05:06.123456789' a.txt; stat -c %y a.txt
+# chmod
+chmod 600 a.txt; stat -c %a a.txt
+chmod u+x a.txt; stat -c %A a.txt
+chmod go-r a.txt; stat -c %A a.txt
+chmod a=r a.txt; stat -c %A a.txt
+chmod +x a.txt; stat -c %a a.txt
+chmod -R go-rwx d; stat -c '%n %a' d d/x d/sub d/sub/z
+chmod u=rwx,g=rx,o= a.txt; stat -c %a a.txt
+chmod 4755 a.txt; stat -c %A a.txt
+chmod 2755 d; stat -c %A d
+chmod 1777 d; stat -c %A d
+chmod g+s,u+s a.txt; stat -c %A a.txt
+chmod o+t d; stat -c %A d
+chmod 755 nosuch
+chmod 999 a.txt
+chmod bogus a.txt
+chmod
+chmod 644
+chmod -v 600 a.txt
+chmod -c 644 a.txt
+chmod -c 600 a.txt
+chmod -v 644 a.txt
+chmod --reference=exe.sh a.txt; stat -c %a a.txt
+chmod u+X a.txt d; stat -c '%n %a' a.txt d
+chmod a-x,u+X exe.sh; stat -c %a exe.sh
+chmod 600 ln-a; stat -c %a a.txt
+chmod -R 700 ln-d; stat -c %a d
+chmod 755 dangling
+umask 022; chmod +w ro.txt; stat -c %a ro.txt
+umask 077; chmod +r a.txt; stat -c %a a.txt
+chmod =x a.txt; stat -c %a a.txt
+chmod u=g a.txt; stat -c %a a.txt
+chmod 0 a.txt; stat -c %a a.txt
+chmod -f 755 nosuch; echo $?
+chmod 00755 d; stat -c %a d
+chmod -- -w a.txt; stat -c %a a.txt
+chmod -w a.txt; stat -c %a a.txt
+# chown chgrp (to the caller's own ids)
+chown $(id -u) a.txt; echo $?
+chown $(id -un):$(id -gn) a.txt; echo $?
+chown :$(id -gn) a.txt; echo $?
+chgrp $(id -g) a.txt; echo $?
+chown -v $(id -u) a.txt
+chown -c $(id -u) a.txt; echo $?
+chown nosuchuser a.txt
+chgrp nosuchgroup a.txt
+chown $(id -u) nosuch
+chown
+chown -R $(id -u):$(id -g) d; echo $?
+chown --reference=b.txt a.txt; echo $?
+chown -h $(id -u) ln-a; echo $?
+# stat
+stat -c '%n %s %a %A %F %h' a.txt
+stat -c '%n %F' d ln-a dangling emptydir
+stat -c '%U %G' a.txt | grep -c .
+stat -c '%y' old.txt
+stat -c '%Y %X %Z' old.txt | cut -d' ' -f1
+stat -c '%w %W' a.txt | wc -w
+# known: coreutils 9.12 quotes %N only where a shell needs it (ours, t/bash/cases/utils-files.sh); 9.7 always quotes
+~stat -c %N ln-a 'sp ace.txt'
+~stat -c %N dangling
+stat -L -c %F ln-a
+stat -L -c %s ln-d | grep -c .
+stat -L dangling
+stat nosuch
+stat -c %s nosuch a.txt
+stat
+stat -c '%s\n%a' a.txt
+stat --printf '%s\n%a\t%n\\x\n' a.txt
+stat --printf '%n' a.txt b.txt
+stat -c '%%' a.txt
+stat -c '%q' a.txt
+stat -c '%z' old.txt | cut -c1-4
+stat -c '%.3Y' old.txt
+stat -c '%x' old.txt | cut -c1-2
+stat -c %f a.txt d
+stat -c %t%T a.txt
+stat -c %B a.txt
+stat -c '%10s|%-10s|%010s' a.txt a.txt a.txt
+stat -c '%r %R' a.txt
+stat -t a.txt | wc -w
+stat -f -c %T . | grep -c .
+stat -c %d a.txt | grep -c '^[0-9]'
+stat -c %i a.txt | grep -c '^[0-9]'
+# date
+date -d @0
+date -u -d @0
+date -d @1234567890 +%s
+date -d '2020-02-29' +%F
+date -d '2020-02-29 13:14:15' '+%Y-%m-%d %H:%M:%S %Z %z'
+date -d @1234567890 '+%a %A %b %B %c %C %d %D %e %F %g %G %h %H %I %j %k %l %m %M %n%N %p %P %r %R %s %S %t%T %u %U %V %w %W %x %X %y %Y %z %:z %::z %Z %%'
+date -d @1234567890 '+%-d %-m %_H %0e %^a %#b %10Y %-j %_3d'
+date -d @1234567890 -R
+date -d @1234567890 -I
+date -d @1234567890 -Iseconds
+date -d @1234567890 -Iminutes
+date -d @1234567890 -Ihours
+date -d @1234567890 -Ins | cut -c1-19
+date -d @1234567890 --rfc-3339=seconds
+date -d @1234567890 --rfc-3339=date
+date -d @1234567890 --rfc-3339=ns
+date -d @1234567890
+date -d @1234567890.5 +%s.%N
+date -d '2020-01-01 +1 day' +%F
+date -d '2020-01-31 +1 month' +%F
+date -d '2020-03-01 -1 day' +%F
+date -d '2020-01-01 12:00 UTC' +%s
+date -d '2020-01-01T12:00:00Z' +%s
+date -d '2020-01-01 12:00:00 +0100' +%s
+date -d 'Jan 5 2020' +%F
+date -d '5 Jan 2020' +%F
+date -d '01/05/2020' +%F
+date -d '20200105' +%F
+date -d bogus
+date -d '2020-13-01'
+date -d '2020-02-30'
+TZ=America/New_York date -d @1234567890
+TZ=Europe/Prague date -d '2020-07-01 12:00' +%Z%z
+TZ=Asia/Tokyo date -d @0 +%H
+TZ=UTC0 date -d @0 +%Z
+TZ=EST5EDT date -d @1234567890 +%Z
+date -u -d '2020-01-01 00:00' +%s
+date -r old.txt +%s
+date -r old.txt
+date -r nosuch
+date -d @0 +%s%N
+date +%Y --date=@86400
+date --date='@86400' --utc +%c
+date -d @-1 +%F
+date -d @253402300799 +%F
+date -d 'next monday' >/dev/null; echo $?
+date -d '2020-06-15 3 weeks ago' +%F
+date -d '2020-06-15 +2 hours' +%T
+date -d '2020-06-15 noon' +%T
+date -d '2020-06-15 midnight' +%T
+date -d 'yesterday' >/dev/null; echo $?
+date -d @1234567890 '+week %V of %G'
+date -x
+date +%Q -d @0
+date -d @0 +
+date -d @0 ''
+date -d @0 '+%%Y'
+LC_ALL=C.UTF-8 date -d @1234567890
+date -f /dev/null
+printf '@0\n@86400\n' > f; date -f f +%F
+printf '@0\nbad\n@86400\n' > f; date -f f +%F
+date -u +%F -d '2020-01-01 23:00 -0300'
+date -d '1970-01-01 00:00:00 UTC' +%s
+date --debug -d @0 >/dev/null 2>&1; echo $?
+date -d '2020-01-01' '+%s' -u
+# cat
+cat a.txt nonl.txt b.txt
+cat -n a.txt b.txt
+cat -b long.txt
+cat -s long.txt
+cat -A tabs.txt bin.dat
+cat -v bin.dat
+cat -E a.txt
+cat -T tabs.txt
+cat -e nonl.txt
+cat -t tabs.txt
+cat nosuch a.txt
+cat d
+cat - < a.txt
+echo x | cat a.txt - b.txt
+cat -z
+cat --bogus
+cat -vET utf8.txt
+LC_ALL=C.UTF-8 cat -v utf8.txt
+cat -ns long.txt
+cat -nb long.txt
+cat empty
+# head
+head b.txt
+head -n 3 b.txt
+head -3 b.txt
+head -n -3 b.txt
+head -c 5 b.txt
+head -c -5 b.txt
+head -c 1k bin.dat | wc -c
+head -n 2 a.txt b.txt
+head -q -n 1 a.txt b.txt
+head -v -n 1 a.txt
+head -n 1 nosuch a.txt
+head -n x a.txt
+head -n 0 a.txt
+head -c 0 a.txt
+head -n +2 b.txt
+head --lines=2 b.txt
+head --bytes=3 b.txt
+head -z -n 1 a.txt
+head -n 1 d
+head -n 1 - < b.txt
+head -n 2 nonl.txt
+head -1 b.txt a.txt
+head -n 1k b.txt | wc -l
+head -c 2b bin.dat | wc -c
+head -n 99999999999999999999 a.txt
+# tail
+tail b.txt
+tail -n 3 b.txt
+tail -3 b.txt
+tail -n +3 b.txt
+tail +3 b.txt
+tail -c 5 b.txt
+tail -c +5 a.txt
+tail -n 2 a.txt b.txt
+tail -q -n 1 a.txt b.txt
+tail -v -n 1 a.txt
+tail -n 1 nosuch a.txt
+tail -n x a.txt
+tail -n 0 a.txt
+tail -n 1 nonl.txt
+tail -r a.txt
+tail -z -n 1 a.txt
+tail -n 1 d
+tail -1 b.txt
+tail -n 3 - < b.txt
+tail -c 3 nonl.txt
+tail --lines=2 b.txt
+tail -n -2 b.txt
+tail -n +0 a.txt
+tail -c 1k bin.dat | wc -c
+# wc
+wc a.txt
+wc a.txt b.txt
+wc -l a.txt
+wc -w long.txt
+wc -c bin.dat
+wc -m utf8.txt
+LC_ALL=C.UTF-8 wc -m utf8.txt
+wc -L long.txt
+LC_ALL=C.UTF-8 wc -L utf8.txt
+wc < a.txt
+wc -l < a.txt
+wc -lwc nonl.txt
+wc nosuch a.txt
+wc d
+wc empty
+wc -l a.txt nosuch
+printf 'a.txt\0b.txt\0' > l; wc -l --files0-from=l
+wc --total=never a.txt b.txt
+wc --total=only a.txt b.txt
+wc --total=always a.txt
+echo hi | wc - a.txt
+wc -c - < bin.dat
+wc -lc empty a.txt
+wc bin.dat
+LC_ALL=C.UTF-8 wc bin.dat utf8.txt
+# sort
+sort ws.txt
+sort -r ws.txt
+sort -n nums.txt
+sort -g nums.txt
+sort -h human.txt
+sort -V ver.txt
+sort -u dup.txt
+sort -f dup.txt
+sort -fu dup.txt
+sort -k2 ws.txt
+sort -k2n ws.txt
+sort -k2,2n ws.txt
+sort -k2,2nr ws.txt
+sort -k1,1 -k2,2n ws.txt
+sort -k1,1 -s ws.txt
+sort -s -k1,1 ws.txt
+sort -t: -k3 -n pw.txt
+sort -t: -k3,3n pw.txt
+sort -t: -k7 pw.txt
+sort -t: -k1.2,1.3 pw.txt
+sort -k3,3 -k1 ws.txt
+sort -n -u nums.txt
+sort -rn nums.txt
+sort -c ws.txt
+sort -c b.txt
+sort -C ws.txt; echo $?
+sort -c -u dup.txt
+sort -m s1.txt s2.txt
+sort -o out ws.txt; cat out
+sort -o ws.txt ws.txt; cat ws.txt
+sort -z a.txt | od -c
+sort -b ws.txt
+sort -d utf8.txt
+# known: toybox sort keeps lines as C strings and refuses a NUL inside a line (sort -z handles NUL-ended records)
+~sort -i bin.dat | od -c | head -3
+sort -M <<< $'Mar\nJan\nfoo\nDec\nfeb'
+sort -R dup.txt | sort | uniq -c
+sort nosuch
+sort -k0 ws.txt
+sort -k 1.0 ws.txt
+sort -t ab ws.txt
+sort -n <<< $'1,5\n1.5\n-1\n- 2\n 3'
+sort -h <<< $'1Ki\n1K\n1M\n100\n2k\n1E\n'
+sort -V <<< $'1.0~rc1\n1.0\n1.0a\n1.0.1\n0.9\n1.0-1'
+LC_ALL=C.UTF-8 sort utf8.txt
+LC_ALL=C.UTF-8 sort -f dup.txt
+sort -k2 -t, csv.txt
+sort -t , -k 2,2 csv.txt
+# known: sort --debug's annotations are not implemented
+~sort --debug ws.txt
+sort -k 2b,2 ws.txt
+sort -nk2 ws.txt
+sort -k2,2 -n -r ws.txt
+sort -u -k1,1 ws.txt
+sort -t '' -k1 a.txt
+sort --parallel=2 ws.txt
+# sort -S goes to another sort on PATH when there is one (resolve.lua sortok); with none, ours sorts in memory
+sort -S 1M ws.txt
+sort -T /tmp ws.txt
+sort a.txt b.txt
+sort -g <<< $'inf\n-inf\nnan\n1e10\n2'
+sort -n <<< $'0x10\n010\n9'
+sort -k 2.2,2.2 ws.txt
+sort --version-sort ver.txt
+sort --numeric-sort --reverse nums.txt
+sort -t: -k5,5 -k1,1r pw.txt
+printf 'b\na\n' | sort -
+# uniq
+uniq dup.txt
+uniq -c dup.txt
+uniq -d dup.txt
+uniq -D dup.txt
+uniq -u dup.txt
+uniq -i dup.txt
+uniq -ic dup.txt
+uniq -f1 ws.txt
+uniq -s1 dup.txt
+uniq -w1 dup.txt
+uniq dup.txt out; cat out
+uniq nosuch
+uniq --all-repeated=separate dup.txt
+uniq --group dup.txt
+uniq --group=both dup.txt
+uniq -z dup.txt | od -c | head -2
+uniq -c nonl.txt
+uniq -cd dup.txt
+uniq a.txt b.txt c.txt
+# cut
+cut -d: -f1 pw.txt
+cut -d: -f1,3 pw.txt
+cut -d: -f3- pw.txt
+cut -d: -f-2 pw.txt
+cut -d: -f2-3,6 pw.txt
+cut -c1-3 b.txt
+cut -c2 b.txt
+cut -c3- b.txt
+cut -b1-2 utf8.txt
+# known: under a UTF-8 locale ours counts characters as the multibyte GNU cut does (t/drift.sh cut-c); 9.7 counts bytes
+~LC_ALL=C.UTF-8 cut -c1-2 utf8.txt
+cut -f2 tabs.txt
+cut -f1,3 tabs.txt
+cut -d, -f2 csv.txt
+cut -d: -s -f2 a.txt pw.txt
+cut -d: --complement -f1 pw.txt
+cut -d: --output-delimiter=' | ' -f1,3 pw.txt
+cut -f1
+cut -d: -f0 pw.txt
+cut -d: pw.txt
+cut -c1,1-2 b.txt
+cut -d '' -f1 a.txt
+cut -dab -f1 a.txt
+cut -f1 nosuch
+cut -c-3 nonl.txt
+cut -z -c1 a.txt | od -c
+cut -d: -f 1 -f 3 pw.txt
+cut -n -b1-2 a.txt
+cut -d ' ' -f2 ws.txt
+cut -c 3-2 a.txt
+# paste
+paste a.txt b.txt
+paste -d, a.txt b.txt
+paste -s b.txt
+paste -sd, b.txt
+paste -d '\t,' a.txt b.txt csv.txt
+paste - - < b.txt
+paste -d '' a.txt a.txt
+paste -s -d '\n' a.txt
+paste nosuch a.txt
+paste nonl.txt a.txt
+paste -z a.txt b.txt | od -c | head -2
+paste -sd '\0' a.txt
+paste empty a.txt
+# tr
+tr a-z A-Z < a.txt
+tr -d l < a.txt
+tr -s l < a.txt
+tr -c a-z _ < a.txt
+tr -cd a-z < a.txt
+tr '[:lower:]' '[:upper:]' < a.txt
+tr '[:upper:]' '[:lower:]' < utf8.txt
+tr -d '[:space:]' < tabs.txt
+tr -s '[:space:]' ' ' < long.txt
+tr '\n' ' ' < b.txt
+tr -d '\n' < a.txt
+tr 'a-c' 'x' <<< abcd
+tr 'abc' 'xy' <<< abcd
+tr -t 'abc' 'xy' <<< abcd
+tr '[a*3]' x <<< aaa
+tr 'a' '[x*]' <<< aaa
+tr '[=a=]' x <<< aaa
+tr -d '\000-\037' < bin.dat | wc -c
+tr '\101-\103' 'xyz' <<< ABCD
+tr -s ' ' <<< 'a   b  c'
+tr -ds a b <<< aabbcc
+tr
+tr a
+tr a b c
+tr z-a x
+tr -d
+tr '[:alpha:]' x <<< 'a1b2'
+tr '[:digit:]' 'X' <<< 'a1b2'
+tr '[:alnum:]' '*' <<< 'a1-b2'
+tr '[:punct:]' . <<< 'a,b;c!'
+tr -c '[:print:]' . < bin.dat | wc -c
+tr '\\' / <<< 'a\b'
+tr 'a-' 'xy' <<< 'a-b'
+# known: GNU's class alignment check is not reproduced
+~tr '[:upper:]' '[:lower:][:upper:]' <<< 'AB'
+tr '[:lower:]' 'x' <<< abc
+tr -d '[:bogus:]' <<< abc
+tr '\t' ' ' < tabs.txt
+tr -C a-z x <<< 'a.b'
+# tee
+echo hi | tee out; cat out
+echo hi | tee -a a.txt; cat a.txt
+echo hi | tee o1 o2 >/dev/null; cat o1 o2
+echo hi | tee nodir/x; echo $?
+echo hi | tee
+echo hi | tee -i out
+echo hi | tee - out
+echo hi | tee -p out
+echo hi | tee d
+# printf (bash builtin, then coreutils through env)
+printf '%s\n' a b c
+printf '%d %i\n' 42 -7
+printf '%5d|%-5d|%05d\n' 42 42 42
+printf '%x %X %o %#x %#o\n' 255 255 8 255 8
+printf '%f %.2f %e %g %G\n' 3.14159 3.14159 31415.9 0.0001 1e20
+printf '%c%c\n' abc d
+printf '%b\n' 'a\tb\nc' '\0101'
+printf '%q\n' 'a b' "it's" ''
+printf '%s %s\n' a
+printf 'x\n' extra
+printf '%d\n' abc
+printf '%d\n' 1.5
+printf '%d\n' 0x1f 010 \'a
+printf '%5.2s|\n' abcdef
+printf '%*d|%-*d|\n' 4 1 4 2
+printf '\x41\101é\n'
+printf '%%\n'
+printf '%z\n'
+printf
+printf '%s'
+printf -- '--%s\n' x
+printf -v v '%03d' 7; echo $v
+printf '%(%Y-%m-%d)T\n' 0
+# known: bash 5.3 (the t/bash oracle) makes the overflow an error; Debian's 5.2 a warning
+~printf '%d\n' 99999999999999999999
+printf '%.3s\n' abcdef
+printf '\c' ; echo after
+printf '%b' 'a\cb'; echo
+printf '%i\n' -0x10
+printf '%e\n' inf
+printf '%10.4f|\n' 3.14159265
+printf '%+d % d\n' 5 5
+env printf '%s\n' a b
+env printf '%d\n' abc
+env printf '%q\n' 'a b'
+env printf '%b\n' 'a\tb'
+env printf 'é\n'
+env printf '%5s|\n' x
+env printf '%d\n' 99999999999999999999
+env printf
+env printf '%s %s\n' a
+# echo
+echo a b c
+echo -n abc; echo
+echo -e 'a\tb\nc'
+echo -E 'a\tb'
+echo 'a\tb'
+echo -- -n
+echo -ne 'x\c' y; echo
+echo -e '\0101\x41'
+echo -n
+env echo -e 'a\tb'
+env echo -n x; echo
+env echo -- -n
+env echo 'a\tb'
+env echo -e '\x41\101\c' extra; echo
+# known: GNU's --help texts are not reproduced for echo and [
+~env echo --help | head -1
+env echo -E -e 'a\tb'
+POSIXLY_CORRECT=1 env echo -n 'a\tb'
+# seq
+seq 5
+seq 2 5
+seq 1 2 10
+seq 10 -3 1
+seq 5 1
+seq 0.5 0.5 2
+seq -w 8 11
+seq -s, 5
+seq -s '' 3
+seq -f '%03g' 3
+seq -f 'x%gy' 2
+seq 1e2 1e2 3e2
+seq 0
+seq -1
+seq 1 0.1 1.3
+seq 1 1 0
+seq a
+seq 1 0 5
+seq -w 1 0.5 3
+seq -t , 3
+seq 18446744073709551615 18446744073709551617
+seq 1 -1 -2
+seq -f %e 2
+seq -f %d 2
+seq 2>&1
+seq -s'\n' 3
+seq 0x10 0x12
+seq -0 2
+seq 3 | tail -1
+# basename dirname
+basename /a/b/c.txt
+basename /a/b/c.txt .txt
+basename c.txt c.txt
+basename /a/b/
+basename /
+basename ''
+basename -a /a/b /c/d
+basename -s .txt a.txt b.txt
+basename -z /a/b | od -c
+basename
+basename a b c
+basename -- -x
+basename //
+basename a/b.tar.gz .gz
+dirname /a/b/c
+dirname /a/b/
+dirname a
+dirname /
+dirname ''
+dirname a/b c/d
+dirname //a
+dirname a//b
+dirname
+dirname -z a/b | od -c
+dirname ./a
+# realpath readlink
+realpath a.txt
+realpath ln-a ln-d d/../b.txt
+realpath nosuch
+realpath -e nosuch
+realpath -m nosuch/x/../y
+realpath dangling
+realpath -s ln-a
+realpath --relative-to=d a.txt
+realpath --relative-to=d/sub d/x
+realpath --relative-base=. a.txt /etc
+realpath -q nosuch/x; echo $?
+realpath
+realpath -z a.txt | tr '\0' '#' | sed 's|.*/||'
+realpath nosuch/x
+realpath -L ln-d/..
+realpath -P ln-d/..
+realpath .
+realpath ''
+readlink ln-a
+readlink a.txt; echo $?
+readlink dangling
+readlink -f ln-a
+readlink -f dangling
+readlink -e dangling; echo $?
+readlink -m nosuch/a/../b
+readlink -f nosuch/x; echo $?
+readlink -n ln-a; echo
+readlink -v a.txt
+readlink -fv nosuch/x
+readlink
+readlink ln-a ln-d
+readlink -z ln-a | od -c
+readlink -f .
+readlink -f ln-d/sub
+# mktemp
+f=$(mktemp); echo $f | grep -c '^@D@/tmp\.'; mv "$f" made
+f=$(mktemp -d); echo $f | grep -c '^@D@/tmp\.'; mv "$f" made
+f=$(mktemp XXXXXX); echo ${#f}; stat -c %a $f; mv "$f" made
+f=$(mktemp fooXXX.txt); echo $f | grep -c '^foo...\.txt$'; mv "$f" made
+f=$(mktemp --suffix=.txt XXXX); echo $f | grep -c '^....\.txt$'; mv "$f" made
+mktemp XX
+f=$(mktemp -u XXXXXX); echo ${#f}; ls $f 2>/dev/null; echo $?
+f=$(mktemp -p d XXXX); echo $f | grep -c '^d/....$'; mv "$f" made
+f=$(mktemp -t fooXXXX); echo $f | grep -c '^@D@/foo....$'; mv "$f" made
+f=$(mktemp --tmpdir=d); echo $f | grep -c '^d/tmp\.'; mv "$f" made
+mktemp nodir/XXXXXX
+mktemp -q nodir/XXXXXX; echo $?
+f=$(mktemp -d XXXX); stat -c '%a %F' $f; mv "$f" made
+f=$(mktemp XXXX); stat -c '%a %F %s' $f; mv "$f" made
+mktemp a b
+mktemp -p nodir XXXX
+mktemp /nonexistent-dir/XXXX
+f=$(mktemp XXXXXXy); echo $f | grep -c '^......y$'; mv "$f" made
+# env
+env | grep -c '^TZ=UTC$'
+env -i A=1 env
+env -i A=1 B=2 sh -c 'echo $A$B'
+env -u TZ env | grep -c ^TZ=
+env A=1 printenv A
+env -0 -i A=1 B=2 | od -c
+env nosuchcmd
+env ./a.txt
+env -i PATH=/nonexistent nosuchcmd
+env -C d pwd
+env -C nodir pwd
+env -S 'printf %s-%s\n a b'
+env -- A=1 printenv A
+env -v true 2>&1
+env -i
+env =x true
+env -u
+env A=1 -u A printenv A
+env --default-signal=INT true; echo $?
+# known: --ignore-signal and --block-signal need the command's signal state, which in-process commands share; refused
+~env --ignore-signal=INT true; echo $?
+~env --block-signal true; echo $?
+env -iA=1 printenv A
+printenv TZ
+printenv NOSUCH; echo $?
+printenv TZ NOSUCH LANG
+# test
+test -f a.txt; echo $?
+test -d d; echo $?
+test -e nosuch; echo $?
+test -L ln-a && test -h ln-a; echo $?
+test -s empty; echo $?
+test -r ro.txt && test -w a.txt && test -x exe.sh; echo $?
+test a.txt -nt old.txt; echo $?
+test a.txt -ot old.txt; echo $?
+test a.txt -ef ln-a; echo $?
+test 1 -eq 1 -a 2 -gt 1; echo $?
+test 1 -eq 2 -o 2 -lt 3; echo $?
+test abc = abc; echo $?
+test abc != abc; echo $?
+test -z ''; echo $?
+test -n x; echo $?
+test x; echo $?
+test ''; echo $?
+test ! -e nosuch; echo $?
+# known: bash 5.3 (the oracle of t/bash) says "integer expected", 5.2 "integer expression expected"
+~test 1 -eq a; echo $?
+test 1 -eq; echo $?
+~test a -lt b; echo $?
+test \( a = a \); echo $?
+[ a = a ]; echo $?
+[ a = a; echo $?
+[ -f a.txt ] && echo yes
+[ a \< b ]; echo $?
+[ 10 -lt 9 ]; echo $?
+[ -t 0 ]; echo $?
+[ ]; echo $?
+[ -e ]; echo $?
+[ 1 -gt 0 -a ! -z x ]; echo $?
+env test -f a.txt; echo $?
+env [ a = b ]; echo $?
+env [ a = a; echo $?
+env test 1 -eq x; echo $?
+env test -v A; echo $?
+env test a == a; echo $?
+env test 2 -lt 10; echo $?
+env test '(' a ')'; echo $?
+env test x -a; echo $?
+~env [ --help | head -1
+env test -n; echo $?
+# expr
+expr 1 + 2
+expr 7 / 2
+expr 7 % 3
+expr 2 \* 3
+expr 5 - 10
+expr 1 / 0
+expr a + 1
+expr 3 \> 2
+expr 3 \< 2; echo $?
+expr abc : 'a\(.\)c'
+expr abc : 'a.c'
+expr abc : 'x'; echo $?
+expr length hello
+expr substr hello 2 3
+expr index hello l
+expr match abc 'ab'
+expr 0 \| 5
+expr 0 \& 5; echo $?
+expr '' \| ''; echo $?
+expr 10 = 10
+expr a = b; echo $?
+# known: GNU expr computes with arbitrary precision; ours with 64-bit integers
+~expr 9223372036854775807 + 1
+expr -- -1 + 1
+expr
+expr 1 +
+expr '(' 1 + 2 ')' \* 3
+expr + length
+expr 1 2
+expr 010 + 1
+expr abc \< abd
+# od
+od a.txt
+od -c a.txt
+od -x a.txt
+od -An -tx1 a.txt
+od -t x1z a.txt
+od -A x -t x1 a.txt
+od -A n -t d4 bin.dat | head -2
+od -t o2 a.txt
+od -b a.txt
+od -N 4 -c a.txt
+od -j 2 -N 3 -c a.txt
+od -w4 -c a.txt
+od -v -An -tx1 empty
+od -t f8 bin.dat | head -2
+od -t u1 -An a.txt
+od -tc bin.dat | head -4
+od -d a.txt
+od -i bin.dat | head -1
+od -l bin.dat | head -1
+od -S 3 bin.dat a.txt
+od -t a a.txt
+od -c nosuch
+od -t x2 --endian=big a.txt
+od -An -c -w8 b.txt
+od -t x8 a.txt
+od -t d1 bin.dat | tail -3
+od -c empty
+od -A d -c a.txt
+~od --traditional a.txt 2>&1 | head -1
+od -t z a.txt
+# checksums
+md5sum a.txt b.txt
+sha1sum a.txt
+sha224sum a.txt
+sha256sum a.txt empty
+sha384sum a.txt
+sha512sum a.txt
+b2sum a.txt
+b2sum -l 256 a.txt
+md5sum < a.txt
+md5sum - < a.txt
+md5sum nosuch a.txt
+md5sum d
+md5sum --tag a.txt
+sha256sum --tag a.txt
+md5sum -b a.txt
+md5sum -z a.txt | od -c | tail -2
+md5sum a.txt > s; md5sum -c s
+md5sum a.txt > s; echo x >> a.txt; md5sum -c s
+md5sum a.txt b.txt > s; echo x >> a.txt; md5sum -c --quiet s
+md5sum a.txt > s; echo x >> a.txt; md5sum -c --status s; echo $?
+md5sum a.txt > s; mv a.txt a.moved; md5sum -c s
+md5sum a.txt > s; mv a.txt a.moved; md5sum -c --ignore-missing s; echo $?
+echo garbage > s; md5sum -c s
+echo garbage > s; md5sum -c --strict s; echo $?
+md5sum a.txt > s; echo junk >> s; md5sum -c -w s
+sha256sum a.txt > s; sha256sum -c s
+sha256sum --tag a.txt > s; sha256sum -c s
+md5sum 'sp ace.txt'
+touch $'n\\b'; md5sum $'n\\b'
+touch $'n\nb'; md5sum $'n\nb'
+touch $'n\nb'; sha1sum $'n\nb' > s; sha1sum -c s
+cksum a.txt
+cksum -a md5 a.txt
+cksum -a sha256 --untagged a.txt
+cksum -a crc a.txt b.txt
+sum a.txt
+sum -s a.txt
+md5sum
+md5sum -c nosuch
+# df du
+# (the source column's width follows the file system's name: blanks squeezed)
+df -P . | head -1 | tr -s ' '
+df -h . | head -1 | tr -s ' '
+df nosuch
+df -P --output=target . 2>&1 | head -1
+df --output=source,fstype . | head -1 | tr -s ' '
+du -s --apparent-size -b d
+du -ab d | sort -k2
+du --apparent-size -b a.txt b.txt
+du -sb a.txt d emptydir
+du -b --max-depth=1 d | sort -k2
+du -d 0 -b d
+du -cb a.txt b.txt
+du nosuch
+du -sh --apparent-size bin.dat
+du -b -s ln-d
+du -bL -s ln-d
+du -0 -b a.txt | od -c | tail -2
+du --inodes -s d
+du -b --exclude='*.txt' -a d | sort -k2
+du -b -S d | sort -k2
+# known: du --time is not implemented
+~du -b --time a.txt | cut -f2-
+du -s --block-size=1 --apparent-size bin.dat
+# numfmt
+numfmt --to=si 1000 1500000
+numfmt --to=iec 1024 1048576
+numfmt --to=iec-i 1024 1536
+numfmt --from=si 1K 1M
+numfmt --from=iec 1K 1M
+numfmt --from=auto 1Ki 1K
+numfmt --to=si --round=up 1001
+numfmt --to=si --format='%.3f' 1234567
+numfmt --padding=8 42
+numfmt --suffix=B --to=iec 2048
+numfmt --field=2 --to=si <<< 'x 2000 y'
+numfmt --header --to=si <<< $'size\n3000'
+numfmt --invalid=ignore abc 10
+numfmt abc
+numfmt --to=si -- -1500
+# known: numfmt --grouping is refused on purpose (locale thousands separators), see drift.sh
+~numfmt --grouping 1234567
+numfmt --to=iec 0
+numfmt --from=si 1.5G
+numfmt -d, --field=2 --to=si <<< 'a,4000,b'
+numfmt --to=si 999999
+numfmt --to=iec 1023 1025
+# join comm
+join j1.txt j2.txt
+join -a1 j1.txt j2.txt
+join -a2 j1.txt j2.txt
+join -v1 j1.txt j2.txt
+join -v2 j1.txt j2.txt
+join -o 1.2,2.2 j1.txt j2.txt
+join -o auto -a1 -e NA j1.txt j2.txt
+join -t: -1 3 -2 1 pw.txt j1.txt
+join -i j1.txt j2.txt
+join nosuch j1.txt
+join j1.txt
+join -t, -j1 csv.txt csv.txt
+join --header j1.txt j2.txt
+join <(printf '2 a\n1 b\n') j1.txt
+join --nocheck-order <(printf '2 a\n1 b\n') j1.txt
+join --check-order <(printf '2 a\n1 b\n') j1.txt
+comm s1.txt s2.txt
+comm -12 s1.txt s2.txt
+comm -23 s1.txt s2.txt
+comm -13 s1.txt s2.txt
+comm -3 s1.txt s2.txt
+comm --output-delimiter=: s1.txt s2.txt
+comm --total s1.txt s2.txt
+comm s1.txt nosuch
+comm s1.txt
+comm <(printf 'b\na\n') s1.txt
+comm --check-order <(printf 'b\na\n') s1.txt
+comm --nocheck-order <(printf 'b\na\n') s1.txt
+comm -z <(printf 'a\0b\0') <(printf 'b\0c\0') | od -c
+# split
+split -l 4 b.txt; ls x*; cat xab
+split -l 5 b.txt p; ls p*
+split -b 100 bin.dat; ls x* | wc -l
+split -n 3 b.txt; wc -c x*
+split -d -l 4 b.txt; ls x*
+split -a 3 -l 6 b.txt; ls x*
+split --additional-suffix=.txt -l 6 b.txt; ls x*
+split -l 0 b.txt
+split nosuch
+split -n l/3 b.txt; wc -l x*
+split -C 20 b.txt; wc -c x*
+split -l 4 --numeric-suffixes=1 b.txt y; ls y*
+split --verbose -l 6 b.txt
+split -e -n 20 a.txt; ls x* | wc -l
+split -b 1k bin.dat; ls x*
+split -l 3 - <b.txt; ls x*
+split -x -l 6 b.txt; ls x*
+# fold fmt nl tac shuf
+fold -w 20 long.txt
+fold -s -w 20 long.txt
+fold -b -w 5 utf8.txt
+# known: under a UTF-8 locale ours folds by character width as the multibyte GNU fold does; 9.7 counts bytes
+~LC_ALL=C.UTF-8 fold -w 3 utf8.txt
+fold -w 3 tabs.txt
+fold -w 0 a.txt
+fold nosuch
+fold -w x a.txt
+# known: GNU fmt weighs the line breaks of a whole paragraph; ours fills lines greedily
+~fmt long.txt
+~fmt -w 30 long.txt
+fmt -u <<< 'a  b.  c'
+~fmt -s -w 20 long.txt
+fmt -p '#' <<< $'# aa bb\n# cc'
+fmt -c -w 20 <<< $'  one two\nthree four five six'
+fmt -t -w 20 <<< $'  one two\nthree four five six'
+~fmt -60 long.txt
+fmt nosuch
+nl b.txt
+nl -ba long.txt
+nl -bt long.txt
+nl -bn a.txt
+nl -w3 -s: a.txt
+nl -nln a.txt
+nl -nrz a.txt
+nl -nrn a.txt
+nl -v10 -i5 b.txt | head -3
+nl -bp^t b.txt
+nl -d:: <<< $'a\n::::\nb\n::\nc'
+nl <<< $'a\n\\:\\:\nb'
+nl nosuch
+nl -s '' a.txt
+nl -l2 -ba long.txt
+tac b.txt
+tac a.txt nonl.txt
+tac -s, csv.txt
+tac -b -s, csv.txt
+tac -r -s '[0-9]' csv.txt
+tac nosuch
+tac empty
+tac - < a.txt
+shuf -i 1-5 | sort -n
+shuf -n 2 b.txt | wc -l
+shuf -e a b c | sort
+shuf -r -n 5 -i 1-1
+shuf -i 5-1
+shuf -n 0 b.txt
+shuf -i 1-3 -n 10 | wc -l
+shuf --random-source=b.txt -i 1-5 | sort
+shuf nosuch
+shuf -o out -i 1-3; sort out > o2; mv o2 out
+shuf -i 1-x
+# timeout nproc id install
+timeout 5 true; echo $?
+timeout 5 false; echo $?
+timeout 0.2 sleep 3; echo $?
+sh -c 'timeout -s KILL 0.2 sleep 3; echo $?' 2>/dev/null
+timeout --preserve-status 0.2 sleep 3; echo $?
+timeout -k 0.1 0.2 sleep 3; echo $?
+timeout 5 nosuchcmd; echo $?
+timeout 5 ./a.txt; echo $?
+timeout x true; echo $?
+timeout; echo $?
+timeout 5; echo $?
+timeout -s BOGUS 1 true; echo $?
+timeout 5 sh -c 'exit 3'; echo $?
+timeout -v 0.2 sleep 3; echo $?
+timeout 1d true; echo $?
+timeout 0 true; echo $?
+timeout --foreground 5 true; echo $?
+timeout -s TERM 0.2 sh -c 'trap "" TERM; sleep 1'; echo $?
+nproc | grep -c '^[1-9]'
+nproc --all | grep -c '^[1-9]'
+nproc --ignore=1000
+OMP_NUM_THREADS=3 nproc
+nproc x
+id -un
+id -u | grep -c '^[0-9]*$'
+id -gn
+id -g -n
+id -nu
+id nosuchuser
+id -G | grep -c .
+id -u -g
+id -r -u | grep -c .
+whoami
+install -m 644 a.txt x; stat -c %a x
+install a.txt x; stat -c %a x
+install -d n/m; stat -c %a n/m
+install -D a.txt n/m/x; cat n/m/x
+install -m 600 a.txt b.txt d; stat -c %a d/a.txt d/b.txt
+install -v a.txt x
+install nosuch x
+install -d -m 700 n; stat -c %a n
+install -t d a.txt; ls d
+install -C a.txt x; install -C -v a.txt x
+install -m bogus a.txt x
+install a.txt
+install -dv n/m
+install -b a.txt b.txt; ls b.txt*
+install d x
+install -T a.txt x
+install -m 4755 a.txt x; stat -c %A x
+# misc coreutils
+yes | head -3
+yes a b | head -2
+false; echo $?
+pwd
+pwd -P
+cd ln-d && pwd -L && pwd -P
+uname -s
+uname -o
+uname -m | grep -c .
+expand tabs.txt
+expand -t 4 tabs.txt
+expand -t 2,6 tabs.txt
+expand -i <<< $'\ta\tb'
+unexpand -a <<< 'a       b               c'
+unexpand <<< '        a       b'
+unexpand -t 4 -a <<< '    a   b'
+truncate -s 3 a.txt; cat a.txt; echo
+truncate -s +2 a.txt; od -c a.txt
+truncate -s -2 a.txt; cat a.txt
+truncate -s 10 new; stat -c %s new
+truncate -c -s 10 new; ls new
+truncate -s 1K a.txt; stat -c %s a.txt
+truncate -r b.txt a.txt; stat -c %s a.txt
+truncate a.txt
+truncate -s x a.txt
+truncate -s 5 d
+dd if=a.txt of=x 2>/dev/null; cat x
+dd if=bin.dat bs=16 count=2 2>/dev/null | od -An -tx1
+dd if=bin.dat bs=1 skip=250 2>/dev/null | od -An -tu1
+dd if=a.txt conv=ucase 2>/dev/null
+dd if=a.txt status=none
+dd if=nosuch
+dd if=a.txt bs=x
+dd if=a.txt of=x seek=1 bs=4 2>/dev/null; od -c x
+dd if=a.txt of=b.txt conv=notrunc 2>/dev/null; cat b.txt | head -3
+link a.txt h; stat -c %h a.txt
+link a.txt b.txt
+unlink a.txt; ls a.txt
+unlink d
+unlink nosuch
+unlink a.txt b.txt
+mkfifo f; stat -c %F f
+mkfifo -m 600 f; stat -c %a f
+mkfifo a.txt
+pathchk -p 'a b'; echo $?
+pathchk -p 'abc'; echo $?
+tsort <<< 'a b b c'
+tsort <<< 'a b b a'
+factor 12 97 1
+factor x
+sleep 0.1; echo $?
+sleep x
+sleep
+sleep 0.1s; echo $?
+base64 a.txt
+base64 -d <<< aGVsbG8K
+base64 -w 8 b.txt
+base64 -d <<< '!!!'
+base64 -di <<< 'aGVs!bG8K'
+base32 a.txt
+base32 -d <<< NBSWY3DPBI======
+# known: arch is not built (uname -m is the portable spelling)
+~arch | grep -c .
+sync; echo $?
+tty; echo $?
+tty -s; echo $?
+shred -n 1 -z a.txt; od -An -c a.txt | head -1
+groups | grep -c .
+# pipelines as scripts write them
+printf '%s\n' c a b | sort | uniq -c | sort -rn
+ls -1 | head -3 | tail -1
+cat b.txt | wc -l
+date -d @0 +%F | tr - /
+# the non-coreutils utilities scripts meet beside them (appubox-todo AR10-AR12)
+printf 'x\n' > 'a\b'; b2sum 'a\b' > s1; b2sum -c s1
+b2sum a.txt > s2; echo changed > a.txt; b2sum -c s2; echo $?
+b2sum -c --quiet <(printf '%0128d  nosuch\n' 0); echo $?
+stdbuf -o 1KiB true; echo $?; stdbuf -o 1KD true; echo $?; stdbuf -o +5 true; echo $?
+stdbuf -o bad true; echo $?
+stdbuf -iL true; echo $?
+stdbuf -o0 ./nope; echo $?
+stdbuf -o0 ./d; echo $?
+X=1 envsubst <<< 'a $X ${X}'
+envsubst --va 'a $X $Y'; echo $?
+envsubst --v; echo $?
+envsubst -z; echo $?
+envsubst --bogus; echo $?
+envsubst -h | head -1
+getent foo; echo $?
+locale foo; echo $?
+locale -x; echo $?
+iconv -f foo -t UTF-8 < /dev/null; echo $?
+iconv -f UTF-8 -t bogus < /dev/null; echo $?
+iconv -f bogus1 -t bogus2 < /dev/null; echo $?
+iconv -f UTF-8 -t ASCII nosuch; echo $?
+column --t < /dev/null; echo $?
+column --bogus < /dev/null; echo $?
+column -Q < /dev/null; echo $?
+printf 'a b\nccc d\n' | column --output-w=3 -t
+printf 'a:b\n' | column -t -s: --output-sep=' | '
+pr -dt b.txt | head -6
+pr -t -F a.txt b.txt | od -c | tail -3
+pr -t -2 b.txt | head -3
+# --help and --version are answered before anything is done, never taken as a file to act on (GC4)
+touch -- --help; unlink --help >/dev/null; echo $?; ls -- --help
+touch -- --version; unlink --version >/dev/null; echo $?; ls -- --version
+touch -- --help; rm --help >/dev/null; echo $?; ls -- --help
+rm a.txt --help >/dev/null; echo $?; cat a.txt
+rm --version a.txt | grep -c 'GNU coreutils'; cat a.txt
+touch -- --help; shred --help >/dev/null; echo $?; ls -- --help
+touch -- --help; truncate --help >/dev/null; echo $?; ls -l -- --help | cut -d' ' -f5
+yes --help >/dev/null; echo $?
+yes --version >/dev/null; echo $?
+sort --version | grep -c 'GNU coreutils'
+sort --version-sort ver.txt
+cut --version | grep -c 'GNU coreutils'
+ls --help >/dev/null; echo $?
+tail --version | grep -c 'GNU coreutils'
+env echo --help x
+env echo --help >/dev/null; echo $?
+env --help >/dev/null; echo $?
+seq --help >/dev/null; echo $?
+?cut -b --help a.txt; echo $?
+echo x | xargs echo --help
+# tail: follow options and GNU size suffixes (GC4)
+(sleep 0.3; echo new >> b.txt; sleep 0.5) & tail -f --pid=$! -s 0.1 -n 1 b.txt
+(sleep 0.3; echo new >> b.txt; sleep 0.5) & tail --follow --pid=$! --sleep-interval=0.1 -n 1 b.txt
+(sleep 0.5) & tail --follow=name --retry --pid=$! -s 0.1 -n 1 a.txt
+echo a > l; (sleep .4; mv l m; echo b >> m; echo n > l; sleep .7) & tail -n1 --follow=descriptor --retry --pid=$! -s .1 l 2>/dev/null; echo $?
+echo a > l; (sleep .4; mv l m; echo n > l; sleep .7) & tail -n1 --follow=name --retry --pid=$! -s .1 l 2>/dev/null; echo $?
+(sleep .3; echo b > m; sleep .7) & tail -n1 --follow=descriptor --retry --pid=$! -s .1 m 2>/dev/null; echo $?
+?tail --follow=foo a.txt; echo $?
+?tail --retry a.txt
+?tail --pid=1 a.txt
+head -c 1kB bin.dat | wc -c
+head -c 1KB long.txt | wc -c
+head -c 1KiB long.txt | wc -c
+head -c 1K long.txt | wc -c
+tail -c 1kB long.txt | wc -c
+head -c 2b long.txt | wc -c
+# realpath and readlink (GC4)
+mkdir -p a; echo x > a/f; realpath a/f/; echo $?
+realpath a.txt/; echo $?
+realpath -e a.txt/; echo $?
+realpath -m a.txt/ | sed 's,.*/w/,W/,'
+realpath a.txt/.; echo $?
+realpath a.txt/..; echo $?
+realpath -m --relative-to=. a.txt/..
+realpath ln-a/; echo $?
+realpath ln-d/ | sed 's,.*/w/,W/,'
+realpath nope/ | sed 's,.*/w/,W/,'
+readlink -f a.txt/; echo $?
+readlink -m a.txt/ | sed 's,.*/w/,W/,'
+ln -s loop1 loop1; realpath -m loop1 | sed 's,.*/w/,W/,'
+ln -s loop1 loop1; realpath -m loop1/x/../y | sed 's,.*/w/,W/,'
+ln -s la lb; ln -s lb la; realpath -m lb/q | sed 's,.*/w/,W/,'
+ln -s loop1 loop1; realpath loop1; echo $?
+ln -s loop1 loop1; readlink -f loop1; echo $?
+readlink -v d; echo $?
+readlink -v a.txt; echo $?
+mkdir -p a/b; realpath --relative-to=a/b . a.txt
+# GNU long options of the toybox applets (GC4)
+cut --bytes=1-2 a.txt
+cut --characters=2 a.txt
+cut --fields=2 --delimiter=, csv.txt
+cut -d, -f2 --only-delimited csv.txt a.txt
+wc --bytes < nums.txt
+wc --lines --words --chars a.txt
+wc --max-line-length a.txt
+printf 'hello world hello world hello world hello world hello world\n' | base64 --wrap=0; echo
+echo aGVsbG8K | base64 --decode
+echo aab | tr --squeeze-repeats a
+echo abc | tr --delete b
+echo abc | tr --complement --delete b; echo
+id --user --name | wc -l
+id --group --name | wc -l
+df --portability . | head -1 | tr -s ' '
+uname --kernel-name
+uname --operating-system
+uname -i; echo $?
+uname -p; echo $?
+uname -sio
+uname --all | wc -l
+uname x; echo $?
+tty extra; echo $?
+tty --silent; echo $?
+printf 'ab\n' | od --format=c
+printf 'ab\n' | od --format x1 --format c
+printf 'ab\n' | od -c --format=x1
+rm --recursive --force d; ls d; echo $?
+rm --verbose a.txt
+rm --dir emptydir; ls emptydir; echo $?
+touch 1; rm --interactive=never 1 </dev/null; echo $?; ls 1
+touch 1; rm --interactive=foo 1; echo $?; ls 1
+touch f; printf 'n\n' | rm --interactive=never -i f 2>/dev/null; echo $?; ls f
+rm -r --preserve-root e; echo $?; ls e
+rm -r --no-preserve-root e; echo $?; ls e
+touch f; rm --preserve-root=all f; echo $?
+ln --symbolic a.txt l1; readlink l1
+ln --symbolic --force b.txt ln-a; readlink ln-a
+ln --symbolic --target-directory=d a.txt; readlink d/a.txt
+ln -s -t nodir a.txt; echo $?; ls nodir
+ln -t a.txt b.txt; echo $?
+ln -s a.txt b.txt s1; echo $?
+ln -r a.txt l; echo $?; ls l
+echo x > a; ln -b a a; echo $?; cat a; ls a*
+mkdir srcdir; echo R > r4; echo OLD > r4~; ln -b srcdir r4; echo $?; cat r4 r4~
+ln a.txt h; ln -b a.txt h; echo $?; ls h*
+du --summarize --bytes d | cut -f2
+du --all d | cut -f2 | sort
+ls --all e
+ls --recursive --reverse d
+ls --directory d
+ls nope1 nope2 d; echo $?
+ls nope d; echo $?
+stat --dereference -c %F ln-a; stat -c %F ln-a
+touch --no-create nofile; ls nofile; echo $?
+touch --date='2024-02-28 10:00' f; date -r f '+%F %T'
+touch --reference=old.txt f; date -r f +%s
+readlink --canonicalize-existing ln-a | sed 's,.*/w/,W/,'
+readlink --no-newline ln-a; echo
+mktemp --dry-run abXXXX | wc -c
+mktemp --quiet ab/XXXX; echo $?
+seq --separator=, --equal-width 8 10
+seq --format=%.1f 1 2
+mktemp abXXX > /dev/full; echo $?; ls ab* 2>/dev/null | wc -l
+seq 5 > /dev/full; echo $?
+# date and touch forms (GC4)
+date -d 'yesterday 2024-02-28' '+%F %T'
+date -d '1 day 2024-02-28' '+%F %T'
+date -d 'friday 2024-02-28' '+%F %T'
+date -d '2024-02-28 10am' '+%F %T'
+date -d '2024-02-28 10:30 pm' '+%F %T'
+date -d '2024-02-28 12am' '+%F %T'
+date -d '2024-02-28 12:15 p.m.' '+%F %T'
+date -d '28-Feb-2024' '+%F %T'
+date -d '20240228 1030' '+%F %T'
+date -d '24-02-28' '+%F %T'
+date -d '99-02-28' '+%F %T'
+date -d '2024-02-28 (a comment) 10:00' '+%F %T'
+date -u -d '2026-01-10T10+02' '+%F %T'
+date -u -d 'Feb 28, 2024 10:00 EST' '+%F %T'
+date -u -d 'Feb 28 2024 10:00:30' '+%F %T'
+date -d '2024-02-28 + day' '+%F %T'
+date -d '2024-02-28 third day' '+%F %T'
+date -d '2024-02-28 +1'; echo $?
+date -d '2026-01-10T10'; echo $?
+date -u -d '1969-12-31 23:59:59 UTC' +%s
+date -u -d ' @5 ' +%s
+date -d 'Wed Feb 28 10:00:00 UTC 2024' +%s
+date -d 'tomorrow 10:00' +%T
+date -d '10:00 tomorrow' +%T
+touch -t 202402281000.30 f; date -r f '+%F %T'
+touch -t 2402281000 f; date -r f '+%F %T'
+touch -t 7002281000 f; date -r f '+%F %T'
+for t in 1101123 110112300 11012430 11011260 11011230.1 ' 11011230' 11011230. +1011230; do touch -t "$t" f 2>/dev/null; echo "$t $?"; done; ls f
+touch -d 'Feb 28, 2024 10:00 EST' f; date -r f +%s
+# cp into a FIFO waits for its reader (GC4)
+mkfifo p; { cat p > o & }; cp a.txt p; wait; cat o
+mkfifo p; { cat p > o & }; cp -a a.txt p; wait; cat o; ls -l p | cut -c1
+# xxd (GC4)
+printf 'abcdefghij' > t; xxd -i -c 4 t
+printf 'abcdefghij' > t; xxd -i t
+printf 'abcdefghijklmnopqrstuvwxyz0123456789' > u; xxd -i u
+printf 'abcdefghij' > t; xxd -i < t
+printf 'ab' > 9x.y; xxd -i 9x.y
+printf 'ab' > t; xxd -C -i t
+printf 'ab' > t; xxd -n foo -i t
+: > t; xxd -i t
+printf 'abcdefghij' > t; xxd -c 4 t
+printf 'abcdefghij' > t; xxd -p t
+printf 'abcdefghij' > t; xxd -u -p t
+printf 'abcdefghij' > t; xxd t | xxd -r
+# sort: --sort=WORD; the memory and temporary file options do nothing here, with no other sort on PATH (GC4)
+sort --sort=numeric nums.txt
+sort --sort=version ver.txt
+sort --sort=foo nums.txt; echo $?
+sort -S 1M -T . --batch-size=4 --parallel=2 b.txt
+sort --buffer-size=10% -n nums.txt
+# data safety and modes from Appubox AR15 (GC5)
+echo f>f; echo s>s; install -S '' s f; echo $?; ls f*; cat f*
+echo f>f; echo s>s; cp -b -S '' s f; ls f*
+echo R>r; echo OLD>'r~'; ln -b /proc/version r; echo $?; ls r*; cat r
+echo R>r; ln /proc/version r2; ln -s a.txt d/x; echo $?
+mkdir a b out; echo A>a/report; echo B>b/report; ln -f a/report b/report out; echo $?; cat out/report
+mkdir a b out; echo A>a/report; echo B>b/report; ln -b a/report b/report out; echo $?; ls out
+mkdir a b out; echo A>a/report; echo B>b/report; ln -fb a/report b/report out; echo $?; ls out
+echo r > report; echo t > 'report~'; ln -sb 'report~' report; echo $?; cat 'report~'
+echo x>x; echo r > report; ln --backup=numbered x report; ln --backup=numbered x report; echo $?; ls report*
+echo x>x; echo r > report; echo o > report.~1~; VERSION_CONTROL=numbered ln -b x report; echo $?; ls report*
+echo x>x; echo r > report; ln -bv x report; ln -sfv x report; ln -fbv x report
+echo a>a; ln -sf a a; echo $?; ln a b; ln -sf a b; echo $?; ls -l b | cut -c1
+mkdir dx; echo x>dx/x; ln -sf dx/x dx/; echo $?; ln -sf x dx/x; echo $?
+echo x>x; echo y>y; ln -S .bak x y; ls y*; ln -S '' -f x y; echo $?; ls y*
+mkdir empty; echo k>keep; printf 'y\nn\ny\n' | rm -ri empty keep; echo $?; ls -d empty keep
+mkdir dd1; touch dd1/x; ln -s dd1 l; rm -rf l/; echo $?; ls -a dd1; rm -r l/; echo $?; rm l/; rm -f l/; echo $?
+cp nums.txt xaa; split xaa; echo $?; ls x*
+cp nums.txt xab; split -l 2 xab; echo $?; ls x*
+cp nums.txt xaa; split -n 2 xaa; echo $?; ls x*
+seq 3 | tee --output-error=warn /dev/full; echo $?
+seq 3 | tee --output-error=exit /dev/full a.txt; echo $?; cat a.txt
+seq 3 | tee --output-error=warn-nopipe /dev/full; echo $?
+seq 3 | tee --output-error=nope o; echo $?
+seq 3 | tee o > /dev/full; echo $?
+seq 100000 | tee -p o | head -1; echo "${PIPESTATUS[*]}"; wc -l < o
+seq 100000 | tee --output-error=warn o | head -1; echo "${PIPESTATUS[*]}"; wc -l < o
+umask 077; touch m; chmod =rw m; stat -c %a m; chmod = m; stat -c %a m; mkdir -m =rx md; stat -c %a md
+umask 022; touch m; chmod =w m; stat -c %a m; chmod 777 m; chmod =r m; stat -c %a m
+umask 077; touch m; chmod 777 m; chmod =r m; stat -c %a m; mkdir -m = d1; stat -c %a d1; chmod 700 d1
+umask 077; mkdir -p -m =rx p/q; stat -c %a p p/q; mkdir -m -w m2; stat -c %a m2; chmod 700 p/q m2
+# output and status from Appubox AR15 (GC5)
+# known: coreutils 9.12 (followed, t/bash/cases) quotes 'standard input' and quotes names in stat only when needed; 9.7 does neither
+~seq 3 | head -n1 - a.txt
+# known: coreutils 9.12 (followed, t/bash/cases) quotes 'standard input' and quotes names in stat only when needed; 9.7 does neither
+~printf 'a\n' | head -c1 - a.txt
+# known: coreutils 9.12 (followed, t/bash/cases) quotes 'standard input' and quotes names in stat only when needed; 9.7 does neither
+~seq 2 | tail -n1 - a.txt
+sort --check=quiet nums.txt; echo $?; sort --check=silent nums.txt; echo $?; sort --check=diagnose-first nums.txt; echo $?
+sort --check=nope nums.txt; echo $?
+sort --check s1.txt; echo $?; sort -c a.txt nums.txt; echo $?; sort -C s1.txt s2.txt; echo $?
+head -c 2000000 /dev/zero > big2m; du -BK --apparent-size big2m; du -BM --apparent-size big2m; du -BKB --apparent-size big2m; du -BMiB --apparent-size big2m; du -B2K --apparent-size big2m
+df -B1 / | head -1 | tr -s ' '; df -BM / | head -1 | tr -s ' '; df -BkB / | head -1 | tr -s ' '; df -B4096 / | head -1 | tr -s ' '; df -B512 / | head -1 | tr -s ' '
+df -B0 /; echo $?; df -Bx /; echo $?
+df -BM / | tail -1 | grep -c '[0-9]M '
+od -f bin.dat | head -2
+od -S 3 bin.dat a.txt | head -3; od -Ad -S 4 b.txt
+printf 'abc\0de\0fghij\nxyz\001hello' > f; od -S3 -An f; od --strings f; od -S2 -tx1 f; echo $?
+printf 'abcdefgh' > f; od -D f; od -O -X -H f; od -e -F f | head -2; od -B f; od -a f
+# known: coreutils 9.12 (followed, t/bash/cases) quotes 'standard input' and quotes names in stat only when needed; 9.7 does neither
+~stat -c %N a.txt ln-a "sp ace.txt"
+stat -c '%.Y|%.3Y|%.0Y' old.txt
+stat -c '%Hd,%Ld %Hr,%Lr' /dev/null | grep -c '^[0-9]*,[0-9]* 1,3$'
+stat a.txt | sed -n '1p;2p' | sed -E 's/IO Block: [0-9]+ +/IO Block: N /'
+stat /dev/null | sed -n 3p | sed -E 's/^Device: [0-9]+,[0-9]+/Device: D/; s/Inode: [0-9]+ +/Inode: I /'
+# known: coreutils 9.12 (followed, t/bash/cases) quotes 'standard input' and quotes names in stat only when needed; 9.7 does neither
+~stat 'sp ace.txt' ln-a | grep File
+printf 'a1b22c' | tac -r -s '[0-9]+'; echo
+printf 'a1b22c' | tac -r -s '[0-9]\+'; echo; printf 'a+b++c' | tac -r -s '\+'; echo; printf 'a1b2c' | tac -r -s '1\|2'; echo
+printf 'xaaybaaz' | tac -r -s 'a+'; echo; printf 'xaaybaaz' | tac -b -r -s 'a+'; echo
+printf 'a b\nb a\n' | tsort; echo $?
+printf 'a b\nb c\nc a\nc d\nx y\n' | tsort; echo $?
+printf 'a b\na c\nb a\nc a\n' | tsort; echo $?
+printf 'm n\nn o\no m\no p\np m\n' | tsort; echo $?
+printf 'a c\na b\n' | tsort; printf 'a\n' | tsort; echo $?
+echo secret > sh; shred -z -s 3 sh; stat -c %s sh; od -c sh; head -c 5000 /dev/zero > s2; shred -z -s 100 s2; stat -c %s s2
+printf '00000010: 4142\n' | xxd -r | od -c
+printf '00000002: 4142\n00000008: 43\n' | xxd -r | od -c
+printf '00000010: 4142\n00000004: 43\n' | xxd -r | od -c; echo "${PIPESTATUS[1]}"
+seq 1000 | dd bs=1000 count=1 iflag=fullblock status=none | wc -c
+seq 10000 | dd bs=1024 count=3 iflag=fullblock 2>/dev/null | wc -c
+seq 3 | dd oflag=sync status=none | wc -c; seq 3 | dd oflag=dsync of=o status=none; wc -c < o
+seq 3 | dd status=progress 2>&1 >/dev/null | head -2
+head -c 1500 /dev/zero | dd of=/dev/null 2>&1 | tail -1 | sed 's/copied.*/copied/'
+head -c 999 /dev/zero | dd of=/dev/null 2>&1 | tail -1 | sed 's/copied.*/copied/'
+touch -d @1000000000.5 ref; touch -r ref -d '1 day' f; echo $?; stat -c '%X %Y %y' f
+touch -d @1000000000 ref; touch -r ref -d '2 hours ago' f; stat -c %Y f; touch -r ref -d 2020-01-01 g; stat -c %Y g
+touch -r a.txt -t 202001010000 f; echo $?; touch -d now -t 202001010000 f; echo $?
+date -u -d @0 '+%:::z|%::z|%:z|%z'; TZ=Asia/Kolkata date -d @0 '+%:::z'; TZ=America/St_Johns date -d @0 +%:::z
+date 13011230; echo $?
+date -d now +%N | grep -c '^000000000$'; date -d '2024-01-01' +%N
+mkdir -p a/b; touch a/f; realpath -s a/f/x; echo $?; realpath -sm a/f/x | sed 's|.*/w/|W/|'; realpath -s a/nodir/x | sed 's|.*/w/|W/|'
+mkdir -p a/b c; touch f; realpath --relative-base=a --relative-to=a/b f a/b a | sed 's|^.*/w/|W/|'
+mkdir -p a/b c; touch a/f; realpath --relative-base=a a/f a/b a; realpath --relative-base=a --relative-to=c a/f c | sed 's|^.*/w/|W/|'
+readlink -n ln-a dangling; echo $?
+md5sum a.txt | sed 's/  /\t/' > s; md5sum -c s; echo $?
+md5sum a.txt | sed 's/ .*//' > h; printf '\\MD5 (a.txt) = %s\n' $(cat h) > s; md5sum -c s; echo $?
+md5sum a.txt | sed 's/^/\\/' > s; md5sum -c s; echo $?
+sha256sum --tag a.txt > good; sha256sum -c --tag good; echo $?
+mkdir -p src/sub target/out; echo new >src/report; echo keep >target/report; cp -R src/sub/.. target/out; echo $?; cat target/report; ls target/out
+mkfifo ff; echo x > ex; cp -R ff ex; echo $?; ls -l ex | cut -c1
+mkdir o1; echo h > ha; ln ha hb; cp --no-preserve=links -a ha hb o1; echo $?; stat -c %h o1/ha o1/hb
+mkdir o1; echo h > ha; ln ha hb; cp -a --no-preserve=links ha hb o1; echo $?; stat -c %h o1/ha o1/hb
+umask 022; mkdir -m 711 dm; touch dm/f; chmod 600 dm/f; cp -r --no-preserve=mode dm dm2; stat -c %a dm2 dm2/f; cp -a --no-preserve=mode dm dm3; stat -c %a dm3
+cp --backup=nope a.txt x; echo $?
+cp -a a.txt /dev/null; echo $?; cp a.txt /dev/null; echo $?
+mkdir emp; touch fil; printf 'y\nn\n' | rm -ri emp fil; echo; echo $?; ls -d emp fil
+mkdir -p gg/h; printf 'y\ny\ny\n' | rm -ri gg; echo; echo $?; ls -d gg
+seq 0.3 -0.1 0; seq 0.6 -0.2 0; seq 0.9 -0.3 0; seq 0.7 -0.1 -0.1
+seq -f %g 0.3 -0.1 0; seq -f %.1f 0.9 -0.3 0; seq -f %.20g 0.1 0.1 0.3
+mktemp --tmpdir=d /aXXX; mktemp -p d /aXXX; mktemp -p '' /aXXX; mktemp --tmpdir /aXXX; ls /a??? 2>/dev/null; echo $?
+mktemp -t /aXXX; mktemp -t a/bXXX; mktemp -u -p d d/XXX | cut -c1-4; mktemp -q -p d /aXXX; echo $?
+trap '' XFSZ; head -c 5000 /dev/zero > big; echo old > f; (ulimit -f 2; cp -b big f) 2>/dev/null; echo $?; cat f; ls f*; cp -b big f; echo $?; cat f~
+trap '' XFSZ; mkdir s; head -c 5000 /dev/zero > s/f; mkdir -p t/s; echo old > t/s/f; (ulimit -f 2; cp -r --backup=numbered s t; install -b s/f t/s/f) 2>/dev/null; echo $?; cat t/s/f; ls t/s
+wc --files0-from=d; echo $?; printf 'a.txt\0' | wc -l --files0-from=-; wc --files0-from=nosuch 2>/dev/null; echo $?
+mkdir -p r/s; echo f > r/f; ln -s r l; ln -s r/f lf; for p in l l/ l/f l/x l/x/y l/s/.. l/../a.txt l/f/x l/f/ l/f/.. lf/x l/f/../x; do for o in -s -es -ms -L; do realpath $o $p 2>&1 | sed "s|^/.*/w/|W/|; s|^/.*/w$|W|"; done; done
+ln -s nowhere dl; ln -s lo lo; ln -s lb la; ln -s la lb; for p in dl dl/ dl/x dl/.. dl/. lo lo/x lo/.. la/x no no/ no/x no/. no/.. no/./x; do for o in -s -es -ms -L; do realpath $o $p 2>&1 | sed "s|^/.*/w/|W/|; s|^/.*/w$|W|"; done; done
+mkdir -p r/s; echo f > r/f; echo g > r/s/g; ln -s r l; ln -s l/s d; cd l; for p in f x f/x s/g . .. ../a.txt s/..; do realpath -s $p 2>&1 | sed "s|^/.*/w/|W/|; s|^/.*/w$|W|"; done; cd ../d; for p in g .. ../f x; do realpath -s $p 2>&1 | sed "s|^/.*/w/|W/|"; done
+mkdir -p r/s; echo f > r/f; ln -s r l; for x in --relative-to=l --relative-to=r --relative-base=l --relative-base=. --relative-to=l/f --relative-to=l/f/x --relative-to=no/x; do for o in -s -es -L; do realpath $o $x l/f r/f l/s 2>&1 | sed "s|^/.*/w/|W/|"; done; done

@@ -181,6 +181,26 @@ and why?"):
 - Comments that repeat the code instead of saying why, and comments that cite files that do not exist.
 - The same logic copied into several frontends instead of shared in `lib/pure/` or `lib/runtime.lua`.
 
+## Policy gaps and merging
+
+A gap in the policy hooks or in `--untrusted` is an ordinary bug (`SECURITY.md`): it gets an issue, and a fix when its
+file is next changed. It needs no private report, attack round or second reviewer by itself. It blocks a merge only
+when the change **introduces** it and it is one of these four:
+
+1. A command starts without an `exec` event (the exec cases of `proto/t/policy.sh`).
+2. A utility is missing from the shared guard (`proto/lib/rt/cmdguard.lua`) or from `proto/t/policy-writers.tab`
+   (`proto/t/policy-writers.sh` checks both).
+3. A refused operation loses data: a file that existed before the command is gone, shorter or changed after a utility
+   was refused. A redirection does not count: it opens its file before the command is asked about, as documented.
+4. The policy is not in force: a broken policy file or a failing hook allows instead of refusing, or dialectsh's own
+   child (a nested dialectsh, also behind `env -i`) runs without the policy.
+
+Whether a change introduces a gap is decided by cases, not by argument: a case that passes on main and fails or is
+gone on the branch. A gap of the four kinds that is found on main gets an issue and a normal fix; it does not stop main.
+
+Two things are not policy gaps and always block a merge: a script value that becomes command text or code, and memory
+corruption from an input file or network data.
+
 ## Publishing
 
 `sh proto/t/shape.sh --public [RANGE]` checks what would be published:

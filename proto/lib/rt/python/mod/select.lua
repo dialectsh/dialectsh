@@ -13,6 +13,7 @@ function M.init(P, G)
       local method = H.get(v,"fileno")
       if method==P.none then P.fail("TypeError") end
       v = H.call(method)
+      if not P.ints.isint(P.payload(v)) and type(v)~="boolean" then P.fail("TypeError") end
     end
     local fd = P.index(v)
     if fd<0 then P.fail("ValueError") end
@@ -34,21 +35,37 @@ function M.init(P, G)
     if t*scale>2147483647 then P.fail("OverflowError") end
     return math.ceil(t*scale)
   end
+  -- Resume the original timeout after a handler that returns normally.
+  local function wait(ms,poll)
+    local deadline = ms<0 and math.huge or vp.now()+ms/1000
+    while true do
+      local alarm = P.alarm_deadline and P.alarm_deadline()
+      if not alarm or deadline<=alarm then return check(nil,nil,poll(ms)) end
+      local ready = check(nil,nil,poll(math.max(0,math.ceil((alarm-vp.now())*1000))))
+      P.check_signals(P.current_frame())
+      for _,value in pairs(ready) do if value then return ready end end
+      if deadline<math.huge then ms=math.max(0,math.ceil((deadline-vp.now())*1000)) end
+    end
+  end
   G.select = P.native(function(a,k)
     if #k>0 or #a<3 or #a>4 then P.fail("TypeError") end
     local ms = timeout(a[4],1000)
     local fds,result = {},{{},{},{}}
     for i=1,3 do
+      local count=0
       for obj in P.iter(a[i]) do
+        count=count+1
+        if count>1024 then P.fail("ValueError","too many file descriptors in select()") end
         if i==3 then P.fail("NotImplementedError","exceptional descriptors") end
         local fd = descriptor(obj)
+        if fd>=1024 then P.fail("ValueError","filedescriptor out of range in select()") end
         fds[#fds+1] = {fd=fd,w=i==2,obj=obj,out=result[i]}
       end
     end
     for _,f in ipairs(fds) do
       if not valid(f.fd) then check(nil,nil,nil,vp.strerror(9),9) end
     end
-    local ready = check(nil,nil,vp.poll(fds,ms))
+    local ready = wait(ms,function(t) return vp.poll(fds,t) end)
     for i,f in ipairs(fds) do
       if ready[i] then f.out[#f.out+1] = f.obj end
     end
@@ -87,7 +104,7 @@ function M.init(P, G)
       if valid(fd) then fds[#fds+1] = {fd=fd,r=mask & 1 ~= 0,w=mask & 4 ~= 0}
       else out[#out+1] = P.tuple({fd,G.POLLNVAL}) end
     end
-    local ready = check(nil,nil,vp.waitset({fds=fds,ms=#out>0 and 0 or ms}))
+    local ready = wait(#out>0 and 0 or ms,function(t) return vp.waitset({fds=fds,ms=t}) end)
     for i,f in ipairs(fds) do
       if ready[i] then out[#out+1] = P.tuple({f.fd,ready[i]}) end
     end

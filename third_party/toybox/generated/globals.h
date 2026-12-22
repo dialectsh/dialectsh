@@ -7,7 +7,8 @@ struct hostname_data {
 };
 
 struct md5sum_data {
-  int sawline, bad, unread, mismatch;
+  int sawline, bad, unread, mismatch, lineno, escaped, verified;
+  char *name;
 };
 
 struct mktemp_data {
@@ -52,6 +53,12 @@ struct free_data {
   char *buf;
 };
 
+struct rm_data {
+  char *preserve_root, *interactive;
+
+  int never;
+};
+
 struct realpath_data {
   char *R, *relative_base;
 };
@@ -61,7 +68,7 @@ struct shred_data {
 };
 
 struct stat_data {
-  char *c;
+  char *c, *pf;
 
   union {
     struct stat st;
@@ -69,6 +76,7 @@ struct stat_data {
   } stat;
   char *file, *pattern;
   int patlen;
+  int deflt;
 };
 
 struct tac_data {
@@ -84,9 +92,9 @@ struct timeout_data {
 };
 
 struct truncate_data {
-  char *s;
+  char *s, *r;
 
-  long long size;
+  long long size, rsize;
   int type;
 };
 
@@ -98,6 +106,7 @@ struct watch_data {
 
 struct xxd_data {
   long s, g, o, l, c;
+  char *n;
 };
 
 struct diff_data {
@@ -130,7 +139,7 @@ struct hexdump_data {
 
     long long len, pos, ppos;
     const char *fmt;
-    unsigned int fn, bc;  // file number and byte count
+    unsigned int fn, bc, shown;  // file number and byte count
     char linebuf[16];  // line buffer - serves double duty for sqeezing repeat
                        // lines and for accumulating full lines accross file
                        // boundaries if necessesary.
@@ -150,6 +159,8 @@ struct cal_data {
 };
 
 struct chgrp_data {
+  char *ref;
+
   uid_t owner;
   gid_t group;
   char *owner_name, *group_name;
@@ -157,7 +168,13 @@ struct chgrp_data {
 };
 
 struct chmod_data {
+  char *ref;
+
   char *mode;
+};
+
+struct cksum_data {
+  char *a;
 };
 
 struct cmp_data {
@@ -171,12 +188,12 @@ struct cp_data {
   union {
     // install's options
     struct {
-      char *g, *o, *m, *t;
+      char *g, *o, *m, *t, *S, *backup;
       int flags;
     } i;
     // cp's options
     struct {
-      char *t, *preserve;
+      char *t, *backup, *S, *sparse, *nopreserve, *reflink, *preserve;
     } c;
   };
 
@@ -185,7 +202,9 @@ struct cp_data {
   int (*callback)(struct dirtree *try);
   uid_t uid;
   gid_t gid;
-  int pflags, xloud, nlinks, wrote;
+  int pflags, xloud, nlinks, wrote, backup;
+  char *suffix;
+  dev_t topdev;
   struct cp_id {
     dev_t dev;
     ino_t ino;
@@ -214,13 +233,13 @@ struct cut_data {
   struct arg_list *select[5]; // we treat them the same, so loop through
 
   unsigned line;
-  int pairs;
+  int pairs, eol;
   regex_t reg;
   unsigned *pp;
 };
 
 struct date_data {
-  char *s, *r, *I, *d, *rfc, *utz;
+  char *s, *r, *I, *d, *rfc, *f, *utz;
 
   unsigned nano;
 };
@@ -232,17 +251,24 @@ struct dd_data {
 };
 
 struct df_data {
-  struct arg_list *t;
+  struct arg_list *t, *x;
+  char *output, *B;
 
-  int units, width[6];
+  long long units;
+  int width[12], cols[12], ncols, shown;
+  char *file, head[32], suffix[4];
 };
 
 struct du_data {
   long d;
+  char *B;
+  struct arg_list *exclude;
 
   unsigned long depth, total;
   dev_t st_dev;
   void *inodes;
+  unsigned long long unit;
+  char suffix[4];
 };
 
 struct env_data {
@@ -272,6 +298,7 @@ struct find_data {
   int regextype;
   struct arg_list *regs;
   long maxdepth, mindepth;
+  int daystart;
 };
 
 struct fold_data {
@@ -293,7 +320,7 @@ struct grep_data {
 struct head_data {
   long c, n;
 
-  int file_no;
+  int file_no, eol;
 };
 
 struct iconv_data {
@@ -307,17 +334,23 @@ struct id_data {
 };
 
 struct ln_data {
-  char *t;
+  char *t, *S, *backup;
 };
 
 struct ls_data {
-  long w, l, block_size;
+  struct arg_list *hide, *I;
+  long w, l;
+  char *block_size, *indicator, *quoting;
+  long T;
   char *color, *sort, *time_style;
 
   struct dirtree *files, *singledir;
   unsigned screen_width;
   int nl_title;
   char *escmore;
+  int tty, qs, qalign, noexe, eol;
+  long long bsize;
+  char *bsuffix;
 };
 
 struct mkdir_data {
@@ -346,8 +379,9 @@ struct od_data {
   struct arg_list *t;
   char *A;
   long N, w, j;
+  char *endian, *strings, *S;
 
-  int address_idx;
+  int address_idx, big, opened;
   unsigned types, leftover, star;
   char *buf; // Points to buffers[0] or buffers[1].
   char *bufs[2]; // Used to detect duplicate lines.
@@ -427,12 +461,12 @@ struct sed_data {
 
 struct sort_data {
   struct arg_list *t, *k, *o;
-  char *T, S;
+  char *T, *S, *parallel, *batch_size, *sort, *check;
   size_t tlen;
 
   void *key_list;
   unsigned linecount;
-  char **lines, *name;
+  char **lines, *name, *kspec;
 };
 
 struct split_data {
@@ -448,13 +482,17 @@ struct strings_data {
 
 struct tail_data {
   long n, c;
-  char *s;
+  char *s, *follow;
+  long pid;
 
-  int file_no, last_fd, ss;
+  int file_no, last_fd, ss, eol;
+  // (dialectsh: following at all, by name, retrying, and by polling every -s
+  // instead of inotify: --pid, --retry and name mode need the poll)
+  int fol, byname, retry, poll, nf;
   struct xnotify *not;
   struct {
     char *path;
-    int fd;
+    int fd, had;
     struct dev_ino di;
   } *F;
 };
@@ -462,16 +500,25 @@ struct tail_data {
 struct tar_data {
   struct arg_list *f, *C;
   char *I;
-  struct arg_list *T, *X, *xform;
+  struct arg_list *T, *X;
+  long b;
+  char *H;
+  struct arg_list *xform;
   long strip;
   char *to_command, *owner, *group, *mtime;
   struct arg_list *mode, *sort, *exclude;
+  long record_size;
 
   struct double_list *incl, *excl;
   int *dirfds, ncd, current, restricted;
   struct string_list *dirs;
   char *cwd, **xfsed;
-  int fd, ouid, ggid, hlc, warn, sparselen, pid, xfpipe[2];
+  int fd, ouid, ggid, hlc, warn, sparselen, pid, xfpipe[2], ugw;
+  struct arg_list *warned;
+  long long blocks;
+  long rblocks;
+  int warned_glob;
+  struct arg_list *upd, *rmd;
   struct dev_ino archive_di;
   long long *sparse;
   time_t mtt;
@@ -493,9 +540,16 @@ struct tar_data {
     long mtime_nsec;
     dev_t device;
   } hdr;
+
+  // (dialectsh: the GNU sparse PAX 0.x attributes read for the next member)
+  struct {
+    long long size, count, *map;
+    int len, bad;
+  } sp0;
 };
 
 struct tee_data {
+  char *p;
   void *outputs;
   int out;
 };
@@ -506,8 +560,10 @@ struct touch_data {
 
 struct uniq_data {
   long w, s, f;
+  char *D, *group;
 
   long repeats;
+  int method, groups;
 };
 
 struct uudecode_data {
@@ -515,7 +571,9 @@ struct uudecode_data {
 };
 
 struct wc_data {
+  char *total, *files0;
   unsigned long totals[5];
+  int width;
 };
 
 struct xargs_data {
@@ -540,6 +598,7 @@ extern union global_union {
 	struct dos2unix_data dos2unix;
 	struct free_data free;
 	struct realpath_data realpath;
+	struct rm_data rm;
 	struct shred_data shred;
 	struct stat_data stat;
 	struct tac_data tac;
@@ -555,6 +614,7 @@ extern union global_union {
 	struct cal_data cal;
 	struct chgrp_data chgrp;
 	struct chmod_data chmod;
+	struct cksum_data cksum;
 	struct cmp_data cmp;
 	struct cp_data cp;
 	struct cat_data cat;

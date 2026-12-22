@@ -7,10 +7,6 @@ local M = {}
 local C = require("gzipc")
 local function err(s) io.stderr:write(s); io.stderr:flush() end
 local function base(p) return p:match("([^/]*)$") end
-local function parent(p)
-  local d = p:match("^(.*)/[^/]*$")
-  return d == "" and "/" or d or "."
-end
 local function beside(p, n)
   local d = p:match("^(.*)/[^/]*$")
   return d and (d .. "/" .. n) or n
@@ -448,7 +444,7 @@ local function compress_bytes(x)
   local s, stamp = x.s, 0
   if s.time and x.stat.type == "reg" then
     if x.stat.mtime >= 1 and x.stat.mtime <= 0xffffffff then stamp = x.stat.mtime
-    else warning(s,x.name .. ": warning: timestamp cannot be stored in a gzip header",2) end
+    else warning(s,x.name .. ": warning: file timestamp out of range for gzip format",2) end
   end
   local stored = s.names and not x.stdin and base(x.name) or nil
   local envelope = "\31\139\8" .. string.char(stored and 8 or 0) .. string.pack("<I4",stamp)
@@ -458,28 +454,12 @@ local function compress_bytes(x)
   x.compressed = encoded; x.decoded = n; x.fullsize = n; x.overhead = #envelope+8
   if x.stat.type == "reg" and n ~= x.stat.size then warning(s,x.name .. ": file size changed while zipping") end
 end
-local function abandon(x)
-  if x.guarded then C.discard(x.outfd); x.outfd = nil; x.guarded = false end
-  if x.infd and not x.stdin then C.close(x.infd); x.infd = nil end
-  C.setdir()
-  if x.output_dir and x.output_dir ~= x.input_dir then C.close(x.output_dir) end
-  if x.input_dir then C.close(x.input_dir) end
-  x.output_dir = nil; x.input_dir = nil
-end
 local function create_destination(x)
   local s = x.s
   if x.output == x.name then
     reject("gzip: " .. x.name .. ": cannot " .. (s.decode and "decompress" or "compress") .. " onto itself\n",false)
   end
-  local dir, msg, eno = x.input_dir
-  x.output_dir = dir
-  if parent(x.output) ~= parent(x.name) then
-    x.output_dir, msg, eno = C.opendir(parent(x.output))
-    if not x.output_dir then file_error(x.output,msg,eno,false) end
-  end
-  C.setdir(x.output_dir)
-  local existing
-  existing, msg, eno = C.lstat_out(x.output)
+  local existing, msg, eno = C.destination(x)
   if not existing and eno ~= 2 then file_error(x.output,msg,eno,false) end
   if identity(existing,x.stat) then
     reject("gzip: " .. x.name .. " and " .. x.output .. " are the same file\n",false)
@@ -494,36 +474,24 @@ local function create_destination(x)
     end
     if not affirmative then err("\tnot overwritten\n"); mark(s,2); return false end
   end
-  if existing and existing.type == "dir" then file_error(x.output,"Is a directory",21,false) end
-  local fd, token
-  if existing then fd,token,eno = C.create_temp(x.output)
-  else fd,token,eno = C.create(x.output) end
-  if not fd then file_error(x.output,token,eno,false) end
-  x.outfd = fd; x.guarded = true; x.replacement = existing ~= nil; x.token = token
+  if existing and existing.type == "d" then file_error(x.output,"Is a directory",21,false) end
+  local fd, reason, code = C.stage(x, existing)
+  -- GNU gzip starts this diagnostic on a fresh line (AR2C-GZ-3)
+  if not fd then reject("\ngzip: " .. x.output .. ": " .. syserr(reason, code) .. "\n", false) end
   return true
 end
 local function finish_destination(x)
   local time_error, mode_error = C.copystat(x.outfd,x.stat,x.timestamp or x.stat.mtime,x.nanoseconds or x.stat.mtime_ns)
   if time_error then warning(x.s,x.output .. ": " .. time_error,2) end
   if mode_error then warning(x.s,x.output .. ": " .. mode_error,2) end
-  local written,msg,eno = C.fstat(x.outfd)
-  if not written then file_error(x.output,msg,eno,false) end
   checked(x,"write",C.fsync(x.outfd))
   local fd = x.outfd
   x.outfd = nil
   checked(x,"write",C.close(fd))
-  local ok
-  if x.replacement then ok,msg,eno = C.rename(x.token,x.output)
-  else ok,msg,eno = C.unguard() end
+  local ok,msg,eno = C.publish(x)
   if not ok then file_error(x.output,msg,eno,false) end
-  x.guarded = false
-  ok,msg,eno = C.fsyncdirfd(x.output_dir)
-  if not ok then
-    if not x.replacement and written then C.unlink_out(x.output,written.dev,written.ino) end
-    file_error(x.output,msg,eno,false)
-  end
   if not x.s.keep and not x.retain then
-    ok,msg,eno = C.unlinkat_same(x.input_dir,base(x.name),x.stat.dev,x.stat.ino)
+    ok,msg,eno = C.remove_input(x)
     if not ok then
       if msg == "changed" then
         warning(x.s,x.name .. ": file replaced while " .. (x.s.decode and "decompressing" or "compressing") .. " -- not removed",2)
@@ -535,15 +503,16 @@ local function progress(x)
   local s = x.s
   if s.verbose == 0 or s.list then return end
   if s.test then err(" OK\n"); return end
+  -- before the ratio, as GNU gzip (AR2C-GZ-4)
+  if x.disk and s.verbose > 1 and s.decode and s.time and x.nanoseconds == 0 and (x.timestamp or 0) ~= 0 then
+    err(x.output .. ": timestamp restored\n")
+  end
   if not x.stdin or not s.decode then
     err(ratio(x.decoded, x.compressed-x.overhead))
     if not x.stdin then
       err(" -- " .. (s.keep and "created " or "replaced with ") .. x.output)
     end
     err("\n")
-  end
-  if x.disk and s.verbose > 1 and s.decode and s.time and x.nanoseconds == 0 and x.timestamp ~= x.stat.mtime then
-    err(x.output .. ": timestamp restored\n")
   end
 end
 local function open_operand(x)
@@ -552,9 +521,12 @@ local function open_operand(x)
     local stat,msg,eno = C.fstat(0)
     if not stat then file_error("standard input",msg,eno,false) end
     x.infd = 0; x.stat = stat
+    if stat.type == "fifo" or stat.type == "sock" then C.blocking(0) end
     if s.force == 0 and not s.list and (s.tty or C.isatty(s.decode and 0 or 1)) then
-      local text = s.decode and "terminal input requires -f for decompression." or "terminal output requires -f for compression."
-      reject(s.quiet and "" or ("gzip: " .. text .. "\nSee gzip -h for usage.\n"),true)
+      local text = s.decode
+        and "compressed data not read from a terminal. Use -f to force decompression."
+        or "compressed data not written to a terminal. Use -f to force compression."
+      reject(s.quiet and "" or ("gzip: " .. text .. "\nFor help, type: gzip -h\n"),true)
     end
     return
   end
@@ -600,17 +572,12 @@ local function process_operand(x, visit)
     return
   end
   if x.disk then
-    local dir,msg,eno = C.opendir(parent(x.name))
-    if not dir then file_error(parent(x.name),msg,eno,false) end
-    x.input_dir = dir
-  end
-  if x.disk then
     local reason
-    if x.stat.type ~= "reg" then reason = " skipped: expected a regular file or directory"
-    elseif x.stat.mode & 0x800 ~= 0 then reason = " skipped: set-user-ID permission is enabled"
-    elseif x.stat.mode & 0x400 ~= 0 then reason = " skipped: set-group-ID permission is enabled"
+    if x.stat.type ~= "reg" then reason = " is not a directory or a regular file - ignored"
+    elseif x.stat.mode & 0x800 ~= 0 then reason = " is set-user-ID on execution - ignored"
+    elseif x.stat.mode & 0x400 ~= 0 then reason = " is set-group-ID on execution - ignored"
     elseif s.force == 0 then
-      if x.stat.mode & 0x200 ~= 0 then reason = " skipped: sticky permission is enabled"
+      if x.stat.mode & 0x200 ~= 0 then reason = " has the sticky bit set - file ignored"
       elseif x.stat.nlink > 1 then
         reason = " has " .. (x.stat.nlink-1) .. (x.stat.nlink == 2 and " other link" or " other links") .. " -- file ignored"
       end
@@ -666,8 +633,8 @@ local function execute_cli(command, invocation, words)
   visit = function(path, recursed)
     local x = {s=s, name=path == "-" and "stdin" or path, stdin=path == "-", recursed=recursed,
       disk=path ~= "-" and not (s.stdout or s.test or s.list)}
+    local cleanup <close> = setmetatable(x, {__close=C.discard})
     local ok, result = pcall(process_operand,x,visit)
-    abandon(x)
     if not ok then
       if type(result) ~= "table" or result.diagnostic == nil then error(result,0) end
       err(result.diagnostic)
@@ -689,9 +656,10 @@ local function execute_cli(command, invocation, words)
   return s.status
 end
 function M.main(command, invocation, ...)
+  C.catch()
   local ok, result = pcall(execute_cli,command,invocation,{...})
   if ok then return result end
-  C.discard(); C.setdir()
+
   if type(result) == "table" and result.k then error(result,0) end -- DSH: cancellation/exit belongs to the runtime
   if type(result) == "table" and result.gzip_exit then return result.gzip_exit end -- DSH: EPIPE
   if type(result) == "table" and result.diagnostic ~= nil then err(result.diagnostic); return result.code end

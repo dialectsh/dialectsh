@@ -72,6 +72,8 @@ local function mk(name) return {accepts=function(a) return parse(a,name)~=nil en
       o.rm=false end
     for _,f in ipairs(files) do
       local infd,outfd,outname,size,inmode,spec=nil,nil,nil,nil,nil,nil
+      -- the held name of a new output file: what is there is replaced, and a failed output removed, through it
+      local new <close> = setmetatable({},{__close=function(t) if t.held then t.held:close() end end})
       local st
       if f=="-" then infd=0 else
         local link=dfs.stat(f,true)
@@ -118,22 +120,18 @@ local function mk(name) return {accepts=function(a) return parse(a,name)~=nil en
         -- made anew, private, never through a link (-f unlinks what was there, not a directory); the input's mode
         -- is copied once the output is complete
         local ex=o.f and dfs.stat(outname,true)
-        -- with a policy, removing the old file is asked first as a write of that name
-        if ex and vp.askreplace then
-          local ok,ae=vp.askreplace(outname)
-          if not ok then
-            say_err(name..": "..outname..": "..tostring(ae).."\n") status=1
-            if infd>2 then
-              vp.close(infd)
-            end
-            goto continue
-          end
-        end
         -- a FIFO, device or socket (also through a link: /dev/stdout) is written in place, never removed
         local tg=ex and dfs.stat(outname) spec=tg and tg.type~="f" and tg.type~="d" and tg.type~="l"
         if ex and (outname:match("^/dev/") or outname:match("^/proc/")) then spec=true end
-        if ex and ex.type~="d" and not spec then os.remove(outname) end
-        local e outfd,e=vp.open(outname,spec and "w" or "p")
+        local e
+        if spec then outfd,e=vp.open(outname,"w")
+        else
+          new.held,e=dfs.hold(outname,false)
+          local ok=new.held
+          -- with a policy, removing the old file is asked first as a write of that name (lib/rt/cmdguard.lua)
+          if ok and ex and ex.type~="d" then ok,e=new.held:renew() end
+          if ok then outfd,e=new.held:open("wx",384) end
+        end
         if not outfd then
           say_err(name..": "..outname..": "..tostring(e).."\n") status=1
           if infd>2 then
@@ -163,7 +161,7 @@ local function mk(name) return {accepts=function(a) return parse(a,name)~=nil en
         if outfd and outfd>2 and outfd~=mfd then local ok,e=vp.close(outfd) if r1 and not ok then r1=nil r2="write" r3=tostring(e) r4=0 end end
         if not r1 then
           if r4==32 then error({k="exit",n=141},0) end
-          if outname and not mfd and not spec then os.remove(outname) end
+          if new.held and not mfd then new.held:unlink() end
           local nm=(f=="-") and "/*stdin*\\" or f
           if r2=="format" then say_err(name..": "..nm..": unsupported format \n")
           elseif r2=="data" then say_err(name..": "..nm.." : Data corruption detected \n")
@@ -181,14 +179,21 @@ local function mk(name) return {accepts=function(a) return parse(a,name)~=nil en
               else say_err(string.format("%-20.20s :%6.2f%%   (%s => %s, %s) \n",f,r2*100/r1,human(r1),human(r2),outname)) end end end
 
           -- --rm removes the input: with a policy, asked first as a write of that name; denied, it stays
-          if o.rm and outname and f~="-" and not o.t then local ok,ae=true,nil if vp.askreplace then ok,ae=vp.askreplace(f) end
-            if ok then os.remove(f) else say_err(name..": "..f..": "..tostring(ae).."\n") status=1 end end
+          if o.rm and outname and f~="-" and not o.t then
+            local h <close>,ae=dfs.hold(f,false)
+            local ok
+            if h then ok,ae=h:unlink() end
+            if not ok then say_err(name..": "..f..": "..tostring(ae).."\n") status=1 end
+          end
         end
       end
       ::continue::
     end
-    if mfd then local ok,e=vp.close(mfd) if not ok then say_err(name..": "..o.out..": "..tostring(e).." \n") status=1 end
-      dfs.chmod(o.out,0x1b6&~(vp.umask() or 18)) end
+    if mfd then
+      dfs.fchmod(mfd,0x1b6&~(vp.umask() or 18))
+      local ok,e=vp.close(mfd)
+      if not ok then say_err(name..": "..o.out..": "..tostring(e).." \n") status=1 end
+    end
     if nfiles>1 and ndone>0 and not o.q and not o.d then
       local function h3(n) local t=human(n) local v,u=t:match("^(%s*[%d%.]+) (%a+)$") return string.format("%6s %3s",v:gsub("^%s+",""),u) end
       vp.write(2,string.format("%3d files compressed : %.2f%% (%s => %s)\n",ndone,totin>0 and totout*100/totin or 100,h3(totin),h3(totout))) end

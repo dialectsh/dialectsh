@@ -26,6 +26,12 @@ cd "$T" || exit 1
 . "$H/t/dsh/cases/15-check.sh"
 . "$H/t/dsh/cases/16-templates-and-limits.sh"
 . "$H/t/dsh/cases/17-diagnostics.sh"
+. "$H/t/dsh/cases/18-script-habits.sh"
+. "$H/t/dsh/cases/19-examples.sh"
+. "$H/t/dsh/cases/20-cli.sh"
+. "$H/t/dsh/cases/21-jobs.sh"
+. "$H/t/dsh/cases/22-files.sh"
+. "$H/t/dsh/cases/23-data.sh"
 
 rm -rf "$T"
 exit $bad

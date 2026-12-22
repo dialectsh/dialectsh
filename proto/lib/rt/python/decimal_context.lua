@@ -95,6 +95,7 @@ return function(P,G,D)
   for _,name in ipairs(names) do
     ns[name]=H.call(B.property,P.native(function(a) return a[1][name] end),
       P.native(function(a)
+        if name=="traps" or name=="flags" then check(P.kind(P.payload(a[2]))=="dict") end
         assign(a[1],name,a[2])
         return N
       end))

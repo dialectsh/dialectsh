@@ -6,7 +6,7 @@
  *
  * Deviations from posix: the FILE argument isn't mandatory, none == '-'
 
-USE_PASTE(NEWTOY(paste, "d:s", TOYFLAG_USR|TOYFLAG_BIN))
+USE_PASTE(NEWTOY(paste, "z(zero-terminated)d(delimiters):s(serial)", TOYFLAG_USR|TOYFLAG_BIN|TOYFLAG_GNUOPTS))
 
 config PASTE
   bool "paste"
@@ -52,7 +52,7 @@ static void paste_files(void)
 
       buf = 0;
       len = 0;
-      if (!ff || 0>=(len = getline(&buf, &blen, ff))) {
+      if (!ff || 0>=(len = getdelim(&buf, &blen, FLAG(z) ? 0 : '\n', ff))) {
         if (ff && ff!=stdin) fclose(ff);
         if (seq) return;
         fps[i] = 0;
@@ -97,13 +97,13 @@ static void paste_files(void)
       }
 
       if (0<len) {
-        fwrite(buf, len-(buf[len-1]=='\n'), 1, stdout);
+        fwrite(buf, len-(buf[len-1]==(FLAG(z) ? 0 : '\n')), 1, stdout);
         free(buf);
       }
     }
 
     // Only need a newline if we output something
-    if (any) xputc('\n');
+    if (any) xputc(FLAG(z) ? 0 : '\n');
     else break;
   }
 }
@@ -112,11 +112,13 @@ static void do_paste(int fd, char *name)
 {
   FILE **fps = (void *)toybuf;
 
+  // (dialectsh: a file that cannot be opened ends it, as GNU)
+  if (fd < 0) perror_exit("%s", name);
   if (!(fps[TT.files++] = (fd ? fdopen(fd, "r") : stdin))) perror_exit(0);
   if (TT.files >= sizeof(toybuf)/sizeof(FILE *)) perror_exit("tilt");
   if (FLAG(s)) {
     paste_files();
-    xputc('\n');
+    xputc(FLAG(z) ? 0 : '\n');
     TT.files = 0;
   }
 }

@@ -157,6 +157,8 @@ struct sedcmd {
   // (dialectsh: GNU addresses: first~step, addr,~N and 0,/re/)
   long step, endmul;
   char stepped, zero, no_restart;
+  // (dialectsh: the line length of "l N", plus one; 0 when not given)
+  int lwidth;
   unsigned sflags; // s///flag bits, see SFLAG macros below
   char c; // action
 };
@@ -169,6 +171,10 @@ struct sedcmd {
 #define SFLAG_R 32
 #define SFLAG_S 64
 #define SFLAG_H 128
+// (dialectsh: GNU's M flag, ^ and $ at each newline; the occurrence count
+// is kept above it)
+#define SFLAG_M 256
+#define SFLAG_N 9
 
 // dialectsh: the -i copy being written, removed when a write to it fails
 static char *sed_tmp;
@@ -377,6 +383,12 @@ static int sed_read(struct sed_input *in, int peek)
     // Use getdelim at EOF too so a read error still cancels an edit.
     TT.nextlen = getdelim(&TT.nextline, &cap, TT.delim, in->fp);
     if (TT.nextlen > 0) return 1;
+    // dialectsh: a read that fails (a directory, EIO) ends sed at once with
+    // status 4, as GNU sed's "read error on FILE"
+    if (TT.nextlen < 0 && (errno = vp_rderror()) && !FLAG(i)) {
+      toys.exitval = 4;
+      perror_exit("read error on %s", in->name ? in->name : "-");
+    }
     free(TT.nextline);
     TT.nextline = 0;
     if (fileno(in->fp)) fclose(in->fp);
@@ -572,30 +584,35 @@ static void sed_line(struct sed_input *in)
         emit(str, strlen(str), 1);
       }
     } else if (c=='l') {
-      int i, x, off;
+      // dialectsh: GNU's l: lines of at most N-1 characters and a backslash,
+      // an escape never split; N from "l N", else --line-length, else COLS
+      // less one, else 70; 0 does not wrap
+      char *buf = xmalloc(4*len+3), *cols = getenv("COLS");
+      long width = 70, i, off = 0, out = 0, w;
 
-      if (!TT.xx) {
-        terminal_size(&TT.xx, 0);
-        if (!TT.xx) TT.xx = 80;
-        if (TT.xx > sizeof(toybuf)-10) TT.xx = sizeof(toybuf)-10;
-        if (TT.xx > 4) TT.xx -= 4;
-      }
+      if (command->lwidth) width = command->lwidth-1;
+      else if (FLAG(line_length)) width = TT.line_length;
+      else if (cols && atol(cols) > 1) width = atol(cols)-1;
+      for (i = 0; i<len; i++) {
+        char esc[5];
+        int x = stridx("\\\a\b\f\r\t\v\n", line[i]);
 
-      for (i = off = 0; i<len; i++) {
-        if (off >= TT.xx) {
-          toybuf[off++] = '\\';
-          emit(toybuf, off, 1);
-          off = 0;
+        if (x != -1) sprintf(esc, "\\%c", "\\abfrtvn"[x]);
+        else if (line[i] >= ' ' && (unsigned char)line[i]<127) sprintf(esc, "%c", line[i]);
+        else sprintf(esc, "\\%03o", (unsigned char)line[i]);
+        w = strlen(esc);
+        if (width > 0 && out+w > width-1) {
+          buf[off++] = '\\';
+          if (emit(buf, off, 1)) break;
+          off = out = 0;
         }
-        x = stridx("\\\a\b\f\r\t\v\n", line[i]);
-        if (x != -1) {
-          toybuf[off++] = '\\';
-          toybuf[off++] = "\\abfrtvn"[x];
-        } else if (line[i] >= ' ') toybuf[off++] = line[i];
-        else off += sprintf(toybuf+off, "\\%03o", line[i]);
+        memcpy(buf+off, esc, w);
+        off += w;
+        out += w;
       }
-      toybuf[off++] = '$';
-      emit(toybuf, off, 1);
+      buf[off++] = '$';
+      emit(buf, off, 1);
+      free(buf);
     } else if (c=='n') {
       // The +1 forces restart processing even when next is null
       TT.restart = (void *)(((unsigned long)command->next)+1);
@@ -664,7 +681,7 @@ static void sed_line(struct sed_input *in)
 
         // If we're replacing only a specific match, skip if this isn't it
         // (dialectsh: with g, the Nth match and every later one, as GNU)
-        off = command->sflags>>8;
+        off = command->sflags>>SFLAG_N;
         if (off && ++count < off) {
           l2used += match[0].rm_eo;
           rline += match[0].rm_eo;
@@ -1131,7 +1148,8 @@ static void parse_pattern(char **pline, long len)
           char *s = line;
 
           // 0 is only the start of 0,/re/
-          if (*s++ != ',' || (*s != '/' && *s != '\\')) goto error;
+          if (*s++ != ',' || (*s != '/' && *s != '\\'))
+            script_error(line-*pline+!!*line, "invalid usage of line address 0");
           command->zero = 1;
         }
       }
@@ -1142,32 +1160,43 @@ static void parse_pattern(char **pline, long len)
         char *s = line;
 
         if (!(s = unescape_delimited_string(&line, 0, &command->rmatch[i])))
-          goto error;
+          script_error(len, "unterminated address regex");
         if (!*s && !command->rmatch[i]) command->rmatch[i] = -1;
         else if (*s) {
-          xregcomp((void *)reg, s, REG_EXTENDED*FLAG(r));
+          int flags = REG_EXTENDED*FLAG(r);
+
+          // (dialectsh: GNU's /re/I and /re/M)
+          for (; !FLAG(posix) && (*line == 'I' || *line == 'M'); line++)
+            flags |= *line == 'I' ? REG_ICASE : REG_NEWLINE;
+          sed_regcomp((void *)reg, s, flags, line-*pline);
           command->rmatch[i] = reg-toybuf;
           reg += sizeof(regex_t);
         }
         free(s);
-      } else if (i || *line == ',') goto error;
+      } else if (i || *line == ',')
+        script_error(line-*pline+(*line == ','), "unexpected `,'");
       else break;
     }
 
     if (command->zero && !command->rmatch[1]) goto error;
     while (isspace(*line)) line++;
-    if (!*line) break;
+    // (dialectsh: GNU sed's messages and positions for a bad command)
+    if (!*line) script_error(line-*pline, "missing command");
 
     if (*line == '!') {
       command->not = 1;
       line++;
     }
     while (isspace(*line)) line++;
-    if (!*line) break;
+    if (!*line) script_error(line-*pline, "missing command");
 
     c = command->c = *(line++);
-    if (strchr("}:", c) && i) break;
-    if (strchr("aiqQr=", c) && i>1) break;
+    if (c == '}' && i && !TT.nextlen) script_error(line-*pline, "unexpected `}'");
+    if (c == '}' && i) script_error(line-*pline, "`}' doesn't want any addresses");
+    if (c == ':' && i) script_error(line-*pline, ": doesn't want any addresses");
+    // (GNU: a, i, r and = take two addresses too)
+    if (strchr("qQ", c) && i>1)
+      script_error(line-*pline, "command only uses one address");
 
     // Allocate memory and copy out of toybuf now that we know how big it is
     command = xmemdup(toybuf, reg-toybuf);
@@ -1176,7 +1205,7 @@ static void parse_pattern(char **pline, long len)
     // Parse arguments by command type
     if (c == '{') TT.nextlen++;
     else if (c == '}') {
-      if (!TT.nextlen--) break;
+      if (!TT.nextlen--) script_error(line-*pline, "unexpected `}'");
     } else if (c == 's') {
       char *end, delim = 0;
       int flags;
@@ -1233,30 +1262,39 @@ resume_s:
 
         if (FLAG(tarxform) && (isspace(*line) || strchr("#pIw", *line))) goto error;
         if (isspace(*line) && *line != '\n') continue;
-        if (0 <= (l = stridx("igpx", *line))) command->sflags |= 1<<l;
+        if (0 <= (l = stridx("igpx", *line))) {
+          if ((l == 1 || l == 2) && (command->sflags & 1<<l))
+            script_error(line-*pline+1, xmprintf("multiple `%c' options to `s' command", *line));
+          command->sflags |= 1<<l;
+        }
         else if (*line == 'I') command->sflags |= 1<<0;
+        else if (!FLAG(posix) && (*line == 'M' || *line == 'm')) command->sflags |= SFLAG_M;
         else if (FLAG(tarxform) && 0 <= (l = stridx("RSH", *line)))
           command->sflags |= SFLAG_R<<l;
         // Given that the default is rsh all enabled... why do these exist?
         else if (FLAG(tarxform) && 0 <= (l = stridx("rsh", *line)))
           command->sflags &= ~(SFLAG_R<<l);
         // (dialectsh: occurrence 0 is an error, as GNU)
-        else if (!(command->sflags>>8) && *line == '0')
-          error_exit("s///0: the occurrence number starts at 1");
-        else if (!(command->sflags>>8) && isdigit(*line) && 0<(l = strtol(line, &line, 10))) {
-          command->sflags |= l << 8;
+        else if (!(command->sflags>>SFLAG_N) && *line == '0')
+          script_error(line-*pline+1, "number option to `s' command may not be zero");
+        else if ((command->sflags>>SFLAG_N) && isdigit(*line))
+          script_error(line-*pline+1, "multiple number options to `s' command");
+        else if (!(command->sflags>>SFLAG_N) && isdigit(*line) && 0<(l = strtol(line, &line, 10))) {
+          command->sflags |= l << SFLAG_N;
           line--;
         } else break;
       }
       flags = (FLAG(r) || (command->sflags & SFLAG_x)) ? REG_EXTENDED : 0;
       if (command->sflags & SFLAG_i) flags |= REG_ICASE;
+      if (command->sflags & SFLAG_M) flags |= REG_NEWLINE;
 
       // We deferred actually parsing the regex until we had the s///i flag
       // allocating the space was done by extend_string() above
       if (!*TT.remember && (!FLAG(tarxform) || command->arg1==NUL_PATTERN)) {
         if (command->arg1 != NUL_PATTERN) command->arg1 = 0;
       } else {
-        xregcomp((void *)(command->arg1+(char *)command), TT.remember, flags);
+        sed_regcomp((void *)(command->arg1+(char *)command), TT.remember, flags,
+          line-*pline);
         if (FLAG(tarxform) && *TT.remember && TT.remember[strlen(TT.remember)-1]=='/')
           command->sflags |= SFLAG_slash;
       }
@@ -1273,7 +1311,8 @@ resume_s:
             // has slots for the full match and groups one through nine.
             if (FLAG(tarxform) && isdigit(p[1]))
               error_exit("use single-digit transform backreferences");
-            if (*p-'0'>re->re_nsub) error_exit("no s//\\%c/", *p);
+            if (*p-'0'>re->re_nsub) script_error(line-*pline,
+              xmprintf("invalid reference \\%c on `s' command's RHS", *p));
           }
         }
       }
@@ -1296,7 +1335,7 @@ writenow:
       while (isspace(*line) && *line != '\n') line++;
       for (cc = line; *cc && *cc != '\n'; cc++)
         if (*cc == '\\' && cc[1] == ';') break;
-      if (cc == line) goto error;
+      if (cc == line) script_error(line-*pline, "missing filename in r/R/w/W commands");
 
       command->w = reg - (char *)command;
       command = xrealloc(command, command->w+(cc-line)+6);
@@ -1316,7 +1355,8 @@ writenow:
       size_t n, m, j, k;
 
       if (!(from = sed_ystring(unescape_delimited_string(&line, &delim, 0)))
-          || !(to = sed_ystring(unescape_delimited_string(&line, &delim, 0)))) goto error;
+          || !(to = sed_ystring(unescape_delimited_string(&line, &delim, 0))))
+        script_error(len, "unterminated `y' command");
       command->arg1 = reg-(char *)command;
       n = strlen(from);
       m = strlen(to);
@@ -1335,10 +1375,13 @@ writenow:
           k += p->in;
           j += p->out;
         }
-        if (k != n || j != m) goto error;
+        if (k != n || j != m) goto ylength;
         p->in = 0;
       } else {
-        if (n != m) goto error;
+        if (n != m) {
+ylength:
+          script_error(line-*pline, "strings for `y' command are different lengths");
+        }
         reg = extend_string((void *)&command, from, command->arg1, n);
         command->arg2 = reg-(char *)command;
         reg = extend_string((void *)&command, to, command->arg2, m);
@@ -1360,15 +1403,18 @@ resume_a:
       if (!(end = strcspn(line, strchr(":btTqQ", c) ? "}; \t\r\n\v\f" : "\n"))){
         // Argument's optional for btTqQ
         if (strchr("btTqQ", c)) continue;
-        else if (!command->arg1) break;
+        else if (!command->arg1) {
+          if (strchr("aci", c))
+            script_error(line-*pline, "expected \\ after `a', `c' or `i'");
+          if (c == ':') script_error(line-*pline, "\":\" lacks a label");
+          script_error(line-*pline, "missing filename in r/R/w/W commands");
+        }
       }
       // Error checking: qQ can only have digits after them
       if (c=='q' || c=='Q') {
         for (i = 0; i<end && isdigit(line[i]); i++);
-        if (i != end) {
-          line += i;
-          break;
-        }
+        if (i != end)
+          script_error(line-*pline+i+1, "extra characters after command");
       }
 
       // Extend allocation to include new string. We use offsets instead of
@@ -1409,6 +1455,26 @@ resume_a:
         }
         *reg = 0;
       } else line += end;
+
+    // (dialectsh: GNU's v [VERSION] does nothing, unless it asks for a newer
+    // sed than the 4.9 this one follows)
+    } else if (c == 'v' && !FLAG(posix)) {
+      char *end;
+      long major, minor = 0;
+
+      while (isspace(*line) && *line != '\n') line++;
+      if (isdigit(*line)) {
+        major = strtol(line, &end, 10);
+        if (*end == '.') minor = strtol(end+1, &end, 10);
+        if (*end == '.') strtol(end+1, &end, 10);
+        line = end;
+        if (major > 4 || (major == 4 && minor > 9))
+          script_error(line-*pline, "expected newer version of sed");
+      }
+    // (dialectsh: GNU's l takes a line length, l 0 does not wrap)
+    } else if (c == 'l' && !FLAG(posix)) {
+      while (isspace(*line) && *line != '\n') line++;
+      if (isdigit(*line)) command->lwidth = 1+strtol(line, &line, 10);
 
     // Commands that take no arguments
     } else if (!strchr("dDgGhHlnNpPx=", c)) break;
@@ -1483,7 +1549,7 @@ void sed_main(void)
   }
   parse_pattern(0, 0);
   dlist_terminate(TT.pattern);
-  if (TT.nextlen) error_exit("no }");
+  if (TT.nextlen) error_exit("-e expression #1, char 0: unmatched `{'");
 
   // Resolve even unreachable branches before editing the first file.
   for (cmd = (void *)TT.pattern; cmd; cmd = cmd->next) {

@@ -1,0 +1,9 @@
+class_method class method Parent
+data data Parent
+method method Child
+prop property Parent
+static static method Parent
+dynamic data Meta
+virtual data Meta
+dynamic data Virtual
+AttributeError

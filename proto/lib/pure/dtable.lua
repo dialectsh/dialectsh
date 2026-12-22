@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: MIT
 -- dtable.lua: the dialectsh script adapter of the table store (spec/16 §15; spec/05 "Tables and table streams"). MIT
--- Pure: lib/rt/dshcore.lua loads it on first use (M.ext("dtable")), in the script's own state at level 3 too. The
+-- Pure: lib/rt/dshcore.lua loads it on first use (M.ext("dtable")). The
 -- store, the pull protocol, the operators and the codecs are lib/pure/tstore.lua and its parts (M.purelib); this file
 -- is what a dsh script sees of them:
 --   Table      the store's Table itself (tstore's TABLE), registered here; read any number of times
@@ -14,8 +14,7 @@ local pack, unpack = table.pack, table.unpack
 -- a Row crosses a strand as its chunk and index, rebuilt with this metatable there (D13): registered when the module
 -- loads, so a state that only receives one (vp.xtype's loader, R.pure("dtable")) knows it
 local ROW = {__name = "Row", __ext = "dtable"}
-local vp = rawget(_G, "vp")
-if vp and vp.xtype then vp.xtype(ROW, "dtable.Row") end
+vp.xtype(ROW, "dtable.Row")
 return function(M)
   local fail, kind, str, isint, newlist, newmap, put = M.fail, M.kind, M.str, M.isint, M.newlist, M.newmap, M.put
   local D = M.D
@@ -35,8 +34,6 @@ return function(M)
     end
   end
   local P, O = T.stream, T.ops
-  -- level 3: no vp, so no vp.MISSING; the script's state gets a value of its own for a cell a row does not have
-  if S.MISSING == nil then S.setmissing(M.MISSING or setmetatable({}, {__name = "missing"})) end
   local MISSING = S.MISSING
   local TABLE, STREAM = S.TABLE, P.STREAM
   local function istable(x) return getmetatable(x) == TABLE end
@@ -267,21 +264,6 @@ return function(M)
   -- narrows the plain kinds, and with TAGTY datetime and bytes too
   local TAGTY = {date = "datetime", bin = "bytes", fs = "filesize", dur = "duration"}
   local function collect(st, narrow) return (P.collect(st, narrow, TAGTY)) end
-  -- level 3 (no vp here): a dropped stream is closed at the next table operation, not in its finalizer, where a call
-  -- across the bridge must not run; the script's end closes the rest (its owned tokens)
-  local PEND = {}
-  local function flush() if #PEND > 0 then local p = PEND PEND = {} for _, c in ipairs(p) do c:close() end end end
-  if not vp then STREAM.__gc = function(s) PEND[#PEND + 1] = s.closer end end
-  -- a stream whose rows are behind the bridge (level 3: a handle of lib/rt/dsh3.lua): pull(h, want) -> rows or nil
-  local function remote(h, cols, types, pull, close)
-    local s = S.schema(cols, types)
-    local over = false
-    return P.new(s, function(want)
-      if over then return nil end
-      local rows = pull(h, want)
-      if rows == nil then over = true return nil end
-      return S.mkchunk(s, rows, rows.n or #rows) end,
-      function() if not over then over = true end local hh = h h = nil if hh then close(hh) end end) end
 
   -- ownership (spec/05 "Ownership"): a stream over a source with a close is owned by the script through a token that
   -- holds its closer, never the stream, so a dropped stream is collected (its __gc closes it) and the drain at the
@@ -385,7 +367,6 @@ return function(M)
   -- reading streams and tables -----------------------------------------------------------------------------------
   -- the stream an operation reads: a Table gives a fresh one (nothing to close); a TableStream is taken (read once)
   local function take(x, what)
-    flush()
     if istable(x) then return P.of(x) end
     if x.used then fail("a TableStream is read once, and this one was read already (by " .. x.used .. "); keep its rows with toTable() to read them again") end
     x.used = what
@@ -988,7 +969,7 @@ return function(M)
   function M2.toCsv(x, ...) return textof(x, "csv", "toCsv", ...) end
   function M2.toTsv(x, ...) return textof(x, "tsv", "toTsv", ...) end
   function M2.toJsonLines(x, ...) return textof(x, "jsonl", "toJsonLines", ...) end
-  -- written through useWriter's path: atomic, the write budget, the policy's open event (lib/pure/dfile.lua)
+  -- written through useWriter's path: atomic, the policy's open event (lib/pure/dfile.lua)
   local function writefile(x, kind, what, f, ...)
     local o = opts(what, 0, ...)
     local ef = M.ext("dfile")
@@ -1065,36 +1046,15 @@ return function(M)
 
   -- conversions and SQLite (spec/16 §15.8) -------------------------------------------------------------------------
   -- toSqlite(db, name, ifExists = "fail" | "replace" | "append") and the tables of sql(a = t) { }: the host's sink
-  -- (lib/rt/tsrc.lua: one transaction, one prepared statement, the declared types), fed canonical cells in calls of at
-  -- most 256 rows, 64 KiB and 100,000 nodes (the level-3 bridge's bounds)
-  local function nodes(v) if type(v) ~= "table" then return 1 end local n = 1
-    if v.t == "rec" then
-      for _, k in ipairs(v.k) do
-        n = n + 1 + nodes(v.v[k])
-      end
-    elseif v.t == "list" then
-      for i = 1, v.n do
-        n = n + nodes(v[i])
-      end
-    else
-      n = n + 3
-    end
-    return n end
+  -- (lib/rt/tsrc.lua: one transaction, one prepared statement, the declared types), fed canonical cells, a chunk of the
+  -- stream in a call
   local function sink(x, h, what)
     local st = take(x, what)
     local s = st.schema
     local ok, e = pcall(function()
       while true do
         local c = st.nx(256) if c == nil then break end
-        local batch, by, nd = {}, 0, 0
-        for i = 1, c.n do
-          local r = c[i]
-          local rb, rn = 0, 1
-          for j = 1, s.n do local v = r[j] rb = rb + S.cellbytes(v) if type(v) == "table" then rn = rn + nodes(v) else rn = rn + 1 end end
-          if #batch > 0 and (by + rb > 65536 or nd + rn > 100000) then M.hostsqlsink("add", h, batch) batch, by, nd = {}, 0, 0 end
-          batch[#batch + 1] = r by = by + rb nd = nd + rn
-        end
-        if #batch > 0 then M.hostsqlsink("add", h, batch) end
+        M.hostsqlsink("add", h, table.move(c, 1, c.n, 1, {}))
       end end)
     local ce = st.cl()
     if not ok then return false, e end
@@ -1398,7 +1358,7 @@ return function(M)
     return collect(streamof(rd, cl, kindn, o, what)) end
 
   -- Table.ls, Table.walk, Table.ps: the sources of lib/rt/tsrc.lua (T2), through the host (M.hosttsrc: the policy's
-  -- look and exec events, the held directories; at level 3 a stream handle)
+  -- look and exec events, the held directories)
   local function tsrc(kindn, what, ...)
     local o0, _, n, a = opts(what, kindn == "ps" and 0 or 1, ...)
     local o = {}
@@ -1417,7 +1377,6 @@ return function(M)
       local t = o0.type
       if t ~= nil and t ~= "file" and t ~= "dir" then fail("Table.walk: type is \"file\" or \"dir\", not " .. str(t)) end
       o.maxDepth, o.type = d, t end
-    flush()
     local st = M.hosttsrc(kindn, o)
     if st.closer and st.closer.cl then return own(st) end
     return st end
@@ -1478,8 +1437,7 @@ return function(M)
       return isstream(x)
     end return isrow(x)
   end,
-    FILEM = FILEM, SEQM = SEQM, envtable = envtable, sqlresult = guard(sqlresult), textdate = textdate, remote = remote, flush = flush,
-        collect = collect, load = guard(load), guard = guard,
+    FILEM = FILEM, SEQM = SEQM, envtable = envtable, sqlresult = guard(sqlresult), textdate = textdate, collect = collect, load = guard(load), guard = guard,
     fromcell = fromcell, tocell = tocell, totyped = totyped, ROW = ROW, istable = istable, isstream = isstream, take = take,
     sqlopen = function(t) return t.schema end}
 end

@@ -50,7 +50,7 @@ local function parse(a)
       return nil
     end o.sig=signum(v)
     if not o.sig then
-      return nil,"invalid signal"
+      return nil,"'"..v.."': invalid signal"
     end
   elseif x:sub(1,2)=="-k" or x:sub(1,12)=="--kill-after" then
     local v=val(x,"-k","--kill-after") o.kill=dur(v)
@@ -78,6 +78,10 @@ return {accepts=function(a) local o,why=parse(a) return o~=nil or why~=nil end,
     end
     local kind=R.resolve(S,o.cmd[1],"util")
     if not kind then vp.write(2,"timeout: failed to run command "..R.lquote(S,o.cmd[1])..": No such file or directory\n") return 127 end
+    -- a path to a file that cannot be run, in GNU's words (status 126)
+    if o.cmd[1]:find("/",1,true) and vp.access(o.cmd[1],"f") and not vp.access(o.cmd[1],"x") then
+      vp.write(2,"timeout: failed to run command "..R.lquote(S,o.cmd[1])..": Permission denied\n") return 126
+    end
     -- Only env and nice forward the marked argument list in this private worker.
     -- It waits for the final command to report its status after the signal.
     local name=o.cmd[1]

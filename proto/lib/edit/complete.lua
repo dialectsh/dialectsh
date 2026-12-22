@@ -144,6 +144,35 @@ local function refs(cwd, kinds)
   for l in (readall(g .. "/packed-refs", 4 << 20) or ""):gmatch("[^\n]+") do local r = l:match("^%x+ (refs/.+)$") if r then add(r) end end
   return o end
 
+local function processes()
+  local o = {}
+  local uid = (readall("/proc/self/status") or ""):match("Uid:%s*(%d+)")
+  if not uid then return o end
+  for _, e in ipairs(fs.readdir("/proc") or {}) do
+    local pid = e[1]
+    if pid:find("^%d+$") then
+      local base = "/proc/" .. pid
+      local st = readall(base .. "/status") or ""
+      if st:match("Uid:%s*(%d+)") == uid then
+        local c = readall(base .. "/cmdline", 4096) or ""
+        if not c:find("[^%c%s]") then c = readall(base .. "/comm", 256) or "" end
+        local desc = c:gsub("%c", " "):gsub("%s+$", "")
+        if desc ~= "" then
+          -- starttime is field 22, counting pid and the parenthesized command.
+          local stat = readall(base .. "/stat") or ""
+          local fields = {}
+          for v in (stat:match("^%d+ %(.+%) (.*)$") or ""):gmatch("%S+") do fields[#fields + 1] = v end
+          o[#o + 1] = {text = pid, kind = "pid", desc = desc, described = true, keep = true, started = tonumber(fields[20]) or 0}
+        end
+      end
+    end
+  end
+  table.sort(o, function(a, b)
+    return a.started > b.started or a.started == b.started and tonumber(a.text) > tonumber(b.text)
+  end)
+  return o
+end
+
 -- argument kinds -> items
 local SIG = {"HUP", "INT", "QUIT", "KILL", "TERM", "USR1", "USR2", "STOP", "CONT", "CHLD", "PIPE", "ALRM", "WINCH", "EXIT"}
 function M.kind(k, ctx, env)
@@ -154,6 +183,8 @@ function M.kind(k, ctx, env)
 elseif k == "git.ref" then
   local o = refs(env.cwd, {{"heads", "branch"}, {"tags", "tag"}, {"remotes", "remote branch"}})
   for _, x in ipairs((M.paths(ctx.prefix, "file", env.home))) do
+    -- Branches can contain slashes, so the filter compares the whole prefix for both kinds.
+    x.match = x.text
     o[#o + 1] = x
   end
   return o
@@ -189,19 +220,7 @@ elseif k == "user" then
       end
     end
     return o
-elseif k == "pid" then
-  local o = {}
-  for _, e in ipairs(fs.readdir("/proc") or {}) do
-    if e[1]:find("^%d+$") then
-      local c = readall("/proc/" .. e[1] .. "/comm", 64)
-      if c then
-        o[#o + 1] = {text = e[1], desc = (c:gsub("\n", ""))}
-      end
-    end
-  end table.sort(o, function(a, b)
-    return tonumber(a.text) > tonumber(b.text)
-  end)
-  return o
+  elseif k == "pid" then return processes()
   elseif k == "make.target" then local o, seen = {}, {} for _, f in ipairs{"GNUmakefile", "makefile", "Makefile"} do local s = readall(f) if s then
       for l in s:gmatch("[^\n]+") do
         local t = l:match("^([%w_][%w_./-]*)%s*:[^=]") or l:match("^([%w_][%w_./-]*)%s*:$")

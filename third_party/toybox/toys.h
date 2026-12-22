@@ -72,7 +72,7 @@
 #include "lib/lsm.h"
 #include "lib/toyflags.h"
 
-// Get list of function prototypes for all enabled command_main() functions.
+// Get list of function declarations for all enabled command_main() functions.
 
 #define NEWTOY(name, opts, flags) void name##_main(void);
 #define OLDTOY(name, oldname, flags) void oldname##_main(void);
@@ -116,6 +116,7 @@ extern struct toy_context {
   short toycount;          // Total number of commands in this build
   char exitval;            // Value error_exit feeds to exit()
   char wasroot;            // dropped setuid
+  char *(*errquote)(char *, int); // dialectsh: a path in dirtree diagnostics (1: opening)
 
   // toy_init() should not zero past here.
   sigjmp_buf *rebound;     // siglongjmp here instead of exit when do_rebound

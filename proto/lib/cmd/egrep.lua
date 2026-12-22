@@ -1,0 +1,3 @@
+-- SPDX-License-Identifier: MIT
+local R = ...
+return {run=function(S,a) return R.luacmd.grep(S,a) end}

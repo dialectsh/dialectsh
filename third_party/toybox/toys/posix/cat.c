@@ -4,7 +4,7 @@
  *
  * See http://opengroup.org/onlinepubs/9699919799/utilities/cat.html
 
-USE_CAT(NEWTOY(cat, "n(number)b(number-nonblank)s(squeeze-blank)A(show-all)E(show-ends)T(show-tabs)uv(show-nonprinting)te", TOYFLAG_BIN))
+USE_CAT(NEWTOY(cat, "n(number)b(number-nonblank)s(squeeze-blank)A(show-all)E(show-ends)T(show-tabs)uv(show-nonprinting)te", TOYFLAG_BIN|TOYFLAG_GNUOPTS))
 
 config CAT
   bool "cat"

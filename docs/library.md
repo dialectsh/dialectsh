@@ -22,6 +22,7 @@ example was run with the 0.1 build; the output shown is what it printed.
 | --- | --- |
 | `length`, `byteLength` (properties) | characters, UTF-8 bytes |
 | `trim lowercase uppercase padStart padEnd repeat reversed split lines substring take drop` | the usual |
+| `trim("-", "_")`, `trimStart(…)`, `trimEnd(…)`; `split(sep, limit = 2)` | those characters off the ends; at most 2 pieces |
 | `substringBefore substringAfter substringAfterLast removePrefix removeSuffix` | cutting at a delimiter |
 | `contains startsWith endsWith indexOf isEmpty isBlank matches(re)` | tests |
 | `replace(old, new)`, `replaceFirst`, `toRegex()` | the pattern is text or a `re { }` regex |
@@ -34,7 +35,8 @@ example was run with the 0.1 build; the output shown is what it printed.
 sha3-224 sha3-256 sha3-384 sha3-512`. `Bytes` (`Bytes.of(…)`, `toBytes()`, `readBytes()`) has `size`, `b[i]`,
 `toText()`, `toHex()`, `toBase64()`, the hash methods, `slice(range)` and `equalsConstantTime(other)`.
 
-A regex is `re { … }` (PCRE2) with `find(s)` (a match with `value`, `start`, `end`, `groups`, or null), `findAll(s)`,
+A regex is `re { … }` (PCRE2) with `find(s)` (a match with `value`, `start`, `end`, `groups`, or null; a pattern with
+named groups, `(?<year>\d+)`, also gives `m.named.year`), `findAll(s)`,
 `matches(s)` (the whole string), `containsMatchIn(s)` (anywhere), `replace(s, to)`, `replaceFirst` and `split(s)`.
 
 ```kotlin
@@ -67,9 +69,9 @@ random source.
 
 The [tour](tour.md#collections) covers lists and maps. Main list methods: `size`, `map filter forEach any all count
 find sum sumOf max min maxBy minBy sorted sortedBy sortedDescending reversed distinct groupBy associateBy chunked
-windowed zip flatMap fold reduce joinToString take drop first last firstOrNull getOrNull add addAll remove removeAt
+windowed zip flatMap fold reduce joinToString take drop first last firstOrNull lastOrNull getOrNull add addAll remove removeAt
 contains indexOf`. Maps have `size`, `keys`, `values`, `entries`, `m[k]`, `get`, `getOrDefault`, `getOrElse`, `getOrPut`, `containsKey`,
-`put`, `remove`, `isEmpty`, `toSortedMap`, `copy`, and `forEach`, `map`, `filter`, `mapValues` and `count` with
+`put`, `putAll`, `remove`, `isEmpty`, `toSortedMap`, `copy`, and `forEach`, `map`, `filter`, `mapValues`, `mapKeys` and `count` with
 `{ k, v -> }`; with one parameter (or `it`) these get the entry `[key: k, value: v]`, also for a stored lambda. For
 `any`, `all` and `none` use `m.entries`. There are no sets: use `distinct()` or a map's keys.
 
@@ -294,7 +296,7 @@ With the arguments `-vv -j 8 --no-color a.c b.c out.tar` it prints:
 2 8 tar false [a.c, b.c] out.tar
 ```
 
-In a task script, a top-level `cli(args)` parses options before the first task name. Inside a task, `cli(args)`
+In a task script, a top-level `cli(args)` parses options before the first task name. There `--help` prints the options and then the tasks. Inside a task, `cli(args)`
 parses the values shared by the tasks, including `name=value` words that name no task and everything after
 the first `--`. For example, with `build -- main.c` it receives just `main.c`. The script's `args` still holds
 the full list. A separate list passed to `cli` is parsed as supplied inside a task.
@@ -319,7 +321,7 @@ Tasks take turns in one thread: a task runs until it waits (a command, a request
   `run { … }` command inheriting a seekable input gets the remaining bytes. A loop over a pipe can buffer
   bytes for later script reads. Use `stdin.readLine()` to read a header before passing a pipe to a command.
   `stdin.text()` reads the rest and `stdin.isTty()` tests for a terminal.
-- `exit(n)` ends the script; `onExit { … }` runs at its end, also after a signal it can catch, within a cleanup budget of five seconds (not at untrusted level 3).
+- `exit(n)` ends the script; `onExit { … }` runs at its end, also after a signal it can catch, within a cleanup budget of five seconds.
 
 ## Blocks
 

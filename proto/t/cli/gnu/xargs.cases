@@ -1,0 +1,107 @@
+# findutils 4.11 words a command that cannot run as "failed to run command 'CMD'" (t/bash/run.sh compares with it)
+#= xargs: nosuchcmd: No such file or directory => xargs: failed to run command 'nosuchcmd': No such file or directory
+#= xargs: ./sub: Permission denied => xargs: failed to run command './sub': Permission denied
+#= xargs: ./words: Permission denied => xargs: failed to run command './words': Permission denied
+#= xargs: unmatched single quote; by default quotes are special to xargs unless you use the -0 option => xargs: unmatched single quote (quotes group words here; -0 or -d reads them as plain characters)
+#= xargs: unmatched double quote; by default quotes are special to xargs unless you use the -0 option => xargs: unmatched double quote (quotes group words here; -0 or -d reads them as plain characters)
+#= xargs: warning: options --max-args and --replace/-I/-i are mutually exclusive, ignoring previous --max-args value => xargs: warning: -I replaces one input line at a time, so the earlier -n is dropped
+#= xargs: warning: options --max-lines and --max-args/-n are mutually exclusive, ignoring previous --max-lines value => xargs: warning: -L and -n are mutually exclusive, the earlier --max-lines is dropped
+#= xargs: Invalid input delimiter specification ab: the delimiter must be either a single character or an escape sequence starting with \. => xargs: invalid input delimiter ab: give one character or a backslash escape
+# SPDX-License-Identifier: MIT
+# xargs against GNU findutils 4.10 (t/cli/gnuref.py)
+xargs < words
+xargs echo < words
+printf 'a b\nc\n' | xargs
+printf 'a\nb\nc\nd\ne\n' | xargs -n 2
+printf 'a\nb\nc\nd\ne\n' | xargs -n 2 echo X
+printf 'a b c\nd e\nf\n' | xargs -L 1 echo X
+printf 'a b c\nd e \nf\n' | xargs -L 1 echo X
+printf 'a b c\nd e\nf\n' | xargs -L 2 echo X
+printf 'a b c\nd e\nf\n' | xargs --max-lines=2 echo X
+printf 'a b c\nd e\nf\n' | xargs -l echo X
+printf 'a\nb c\n' | xargs -I{} echo [{}]
+printf 'a\nb c\n' | xargs -I % echo % and %
+printf '  lead\nx\n' | xargs -I{} echo [{}]
+printf 'a\nb\n' | xargs -i echo [{}]
+printf 'a\nb\n' | xargs -iXX echo [XX]
+printf 'a\nb\n' | xargs --replace echo [{}]
+xargs -0 echo < nul0
+xargs -0 -n 1 echo < nul0
+xargs --null printf '<%s>\n' < nul0
+printf 'a:b:c' | xargs -d: echo
+printf 'a:b:c:' | xargs -d: -n1 echo
+printf 'a\tb\n' | xargs -d '\t' echo
+printf 'a\nb\n' | xargs -d '\n' printf '<%s>\n'
+printf 'a\\nb' | xargs -d '\\' echo
+printf 'a\0b\0' | xargs -d '\0' echo
+printf 'a\x41b' | xargs -d '\x41' echo
+printf 'a1b' | xargs -d '\061' echo
+printf 'a\nb\n' | xargs -d 'ab' echo; echo rc=$?
+xargs -r echo X < empty
+xargs echo X < empty
+xargs --no-run-if-empty echo X < empty
+printf '\n\n' | xargs echo X
+printf '\n\n' | xargs -r echo X
+printf 'a b\n' | xargs -t echo
+printf 'a b\n' | xargs -t -n1 echo
+printf "a 'b c' \"d e\" f\\\\ g\n" | xargs printf '<%s>\n'
+printf "a 'b c\n" | xargs echo; echo rc=$?
+printf 'a "b c\n' | xargs echo; echo rc=$?
+printf 'a\\' | xargs echo; echo rc=$?
+printf 'a b EOF c d\n' | xargs -E EOF echo
+printf 'a b EOF c d\n' | xargs -eEOF echo
+printf 'a b EOF c d\n' | xargs -e echo
+xargs -E EOF echo < words
+xargs -E '' echo < words
+printf 'a\n' | xargs sh -c 'exit 3'; echo rc=$?
+printf 'a\n' | xargs sh -c 'exit 255'; echo rc=$?
+printf 'a\nb\n' | xargs -n1 sh -c 'exit 255'; echo rc=$?
+printf 'a\n' | xargs sh -c 'kill -9 $$'; echo rc=$?
+printf 'a\n' | xargs nosuchcmd; echo rc=$?
+printf 'a\n' | xargs ./sub; echo rc=$?
+printf 'a\n' | xargs ./words; echo rc=$?
+printf 'a\nb\n' | xargs -n1 false; echo rc=$?
+printf 'a\nb\n' | xargs false; echo rc=$?
+printf 'a\n' | xargs -n 0 echo; echo rc=$?
+printf 'a\n' | xargs -n x echo; echo rc=$?
+printf 'a\n' | xargs -L 0 echo; echo rc=$?
+printf 'a\n' | xargs -P x echo; echo rc=$?
+printf 'a\n' | xargs -s 5 echo; echo rc=$?
+printf 'aaaaaaaaaa bbbbbbbbbb cccccccccc\n' | xargs -s 30 echo; echo rc=$?
+printf 'aaaaaaaaaa bbbbbbbbbb cccccccccc\n' | xargs -s 18 echo; echo rc=$?
+printf 'a b c d\n' | xargs -x -s 12 -n 3 echo; echo rc=$?
+# GNU warns about -s 0 and then fails on the size; ours fails on the size
+~printf 'a\n' | xargs -s 0 echo; echo rc=$?
+# an option ours lacks goes to the external xargs (or the fallback message)
+~printf 'a\n' | xargs --bogus echo; echo rc=$?
+~printf 'a\n' | xargs -Q echo; echo rc=$?
+seq 1 20 | xargs -P 4 -n 1 echo | sort -n
+seq 1 6 | xargs -P 2 -n 2 sh -c 'echo $#' sh | sort
+seq 1 6 | xargs -P0 -n 1 echo | sort -n
+printf 'a\n' | xargs -P 2 sh -c 'exit 7'; echo rc=$?
+# not built in: -p, -o/--open-tty, --version
+~printf 'a\nb\n' | xargs -p echo </dev/null; echo rc=$?
+xargs -a words echo
+xargs --arg-file=words -n 3 echo
+xargs -a nosuch echo; echo rc=$?
+printf 'x\n' | xargs -a words cat
+printf 'a\n' | xargs --process-slot-var=SLOT sh -c 'echo slot=$SLOT'
+~printf 'a b\n' | xargs -n1 --open-tty true 2>/dev/null; echo rc=$?
+~xargs --version | head -1
+printf 'a\n' | xargs; echo rc=$?
+printf 'a\0b\n c\0' | xargs -0 printf '<%s>\n'
+printf 'one two\n' | xargs -I{} -n1 echo {}; echo rc=$?
+printf 'one two\n' | xargs -n1 -I{} echo {}; echo rc=$?
+printf 'one\ntwo\n' | xargs -L1 -n2 echo; echo rc=$?
+printf 'a b\n' | xargs -I{} sh -c 'echo "$1"' _ {}
+printf 'a\n' | xargs -I {} echo {}{}x{}
+printf 'é ü\n' | LC_ALL=C.UTF-8 xargs -n1 echo
+seq 1 50000 | xargs echo | wc -l
+seq 1 50000 | xargs | tail -c 20
+printf 'a b c\n' | xargs --max-args=2 echo
+printf 'a b c\n' | xargs --max-chars=20 echo
+printf 'a b c\n' | xargs --verbose echo
+printf 'a b\n' | xargs --delimiter=' ' printf '<%s>\n'
+printf 'a\n' | xargs -- echo x
+printf 'a\n' | xargs -n1 -- echo -n
+printf '%s\n' -n a | xargs echo

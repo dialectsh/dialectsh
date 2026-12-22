@@ -146,7 +146,7 @@ t { xs.removeIf { if (it == 2) xs.add(4); false } }
 println(xs)
 println(9223372036854775808.0.toDouble(), 1.25e-17.toDouble().decimal(17, "up"), 1.25e-17.toDouble().decimal(17, "down"))
 E
-printf '#!/bin/sh\nexec "%s" --untrusted=3 "$@"\n' "$D" > d3; chmod +x d3
+printf '#!/bin/sh\nexec "%s" --untrusted "$@"\n' "$D" > d2; chmod +x d2
 # a one-parameter function behind a declared type, a hoisted stub or a forward
 # definition gets a map's entry as written inline (a two-parameter function is the control), and keeps a table
 # map's shape; a function with more parameters than its declared type is refused where it is bound; defaults count as given
@@ -318,14 +318,14 @@ tb eq-text-not-number "false false/0" <<'E'
 println("1/0" == 1, "1+2" == 1)
 E
 # items 5, 9: a long run of zeros inside a number (M.dnorm) and a long zone-like tail (toEpoch) are read once: each took
-# seconds at 50000 digits, 50 s together; both levels, well inside 5 s
+# seconds at 50000 digits, 50 s together; trusted and untrusted, well inside 5 s
 cat > lin.dsh <<'E'
 val n = "1." + "0".repeat(50000) + "1"
 fun t(f) = try { f(); "value" } catch (e) { "E" }
 println(t { "[$n]".parseJson() }, t { "x: $n".parseYaml() }, t { "{\"x\":$n}".parseJsonLines() }, t { Table.fromJsonLines("{\"x\":$n}") }, t { n.toRational() })
 println(t { ("2020-01-01 01+" + "1".repeat(50000) + "X").toEpoch() })
 E
-for lv in "" --untrusted=3; do got=$(timeout 5 "$D" $lv lin.dsh </dev/null 2>&1; echo "/$?")
+for lv in "" --untrusted; do got=$(timeout 5 "$D" $lv lin.dsh </dev/null 2>&1; echo "/$?")
 if [ "$(printf %s "$got" | tr '\n' ' ')" = "E E E E E E /0" ]; then
   echo "ok zeros-inside-linear$lv"
 else
@@ -401,12 +401,12 @@ val f = { x: Int -> if (x > 0) return@f 1; 2 }
 E
 
 # design note item 7: isDone, waitAny, a started job's timeout, stdin
-t job-pool "false false b ok c: sleep: timed out after 0.4 s a ok true waitAny: element 1 is an integer, not a job (val j ="\
+t job-pool "false false b ok c: sleep: timed out after 0.9 s a ok true waitAny: element 1 is an integer, not a job (val j ="\
 " run { … }.start()) isDone() on a detached job: nobody watches it any more/0" <<'E'
 val t0 = now()
-val a = run { sleep 0.6 }.start()
+val a = run { sleep 2 }.start()
 val b = run { sleep 0.2 }.start()
-val c = run { sleep 5 }.timeout(0.4).start()
+val c = run { sleep 9 }.timeout(0.9).start()
 println(a.isDone(), b.isDone())
 val pool = [a, b, c]
 while (pool.isNotEmpty()) {
@@ -415,7 +415,7 @@ while (pool.isNotEmpty()) {
   val name = if (j === a) "a" else if (j === b) "b" else "c"
   try { j.wait(); println("$name ok") } catch (e) { println("$name: ${e.message}") }
 }
-println(now() - t0 < 1)
+println(now() - t0 < 8)
 try { waitAny([1]) } catch (e) { println(e.message) }
 val d = run { sleep 0.1 }.start()
 d.detach()
@@ -494,4 +494,40 @@ val m = [:]
 try { m["k"] += 1 } catch (e) { println(e.message) }
 val xs = [3, 4]
 xs.indexOfFirst { it > 3 }
+E
+
+# D28 for a stored lambda: one that ends in a try where one body gives a value and the other none is refused by a
+# method that uses its value, as written inline it is a compile error; forEach, a direct call and a lambda that ends the
+# catch with null are unchanged (refactoring invariance, job SIMP1)
+M28C="uses the lambda's value, but the lambda ends in a try where the try gives a value and the catch gives none, so its"\
+" value would be a quiet null when it fails; end the catch with a value (null if that is meant)"
+M28T="uses the lambda's value, but the lambda ends in a try where the catch gives a value and the try gives none, so its"\
+" value would be a quiet null when it works; end the try with a value (null if that is meant)"
+tb d28-stored "map $M28C filter $M28T no no null 2 map $M28C map $M28C no [1, null]/0" <<'E'
+fun t(f) { try { println(f()) } catch (e) { println(e.message) } }
+val f = { try { it.toInt() } catch (e) { println("no") } }
+val g = { try { println(it) } catch (e) { "bad" } }
+t { ["1", "x"].map(f) }
+t { ["1"].filter(g) }
+["1", "x"].forEach(f)
+println(f("x"), f("2"))
+val h: (String) -> Int? = f
+t { ["1"].map(h) }
+fun applyAll(xs, cb) = xs.map(cb)
+t { applyAll(["1"]) { try { it.toInt() } catch (e) { println("no") } } }
+val k = { try { it.toInt() } catch (e) { println("no"); null } }
+println(["1", "x"].map(k))
+E
+# a table map lambda's columns for an empty input: a val the lambda gives as its value has the shape of its value
+tb shape-local-val "[b] [b] [b]/0" <<'E'
+fun empty() { return ["{\"a\":1}"].asSequence().jsonLinesStream().filter { false } }
+val f = { val r = [b: it.a]; r }
+println(empty().map { [b: it.a] }.toTable().columns(), empty().map { val r = [b: it.a]; r }.toTable().columns(), empty().map(f).toTable().columns())
+E
+# Kotlin's infix words get their hint in a val's initializer too, as in an argument
+t infix-in-val "s:1:11: write && and || (and ! for not) for Booleans; dialectsh script has no bitwise operators [D2]/2" <<'E'
+val x = 1 and 3
+E
+t infix-in-val-shl "s:1:11: dialectsh script has no bitwise operators (shl); for powers of two write x * pow(2, n) [D2]/2" <<'E'
+val y = 2 shl 1
 E

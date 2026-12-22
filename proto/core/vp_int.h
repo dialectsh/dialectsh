@@ -52,6 +52,9 @@ static inline int ok(lua_State *L, int r) {
 struct tm *vp_localtm(const time_t *t, struct tm *tm);
 int vpl_wall(lua_State *L), vpl_localoff(lua_State *L), vpl_now(lua_State *L);
 int vpl_rusage(lua_State *L);
+int vpl_peakrss(lua_State *L);
+pid_t vp_waitusage(pid_t pid, int *st, long *rss);
+void vp_waitrss(long rss);
 // the locale functions of the vp module (core/vp_locale.c), registered by l_open in core/vp.c (table F)
 int vpl_strftime(lua_State *L), vpl_cfmt(lua_State *L), vpl_ldfmt(lua_State *L), vpl_radix(lua_State *L);
 int vpl_wprint(lua_State *L), vpl_coll(lua_State *L), vpl_ctype(lua_State *L), vpl_codeset(lua_State *L);
@@ -63,6 +66,8 @@ extern _Thread_local char vp_xmsg[200];
 extern char vp_missing;
 int vp_xtof(lua_State *A, int i), vp_xtset(lua_State *B, const char *n), vp_l_xtype(lua_State *L);
 void vp_xcopy(lua_State *A, int i, lua_State *B, int d);
+void vp_xtkey(lua_State *B);
+int vp_xnull(lua_State *A, int i);
 // the library (core/vp_lib.c): a release build reads only its embedded copy, under LIBROOT, a path no file can have;
 // vp_libdir is the library root (core/vp.c); vp_libget gives a file's bytes (*own: what to free), vp_libhas whether it
 // is there; vp_slurp reads a whole regular file
@@ -72,9 +77,13 @@ void vp_xcopy(lua_State *A, int i, lua_State *B, int d);
 #define LIBROOT "/dev/null/dialectsh/lib"
 const char *vp_libdir(void);
 const char *vp_libget(const char *p, size_t *n, char **own);
+const char *vp_libgetbc(const char *p, size_t *n, char **own);
+int vp_libcompile(lua_State *L, const char *p, const char *cn);
+char *vp_libbootbc(const char *p, const char *cn, size_t *n);
 int vp_libhas(const char *p);
 char *vp_slurp(const char *p, size_t *n);
 int vpl_libread(lua_State *L), vpl_libload(lua_State *L), vpl_liblist(lua_State *L), vpl_libhas(lua_State *L);
+int vpl_libdigest(lua_State *L);
 int vpl_libembedded(lua_State *L);
 // a path as the calling strand sees it: /dev/fd, /dev/std*, /proc/self/... and /proc/ID through its thread's /proc
 // entry (core/vp.c); keep: how much of the result stands for the original prefix
@@ -121,6 +130,7 @@ pid_t vp_proctid(void);
 // (core/vp.c's onpipe leaves the EPIPE to it), vp_popwclosed drops fd from the strand's internal ones
 FILE *vp_popw(int fd);
 void vp_pipew(int d), vp_popwclosed(int fd);
+int vp_shpipe(const char *cmd, int in, int out);
 // the strand code scopes that Lua's signal poll sees (core/vp_hook.c, core/vp_poll.h): hk_enter when a state starts
 // running strand code on this thread, hk_leave before it is reset or closed; hk_mine: L is the current scope's (or a
 // coroutine of it); hk_done ends a run of the hook h on L: cleared when nothing it may take is pending
@@ -145,8 +155,12 @@ int vp_crashsig(int s);
 void vp_crashtrap(int s, char m, void (*h)(int, siginfo_t *, void *));
 int vp_crashwho(void);
 int vpl_crashtag(lua_State *L), vpl_xcrash(lua_State *L);
+// vp.homedir([name]) and vp.environ() (core/vp_env.c)
+int vpl_homedir(lua_State *L), vpl_environ(lua_State *L);
 // the processes descended from the nr pids of r, not those (core/vp_proc.c); *out is malloc'd, the count returned
 int vp_descend(const pid_t *r, int nr, pid_t **out);
+// vp.execfn: the path execve was given, when it names this binary (core/vp_proc.c, table F in core/vp.c)
+int vpl_execfn(lua_State *L);
 // the byte form of plain Lua data between a strand and its process when unshare is refused (core/vp_wire.c): a Buf
 // grows as vp_bput and vp_bstr write (bad: out of memory), vp_bval writes a value at depth d; an Rd is read by vp_rget,
 // vp_rlen, vp_rint and vp_rval (bad: short or malformed). vp_bfile puts a Buf in an anonymous file (a pipe past the
@@ -160,6 +174,9 @@ typedef struct {
   const char *p, *e;
   int bad;
 } Rd;
+// a copy of A's value i, or of what r holds, pushed on B in a protected call: 0 when there is no memory for it
+int vp_xsafe(lua_State *A, int i, Rd *r, lua_State *B);
+lua_State *vp_xerrstate(const char *m);
 void vp_bput(Buf *b, const void *s, size_t n), vp_bstr(Buf *b, const char *s, size_t n);
 void vp_bval(Buf *b, lua_State *L, int i, int d);
 const void *vp_rget(Rd *r, size_t n);
@@ -212,6 +229,7 @@ int vp_vcmdline(const char *p, int fl);
 void vp_addint(int fd), vp_delint(int fd);
 // the descriptors of the vp module (core/vp_fds.c), registered by l_open in core/vp.c (table F); vp_chdir: chdir
 // through the strand's own table
+int vpl_outputlock(lua_State *L);
 int vpl_pipe(lua_State *L), vpl_save(lua_State *L), vpl_dup2(lua_State *L), vpl_hide(lua_State *L);
 int vpl_close(lua_State *L), vpl_adopt(lua_State *L), vpl_openf(lua_State *L), vpl_openrec(lua_State *L);
 int vpl_lexreal(lua_State *L), vpl_openheld(lua_State *L), vpl_inet(lua_State *L), vpl_openat(lua_State *L);
@@ -226,10 +244,10 @@ static inline void freelist(char **v) {
     free(*p);
   free(v);
 }
-// what a child gets in its environment (core/vp_env.c): vp_untenv, the trust level l as DSH_UNTRUSTED; vp_childenv,
+// what a child gets in its environment (core/vp_env.c): UNTENV, untrusted whatever the script set; vp_childenv,
 // the environment ev of a child launched from path (arguments as vp.spawn's), with the session's policy and trust for
 // our own binary; vp_policyfd, the session's sealed policy copy (core/vp.c; -1: none)
-const char *vp_untenv(int l);
+#define UNTENV "DSH_UNTRUSTED=1"
 char **vp_childenv(lua_State *L, const char **pathp, char **ev, char *fp, int *passpfdp, int *samep);
 int vpl_startonly(lua_State *L), vpl_childenv(lua_State *L);
 extern int vp_policyfd;

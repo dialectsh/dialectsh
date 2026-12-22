@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT
+// Check each NAME.gz against NAME.sha256 (a hex digest alone) in the given directory.
+val archive = File(args[0])
+var failed = 0
+File.withTempDir { scratch ->
+  for (f in archive.glob("*.gz")) {
+    val restored = scratch / f.nameWithoutExtension
+    f.gunzipTo(restored)
+    val digest = (archive / "${restored.name}.sha256").readText().trim()
+    if (restored.sha256() == digest) {
+      println("ok", restored.name)
+    } else {
+      eprintln("mismatch", restored.name)
+      failed++
+    }
+  }
+}
+if (failed > 0) exit(1)

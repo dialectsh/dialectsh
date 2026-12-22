@@ -5,7 +5,7 @@ local signature="\239\187\191"
 
 -- Keep incomplete units for the next chunk. Malformed complete units go
 -- through the ordinary decoder so error handlers see them immediately.
-local function complete(raw,name,errors)
+local function complete(P,raw,name,errors)
   if name=="utf-8" then
     local i=1
     while i<=#raw do
@@ -31,10 +31,20 @@ local function complete(raw,name,errors)
       if not start then break end
       if start==#raw then return start-1 end
       local key=raw:sub(start+1,start+1)
-      local width=({x=2,u=4,U=8})[key]
-      if width and #raw-start-1<width and raw:sub(start+2):match("^%x*$") then return start-1 end
-      if #raw-start<3 and raw:sub(start+1):match("^[0-7]+$") then return start-1 end
-      i=start+2
+      if key=="N" then
+        P.codec.acquire(true)
+        if #raw==start+1 then return start-1 end
+        if raw:sub(start+2,start+2)=="{" then
+          local finish=raw:find("}",start+3,true)
+          if not finish then return start-1 end
+          i=finish+1
+        else i=start+2 end
+      else
+        local width=({x=2,u=4,U=8})[key]
+        if width and #raw-start-1<width and raw:sub(start+2):match("^%x*$") then return start-1 end
+        if #raw-start<3 and raw:sub(start+1):match("^[0-7]+$") then return start-1 end
+        i=start+2
+      end
     end
   end
   return #raw
@@ -49,6 +59,7 @@ local function initial(name,enc)
 end
 
 local function decode(P,name,raw,errors,final,state)
+  if name=="utf-7" then return R.need("python/utf7").decode(P,raw,errors,final) end
   if cjk[name] then return R.need("python/cjk").decode(P,name,raw,errors,final,state) end
   local skip=0
   if name=="utf-8-sig" then
@@ -67,18 +78,18 @@ local function decode(P,name,raw,errors,final,state)
       if string.unpack(">I"..width,raw)==0xfeff then state=1
       elseif string.unpack("<I"..width,raw)==0xfeff then state=0
       else
-        local n=final and #raw or complete(raw,name,errors)
+        local n=final and #raw or complete(P,raw,name,errors)
         P.codec.decode(raw:sub(1,n),name,errors)
         if n==0 then return "",0,state end
         P.fail("UnicodeDecodeError",name,P.bytes(raw),0,width,"Stream does not start with BOM")
       end
       local endian=name..(state==1 and "-be" or "-le")
-      local n=final and #raw or complete(raw,endian,errors)
+      local n=final and #raw or complete(P,raw,endian,errors)
       return P.codec.decode(raw:sub(1,n),name,errors),n,state
     end
     name=name..(state==1 and "-be" or "-le")
   end
-  local n=final and #raw or complete(raw,name,errors)
+  local n=final and #raw or complete(P,raw,name,errors)
   return P.codec.decode(raw:sub(skip+1,n),name,errors),n,state
 end
 
@@ -180,7 +191,7 @@ return function(P,G)
         __module__=module,
         _buffer_encode=method(function(a)
           local input=a[2]
-          local used=P.truth(a[4]) and #input or complete(input,name,a[3])
+          local used=P.truth(a[4]) and #input or complete(P,input,name,a[3])
           local prefix=input:sub(1,used)
           return P.tuple({P.bytes(P.codec.encode(prefix,name,a[3])),P.length(prefix)})
         end)

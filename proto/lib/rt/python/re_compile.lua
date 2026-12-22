@@ -38,6 +38,7 @@ local function flags(reader,active_flags,global)
     else break end
     reader:take()
   end
+  if minus and (reader[reader.i] or ""):match("[A-Za-z]") then reader.fail("unknown flag",reader.i) end
   if minus and remove==0 then reader.fail("missing flag",reader.i) end
   if remove & CHARACTER_MODES ~= 0 then reader.fail("bad inline flags: cannot turn off flags 'a', 'u' and 'L'",reader.i) end
   if add & CHARACTER_MODES ~= 0 and not global then active_flags = active_flags & ~CHARACTER_MODES end
@@ -57,6 +58,7 @@ local function literal(reader,c)
 end
 local function class(reader,active_flags)
   local start = reader.i-1
+  if reader[reader.i]=="[" then reader.warn("nested set",reader.i-1) end
   local neg = reader:eat("^") ~= nil
   local items = {}
   local function item()
@@ -66,8 +68,14 @@ local function class(reader,active_flags)
   end
   repeat
     local i = reader.i
+    local op=reader[i]
+    if #items>0 and op==reader[i+1] then
+      local kind=({["-"]="difference",["&"]="intersection",["|"]="union",["~"]="symmetric difference"})[op]
+      if kind then reader.warn("set "..kind,i-1) end
+    end
     local a = item()
     if reader[reader.i]=="-" and reader[reader.i+1]~="]" then
+      if reader[reader.i+1]=="-" then reader.warn("set difference",reader.i-1) end
       reader:take()
       local b = item()
       if not a.lo or not b.lo or a.lo>b.lo then
@@ -158,8 +166,9 @@ local function finish(current_group,reader)
   return fragment
 end
 
-function M.compile(s,bytes,active_flags,fail,overflow)
+function M.compile(s,bytes,active_flags,fail,overflow,warn)
   local reader=C.reader(s,bytes,fail)
+  reader.warn=warn
   local pattern={groups=0,names={},index={},bytes=bytes}
   local widths,checks={},{}
   local function frame(parent,i)
@@ -175,7 +184,7 @@ function M.compile(s,bytes,active_flags,fail,overflow)
   end
   local current_group=frame()
   local function reference(id,i)
-    local open=type(id)=="string" and reader.i-1 or i-1
+    local open=type(id)=="string" and i or i-1
     if type(id)=="string" then id=pattern.index[id] or fail("unknown group name '"..id.."'",i) end
     if id>pattern.groups then fail("invalid group reference "..id,i) end
     if not widths[id] then fail("cannot refer to an open group",open) end
@@ -221,6 +230,12 @@ function M.compile(s,bytes,active_flags,fail,overflow)
         local key=reader:name(")",true)
         if type(key)=="string" then key=pattern.index[key] or fail("unknown group name '"..key.."'",i+3) end
         if key==0 then fail("bad group number",i+3) end
+        if current_group.behind_start then
+          if not widths[key] then fail("cannot refer to an open group",reader.i) end
+          if key>=current_group.behind_start then
+            fail("cannot refer to group defined in the same lookbehind subpattern",reader.i)
+          end
+        end
         child_group.cond=key
         checks[#checks+1]={key,i+3}
       elseif modes[c] or c=="-" then

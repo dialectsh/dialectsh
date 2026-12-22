@@ -223,4 +223,5 @@ function M.init(P, G)
     return open(v)
   end)
 end
+M.entry=R.need("python/gzip_command")
 return M

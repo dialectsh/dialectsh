@@ -21,6 +21,27 @@ return function(T)
   local fail = S.fail
   C.BLOCK = 65536
 
+  -- C.append(buf, rd, long) -> buf with the next blocks of rd appended, and true at the end of the input. Blocks with no
+  -- line end cannot end the line or record in buf, so they are gathered and joined once, and past S.MAXSTR bytes
+  -- long() fails before the join: a long line no longer grows buf a block at a time (a copy of buf per block, all
+  -- garbage until the collector runs), which kept two or three times the cap alive
+  -- (One block is joined with .., which makes the result at its size; table.concat's buffer can grow to twice it.)
+  function C.append(buf, rd, long)
+    if #buf > S.MAXSTR then long() end
+    local b = rd()
+    if b == nil then return buf, true end
+    if find(b, "\n", 1, true) then return buf .. b, false end
+    local parts, n, size = {buf, b}, 2, #buf + #b
+    while true do
+      b = rd()
+      if b == nil then return concat(parts, "", 1, n), true end
+      if size > S.MAXSTR then long() end
+      size = size + #b
+      n = n + 1 parts[n] = b
+      if find(b, "\n", 1, true) then return concat(parts, "", 1, n), false end
+    end
+  end
+
   -- block sources ------------------------------------------------------------------------------------------------
   function C.ofstring(s) local done = false return function() if done then return nil end done = true return s end end
   -- lines from an iterator (a Sequence of lines): each gets its newline back; many lines go in one block
@@ -72,13 +93,11 @@ return function(T)
     local rd0, bom = rd, true
     rd = function() local b = rd0() if bom and b then bom = false if sub(b, 1, 3) == "\239\187\191" then b = sub(b, 4) end end return b end
     local stop = "[" .. (sep:match("%W") and "%" .. sep or sep) .. "\n]"
+    local function long() fail("linesize", "line " .. (line + 1) .. " is longer than " .. S.MAXSTR .. " bytes") end
     local function more()
       if eof then return false end
-      local b = rd()
-      if b == nil then eof = true return true end
       if p > 1 then base = base + p - 1 buf = sub(buf, p) p = 1 end
-      if #buf > S.MAXSTR then fail("linesize", "line " .. (line + 1) .. " is longer than " .. S.MAXSTR .. " bytes") end
-      buf = buf .. b
+      buf, eof = C.append(buf, rd, long)
       return true
     end
     -- an unquoted field: dsh's readers (spec/10, as parseCsv) refuse a quote in it and a CR not followed by LF; nu's
@@ -312,6 +331,7 @@ return function(T)
   function C.jsonl(rd, cl, opts)
     opts = opts or {}
     local buf, p, eof, line = "", 1, false, 0
+    local function long() fail("linesize", "line " .. (line + 1) .. " is longer than " .. S.MAXSTR .. " bytes") end
     local function nextline()
       while true do
         local e = find(buf, "\n", p, true)
@@ -333,12 +353,8 @@ return function(T)
             return l
           end
         else
-          local b = rd()
-          if b == nil then eof = true else
-            if p > 1 then buf = sub(buf, p) p = 1 end
-            if #buf > S.MAXSTR then fail("linesize", "line " .. (line + 1) .. " is longer than " .. S.MAXSTR .. " bytes") end
-            buf = buf .. b
-          end
+          if p > 1 then buf = sub(buf, p) p = 1 end
+          buf, eof = C.append(buf, rd, long)
         end
       end
     end

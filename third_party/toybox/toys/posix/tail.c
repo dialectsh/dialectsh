@@ -4,13 +4,13 @@
  *
  * See http://opengroup.org/onlinepubs/9699919799/utilities/tail.html
 
-USE_TAIL(NEWTOY(tail, "?fFs:c(bytes)-n(lines)-[-cn][-fF]", TOYFLAG_USR|TOYFLAG_BIN|TOYFLAG_LINEBUF))
+USE_TAIL(NEWTOY(tail, "?(pid)#(retry)(follow):;q(quiet)(silent)v(verbose)z(zero-terminated)fFs(sleep-interval):c(bytes)-n(lines)-[-cn][-fF]", TOYFLAG_USR|TOYFLAG_BIN|TOYFLAG_LINEBUF|TOYFLAG_GNUOPTS))
 
 config TAIL
   bool "tail"
   default y
   help
-    usage: tail [-n|c NUMBER] [-f|F] [-s SECONDS] [FILE...]
+    usage: tail [-n|c NUMBER] [-f|F] [-s SECONDS] [--pid PID] [--retry] [FILE...]
 
     Copy last lines from files to stdout. If no files listed, copy from
     stdin. Filename "-" is a synonym for stdin.
@@ -20,6 +20,9 @@ config TAIL
     -f	Follow FILE(s) by descriptor, waiting for more data to be appended
     -F	Follow FILE(s) by filename, waiting for more data, and retrying
     -s	Used with -F, sleep SECONDS between retries (default 1)
+    --follow[=name|descriptor]  -f, or -F without retrying
+    --pid=PID  with -f or -F, stop once process PID has ended
+    --retry    keep trying to open a file that is not there
 */
 
 #define FOR_tail
@@ -27,13 +30,17 @@ config TAIL
 
 GLOBALS(
   long n, c;
-  char *s;
+  char *s, *follow;
+  long pid;
 
-  int file_no, last_fd, ss;
+  int file_no, last_fd, ss, eol;
+  // (dialectsh: following at all, by name, retrying, and by polling every -s
+  // instead of inotify: --pid, --retry and name mode need the poll)
+  int fol, byname, retry, poll, nf;
   struct xnotify *not;
   struct {
     char *path;
-    int fd;
+    int fd, had;
     struct dev_ino di;
   } *F;
 )
@@ -113,7 +120,7 @@ static int try_lseek(int fd, long bytes, long lines)
       if (!flag) flag++;
 
       // Start outputting data right after newline
-      else if (list->data[offset] == '\n' && !++lines) {
+      else if (list->data[offset] == TT.eol && !++lines) {
         offset++;
         list->data += offset;
         list->len -= offset;
@@ -131,61 +138,124 @@ static int try_lseek(int fd, long bytes, long lines)
   return 1;
 }
 
-// For -f and -F
-static void tail_continue()
+// dialectsh: a notice on stderr that leaves the exit status alone, as GNU's
+// warnings and its messages about files that come and go
+static void tail_note(char *fmt, ...)
+{
+  va_list va;
+
+  fprintf(stderr, "%s: ", toys.which->name);
+  va_start(va, fmt);
+  vfprintf(stderr, fmt, va);
+  va_end(va);
+  fputc('\n', stderr);
+}
+
+// dialectsh: copy what was appended to fd, with a header when the file
+// changes and more than one is followed
+static void tail_more(int fd, char *path)
 {
   long long pos;
-  char *path;
   struct stat sb;
-  int i = 0, fd, len;
+  int len;
 
-  for (i = 0; ; i++) {
-    if (FLAG(f)) {
-      fd = xnotify_wait(TT.not, &path);
-      // dialectsh: a file now shorter than what was read was truncated (and
-      // maybe written again, copytruncate): read it from the start, as GNU
-      if (!fstat(fd, &sb) && S_ISREG(sb.st_mode)
-          && sb.st_size < (pos = lseek(fd, 0, SEEK_CUR)) && pos > 0) {
-        fprintf(stderr, "%s: %s: file truncated\n", toys.which->name, path);
-        lseek(fd, 0, SEEK_SET);
-      }
-    } else {
-      if (i == TT.file_no) {
-        i = 0;
-        msleep(TT.ss);
-      }
+  // a file now shorter than what was read was truncated (and maybe written
+  // again, copytruncate): read it from the start, as GNU
+  if (!fstat(fd, &sb) && S_ISREG(sb.st_mode)
+      && sb.st_size < (pos = lseek(fd, 0, SEEK_CUR)) && pos > 0) {
+    fprintf(stderr, "%s: %s: file truncated\n", toys.which->name, path);
+    lseek(fd, 0, SEEK_SET);
+  }
+  while ((len = read(fd, toybuf, sizeof(toybuf)))>0) {
+    if (((toys.optc > 1 && !FLAG(q)) || FLAG(v)) && TT.last_fd != fd) {
+      TT.last_fd = fd;
+      xprintf("\n==> %s <==\n", path);
+    }
+    xwrite(1, toybuf, len);
+  }
+}
+
+// dialectsh: whether the --pid process has ended (EPERM: it is there)
+static int tail_dead(void)
+{
+  return FLAG(pid) && kill(TT.pid, 0) && errno == ESRCH;
+}
+
+// dialectsh: GNU's polling follow, for --pid, --retry and name mode: every -s
+// seconds each file is checked (by name: reopened when it was replaced or has
+// appeared) and read on; once the --pid process has ended, one last pass
+static void tail_poll(void)
+{
+  struct stat sb;
+  int i, fd, live, dead;
+  char *path;
+
+  for (;;) {
+    dead = tail_dead();
+    for (i = live = 0; i < TT.nf; i++) {
       fd = TT.F[i].fd;
       path = TT.F[i].path;
+      if (!path) continue;
+      if (TT.byname) {
+        if (stat(path, &sb)) {
+          if (fd >= 0) {
+            int e = errno;
 
-      if (stat(TT.F[i].path, &sb)) {
-        if (fd >= 0) {
-          close(fd);
-          TT.F[i].fd = -1;
-          error_msg("file inaccessible: %s\n", TT.F[i].path);
+            tail_more(fd, path);
+            tail_note("'%s' has become inaccessible: %s", path, strerror(e));
+            close(fd);
+            TT.F[i].fd = -1;
+          }
+          if (TT.retry) live++;
+          continue;
         }
-        continue;
+        if (fd < 0 || !same_dev_ino(&sb, &TT.F[i].di)) {
+          if (fd >= 0) {
+            tail_more(fd, path);
+            close(fd);
+            TT.F[i].fd = -1;
+          }
+          if ((fd = open(path, O_RDONLY|O_CLOEXEC)) < 0) {
+            if (TT.retry) live++;
+            continue;
+          }
+          tail_note("'%s' has %s;  following new file", path,
+            TT.F[i].had ? "been replaced" : "appeared");
+          TT.F[i].fd = fd;
+          TT.F[i].had = 1;
+          TT.F[i].di.dev = sb.st_dev;
+          TT.F[i].di.ino = sb.st_ino;
+        }
+      } else if (fd < 0) {
+        // by descriptor only a file missing at the start is tried again
+        if (!TT.retry || TT.F[i].had) continue;
+        live++;
+        if ((fd = open(path, O_RDONLY|O_CLOEXEC)) < 0) continue;
+        tail_note("'%s' has appeared;  following new file", path);
+        TT.F[i].fd = fd;
+        TT.F[i].had = 1;
       }
-
-      if (fd<0 || !same_dev_ino(&sb, &TT.F[i].di)) {
-        if (fd>=0) close(fd);
-        if (-1 == (TT.F[i].fd = fd = open(path, O_RDONLY))) continue;
-        error_msg("following new file: %s\n", path);
-        TT.F[i].di.dev = sb.st_dev;
-        TT.F[i].di.ino = sb.st_ino;
-      } else if (sb.st_size <= (pos = lseek(fd, 0, SEEK_CUR))) {
-        if (pos == sb.st_size) continue;
-        error_msg("file truncated: %s\n", path);
-        lseek(fd, 0, SEEK_SET);
-      }
+      live++;
+      tail_more(fd, path);
     }
-
-    while ((len = read(fd, toybuf, sizeof(toybuf)))>0) {
-      if (TT.file_no>1 && TT.last_fd != fd) {
-        TT.last_fd = fd;
-        xprintf("\n==> %s <==\n", path);
-      }
-      xwrite(1, toybuf, len);
+    if (dead) break;
+    if (!live) {
+      error_msg("no files remaining");
+      break;
     }
+    msleep(TT.ss);
+  }
+}
+
+// For -f by descriptor: inotify
+static void tail_continue()
+{
+  char *path;
+  int fd;
+
+  for (;;) {
+    fd = xnotify_wait(TT.not, &path);
+    tail_more(fd, path);
   }
 }
 
@@ -195,45 +265,61 @@ static void do_tail(int fd, char *name)
   long bytes = TT.c, lines = TT.n;
   int linepop = 1, pipe_stdin = 0;
 
-  if (FLAG(F)) {
-    if (!fd) perror_exit("no -F with '-'");
-  } else if (fd == -1) return;
-  if (FLAG(f) || FLAG(F)) {
+  if (TT.byname && !fd) perror_exit("no -F with '-'");
+  if (fd == -1) {
+    // (dialectsh: a file not there at the start is looked for again by name
+    // or with --retry)
+    if (TT.poll && (TT.byname || TT.retry)) {
+      TT.F[TT.nf].fd = -1;
+      TT.F[TT.nf++].path = name;
+    }
+    return;
+  }
+  if (TT.fol) {
     struct stat sb;
 
-    if (FLAG(f) && !fstat(fd, &sb)) {
+    if (!fstat(fd, &sb)) {
       if (S_ISDIR(sb.st_mode)) {
         if (fd) close(fd);
-        return error_msg("%s: %s", name, strerror(EISDIR));
+        return error_msg("error reading '%s': %s", name, strerror(EISDIR));
       }
       pipe_stdin = !fd && S_ISFIFO(sb.st_mode);
     }
-    if (FLAG(f) && !pipe_stdin) {
+    if (!TT.poll && !pipe_stdin) {
       if (!TT.not) TT.not = xnotify_init(toys.optc);
       xnotify_add(TT.not, fd, fd ? name : "/proc/self/fd/0");
     }
-    if (FLAG(F)) {
-      if (fd != -1) {
-        if (fstat(fd, &sb)) perror_exit("%s", name);
-        TT.F[TT.file_no].di.dev = sb.st_dev;
-        TT.F[TT.file_no].di.ino = sb.st_ino;
-      }
-      TT.F[TT.file_no].fd = fd;
-      TT.F[TT.file_no].path = name;
+    if (TT.poll && !pipe_stdin) {
+      TT.F[TT.nf].di.dev = sb.st_dev;
+      TT.F[TT.nf].di.ino = sb.st_ino;
+      TT.F[TT.nf].fd = fd;
+      TT.F[TT.nf].had = 1;
+      TT.F[TT.nf++].path = fd ? name : "standard input";
     }
   }
 
-  if (TT.file_no++) xputc('\n');
+  // (dialectsh: GNU tail names standard input this way; -q and -v as GNU's)
+  if ((toys.optc > 1 && !FLAG(q)) || FLAG(v)) {
+    if (TT.file_no) xputc('\n');
+    xprintf("==> %s <==\n", fd ? name : "'standard input'");
+  }
+  TT.file_no++;
   TT.last_fd = fd;
-  // (dialectsh: GNU tail names standard input this way)
-  if (toys.optc > 1) xprintf("==> %s <==\n", fd ? name : "'standard input'");
+
+  // (dialectsh: a directory is an error, as GNU tells it)
+  if (!TT.fol) {
+    struct stat sb;
+
+    if (!fstat(fd, &sb) && S_ISDIR(sb.st_mode))
+      return error_msg("error reading '%s': %s", name, strerror(EISDIR));
+  }
 
   // (dialectsh: a count of 0 shows nothing, as in GNU tail; -f follows on
   // from the end)
   if (TT.c ? !bytes : !lines) {
     // Drain piped stdin before waiting for other files, even at count zero.
     if (pipe_stdin) while (read(fd, toybuf, sizeof(toybuf))>0) {}
-    else if (FLAG(f) || FLAG(F)) lseek(fd, 0, SEEK_END);
+    else if (TT.fol) lseek(fd, 0, SEEK_END);
     return;
   }
 
@@ -272,7 +358,7 @@ static void do_tail(int fd, char *name)
         // works even if file doesn't end with a newline
         for (count=0; count<len; count++) {
           if (linepop) lines++;
-          linepop = try[count] == '\n';
+          linepop = try[count] == TT.eol;
 
           if (lines > 0) {
             char c;
@@ -281,7 +367,7 @@ static void do_tail(int fd, char *name)
               c = *list->data;
               if (!--(list->len)) free(dlist_pop(&list));
               else list->data++;
-            } while (c != '\n');
+            } while (c != TT.eol);
             lines--;
           }
         }
@@ -300,7 +386,7 @@ static void do_tail(int fd, char *name)
     if (len<1) break;
     while (bytes > 1 || lines > 1) {
       bytes--;
-      if (toybuf[offset++] == '\n') lines--;
+      if (toybuf[offset++] == TT.eol) lines--;
       if (offset >= len) break;
     }
     if (offset<len) xwrite(1, toybuf+offset, len-offset);
@@ -337,6 +423,7 @@ void tail_main(void)
 {
   char **args = toys.optargs;
 
+  TT.eol = FLAG(z) ? 0 : '\n';
   if (!FLAG(n) && !FLAG(c)) {
     char *arg = *args;
 
@@ -353,13 +440,40 @@ void tail_main(void)
     }
   }
 
-  if (FLAG(F)) TT.F = xzalloc(toys.optc*sizeof(*TT.F));
+  // (dialectsh: GNU's --follow[=descriptor|name], --retry and --pid; -F is
+  // --follow=name --retry)
+  TT.fol = FLAG(f) || FLAG(F) || FLAG(follow);
+  if (FLAG(follow) && TT.follow) {
+    int len = strlen(TT.follow);
+
+    if (len && !strncmp(TT.follow, "name", len)) TT.byname = 1;
+    else if (!len || strncmp(TT.follow, "descriptor", len)) {
+      fprintf(stderr, "%s: invalid argument '%s' for '--follow'\n"
+        "Valid arguments are:\n  - 'descriptor'\n  - 'name'\n"
+        "Try '%s --help' for more information.\n", toys.which->name,
+        TT.follow, toys.which->name);
+      toys.exitval = 1;
+      xexit();
+    }
+  }
+  if (FLAG(F)) TT.byname = 1;
+  TT.retry = FLAG(F) || FLAG(retry);
+  if (FLAG(retry) && !TT.fol)
+    tail_note("warning: --retry ignored; --retry is useful only when following");
+  else if (FLAG(retry) && !TT.byname)
+    tail_note("warning: --retry only effective for the initial open");
+  if (FLAG(pid) && !TT.fol)
+    tail_note("warning: PID ignored; --pid=PID is useful only when following");
+  if (!TT.fol) TT.retry = 0;
+  TT.poll = TT.fol && (TT.byname || TT.retry || FLAG(pid));
+  if (TT.poll) TT.F = xzalloc((toys.optc+1)*sizeof(*TT.F));
   TT.ss = TT.s ? xparsemillitime(TT.s) : 1000;
 
   loopfiles_rw(args,
-    O_RDONLY|WARN_ONLY|LOOPFILES_ANYWAY|O_CLOEXEC*!(FLAG(f) || FLAG(F)),
+    O_RDONLY|WARN_ONLY|LOOPFILES_ANYWAY|O_CLOEXEC*!TT.fol,
     0, do_tail);
 
   // Wait for more data when following files
-  if (TT.not || (FLAG(F) && TT.file_no)) tail_continue();
+  if (TT.poll && TT.nf) tail_poll();
+  else if (TT.not) tail_continue();
 }

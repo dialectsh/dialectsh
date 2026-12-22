@@ -5,6 +5,7 @@ function M.init(P, G)
   local H = R.need("python/stdlib")(P)
   local B,N,nativeMethod = P.builtins,P.none,P.native_method
   local read = R.need("python/json_read")(P,G,H)
+  P.json_read = read
   local escapes = {['"']='\\"',["\\"]="\\\\",["\b"]="\\b",["\f"]="\\f",["\n"]="\\n",["\r"]="\\r",["\t"]="\\t"}
   local encode_keys = {skipkeys=true,ensure_ascii=true,check_circular=true,allow_nan=true,
     sort_keys=true,indent=true,separators=true,default=true}
@@ -34,7 +35,7 @@ function M.init(P, G)
     end
     return opts
   end
-  local function write(obj,o)
+  local function write(obj,o,level)
     local indent = o.indent
     if indent == N then indent = nil end
     if indent ~= nil and type(indent) ~= "string" then indent = (" "):rep(math.max(0,P.index(indent))) end
@@ -42,6 +43,11 @@ function M.init(P, G)
     if o.separators and o.separators ~= N then comma,colon = table.unpack(H.array(o.separators)) end
     if type(comma)~="string" or type(colon)~="string" then P.fail("TypeError") end
     local function quote(s)
+      if o.encoder~=nil then
+        local text=P.payload(H.call(o.encoder,s))
+        if type(text)~="string" then P.fail("TypeError","encoder must return a string") end
+        return text
+      end
       if not s:find('["\\%z\1-\31\127-\255]') then return '"'..s..'"' end
       local parts = {'"'}
       for _,n in utf8.codes(s,true) do
@@ -70,16 +76,19 @@ function M.init(P, G)
       end
     end
     local active = {}
+    local markers=o.markers and o.markers~=N and P.payload(o.markers)
     local depth=0
     local function encode(original,pad)
       local x = P.payload(original)
       if type(x) == "string" then return quote(x) end
       local text = scalar(x)
       if text then return text end
-      if active[x] then
+      local id=markers and H.call(B.id,original)
+      if active[x] or markers and P.has(markers,id) then
         if o.check_circular == false then P.fail("RecursionError") end
         P.fail("ValueError","Circular reference detected")
       end
+      if markers then P.set(markers,id,original) end
       active[x] = true
       depth=depth+1
       if depth>1000 then P.fail("RecursionError") end
@@ -90,13 +99,19 @@ function M.init(P, G)
         local nextpad = pad .. (indent or "")
         local items = {}
         local source = x
-        if object and P.truth(o.sort_keys or false) then source = H.call(B.sorted,x) end
+        if object and x.n > 0 then
+          source = H.method(original,"items")
+          if P.truth(o.sort_keys or false) then source = H.call(B.sorted,source) end
+        end
         for k in P.iter(source) do
           if object then
-            local raw = P.payload(k)
+            local pair = P.payload(k)
+            if P.kind(pair) ~= "tuple" or pair.n ~= 2 then P.fail("ValueError","items must return 2-tuples") end
+            local keyobj,value = pair.data[1],pair.data[2]
+            local raw = P.payload(keyobj)
             local key = type(raw) == "string" and raw or scalar(raw)
-            if key then items[#items+1] = quote(key)..colon..encode(P.get(x,k),nextpad)
-            elseif not o.skipkeys then P.fail("TypeError","keys must be str, int, float, bool or None, not "..P.typeof(k).name) end
+            if key then items[#items+1] = quote(key)..colon..encode(value,nextpad)
+            elseif not o.skipkeys then P.fail("TypeError","keys must be str, int, float, bool or None, not "..P.typeof(keyobj).name) end
           else items[#items+1] = encode(k,nextpad) end
         end
         local line = indent and "\n"..nextpad or ""
@@ -104,12 +119,19 @@ function M.init(P, G)
         else text = left..line..table.concat(items,comma..line)..(indent and "\n"..pad or "")..right end
       elseif o.default and o.default ~= N then text = encode(H.call(o.default,original),pad)
       else P.fail("TypeError","Object of type "..P.typeof(original).name.." is not JSON serializable") end
+      if markers then P.pop(markers,id,N) end
       active[x] = nil
       depth=depth-1
       return text
     end
-    return encode(obj,"")
+    local pad=""
+    if level and indent and #indent>0 and level>0 then
+      if level>math.maxinteger//#indent then P.fail("OverflowError") end
+      pad=indent:rep(level)
+    end
+    return encode(obj,pad)
   end
+  P.json_write=write
   for _,encoder in ipairs({true,false}) do
     local ns,fn = {},encoder and write or read
     local cls = H.class(encoder and "JSONEncoder" or "JSONDecoder",ns)
@@ -177,6 +199,20 @@ function M.init(P, G)
   for _,name in ipairs({"encoder","decoder","scanner"}) do
     G[name]=P.import_module("json."..name,0)
   end
+  local native
+  if P.lookup(P.modules,"_json")~=N then native=P.import_module("_json",0) end
+  local function helper(module,name)
+    local fallback=P.attr(module,name)
+    local fast=native and P.attr(native,name) or N
+    P.setattr(module,"py_"..name,fallback)
+    P.setattr(module,"c_"..name,fast)
+    if fast~=N then P.setattr(module,name,fast) end
+  end
+  helper(G.encoder,"encode_basestring")
+  helper(G.encoder,"encode_basestring_ascii")
+  helper(G.decoder,"scanstring")
+  helper(G.scanner,"make_scanner")
+  P.setattr(G.encoder,"c_make_encoder",native and P.attr(native,"make_encoder") or N)
   P.setattr(G.encoder,"JSONEncoder",G.JSONEncoder)
   P.setattr(G.decoder,"JSONDecoder",G.JSONDecoder)
   P.setattr(G.decoder,"JSONDecodeError",G.JSONDecodeError)

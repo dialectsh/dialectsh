@@ -103,7 +103,7 @@ function M.install(P)
     -- across deletions. remaining catches extra keys even if size is unchanged.
     local cursor, remaining, size = 0, obj.n, obj.n
     local index, version = 1, obj.version
-    return iterator_until_exhausted(function()
+    local result = iterator_until_exhausted(function()
       if size ~= obj.n then
         size = -1
         fail("RuntimeError", "dictionary changed size during iteration")
@@ -123,6 +123,8 @@ function M.install(P)
       remaining, index = remaining - 1, index + 1
       return obj.keys[index - 1]
     end)
+    result.length_hint = function() return size == obj.n and remaining or 0 end
+    return result
   end
 
   local function range_iterator(obj)
@@ -138,7 +140,7 @@ function M.install(P)
     result.reduce = function()
       local stop = I.add(current,I.mul(left,obj.step))
       local rest = P.call(P.builtins.range,{current,stop,obj.step},{})
-      return P.tuple({P.builtins.iter,P.tuple({rest}),P.none})
+      return P.tuple({P.reduce_builtin("iter"),P.tuple({rest}),P.none})
     end
     return result
   end
@@ -147,11 +149,11 @@ function M.install(P)
     return is_exception(err, "IndexError") or is_exception(err, "StopIteration")
   end
 
-  local function getitem_iterator(obj)
+  local function getitem_iterator(obj,unpacking)
     local getitem = P.special(obj, "__getitem__")
     if getitem then
       local i = 0
-      return iterator_until_exhausted(function()
+      local result = iterator_until_exhausted(function()
         local ok, value = pcall(P.call, getitem, {i}, {})
         if ok then
           i = i + 1
@@ -160,22 +162,32 @@ function M.install(P)
         if not end_of_sequence(value) then
           error(value, 0)
         end
+        obj, getitem = nil, nil
       end)
+      result.length_hint = function()
+        if not obj then return 0 end
+        if P.special_raw(obj, "__len__") == nil then return P.notimpl end
+        return math.max(0, P.length(obj) - i)
+      end
+      return result
     end
+    if unpacking then fail("TypeError","cannot unpack non-iterable "..P.typeof(obj).name.." object") end
     fail("TypeError", "object is not iterable")
   end
 
-  local function iter_object(obj)
+  local function iter_object(obj,unpacking)
     local tag = kind(obj)
     if tag == "alias" then return P.alias_iterator(obj) end
     if tag == "iterator" or tag == "generator" then return obj end
     if tag == "view" then
       local keys = iter_object(obj.source)
-      return iterator_until_exhausted(function()
+      local result = iterator_until_exhausted(function()
         local key = keys.step()
         if key == nil then return nil end
         return view_item(obj, key)
       end)
+      result.length_hint = keys.length_hint
+      return result
     end
     if tag == "dict" then return dict_iterator(obj) end
     if tag == "range" then return range_iterator(obj) end
@@ -205,10 +217,14 @@ function M.install(P)
         end
         result.reduce = function()
           local source = exhausted and P.list({}) or obj
-          return P.tuple({P.builtins.iter,P.tuple({source}),not exhausted and i or nil})
+          return P.tuple({P.reduce_builtin("iter"),P.tuple({source}),not exhausted and i or nil})
         end
       end
-      result.remaining = function() return math.max(0,obj.n-i) end
+      result.remaining = function()
+        if exhausted or ((tag == "set" or tag == "frozenset") and size ~= obj.n) then return 0 end
+        return math.max(0,obj.n-i)
+      end
+      result.length_hint = result.remaining
       return result
     end
     if P.byte_kind(tag) then return byte_iterator(obj, tag) end
@@ -234,7 +250,7 @@ function M.install(P)
       end
       result.reduce = function()
         local source = exhausted and "" or obj
-        return P.tuple({P.builtins.iter,P.tuple({source}),not exhausted and index or nil})
+        return P.tuple({P.reduce_builtin("iter"),P.tuple({source}),not exhausted and index or nil})
       end
       return result
     end
@@ -246,7 +262,7 @@ function M.install(P)
       return returned
     end
 
-    return getitem_iterator(obj)
+    return getitem_iterator(obj,unpacking)
   end
 
   P.iter_object, P.next_method = iter_object, next_method
@@ -314,18 +330,24 @@ function M.install(P)
       end
     end
     if tag == "generator" then return function() return P.gen_next(source) end end
-    return function()
-      if tag == "instance" and source.stream and P.buffered_next then
-        local line = P.buffered_next(source)
-        if line then return line end
-      end
+    local function step()
       local ok, value = pcall(advance, source)
       if ok then return value end
       if not is_exception(value, "StopIteration") then error(value, 0) end
     end
+    if tag == "instance" and source.stream and P.stream_iterator then
+      return P.stream_iterator(source, step)
+    end
+    return step
   end
 
   function P.iterator_attr(obj, name)
+    if name == "__copy__" and obj.copy then
+      return P.native(function(args, keywords)
+        positional(args, keywords, 0, 0)
+        return obj.copy()
+      end)
+    end
     if name == "__reduce__" and obj.reduce then
       return P.native(function(args, keywords)
         positional(args, keywords, 0, 0)
@@ -363,7 +385,15 @@ function M.install(P)
   -- list/tuple construction asks range for a length before iterating it.
   -- Reject lengths that cannot fit a Lua array before filling it.
   function P.check_materialize(source)
-    if kind(source) == "range" and P.length(source) > 0x7fffffff then fail("MemoryError") end
+    if kind(source) ~= "range" then return end
+    local count=P.length(source)
+    if count>0x7fffffff then fail("MemoryError") end
+    -- A Lua array slot alone needs at least a pointer. Avoid spending
+    -- seconds building a range that cannot fit under RLIMIT_AS.
+    if count>1048576 then
+      local limit=vp.rlimit(9)
+      if limit and limit>=0 and count>limit//string.packsize("T") then fail("MemoryError") end
+    end
   end
 
   local function check_length_hint(source)
@@ -388,13 +418,18 @@ function M.install(P)
   function P.extend(values, source)
     local step = P.iter(source)
     P.check_materialize(source)
-    if kind(source) == "instance" or kind(source) == "class" then check_length_hint(source) end
+    if kind(source) == "instance" or kind(source) == "class" then
+      check_length_hint(source)
+    elseif kind(source) == "iterator" and source.length_hint then
+      local ok, err = pcall(source.length_hint)
+      if not ok and not is_exception(err, "TypeError") then error(err, 0) end
+    end
     for value in step do values[#values + 1] = value end
   end
 
   function P.unpack(obj, count, star)
     local values = {}
-    local source = iter_object(obj)
+    local source = iter_object(obj,true)
     local next_item = P.consume(source)
     local fixed = star < 0 and count or star
     for i = 1, fixed do
@@ -531,13 +566,6 @@ function M.install(P)
     end, P.builtins.enumerate)
   end)
 
-  local function iterators(args, first, strict)
-    local result = {}
-    local step = strict and P.iter or forwarding_step
-    for i = first, #args do result[#result + 1] = step(args[i]) end
-    return result
-  end
-
   local function next_row(sources, strict)
     if #sources == 0 then return nil end
     local row = {}
@@ -560,11 +588,21 @@ function M.install(P)
   P.builtins.zip = P.native(function(args, keywords)
     if #keywords > 1 or (#keywords == 1 and keywords[1][1] ~= "strict") then fail("TypeError") end
     local strict = #keywords == 1 and P.truth(keywords[1][2])
-    local sources = iterators(args, 1, strict)
-    return iterator_until_exhausted(function()
+    local inputs,sources={},{}
+    for i,arg in ipairs(args) do inputs[i]=iter_object(arg) end
+    local function configure(value)
+      strict=P.truth(value)
+      for i,input in ipairs(inputs) do sources[i]=(strict and P.consume or source_step)(input) end
+      return P.none
+    end
+    configure(strict)
+    local result=iterator_until_exhausted(function()
       local row = next_row(sources, strict)
       if row then return P.tuple(row) end
     end, P.builtins.zip)
+    result.reduce=function() return P.tuple({P.builtins.zip,P.tuple(inputs),strict or nil}) end
+    result.setstate=configure
+    return result
   end)
 
   -- Float accumulation follows the Neumaier variant of compensated
@@ -647,7 +685,7 @@ function M.install(P)
     local size, index, version = obj.n, obj.n, obj.version
     -- Reverse traversal includes the position at the cursor.
     local cursor = obj.positions and obj.tail or size
-    return iterator_until_exhausted(function()
+    local result = iterator_until_exhausted(function()
       if obj.n ~= size then
         size = -1
         fail("RuntimeError", "dictionary changed size during iteration")
@@ -666,6 +704,8 @@ function M.install(P)
       if source == obj then return key end
       return view_item(source, key)
     end)
+    result.length_hint = function() return size == obj.n and index or 0 end
+    return result
   end
 
   P.builtins.reversed = P.native(function(args, keywords)
@@ -683,9 +723,12 @@ function M.install(P)
       local start = I.add(stop,I.mul(obj.n,obj.step))
       return range_iterator({start=start,step=I.neg(obj.step),n=obj.n})
     end
-    local i = P.length(obj)
-    return iterator_until_exhausted(function()
-      if i == 0 then return nil end
+    local i,exhausted = P.length(obj),false
+    local result = iterator_until_exhausted(function()
+      if i == 0 then
+        exhausted=true
+        return nil
+      end
       i = I.sub(i, 1)
       local ok, value = pcall(P.get, obj, i)
       if ok then return value end
@@ -693,6 +736,19 @@ function M.install(P)
         error(value, 0)
       end
     end)
+    result.setstate=function(position)
+      local index=P.index(position)
+      if not exhausted then i=math.max(-1,math.min(index,P.length(obj)-1))+1 end
+      return P.none
+    end
+    result.reduce=function()
+      local constructor=P.reduce_builtin("reversed")
+      if exhausted or tag=="list" and i==0 then
+        return P.tuple({constructor,P.tuple({tag=="list" and P.list({}) or P.tuple({})})})
+      end
+      return P.tuple({constructor,P.tuple({obj}),i-1})
+    end
+    return result
   end)
 
   P.builtins.map = P.native(function(args, keywords)
@@ -712,14 +768,17 @@ function M.install(P)
 
   P.builtins.filter = P.native(function(args, keywords)
     positional(args, keywords, 2, 2)
-    local fn, next_item = args[1], P.iter(args[2])
-    return iterator_until_exhausted(function()
+    local fn, source = args[1], iter_object(args[2])
+    local next_item = P.consume(source)
+    local result = iterator_until_exhausted(function()
       for item in next_item do
         local result = item
         if fn ~= P.none then result = P.call(fn, {item}, {}) end
         if P.truth(result) then return item end
       end
     end, P.builtins.filter)
+    result.reduce = function() return P.tuple({P.builtins.filter,P.tuple({fn,source})}) end
+    return result
   end)
 end
 

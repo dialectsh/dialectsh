@@ -1,0 +1,9 @@
+outcome ok
+outcome AssertionError
+outcome ok
+cleanup
+1 False
+outcome ok
+outcome AssertionError
+cleanup
+1 True

@@ -96,23 +96,23 @@ fi
 T=$(mktemp -d) || exit 2
 trap 'rm -rf "$T"' 0
 mkdir "$T/ours" "$T/host" || exit 2
-for u in fold sort; do
+for u in cal sort; do
   ln -s "$D" "$T/ours/$u" && printf '#!/bin/sh\necho host %s "$@"\n' $u > "$T/host/$u" && chmod +x "$T/host/$u" || exit 2
 done
 : > "$T/empty"
-printf 'fold (call) # the gate test\n' > "$T/allow"
+printf 'cal (call) # the gate test\n' > "$T/allow"
 run() { PATH=$T/ours:$T/host:/usr/bin:/bin DSH_FALLBACK_LOG=$T/log "$@" 2>&1; echo "/$?"; }
-want="host fold -w3 x
+want="host cal -w3 x
 /0"
-got=$(unset DSH_NOFALLBACK DSH_FALLBACK_ALLOW; run "$D" -c 'fold -w3 x')
+got=$(unset DSH_NOFALLBACK DSH_FALLBACK_ALLOW; run "$D" -c 'cal -w3 x')
 if [ "$got" = "$want" ]; then echo "ok gate-off"; else echo "FAIL gate-off: want '$want' got '$got'"; bad=1; fi
-got=$(DSH_NOFALLBACK=1 DSH_FALLBACK_ALLOW=$T/empty run "$D" -c 'fold -w3 x')
+got=$(DSH_NOFALLBACK=1 DSH_FALLBACK_ALLOW=$T/empty run "$D" -c 'cal -w3 x')
 case $got in
-  *"host fold"*) echo "FAIL gate-on: the host's ran: $got"; bad=1;;
-  *"fold: this call not supported by the built-in fold (DSH_NOFALLBACK"*/2) echo "ok gate-on";;
+  *"host cal"*) echo "FAIL gate-on: the host's ran: $got"; bad=1;;
+  *"cal: this call not supported by the built-in cal (DSH_NOFALLBACK"*/2) echo "ok gate-on";;
   *) echo "FAIL gate-on: want the refusal, status 2; got '$got'"; bad=1;;
 esac
-got=$(DSH_NOFALLBACK=1 DSH_FALLBACK_ALLOW=$T/allow run "$D" -c 'fold -w3 x')
+got=$(DSH_NOFALLBACK=1 DSH_FALLBACK_ALLOW=$T/allow run "$D" -c 'cal -w3 x')
 if [ "$got" = "$want" ]; then echo "ok gate-allowed"; else echo "FAIL gate-allowed: want '$want' got '$got'"; bad=1; fi
 got=$(DSH_NOFALLBACK=1 DSH_FALLBACK_ALLOW=$T/empty run "$D" -c 'sort -S 1M /dev/null')
 case $got in
@@ -120,7 +120,7 @@ case $got in
   *) echo "FAIL gate-names-option: got '$got'"; bad=1;;
 esac
 lw=$(cut -f1-3 "$T/log" | tr '\t' ' ' | tr '\n' ',')
-if [ "$lw" = "taken fold (call),refused fold (call),taken fold (call),refused sort -S," ]; then echo "ok gate-log"
+if [ "$lw" = "taken cal (call),refused cal (call),taken cal (call),refused sort -S," ]; then echo "ok gate-log"
 else echo "FAIL gate-log: got '$lw'"; bad=1; fi
 
 # the suites' log: a refusal a test did not report is still one

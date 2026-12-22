@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <time.h>
 #include <sys/resource.h>
+#include <sys/wait.h>
 #include "lua.h"
 #include "lauxlib.h"
 #include "vp_int.h"
@@ -58,4 +59,35 @@ int vpl_rusage(lua_State *L) {
   lua_pushnumber(L, b.ru_utime.tv_sec + b.ru_utime.tv_usec / 1e6);
   lua_pushnumber(L, b.ru_stime.tv_sec + b.ru_stime.tv_usec / 1e6);
   return 4;
+}
+
+pid_t vp_waitusage(pid_t pid, int *st, long *rss) {
+  struct rusage usage;
+  pid_t r = wait4(pid, st, WNOHANG | WUNTRACED | WCONTINUED, &usage);
+  if (r > 0 && (WIFEXITED(*st) || WIFSIGNALED(*st)))
+    *rss = usage.ru_maxrss;
+  return r;
+}
+// time -f: associate a reaped process's high-water mark with its waiter.
+// RUSAGE_CHILDREN would include older commands and other strands' children.
+static _Thread_local long childrss;
+static _Thread_local unsigned long waits;
+int vpl_peakrss(lua_State *L) {
+  if (lua_gettop(L) == 0) {
+    lua_pushinteger(L, waits);
+    return 1;
+  }
+  long rss = childrss;
+  if ((unsigned long)luaL_checkinteger(L, 1) == waits || !rss) {
+    // An in-process utility shares the shell's address space.
+    struct rusage usage = {0};
+    getrusage(RUSAGE_SELF, &usage);
+    rss = usage.ru_maxrss;
+  }
+  lua_pushinteger(L, rss);
+  return 1;
+}
+void vp_waitrss(long rss) {
+  childrss = rss;
+  waits++;
 }

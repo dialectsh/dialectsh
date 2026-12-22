@@ -102,9 +102,10 @@ function M.init(P,G)
     if i<=2 then
       G[key]=P.native(function(a,k)
         local opts=H.bind(a,k,{"obj","encoding","errors"})
-        local fn=getter(opts.encoding or "utf-8")
-        return P.get(H.call(fn,opts.obj,opts.errors or "strict"),0)
+        local encoding,errors=P.codec.controls(key,opts.encoding,opts.errors)
+        return P.get(H.call(getter(encoding),opts.obj,errors),0)
       end)
+      G[key].function_name,G[key].function_module=key,"_codecs"
     elseif i>=5 then
       local mode=i==5 and "encode" or "decode"
       G["iter"..mode]=P.native(function(a,k)
@@ -125,6 +126,30 @@ function M.init(P,G)
       end)
     end
   end
+  G.namereplace_errors=P.native(function(a,k)
+    if #a~=1 or #k>0 then P.fail("TypeError") end
+    local exc=a[1]
+    if not P.isinstance(exc,B.UnicodeEncodeError) then
+      P.fail("TypeError","don't know how to handle " .. P.typeof(exc).name .. " in error callback")
+    end
+    P.codec.acquire(false)
+    local obj=P.payload(P.attr(exc,"object"))
+    if type(obj)~="string" then P.fail("TypeError") end
+    local size=P.length(obj)
+    local first=math.min(size-1,math.max(0,P.index(P.attr(exc,"start"))))
+    local last=math.min(size,math.max(1,P.index(P.attr(exc,"end"))))
+    local parts={}
+    if size==0 then parts[1]=P.codec.escape(0)
+    elseif first<last then
+      local i=utf8.offset(obj,first+1)
+      for _=first+1,last do
+        parts[#parts+1]=P.codec.replacement(utf8.codepoint(obj,i,i,true))
+        i=utf8.offset(obj,2,i)
+      end
+    end
+    return P.tuple({table.concat(parts),last})
+  end)
+  G.namereplace_errors.function_name,G.namereplace_errors.function_module="namereplace_errors",P.none
   G.BOM_UTF32_LE,G.BOM_UTF32_BE=P.bytes("\255\254\0\0"),P.bytes("\0\0\254\255")
   G.BOM_UTF16_LE,G.BOM_UTF16_BE=P.bytes("\255\254"),P.bytes("\254\255")
   G.BOM_UTF8=P.bytes("\239\187\191")
@@ -132,6 +157,14 @@ function M.init(P,G)
   G.BOM_UTF16,G.BOM_UTF32=G.BOM,G.BOM_UTF32_LE
   G.BOM32_LE,G.BOM32_BE=G.BOM_LE,G.BOM_BE
   G.BOM64_LE,G.BOM64_BE=G.BOM_UTF32_LE,G.BOM_UTF32_BE
+  G.utf_7_encode=P.native(function(a,k)
+    if #k>0 or #a<1 or #a>2 then P.fail("TypeError") end
+    return P.call(H.call(G.getencoder,"utf-7"),a,k)
+  end)
+  G.utf_7_decode=P.native(function(a,k)
+    if #k>0 or #a<1 or #a>3 then P.fail("TypeError") end
+    return partial("utf-7",P.buffer(a[1]),a[2] or "strict",P.truth(a[3] or false))
+  end)
   G.utf_8_decode=P.native(function(a)
     return partial("utf-8",P.buffer(a[1]),a[2] or "strict",P.truth(a[3] or false))
   end)

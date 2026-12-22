@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 
 # dates are seconds since 1970 UTC (exact), ISO 8601 text, strict parsing; the local offset is the
-# zone's rule for that date (DST); the same at level 3 (untrusted3.sh dates-l3)
+# zone's rule for that date (DST); the same untrusted (untrusted-flag.sh dates)
 t dates "1795947300 2026-11-29T10:15:00Z 2026-09-30 10:15:00 Wed 273 +0000 2026-11-29T09:15:00.125Z 0 Wednesday 01 March"\
 " 2000 05:29:59 toEpoch: \"2026-10-29\" is a date alone: for its start in UTC write s + \"T00:00:00Z\" toEpoch: \"2026-10-29"\
 " 10:15:00\" has a space for T: write s.replace(\" \", \"T\"), and its zone; or for local time s.toEpochLocal() toEpoch:"\

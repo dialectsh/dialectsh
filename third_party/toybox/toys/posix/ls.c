@@ -11,7 +11,7 @@
  * Deviations from gnu: -N switches off -q (no --show-control-chars)
  *   No --quoting-style=shell-escape, mostly because no short or long opt for it
 
-USE_LS(NEWTOY(ls, "(time-style):(sort):(color):;(full-time)(show-control-chars)\377(block-size)#=1024<1\241(group-directories-first)\376ZgoACFHLNRSUXabcdfhikl@mnpqrstuw#=80<0x1[-Cxm1][-Cxml][-Cxmo][-Cxmg][-cu][-ftS][-HL][-Nqb][-k\377]", TOYFLAG_BIN))
+USE_LS(NEWTOY(ls, "(time-style):(sort):(color):;(full-time)(show-control-chars)\377(block-size)#=1024<1\241(group-directories-first)\376ZgoACFHLNRSUXabcdfhikl@mnpqrstuw#=80<0x1[-Cxm1][-Cxml][-Cxmo][-Cxmg][-cu][-ftS][-HL][-Nqb][-k\377]", TOYFLAG_BIN|TOYFLAG_GNUOPTS|TOYFLAG_ARGFAIL(2)))
 
 config LS
   bool "ls"
@@ -56,19 +56,26 @@ config LS
 #define FOR_ls
 #include "toys.h"
 #include <sys/xattr.h>
+#include <fnmatch.h>
 
 // test sst output (suid/sticky in ls flaglist)
 
 // ls -lR starts .: then ./subdir:
 
 GLOBALS(
-  long w, l, block_size;
+  struct arg_list *hide, *I;
+  long w, l;
+  char *block_size, *indicator, *quoting;
+  long T;
   char *color, *sort, *time_style;
 
   struct dirtree *files, *singledir;
   unsigned screen_width;
   int nl_title;
   char *escmore;
+  int tty, qs, qalign, noexe, eol;
+  long long bsize;
+  char *bsuffix;
 )
 
 // (dialectsh: the LC_TIME of the time column, as GNU ls: month names follow
@@ -149,13 +156,163 @@ static int strwidth(char *s)
   return crunch_str(&s, INT_MAX, 0, TT.escmore, crunch_qb);
 }
 
+// dialectsh: GNU's quoting styles (--quoting-style, -Q, QUOTING_STYLE); the
+// first three are toybox's own -q/-b/raw output
+enum {QS_DEFAULT, QS_LITERAL, QS_ESCAPE, QS_SHELL, QS_SHELLA, QS_SHELLE, QS_SHELLEA,
+  QS_C, QS_LOCALE, QS_CLOCALE};
+static char *ls_styles[] = {"", "literal", "escape", "shell", "shell-always",
+  "shell-escape", "shell-escape-always", "c", "locale", "clocale", 0};
+
+// the length of the character at s, and whether it is printable here
+static int ls_char(char *s, int *printable)
+{
+  wchar_t wc;
+  mbstate_t st;
+  size_t n;
+
+  memset(&st, 0, sizeof(st));
+  n = mbrtowc(&wc, s, MB_CUR_MAX, &st);
+  if (n == (size_t)-1 || n == (size_t)-2 || !n) {
+    *printable = 0;
+    return 1;
+  }
+  *printable = iswprint(wc);
+
+  return n;
+}
+
+// the C escape of byte c (\n, \t ... or \ooo)
+static char *ls_cesc(char *to, unsigned char c)
+{
+  int j = stridx("\a\b\f\n\r\t\v", c);
+
+  if (j >= 0) to += sprintf(to, "\\%c", "abfnrtv"[j]);
+  else to += sprintf(to, "\\%03o", c);
+
+  return to;
+}
+
+// name quoted in style TT.qs, in a new string; *quoted says whether quotes
+// were added
+static char *ls_quote(char *name, int *quoted)
+{
+  char *out = xmalloc(4*strlen(name)+16), *to = out, *p;
+  int k, pr, need = !*name || *name=='#' || *name=='~', ctl = 0, sq = 0, inq;
+  int qs = TT.qs;
+
+  for (p = name; *p; p += k) {
+    k = ls_char(p, &pr);
+    if (!pr) ctl = 1;
+    if (*p=='\'') sq = 1;
+    if (strchr(" \t\n!\"$&'()*;<=>?[\\]^`|", *p) || (unsigned char)*p < 32 || *p == 127) need = 1;
+  }
+  *quoted = 1;
+  if (qs == QS_C || qs == QS_CLOCALE || qs == QS_LOCALE) {
+    char *q = qs != QS_LOCALE ? "\"" : MB_CUR_MAX > 1 ? "\xe2\x80\x98" : "'",
+      *e = qs != QS_LOCALE ? "\"" : MB_CUR_MAX > 1 ? "\xe2\x80\x99" : "'";
+
+    to = stpcpy(to, q);
+    for (p = name; *p; p += k) {
+      k = ls_char(p, &pr);
+      if (*p == '\\' || (*p == '"' && qs != QS_LOCALE) || (*p == '\'' && qs == QS_LOCALE && *q == '\'')) {
+        *to++ = '\\';
+        *to++ = *p;
+      } else if (!pr) for (pr = 0; pr<k; pr++) to = ls_cesc(to, p[pr]);
+      else to = stpncpy(to, p, k);
+    }
+    strcpy(to, e);
+  } else if (!need && (qs == QS_SHELL || (qs == QS_SHELLE && !ctl))) {
+    strcpy(out, name);
+    *quoted = 0;
+  } else if (qs == QS_SHELL || qs == QS_SHELLA || !ctl) {
+    // in "..." when that needs no escapes, else in '...' with '\''
+    if (sq && !strpbrk(name, "\"$`\\!")) sprintf(out, "\"%s\"", name);
+    else {
+      *to++ = '\'';
+      for (p = name; *p; p++) {
+        if (*p == '\'') to = stpcpy(to, "'\\''");
+        else *to++ = *p;
+      }
+      strcpy(to, "'");
+    }
+  } else {
+    // shell-escape: what is not printable goes in $'...'
+    // (inq: 1 in '...', 2 in $'...'; what is not printable in a row shares one)
+    *to++ = '\'';
+    for (inq = 1, p = name; *p; p += k) {
+      k = ls_char(p, &pr);
+      if (pr) {
+        if (inq != 1) to = stpcpy(to, "''");
+        inq = 1;
+        if (*p == '\'') to = stpcpy(to, "'\\''");
+        else to = stpncpy(to, p, k);
+      } else {
+        if (inq == 1) to = stpcpy(to, "'$'");
+        inq = 2;
+        for (pr = 0; pr<k; pr++) to = ls_cesc(to, p[pr]);
+      }
+    }
+    *to++ = '\'';
+    *to = 0;
+  }
+
+  return out;
+}
+
+// the display width of a name as it is printed (and its alignment space)
+static int ls_namewidth(char *name)
+{
+  char *q, *p;
+  int quoted, w = 0, k, pr;
+  wchar_t wc;
+  mbstate_t st;
+
+  if (TT.qs < QS_SHELL) return strwidth(name);
+  q = ls_quote(name, &quoted);
+  for (p = q; *p; p += k) {
+    k = ls_char(p, &pr);
+    memset(&st, 0, sizeof(st));
+    if (pr && mbrtowc(&wc, p, k, &st) == k && wcwidth(wc) >= 0) w += wcwidth(wc);
+    else w++;
+  }
+  free(q);
+
+  return w + (TT.qalign && !quoted);
+}
+
+// print a name in the quoting style
+static void ls_putname(char *name)
+{
+  char *q;
+  int quoted;
+
+  q = ls_quote(name, &quoted);
+  if (TT.qalign && !quoted) putchar(' ');
+  fputs(q, stdout);
+  free(q);
+}
+
+// pad from column from to column to with tabs where they fit (-T), as GNU
+static void ls_indent(unsigned from, unsigned to)
+{
+  while (from < to) {
+    if (TT.T && to/TT.T > (from+1)/TT.T) {
+      putchar('\t');
+      from += TT.T - from%TT.T;
+    } else {
+      putchar(' ');
+      from++;
+    }
+  }
+}
+
 static char endtype(struct stat *st)
 {
   mode_t mode = st->st_mode;
   if ((FLAG(F)||FLAG(p)) && S_ISDIR(mode)) return '/';
   if (FLAG(F)) {
     if (S_ISLNK(mode)) return '@';
-    if (S_ISREG(mode) && (mode&0111)) return '*';
+    if (S_ISREG(mode) && (mode&0111) && !TT.noexe) return '*';
     if (S_ISFIFO(mode)) return '|';
     if (S_ISSOCK(mode)) return '=';
   }
@@ -169,7 +326,15 @@ static int numlen(long long ll)
 
 static int print_with_h(char *s, long long value, int blocks)
 {
-  if (blocks) value = (value * 1024) / TT.block_size;
+  // (dialectsh: --si, and --block-size for sizes too, with the suffix it was
+  // given without a number, as GNU)
+  if (FLAG(X22)) return human_readable(s, blocks ? value*1024 : value, HR_1000);
+  if (FLAG(X7F) && !FLAG(h)) {
+    unsigned long long b = blocks ? value*1024ULL : value;
+
+    return sprintf(s, "%llu%s", b/TT.bsize + !!(b%TT.bsize), TT.bsuffix);
+  }
+  if (blocks) value = (value * 1024) / TT.bsize;
   if (FLAG(h)) return human_readable(s, value, 0);
   else return sprintf(s, "%lld", value);
 }
@@ -181,7 +346,7 @@ static void entrylen(struct dirtree *dt, unsigned *len)
   struct stat *st = &(dt->st);
   char tmp[64];
 
-  *len = strwidth(dt->name);
+  *len = ls_namewidth(dt->name);
   if (endtype(st)) ++*len;
   if (FLAG(m)) ++*len;
 
@@ -199,6 +364,38 @@ static void entrylen(struct dirtree *dt, unsigned *len)
 
   len[6] = FLAG(s) ? print_with_h(tmp, st->st_blocks, 1) : 0;
   len[7] = FLAG(Z) ? strwidth((char *)dt->extra+1) : 0;
+}
+
+// dialectsh: a directory, or a link to one, for --group-directories-first as GNU
+static int ls_isdir(struct dirtree *dt)
+{
+  struct stat st;
+
+  if (S_ISDIR(dt->st.st_mode)) return 1;
+  if (!S_ISLNK(dt->st.st_mode)) return 0;
+
+  if (dt->parent && dt->parent->dirfd >= 0)
+    return !fstatat(dt->parent->dirfd, dt->name, &st, 0) && S_ISDIR(st.st_mode);
+  else {
+    char *path = dirtree_path(dt, 0);
+    int dir = !stat(path, &st) && S_ISDIR(st.st_mode);
+
+    free(path);
+    return dir;
+  }
+}
+
+// dialectsh: -I, --hide (without -a and -A) and -B leave out matching names
+static int ls_hidden(char *name)
+{
+  struct arg_list *al;
+
+  if (FLAG(B) && *name && name[strlen(name)-1]=='~') return 1;
+  for (al = TT.I; al; al = al->next) if (!fnmatch(al->arg, name, FNM_PERIOD)) return 1;
+  if (!FLAG(a) && !FLAG(A))
+    for (al = TT.hide; al; al = al->next) if (!fnmatch(al->arg, name, FNM_PERIOD)) return 1;
+
+  return 0;
 }
 
 // Perform one or more comparisons on a pair of files.
@@ -226,8 +423,7 @@ static int do_compare(struct dirtree *a, struct dirtree *b, long long flags)
     else if (ts1->tv_nsec < ts2->tv_nsec) return 1;
   }
   if (flags&FLAG_X21) // dirfirst
-    if (S_ISDIR(a->st.st_mode)!=S_ISDIR(b->st.st_mode))
-      return S_ISDIR(a->st.st_mode) ? -1 : 1;
+    if (ls_isdir(a)!=ls_isdir(b)) return ls_isdir(a) ? -1 : 1;
 
   // -X is a form of alphabetical sort, without -~ do case sensitive comparison
   s1 = 0;
@@ -237,7 +433,12 @@ static int do_compare(struct dirtree *a, struct dirtree *b, long long flags)
     if (s2 && !s1) return -1;
     if (s1 && !s2) return 1;
     if (!(flags&FLAG_X7E)) flags |= FLAG_a;
+    // dialectsh: the same extension (or none) sorts by the whole name, as GNU
+    if (s1 && (ret = strcmp(s1, s2))) return ret;
+    s1 = 0;
   }
+  // dialectsh: -v, names in version order
+  if (flags&FLAG_v) return strverscmp(a->name, b->name);
   if (!s1) {
     s1 = a->name;
     s2 = b->name;
@@ -264,6 +465,11 @@ static int compare(void *a, void *b)
   long long ll = 0;
   int ret = 0;
 // TODO: test --sort=reverse with fallback alphabetical
+
+  // --group-directories-first comes before every sort key and -r does not reverse it, as coreutils; --sort=none
+  // (-U) turns it off
+  if (FLAG(X21) && !(ss && strstr(ss, "none")) && ls_isdir(dta)!=ls_isdir(dtb))
+    return ls_isdir(dta) ? -1 : 1;
 
   if (ss) for (;;) {
     while (*ss==',') ss++;
@@ -312,6 +518,7 @@ static int filter(struct dirtree *new)
   // have a dummy parent and must still be displayed.
   if (new->parent && new->parent->parent && !FLAG(a) && !FLAG(f)
       && ((!FLAG(A) && *new->name=='.') || !dirtree_notdotdot(new))) return 0;
+  if (new->parent && new->parent->parent && ls_hidden(new->name)) return 0;
 
   if (FLAG(Z)||FLAG(l)||FLAG(o)||FLAG(n)||FLAG(g)) {
     char *path = dirtree_path(new, 0), *meta;
@@ -437,7 +644,8 @@ static int listfiles(int dirfd, struct dirtree *indir, int keep)
 {
   struct dirtree *dt, **sort;
   unsigned long dtlen, ul = 0;
-  int anymarker = 0;
+  int anymarker = 0, shown = 0;
+  unsigned colpos = 0;
   unsigned width, totals[8], len[8], totpad = 0,
     *colsizes = (unsigned *)toybuf, columns = sizeof(toybuf)/4;
   char tmp[1024];
@@ -456,7 +664,10 @@ static int listfiles(int dirfd, struct dirtree *indir, int keep)
     // Silently descend into single directory listed by itself on command line.
     // In this case only show dirname/total header when given -R.
     dt = indir->child;
-    if (dt && S_ISDIR(dt->st.st_mode) && !dt->next && !(FLAG(d)||FLAG(R))) {
+    // (dialectsh: only when it was the one operand: ls nope dir names dir, as
+    // GNU, though nope is not listed)
+    if (dt && S_ISDIR(dt->st.st_mode) && !dt->next && !(FLAG(d)||FLAG(R))
+        && toys.optc < 2) {
       listfiles(open(dt->name, 0), TT.singledir = dt, 0);
 
       return -1;
@@ -493,6 +704,17 @@ static int listfiles(int dirfd, struct dirtree *indir, int keep)
     unsigned long long blocks = 0;
 
     if (!FLAG(U)) qsort(sort, dtlen, sizeof(void *), (void *)compare);
+    // (dialectsh: with a shell style in columns or -l, names without quotes
+    // move one right when any has them, as GNU)
+    TT.qalign = 0;
+    if ((TT.qs == QS_SHELL || TT.qs == QS_SHELLE)
+        && (FLAG(C)||FLAG(x)||FLAG(l)||FLAG(o)||FLAG(n)||FLAG(g))) {
+      for (ul = 0; ul<dtlen && !TT.qalign; ul++) {
+        char *q = ls_quote(sort[ul]->name, &TT.qalign);
+
+        free(q);
+      }
+    }
     for (ul = 0; ul<dtlen; ul++) {
       entrylen(sort[ul], len);
       if (sort[ul]->extra && *(char *)sort[ul]->extra!=' ') anymarker = 1;
@@ -540,6 +762,7 @@ static int listfiles(int dirfd, struct dirtree *indir, int keep)
 
   // Loop through again to produce output.
   width = 0;
+  shown = 0;
   for (ul = 0; ul<dtlen; ul++) {
     int ii, zap;
     unsigned curcol, lastlen = *len, color = 0;
@@ -555,17 +778,23 @@ static int listfiles(int dirfd, struct dirtree *indir, int keep)
     TT.nl_title=1;
 
     // Handle padding and wrapping for display purposes
+    // (dialectsh: a separator only after something shown: a directory
+    // operand sorted first is listed later, below)
     entrylen(dt, len);
-    if (ul) {
+    if (ul && shown) {
       if (FLAG(m)) xputc(',');
       if (FLAG(C)||FLAG(x)) {
-        if (!curcol) xputc('\n');
-        else {
+        if (!curcol) {
+          xputc('\n');
+          colpos = 0;
+        } else {
           if (ul) next_column(ul-1, dtlen, columns, &curcol);
-          printf("%*c", colsizes[ul ? curcol : 0]-lastlen-totpad, ' ');
+          // (dialectsh: tabs where they fit, as GNU)
+          ls_indent(colpos+lastlen+totpad, colpos+colsizes[ul ? curcol : 0]);
+          colpos += colsizes[ul ? curcol : 0];
         }
       } else if (FLAG(1) || width+1+*len > TT.screen_width) {
-        xputc('\n');
+        xputc(FLAG(1) ? TT.eol : '\n');
         width = 0;
       } else {
         xputsn("  "+FLAG(m));
@@ -573,6 +802,7 @@ static int listfiles(int dirfd, struct dirtree *indir, int keep)
       }
     }
     width += *len;
+    shown = 1;
 
     if (FLAG(i)) zprint(zap, "lu ", totals[1], st->st_ino);
 
@@ -663,7 +893,8 @@ static int listfiles(int dirfd, struct dirtree *indir, int keep)
     }
 
     ss = dt->name;
-    crunch_str(&ss, INT_MAX, stdout, TT.escmore, crunch_qb);
+    if (TT.qs >= QS_SHELL) ls_putname(ss);
+    else crunch_str(&ss, INT_MAX, stdout, TT.escmore, crunch_qb);
     if (color) printf("\e[0m");
 
     if ((FLAG(l)||FLAG(o)||FLAG(n)||FLAG(g)) && S_ISLNK(mode)) {
@@ -677,14 +908,20 @@ static int listfiles(int dirfd, struct dirtree *indir, int keep)
         if (color) printf("\e[%d;%dm", color>>8, color&255);
       }
 
-      zprint(zap, "s", 0, (unsigned long)dt->symlink);
+      if (TT.qs >= QS_SHELL && !zap) {
+        int al = TT.qalign;
+
+        TT.qalign = 0;
+        ls_putname(dt->symlink);
+        TT.qalign = al;
+      } else zprint(zap, "s", 0, (unsigned long)dt->symlink);
       if (!zap && color) printf("\e[0m");
     }
 
     if (et) xputc(et);
   }
 
-  if (width) xputc('\n');
+  if (width) xputc(FLAG(1) ? TT.eol : '\n');
 
   // Free directory entries, recursing first if necessary.
 
@@ -710,6 +947,7 @@ void ls_main(void)
 {
   char **s, *noargs[] = {".", 0};
   struct dirtree *dt;
+  int userb = FLAG(b);
 
   if (FLAG(full_time)) {
     toys.optflags |= FLAG_l;
@@ -731,7 +969,7 @@ void ls_main(void)
   }
 
   // Do we have an implied -1
-  if (isatty(1)) {
+  if ((TT.tty = isatty(1))) {
     if (!FLAG(show_control_chars)) toys.optflags |= FLAG_b;
     if (FLAG(l)||FLAG(o)||FLAG(n)||FLAG(g)) toys.optflags |= FLAG_1;
     else if (!(FLAG(1)||FLAG(x)||FLAG(m))) toys.optflags |= FLAG_C;
@@ -742,6 +980,72 @@ void ls_main(void)
 
   // -N *doesn't* disable -q; you need --show-control-chars for that.
   if (FLAG(N)) toys.optflags &= ~FLAG_b;
+
+  // dialectsh: GNU's quoting styles: --quoting-style, -Q, QUOTING_STYLE, and
+  // shell-escape by default on a terminal
+  {
+    char *q = TT.quoting ? : FLAG(Q) ? "c" : 0;
+    int i;
+
+    if (!q && !FLAG(N) && !FLAG(q) && !userb && !FLAG(show_control_chars)) {
+      q = getenv("QUOTING_STYLE");
+      for (i = 1; q && ls_styles[i] && strcmp(q, ls_styles[i]); i++);
+      if (q && !ls_styles[i]) q = 0;
+      if (!q && TT.tty) q = "shell-escape";
+    }
+    if (q) {
+      for (i = 1; ls_styles[i] && strcmp(q, ls_styles[i]); i++);
+      if (!ls_styles[i]) {
+        toys.exitval = 2;
+        error_exit("invalid argument '%s' for '--quoting-style'", q);
+      }
+      TT.qs = i;
+      toys.optflags &= ~(FLAG_b|FLAG_q);
+      if (i == QS_ESCAPE) toys.optflags |= FLAG_b;
+    }
+  }
+
+  // dialectsh: --indicator-style, --zero, --block-size as GNU
+  if (TT.indicator) {
+    if (!strcmp(TT.indicator, "none")) toys.optflags &= ~(FLAG_F|FLAG_p);
+    else if (!strcmp(TT.indicator, "slash")) toys.optflags |= FLAG_p;
+    else if (!strcmp(TT.indicator, "file-type")) toys.optflags |= FLAG_F, TT.noexe = 1;
+    else if (!strcmp(TT.indicator, "classify")) toys.optflags |= FLAG_F;
+    else {
+      toys.exitval = 2;
+      error_exit("invalid argument '%s' for '--indicator-style'", TT.indicator);
+    }
+  }
+  TT.eol = '\n';
+  if (FLAG(X23)) {
+    TT.eol = 0;
+    if (!FLAG(l)&&!FLAG(o)&&!FLAG(n)&&!FLAG(g)&&!FLAG(m)) toys.optflags |= FLAG_1;
+    toys.optflags &= ~(FLAG_C|FLAG_x);
+  }
+  TT.bsize = 1024;
+  TT.bsuffix = "";
+  if (FLAG(X7F)) {
+    char *s = TT.block_size, *e;
+    int i;
+
+    if (!strcmp(s, "human-readable")) toys.optflags |= FLAG_h;
+    else if (!strcmp(s, "si")) toys.optflags |= FLAG_X22;
+    else {
+      TT.bsize = isdigit(*s) ? strtoll(s, &e, 10) : (e = s, 1);
+      if (*e) {
+        if ((i = stridx("KMGTPE", toupper(*e))) < 0) i = -9;
+        if (!isdigit(*s)) TT.bsuffix = e;
+        e++;
+        while (i-- >= 0) TT.bsize *= (*e == 'B') ? 1000 : 1024;
+        if (*e == 'B' || !strcmp(e, "iB")) e += (*e == 'B') ? 1 : 2;
+        if (i < -2 || *e) TT.bsize = 0;
+      }
+      if (TT.bsize <= 0) {
+        toys.exitval = 2;
+        error_exit("invalid --block-size argument '%s'", TT.block_size);
+      }
+    }
+  }
 
   TT.screen_width = 80;
   if (FLAG(w)) TT.screen_width = TT.w+2;
@@ -767,7 +1071,7 @@ void ls_main(void)
     // note: double_list->prev temporarily goes in dirtree->parent
     if (dt) {
       if (dt->again&DIRTREE_STATLESS) {
-        perror_msg_raw(*s);
+        perror_msg("cannot access '%s'", *s);
         free(dt);
       } else dlist_add_nomalloc((void *)&TT.files->child, (void *)dt);
     } else toys.exitval = 1;

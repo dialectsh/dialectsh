@@ -3,7 +3,34 @@
 # build.sh [extra cflags]; V=-asan for a variant; output build$V/dsh (build$V/dialectsh with DSH_RELEASE=1). CC=tcc (or another C11 compiler), HOSTCC (default CC) for the build's own tools, OPT="-O2 -g" (optimisation and debug flags): bootstrap/compilers.md
 # Needs only a POSIX sh (its builtins) and a C compiler: no python, bison, binutils or other tools. Every step is a $CC call or a
 # script run by hostlua (stage 0): generators core/mk*.lua, file steps core/files.lua (mkdir, cp, rm, ln, mv, version), the symbol gates core/gate.lua
-set -eu; case $0 in */*) cd "${0%/*}/";; esac; T=../third_party; O=build${V:-}
+set -eu; case $0 in */*) cd "${0%/*}/";; esac; T=../third_party; [ -z "${DSH_SANITIZE:-}" ] || V=${V--san}; O=build${V:-}
+if [ "${1:-}" = --help ]; then
+  echo 'Usage: ./build.sh [extra cflags]
+  DSH_RELEASE=1          embed the Lua library
+  DSH_DEFAULT_PATH=PATH  initial search path for sh and bash when PATH is absent
+                        {exedir}: invoked link directory; {env=NAME}: nonempty env
+                        {env=APPU_FILES|exedir/..}/bin: first nonempty alternative
+                        missing/empty env drops the entry (quote templates)
+  DSH_SH=bash            default sh to Bash POSIX mode (default: sh)
+  DSH_EXIT_JOBS=WHAT     a sh or bash script that ends: leave its & jobs running
+                        (leave) or wait for them (wait); the default is
+                        R.exitjobs in lib/runtime.lua (docs/ENVIRONMENT.md)
+  DSH_HARDEN=1           hardening: _FORTIFY_SOURCE=3, zeroed locals, stack protector,
+                        stack-clash protection, CET (x86_64) or PAC/BTI (arm64), PIE,
+                        -z relro -z now; memory-tagging note on Android arm64
+                        (DSH_MEMTAG=async|sync|0); flags the compiler refuses are
+                        skipped with a note (docs/hardening.md)
+  DSH_WCTAB=1            character classes, case mapping and widths from the bundled
+                        Unicode tables, not the C library (the default on Bionic only)
+  DSH_SANITIZE=LIST      -fsanitize=LIST (address,undefined), output build-san unless V
+                        is set; t/sancheck.sh builds one and runs the suites under it'
+  exit 0
+fi
+case ${DSH_SH-sh} in sh|bash) ;; *) echo "build: DSH_SH must be sh or bash" >&2; exit 1;; esac
+if [ -n "${DSH_EXIT_JOBS+x}" ]; then
+  case $DSH_EXIT_JOBS in leave|wait) ;; *) echo "build: DSH_EXIT_JOBS must be leave or wait" >&2; exit 1;; esac
+fi
+[ "${DSH_PKEYS:-0}" = 0 ] || { echo "build: DSH_PKEYS (protection keys for the utilities' heaps) was removed" >&2; exit 1; }
 # byte order in globs and sort, so every locale and shell gives the same object order and the same binary
 LC_ALL=C; export LC_ALL
 CC=${CC:-gcc}; HOSTCC=${HOSTCC:-$CC}; OPT=${OPT--O2 -g}; CF="$OPT -D_GNU_SOURCE $*"
@@ -13,7 +40,7 @@ CC=${CC:-gcc}; HOSTCC=${HOSTCC:-$CC}; OPT=${OPT--O2 -g}; CF="$OPT -D_GNU_SOURCE 
 XF=; for a in "$@"; do case $a in -D*|-U*|-I*) ;; *) XF="$XF $a";; esac; done
 # DSH_ZSTD=0, DSH_SQLITE=0, DSH_HTTP=0 leave that library out (MIN=1: all three); zstd, sql { } and http then say so. PCRE2 stays: grep needs it
 [ "${MIN:-0}" = 0 ] || { DSH_ZSTD=${DSH_ZSTD:-0}; DSH_SQLITE=${DSH_SQLITE:-0}; DSH_HTTP=${DSH_HTTP:-0}; }
-ZS=${DSH_ZSTD:-1} SQ=${DSH_SQLITE:-1} HT=${DSH_HTTP:-1} LC=${DSH_LOCALE:-1}; LIBS="z zs pcre mb rx"; [ $SQ = 0 ] || LIBS="$LIBS sq"; [ $HT = 0 ] || LIBS="$LIBS cu"
+ZS=${DSH_ZSTD:-1} SQ=${DSH_SQLITE:-1} HT=${DSH_HTTP:-1} LC=${DSH_LOCALE:-1}; LIBS="z zs bz pcre mb rx"; [ $SQ = 0 ] || LIBS="$LIBS sq"; [ $HT = 0 ] || LIBS="$LIBS cu"
 # DSH_LOCALE=0 reaches every compiler call: awk, toybox (date, ls) and core/tz.c follow it, not only the modules
 CF="$CF -DDSH_LOCALE=$LC"
 # DSH_RELEASE=1: a release build, its Lua library (core/embed.lst) inside the binary, read only from there (DSH_LIB is ignored).
@@ -33,6 +60,8 @@ if [ ! -x $HL ] || [ core/hostlua.c -nt $HL ]; then L=; for f in $LS/l*.c; do ca
   $HOSTCC -w -DLUA_USE_POSIX -DHAVE_UNISTD_H -DHAVE_STDARG_H -DZSTD_DISABLE_ASM -I$LS -I$T/zlib-1.3.1 -I$ZD -I$ZD/common -o $t $L $T/zlib-1.3.1/*.c $ZD/common/*.c $ZD/compress/*.c $ZD/decompress/*.c $ZD/dictBuilder/*.c core/hostlua.c -lm
   $t core/files.lua mkdir $O; $t core/files.lua mv $t $HL; fi
 F="$HL core/files.lua"
+# DSH_HARDEN and DSH_SANITIZE (core/harden.sh): flags added to CF and XF, the link's to HLD
+. ./core/harden.sh
 # reproducible builds (t/repro.sh): the build directory's absolute path (logical and physical) is written as . in the
 # debug info, so the same commit gives the same binary in any directory. Skipped for a compiler without the flag (tcc)
 # and for a path with a blank (the flags are split on blanks)
@@ -54,6 +83,8 @@ CR=${DSH_CRMATH:-1}; if [ $CR = 1 ]; then printf 'unsigned __int128 f(unsigned _
 for f in math b lex lib main parse run tran awkgram.tab proctab; do $CC $CF -w -std=gnu11 -include vpshim.h -include crmath.h -DDSH_CRMATH=$CR -Icore -I$O/awk -I$T/freebsd-regex/include -c $O/awk/$f.c -o $O/awk_$f.o || : > $O/failed & done
 $F rm $O/toybox $O/tb; $F cp $T/toybox $O/toybox; $F mkdir $O/tb
 $HL core/mktoybox.lua $O/toybox $(cd $O/toybox && echo toys/*/*.c lib/*.c)
+# an applet with more options than toybox's 64-bit flag word fails the build (core/tbflags.lua)
+$HL core/tbflags.lua $O/toybox
 # every compiled-in applet has a row in the applet registry, lib/applets.lua: its stage (thread runs it in-process,
 # anything else as a child) and its evidence (spec/03 "Applets in-process"; t/applets.py checks the rest)
 $HL core/appcheck.lua $O/toybox ${DSH_TESTAPPLETS:-0}
@@ -76,8 +107,21 @@ $HL core/mklvm.lua $LS/lvm.c $O/lvm.c
 for f in $LS/l*.c; do b=${f##*/}; b=${b%.c}; X="-include core/crmath.h -DDSH_CRMATH=$CR"; case $b in lua|luac) continue;; lstrlib) f=$O/lstrlib.c;; lvm) f=$O/lvm.c X="$X -Icore";; liolib) X="$X -include core/lioshim.h";; lmathlib) X="$X -DDSH_LMATHLIB";; esac; $CC $CF -DLUA_USE_POSIX -DLUAI_MAXCCALLS=4000 $X -I$LS -c $f -o $O/L_$b.o || : > $O/failed & done
 # VPF: the flags of the shell's own core objects; written to $O/vp.flags, from which t/fuzz/run.sh compiles core/vp.c again
 VPF="$CF -DDSH_RELEASE=$REL -DDSH_TESTAPPLETS=${DSH_TESTAPPLETS:-0} -DDSH_CHILD=${DSH_CHILD:-1} -DDSH_EMBED=${DSH_EMBED:-1} -Wall -Wextra -Wno-misleading-indentation -Icore -I$RXI -I$LS -I$T/zlib-1.3.1 -I$T/zstd-1.5.7/lib"
+# DSH_WCTAB=1: iswalpha, towupper and the rest of <wctype.h>, and wcwidth, from our own Unicode tables (core/wctab.c), for a C library
+# without tables of its own: the default on Bionic, whose static binaries know only ASCII. The link sends every caller
+# there (WCW); an object kept apart (wc/), linked only then
+if [ -z "${DSH_WCTAB:-}" ]; then
+  case $(printf '#include <stdio.h>\n#ifdef __BIONIC__\ndsh_is_bionic\n#endif\n' | $CC -E - 2>/dev/null) in
+    *dsh_is_bionic*) DSH_WCTAB=1;; *) DSH_WCTAB=0;; esac
+fi
+WCO=; WCW=; [ "$DSH_WCTAB" = 0 ] || {
+  WCO=$O/wc/wctab.o; $F mkdir $O/wc; $HL core/mkwidth.lua lib/pure/width.lua $O/wc/width.h
+  for f in towupper towlower wctype iswctype iswprint_l iswalnum iswalpha iswblank iswcntrl iswdigit iswgraph iswlower \
+    iswprint iswpunct iswspace iswupper iswxdigit wcwidth; do WCW=$WCW,--wrap=$f; done
+  $CC $CF -Wall -Wextra -Wno-type-limits -I$O/wc -I$T/pcre2-10.45/src -c core/wctab.c -o $WCO || : > $O/failed &
+}
 printf '%s\n' "$VPF" > $O/vp.flags
-for f in vp vp_locale vp_wire vp_mem vp_stdio vp_heap vp_own vp_pathmap vp_open vp_fds vp_env vp_xcopy vp_lib vp_match vp_time vp_ccache vp_fsinfo vp_path vp_popw vp_hook vp_crash vp_proc vp_sock vp_dgram applets tz pmatch pmatch_cc compat; do $CC $VPF -c core/$f.c -o $O/$f.o || : > $O/failed & done
+for f in vp vp_locale vp_wire vp_mem vp_stdio vp_heap vp_own vp_pathmap vp_open vp_fds vp_env vp_xcopy vp_lib vp_match vp_time vp_ccache vp_fsinfo vp_path vp_popw vp_hook vp_crash vp_proc vp_sock vp_dgram applets tz pmatch pmatch_cc compat sanopts; do $CC $VPF -c core/$f.c -o $O/$f.o || : > $O/failed & done
 # the embedded library (core/mkembed.lua: trains the dictionary and compresses, some seconds) beside the other compiles
 $F rm $O/libembed.c $O/libembed.o; if [ $REL != 0 ]; then { $HL core/mkembed.lua core/embed.lst $O/libembed.c && $CC $CF -w -c $O/libembed.c -o $O/libembed.o; } || : > $O/failed & fi
 # CLI libraries (PCRE2 BSD, zlib, zstd BSD): no shim; their malloc family is renamed to libc wrappers kept in core/mods.c
@@ -90,6 +134,8 @@ for f in regcomp regexec regerror regfree; do $CC $LIBF -DLIBREGEX -include core
 CM=$T/core-math/src/binary64; [ $CR = 0 ] || for b in exp log log2 log10 sin cos tan asin acos atan atan2 pow cbrt; do $CC $OPT -w -std=gnu11 -fvisibility=hidden -frounding-math -fsignaling-nans -ffp-contract=off -DCORE_MATH_SUPPORT_ERRNO -include core/crshim.h$XF -c $CM/$b/$b.c -o $O/lib/cm_$b.o || : > $O/failed & done
 $CC $LIBF -DHAVE_CONFIG_H -DPCRE2_CODE_UNIT_WIDTH=8 -I$T/pcre2-10.45/src -c $T/pcre2-10.45/src/pcre2_chartables.c -o $O/lib/pcre_chartables.o || : > $O/failed &
 for f in $T/zlib-1.3.1/*.c; do b=${f##*/}; $CC $LIBF -DHAVE_UNISTD_H -DHAVE_STDARG_H -I$T/zlib-1.3.1 -c $f -o $O/lib/z_${b%.c}.o || : > $O/failed & done
+# libbzip2 1.0.8 (bzip2 licence, BSD-style) for Python's bz2 (core/mod_bz2.c): no stdio, so no printing and no exit
+BZ=$T/bzip2-1.0.8; for b in blocksort compress decompress huffman bzlib crctable randtable; do $CC $LIBF -DBZ_NO_STDIO -I$BZ -c $BZ/$b.c -o $O/lib/bz_$b.o || : > $O/failed & done
 # SQLite (public domain) for dsh sql { }: one object; it keeps its own process-wide state (config, open files by inode), guarded by its mutexes
 [ $SQ = 0 ] || $CC $LIBF -DSQLITE_THREADSAFE=1 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_DQS=0 -DSQLITE_DEFAULT_MEMSTATUS=0 -DSQLITE_OMIT_DEPRECATED -DSQLITE_OMIT_SHARED_CACHE -DSQLITE_USE_URI=0 -DSQLITE_TEMP_STORE=3 -c $T/sqlite-3.54.1/sqlite3.c -o $O/lib/sq_sqlite3.o || : > $O/failed &
 # zstd in the binary: its common, compress and decompress parts (lib/dictBuilder serves only stage 0, the release build's dictionary)
@@ -106,7 +152,7 @@ for b in $MSRC; do $CC $MBF -c $MT/library/$b.c -o $O/lib/mb_$b.o || : > $O/fail
 CUF="$HOPT -w -std=gnu11 -fvisibility=hidden -D_GNU_SOURCE -Dmalloc=dsh_xmalloc -Dfree=dsh_xfree -Dcalloc=dsh_xcalloc -Drealloc=dsh_xrealloc -Dstrdup=dsh_xstrdup -DHAVE_CONFIG_H -DBUILDING_LIBCURL -DCURL_STATICLIB -DMBEDTLS_CONFIG_FILE=<mbedtls_config.h> -Icore -I$CU/include -I$CU/lib -I$MT/include -I$T/zlib-1.3.1 -I$T/zstd-1.5.7/lib$XF"
 if [ $HT = 1 ]; then n=0; for f in $CU/lib/*.c $CU/lib/*/*.c; do o=${f#$CU/lib/}; case $o in */*) o=${o%%/*}_${o#*/};; esac
   $CC $CUF -c $f -o $O/lib/cu_${o%.c}.o || : > $O/failed & n=$((n + 1)); [ $((n % 32)) != 0 ] || wait; done; fi
-for f in mods acct mod_pcre mod_jqm mod_fs mod_fs_held mod_tty mod_gz mod_gzc mod_zstd mod_usand mod_sqlite mod_sqlite_cb mod_sort mod_hash mod_http translit iconv; do case $f$ZS$SQ$HT in mod_zstd0??|mod_sqlite?0?|mod_sqlite_cb?0?|mod_http??0) continue;; esac; [ ! -f core/$f.c ] || $CC $CF -Wall -Wno-misleading-indentation -Wno-unused-result -DDSH_ZSTD=$ZS -DDSH_SQLITE=$SQ -DDSH_HTTP=$HT -DDSH_CRMATH=$CR '-DMBEDTLS_CONFIG_FILE=<mbedtls_config.h>' -DDSH_TLS=$HT -DCURL_STATICLIB -DDSH_CHILD=${DSH_CHILD:-1} -DDSH_EMBED=${DSH_EMBED:-1} -DHAVE_UNISTD_H -DHAVE_STDARG_H -Icore -I$LS -I$T/pcre2-10.45/src -I$T/zlib-1.3.1 -I$T/zstd-1.5.7/lib -I$T/sqlite-3.54.1 -I$MT/include -I$CU/include -c core/$f.c -o $O/$f.o || : > $O/failed & done
+for f in mods acct mod_pcre mod_jqm mod_fs mod_fs_held mod_tty mod_gz mod_gzc mod_bz2 mod_zstd mod_sqlite mod_sqlite_cb mod_sort mod_hash mod_http translit iconv; do case $f$ZS$SQ$HT in mod_zstd0??|mod_sqlite?0?|mod_sqlite_cb?0?|mod_http??0) continue;; esac; [ ! -f core/$f.c ] || $CC $CF -Wall -Wno-misleading-indentation -Wno-unused-result -DDSH_ZSTD=$ZS -DDSH_SQLITE=$SQ -DDSH_HTTP=$HT -DDSH_CRMATH=$CR '-DMBEDTLS_CONFIG_FILE=<mbedtls_config.h>' -DDSH_TLS=$HT -DCURL_STATICLIB -DDSH_CHILD=${DSH_CHILD:-1} -DDSH_EMBED=${DSH_EMBED:-1} -DHAVE_UNISTD_H -DHAVE_STDARG_H -Icore -I$LS -I$T/pcre2-10.45/src -I$T/zlib-1.3.1 -I$T/zstd-1.5.7/lib -I$T/bzip2-1.0.8 -I$T/sqlite-3.54.1 -I$MT/include -I$CU/include -c core/$f.c -o $O/$f.o || : > $O/failed & done
 wait
 [ ! -e $O/failed ] || { echo "build: a compile step failed" >&2; exit 1; }
 # the symbol gates (core/gate.lua reads the objects itself): no writable process-global data and no imports that act on
@@ -119,9 +165,9 @@ B=dsh; [ $REL = 0 ] || B=dialectsh
 LP=-lpthread; echo 'int main(void) { return 0; }' > $O/lp.c; $CC $CF -o $O/lp $O/lp.c -lpthread 2>/dev/null || LP=; $F rm $O/lp.c $O/lp
 # strerror and its variants (every caller, curl and Lua's io too) take glibc's texts from core/compat.c
 # LDF, the link's libraries and wraps, is written to $O/link.flags: t/fuzz/run.sh links the utilities' harnesses with it
-WRAP=-Wl,--wrap=strerror,--wrap=strerror_r,--wrap=__xpg_strerror_r,--wrap=strerror_l; LDF="$WRAP -lm $LP"
+WRAP=-Wl,--wrap=strerror,--wrap=strerror_r,--wrap=__xpg_strerror_r,--wrap=strerror_l$WCW; LDF="$WRAP -lm $LP"
 printf '%s\n' "$LDF" > $O/link.flags
-$CC $CF -o $O/$B $O/*.o $O/tb/*.o $O/lib/*.o $LDF
+$CC $CF -o $O/$B $O/*.o $WCO $O/tb/*.o $O/lib/*.o $LDF $HLD
 # the size gates (TEXTMAX, LIBMAX above). spec/16 §5.1: native text (code and read-only data) at most 0.9 MB over 3.21 MB, the size before HTTP, for
 # the default build (gcc or clang, default OPT and HOPT, no extra flags, no variant); SIZE=0 skips it
 if [ "${SIZE:-1}" != 0 ] && [ -z "$*${V:-}" ] && [ "$OPT" = "-O2 -g" ] && [ "$HOPT" = "$OPT -Os" ]; then $HL core/gate.lua --text $O/$B $TEXTMAX $LIBMAX || exit 1; fi
@@ -142,4 +188,10 @@ if [ "$REL" = 0 ] && [ "${DSH_PYEXT:-1}" = 0 ]; then
   : > "$O/no-pyext"
 else
   $F rm "$O/no-pyext"
+fi
+
+if [ "$REL" = 0 ] && [ "${DSH_DEFAULT_PATH+x}${DSH_EXIT_JOBS-}${DSH_SH-sh}" != sh ]; then
+  printf '%s\n%s\n%s' "${DSH_SH-sh}${DSH_EXIT_JOBS+ $DSH_EXIT_JOBS}" "${DSH_DEFAULT_PATH+x}" "${DSH_DEFAULT_PATH-}" > "$O/shell-defaults"
+else
+  $F rm "$O/shell-defaults"
 fi

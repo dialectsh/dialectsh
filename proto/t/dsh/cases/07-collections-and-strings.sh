@@ -149,7 +149,7 @@ for (i in 0..2) {
 }
 E
 t kt-run-scope "s:2:40: 'println(' is not a command: commands take no '('. dialectsh script goes outside run { } (which is not"\
-" Kotlin's scope function); at the prompt, start it with ':' [E14]/2" <<'E'
+" Kotlin's scope function: for x ?: run { … } write an if, or x ?: throw \"…\"); at the prompt, start it with ':' [E14]/2" <<'E'
 val x = null
 x?.let { println(it) } ?: run { println("none") }
 E
@@ -256,7 +256,7 @@ s.addAll(s)
 println(s)
 try { l.add(9, 1) } catch (e) { println(e.message) }
 E
-# a method given more arguments than it takes is an error, not a quiet drop (both levels read the numbers from the runtime's definitions)
+# a method given more arguments than it takes is an error, not a quiet drop (the numbers come from the runtime's definitions)
 t method-arity "contains takes one argument, not 2 map takes one argument, not 2 get takes one argument, not 2 take takes"\
 " one argument, not 2 repeat takes one argument, not 2/0" <<'E'
 try { println("abc".contains("B", true)) } catch (e) { println(e.message) }

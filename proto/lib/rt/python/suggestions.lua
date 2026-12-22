@@ -1,9 +1,17 @@
 -- SPDX-License-Identifier: MIT
--- Only the uncaught exception formatter needs spelling suggestions.
+-- Spelling suggestions shared by traceback formatting and _suggestions.
 local M = {}
 
 -- A case change costs half a normal edit. Keep just one row.
 local function distance(a, b)
+  -- Bound the work on the differing part, even for long identifiers.
+  local first,last,other = 1,#a,#b
+  while first <= last and a:byte(first) == b:byte(first) do first = first+1 end
+  while last >= first and other >= first and a:byte(last) == b:byte(other) do
+    last,other = last-1,other-1
+  end
+  if math.max(last,other)-first+1 > 40 then return math.huge end
+  a,b = a:sub(first,last),b:sub(first,other)
   local row = {}
   for j = 0, #b do row[j] = j * 2 end
   for i = 1, #a do
@@ -23,7 +31,7 @@ local function closest(key, names)
   if not names or #names >= 750 then return end
   local best, score
   for _, name in ipairs(names) do
-    if type(name) == "string" and name ~= key and #name <= 40 then
+    if type(name) == "string" and name ~= key then
       local limit = (#key + #name + 3) // 3
       if 2 * math.abs(#name - #key) <= limit then
         local edits = distance(key, name)
@@ -33,6 +41,8 @@ local function closest(key, names)
   end
   return best
 end
+
+M.closest = closest
 
 function M.find(P, err)
   local key = err.missing

@@ -107,13 +107,20 @@ pign=$(while read -r k v; do [ "$k" = SigIgn: ] && echo "$v"; done < /proc/$$/st
 if [ -z "$DFL" ] && [ $(( 0x${pign:-0} & 0x1000 )) != 0 ]; then say "skip sh-pipe-head (PIPE ignored, no python3)"
 else self sh-pipe-head - 0 "y" $DFL "$D" --dialect sh -c 'f() { while :; do echo y; done; }; f | head -1'; fi
 sig sh-cmdsubst - TERM 143 "" "$D" --dialect sh -c 'f() { : > ready; while :; do :; done; }; x=$(f)'
+# the loop runners (lib/rt/loops.lua): a for loop, bash's arithmetic for, a loop in a function, and untrusted sh and
+# bash
+sig sh-for - TERM 143 "" "$D" --dialect sh -c ': > ready; while :; do for x in 1 2 3; do :; done; done'
+sig bash-afor - TERM 143 "" "$D" --dialect bash -c ': > ready; for ((;;)); do :; done'
+sig sh-func-loop - TERM 143 "" "$D" --dialect sh -c 'f() { : > ready; until false; do :; done; }; f'
+sig sh-untrusted - TERM 143 "" "$D" --untrusted --dialect sh -c ': > ready; while :; do :; done'
+sig bash-untrusted - TERM 143 "" "$D" --untrusted --dialect bash -c ': > ready; i=0; while :; do ((i++)); done'
+self sh-untrusted-timeout - 124 "" "$D" --dialect sh -c 'exec timeout 1 "$@"' sh "$D" --untrusted --dialect sh -c 'while :; do :; done'
 
 # dialectsh script: no command in the loop, only the hook stops it
 sig dsh-loop H TERM 143 "" "$D" --dialect dsh -c 'File("ready").writeText(""); while (true) {}'
 sig dsh-fiber H TERM 143 "" "$D" --dialect dsh -c 'val a = async { File("ready").writeText(""); while (true) {} }; a.await()'
-# the sandbox (level 3): its own count hook and budget take the signal; the poll never replaces that hook
-sig dsh-untrusted3 - TERM 143 "x" "$D" --untrusted=3 --dialect dsh -c 'println("x"); File("ready").writeText(""); while (true) {}'
-sig dsh-untrusted3-fiber - TERM 143 "" "$D" --untrusted=3 --dialect dsh -c 'val a = async { File("ready").writeText(""); while (true) {} }; a.await()'
+sig dsh-untrusted H TERM 143 "x" "$D" --untrusted --dialect dsh -c 'println("x"); File("ready").writeText(""); while (true) {}'
+sig dsh-untrusted-fiber H TERM 143 "" "$D" --untrusted --dialect dsh -c 'val a = async { File("ready").writeText(""); while (true) {} }; a.await()'
 
 # Lua, one poll site each (the mark is made once, before the loop or on its first turn only): a backward jump, a
 # numeric for (integer, float), a generic for whose iterator and metamethod are C (no Lua function entry), a tail call,
@@ -212,17 +219,6 @@ print((s == b * 300000 and "sum" or "bad sum") .. " " .. (n >= 3 and "usr1" or "
 io.open("ready", "w"):close() while true do end
 L
 sig lua-churn H TERM 143 "sum usr1" "$D" --dialect lua churn.lua
-
-# the sandbox's bridge: trusted code that the untrusted state calls (core/mod_usand.c run, as lib/rt/dsh3.lua uses it)
-# loops in the trusted state while the untrusted one, with its own hook, waits in the call
-cat > bridge.lua <<'L'
-vp.realtrap(15, "c")
-local function dispatch() io.open("ready", "w"):close() while true do end end
-local prelude = "local bridge = ... return {go = function() return bridge('x') end}"
-local ok, e = require("usand").run(dispatch, {[0] = 0}, {}, {}, {}, prelude, "go()", {}, "t", 1 << 26, 5)
-print(tostring(ok) .. " " .. (type(e) == "table" and e.k or tostring(e)))
-L
-sig sandbox-bridge H TERM 0 "false sig" "$D" --dialect lua bridge.lua
 
 # in-process strands: a Lua worker cancelled by vp.kill, with TERM, and with KILL while masked; the thread must end, not
 # be left. The worker marks ready from inside (after its mask); the thread counts are taken once they settle

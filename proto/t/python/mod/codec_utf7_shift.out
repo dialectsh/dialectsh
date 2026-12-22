@@ -1,0 +1,15 @@
+b'+- and +AH4-' True
+b'cl+AOk--+A8A!' True
+b'+2D3eDgAr-/+IKw-' True
+b'A+AFw-B' True
+b'a+AAA-b' True
+b'+AOkAKw-/' True
+'\ufffd'
+'\x00\ufffd'
+'\ufffd'
+'\ufffd'
+'\ufffd'
+(b'+AX4-', 1)
+('z', 1)
+'\ufffd'
+(str, errors=None, /) (data, errors=None, final=False, /)

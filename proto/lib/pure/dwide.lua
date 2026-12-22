@@ -2,7 +2,7 @@
 -- pure/dwide.lua: wide numbers of dialectsh script (24-bit limbs, for sums and quotients past 64 bits), exact sums and
 -- products of parts, comparison of exact numbers and Doubles (ncmp), the nearest Double of a Rational (todouble), the
 -- layout of %g and the shortest text of a Double. A part of lib/rt/dshcore.lua, which loads it at once, where this
--- code was (part("dwide", I)), at both levels; I holds the locals of dshcore.lua it uses. Returns the locals of it that
+-- code was (part("dwide", I)); I holds the locals of dshcore.lua it uses. Returns the locals of it that
 -- the rest of dshcore.lua uses.
 return function(M, I)
 local type, select, tostring, getmetatable, setmetatable = type, select, tostring, getmetatable, setmetatable

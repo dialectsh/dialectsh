@@ -20,13 +20,24 @@ return function(P,G,H,param,dummy)
     return P.type_alias(o.name,o.type_params or P.tuple({}),function() return o.value end,P.current_context().globals)
   end)
   G.AnyStr=H.call(G.TypeVar,"AnyStr",B.bytes,B.str)
+  local function stream_type(name,base,param)
+    local cls=P.class(name,{base},{__module__="typing",__slots__=P.tuple({})})
+    cls.namespace.__orig_bases__=P.tuple({P.alias(base,param)})
+    P.generic_class(cls)
+    return cls
+  end
+  G.IO=stream_type("IO",G.Generic,G.AnyStr)
+  G.BinaryIO=stream_type("BinaryIO",G.IO,B.bytes)
+  G.TextIO=stream_type("TextIO",G.IO,B.str)
   G.assert_type=f(function(a,k)
     if #a~=2 or #k>0 then P.fail("TypeError") end
     return a[1]
   end)
+  G._ASSERT_NEVER_REPR_MAX_LENGTH=100
   G.assert_never=unary(function(x)
     local s=P.repr(x)
-    if #s>100 then s=s:sub(1,100).."..." end
+    local limit=G._ASSERT_NEVER_REPR_MAX_LENGTH
+    if P.length(s)>limit then s=s:sub(1,utf8.offset(s,limit+1)-1).."..." end
     P.fail("AssertionError","Expected code to be unreachable, but got: "..s)
   end)
   G.reveal_type=unary(function(x)
@@ -36,6 +47,8 @@ return function(P,G,H,param,dummy)
   end)
   local nt={}
   nt.__module__="typing"
+  nt.__or__=G.ForwardRef.namespace.__or__
+  nt.__ror__=G.ForwardRef.namespace.__ror__
   G.NewType=H.class("NewType",nt)
   nt.__init__=P.native_method(function(a,k)
     local o=bind_named(a,k,"self name tp",3)
@@ -50,6 +63,8 @@ return function(P,G,H,param,dummy)
     local t=a[1].attrs
     return P.show(t.__module__).."."..t.__qualname__
   end)
+  G._idfunc=unary(function(x) return x end)
+  G._idfunc.function_name,G._idfunc.function_module="_idfunc","_typing"
   nt.__call__=P.native_method(function(a,k)
     if #a~=2 or #k>0 then P.fail("TypeError") end
     return a[2]
@@ -81,7 +96,10 @@ return function(P,G,H,param,dummy)
   end
   G.no_type_check=unary(unchecked)
   G.no_type_check_decorator=unary(function(deco)
-    return unary(function(fn) return H.call(G.no_type_check,H.call(deco,fn)) end)
+    local message="'typing.no_type_check_decorator' is deprecated and slated for removal in Python 3.15"
+    H.method(P.import_module("warnings",0),"warn",message,B.DeprecationWarning)
+    local wrapper=f(function(a,k) return unchecked(P.call(deco,a,k)) end)
+    return P.wrap_native(wrapper,deco)
   end)
   G.dataclass_transform=f(function(a,k)
     if #a>0 then P.fail("TypeError") end
@@ -98,24 +116,49 @@ return function(P,G,H,param,dummy)
       return x
     end)
   end)
-  local overloads={}
-  local function signature(fn)
-    return P.show(H.get(fn,"__module__")).."."..P.show(H.get(fn,"__qualname__"))
+  G._overload_registry=P.dict()
+  local function overloads(fn,create)
+    local inner=H.get(fn,"__func__")
+    if inner~=N then fn=inner end
+    local code=H.get(fn,"__code__")
+    if P.kind(code)~="code" then return end
+    local group=G._overload_registry
+    for _,key in ipairs({P.attr(fn,"__module__"),P.attr(fn,"__qualname__")}) do
+      local item=H.method(group,"get",key)
+      if item==N then
+        if not create then return end
+        item=P.dict()
+        P.set(group,key,item)
+      end
+      group=item
+    end
+    return group,code.firstline
   end
   G.overload=unary(function(fn)
-    local key=signature(fn)
-    overloads[key]=overloads[key] or {}
-    table.insert(overloads[key],fn)
+    local group,line=overloads(fn,true)
+    if group then P.set(group,line,fn) end
     return dummy
   end)
-  G.get_overloads=unary(function(fn) return P.list({table.unpack(overloads[signature(fn)] or {})}) end)
+  G.get_overloads=unary(function(fn)
+    local group=overloads(fn,false)
+    if not group then return P.list({}) end
+    return H.call(B.list,H.method(group,"values"))
+  end)
   G.clear_overloads=f(function(a,k)
     if #a+#k>0 then P.fail("TypeError") end
-    overloads={}
+    H.method(G._overload_registry,"clear")
     return N
   end)
   G.is_typeddict=unary(function(x) return P.kind(x)=="class" and x.typed_dict==true end)
   R.need("python/typing_protocol")(P,G,H)
+  G.__getattr__=unary(function(key)
+    if key=="_collect_parameters" then
+      local msg="The private _collect_parameters function is deprecated and will be removed in Python 3.15."
+      H.method(P.import_module("warnings",0),"warn",msg,B.DeprecationWarning)
+      return unary(function(items) return P.type_parameters(H.call(B.tuple,items)) end)
+    end
+    P.fail("AttributeError","module 'typing' has no attribute "..P.repr(key))
+  end)
   local public={}
   for key in P.iter(P.import_module("typing",0).attributes) do
     if not key:match("^_") then table.insert(public,key) end

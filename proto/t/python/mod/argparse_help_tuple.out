@@ -1,0 +1,7 @@
+usage: pair [-h] X Y
+
+positional arguments:
+  X Y         position
+
+options:
+  -h, --help  show this help message and exit

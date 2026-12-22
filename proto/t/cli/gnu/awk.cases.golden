@@ -1,0 +1,1719 @@
+{
+"LC_ALL=C.UTF-8 awk 'BEGIN { print length(\"h\u00e9llo\"), substr(\"h\u00e9llo\", 2, 2), index(\"h\u00e9llo\",\"l\") }'": {
+"err": "",
+"out": "NSDDqWwgMwo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"LC_ALL=C.UTF-8 awk 'BEGIN { printf \"%c\", 233 }' | od -An -tx1": {
+"err": "",
+"out": "IGMzIGE5Cg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"LC_ALL=C.UTF-8 awk '{ print toupper($0) }' uni.txt": {
+"err": "",
+"out": "Q0FGw4kg5pel5pysIFgKTkHDj1ZFIFkK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk '!seen[$2]++' data.txt": {
+"err": "",
+"out": "bmFtZSBhZ2UgY2l0eQphbGljZSAzMCBwYXJpcwpib2IgNCByb21lCmNoYXJsb3R0ZSAxMDAgbmV3LXlvcmsK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk '$2 == 30' data.txt": {
+"err": "",
+"out": "YWxpY2UgMzAgcGFyaXMKZGF2ZSAzMCBvc2xvCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk '$2 ~ /^[0-9]+$/ && $2 > 20' data.txt": {
+"err": "",
+"out": "YWxpY2UgMzAgcGFyaXMKY2hhcmxvdHRlIDEwMCBuZXcteW9yawpkYXZlIDMwIG9zbG8K",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk '/(ab){1,2}/' words": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk '/\\// { print }' <<< 'a/b'": {
+"err": "",
+"out": "YS9iCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk '/^.{5}$/' words": {
+"err": "",
+"out": "Z2FtbWEKYWZ0ZXIK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk '/alice/,/bob/' data.txt": {
+"err": "",
+"out": "YWxpY2UgMzAgcGFyaXMKYm9iIDQgcm9tZQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk '/a{2}/' words": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk '@include \"nosuch\"' 2>/dev/null; echo rc=$?": {
+"err": "",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { \"echo hi\" | getline x; print x; close(\"echo hi\") }'": {
+"err": "",
+"out": "aGkK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { $0 = \"  a   b  \"; print NF; $1 = $1; print \"[\" $0 \"]\" }'": {
+"err": "",
+"out": "MgpbYSBiXQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { $0 = \"a b c\"; $5 = \"e\"; print; print NF }'": {
+"err": "",
+"out": "YSBiIGMgIGUKNQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { CONVFMT = \"%.2f\"; x = 3.14159; y = x \"\"; print y }'": {
+"err": "",
+"out": "My4xNAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { ENVIRON[\"HOME\"] != \"\"; print (length(ENVIRON) > 0) }'": {
+"err": "",
+"out": "MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { FIELDWIDTHS = \"2 3\" } { print $1 \"|\" $2 }' data.txt": {
+"err": "",
+"out": "bmF8bWUgCmFsfGljZQpib3xiIDQKY2h8YXJsCmRhfHZlIAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { FPAT = \"([^,]*)|(\\\"[^\\\"]+\\\")\" } { print NF, $1 }' csv.txt": {
+"err": "",
+"out": "MyBhCjMgMQozIHh4CjMgInEsMSIK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { FS = \",\" } ; { print $2 }' csv.txt": {
+"err": "",
+"out": "YgoyMgoKMSIK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { IGNORECASE = 1 } /ALICE/ { print }' data.txt": {
+"err": "",
+"out": "YWxpY2UgMzAgcGFyaXMK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { IGNORECASE = 1; print (\"ABC\" ~ /abc/), index(\"ABC\", \"b\") }'": {
+"err": "",
+"out": "MSAyCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { OFMT = \"%.2f\"; x = 3.14159; print x, x \"\" }'": {
+"err": "",
+"out": "My4xNCAzLjE0MTU5Cg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { ORS = \"|\" } { print }' f1": {
+"err": "",
+"out": "MXwyfDN8",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { PROCINFO[\"sorted_in\"] = \"@ind_str_asc\"; a[\"b\"]; a[\"a\"]; a[\"c\"]; for (k in a) printf \"%s \", k; print \"\" }'": {
+"err": "",
+"out": "YSBiIGMgCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { PROCINFO[\"sorted_in\"] = \"@val_num_desc\"; a[\"x\"]=2; a[\"y\"]=10; a[\"z\"]=1; for (k in a) printf \"%s \", k; print \"\" }'": {
+"err": "",
+"out": "eSB4IHogCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { RS = \"\" } { print NR\": \"$1 }' words": {
+"err": "",
+"out": "MTogYWxwaGEKMjogZGVsdGEK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { RS = \";\" } { print NR\": \"$0 }' csv.txt": {
+"err": "",
+"out": "MTogYSxiLGMKMSwyMiwzMzMKeHgsLHkKInEsMSIsMiwzCgo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { RS = \"[0-9]+\" } { print NR\": \"$0, RT }' csv.txt": {
+"err": "",
+"out": "MTogYSxiLGMKIDEKMjogLCAyMgozOiAsIDMzMwo0OiAKeHgsLHkKInEsIDEKNTogIiwgMgo2OiAsIDMKNzogCiAK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { RS = \"\\n\\n+\" } END { print NR }' words": {
+"err": "",
+"out": "Mgo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { a[\"c\"]=1; a[\"a\"]=2; a[\"b\"]=3; n = asorti(a, b); for (i=1;i<=n;i++) printf \"%s \", b[i]; print \"\" }'": {
+"err": "",
+"out": "YSBiIGMgCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { a[\"x\"]; if (\"x\" in a) print \"yes\"; delete a[\"x\"]; if (!(\"x\" in a)) print \"gone\" }'": {
+"err": "",
+"out": "eWVzCmdvbmUK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { a[\"x\"]=1; a[\"y\"]=2; print length(a) }'": {
+"err": "",
+"out": "Mgo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { a[1,2] = 3; for (k in a) { split(k, p, SUBSEP); print p[1], p[2] } }'": {
+"err": "",
+"out": "MSAyCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { a[1]; a[2]; delete a; print length(a) }'": {
+"err": "",
+"out": "MAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { a[1]=10; a[2]=9; a[3]=100; n = asort(a, b); print b[1], b[2], b[3], a[1] }'": {
+"err": "",
+"out": "OSAxMCAxMDAgMTAK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { a[3]=\"c\"; a[1]=\"a\"; a[2]=\"b\"; n = asort(a); for (i=1;i<=n;i++) printf \"%s \", a[i]; print \"\" }'": {
+"err": "",
+"out": "YSBiIGMgCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { cmd = \"sort -r\"; print \"a\" | cmd; print \"b\" | cmd; close(cmd); print \"done\" }'": {
+"err": "",
+"out": "YgphCmRvbmUK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { exit } END { print \"end ran\" }'": {
+"err": "",
+"out": "ZW5kIHJhbgo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { getline x < \"nosuchfile\"; print \"r\" }'": {
+"err": "",
+"out": "cgo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { getline; print \"got\", $0 }' f1": {
+"err": "",
+"out": "Z290IDEK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { n = split(\"\", a); print n, length(a) }'": {
+"err": "",
+"out": "MCAwCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { n = split(\"a1b22c\", a, /[0-9]+/, seps); print n, a[3], seps[1], seps[2] }'": {
+"err": "",
+"out": "MyBjIDEgMjIK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { n = split(\"abc\", a, \"\"); print n, a[1], a[3] }'": {
+"err": "",
+"out": "MyBhIGMK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { print \"\\x41\\101\\q\" }'": {
+"err": "YXdrOiBjbWQuIGxpbmU6MTogd2FybmluZzogZXNjYXBlIHNlcXVlbmNlIGBccScgdHJlYXRlZCBhcyBwbGFpbiBgcScK",
+"out": "QUFxCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { print \"a\" \"b\" > \"/dev/stdout\" }'": {
+"err": "",
+"out": "YWIK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { print \"a\\tb\\\\c\\\"d\\/e\" }'": {
+"err": "YXdrOiBjbWQuIGxpbmU6MTogd2FybmluZzogZXNjYXBlIHNlcXVlbmNlIGBcLycgdHJlYXRlZCBhcyBwbGFpbiBgLycK",
+"out": "YQliXGMiZC9lCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { print \"x\" > \"/dev/stderr\" }'": {
+"err": "eAo=",
+"out": "",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { print (getline x < \"nosuchfile\") }'": {
+"err": "",
+"out": "LTEK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { print -\"3\" + 1, !\"\", !\"a\", !0, !\"0\" }'": {
+"err": "",
+"out": "LTIgMSAwIDEgMAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { print 0.1 + 0.2, 1e6, 1e16, 123456789012 }'": {
+"err": "",
+"out": "MC4zIDEwMDAwMDAgMTAwMDAwMDAwMDAwMDAwMDAgMTIzNDU2Nzg5MDEyCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { print 010 + 0, \"010\" + 0, 0x10 + 0, \"0x10\" + 0 }'": {
+"err": "",
+"out": "OCAxMCAxNiAwCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { print 1 - -1 }'": {
+"err": "",
+"out": "Mgo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { print 1 == 1.0, \"a\" < \"b\", \"10\" < \"9\", 10 < 9 }'": {
+"err": "",
+"out": "MSAxIDEgMAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { print 1/0 }'; echo rc=$?": {
+"err": "YXdrOiBjbWQuIGxpbmU6MTogZXJyb3I6IGRpdmlzaW9uIGJ5IHplcm8gYXR0ZW1wdGVkCg==",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { print 1/3, 100000 * 100000, 2^53 + 1, 1e300*1e300, -0 }'": {
+"err": "",
+"out": "MC4zMzMzMzMgMTAwMDAwMDAwMDAgOTAwNzE5OTI1NDc0MDk5MiAraW5mIDAK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { print 3 \" \" -1 }'": {
+"err": "",
+"out": "My0xCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { print ARGC; for (i = 0; i < ARGC; i++) print i, ARGV[i] }' a 'b c'": {
+"err": "",
+"out": "MwowIGF3awoxIGEKMiBiIGMK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { print and(12, 10), or(12, 10), xor(12, 10), lshift(1, 4), rshift(16, 2), compl(0) > 0 }'": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[
+[
+"0",
+"0o644",
+1,
+"new",
+"0339dbe76b4b",
+29
+]
+],
+[]
+]
+},
+"awk 'BEGIN { print gensub(/(a)(b)/, \"\\\\2\\\\1\", \"g\", \"abab\") }'": {
+"err": "",
+"out": "YmFiYQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { print gensub(/o/, \"0\", 2, \"foo boo\") }'": {
+"err": "",
+"out": "Zm8wIGJvbwo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { print index(\"abc\", \"\") }'": {
+"err": "",
+"out": "MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { print index(\"hello\", \"ll\"), match(\"foobar\", /o+/), RSTART, RLENGTH }'": {
+"err": "",
+"out": "MyAyIDIgMgo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { print int(-3.7), int(\"12abc\"), sqrt(16), exp(0), log(1), sin(0), cos(0), atan2(0, -1) }'": {
+"err": "",
+"out": "LTMgMTIgNCAxIDAgMCAxIDMuMTQxNTkK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { print isarray(a) }'": {
+"err": "",
+"out": "MAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { print length(\"h\u00e9llo\") }'": {
+"err": "",
+"out": "Ngo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { print length() }' < f1": {
+"err": "",
+"out": "MAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { print length(12345), length(1/4) }'": {
+"err": "",
+"out": "NSA0Cg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { print log(-1) }'": {
+"err": "YXdrOiBjbWQuIGxpbmU6MTogd2FybmluZzogbG9nOiByZWNlaXZlZCBuZWdhdGl2ZSBhcmd1bWVudCAtMQo=",
+"out": "LW5hbgo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { print match(\"aaa\", /a{2,}/), RLENGTH }'": {
+"err": "",
+"out": "MSAzCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { print mktime(\"2001 09 09 01 46 40\") }'": {
+"err": "",
+"out": "MTAwMDAwMDAwMAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { print patsplit(\"a1b22c333\", arr, /[0-9]+/), arr[1], arr[3] }'": {
+"err": "",
+"out": "MyAxIDMzMwo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { print sprintf(\"%5s|\", \"ab\") }'": {
+"err": "",
+"out": "ICAgYWJ8Cg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { print sprintf(\"%c%c\", 0x41, \"BC\") }'": {
+"err": "",
+"out": "QUIK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { print strftime(\"%Y\", 1000000000, 1) }'": {
+"err": "",
+"out": "MjAwMQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { print strftime(\"%Y-%m-%d %H:%M:%S\", 0) }'": {
+"err": "",
+"out": "MTk3MC0wMS0wMSAwMDowMDowMAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { print strftime() ~ /[0-9]/ }'": {
+"err": "",
+"out": "MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { print strtonum(\"0x1F\"), strtonum(\"017\"), strtonum(\"12\") }'": {
+"err": "",
+"out": "MzEgMTUgMTIK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { print substr(\"abc\", \"x\") }'": {
+"err": "",
+"out": "YWJjCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { print substr(\"abc\", 2, -1) \"|\" }'": {
+"err": "",
+"out": "fAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { print substr(\"hello\", -1e10, 3) \"|\" substr(\"hello\", 0) \"|\" substr(\"hello\", 2, -1e10) \"|\" substr(\"hello\", 1e10) }'": {
+"err": "",
+"out": "aGVsfGhlbGxvfHwK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { print substr(\"hello\", 1.5, 2.3) }'": {
+"err": "",
+"out": "aGUK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { print substr(\"hello\", 2) }' | awk '{ print length($0) }'": {
+"err": "",
+"out": "NAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { print substr(\"hello\", 2, 1e10) }'": {
+"err": "",
+"out": "ZWxsbwo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { print substr(\"hello\", 2, 3), substr(\"hello\", 0), substr(\"hello\", -1, 3), substr(\"hello\", 4, 100) }'": {
+"err": "",
+"out": "ZWxsIGhlbGxvIGhlbCBsbwo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { print substr(\"x\", 2) == \"\" }'": {
+"err": "",
+"out": "MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { print systime() > 0, srand() >= 0 }'": {
+"err": "YXdrOiBjbWQuIGxpbmU6MTogQkVHSU4geyBwcmludCBzeXN0aW1lKCkgPiAwLCBzcmFuZCgpID49IDAgfQphd2s6IGNtZC4gbGluZToxOiAgICAgICAgICAgICAgICAgICAgICAgICAgICBeIHN5bnRheCBlcnJvcgo=",
+"out": "",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { print toupper(\"abc\"), tolower(\"\u00c0BC\") }'": {
+"err": "",
+"out": "QUJDIMOAYmMK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { print toupper(123) + 1 }'": {
+"err": "",
+"out": "MTI0Cg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { print toupper(substr(\"abc\", 2)) }'": {
+"err": "",
+"out": "QkMK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { print typeof(1), typeof(\"a\"), typeof(x), typeof(a[1]) }'": {
+"err": "",
+"out": "bnVtYmVyIHN0cmluZyB1bnR5cGVkIHVudHlwZWQK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { print }}'; echo rc=$?": {
+"err": "YXdrOiBjbWQuIGxpbmU6MTogQkVHSU4geyBwcmludCB9fQphd2s6IGNtZC4gbGluZToxOiAgICAgICAgICAgICAgICBeIHN5bnRheCBlcnJvcgo=",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { printf \"%*d|%-*s|\\n\", 5, 42, 4, \"ab\" }'": {
+"err": "",
+"out": "ICAgNDJ8YWIgIHwK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { printf \"%.0f %.0f\\n\", 2.5, 3.5 }'": {
+"err": "",
+"out": "MiA0Cg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { printf \"%.3s|%10.4s|\\n\", \"abcdef\", \"abcdef\" }'": {
+"err": "",
+"out": "YWJjfCAgICAgIGFiY2R8Cg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { printf \"%5%|\\n\" }'": {
+"err": "",
+"out": "JXwK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { printf \"%5.2f|%-5d|%05d|%x|%o|%e|%c|%c|%i\\n\", 3.14159, 42, 42, 255, 8, 12345.678, 65, \"hello\", 7 }'": {
+"err": "",
+"out": "IDMuMTR8NDIgICB8MDAwNDJ8ZmZ8MTB8MS4yMzQ1NjhlKzA0fEF8aHw3Cg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { printf \"%c\", 233 }' | od -An -tx1": {
+"err": "",
+"out": "IGU5Cg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { printf \"%c\", 256 }' | od -An -tx1": {
+"err": "",
+"out": "IDAwCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { printf \"%d %d\\n\", \"0x1A\", 1e3 }'": {
+"err": "",
+"out": "MCAxMDAwCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { printf \"%d %d\\n\", -2^63, 2^64 }'": {
+"err": "",
+"out": "LTkyMjMzNzIwMzY4NTQ3NzU4MDggMTg0NDY3NDQwNzM3MDk1NTE2MTYK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { printf \"%d\\n\", 2^31 * 4 }'": {
+"err": "",
+"out": "ODU4OTkzNDU5Mgo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { printf \"%s %s\\n\", \"only\" }'": {
+"err": "YXdrOiBjbWQuIGxpbmU6MTogZmF0YWw6IG5vdCBlbm91Z2ggYXJndW1lbnRzIHRvIHNhdGlzZnkgZm9ybWF0IHN0cmluZwoJYCVzICVzCicKCSAgICBeIHJhbiBvdXQgZm9yIHRoaXMgb25lCg==",
+"out": "",
+"rc": 2,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { printf \"%s\", \"no newline\" }'": {
+"err": "",
+"out": "bm8gbmV3bGluZQ==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { printf \"%s\\n\", 1e300 * 10 }'": {
+"err": "",
+"out": "MTAwMDAwMDAwMDAwMDAwMDA1MjUwNDc2MDI1NTIwNDQyMDI0ODcwNDQ2ODU4MTEwODE1OTE1NDkxNTg1NDExNTUxMTgwMjQ1Nzk4ODkwODE5NTc4NjM3MTM3NTA4MDQ0Nzg2NDA0MzcwNDQ0MzgzMjg4Mzg3ODE3Njk0MjUyMzIzNTM2MDQzMDU3NTY0NDc5MjE4NDc4NjcwNjk4Mjg0ODM4NzIwMDkyNjU3NTgwMzczNzgzMDIzMzc5NDc4ODA5MDA1OTM2ODk1MzIzNDk3MDc5OTk0NTA4MTExOTAzODk2NzY0MDg4MDA3NDY1Mjc0Mjc4MDE0MjQ5NDU3OTI1ODc4ODgyMDA1Njg0MjgzODExNTY2OTQ3MjE5NjM4Njg2NTQ1OTQwMDU0MDE2MDAK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { printf \"%s\\n\", sprintf(\"%03d\", 7) }'": {
+"err": "",
+"out": "MDA3Cg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { printf \"%z\\n\" }'; echo rc=$?": {
+"err": "",
+"out": "JXoKcmM9MAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { printf \"a\\n\" | \"cat 1>&2\" }'": {
+"err": "YQo=",
+"out": "",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { r = \"^a\"; if (\"abc\" ~ r) print \"dyn\" }'": {
+"err": "",
+"out": "ZHluCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { s = \"a.b.c\"; n = split(s, a, \".\"); print n, a[1], a[3] }'": {
+"err": "",
+"out": "MyBhIGMK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { s = \"aaa\"; gsub(/x*/, \"-\", s); print s }'": {
+"err": "",
+"out": "LWEtYS1hLQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { s = \"aaa\"; n = gsub(/a/, \"b&b\", s); print n, s }'": {
+"err": "",
+"out": "MyBiYWJiYWJiYWIK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { s = \"abc\"; gsub(//, \"-\", s); print s }'": {
+"err": "",
+"out": "LWEtYi1jLQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { s = \"foo.bar\"; gsub(\".\", \"x\", s); print s }'": {
+"err": "",
+"out": "eHh4eHh4eAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { s = \"foo.bar\"; gsub(/\\./, \"x\", s); print s }'": {
+"err": "",
+"out": "Zm9veGJhcgo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { s = \"hello\"; gsub(/l/, \"\\\\\\\\&\", s); print s }'": {
+"err": "",
+"out": "aGVcbFxsbwo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { s = \"hello\"; sub(/l+/, \"[\\\\&]\", s); print s }'": {
+"err": "",
+"out": "aGVbJl1vCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { srand(1); r = rand(); print (r >= 0 && r < 1) }'": {
+"err": "",
+"out": "MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { switch (3) { case 3: print \"three\"; break; default: print \"other\" } }'": {
+"err": "",
+"out": "dGhyZWUK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { t = systime(); print (t > 1600000000) }'": {
+"err": "",
+"out": "MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { while ((getline line < \"f1\") > 0) n++; print n }'": {
+"err": "",
+"out": "Mwo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { x = \"3x\"; print x + 0, (x == 3) }'": {
+"err": "",
+"out": "MyAwCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { x = \"abc\"; print x ~ \"b\", x ~ /^b/ }'": {
+"err": "",
+"out": "MSAwCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { x = 1; x += x++ + ++x; print x }'": {
+"err": "",
+"out": "Nwo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { x[\"a\"] = 1; for (k in x) delete x[k]; print length(x) }'": {
+"err": "",
+"out": "MAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGINFILE { print \"start\", FILENAME } ENDFILE { print \"end\", FILENAME, FNR }' f1 f2": {
+"err": "",
+"out": "c3RhcnQgZjEKZW5kIGYxIDMKc3RhcnQgZjIKZW5kIGYyIDIK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN{FS=\":\"; OFS=\"-\"} {$1=$1; print}' colon.txt": {
+"err": "",
+"out": "cm9vdC14LTAtMC1yb290LS9yb290LS9iaW4vYmFzaApiaW4teC0xLTEtYmluLS9iaW4tL3Vzci9zYmluL25vbG9naW4KdXNlci14LTEwMDEtMTAwLS0vdmFyL2VtcHR5LS9iaW4vc2gK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN{print ARGV[1]}' foo": {
+"err": "",
+"out": "Zm9vCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'END { print NR }' big.txt": {
+"err": "",
+"out": "MjAwMAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'END{print $0}' data.txt": {
+"err": "",
+"out": "ZGF2ZSAzMCBvc2xvCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'NR==1, NR==2 { print NR }' data.txt": {
+"err": "",
+"out": "MQoyCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'NR==2 { next } { print }' f1": {
+"err": "",
+"out": "MQozCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'NR>1{s+=$2} END{print s, NR}' data.txt": {
+"err": "",
+"out": "MTY0IDUK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'function f(x) { x[1] = 5 } BEGIN { f(arr); print arr[1] }'": {
+"err": "",
+"out": "NQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'function fact(n) { return n <= 1 ? 1 : n * fact(n - 1) } BEGIN { print fact(10) }'": {
+"err": "",
+"out": "MzYyODgwMAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk '{ $0 = \"new line here\"; print NF, $2 }' f1": {
+"err": "",
+"out": "MyBsaW5lCjMgbGluZQozIGxpbmUK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk '{ $3 = \"\"; print }' data.txt": {
+"err": "",
+"out": "bmFtZSBhZ2UgCmFsaWNlIDMwIApib2IgNCAKY2hhcmxvdHRlIDEwMCAKZGF2ZSAzMCAK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk '{ $7 = \"x\"; print; print NF }' data.txt": {
+"err": "",
+"out": "bmFtZSBhZ2UgY2l0eSAgICB4CjcKYWxpY2UgMzAgcGFyaXMgICAgeAo3CmJvYiA0IHJvbWUgICAgeAo3CmNoYXJsb3R0ZSAxMDAgbmV3LXlvcmsgICAgeAo3CmRhdmUgMzAgb3NsbyAgICB4CjcK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk '{ NF = 2; print }' data.txt": {
+"err": "",
+"out": "bmFtZSBhZ2UKYWxpY2UgMzAKYm9iIDQKY2hhcmxvdHRlIDEwMApkYXZlIDMwCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk '{ a[NR] = $0 } END { for (i = NR; i > 0; i--) print a[i] }' f1": {
+"err": "",
+"out": "MwoyCjEK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk '{ gsub(/[[:space:]]+/, \" \") } 1' ws.txt": {
+"err": "",
+"out": "IGxlYWQgYW5kIHRyYWlsIAogeCB5IAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk '{ gsub(/[[:upper:]]/, \"_\") } 1' Upper.TXT": {
+"err": "",
+"out": "X18K",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk '{ print $(NF-1) }' <<< 'a b c'": {
+"err": "",
+"out": "Ygo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk '{ print $-1 }' <<< 'a b c'; echo rc=$?": {
+"err": "YXdrOiBjbWQuIGxpbmU6MTogKEZJTEVOQU1FPS0gRk5SPTEpIGZhdGFsOiBhdHRlbXB0IHRvIGFjY2VzcyBmaWVsZCAtMQo=",
+"out": "cmM9Mgo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk '{ print $1 ' data.txt; echo rc=$?": {
+"err": "YXdrOiBjbWQuIGxpbmU6MTogeyBwcmludCAkMSAKYXdrOiBjbWQuIGxpbmU6MTogICAgICAgICAgICBeIHVuZXhwZWN0ZWQgbmV3bGluZSBvciBlbmQgb2Ygc3RyaW5nCg==",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk '{ print $NF }' <<< 'a b c'": {
+"err": "",
+"out": "Ywo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk '{ print ($2 < $3) }' data.txt": {
+"err": "",
+"out": "MQoxCjEKMQoxCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk '{ print > \"/dev/null\" } END { print NR }' big.txt": {
+"err": "",
+"out": "MjAwMAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk '{ print > \"out_\" $1 }' f1; cat out_1 out_3": {
+"err": "",
+"out": "MQozCg==",
+"rc": 0,
+"tree": [
+[
+[
+"out_1",
+"0o644",
+1,
+"new",
+"e5fa44f2b31c",
+2
+],
+[
+"out_2",
+"0o644",
+1,
+"new",
+"7448d8798a43",
+2
+],
+[
+"out_3",
+"0o644",
+1,
+"new",
+"a3db5c13ff90",
+2
+]
+],
+[]
+]
+},
+"awk '{ print NR % 2 ? \"odd\" : \"even\" }' f1": {
+"err": "",
+"out": "b2RkCmV2ZW4Kb2RkCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk '{ print NR, $0 }' RS='\\0' nul0": {
+"err": "",
+"out": "MSBvbmUKMiB0d28gd29yZHMKMyB0aHJlZQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk '{ print gensub(/([a-z]+) ([0-9]+)/, \"\\\\2=\\\\1\", 1) }' data.txt": {
+"err": "",
+"out": "bmFtZSBhZ2UgY2l0eQozMD1hbGljZSBwYXJpcwo0PWJvYiByb21lCjEwMD1jaGFybG90dGUgbmV3LXlvcmsKMzA9ZGF2ZSBvc2xvCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk '{ print length }' f1": {
+"err": "",
+"out": "MQoxCjEK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk '{ print v, $0 }' v=1 f1 v=2 f2": {
+"err": "",
+"out": "MSAxCjEgMgoxIDMKMiB4CjIgeQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk '{ print }' f1 nosuchfile; echo rc=$?": {
+"err": "YXdrOiBjbWQuIGxpbmU6MTogZmF0YWw6IGNhbm5vdCBvcGVuIGZpbGUgYG5vc3VjaGZpbGUnIGZvciByZWFkaW5nOiBObyBzdWNoIGZpbGUgb3IgZGlyZWN0b3J5Cg==",
+"out": "MQoyCjMKcmM9Mgo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk '{ print }' nosuchfile; echo rc=$?": {
+"err": "YXdrOiBmYXRhbDogY2Fubm90IG9wZW4gZmlsZSBgbm9zdWNoZmlsZScgZm9yIHJlYWRpbmc6IE5vIHN1Y2ggZmlsZSBvciBkaXJlY3RvcnkK",
+"out": "cmM9Mgo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk '{ print }' sub; echo rc=$?": {
+"err": "YXdrOiB3YXJuaW5nOiBjb21tYW5kIGxpbmUgYXJndW1lbnQgYHN1YicgaXMgYSBkaXJlY3Rvcnk6IHNraXBwZWQK",
+"out": "cmM9MAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk '{ print; exit 3 } END { print \"end\" }' f1; echo rc=$?": {
+"err": "",
+"out": "MQplbmQKcmM9Mwo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk '{ printf \"%-10s %5d\\n\", $1, $2 }' data.txt": {
+"err": "",
+"out": "bmFtZSAgICAgICAgICAgMAphbGljZSAgICAgICAgIDMwCmJvYiAgICAgICAgICAgIDQKY2hhcmxvdHRlICAgIDEwMApkYXZlICAgICAgICAgIDMwCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk '{ s += length($0) } END { print s }' big.txt": {
+"err": "",
+"out": "MzY4OTAK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk '{ sub(/\\r$/, \"\") } 1' crlf.txt | od -c | head -2": {
+"err": "",
+"out": "MDAwMDAwMCAgIGEgICAgICAgYiAgXG4gICBjICAgICAgIGQgIFxuCjAwMDAwMTAK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk '{print $1}' data.txt": {
+"err": "",
+"out": "bmFtZQphbGljZQpib2IKY2hhcmxvdHRlCmRhdmUK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk '{print FILENAME, FNR, NR}' f1 f2": {
+"err": "",
+"out": "ZjEgMSAxCmYxIDIgMgpmMSAzIDMKZjIgMSA0CmYyIDIgNQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk --lint 'BEGIN { x = 1 }' 2>&1; echo rc=$?": {
+"err": "",
+"out": "cmM9MAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk --lint=fatal 'BEGIN { print \"ok\" }'": {
+"err": "",
+"out": "b2sK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk --posix 'BEGIN { print \"x\" }'": {
+"err": "",
+"out": "eAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk --re-interval '/a{2}/' words": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk --version | head -1": {
+"err": "",
+"out": "R05VIEF3ayA1LjIuMSwgQVBJIDMuMiwgUE1BIEF2b24gOC1nMSwgKEdOVSBNUEZSIDQuMi4yLCBHTlUgTVAgNi4zLjApCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk -F ' ' '{ print $2 }' ws.txt": {
+"err": "",
+"out": "YW5kCnkK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk -F '' '{print $2}' data.txt": {
+"err": "",
+"out": "YQpsCm8KaAphCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk -F'[:,]' '{ print $3 }' <<< 'a:b,c'": {
+"err": "",
+"out": "Ywo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk -F'\\\\|' '{ print $2 }' <<< 'a|b|c'": {
+"err": "",
+"out": "Ygo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk -F'\\t' '{ print $2 }' ws.txt": {
+"err": "",
+"out": "CngK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk -F, '{print NF\": \"$2}' csv.txt": {
+"err": "",
+"out": "MzogYgozOiAyMgozOiAKNDogMSIK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk -F. '{ print $2 }' <<< 'a.b.c'": {
+"err": "",
+"out": "Ygo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk -F: '{print $1, $NF}' colon.txt": {
+"err": "",
+"out": "cm9vdCAvYmluL2Jhc2gKYmluIC91c3Ivc2Jpbi9ub2xvZ2luCnVzZXIgL2Jpbi9zaAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk -Ft '{ print $2 }' <<< 'atb'": {
+"err": "",
+"out": "Ygo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk -W version 2>&1 | head -1": {
+"err": "",
+"out": "R05VIEF3ayA1LjIuMSwgQVBJIDMuMiwgUE1BIEF2b24gOC1nMSwgKEdOVSBNUEZSIDQuMi4yLCBHTlUgTVAgNi4zLjApCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk -e 'BEGIN { print \"e\" }'": {
+"err": "",
+"out": "ZQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk -f nosuch.awk; echo rc=$?": {
+"err": "YXdrOiBmYXRhbDogY2Fubm90IG9wZW4gc291cmNlIGZpbGUgYG5vc3VjaC5hd2snIGZvciByZWFkaW5nOiBObyBzdWNoIGZpbGUgb3IgZGlyZWN0b3J5Cg==",
+"out": "cmM9Mgo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk -f prog.awk data.txt": {
+"err": "",
+"out": "MTUK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk -r '/a{2}/' words; echo rc=$?": {
+"err": "",
+"out": "cmM9MAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk -v 's=a\\tb' 'BEGIN{print s}'": {
+"err": "",
+"out": "YQliCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk -v OFS=, '{ $1 = $1 } 1' data.txt": {
+"err": "",
+"out": "bmFtZSxhZ2UsY2l0eQphbGljZSwzMCxwYXJpcwpib2IsNCxyb21lCmNoYXJsb3R0ZSwxMDAsbmV3LXlvcmsKZGF2ZSwzMCxvc2xvCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk -v RS='\\0' 'BEGIN { RS = \"x\" } { print NR\": \"$0 }' nul0 | od -c | head -3": {
+"err": "",
+"out": "MDAwMDAwMCAgIDEgICA6ICAgICAgIG8gICBuICAgZSAgXDAgICB0ICAgdyAgIG8gICAgICAgdyAgIG8gICByICAgZCAgIHMKMDAwMDAyMCAgXDAgICB0ICAgaCAgIHIgICBlICAgZSAgXDAgIFxuCjAwMDAwMzAK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk -v RS='\\0' '{ print NR\": \"$0 }' nul0": {
+"err": "",
+"out": "MTogb25lCjI6IHR3byB3b3JkcwozOiB0aHJlZQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk -v x=5 'BEGIN{print x*2}'": {
+"err": "",
+"out": "MTAK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+}
+}

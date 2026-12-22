@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: MIT
 -- Install file metadata and path operations for os.
-local dfs = require("dfs")
+local dfs = R.dfs()
 local function install(P,G,H)
   local define,check,N = H.define,H.check,P.none
   local pathkey = {path=1}
@@ -74,9 +74,21 @@ local function install(P,G,H)
     result.storage = P.tuple(values)
     return result
   end
+  local function fstat(x)
+    local fd=H.descriptor(x,true)
+    check(nil,nil,dfs.fstat(fd))
+    return H.stat("/proc/thread-self/fd/"..fd)
+  end
+  define("fstat",1,1,function(a) return fstat(a[1]) end,{fd=1})
   define("stat",1,1,function(a)
-    return H.stat(a[1],a[2] ~= nil and not P.truth(a[2]))
-  end,{path=1,follow_symlinks=2})
+    H.dirfd(a[3])
+    local nofollow=a[2]~=nil and not P.truth(a[2])
+    if P.ints.isint(P.payload(a[1])) or type(a[1])=="boolean" or P.special_raw(a[1],"__index__") then
+      if nofollow then P.fail("ValueError","stat: cannot use fd and follow_symlinks together") end
+      return fstat(a[1])
+    end
+    return H.stat(a[1],nofollow)
+  end,{path=1,follow_symlinks=2,dir_fd=3})
   define("lstat",1,1,function(a) return H.stat(a[1],true) end,pathkey)
   G.F_OK,G.X_OK,G.W_OK,G.R_OK = 0,1,2,4
   define("access",2,2,function(a)
@@ -97,6 +109,7 @@ local function install(P,G,H)
     return N
   end,{path=1,mode=2,follow_symlinks=3})
   define("utime",1,2,function(a)
+    H.dirfd(a[5])
     local path,_,obj = H.path(a[1])
     local nf = a[4] ~= nil and not P.truth(a[4])
     local sec,ns = vp.wall()
@@ -123,23 +136,25 @@ local function install(P,G,H)
       check(obj,nil,h:utime(first and sec or nil,ns))
     end
     return N
-  end,{path=1,times=2,ns=3,follow_symlinks=4})
+  end,{path=1,times=2,ns=3,follow_symlinks=4,dir_fd=5})
   for name,fn in pairs({rename=dfs.rename,replace=dfs.rename,symlink=dfs.symlink}) do
     define(name,2,name == "symlink" and 3 or 2,function(a)
-      local src,_,x = H.path(a[1])
-      local dst,_,y = H.path(a[2])
+      H.dirfd(a[4])
+      local src,_,x = H.path(a[1],false,name..": src")
+      local dst,_,y = H.path(a[2],false,name..": dst")
       if a[3]~=nil then P.truth(a[3]) end
       check(x,y,fn(src,dst))
       return N
-    end,{src=1,dst=2,target_is_directory=name=="symlink" and 3 or nil})
+    end,{src=1,dst=2,target_is_directory=name=="symlink" and 3 or nil,dir_fd=name=="symlink" and 4 or nil})
   end
   define("readlink",1,1,function(a)
     local path,b,obj = H.path(a[1])
-    return H.wrap(check(obj,nil,dfs.readlink(path)),b)
+    return H.host(check(obj,nil,dfs.readlink(path)),b)
   end,pathkey)
   local function mkdir(a,parents)
     local path,b,obj = H.path(a[1])
     local mode = a[2] == nil and 511 or P.index(a[2])
+    local ok_existing=parents and P.truth(a[3] or false)
     if parents then
       local prefix = ""
       for part,slashes in path:gmatch("([^/]*)(/*)") do
@@ -148,11 +163,12 @@ local function install(P,G,H)
           local dir = prefix:gsub("/+$","")
           local ok,msg,n = dfs.mkdir(dir,511)
           if not ok and n ~= 17 then check(H.wrap(dir,b),nil,ok,msg,n) end
+          if ok and path:sub(#prefix+1):match("^%./*$") then return N end
         end
       end
     end
     local ok,msg,n = dfs.mkdir(path,mode)
-    if not ok and P.truth(a[3] or false) and (dfs.stat(path) or {}).type == "d" then return N end
+    if not ok and ok_existing and (dfs.stat(path) or {}).type == "d" then return N end
     check(obj,nil,ok,msg,n)
     return N
   end

@@ -1,0 +1,839 @@
+{
+"printf \"a 'b c' \\\"d e\\\" f\\\\\\\\ g\\n\" | xargs printf '<%s>\\n'": {
+"err": "",
+"out": "PGE+CjxiIGM+CjxkIGU+CjxmIGc+Cg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf \"a 'b c\\n\" | xargs echo; echo rc=$?": {
+"err": "eGFyZ3M6IHVubWF0Y2hlZCBzaW5nbGUgcXVvdGU7IGJ5IGRlZmF1bHQgcXVvdGVzIGFyZSBzcGVjaWFsIHRvIHhhcmdzIHVubGVzcyB5b3UgdXNlIHRoZSAtMCBvcHRpb24K",
+"out": "YQpyYz0xCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf '  lead\\nx\\n' | xargs -I{} echo [{}]": {
+"err": "",
+"out": "W2xlYWRdClt4XQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf '%s\\n' -n a | xargs echo": {
+"err": "",
+"out": "YQ==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf '\\n\\n' | xargs -r echo X": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf '\\n\\n' | xargs echo X": {
+"err": "",
+"out": "WAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a \"b c\\n' | xargs echo; echo rc=$?": {
+"err": "eGFyZ3M6IHVubWF0Y2hlZCBkb3VibGUgcXVvdGU7IGJ5IGRlZmF1bHQgcXVvdGVzIGFyZSBzcGVjaWFsIHRvIHhhcmdzIHVubGVzcyB5b3UgdXNlIHRoZSAtMCBvcHRpb24K",
+"out": "YQpyYz0xCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a b EOF c d\\n' | xargs -E EOF echo": {
+"err": "",
+"out": "YSBiCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a b EOF c d\\n' | xargs -e echo": {
+"err": "",
+"out": "YSBiIEVPRiBjIGQK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a b EOF c d\\n' | xargs -eEOF echo": {
+"err": "",
+"out": "YSBiCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a b c d\\n' | xargs -x -s 12 -n 3 echo; echo rc=$?": {
+"err": "",
+"out": "YSBiIGMKZApyYz0wCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a b c\\n' | xargs --max-args=2 echo": {
+"err": "",
+"out": "YSBiCmMK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a b c\\n' | xargs --max-chars=20 echo": {
+"err": "",
+"out": "YSBiIGMK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a b c\\n' | xargs --verbose echo": {
+"err": "ZWNobyBhIGIgYwo=",
+"out": "YSBiIGMK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a b c\\nd e \\nf\\n' | xargs -L 1 echo X": {
+"err": "",
+"out": "WCBhIGIgYwpYIGQgZSBmCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a b c\\nd e\\nf\\n' | xargs --max-lines=2 echo X": {
+"err": "",
+"out": "WCBhIGIgYyBkIGUKWCBmCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a b c\\nd e\\nf\\n' | xargs -L 1 echo X": {
+"err": "",
+"out": "WCBhIGIgYwpYIGQgZQpYIGYK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a b c\\nd e\\nf\\n' | xargs -L 2 echo X": {
+"err": "",
+"out": "WCBhIGIgYyBkIGUKWCBmCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a b c\\nd e\\nf\\n' | xargs -l echo X": {
+"err": "",
+"out": "WCBhIGIgYwpYIGQgZQpYIGYK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a b\\n' | xargs --delimiter=' ' printf '<%s>\\n'": {
+"err": "",
+"out": "PGE+CjxiCj4K",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a b\\n' | xargs -I{} sh -c 'echo \"$1\"' _ {}": {
+"err": "",
+"out": "YSBiCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a b\\n' | xargs -n1 --open-tty true 2>/dev/null; echo rc=$?": {
+"err": "",
+"out": "cmM9MTI1Cg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a b\\n' | xargs -t -n1 echo": {
+"err": "ZWNobyBhCmVjaG8gYgo=",
+"out": "YQpiCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a b\\n' | xargs -t echo": {
+"err": "ZWNobyBhIGIK",
+"out": "YSBiCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a b\\nc\\n' | xargs": {
+"err": "",
+"out": "YSBiIGMK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a1b' | xargs -d '\\061' echo": {
+"err": "",
+"out": "YSBiCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a:b:c' | xargs -d: echo": {
+"err": "",
+"out": "YSBiIGMK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a:b:c:' | xargs -d: -n1 echo": {
+"err": "",
+"out": "YQpiCmMK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a\\0b\\0' | xargs -d '\\0' echo": {
+"err": "",
+"out": "YSBiCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a\\0b\\n c\\0' | xargs -0 printf '<%s>\\n'": {
+"err": "",
+"out": "PGE+CjxiCiBjPgo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a\\\\' | xargs echo; echo rc=$?": {
+"err": "",
+"out": "YQpyYz0wCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a\\\\nb' | xargs -d '\\\\' echo": {
+"err": "",
+"out": "YSBuYgo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a\\n' | xargs -- echo x": {
+"err": "",
+"out": "eCBhCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a\\n' | xargs --bogus echo; echo rc=$?": {
+"err": "eGFyZ3M6IHVucmVjb2duaXplZCBvcHRpb24gJy0tYm9ndXMnClRyeSAneGFyZ3MgLS1oZWxwJyBmb3IgbW9yZSBpbmZvcm1hdGlvbi4K",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a\\n' | xargs --process-slot-var=SLOT sh -c 'echo slot=$SLOT'": {
+"err": "",
+"out": "c2xvdD0wCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a\\n' | xargs -I {} echo {}{}x{}": {
+"err": "",
+"out": "YWF4YQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a\\n' | xargs -L 0 echo; echo rc=$?": {
+"err": "eGFyZ3M6IHZhbHVlIDAgZm9yIC1MIG9wdGlvbiBzaG91bGQgYmUgPj0gMQpUcnkgJ3hhcmdzIC0taGVscCcgZm9yIG1vcmUgaW5mb3JtYXRpb24uCg==",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a\\n' | xargs -P 2 sh -c 'exit 7'; echo rc=$?": {
+"err": "",
+"out": "cmM9MTIzCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a\\n' | xargs -P x echo; echo rc=$?": {
+"err": "eGFyZ3M6IGludmFsaWQgbnVtYmVyICJ4IiBmb3IgLVAgb3B0aW9uClRyeSAneGFyZ3MgLS1oZWxwJyBmb3IgbW9yZSBpbmZvcm1hdGlvbi4K",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a\\n' | xargs -Q echo; echo rc=$?": {
+"err": "eGFyZ3M6IGludmFsaWQgb3B0aW9uIC0tICdRJwpUcnkgJ3hhcmdzIC0taGVscCcgZm9yIG1vcmUgaW5mb3JtYXRpb24uCg==",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a\\n' | xargs -n 0 echo; echo rc=$?": {
+"err": "eGFyZ3M6IHZhbHVlIDAgZm9yIC1uIG9wdGlvbiBzaG91bGQgYmUgPj0gMQpUcnkgJ3hhcmdzIC0taGVscCcgZm9yIG1vcmUgaW5mb3JtYXRpb24uCg==",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a\\n' | xargs -n x echo; echo rc=$?": {
+"err": "eGFyZ3M6IGludmFsaWQgbnVtYmVyICJ4IiBmb3IgLW4gb3B0aW9uClRyeSAneGFyZ3MgLS1oZWxwJyBmb3IgbW9yZSBpbmZvcm1hdGlvbi4K",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a\\n' | xargs -n1 -- echo -n": {
+"err": "",
+"out": "YQ==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a\\n' | xargs -s 0 echo; echo rc=$?": {
+"err": "eGFyZ3M6IHZhbHVlIDAgZm9yIC1zIG9wdGlvbiBzaG91bGQgYmUgPj0gMQp4YXJnczogY2Fubm90IGZpdCBzaW5nbGUgYXJndW1lbnQgd2l0aGluIGFyZ3VtZW50IGxpc3Qgc2l6ZSBsaW1pdAo=",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a\\n' | xargs -s 5 echo; echo rc=$?": {
+"err": "eGFyZ3M6IGFyZ3VtZW50IGxpbmUgdG9vIGxvbmcK",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a\\n' | xargs ./sub; echo rc=$?": {
+"err": "eGFyZ3M6IC4vc3ViOiBQZXJtaXNzaW9uIGRlbmllZAo=",
+"out": "cmM9MTI2Cg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a\\n' | xargs ./words; echo rc=$?": {
+"err": "eGFyZ3M6IC4vd29yZHM6IFBlcm1pc3Npb24gZGVuaWVkCg==",
+"out": "cmM9MTI2Cg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a\\n' | xargs nosuchcmd; echo rc=$?": {
+"err": "eGFyZ3M6IG5vc3VjaGNtZDogTm8gc3VjaCBmaWxlIG9yIGRpcmVjdG9yeQo=",
+"out": "cmM9MTI3Cg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a\\n' | xargs sh -c 'exit 255'; echo rc=$?": {
+"err": "eGFyZ3M6IHNoOiBleGl0ZWQgd2l0aCBzdGF0dXMgMjU1OyBhYm9ydGluZwo=",
+"out": "cmM9MTI0Cg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a\\n' | xargs sh -c 'exit 3'; echo rc=$?": {
+"err": "",
+"out": "cmM9MTIzCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a\\n' | xargs sh -c 'kill -9 $$'; echo rc=$?": {
+"err": "eGFyZ3M6IHNoOiB0ZXJtaW5hdGVkIGJ5IHNpZ25hbCA5Cg==",
+"out": "cmM9MTI1Cg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a\\n' | xargs; echo rc=$?": {
+"err": "",
+"out": "YQpyYz0wCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a\\nb c\\n' | xargs -I % echo % and %": {
+"err": "",
+"out": "YSBhbmQgYQpiIGMgYW5kIGIgYwo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a\\nb c\\n' | xargs -I{} echo [{}]": {
+"err": "",
+"out": "W2FdCltiIGNdCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a\\nb\\n' | xargs --replace echo [{}]": {
+"err": "",
+"out": "W2FdCltiXQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a\\nb\\n' | xargs -d '\\n' printf '<%s>\\n'": {
+"err": "",
+"out": "PGE+CjxiPgo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a\\nb\\n' | xargs -d 'ab' echo; echo rc=$?": {
+"err": "eGFyZ3M6IEludmFsaWQgaW5wdXQgZGVsaW1pdGVyIHNwZWNpZmljYXRpb24gYWI6IHRoZSBkZWxpbWl0ZXIgbXVzdCBiZSBlaXRoZXIgYSBzaW5nbGUgY2hhcmFjdGVyIG9yIGFuIGVzY2FwZSBzZXF1ZW5jZSBzdGFydGluZyB3aXRoIFwuCg==",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a\\nb\\n' | xargs -i echo [{}]": {
+"err": "",
+"out": "W2FdCltiXQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a\\nb\\n' | xargs -iXX echo [XX]": {
+"err": "",
+"out": "W2FdCltiXQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a\\nb\\n' | xargs -n1 false; echo rc=$?": {
+"err": "",
+"out": "cmM9MTIzCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a\\nb\\n' | xargs -n1 sh -c 'exit 255'; echo rc=$?": {
+"err": "eGFyZ3M6IHNoOiBleGl0ZWQgd2l0aCBzdGF0dXMgMjU1OyBhYm9ydGluZwo=",
+"out": "cmM9MTI0Cg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a\\nb\\n' | xargs -p echo </dev/null; echo rc=$?": {
+"err": "ZWNob3hhcmdzOiBmYWlsZWQgdG8gb3BlbiAvZGV2L3R0eSBmb3IgcmVhZGluZzogTm8gc3VjaCBkZXZpY2Ugb3IgYWRkcmVzcwo=",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a\\nb\\n' | xargs false; echo rc=$?": {
+"err": "",
+"out": "cmM9MTIzCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a\\nb\\nc\\nd\\ne\\n' | xargs -n 2": {
+"err": "",
+"out": "YSBiCmMgZAplCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a\\nb\\nc\\nd\\ne\\n' | xargs -n 2 echo X": {
+"err": "",
+"out": "WCBhIGIKWCBjIGQKWCBlCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a\\tb\\n' | xargs -d '\\t' echo": {
+"err": "",
+"out": "YSBiCgo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'a\\x41b' | xargs -d '\\x41' echo": {
+"err": "",
+"out": "YSBiCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'aaaaaaaaaa bbbbbbbbbb cccccccccc\\n' | xargs -s 18 echo; echo rc=$?": {
+"err": "",
+"out": "YWFhYWFhYWFhYQpiYmJiYmJiYmJiCmNjY2NjY2NjY2MKcmM9MAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'aaaaaaaaaa bbbbbbbbbb cccccccccc\\n' | xargs -s 30 echo; echo rc=$?": {
+"err": "",
+"out": "YWFhYWFhYWFhYSBiYmJiYmJiYmJiCmNjY2NjY2NjY2MKcmM9MAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'one two\\n' | xargs -I{} -n1 echo {}; echo rc=$?": {
+"err": "",
+"out": "b25lIHR3bwpyYz0wCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'one two\\n' | xargs -n1 -I{} echo {}; echo rc=$?": {
+"err": "eGFyZ3M6IHdhcm5pbmc6IG9wdGlvbnMgLS1tYXgtYXJncyBhbmQgLS1yZXBsYWNlLy1JLy1pIGFyZSBtdXR1YWxseSBleGNsdXNpdmUsIGlnbm9yaW5nIHByZXZpb3VzIC0tbWF4LWFyZ3MgdmFsdWUK",
+"out": "b25lIHR3bwpyYz0wCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'one\\ntwo\\n' | xargs -L1 -n2 echo; echo rc=$?": {
+"err": "eGFyZ3M6IHdhcm5pbmc6IG9wdGlvbnMgLS1tYXgtbGluZXMgYW5kIC0tbWF4LWFyZ3MvLW4gYXJlIG11dHVhbGx5IGV4Y2x1c2l2ZSwgaWdub3JpbmcgcHJldmlvdXMgLS1tYXgtbGluZXMgdmFsdWUK",
+"out": "b25lIHR3bwpyYz0wCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"printf 'x\\n' | xargs -a words cat": {
+"err": "Y2F0OiBhbHBoYTogTm8gc3VjaCBmaWxlIG9yIGRpcmVjdG9yeQpjYXQ6IGJldGE6IE5vIHN1Y2ggZmlsZSBvciBkaXJlY3RvcnkKY2F0OiBnYW1tYTogTm8gc3VjaCBmaWxlIG9yIGRpcmVjdG9yeQpjYXQ6IGRlbHRhOiBObyBzdWNoIGZpbGUgb3IgZGlyZWN0b3J5CmNhdDogcTogTm8gc3VjaCBmaWxlIG9yIGRpcmVjdG9yeQpjYXQ6IGRxOiBObyBzdWNoIGZpbGUgb3IgZGlyZWN0b3J5CmNhdDogYmFja3NsYXNoOiBObyBzdWNoIGZpbGUgb3IgZGlyZWN0b3J5CmNhdDogZW5kOiBObyBzdWNoIGZpbGUgb3IgZGlyZWN0b3J5CmNhdDogRU9GOiBObyBzdWNoIGZpbGUgb3IgZGlyZWN0b3J5CmNhdDogYWZ0ZXI6IE5vIHN1Y2ggZmlsZSBvciBkaXJlY3RvcnkK",
+"out": "",
+"rc": 123,
+"tree": [
+[],
+[]
+]
+},
+"printf '\u00e9 \u00fc\\n' | LC_ALL=C.UTF-8 xargs -n1 echo": {
+"err": "",
+"out": "w6kKw7wK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"seq 1 20 | xargs -P 4 -n 1 echo | sort -n": {
+"err": "",
+"out": "MQoyCjMKNAo1CjYKNwo4CjkKMTAKMTEKMTIKMTMKMTQKMTUKMTYKMTcKMTgKMTkKMjAK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"seq 1 50000 | xargs echo | wc -l": {
+"err": "",
+"out": "Mwo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"seq 1 50000 | xargs | tail -c 20": {
+"err": "",
+"out": "NyA0OTk5OCA0OTk5OSA1MDAwMAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"seq 1 6 | xargs -P 2 -n 2 sh -c 'echo $#' sh | sort": {
+"err": "",
+"out": "MgoyCjIK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"seq 1 6 | xargs -P0 -n 1 echo | sort -n": {
+"err": "",
+"out": "MQoyCjMKNAo1CjYK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"xargs --arg-file=words -n 3 echo": {
+"err": "",
+"out": "YWxwaGEgYmV0YSBnYW1tYQpkZWx0YSBxIGRxCmJhY2tzbGFzaCBlbmQgRU9GCmFmdGVyCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"xargs --no-run-if-empty echo X < empty": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"xargs --null printf '<%s>\\n' < nul0": {
+"err": "",
+"out": "PG9uZT4KPHR3byB3b3Jkcz4KPHRocmVlPgo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"xargs --version | head -1": {
+"err": "",
+"out": "eGFyZ3MgKEdOVSBmaW5kdXRpbHMpIDQuMTAuMAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"xargs -0 -n 1 echo < nul0": {
+"err": "",
+"out": "b25lCnR3byB3b3Jkcwp0aHJlZQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"xargs -0 echo < nul0": {
+"err": "",
+"out": "b25lIHR3byB3b3JkcyB0aHJlZQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"xargs -E '' echo < words": {
+"err": "",
+"out": "YWxwaGEgYmV0YSBnYW1tYSBkZWx0YSBxIGRxIGJhY2tzbGFzaCBlbmQgRU9GIGFmdGVyCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"xargs -E EOF echo < words": {
+"err": "",
+"out": "YWxwaGEgYmV0YSBnYW1tYSBkZWx0YSBxIGRxIGJhY2tzbGFzaCBlbmQK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"xargs -a nosuch echo; echo rc=$?": {
+"err": "eGFyZ3M6IENhbm5vdCBvcGVuIGlucHV0IGZpbGUgJ25vc3VjaCc6IE5vIHN1Y2ggZmlsZSBvciBkaXJlY3RvcnkK",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"xargs -a words echo": {
+"err": "",
+"out": "YWxwaGEgYmV0YSBnYW1tYSBkZWx0YSBxIGRxIGJhY2tzbGFzaCBlbmQgRU9GIGFmdGVyCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"xargs -r echo X < empty": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"xargs < words": {
+"err": "",
+"out": "YWxwaGEgYmV0YSBnYW1tYSBkZWx0YSBxIGRxIGJhY2tzbGFzaCBlbmQgRU9GIGFmdGVyCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"xargs echo < words": {
+"err": "",
+"out": "YWxwaGEgYmV0YSBnYW1tYSBkZWx0YSBxIGRxIGJhY2tzbGFzaCBlbmQgRU9GIGFmdGVyCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"xargs echo X < empty": {
+"err": "",
+"out": "WAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+}
+}

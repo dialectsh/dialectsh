@@ -141,7 +141,22 @@ static int h_unlink(lua_State *L) {
   Held *h = dfs_ckheld(L, 1);
   if (dfs_same(h))
     return dfs_fderr(L, errno);
-  return dfs_hok(L, unlinkat(h->fd, h->name, lua_toboolean(L, 2) ? AT_REMOVEDIR : 0));
+  if (unlinkat(h->fd, h->name, lua_toboolean(L, 2) ? AT_REMOVEDIR : 0))
+    return dfs_fderr(L, errno);
+  // the hold is of a free name now: h:open("wx") and h:symlink make a new entry there
+  if (h->ref >= 0)
+    close(h->ref);
+  h->ref = -1;
+  h->mode = 0;
+  return dfs_hok(L, 0);
+}
+// h:renew() is h:unlink() for an entry about to be made again with h:open("wx"): under a policy the guard asks about the
+// new file as well before the old one goes
+// h:claim() -> true: the name may be changed. Under a policy lib/rt/cmdguard.lua's holds answer it by asking
+static int h_claim(lua_State *L) {
+  dfs_ckheld(L, 1);
+  lua_pushboolean(L, 1);
+  return 1;
 }
 static int h_same(lua_State *L) {
   Held *h = dfs_ckheld(L, 1);
@@ -185,6 +200,15 @@ static int h_chmod(lua_State *L) {
   }
   return dfs_hok(L, fchmodat(h->fd, h->name, m, 0));
 }
+// h:chown(uid, gid): -1 keeps an id; the entry itself, so a link that was not followed is changed, not its target
+static int h_chown(lua_State *L) {
+  Held *h = dfs_ckheld(L, 1);
+  uid_t u = (uid_t)luaL_checkinteger(L, 2);
+  gid_t g = (gid_t)luaL_checkinteger(L, 3);
+  if (h->ref >= 0)
+    return dfs_hok(L, fchownat(h->ref, "", u, g, AT_EMPTY_PATH));
+  return dfs_hok(L, fchownat(h->fd, h->name, u, g, AT_SYMLINK_NOFOLLOW));
+}
 static int h_utime(lua_State *L) {
   Held *h = dfs_ckheld(L, 1);
   struct timespec ts[2];
@@ -204,7 +228,7 @@ static int h_utime(lua_State *L) {
     refpath(h, p);
     return dfs_hok(L, utimensat(AT_FDCWD, p, ts, 0));
   }
-  return dfs_hok(L, utimensat(h->fd, h->name, ts, 0));
+  return dfs_hok(L, utimensat(h->fd, h->name, ts, h->fd == AT_FDCWD ? 0 : AT_SYMLINK_NOFOLLOW));
 }
 static int h_symlink(lua_State *L) {
   Held *h = dfs_ckheld(L, 1);
@@ -805,8 +829,11 @@ void dfs_heldopen(lua_State *L) {
                                {"access", h_access},
                                {"open", h_open},
                                {"unlink", h_unlink},
+                               {"claim", h_claim},
+                               {"renew", h_unlink},
                                {"mkdir", h_mkdir},
                                {"chmod", h_chmod},
+                               {"chown", h_chown},
                                {"utime", h_utime},
                                {"symlink", h_symlink},
                                {"readlink", h_readlink},

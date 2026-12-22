@@ -103,6 +103,12 @@ static void do_cmp(int fd, char *name)
   }
 out:
   if (CFG_TOYBOX_FREE) close(TT.fd);
+  // dialectsh: output that cannot be written (a closed pipe, a full disk) is
+  // trouble, status 2, as coreutils; xexit would keep a difference's 1
+  if (fflush(stdout) || ferror(stdout)) {
+    perror_msg("standard output");
+    toys.exitval = 2;
+  }
   xexit();
 }
 

@@ -5,7 +5,7 @@
  *
  * See http://opengroup.org/onlinepubs/9699919799/utilities/od.html
 
-USE_OD(NEWTOY(od, "j#vw#<1=16N#xsodcbA:t*", TOYFLAG_USR|TOYFLAG_BIN))
+USE_OD(NEWTOY(od, "aBDeFfHOXS:\376(strings):;\377(endian):ilj(skip-bytes)#v(output-duplicates)w(width)#<1=16N(read-bytes)#xsodcbA(address-radix):t(format)*", TOYFLAG_USR|TOYFLAG_BIN|TOYFLAG_GNUOPTS))
 
 config OD
   bool "od"
@@ -32,8 +32,9 @@ GLOBALS(
   struct arg_list *t;
   char *A;
   long N, w, j;
+  char *endian, *strings, *S;
 
-  int address_idx;
+  int address_idx, big, opened;
   unsigned types, leftover, star;
   char *buf; // Points to buffers[0] or buffers[1].
   char *bufs[2]; // Used to detect duplicate lines.
@@ -46,7 +47,21 @@ static char *ascii = "nulsohstxetxeotenqackbel bs ht nl vt ff cr so si"
 struct odtype {
   int type;
   int size;
+  int z; // dialectsh: the z suffix, the bytes as text after the line
 };
+
+// dialectsh: the fewest digits that read back as the same value, as GNU od
+static void od_float(char *buf, long double ld, int size)
+{
+  int p;
+
+  for (p = 1; p < 40; p++) {
+    sprintf(buf, "%.*Lg", p, ld);
+    if (size == sizeof(float) ? strtof(buf, 0) == (float)ld
+        : size == sizeof(double) ? strtod(buf, 0) == (double)ld
+        : strtold(buf, 0) == ld) break;
+  }
+}
 
 static int od_out_t(struct odtype *t, char *buf, int *offset)
 {
@@ -78,18 +93,26 @@ static int od_out_t(struct odtype *t, char *buf, int *offset)
 
     memcpy(&fdl, TT.buf+*offset, t->size);
     *offset += t->size;
+    // (dialectsh: --endian=big turns the bytes around first)
+    if (TT.big != IS_BIG_ENDIAN) {
+      char *b = (char *)&fdl, c;
+      int k;
+
+      for (k = 0; k < t->size/2; k++)
+        c = b[k], b[k] = b[t->size-1-k], b[t->size-1-k] = c;
+    }
     if (sizeof(float) == t->size) {
       ld = fdl.f;
-      pad += (throw = 8)+7;
+      pad += 16;
     } else if (sizeof(double) == t->size) {
       ld = fdl.d;
-      pad += (throw = 17)+8;
+      pad += 25;
     } else if (sizeof(long double) == t->size) {
       ld = fdl.ld;
-      pad += (throw = 21)+9;
+      pad += 30;
     } else error_exit("bad -tf '%d'", t->size);
 
-    sprintf(buf, "%.*Le", throw, ld);
+    od_float(buf, ld, t->size);
   // Integer types
   } else {
     unsigned long long ll = 0, or;
@@ -105,7 +128,7 @@ static int od_out_t(struct odtype *t, char *buf, int *offset)
     // Accumulate integer based on size argument
     for (k=0; k < t->size; k++) {
       or = TT.buf[(*offset)++];
-      ll |= or << (8*(IS_BIG_ENDIAN ? t->size-k-1 : k));
+      ll |= or << (8*(TT.big ? t->size-k-1 : k));
     }
 
     // Handle negative values
@@ -191,13 +214,28 @@ static void od_outline(void)
     int size = 0, w = od_out_t(types+i, buf, &size), n = lcm/size,
       extra = pad-n*w;
 
+    int printed = 0, full = 0;
+
     for (j = 0; j<len;) {
       int bytes = j, k = (j%lcm)/size;
 
       od_out_t(types+i, buf, &bytes);
-      xprintf("%*s", w + extra*(k+1)/n - extra*k/n
-        + (i && !j ? "\0\7\7\6"[TT.address_idx] : 0), buf);
+      k = w + extra*(k+1)/n - extra*k/n + (i && !j ? "\0\7\7\6"[TT.address_idx] : 0);
+      xprintf("%*s", k, buf);
+      printed += maxof(k, (int)strlen(buf));
       j = bytes;
+    }
+    // (dialectsh: the z suffix: the line padded to its full width, then its
+    // bytes between > and < with a . for what is not printable)
+    if (types[i].z) {
+      for (j = 0; j<TT.w; j += size) {
+        int k = (j%lcm)/size;
+
+        full += w + extra*(k+1)/n - extra*k/n + (i && !j ? "\0\7\7\6"[TT.address_idx] : 0);
+      }
+      xprintf("%*s  >", full-printed, "");
+      for (j = 0; j<len; j++) xputc(isprint(TT.buf[j]) ? TT.buf[j] : '.');
+      xputc('<');
     }
     xputc('\n');
   }
@@ -209,6 +247,7 @@ static void od_outline(void)
 // Loop through input files
 static void do_od(int fd, char *name)
 {
+  TT.opened = 1;
   // Skip input, possibly more than one entire file.
   if (TT.j > TT.pos) {
     off_t pos = TT.j-TT.pos, off;
@@ -272,7 +311,8 @@ static void append_base(char *base)
 
     if (!*s) return;
     if (TT.types >= sizeof(toybuf)/sizeof(struct odtype)) break;
-    if (-1 == (type = stridx("acduox"USE_TOYBOX_FLOAT("f"), *(s++)))) break;
+    if (-1 == (type = stridx("acduox"USE_TOYBOX_FLOAT("f"), *(s++))))
+      error_exit("invalid character '%c' in type string '%s'", s[-1], base);
 
     if (isdigit(*s)) {
       size = strtol(s, &s, 10);
@@ -296,41 +336,111 @@ static void append_base(char *base)
 
     types[TT.types].type = type;
     types[TT.types].size = size;
+    types[TT.types].z = *s == 'z';
+    if (*s == 'z') s++;
     TT.types++;
   }
 
-  error_exit("bad -t %s", base);
+  error_exit("invalid type string '%s'", base);
+}
+
+static void od_order(void)
+{
+  char **a, *s, *v;
+  int i;
+
+  for (a = toys.argv+1; *a; a++) {
+    if (!strcmp(s = *a, "--")) break;
+    // (--format=TYPE or --format TYPE, or a start of the name: GNU's -t)
+    if (s[0] == '-' && s[1] == '-' && s[2]) {
+      int n = strcspn(s+2, "=");
+
+      if (!strncmp(s+2, "format", n) && n <= 6) {
+        if (s[2+n]) append_base(s+3+n);
+        else if (a[1]) append_base(*++a);
+      }
+      continue;
+    }
+    if (*s != '-' || !s[1] || s[1] == '-') continue;
+    for (s++; *s; s++) {
+      if (strchr("jwNAtS", *s)) {
+        if (!*(v = s+1) && !(v = *++a)) return;
+        if (*s == 't') append_base(v);
+        break;
+      }
+      // (and GNU's traditional letters: -a -B -D -e -F -f -H -O -X)
+      if (0 <= (i = stridx("bcdosxilaBDeFfHOX", *s)))
+        append_base((char *[]){"o1", "c", "u2", "o2", "d2", "x2", "d4", "d8", "a",
+          "o2", "u4", "fD", "fD", "fF", "x4", "o4", "x4"}[i]);
+    }
+  }
+}
+
+// dialectsh: GNU's -S N, --strings[=N]: each run of at least N printable
+// bytes that ends in a NUL, after its offset
+static void do_strings(int fd, char *name)
+{
+  char *abases[] = {"", "%07lld ", "%07llo ", "%06llx "}, *run = TT.bufs[0];
+  long min = TT.S ? atolx(TT.S) : TT.strings ? atolx(TT.strings) : 3;
+  int len, i;
+
+  if (min < 1) min = 1;
+  while (0 < (len = read(fd, toybuf, sizeof(toybuf)))) {
+    for (i = 0; i < len; i++, TT.pos++) {
+      unsigned char c = toybuf[i];
+
+      if (c >= 32 && c < 127) {
+        if (TT.leftover == TT.w) run = TT.bufs[0] = xrealloc(run, TT.w *= 2);
+        run[TT.leftover++] = c;
+        continue;
+      }
+      if (!c && TT.leftover >= min) {
+        xprintf(abases[TT.address_idx], (long long)(TT.pos-TT.leftover));
+        xprintf("%.*s\n", (int)TT.leftover, run);
+      }
+      TT.leftover = 0;
+    }
+  }
+  if (len < 0) perror_msg_raw(name);
 }
 
 void od_main(void)
 {
-  struct arg_list *arg;
 
   TT.bufs[0] = xzalloc(TT.w);
   TT.bufs[1] = xzalloc(TT.w);
   TT.buf = TT.bufs[0];
 
+  // (dialectsh: --endian, as GNU od)
+  TT.big = IS_BIG_ENDIAN;
+  if (TT.endian) {
+    if (!strcmp(TT.endian, "big")) TT.big = 1;
+    else if (!strcmp(TT.endian, "little")) TT.big = 0;
+    else error_exit("invalid argument '%s' for '--endian'", TT.endian);
+  }
   if (!TT.A) TT.address_idx = 2;
   else if (0>(TT.address_idx = stridx("ndox", *TT.A)))
     error_exit("bad -A '%c'", *TT.A);
 
   // Collect -t entries
 
-  for (arg = TT.t; arg; arg = arg->next) append_base(arg->arg);
-  if (FLAG(b)) append_base("o1");
-  if (FLAG(c)) append_base("c");
-  if (FLAG(d)) append_base("u2");
-  if (FLAG(o)) append_base("o2");
-  if (FLAG(s)) append_base("d2");
-  if (FLAG(x)) append_base("x2");
+  // dialectsh: in the order given on the command line, as coreutils (od -c -t x1 shows the characters first); the
+  // command line is walked again, as lib/args.c does not keep the order of different options
+  od_order();
+  if (FLAG(S) || FLAG(X7E)) {
+    if (TT.types) error_exit("no type may be specified when dumping strings");
+    loopfiles(toys.optargs, do_strings);
+    return;
+  }
   if (!TT.types) append_base("o2");
 
   loopfiles(toys.optargs, do_od);
 
   // dialectsh: -j beyond all the input is an error, as coreutils
   if (TT.j > TT.pos) error_exit("cannot skip past end of combined input");
+  // (dialectsh: nothing at all when no input could be read, as GNU)
   if (TT.leftover) od_outline();
-  od_outline();
+  if (TT.opened || !toys.optc) od_outline();
 
   if (CFG_TOYBOX_FREE) {
     free(TT.bufs[0]);

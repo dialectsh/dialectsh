@@ -125,6 +125,7 @@ function M.init(P, G)
     return out
   end
   R.need("python/html_diff")(P,G,H,matcher,groups)
+  R.need("python/diff_markers")(P,G,H,bindOptions)
   local function tuples(c)
     local out={}
     for i,v in ipairs(c) do out[i]=P.tuple(v) end
@@ -133,6 +134,7 @@ function M.init(P, G)
   local ns={}
   G.SequenceMatcher=H.class("SequenceMatcher",ns)
   local function reset(s,x,y)
+    if s.attrs.a==x and s.attrs.b==y then return N end
     s.match=matcher(x,y,s.attrs.isjunk,P.truth(s.attrs.autojunk))
     s.attrs.bpopular=H.call(B.set,s.match.popular)
     s.attrs.bjunk=H.call(B.set,s.match.junk)
@@ -164,11 +166,19 @@ function M.init(P, G)
     return H.call(Match,t.longest(bound(o.alo,0),bound(o.ahi,#t.x),bound(o.blo,0),bound(o.bhi,#t.y)))
   end)
   ns.get_matching_blocks=nativeMethod(function(a,k)
-    local out={}
-    for i,v in ipairs(bindOptions(a,k,"self",1).self.match.blocks()) do out[i]=H.call(Match,table.unpack(v)) end
-    return P.list(out)
+    local t=bindOptions(a,k,"self",1).self.match
+    if not t.matches then
+      local out={}
+      for i,v in ipairs(t.blocks()) do out[i]=H.call(Match,table.unpack(v)) end
+      t.matches=P.list(out)
+    end
+    return t.matches
   end)
-  ns.get_opcodes=nativeMethod(function(a,k) return tuples(bindOptions(a,k,"self",1).self.match.codes()) end)
+  ns.get_opcodes=nativeMethod(function(a,k)
+    local t=bindOptions(a,k,"self",1).self.match
+    if not t.opcodes then t.opcodes=tuples(t.codes()) end
+    return t.opcodes
+  end)
   ns.get_grouped_opcodes=nativeMethod(function(a,k)
     local o=bindOptions(a,k,"self n",1)
     local out={}
@@ -227,7 +237,7 @@ function M.init(P, G)
       local o=bindOptions(a,k,nd and "a b linejunk charjunk" or "a b fromfile tofile fromfiledate tofiledate n lineterm",2)
       local function str(s,d)
         if s==nil then return d end
-        if type(s)~="string" then P.fail("TypeError") end
+        if type(s)~="string" then P.fail("TypeError","all arguments must be str, not: "..P.repr(s)) end
         return s
       end
       local function file(f,date)
@@ -237,6 +247,14 @@ function M.init(P, G)
       local first,last=file(o.fromfile,o.fromfiledate),file(o.tofile,o.tofiledate)
       local term,n=str(o.lineterm,"\n"),P.index(H.optional(o.n,3))
       local t=matcher(o.a,o.b,o.linejunk,true)
+      if not nd then
+        for _,seq in ipairs({t.x,t.y}) do
+          local line=seq[1]
+          if line~=nil and type(line)~="string" then
+            P.fail("TypeError","lines to compare must be str, not "..P.typeof(line).name.." ("..P.repr(line)..")")
+          end
+        end
+      end
       local out={}
       local function emit(line) out[#out+1]=line end
       local function lines(seq,l,h,prefix)
@@ -281,7 +299,14 @@ function M.init(P, G)
         end
         local function mark(prefix,line,marks)
           emit(prefix..line)
-          marks=marks:gsub(" +$","")
+          local pos=0
+          local aligned={}
+          for ch in P.iter(line) do
+            pos=pos+1
+            local mark=marks:sub(pos,pos)
+            aligned[pos]=mark==" " and ch:match("%s") or mark
+          end
+          marks=table.concat(aligned):gsub("%s+$","")
           if marks~="" then emit("? "..marks.."\n") end
         end
         mark("- ",t.x[i],left)

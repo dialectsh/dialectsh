@@ -1,0 +1,4 @@
+{KEY: [A, B]}
+{ALPHA: 'red',
+ BETA: 'blue'}
+('[1]', True, False)

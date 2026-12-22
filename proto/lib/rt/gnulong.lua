@@ -189,4 +189,118 @@ return {
     no-ignore-case no-messages null null-data only-matching perl-regexp quiet recursive regexp silent text version
     with-filename word-regexp
   ]],
+  -- (from the --help of coreutils 9.7 in Debian 13)
+  ln = [[
+    backup directory force help interactive logical no-dereference no-target-directory physical relative suffix
+    symbolic target-directory verbose version
+  ]],
+  touch = [[
+    date help no-create no-dereference reference time version
+  ]],
+  chmod = [[
+    changes dereference help no-dereference no-preserve-root preserve-root quiet recursive reference silent verbose
+    version
+  ]],
+  cat = [[
+    help number number-nonblank show-all show-ends show-nonprinting show-tabs squeeze-blank version
+  ]],
+  wc = [[
+    bytes chars files0-from help lines max-line-length total version words
+  ]],
+  sort = [[
+    batch-size buffer-size check compress-program debug dictionary-order field-separator files0-from
+    general-numeric-sort help human-numeric-sort ignore-case ignore-leading-blanks ignore-nonprinting key merge
+    month-sort
+    numeric-sort output parallel random-sort random-source reverse sort stable temporary-directory unique version
+    version-sort zero-terminated
+  ]],
+  uniq = [[
+    all-repeated check-chars count group help ignore-case repeated skip-chars skip-fields unique version zero-terminated
+  ]],
+  paste = [[
+    delimiters help serial version zero-terminated
+  ]],
+  tr = [[
+    complement delete help squeeze-repeats truncate-set1 version
+  ]],
+  tee = [[
+    append help ignore-interrupts output-error version
+  ]],
+  seq = [[
+    equal-width format help separator version
+  ]],
+  basename = [[
+    help multiple suffix version zero
+  ]],
+  dirname = [[
+    help version zero
+  ]],
+  od = [[
+    address-radix endian format help output-duplicates read-bytes skip-bytes strings traditional version width
+  ]],
+  cksum = [[
+    algorithm base64 check debug help ignore-missing length quiet raw status strict tag untagged version warn zero
+  ]],
+  df = [[
+    all block-size exclude-type help human-readable inodes local no-sync output portability print-type si sync total
+    type version
+  ]],
+  du = [[
+    all apparent-size block-size bytes count-links dereference dereference-args exclude exclude-from files0-from
+    help human-readable inodes max-depth no-dereference null one-file-system separate-dirs si summarize threshold
+    time time-style total version
+  ]],
+  comm = [[
+    check-order help nocheck-order output-delimiter total version zero-terminated
+  ]],
+  nl = [[
+    body-numbering footer-numbering header-numbering help join-blank-lines line-increment no-renumber number-format
+    number-separator number-width section-delimiter starting-line-number version
+  ]],
+  tac = [[
+    before help regex separator version
+  ]],
+  id = [[
+    context group groups help name real user version zero
+  ]],
+  truncate = [[
+    help io-blocks no-create reference size version
+  ]],
+  expand = [[
+    help initial tabs version
+  ]],
+  mkfifo = [[
+    context help mode version
+  ]],
+  link = [[
+    help version
+  ]],
+  unlink = [[
+    help version
+  ]],
+  tsort = [[
+    help version
+  ]],
+  sleep = [[
+    help version
+  ]],
+  uname = [[
+    all hardware-platform help kernel-name kernel-release kernel-version machine nodename operating-system processor
+    version
+  ]],
+  whoami = [[
+    help version
+  ]],
+  tty = [[
+    help quiet silent version
+  ]],
+  base64 = [[
+    decode help ignore-garbage version wrap
+  ]],
+  base32 = [[
+    decode help ignore-garbage version wrap
+  ]],
+  mknod = [[
+    context help mode version
+  ]],
 }

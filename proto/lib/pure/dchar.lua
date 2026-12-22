@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: MIT
 -- pure/dchar.lua: the characters of a dialectsh script string (spec/10 "Strings"): UTF-8 sequences as characters, an
 -- invalid byte as one of its own; the byte path for ASCII, kept positions for long strings (clen, csub, cindex, cfind
--- ...). A part of lib/rt/dshcore.lua, which loads it at once, where this code was (part("dchar", I)), at both levels;
+-- ...). A part of lib/rt/dshcore.lua, which loads it at once, where this code was (part("dchar", I));
 -- it uses no local of dshcore.lua (I is empty). Returns the locals of it that the rest of dshcore.lua uses.
 return function(M, I)
 local type, select, tostring, getmetatable, setmetatable = type, select, tostring, getmetatable, setmetatable

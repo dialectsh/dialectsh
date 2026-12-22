@@ -1,0 +1,4 @@
+['--all'] Namespace(all=True, a=3)
+usage: app [-h] [-a A] [--all]
+ValueError
+TypeError

@@ -23,6 +23,7 @@ return function(P,G,conn,bindMethod,db,check,warn,quiet)
   local function str(v,what)
     v=P.payload(v)
     if type(v)~="string" then P.fail("TypeError",what.." must be str, not "..P.typeof(v).name) end
+    if not utf8.len(v) then H.method(v,"encode") end
     if v:find("\0") then P.fail("ValueError","embedded null character") end
     return v
   end
@@ -236,6 +237,11 @@ return function(P,G,conn,bindMethod,db,check,warn,quiet)
       local guard <close> = lock(connection)
       if quiet[h] then return end
       local text=connection.blobTrace or expanded or sql
+      local limit=connection.limits[G.SQLITE_LIMIT_LENGTH]
+      if limit and #text>limit then
+        if tracebacks then report(call(G.DataError,"Expanded SQL string exceeds the maximum string length"),f) end
+        text=sql
+      end
       connection.blobTrace=nil
       local ok,e=pcall(call,f,text)
       if not ok then swallow(e,f) end

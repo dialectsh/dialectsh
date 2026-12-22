@@ -296,22 +296,19 @@ done
 zm_body() {
   for zm_f; do
     [ $# -gt 1 ] && printf '::::::::::::::\n%s\n::::::::::::::\n' "$zm_f"
-    gzip -cdfq -- "$zm_f" || zm_st=1
+    gzip -cdfq -- "$zm_f" 2>&1 || :
   done
 }
 zm_st=0
-if [ -t 1 ]; then
-  for zm_f; do
-    shift
-    if [ "$zm_f" = - ] || [ -p "$zm_f" ]; then set -- "$@" "$zm_f"
-    elif [ ! -e "$zm_f" ]; then zm_st=1; set -- "$@" "$zm_f"
-    elif { command : < "$zm_f"; } 2>/dev/null; then set -- "$@" "$zm_f"
-    else printf '%s: %s: cannot open: not permitted or not readable\n' "$0" "$zm_f" >&2; zm_st=1; fi
-  done
-  [ $# -gt 0 ] && zm_body "$@" | more
-else
-  zm_body "$@"
-fi
+for zm_f; do
+  shift
+  if [ "$zm_f" = - ] || [ -p "$zm_f" ] || [ ! -e "$zm_f" ]; then set -- "$@" "$zm_f"
+  elif { command : < "$zm_f"; } 2>/dev/null; then set -- "$@" "$zm_f"
+  else printf '%s: %s: cannot open: not permitted or not readable\n' "$0" "$zm_f" >&2; zm_st=1; fi
+done
+[ $# -gt 0 ] || exit $zm_st
+if [ -t 1 ]; then zm_body "$@" | more
+else zm_body "$@"; fi
 exit $zm_st
 ]==]
 
@@ -328,7 +325,7 @@ An existing FILE.gz is never replaced.
       --version  print version information and exit
 ZEOF
 }
-[ $# -gt 0 ] || { printf '%s: at least one file is required; see %s --help\n' "$0" "$0" >&2; exit 1; }
+[ $# -gt 0 ] || { printf '%s: invalid number of operands; try `%s --help'"'"' for help\n' "$0" "$0" >&2; exit 1; }
 zf_res=0
 zf_exists() { printf 'zforce: %s already exists; not overwritten\n' "$1" >&2; zf_res=1; }
 for zf_f; do
@@ -399,7 +396,7 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-[ $# -gt 0 ] || { printf '%s: at least one file is required; see %s --help\n' "$0" "$0" >&2; exit 1; }
+[ $# -gt 0 ] || { printf '%s: invalid number of operands; try `%s --help'"'"' for help\n' "$0" "$0" >&2; exit 1; }
 zn_res=0
 zn_fail() { printf '%s\n' "$1"; zn_res=1; }
 zn_exists() { printf 'gzip: %s already exists; not overwritten\n' "$1" >&2; }
@@ -442,7 +439,7 @@ zn_one() {
   fi
   if [ -n "$zn_keep" ]; then
     zn_zs=$(wc -c < "$zn_z"); zn_gs=$(wc -c < "$zn_t")
-    if [ "$zn_zs" -lt "$zn_gs" ]; then
+    if [ "$(((zn_zs + 1023) / 1024))" -lt "$(((zn_gs + 1023) / 1024))" ]; then
       rm -f -- "$zn_t"; printf '%s smaller than %s -- unchanged\n' "$zn_z" "$zn_g"; return
     fi
   fi

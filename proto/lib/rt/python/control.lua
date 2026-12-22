@@ -26,11 +26,11 @@ function M.install(P)
     error(err, 0)
   end
 
-  local function protected_with_exception(err, body)
+  local function protected_with_exception(err, body, ...)
     local thread = coroutine.running()
     local previous = active[thread]
     active[thread] = err
-    local ok, result = pcall(body)
+    local ok, result = pcall(body, ...)
     active[thread] = previous
     return ok, result
   end
@@ -68,10 +68,7 @@ function M.install(P)
     if ok then
       if result == nil and otherwise then ok, result = pcall(otherwise) end
     elseif python_error(result) and handlers then
-      local caught = result
-      ok, result = protected_with_exception(caught, function()
-        return dispatch_handlers(caught, handlers, starred)
-      end)
+      ok, result = protected_with_exception(result, dispatch_handlers, result, handlers, starred)
     end
     if cleanup then
       local clean_ok, replacement
@@ -150,44 +147,50 @@ function M.install(P)
   end
 
   local function resume_generator(gen, operation, value)
-    local flavor = gen.flavor or "generator"
-    if gen.state == "running" then fail("ValueError", flavor .. " already executing") end
-    if gen.state == "closed" then
-      if flavor == "coroutine" then fail("RuntimeError", "cannot reuse already awaited coroutine") end
-      if operation == "throw" then
-        P.capture(value)
-        error(value, 0)
+    local state, thread = gen.state, gen.thread
+    if state ~= "suspended" then
+      local flavor = gen.flavor or "generator"
+      if state == "running" then fail("ValueError", flavor .. " already executing") end
+      if state == "closed" then
+        if flavor == "coroutine" then fail("RuntimeError", "cannot reuse already awaited coroutine") end
+        if operation == "throw" then
+          P.capture(value)
+          error(value, 0)
+        end
+        return false, P.none
       end
-      return false, P.none
-    end
-    if gen.state == "new" then
-      if operation == "throw" then
-        gen.state = "closed"
-        if gen.code then P.capture_start(gen, value) end
-        P.capture(value)
-        error(value, 0)
-      end
-      if value ~= P.none then
-        fail("TypeError", "can't send non-None value to a just-started " .. flavor)
+      if state == "new" then
+        if operation == "throw" then
+          gen.state = "closed"
+          if gen.code then P.capture_start(gen, value) end
+          P.capture(value)
+          error(value, 0)
+        end
+        if value ~= P.none then
+          fail("TypeError", "can't send non-None value to a just-started " .. flavor)
+        end
       end
     end
     gen.state = "running"
     gen.delegate = nil
-    inherited[gen.thread] = P.active()
+    local caller = P.active()
+    if caller then inherited[thread] = caller end
     if gen.frame then gen.frame.caller = P.current_frame() end
-    local ok, result, delegate = coroutine.resume(gen.thread, operation, value)
+    local ok, result, delegate = coroutine.resume(thread, operation, value)
     if gen.frame then gen.frame.caller = nil end
-    inherited[gen.thread] = nil
-    if not ok or coroutine.status(gen.thread) == "dead" then
-      gen.state = "closed"
-    else
+    if caller then inherited[thread] = nil end
+    if ok and coroutine.status(thread) ~= "dead" then
       gen.state = "suspended"
       gen.delegate = delegate
+      if result == nil then result = P.none end
+      return true, result
     end
+    gen.state = "closed"
     if not ok then
       -- A failed resume leaves to-be-closed variables on the coroutine.
       coroutine.close(gen.thread)
       if python_error(result) then P.capture(result) end
+      local flavor = gen.flavor or "generator"
       if is_exception(result, "StopIteration") or (flavor == "async generator" and is_exception(result, "StopAsyncIteration")) then
         local stop = is_exception(result, "StopIteration") and "StopIteration" or "StopAsyncIteration"
         local converted = exception("RuntimeError", flavor .. " raised " .. stop)
@@ -197,7 +200,7 @@ function M.install(P)
       error(result, 0)
     end
     if result == nil then result = P.none end
-    return gen.state == "suspended", result
+    return false, result
   end
 
   P.resume_generator = resume_generator
@@ -250,7 +253,41 @@ function M.install(P)
     end
   end
   generator_mt.__close = finalize
-  generator_mt.__gc = finalize
+  -- Never invoke a Python warning filter from a Lua collector callback.
+  local warnings={}
+  function P.queue_gc_warning(category,message)
+    local counts=warnings[category]
+    if not counts then
+      counts={}
+      warnings[category]=counts
+    end
+    counts[message]=(counts[message] or 0)+1
+  end
+  generator_mt.__gc = function(gen)
+    if gen.state=="new" and gen.flavor=="coroutine" then
+      local name=gen.qualname or gen.name or "<native>"
+      P.queue_gc_warning("RuntimeWarning","coroutine '"..name.."' was never awaited")
+    end
+    finalize(gen)
+  end
+
+  function P.flush_gc_warnings()
+    if not next(warnings) then return end
+    local pending=warnings
+    warnings={}
+    local warn=P.attr(P.import_module("warnings",0),"warn")
+    for category,counts in pairs(pending) do
+      for msg,count in pairs(counts) do
+        for _=1,count do
+          local ok,err=pcall(P.call,warn,{msg,P.builtins[category]},{})
+          if not ok then
+            if not python_error(err) then error(err,0) end
+            P.unraisable(err,P.none)
+          end
+        end
+      end
+    end
+  end
 
   function P.finish_generators()
     local pending = {}

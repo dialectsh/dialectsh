@@ -32,6 +32,12 @@ a loop reading from a pipeline.
 
 A pathname pattern ending in `/`, such as `projects/*/build/`, matches only directories,
 including symbolic links to directories. Each match keeps the trailing slash.
+In a UTF-8 locale, `?` in a pathname or `case` pattern matches one character, so `?.txt`
+matches `漢.txt`. In the C locale it matches one byte. Parameter trimming such as
+`${name#?}` still operates on bytes and can split a UTF-8 character.
+
+In an assignment like `dirs=${search:-~/bin:~/tools}`, both unquoted tildes in the
+default expand to the home directory. Quoting the entire default keeps them literal.
 
 Testing a command's status leaves `set -e` in effect inside its command substitutions.
 In `if dir=$(set -e; cd build; pwd -P)`, a failed `cd` stops the substitution and the condition fails.
@@ -59,10 +65,14 @@ The sh frontend also accepts several extensions found in ash scripts.
   prompt (`-p`). Use `read -r -d '' path` for a NUL-delimited pathname. `read -t 0` checks
   readiness without consuming input.
 * Setting `OPTIND=0` restarts `getopts`. Set `OPTERR=0` to suppress its diagnostics.
-* Inside a function, `local name` starts a new binding unset and preserves the export attribute.
-  The caller's value returns when the function finishes. Outside a function, `local` returns 1.
+* Inside a function, `local name` inherits the current value and export attribute. Use
+  `local name=` to start with an empty value. Assignments before `local` take effect in the
+  enclosing scope before the local binding is saved. Outside a function, `local` returns 1.
+* `set -A names -- red blue` assigns an indexed array. Use `set -sA` to sort the values first.
+  Arithmetic indices can refer to other arrays, as in `${names[order[i]]}`.
 * A NUL escape ends the value of a dollar-quoted string. For example, `$'a\0b'c` yields `ac`.
 * `printf` accepts hexadecimal byte escapes such as `\x41` in the format string.
+  Both the format and `%b` arguments accept `\e` for the escape character.
 
 In `printf '%b'` and `echo`, the escape `\c` stops output. An octal NUL followed by a literal `c`
 (`\000c`) writes both bytes and output continues. A failed write by `echo` gives status 1 even
@@ -95,6 +105,8 @@ its exit trap before exiting with status 127. For command lookup, `command -v --
 processing at `--` and `command -p -v name` searches the default path. A missing name gives
 status 1 with `command -v` or `command -V`. Running a command with
 `command -p` uses that path for lookup and preserves the caller's `PATH` in the environment.
+When looking for an external command, sh skips directories and non-executable files
+and tries later entries in `PATH`. If it finds only such candidates, execution returns 126.
 If a cached path for a bundled utility no longer names an executable regular file, sh searches
 `PATH` again.
 
@@ -168,9 +180,10 @@ separator in member names and hard-link targets. If stripping leaves no name or 
 tar skips the member. If the hard link and its target name the same file, tar keeps it.
 
 With `tar -xOv`, file contents go to standard output and names go to standard error.
-A short read of a selected file or a failed write makes extraction fail. Use GNU sparse PAX 1.0 for
-sparse PAX archives. Tar refuses to extract 0.0 and 0.1 members and stops extraction
-if a per-file PAX header exceeds 1 MiB.
+A short read of a selected file or a failed write makes extraction fail. Tar reads
+GNU sparse PAX 0.0, 0.1 and 1.0 members. It checks a 0.x map before writing: a map whose extents are out of
+order, overlap, pass the end of the file or do not match the stored data is an error, and a file already there
+stays as it was. So is a 0.x map in a per-file PAX header over 1 MiB, which GNU tar extracts.
 
 `cpio` accepts a single `-H newc`. Copy-out (`-o`) reads filenames from standard input.
 Repeated formats or positional copy-out names fail before the output archive opens.
@@ -189,25 +202,25 @@ write to a file named `-`.
 
 ## Measured
 
-The POSIX-level cases of three public shell test suites, 2,213 cases, run by one harness against dialectsh-sh and
-three reference shells in the same Debian 13.8 container, measured on 2026-12-11 with the 0.1 release build. A case passes
-when stdout and the exit status match the suite's expectation; stderr is not compared.
+The POSIX-level cases of three public shell test suites, 2,213 cases. A case passes when stdout and the exit status
+match the suite's expectation; stderr is not compared. The dialectsh-sh column was measured with the 0.1.2 release build
+on openSUSE Tumbleweed, the reference shells earlier in a Debian 13.8 container; 0.1.0 passed 1,752 (79.2%) there.
 
 | Suite | Cases | dialectsh-sh | dash 0.5.12 | busybox ash 1.37 | mksh R59 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| FreeBSD sh | 458 | 403 | 397 | 398 | 405 |
-| Oils | 1,241 | 1,111 | 1,157 | 1,136 | 982 |
-| mksh | 514 | 238 | 242 | 246 | 509 |
-| **total** | **2,213** | **1,752 (79.2%)** | **1,796 (81.2%)** | **1,780 (80.4%)** | **1,896 (85.7%)** |
-| FreeBSD + Oils | 1,699 | 1,514 (89.1%) | 1,554 (91.5%) | 1,534 (90.3%) | 1,387 (81.6%) |
+| FreeBSD sh | 458 | 446 | 397 | 398 | 405 |
+| Oils | 1,241 | 1,196 | 1,157 | 1,136 | 982 |
+| mksh | 514 | 396 | 242 | 246 | 509 |
+| **total** | **2,213** | **2,038 (92.1%)** | **1,796 (81.2%)** | **1,780 (80.4%)** | **1,896 (85.7%)** |
+| FreeBSD + Oils | 1,699 | 1,642 (96.6%) | 1,554 (91.5%) | 1,534 (90.3%) | 1,387 (81.6%) |
 
-The mksh suite tests many ksh features, so every shell but mksh scores low there; FreeBSD + Oils is the better
+The mksh suite tests many ksh features, so the other shells score lower there; FreeBSD + Oils is the better
 POSIX target. The suites have 2,920 cases in all: 516 are excluded (outside a Linux, 64-bit, no-terminal profile)
 and 191 that fail on all three reference shells are skipped, the same for every shell.
 
-The command, per shell, from the harness directory:
-`python3 -u -I tests/posix/run.py SHELL --jobs 8 --timeout 10 --results OUT.tsv`. The harness and the suites'
-cases are not in this repository; they are in the compatibility repository, [dialectsh/dialectsh-tests](https://github.com/dialectsh/dialectsh-tests).
+The command, in a checkout of the compatibility repository,
+[dialectsh/dialectsh-tests](https://github.com/dialectsh/dialectsh-tests), which holds the harness and the cases:
+`./run.sh --dsh /path/to/dialectsh/proto/build --golden --suite posix`.
 
 ## Refused
 
@@ -224,6 +237,10 @@ The POSIX suite includes cases that assume a particular shell's extensions or ou
   whether a flag without an argument leaves `OPTARG` set to an empty string.
 - `hash`, `type` and `command -v` can report different results because dialectsh supplies
   utilities internally. Avoid assuming a utility resolves to an absolute path.
+- Shells disagree on the exact failure status for readonly assignments and redirection errors.
+  Test for a nonzero status unless the script requires a specific shell.
+- A variable containing a newline can span several lines in the output of `set`.
+  Filtering the listing by line can lose part of its value.
 - Prompt expansion, alias listings and diagnostic wording depend on the shell and invocation mode.
 
 The BusyBox ash compatibility suite compares scripts against Bash in POSIX mode.
@@ -247,7 +264,8 @@ Several differences remain relevant when interpreting its results.
 
 - `set -v` does not print input lines as they are read: `dialectsh-sh -c 'set -v; echo y'` prints only `y`.
 - The utilities come from toybox, not GNU. They follow POSIX and accept most GNU options, but their output differs
-  in places. For example, `df -P` counts 512-byte blocks and `ps aux` is `ps -ef`. Bundled `sort` compares text
+  in places. For example, `ls -lh` and `du -h` round sizes down where GNU rounds up, and `ps aux` works only in the Bash
+  frontend (use `ps -ef`). Bundled `sort` compares text
   keys and breaks ties in byte order, even in a UTF-8 locale. With `-g` it reads numbers using the decimal
   point of `LC_NUMERIC`, and with `-M` it reads abbreviated month names in `LC_TIME` (`LC_ALL` overrides both).
   In UTF-8, `-t` takes one character and the default field separator includes Unicode blanks.
@@ -259,15 +277,43 @@ Several differences remain relevant when interpreting its results.
 - At the prompt, job control covers single external commands. Pipelines and in-process utilities cannot be stopped
   with Ctrl-Z. vi keys are not built.
 - In-process utilities share the shell's process, so a crash in one ends the whole session.
-- Speed differs from dash and bash in both directions: `$(…)` and short pipelines are faster, while startup,
-  arithmetic loops and bulk `grep` and `awk` are slower. `while read` takes a regular file in blocks: over a 100 MB
+- Speed differs from dash and bash in both directions: `$(…)` and short pipelines are faster than in bash, while
+  startup, shell loops and bulk `grep` and `awk` are slower. `while read` takes a regular file in blocks: over a 100 MB
   file it took 0.77 s against bash's 0.91 s. From a pipe it reads one byte at a time, as POSIX requires. See
   [the measurements](../architecture.md#what-it-costs-and-what-it-saves).
-- The bundled `hexdump -e` handles one integer conversion on one input, such as `-v -e '1/1 "%02x"'`.
-  Compound formats need an external hexdump.
 - For a regular source and a new destination, `cp --sparse=always SRC DST` skips all-zero chunks of up to
   64 KiB. It writes the last byte of a trailing hole to establish the file size. Use `--sparse=never`
   to write every byte. The default copier already preserves holes in sparse files.
 - Verbose tar creation can print control characters from filenames. Avoid displaying that output directly
   on a terminal for untrusted names. Hardlink errors from tar and corrupt-input errors from bunzip2
   have different wording from BusyBox.
+
+## Bash extensions in sh
+
+Export `DIALECTSH_SH=bash` in the launcher environment to run `sh` and
+`dialectsh-sh` with the Bash frontend in POSIX mode. This keeps the invoked
+name and enables Bash arrays, `[[ ]]`, brace expansion, `shopt` and
+`BASH_VERSION`. It also changes startup files and error handling to Bash's
+POSIX rules. A clean environment must set the variable again. Leave it unset
+for the usual sh frontend.
+
+## Jobs still running at the end
+
+A script that ends leaves its `&` jobs running, as in other shells. A build with `DSH_EXIT_JOBS=wait`, or
+`DIALECTSH_EXIT_JOBS=wait` in the environment, waits for them instead. `disown [-h] [-ar] [job ...]`, bash's
+builtin, is in sh too and takes a job off the list. See
+[when a script ends with jobs running](../ENVIRONMENT.md#when-a-script-ends-with-jobs-running).
+
+## Scripts on noexec storage
+
+On Linux, dialectsh can interpret readable scripts on a noexec mount when
+the applicable execute bit is set. On Android, export `APPU_FILES` with
+the absolute app files directory under `/data` or `/mnt/expand` to cover
+private storage. The shell checks the opened file and limits interpreter
+chains to five steps. It passes `-S` to env for splitting. Plain text runs
+in the shell and an empty executable succeeds.
+
+This applies to commands launched by the shell. Programs that launch
+their own children still need their own exec support. The fallback stays
+off with policy hooks. It checks Unix mode bits and cannot evaluate
+extended access ACLs on noexec files.

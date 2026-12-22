@@ -13,6 +13,10 @@ function M.init(P, G)
     return fd
   end
   G.fdopen = P.native(function(a,k)
+    if type(a[1])=="boolean" then
+      local warn=P.attr(P.import_module("warnings",0),"warn")
+      P.call(warn,{"bool is used as a file descriptor",P.builtins.RuntimeWarning},{})
+    end
     local fd = temporary_fd(a[1])
     local args = {"/proc/thread-self/fd/"..fd,a[2]}
     for i=3,#a do args[i] = a[i] end
@@ -28,7 +32,7 @@ function M.init(P, G)
     return P.none
   end)
   define("write",2,2,function(a)
-    local fd=temporary_fd(a[1])
+    local fd=H.descriptor(a[1],true)
     local data=P.buffer(a[2])
     if not data then P.fail("TypeError") end
     return check(nil,nil,vp.writesome(fd,data))
@@ -36,10 +40,15 @@ function M.init(P, G)
   define("read",2,2,function(a)
     local n=P.index(a[2])
     if n<0 or n>67108864 then P.fail("ValueError") end
-    return P.bytes(check(nil,nil,vp.read(temporary_fd(a[1]),n)))
+    return P.bytes(check(nil,nil,vp.read(H.descriptor(a[1],true),n)))
   end)
   G.name,G.sep,G.linesep,G.pathsep,G.devnull = "posix","/","\n",":","/dev/null"
   G.defpath="/bin:/usr/bin"
+  define("umask",1,1,function(a)
+    local mask = P.index(a[1])
+    if mask < -2147483648 or mask > 2147483647 then P.fail("OverflowError") end
+    return vp.umask(mask)
+  end)
   define("getcwdb",0,0,function() return P.bytes(H.cwd()) end)
   define("get_exec_path",0,1,function(a)
     local env=a[1]
@@ -60,15 +69,30 @@ function M.init(P, G)
     return P.list(out)
   end,{env=1})
   G.curdir,G.pardir,G.extsep,G.altsep = ".","..",".",P.none
-  G.PathLike = P.class("PathLike",{}, {})
+  local abc=P.import_module("abc",0)
+  G.PathLike = P.class("PathLike",{}, {__module__="os"},nil,P.attr(abc,"ABCMeta"))
+  G.PathLike.protocol=function(candidate)
+    for _,base in ipairs(candidate.mro) do
+      local method=base.namespace.__fspath__
+      if method~=nil then return method~=P.none end
+    end
+    return false
+  end
   G.PathLike.generic = true
   define("fspath",1,1,function(a) return H.fspath(a[1]) end)
-  define("getcwd",0,0,H.cwd)
+  define("getcwd",0,0,function() return H.host(H.cwd()) end)
   define("chdir",1,1,function(a)
     local path,_,obj = H.path(a[1])
     check(obj,nil,vp.chdir(path))
     return P.none
   end,{path=1})
+  local fields={"user","system","children_user","children_system","elapsed"}
+  local times_result
+  G.times_result,times_result=R.need("python/structseq")(P,"posix","times_result",fields)
+  define("times",0,0,function()
+    local user,system,child_user,child_system=dfs.times()
+    return times_result({user,system,child_user,child_system,vp.now()})
+  end)
   define("getpid",0,0,function() return (select(2,vp.self())) end)
   define("getppid",0,0,function() return (select(5,vp.self())) end)
   define("getuid",0,0,function()
@@ -142,6 +166,8 @@ function M.init(P, G)
   end)
   R.need("python/osenviron").install(P,G,H)
   R.need("python/osfiles").install(P,G,H)
+  R.need("python/osnodes").install(P,G,H)
+  R.need("python/osuname")(P,G,H)
   R.need("python/osdirs").install(P,G,H)
   R.need("python/osprocess").install(P,G,H)
   G.supports_bytes_environ = false
@@ -149,10 +175,21 @@ function M.init(P, G)
     local fd = P.index(a[1])
     return (fd>=0 and fd<=2 or P.tempfds and P.tempfds[fd]) and vp.isatty(fd) or false
   end)
+  define("device_encoding",1,1,function(a)
+    local fd=P.index(a[1])
+    if not vp.isatty(fd) then return P.none end
+    return "UTF-8"
+  end,{fd=1})
   G.SEEK_SET,G.SEEK_CUR,G.SEEK_END = 0,1,2
   G.supports_follow_symlinks = P.call(P.builtins.set,{P.list({G.stat,G.utime})},{})
-  G.supports_fd,G.supports_dir_fd = P.call(P.builtins.set,{},{}),P.call(P.builtins.set,{},{})
+  G.supports_fd,G.supports_dir_fd = P.setof({G.stat}),P.call(P.builtins.set,{},{})
   G.path = P.import_name("posixpath",nil,0)
   P.set(P.modules,"os.path",G.path)
+  local public={}
+  for key in P.iter(P.attr(P.lookup(P.modules,"os"),"__dict__")) do
+    if key:sub(1,1)~="_" then public[#public+1]=key end
+  end
+  table.sort(public)
+  G.__all__=P.list(public)
 end
 return M

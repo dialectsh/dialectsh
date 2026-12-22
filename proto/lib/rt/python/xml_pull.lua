@@ -5,10 +5,10 @@ return function(P,G,H,parse,fail)
   local ns={}
   G.XMLPullParser=H.class("XMLPullParser",ns)
   local valid={start=true,["end"]=true,["start-ns"]=true,["end-ns"]=true,comment=true,pi=true}
-  local function events(send)
+  local function events(send,sep)
     local scopes={}
     local function start(e)
-      local scope={[1]=0}
+      local scope={}
       scopes[#scopes+1]=scope
       local attrs=P.attr(e,"attrib")
       for key in P.iter(attrs) do
@@ -16,7 +16,7 @@ return function(P,G,H,parse,fail)
         if prefix then
           local uri=P.get(attrs,key)
           scope[prefix]=uri
-          scope[1]=scope[1]+1
+          scope[#scope+1]=prefix
           send("start-ns",P.tuple({prefix,uri}))
         end
       end
@@ -26,10 +26,15 @@ return function(P,G,H,parse,fail)
           if isattr then return key end
           prefix,name="",key
         end
-        if prefix=="xml" then return "{http://www.w3.org/XML/1998/namespace}"..name end
+        local function qualify(uri)
+          if uri=="" then return name end
+          if type(sep)=="string" then return uri..sep..name end
+          return "{"..uri.."}"..name
+        end
+        if prefix=="xml" then return qualify("http://www.w3.org/XML/1998/namespace") end
         for i=#scopes,1,-1 do
           local uri=scopes[i][prefix]
-          if uri then return uri=="" and name or "{"..uri.."}"..name end
+          if uri then return qualify(uri) end
         end
         if prefix~="" then fail("unbound prefix") end
         return name
@@ -51,7 +56,9 @@ return function(P,G,H,parse,fail)
       if key=="start" then start(v)
       elseif key=="end" then
         send(key,v)
-        for i=1,table.remove(scopes)[1] do send("end-ns",N) end
+        local scope=table.remove(scopes)
+        for i=#scope,1,-1 do send("end-ns",sep and scope[i] or N) end
+      elseif sep then send(key,v)
       elseif key=="comment" then send(key,H.call(G.Comment,v))
       elseif key=="pi" then
         local name,text=v:match("^(%S+)%s*(.*)$")
@@ -151,5 +158,5 @@ return function(P,G,H,parse,fail)
     x.closed=true
     return N
   end)
-  return events
+  return events,boundary
 end

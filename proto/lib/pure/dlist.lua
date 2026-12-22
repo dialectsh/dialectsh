@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: MIT
 -- pure/dlist.lua: the members of lists of dialectsh script (spec/10 "Member access", spec/16 §6): size and isEmpty,
 -- first and last, add and remove, map, filter and the other lambdas, sum, joinToString, sorting, random. A part of
--- lib/rt/dshcore.lua, which loads it at once, where this code was (part("dlist", I)), at both levels; I holds the locals
+-- lib/rt/dshcore.lua, which loads it at once, where this code was (part("dlist", I)); I holds the locals
 -- of dshcore.lua it uses. Returns grew and count, which the rest of dshcore.lua uses too.
 return function(M, I)
 local type, select, tostring, getmetatable, setmetatable, rawequal, rawget, concat, mtype, fmt = type, select, tostring, getmetatable, setmetatable, rawequal, rawget, table.concat, math.type, string.format
@@ -34,6 +34,18 @@ function LM.last(l, f)
     fail("last { }: no element matches")
   end
   if l.n == 0 then fail("last() of an empty list") end
+  return l[l.n]
+end
+-- Kotlin's lastOrNull(), lastOrNull { }: the last element (that matches), or null
+function LM.lastOrNull(l, f)
+  if l.rows then M.nodup(l, "lastOrNull()") end
+  if f ~= nil then
+    f = NT.watch(l, fn(f, "lastOrNull"), "lastOrNull")
+    for i = l.n, 1, -1 do
+      if D.b(f(l[i])) then return l[i] end
+    end
+    return nil
+  end
   return l[l.n]
 end
 -- A result with duplicate columns has a size but no row slots. Guard each read here, including reads

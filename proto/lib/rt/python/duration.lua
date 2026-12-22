@@ -3,7 +3,9 @@
 return function(P,G,T)
   local I,day,fmt=P.ints,86400000000,string.format
   local ns=T.class("timedelta")
-  T.fields(ns,"days seconds microseconds")
+  for _,field in ipairs({"days","seconds","microseconds"}) do
+    ns[field]=P.compact_descriptor(G.timedelta,field,true)
+  end
   local function delta(days,u)
     local extra,r=I.divmod(u,day)
     days=I.add(days,extra)

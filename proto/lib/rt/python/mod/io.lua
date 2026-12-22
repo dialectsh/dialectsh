@@ -26,7 +26,11 @@ function M.open(P,args,kw,create)
   end
   local a = bindStreamArgs(P,args,kw,{"file","mode","buffering","encoding","errors","newline"})
   local name,mode = P.payload(a[1]),P.payload(a[2])
-  if P.kind(name)=="instance" then name=R.need("python/oshost").new(P,{}).fspath(name) end
+  local filename
+  if type(name)~="string" then
+    local path,_,obj=R.need("python/oshost").new(P,{}).path(a[1])
+    name,filename=path,obj
+  end
   if mode == nil then mode = "r" end
   if type(name) ~= "string" or type(mode) ~= "string" then P.fail("TypeError") end
   if name:find("\0",1,true) then P.fail("ValueError","embedded null character") end
@@ -45,7 +49,7 @@ function M.open(P,args,kw,create)
   end
   if not base or (flags.b and flags.t) then P.fail("ValueError","invalid mode") end
   local plus = flags["+"]
-  local s = {name=name,mode=mode,binary=flags.b,readable=base=="r" or plus,writable=base~="r" or plus}
+  local s = {name=name,filename=filename,mode=mode,binary=flags.b,readable=base=="r" or plus,writable=base~="r" or plus}
   for i=4,6 do
     if a[i] ~= nil and a[i] ~= P.none then
       if type(a[i]) ~= "string" then P.fail("TypeError") end
@@ -62,13 +66,28 @@ function M.open(P,args,kw,create)
     if a[4] ~= nil and a[4] ~= P.none then
       if a[4]:lower() == "ascii" then
         s.encoding = "ascii"
-      elseif not a[4]:lower():match("^utf[-_]?8$") then P.fail("LookupError","unknown encoding: "..a[4]) end
+      elseif R.need("python/codec_names")[a[4]:lower():gsub("[^a-z0-9.]+","_")] == "latin_1" then
+        s.encoding = a[4]
+        s.latin1 = true
+      elseif not a[4]:lower():match("^utf[-_]?8$") then
+        local io=P.import_module("io",0)
+        local state={binary=true,name=name,filename=filename,readable=s.readable,writable=s.writable,mode=base.."b"..(plus and "+" or "")}
+        local buffer=P.stream(state,P.Binary)
+        local wrapper=P.call(P.attr(io,"TextIOWrapper"),{buffer,a[4],a[5] or P.none,a[6] or P.none},{})
+        R.need("python/disk").attach(P,state,base,plus,create)
+        wrapper.stream.fd=state.fd
+        wrapper.attrs.name,wrapper.attrs.mode=filename or state.name,mode
+        buffer.attrs.name=wrapper.attrs.name
+        return wrapper
+      end
     end
     s.errors = "strict"
     if a[5] ~= nil and a[5] ~= P.none then s.errors = a[5] end
     s.newline = newline(P,a[6])
   end
   R.need("python/disk").attach(P,s,base,plus,create)
+  if filename then s.name=filename end
+  if flags.b and a[3]==0 then return P.stream(s,P.FileIO) end
   return P.stream(s,flags.b and P.Binary or P.Text)
 end
 
@@ -159,6 +178,14 @@ local function stringMethods(P)
     return N
   end
   ns.__init__ = P.native_method(init)
+  ns.__getstate__ = P.native_method(function(a,k)
+    if #a~=1 or #k~=0 or not P.isinstance(a[1],P.StringIO) then P.fail("TypeError") end
+    local obj=a[1]
+    local text=P.call(P.attr(obj,"getvalue"),{},{})
+    local attrs=obj.attributes
+    if attrs then attrs=P.call(P.builtins.dict,{attrs},{}) end
+    return P.tuple({text,obj.stream.newline or N,obj.stream.tell(),attrs or N})
+  end)
   ns.__setstate__ = P.native_method(function(a,k)
     if #a ~= 2 or #k ~= 0 then P.fail("TypeError") end
     local obj,state = a[1],a[2]
@@ -212,6 +239,41 @@ local function extras(P)
     end
   end
   local ns = P.BytesIO.namespace
+  local function bytesStream(a,k,max)
+    if #k>0 or #a<1 or #a>max or not P.isinstance(a[1],P.BytesIO) then P.fail("TypeError") end
+    local s=a[1].stream
+    if s.closed then P.fail("ValueError","I/O operation on closed file.") end
+    return s
+  end
+  ns.flush = nativeMethod(function(a,k)
+    bytesStream(a,k,1)
+    return N
+  end)
+  ns.readlines = nativeMethod(function(a,k)
+    local s=bytesStream(a,k,2)
+    local size=a[2]
+    local limit=0
+    if size~=nil and size~=N then
+      local x=P.payload(size)
+      if type(x)=="boolean" then x=P.integer(x) end
+      if not P.ints.isint(x) then
+        local cls=P.typeof(size)
+        P.fail("TypeError","integer argument expected, got '"..(cls.native_name or cls.name).."'")
+      end
+      if type(x)=="table" then P.fail("OverflowError","Python int too large to convert to C ssize_t") end
+      limit=x
+    end
+    local raw,pos=s.storage.raw,s.tell()
+    local lines,start={},pos
+    while pos<#raw do
+      local stop=raw:find("\n",pos+1,true) or #raw
+      lines[#lines+1]=P.bytes(raw:sub(pos+1,stop))
+      pos=stop
+      if limit>0 and pos-start>=limit then break end
+    end
+    s.seek(pos)
+    return P.list(lines)
+  end)
   ns.getbuffer = nativeMethod(function(a)
     local s = state(a[1])
     s.seek(s.tell())
@@ -226,6 +288,9 @@ local function extras(P)
     return #raw
   end)
   ns.readinto1 = ns.readinto
+  P.Binary.namespace.read1=ns.read1
+  P.Binary.namespace.readinto=ns.readinto
+  P.Binary.namespace.readinto1=ns.readinto1
   P.Text.constructor = P.native(function(a,k)
     bindStreamArgs(P,a,k,{"buffer","encoding","errors","newline","line_buffering","write_through"})
     local buffer,encoding,errors = a[1],a[2],a[3]
@@ -239,6 +304,7 @@ local function extras(P)
     local base = state(buffer)
     local s = {readable=base.readable,writable=base.writable,errors=errors,newline=newline(P,a[4])}
     s.decoded=true
+    s.fd=base.fd
     function s.pull()
       while true do
         local chunk=H.method(buffer,"read",8192)
@@ -302,9 +368,10 @@ function M.init(P, G)
   streams.install(P)
   extras(P)
   G.DEFAULT_BUFFER_SIZE=8192
+  R.need("python/buffered_io")(P,G,H)
   G.SEEK_SET,G.SEEK_CUR,G.SEEK_END = 0,1,2
   G.open,G.TextIOWrapper = P.builtins.open,P.Text
-  G.FileIO=P.class("FileIO",{P.Binary},{})
+  G.FileIO=P.FileIO
   G.FileIO.constructor=P.native(function(a,k)
     bindStreamArgs(P,a,k,{"name","mode","closefd","opener"})
     local mode=a[2] or "r"
@@ -317,13 +384,16 @@ function M.init(P, G)
     return obj
   end)
   G.StringIO,G.BytesIO = P.StringIO,P.BytesIO
-  G.IOBase=P.class("IOBase",{},{
-    close=P.native_method(function(a)
-      a[1].io_closed=true
-      return P.none
-    end),
-    closed=P.call(P.builtins.property,{P.native(function(a) return a[1].io_closed or false end)},{})
-  })
+  G.IOBase,G.TextIOBase=P.IOBase,P.TextIOBase
+  G.RawIOBase,G.BufferedIOBase=P.RawIOBase,P.BufferedIOBase
+  P.IOBase.namespace.close=P.native_method(function(a)
+    a[1].io_closed=true
+    return P.none
+  end)
+  P.IOBase.namespace.closed=P.call(P.builtins.property,{P.native(function(a)
+    local obj=a[1]
+    return obj.io_closed or obj.stream and obj.stream.closed or false
+  end)},{})
   G.BufferedWriter=P.BufferedWriter
   G.BufferedWriter.constructor=P.native(function(a,k)
     bindStreamArgs(P,a,k,{"raw","buffer_size"})

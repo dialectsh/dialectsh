@@ -8,7 +8,7 @@
  * 32 bit du -b maxes out at 4 gigs (instead of 2 terabytes via *512 trick)
  * because dirtree->extra is a long.
 
-USE_DU(NEWTOY(du, "d(max-depth)#<0=-1hmlcaHkKLsxb[-HL][-kKmh]", TOYFLAG_USR|TOYFLAG_BIN))
+USE_DU(NEWTOY(du, "\377(apparent-size)\376(inodes)\375(exclude)*B(block-size):0(null)S(separate-dirs)d(max-depth)#<0=-1h(human-readable)ml(count-links)c(total)a(all)HkKL(dereference)s(summarize)x(one-file-system)b(bytes)[-HL][-kKmh]", TOYFLAG_USR|TOYFLAG_BIN|TOYFLAG_GNUOPTS))
 
 config DU
   bool "du"
@@ -38,13 +38,18 @@ config DU
 
 #define FOR_du
 #include "toys.h"
+#include <fnmatch.h>
 
 GLOBALS(
   long d;
+  char *B;
+  struct arg_list *exclude;
 
   unsigned long depth, total;
   dev_t st_dev;
   void *inodes;
+  unsigned long long unit;
+  char suffix[4];
 )
 
 typedef struct node_size {
@@ -59,10 +64,14 @@ static void print(long long size, struct dirtree *node)
 
   if (TT.depth > TT.d) return;
 
-  if (FLAG(h)) {
+  // (dialectsh: --inodes counts entries, -B/--block-size sets the unit)
+  if (FLAG(X7E)) printf("%llu", size);
+  else if (FLAG(h)) {
     human_readable(toybuf, size, 0);
     printf("%s", toybuf);
-  } else {
+  } else if (TT.unit)
+    printf("%llu%s", size/TT.unit+!!(size%TT.unit), TT.suffix);
+  else {
     int bits = 10;
 
     if (FLAG(K)) bits = 9;
@@ -72,7 +81,7 @@ static void print(long long size, struct dirtree *node)
     else printf("%llu", (size>>bits)+!!(size&((1<<bits)-1)));
   }
   if (node) name = dirtree_path(node, NULL);
-  xprintf("\t%s\n", name);
+  xprintf("\t%s%c", name, FLAG(0) ? 0 : '\n');
   if (node) free(name);
 }
 
@@ -118,6 +127,14 @@ static int do_du(struct dirtree *node)
   // detect swiching filesystems
   if (FLAG(x) && TT.st_dev != node->st.st_dev) return 0;
 
+  // (dialectsh: --exclude=PATTERN leaves out what matches by name)
+  if (node->parent && TT.exclude) {
+    struct arg_list *al;
+
+    for (al = TT.exclude; al; al = al->next)
+      if (!fnmatch(al->arg, node->name, 0)) return 0;
+  }
+
   // (dialectsh: a symlink that -L or -H should follow but cannot is an
   // error, as in GNU du, not a size of 0)
   if ((FLAG(L) || (FLAG(H) && !node->parent)) && S_ISLNK(node->st.st_mode)) {
@@ -152,17 +169,21 @@ static int do_du(struct dirtree *node)
   // behaves differently than unsigned overflow. Sigh. Big hammer.
   // (dialectsh: -b, the apparent size, counts nothing for a directory
   // itself, as GNU du 9 does)
-  blocks = FLAG(b) ? (S_ISDIR(node->st.st_mode) ? 0 : node->st.st_size)
+  // (dialectsh: --apparent-size as -b, in the unit asked for; --inodes
+  // counts one for each entry; -S leaves a subdirectory out of its parent)
+  if (FLAG(X7E)) blocks = 1;
+  else blocks = (FLAG(b)||FLAG(X7F)) ? (S_ISDIR(node->st.st_mode) ? 0 : node->st.st_size)
     : node->st.st_blocks;
   blocks += (unsigned long)node->extra;
   node->extra = blocks;
-  if (node->parent)
-    node->parent->extra = (unsigned long)node->parent->extra+blocks;
-  else TT.total += node->extra;
+  if (node->parent) {
+    if (!FLAG(S) || !S_ISDIR(node->st.st_mode))
+      node->parent->extra = (unsigned long)node->parent->extra+blocks;
+  } else TT.total += node->extra;
 
   if (FLAG(a) || !node->parent || (S_ISDIR(node->st.st_mode) && !FLAG(s))) {
     blocks = node->extra;
-    print(FLAG(b) ? blocks : blocks*512LL, node);
+    print((FLAG(b)||FLAG(X7F)||FLAG(X7E)) ? blocks : blocks*512LL, node);
   }
 
   return 0;
@@ -179,10 +200,41 @@ void du_main(void)
     return;
   }
 
+  // (dialectsh: GNU's block sizes: N with K M G T P E, KiB or KB)
+  if (FLAG(B)) {
+    char *s = TT.B, *e;
+    int i;
+
+    TT.unit = isdigit(*s) ? strtoull(s, &e, 10) : (e = s, 1);
+    if (*e) {
+      if ((i = stridx("KMGTPE", toupper(*e))) < 0) error_exit("invalid --block-size argument '%s'", TT.B);
+      e++;
+      while (i-- >= 0) TT.unit *= (*e == 'B') ? 1000 : 1024;
+      // (a unit without a number is printed after each size: -BK 1954K,
+      // -BKB 2000kB, -BMiB 2MiB, as GNU)
+      if (!isdigit(*s)) {
+        TT.suffix[0] = (*e == 'B' && toupper(e[-1]) == 'K') ? 'k' : toupper(e[-1]);
+        strncpy(TT.suffix+1, *e == 'B' ? "B" : !strcmp(e, "iB") ? "iB" : "", 3);
+      }
+      if (*e == 'B' || !strcmp(e, "iB")) e += (*e == 'B') ? 1 : 2;
+      if (*e) error_exit("invalid --block-size argument '%s'", TT.B);
+    }
+    if (!TT.unit) error_exit("invalid --block-size argument '%s'", TT.B);
+  } else if (FLAG(b)) TT.unit = 1;
+  else if (FLAG(X7F) && !FLAG(h) && !FLAG(m) && !FLAG(K)) TT.unit = 1024;
+
   // Loop over command line arguments, recursing through children
-  for (args = toys.optc ? toys.optargs : noargs; *args; args++)
+  for (args = toys.optc ? toys.optargs : noargs; *args; args++) {
+    struct stat st;
+
+    // (dialectsh: an operand that is not there, in GNU's words)
+    if (lstat(*args, &st)) {
+      perror_msg("cannot access '%s'", *args);
+      continue;
+    }
     dirtree_flagread(*args, DIRTREE_SYMFOLLOW*(FLAG(H)|FLAG(L)), do_du);
-  if (FLAG(c)) print(FLAG(b) ? TT.total : TT.total*512, 0);
+  }
+  if (FLAG(c)) print((FLAG(b)||FLAG(X7F)||FLAG(X7E)) ? TT.total : TT.total*512, 0);
 
   if (CFG_TOYBOX_FREE) seen_inode(TT.inodes, 0);
 }

@@ -8,5 +8,5 @@ return {accepts=function(a) if #a<2 or a[2]:sub(1,1)=="-" then return false end 
     if not R.resolve(S,a[2],"util") then vp.write(2,"nohup: failed to run command '"..a[2].."': No such file or directory\n") return 127 end
     if R.utilname then vp.realtrap(1,"i") end -- own process: really ignored
     local old=S.traps[1] S.traps[1]="" vp.trapmask(1,true,true) -- this strand ignores HUP while the command runs, as after exec
-    local ok,st=pcall(R.exec,S,table.move(a,2,#a,1,{}),nil,"util")
+    local ok,st=pcall(R.exec,S,R.subargv(a,2),nil,"util")
     S.traps[1]=old vp.trapmask(1,old~=nil,old=="") if not ok then error(st,0) end return st end}

@@ -91,12 +91,21 @@ function M.new(P)
     return table.concat(parts)
   end
 
-  local function name(value, default)
+  local function name(value, default, method, argument)
     if value == nil then return default end
+    local obj = value
     value = P.payload(value)
-    if type(value) ~= "string" then fail("TypeError") end
+    if type(value) ~= "string" then
+      if not method then fail("TypeError") end
+      local actual = obj == P.none and "None" or P.typeof(obj).name
+      fail("TypeError", method .. "() argument '" .. argument .. "' must be str, not " .. actual)
+    end
     if value:find("\0", 1, true) then fail("ValueError", "embedded null character") end
     return value
+  end
+  local function controls(method, encoding, errors)
+    encoding = name(encoding, "utf-8", method, "encoding")
+    return encoding, name(errors, "strict", method, "errors")
   end
   local function options(encoding, errors, empty)
     encoding = name(encoding, "utf-8")
@@ -152,6 +161,29 @@ function M.new(P)
     return name_by_cp[cp]
   end
 
+  local provider
+  local function acquire(decoding)
+    if provider then return provider end
+    local ok,mod = pcall(P.import_module,"unicodedata",0)
+    local found,token = false,nil
+    if ok then found,token = pcall(P.attr,mod,"_ucnhash_CAPI") end
+    if not found or not token or token ~= P.unicode_provider then
+      if decoding then fail("UnicodeError","\\N escapes not supported (can't load unicodedata module)") end
+      if not ok then fail("ImportError",'PyCapsule_Import could not import module "unicodedata"') end
+      if not found then error(token,0) end
+      fail("AttributeError",'PyCapsule_Import "unicodedata._ucnhash_CAPI" is not valid')
+    end
+    provider = R.need("python/ucd")
+    return provider
+  end
+  local function replacement(cp)
+    local db = acquire(false)
+    local name
+    if cp >= 0xf0000 and cp < 0x100000 then name = db.private_name(cp)
+    elseif cp >= 0x20 and (cp < 0x7f or cp >= 0xa0) then name = unicode_name(cp) end
+    return name and ("\\N{" .. name .. "}") or escape(cp)
+  end
+
   function P.codec_message(exc)
     local codec, obj, first, last, reason = table.unpack(exc.args.data)
     if type(codec) ~= "string" or type(reason) ~= "string" or math.type(first) ~= "integer"
@@ -192,6 +224,25 @@ function M.new(P)
           elseif mode == "ignore" then value = ""
           elseif mode == "replace" then value = utf8.char(0xfffd)
           else invalid(mode,"UnicodeDecodeError","unicodeescape",P.bytes(raw),start-1,i-1,"invalid escape") end
+        elseif key == "N" then
+          local db = acquire(true)
+          local reason = "malformed \\N character escape"
+          value = nil
+          if raw:sub(i,i) == "{" then
+            local finish = raw:find("}",i+1,true)
+            if not finish then i = #raw+1
+            elseif finish == i+1 then i = finish
+            else
+              value = db.lookup(raw:sub(i+1,finish-1),false,true)
+              reason = "unknown Unicode character name"
+              i = finish+1
+            end
+          end
+          if not value then
+            if mode == "ignore" then value = ""
+            elseif mode == "replace" then value = utf8.char(0xfffd)
+            else invalid(mode,"UnicodeDecodeError","unicodeescape",P.bytes(raw),start-1,i-1,reason) end
+          end
         elseif key:match("[0-7]") then
           local octal = raw:sub(i-1,i+1):match("^[0-7]+")
           value = utf8.char(tonumber(octal,8))
@@ -208,6 +259,7 @@ function M.new(P)
   local function decode(raw, encoding, errors)
     local codec, mode = options(encoding, errors, #raw == 0)
     if type(codec)=="table" then return P.get(P.call(codec.decode,{P.bytes(raw),mode},{}),0) end
+    if codec=="utf-7" then return (R.need("python/utf7").decode(P,raw,mode,true)) end
     if cjk[codec] then return (R.need("python/cjk").decode(P,codec,raw,mode,true)) end
     if codec=="utf-8-sig" then
       raw=raw:gsub("^"..signature,"")
@@ -215,6 +267,7 @@ function M.new(P)
     end
     if codec and codec:match("^utf%-%d%d") then return wide(raw,codec,mode,false) end
     local page=pages[codec]
+    if codec == "idna" then return R.need("python/idna").decode(P,raw,mode) end
     if codec == "punycode" then return R.need("python/punycode").decode(raw,fail) end
     if codec == "unicode-escape" then return unescape(raw,mode) end
     if codec == "utf-8" and utf8.len(raw) then return raw end
@@ -253,10 +306,12 @@ function M.new(P)
   local function encode(text, encoding, errors)
     local codec, mode = options(encoding, errors)
     if type(codec)=="table" then return P.buffer(P.get(P.call(codec.encode,{text,mode},{}),0)) end
+    if codec=="utf-7" then return R.need("python/utf7").encode(text) end
     if cjk[codec] then return (R.need("python/cjk").encode(P,codec,text,mode,true)) end
     if codec=="utf-8-sig" then return signature..encode(text,"utf-8",mode) end
     if codec:match("^utf%-%d%d") then return wide(text,codec,mode,true) end
     local page=pages[codec]
+    if codec == "idna" then return R.need("python/idna").encode(P,text,mode) end
     if codec == "punycode" then return R.need("python/punycode").encode(text) end
     if codec == "unicode-escape" then
       local out = {}
@@ -268,7 +323,7 @@ function M.new(P)
     end
     local utf = codec == "utf-8"
     if utf and (mode == "surrogatepass" or not text:find("\237[\160-\191]")) then return text end
-    local limit = (page or codec == "ascii" or codec=="idna") and 128 or 256
+    local limit = (page or codec == "ascii") and 128 or 256
     local function valid(cp)
       if utf then return cp < 0xd800 or cp > 0xdfff end
       return cp < limit or page and page.encode[cp]
@@ -286,8 +341,7 @@ function M.new(P)
       elseif mode == "xmlcharrefreplace" then
         out[#out + 1] = "&#" .. cp .. ";"
       elseif mode == "namereplace" then
-        local uname = unicode_name(cp)
-        out[#out + 1] = uname and ("\\N{" .. uname .. "}") or escape(cp)
+        out[#out + 1] = replacement(cp)
       elseif mode ~= "ignore" then
         local last = index
         for _, other in utf8.codes(text:sub(pos), true) do
@@ -301,7 +355,8 @@ function M.new(P)
     end
     return table.concat(out)
   end
-  return {encode=encode, decode=decode, invalid=invalid, escape=escape, unicode_name=unicode_name, options=options}
+  return {acquire=acquire, replacement=replacement,
+    encode=encode, decode=decode, controls=controls, invalid=invalid, escape=escape, unicode_name=unicode_name, options=options}
 end
 
 return M

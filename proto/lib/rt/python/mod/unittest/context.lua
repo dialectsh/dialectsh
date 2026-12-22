@@ -48,7 +48,13 @@ function M.install(P, G, H, bindOptions, methods)
   methods.addClassCleanup=classmethod(push)
   methods.doClassCleanups=classmethod(function(a,k)
     bindOptions(a,k,"cls",1)
-    a[1].namespace.tearDown_exceptions=P.list(drain(a[1]))
+    local owner=a[1]
+    local errors=P.list(drain(owner))
+    if owner.order then P.setattr(owner,"tearDown_exceptions",errors)
+    else
+      owner.namespace.tearDown_exceptions=errors
+      owner.cache.tearDown_exceptions=nil
+    end
     return N
   end)
   G.addModuleCleanup=P.native(function(a,k) return push({module,table.unpack(a)},k) end)
@@ -61,7 +67,9 @@ function M.install(P, G, H, bindOptions, methods)
   local function asyncio() return P.import_module("asyncio",0) end
   local function finish(t,x)
     if t.asyncLoop and H.call(P.attr(asyncio(),"iscoroutine"),x) then
-      return H.method(t.asyncLoop,"run_until_complete",x)
+      -- Every coroutine of an asynchronous test runs in the test's one context, as CPython's runner does.
+      local task=P.call(P.attr(t.asyncLoop,"create_task"),{x},{{"context",t.asyncContext or N}})
+      return H.method(t.asyncLoop,"run_until_complete",task)
     end
     return x
   end
@@ -85,6 +93,10 @@ function M.install(P, G, H, bindOptions, methods)
   methods.enterClassContext=classmethod(enter)
   local A={addAsyncCleanup=nativeMethod(push),loop_factory=N}
   G.IsolatedAsyncioTestCase=P.class("IsolatedAsyncioTestCase",{G.TestCase},A)
+  A._tearDownAsyncioRunner=nativeMethod(function(a)
+    if a[1].asyncLoop then H.method(a[1].asyncLoop,"close") end
+    return N
+  end)
   A.enterAsyncContext=nativeMethod(function(a,k)
     return P.native_coroutine(function() return enter(a,k,true) end)
   end)
@@ -96,6 +108,14 @@ function M.install(P, G, H, bindOptions, methods)
       local factory=P.attr(t,"loop_factory")
       if factory==N then factory=P.attr(asyncio(),"new_event_loop") end
       t.asyncLoop=H.call(factory)
+      t.asyncContext=H.call(P.attr(P.import_module("contextvars",0),"copy_context"))
+      t.outerContext=P.swap_context(t.asyncContext)
+    end
+  end,function(t)
+    if t.asyncLoop then H.method(t.asyncLoop,"close") end
+    if t.asyncContext then
+      P.swap_context(t.outerContext)
+      t.asyncContext,t.outerContext=nil,nil
     end
   end
 end

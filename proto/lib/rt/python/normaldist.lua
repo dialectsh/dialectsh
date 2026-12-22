@@ -61,6 +61,11 @@ return function(P,G,H,invalid)
     return m+s*(p<0.5 and -hi or hi)
   end
   method("inv_cdf","p",inverse)
+  G._normal_dist_inv_cdf=P.native(function(a,k)
+    if #k~=0 or #a~=3 then P.fail("TypeError") end
+    return inverse(num(a[2]),num(a[3]),a[1])
+  end)
+  G._normal_dist_inv_cdf.function_module="statistics"
   ns.quantiles=P.native_method(function(a,k)
     local o=H.bind(a,k,{"self","n"})
     local n,x,out=P.index(H.optional(o.n,4)),o.self.attrs,{}

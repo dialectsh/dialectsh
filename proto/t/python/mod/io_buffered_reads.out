@@ -1,0 +1,5 @@
+b'a' 1 b'bc\n' [b'def\n']
+True
+b'ab' 2
+0 b'abXdef'
+bad size

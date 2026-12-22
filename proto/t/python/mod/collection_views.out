@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: MIT
+MappingView({'a': 1, 'b': 2}) 2
+3
+KeysView({'a': 1, 'b': 2}) 2
+3
+ItemsView({'a': 1, 'b': 2}) 2
+3
+ValuesView({'a': 1, 'b': 2}) 2
+3
+['a', 'b'] True False
+[('a', 1), ('b', 2)] True False
+[1, 2] True False
+True
+True
+(self, mapping)
+(self)

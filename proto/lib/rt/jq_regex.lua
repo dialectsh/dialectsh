@@ -92,7 +92,7 @@ local function re_compile(re, mods)
   if not c then
     local pre = onig_only(re)
     local r, msg, off = pcre.compile(pre, cf)
-    if not r then err(re .. " (at offset " .. (off or 0) .. ") is not a valid regex: " .. msg) end
+    if not r then err("Regex failure: " .. re .. " (at offset " .. (off or 0) .. ") is not a valid regex: " .. msg) end
     local _, _, list = r:names()
     c = { re = r, n = r:ncap(), names = list, src = re, cf = cf }
     re_cache[key] = c

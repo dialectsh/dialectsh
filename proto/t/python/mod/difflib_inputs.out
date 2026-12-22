@@ -1,0 +1,3 @@
+lines to compare must be str, not bytes (b'left')
+all arguments must be str, not: b'name'
+all arguments must be bytes, not str ('right')

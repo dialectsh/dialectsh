@@ -22,6 +22,7 @@ function M.init(P, G)
     seen = {}
     return N
   end
+  add("ignore",B.ResourceWarning)
   G.simplefilter = P.native(function(a,k)
     local o = H.options(k)
     return add(a[1] or o.action,a[2] or o.category,a[3] or o.lineno,a[4] or o.append)
@@ -41,6 +42,7 @@ function M.init(P, G)
       return N
     end),
     __enter__=nativeMethod(function(a)
+      P.flush_gc_warnings()
       local ctx,o = a[1],a[1].opts
       ctx.restore = function() filters,G.filters,log = ctx.filters,ctx.filters,ctx.log end
       ctx.filters,ctx.log = filters,log
@@ -52,6 +54,7 @@ function M.init(P, G)
       return log
     end),
     __exit__=nativeMethod(function(a)
+      P.flush_gc_warnings()
       a[1].restore()
       seen = {}
       return N

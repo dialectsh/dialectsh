@@ -138,7 +138,8 @@ return function(P,G,D)
     end)
   end
   for name,mode in pairs({__floor__=G.ROUND_FLOOR,__ceil__=G.ROUND_CEILING,__round__=G.ROUND_HALF_EVEN}) do
-    ns[name]=m(function(a)
+    ns[name]=m(function(a,k)
+      check(#k==0 and #a>=1 and #a<=(name=="__round__" and 2 or 1))
       local x=a[1]
       if a[2]~=nil then return quant(D.context(),x,make(1,"1",-P.index(a[2])),D.context().rounding) end
       if not x.k and x.e<0 then x=D.rescale(x,0,mode) end

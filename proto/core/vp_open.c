@@ -9,6 +9,7 @@
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
@@ -18,6 +19,17 @@
 #include "vp_strand.h"
 // a directory read is not asked about (listing it is not opening a file), except where vp_openask opens it to act on it
 static __thread int forceask;
+// a new file at a name whose old entry goes first was asked about before that (vp_askrenewat): where it leads, and
+// whether exclusive. The next open that makes exactly that file is not asked again, so it cannot be refused by then
+static __thread char *renewed;
+static __thread int renewexcl;
+static int wasrenewed(const char *real, const char *md, int excl) {
+  if (!renewed || *md != '>' || md[1] || excl != renewexcl || strcmp(real, renewed))
+    return 0;
+  free(renewed);
+  renewed = 0;
+  return 1;
+}
 // what a utility opens, with a policy: shown, then exactly that is opened
 // A failed link walk (p == NULL) still asks about the original path.
 static int popen_(int at, const char *shown, const char *p, int fl, int m) {
@@ -26,7 +38,8 @@ static int popen_(int at, const char *shown, const char *p, int fl, int m) {
       h = p ? vp_orec(at, p, excl ? O_NOFOLLOW : fl & O_NOFOLLOW, base, real) : -1;
   struct stat s;
   int fd = -1, e;
-  const char *md = acc == O_RDONLY ? "<" : fl & O_APPEND ? ">>" : acc == O_RDWR && !(fl & O_TRUNC) ? "<>" : ">";
+  // (touch makes a file with O_RDONLY|O_CREAT: a write)
+  const char *md = acc == O_RDONLY ? (fl & O_CREAT ? ">" : "<") : fl & O_APPEND ? ">>" : acc == O_RDWR && !(fl & O_TRUNC) ? "<>" : ">";
   // (it does not resolve: the policy answers first, about where it would lead)
   // (vp_lexreal -1: p names nothing, refused alike whatever exists; -2: where it leads cannot be told, refused)
   if (h < 0) {
@@ -46,7 +59,8 @@ static int popen_(int at, const char *shown, const char *p, int fl, int m) {
     goto out;
   } // the runtime's own (vp_ownobj)
   // (asked before what is there shows: exists, a link, missing)
-  if (!(!*base && S_ISDIR(s.st_mode) && acc == O_RDONLY && !forceask) && vp_askopen(shown, real, md, excl)) {
+  if (!(!*base && S_ISDIR(s.st_mode) && acc == O_RDONLY && !forceask) && !wasrenewed(real, md, excl)
+      && vp_askopen(shown, real, md, excl)) {
     e = EACCES;
     goto out;
   }
@@ -271,13 +285,16 @@ int vp_mkstemp(char *t) {
   errno = EEXIST;
   return -1;
 }
-// a name a utility removes, replaces or renames something over (sed -i and its backup, patch, tar -x, cp -f, ln -f):
+// a name a utility removes, replaces or renames something over (sed -i and its backup, patch, tar -x, cp -f, ln -f),
+// or makes without opening it (a directory or a symbolic link of cp, tar, cpio, install; mktemp -d):
 // under a policy, first asked as a write of that name, from directory `at`. The name itself, never where a link leads;
 // a name that does not resolve is asked where it would lead, so a denied tree does not tell what is in it
-static int askrep(int at, const char *p, int excl) {
+// (follow: the file a link leads to, for a change that goes through it: chmod, the times touch sets). It is a question
+// only: the utility then acts by the name, so a name changed in between by another process is not noticed
+static int asknamed(int at, const char *p, int excl, int follow, int renew) {
   char vb[PATH_MAX], base[PATH_MAX], real[PATH_MAX], f[PATH_MAX];
-  const char *q = vp_entrypath(at, p, vb);
-  int h = q ? vp_orec(at, q, O_NOFOLLOW, base, real) : -1;
+  const char *q = follow ? vp_openpath(at, p, vb, 0) : vp_entrypath(at, p, vb);
+  int h = q ? vp_orec(at, q, follow ? 0 : O_NOFOLLOW, base, real) : -1;
   if (h >= 0)
     close(h);
   else {
@@ -292,17 +309,38 @@ static int askrep(int at, const char *p, int excl) {
     strcat(f, p);
     p = f;
   }
-  if (vp_askopen(p, real, ">", excl)) {
+  if (vp_askopen(p, real, ">", excl && !renew) || (renew && excl && vp_askopen(p, real, ">", 1))) {
     errno = EACCES;
     return -1;
   }
+  if (renew) {
+    free(renewed);
+    renewed = strdup(real);
+    renewexcl = excl;
+  }
   return 0;
+}
+static int askrep(int at, const char *p, int excl) {
+  return asknamed(at, p, excl, 0, 0);
+}
+// what a change through the name p reaches: a link's target
+int vp_askchange(const char *p) {
+  return shown(O_WRONLY) ? asknamed(AT_FDCWD, p, 0, 1, 0) : 0;
 }
 int vp_askreplaceat(int at, const char *p) {
   return shown(O_WRONLY) ? askrep(at, p, 0) : 0;
 }
 int vp_askreplace(const char *p) {
   return vp_askreplaceat(AT_FDCWD, p);
+}
+// a new name that must not be there yet: an exclusive create
+int vp_askcreate(const char *p) {
+  return shown(O_WRONLY) ? askrep(AT_FDCWD, p, 1) : 0;
+}
+// a name whose entry is removed or moved aside and then made again as a new file (excl: with O_EXCL): both are asked
+// before the old entry goes
+int vp_askrenewat(int at, const char *p, int excl) {
+  return shown(O_WRONLY) ? asknamed(at, p, excl, 0, 1) : 0;
 }
 // the same for C modules of Lua utilities (as vp_sopen): gzip's input and the file it renames its output over
 int vp_saskreplace(const char *p) {

@@ -66,7 +66,7 @@ function M.path(P, S)
     seen[path] = true
     paths[#paths+1] = path
   end
-  local env = R.get(S, "PYTHONPATH")
+  local env = not S.python_ignore_env and R.get(S, "PYTHONPATH")
   if env and env ~= "" then
     for entry in (env .. ":"):gmatch("([^:]*):") do add(entry) end
   end

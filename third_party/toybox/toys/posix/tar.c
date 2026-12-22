@@ -18,7 +18,7 @@
  * Why --exclude pattern but no --include? tar cvzf a.tgz dir --include '*.txt'
  * No --no-null because the args infrastructure isn't ready.
 
-USE_TAR(NEWTOY(tar, "&(one-file-system)(no-ignore-case)(ignore-case)(no-anchored)(anchored)(no-wildcards)(wildcards)(no-wildcards-match-slash)(wildcards-match-slash)(show-transformed-names)(selinux)(restrict)(full-time)(no-recursion)(null)(numeric-owner)(no-same-permissions)(overwrite)(exclude)*(sort);*(mode)*(mtime):(group):(owner):(to-command):~(strip-components)(strip)#~(transform)(xform)*Z(zstd)o(no-same-owner)p(same-permissions)k(keep-old)(keep-old-files)c(create)|h(dereference)x(extract)|t(list)|v(verbose)J(xz)j(bzip2)z(gzip)S(sparse)O(to-stdout)P(absolute-names)m(touch)X(exclude-from)*T(files-from)*I(use-compress-program):C(directory)*f(file)*as[!txc][!jzJa]", TOYFLAG_USR|TOYFLAG_BIN|TOYFLAG_UMASK))
+USE_TAR(NEWTOY(tar, "&(recursive-unlink)(exclude-caches)(same-owner)(keep-newer-files)(skip-old-files)(hard-dereference)(exclude-vcs)(utc)(ignore-failed-read)(remove-files)(record-size)#<512(one-file-system)(no-ignore-case)(ignore-case)(show-transformed-names)(selinux)(restrict)(full-time)(no-recursion)(null)(numeric-owner)(no-same-permissions)(overwrite)(exclude)*(sort);*(mode)*(mtime):(group):(owner):(to-command):~(strip-components)(strip)#~(transform)(xform)*~(no-anchored)(anchored)~(no-wildcards)(wildcards)~(no-wildcards-match-slash)(wildcards-match-slash)r(append)u(update)H(format):b(blocking-factor)#<1Z(zstd)o(no-same-owner)p(same-permissions)k(keep-old)(keep-old-files)c(create)h(dereference)x(extract)t(list)v(verbose)J(xz)j(bzip2)z(gzip)S(sparse)O(to-stdout)P(absolute-names)m(touch)X(exclude-from)*T(files-from)*I(use-compress-program):C(directory)*f(file)*as[!jzJa]", TOYFLAG_USR|TOYFLAG_BIN|TOYFLAG_UMASK))
 
 config TAR
   bool "tar"
@@ -62,16 +62,25 @@ config TAR
 GLOBALS(
   struct arg_list *f, *C;
   char *I;
-  struct arg_list *T, *X, *xform;
+  struct arg_list *T, *X;
+  long b;
+  char *H;
+  struct arg_list *xform;
   long strip;
   char *to_command, *owner, *group, *mtime;
   struct arg_list *mode, *sort, *exclude;
+  long record_size;
 
   struct double_list *incl, *excl;
   int *dirfds, ncd, current, restricted;
   struct string_list *dirs;
   char *cwd, **xfsed;
-  int fd, ouid, ggid, hlc, warn, sparselen, pid, xfpipe[2];
+  int fd, ouid, ggid, hlc, warn, sparselen, pid, xfpipe[2], ugw;
+  struct arg_list *warned;
+  long long blocks;
+  long rblocks;
+  int warned_glob;
+  struct arg_list *upd, *rmd;
   struct dev_ino archive_di;
   long long *sparse;
   time_t mtt;
@@ -93,6 +102,12 @@ GLOBALS(
     long mtime_nsec;
     dev_t device;
   } hdr;
+
+  // (dialectsh: the GNU sparse PAX 0.x attributes read for the next member)
+  struct {
+    long long size, count, *map;
+    int len, bad;
+  } sp0;
 )
 
 // Each operand keeps the directory and matching options in effect at that point.
@@ -172,6 +187,7 @@ static void write_prefix_block(char *data, int len, char type)
   xwrite(TT.fd, &tmp, 512);
   xwrite(TT.fd, data, len);
   if (len%512) xwrite(TT.fd, toybuf, 512-(len%512));
+  TT.blocks += 1+(len+511)/512;
 }
 
 static void maybe_prefix_block(char *data, int check, int type)
@@ -179,6 +195,62 @@ static void maybe_prefix_block(char *data, int check, int type)
   int len = strlen(data);
 
   if (len>check) write_prefix_block(data, len+1, type);
+}
+
+// dialectsh: a PAX record "LEN KEY=VALUE\n", LEN counting itself
+static char *pax_record(char *rec, char *key, char *value)
+{
+  int n = strlen(key)+strlen(value)+3, len = n, d;
+
+  while (len != n+(d = snprintf(0, 0, "%d", len))) len = n+d;
+  rec = xrealloc(rec, (rec ? strlen(rec) : 0)+len+1);
+  sprintf(rec+(*rec ? strlen(rec) : 0), "%d %s=%s\n", len, key, value);
+
+  return rec;
+}
+
+// dialectsh: the member's names in the format asked for (--format, -H): GNU
+// (the default) and oldgnu with LongLink blocks, posix (pax) with an extended
+// header, ustar by splitting the name at a slash into prefix and name, v7 not
+// at all. Returns 0 when the member cannot be stored, as GNU tar tells it.
+static int tar_names(struct tar_hdr *hdr, char *name, char *lnk)
+{
+  char *f = TT.H ? TT.H : "gnu", *p;
+  int nl = strlen(name), ll = lnk ? strlen(lnk) : 0;
+
+  if (*f == 'g' || *f == 'o') {
+    if (lnk) maybe_prefix_block(lnk, sizeof(hdr->link), 'K');
+    maybe_prefix_block(name, sizeof(hdr->name), 'L');
+  } else if (*f == 'p') {
+    char *rec = xzalloc(1);
+
+    if (nl > 100) rec = pax_record(rec, "path", name);
+    if (ll > 100) rec = pax_record(rec, "linkpath", lnk);
+    if (*rec) write_prefix_block(rec, strlen(rec), 'x');
+    free(rec);
+  } else {
+    if (ll > (*f == 'v' ? 99 : 100)) {
+      error_msg("%s: link name is too long; not dumped", name);
+      return 0;
+    }
+    if (nl > (*f == 'v' ? 99 : 100)) {
+      for (p = name+nl-1; *f == 'u' && p > name; p--)
+        if (*p == '/' && p-name <= 155 && name+nl-p-1 <= 100 && p[1]) break;
+      if (*f == 'v' || p == name) {
+        error_msg("%s: file name is too long (cannot be split); not dumped",
+          name);
+        return 0;
+      }
+      memset(hdr->name, 0, sizeof(hdr->name));
+      memcpy(hdr->prefix, name, p-name);
+      strncpy(hdr->name, p+1, sizeof(hdr->name));
+    }
+  }
+  if (*f == 'v') memset(hdr->magic, 0, sizeof(hdr->magic));
+  else if (*f == 'u' || *f == 'p') memcpy(hdr->magic, "ustar\0" "00", 8);
+  if (lnk) strncpy(hdr->link, lnk, sizeof(hdr->link));
+
+  return 1;
 }
 
 static int do_filter(char *pattern, char *name, long long flags)
@@ -258,20 +330,89 @@ static char *xform(char **name, char type)
   return *name;
 }
 
+static int tar_uptodate(char *name, time_t mtime);
+
+// dialectsh: a file tar cannot go on without, as GNU tar tells it
+static void tar_fatal(char *name, char *what)
+{
+  perror_msg("%s: Cannot %s", name, what);
+  toys.exitval = 2;
+  error_exit("Error is not recoverable: exiting now");
+}
+
+// dialectsh: walk diagnostics as GNU tar words them
+static char *tar_errquote(char *s, int opening)
+{
+  return xmprintf("%s: %sCannot %s", s,
+    FLAG(ignore_failed_read) ? "Warning: " : "", opening ? "open" : "stat");
+}
+
+// dialectsh: "Removing leading `P' from member names", once for each
+// distinct P, as GNU tar
+static void tar_warnprefix(char *name, int len, char *what)
+{
+  struct arg_list *al;
+  char *p = xstrndup(name, len);
+
+  for (al = TT.warned; al; al = al->next) if (!strcmp(al->arg, p)) break;
+  if (al) free(p);
+  else {
+    al = xzalloc(sizeof(*al));
+    al->arg = p;
+    al->next = TT.warned;
+    TT.warned = al;
+    fprintf(stderr, "%s: Removing leading `%s' from %s\n", toys.which->name,
+      p, what);
+  }
+}
+
+// dialectsh: a member name less its leading slashes and everything up to its
+// last ".." component, as GNU tar reads it; *dotdot says there was one
+static char *tar_safename(char *name, int *dotdot, char *what)
+{
+  char *p = name+strspn(name, "/"), *c, *e;
+
+  *dotdot = 0;
+  for (c = p; *c; c = e+strspn(e, "/")) {
+    e = c+strcspn(c, "/");
+    if (e-c == 2 && *c == '.' && c[1] == '.') {
+      *dotdot = 1;
+      p = e+strspn(e, "/");
+    }
+  }
+  if (p != name) tar_warnprefix(name, p-name, what);
+
+  return p;
+}
+
 int dirtree_sort(struct dirtree **aa, struct dirtree **bb)
 {
   return (FLAG(ignore_case) ? strcasecmp : strcmp)(aa[0]->name, bb[0]->name);
 }
 
+// dialectsh: --exclude-caches: does this directory hold a cache directory tag
+static int tar_cachedir(int dirfd)
+{
+  char *sig = "Signature: 8a477f597d28d172789f06886806bc55", buf[43];
+  int fd = openat(dirfd, "CACHEDIR.TAG", O_RDONLY|O_CLOEXEC|O_NOFOLLOW), n;
+
+  if (fd < 0) return 0;
+  n = readall(fd, buf, sizeof(buf));
+  close(fd);
+
+  return n == sizeof(buf) && !memcmp(buf, sig, n);
+}
+
 // callback from dirtree to create archive
 static int add_to_tar(struct dirtree *node)
 {
+  int cut = 0; // dialectsh: how much of the name is left out of the member's
   struct stat *st = &(node->st);
   struct tar_hdr hdr;
   struct passwd *pw = pw;
   struct group *gr = gr;
   int i, fd = -1, recurse = 0;
-  char *name, *lnk, *hname, *xfname = 0;
+  char *name, *lnk, *hname, *xfname = 0, *target = 0;
 
   if (!dirtree_notdotdot(node)) return 0;
   // dialectsh: with -h a directory link back into the tree being archived
@@ -297,6 +438,8 @@ static int add_to_tar(struct dirtree *node)
   i = 1;
   name = hname = dirtree_path(node, &i);
   if (filter(TT.excl, name)) goto done;
+  if (FLAG(exclude_caches) && node->parent && strcmp(node->name, "CACHEDIR.TAG")
+      && tar_cachedir(dirtree_parentfd(node))) goto done;
 
   if ((FLAG(s)|FLAG(sort)) && !FLAG(no_recursion)) {
     if (S_ISDIR(st->st_mode) && !node->again) {
@@ -337,15 +480,12 @@ static int add_to_tar(struct dirtree *node)
       }
       lnk += 2;
     }
+    cut = hname-name;
     if (!*hname) hname = "./";
   }
   if (!*hname) goto done;
 
-  if (TT.warn && hname != name) {
-    dprintf(2, "removing leading '%.*s' from member names\n",
-           (int)(hname-name), name);
-    TT.warn = 0;
-  }
+  if (cut) tar_warnprefix(name, cut, "member names");
 
   // Override dentry data from command line and fill out header data
   if (TT.owner) st->st_uid = TT.ouid;
@@ -362,7 +502,8 @@ static int add_to_tar(struct dirtree *node)
 
   // Are there hardlinks to a non-directory entry?
   lnk = 0;
-  if ((st->st_nlink>1 || FLAG(h)) && !S_ISDIR(st->st_mode)) {
+  if ((st->st_nlink>1 || FLAG(h)) && !S_ISDIR(st->st_mode)
+      && !FLAG(hard_dereference)) {
     // Have we seen this dev&ino before?
     for (i = 0; i<TT.hlc; i++) if (same_dev_ino(st, &TT.hlx[i].di)) break;
     if (i != TT.hlc) lnk = TT.hlx[i].arg;
@@ -375,6 +516,13 @@ static int add_to_tar(struct dirtree *node)
       TT.hlx[TT.hlc].di.dev = st->st_dev;
       TT.hlc++;
     }
+  }
+
+  // (dialectsh: -u leaves out what the archive already holds as new; a
+  // directory's contents are still looked at)
+  if (FLAG(u) && tar_uptodate(hname, st->st_mtime)) {
+    recurse = S_ISDIR(st->st_mode) && !FLAG(no_recursion);
+    goto done;
   }
 
   xfname = xform(&hname, 'r');
@@ -390,9 +538,7 @@ static int add_to_tar(struct dirtree *node)
       goto done;
     } else xform(&lnk, 's');
 
-    maybe_prefix_block(lnk, sizeof(hdr.link), 'K');
-    strncpy(hdr.link, lnk, sizeof(hdr.link));
-    free(lnk);
+    target = lnk;
   } else if (S_ISREG(st->st_mode)) {
     hdr.type = '0';
     ITOO(hdr.size, st->st_size);
@@ -441,8 +587,21 @@ static int add_to_tar(struct dirtree *node)
     }
   }
 
-  maybe_prefix_block(hname, sizeof(hdr.name), 'L');
-  if (!FLAG(numeric_owner)) {
+  if (!tar_names(&hdr, hname, target)) goto done;
+  // (dialectsh: a directory that cannot be read is told and left out, as
+  // GNU tar)
+  if (hdr.type == '5' && !FLAG(no_recursion)) {
+    int dfd = openat(dirtree_parentfd(node), node->name,
+      O_RDONLY|O_DIRECTORY|O_CLOEXEC);
+
+    if (dfd < 0) {
+      perror_msg("%.*s: %sCannot open", (int)strlen(name)-(strlen(name)>1),
+        name, FLAG(ignore_failed_read) ? "Warning: " : "");
+      goto done;
+    }
+    close(dfd);
+  }
+  if (!FLAG(numeric_owner) && !(TT.H && *TT.H == 'v')) {
     if ((TT.owner || (pw = bufgetpwuid(st->st_uid))) &&
         ascii_fits(st->st_uid, sizeof(hdr.uid)))
       strncpy(hdr.uname, TT.owner ? : pw->pw_name, sizeof(hdr.uname));
@@ -455,8 +614,10 @@ static int add_to_tar(struct dirtree *node)
   if (hdr.type == '0') {
     // Before we write the header, make sure we can read the file
     if ((fd = open(name, O_RDONLY)) < 0) {
-      perror_msg("can't open '%s'", name);
+      perror_msg("%s: %sCannot open", name,
+        FLAG(ignore_failed_read) ? "Warning: " : "");
       free(name);
+      free(target);
 
       return 0;
     }
@@ -498,6 +659,8 @@ static int add_to_tar(struct dirtree *node)
     }
   }
 
+  // (dialectsh: v7 has no type letter for a regular file)
+  if (TT.H && *TT.H == 'v' && hdr.type == '0') hdr.type = 0;
   itoo(hdr.chksum, sizeof(hdr.chksum)-1, tar_cksum(&hdr));
   hdr.chksum[7] = ' ';
 
@@ -505,6 +668,7 @@ static int add_to_tar(struct dirtree *node)
 
   // Write header and data to archive
   xwrite(TT.fd, &hdr, 512);
+  TT.blocks++;
   if (TT.sparselen>8) {
     char buf[512];
 
@@ -516,6 +680,7 @@ static int add_to_tar(struct dirtree *node)
         if (i!=8) {
           if (i!=TT.sparselen) buf[504] = 1;
           xwrite(TT.fd, buf, 512);
+          TT.blocks++;
         }
         if (i==TT.sparselen) break;
         memset(buf, 0, sizeof(buf));
@@ -524,12 +689,12 @@ static int add_to_tar(struct dirtree *node)
     }
   }
   TT.sparselen >>= 1;
-  if (hdr.type == '0' || hdr.type == 'S') {
+  if (hdr.type == '0' || hdr.type == 'S' || !hdr.type) {
     // the data stored: the whole file, or a sparse file's extents (padded
     // by their own length, not the file's)
     long long stored = st->st_size;
 
-    if (hdr.type == '0') xsendfile_pad(fd, TT.fd, st->st_size);
+    if (hdr.type != 'S') xsendfile_pad(fd, TT.fd, st->st_size);
     else for (stored = i = 0; i<TT.sparselen; i++) {
       if (TT.sparse[i*2] != lseek(fd, TT.sparse[i*2], SEEK_SET))
         perror_msg("%s: seek %lld", name, TT.sparse[i*2]);
@@ -537,11 +702,25 @@ static int add_to_tar(struct dirtree *node)
       stored += TT.sparse[i*2+1];
     }
     if (stored%512) writeall(TT.fd, toybuf, (512-(stored%512)));
+    TT.blocks += (stored+511)/512;
     close(fd);
   }
   recurse = !FLAG(no_recursion);
+  // (dialectsh: --remove-files, directories once the archive is written)
+  if (FLAG(remove_files)) {
+    if (!S_ISDIR(st->st_mode)) {
+      if (vp_askreplace(name) || unlink(name)) perror_msg("%s: Cannot unlink", name);
+    } else {
+      struct arg_list *al = xzalloc(sizeof(*al));
+
+      al->arg = xstrdup(name);
+      al->next = TT.rmd;
+      TT.rmd = al;
+    }
+  }
 
 done:
+  free(target);
   free(xfname);
   free(name);
 
@@ -596,7 +775,7 @@ static int dirflush(char *name, int isdir)
       // Keep the entry and its metadata under -k. Otherwise ask the policy
       // before removing a conflicting file or link (core/vp.c).
       if (!lstat(s, &st)) {
-        if (FLAG(k)) {
+        if (FLAG(k) || FLAG(skip_old_files)) {
           free(s);
           return 1;
         }
@@ -659,7 +838,10 @@ static void sendfile_sparse(int fd)
         error_exit("sparse overflow");
       // Standard output may already contain earlier members. Fill only the
       // gap since the last extent, keeping the stored length for the copy.
+      // (dialectsh: only what cannot seek gets the gap as zeros; an offset the
+      // file system refuses must not fill the disk)
       if (append || (end = lseek(fd, offset-pos, SEEK_CUR))==-1) {
+        if (!append && errno!=ESPIPE) goto write_error;
         while (pos<offset) {
           j = (offset-pos>3072) ? 3072 : offset-pos;
           if (j != writeall(fd, toybuf+512, j)) goto write_error;
@@ -694,6 +876,31 @@ static void extract_to_disk(char *name)
     return;
   }
 
+  // dialectsh: -k and --skip-old-files keep a file that is there, as GNU
+  // tar: -k tells it (a hard link quietly), --skip-old-files never does
+  {
+    struct stat st;
+
+    // dialectsh: --keep-newer-files keeps a file at least as new as the member
+    if (FLAG(keep_newer_files) && !S_ISDIR(ala) && !lstat(name, &st)
+        && st.st_mtime >= TT.hdr.mtime) {
+      error_msg("Current '%s' is newer or same age", name);
+      if (S_ISREG(ala) && !TT.hdr.link_target) skippy(TT.hdr.size);
+
+      return;
+    }
+    if ((FLAG(k) || FLAG(skip_old_files)) && !S_ISDIR(ala) && !lstat(name, &st)) {
+      if (FLAG(skip_old_files) || (S_ISREG(ala) && TT.hdr.link_target));
+      else if (S_ISLNK(ala))
+        error_msg("%s: Cannot create symlink to '%s': File exists", name,
+          TT.hdr.link_target);
+      else error_msg("%s: Cannot open: File exists", name);
+      if (S_ISREG(ala) && !TT.hdr.link_target) skippy(TT.hdr.size);
+
+      return;
+    }
+  }
+
   // dialectsh: under a policy or untrusted code no open event sees a hard link
   // (a second path to a file the policy may deny) or a device node: refused,
   // before anything at that name is removed
@@ -719,11 +926,23 @@ static void extract_to_disk(char *name)
     // Stripping or transforming both names can leave the link already in place.
     if (S_ISREG(ala) && TT.hdr.link_target && !lstat(TT.hdr.link_target, &target)
         && same_file(&st, &target)) return;
-    if (vp_askreplace(name)) {
+    // (and about the new file, made with O_EXCL, before the old one goes)
+    if (S_ISREG(ala) && !TT.hdr.link_target && !FLAG(overwrite)
+        ? vp_askrenewat(AT_FDCWD, name, 1) : vp_askreplace(name)) {
       perror_msg("%s", name);
       return skippy(TT.hdr.size);
     }
+  // dialectsh: a new directory or link is not opened, so it is asked about
+  // here (a new file is where it is opened)
+  } else if (!S_ISREG(ala) && lstat(name, &st) && vp_askreplace(name)) {
+    perror_msg("%s", name);
+    return;
   }
+  // dialectsh: a policy that keeps a directory already there from being
+  // written (the "./" of an archive unpacked into a tree whose files only it
+  // allows) keeps its mode, owner and times; what is in it is still unpacked
+  if (S_ISDIR(ala) && !stat(name, &st) && S_ISDIR(st.st_mode)
+      && vp_askreplace(name)) return;
 
   // dialectsh: a hard link whose target is missing must not cost the file
   // already there
@@ -759,7 +978,8 @@ static void extract_to_disk(char *name)
     // hardlink?
     if (TT.hdr.link_target) {
       if (link(TT.hdr.link_target, name))
-        return perror_msg("can't link '%s' -> '%s'", name, TT.hdr.link_target);
+        return perror_msg("%s: Cannot hard link to '%s'", name,
+          TT.hdr.link_target);
     // write contents
     } else {
       int fd = WARN_ONLY|O_WRONLY|O_CREAT|(FLAG(overwrite) ? O_TRUNC : O_EXCL);
@@ -777,9 +997,11 @@ static void extract_to_disk(char *name)
   } else if (mknod(name, ala&~toys.old_umask, TT.hdr.device))
     return perror_msg("can't create '%s'", name);
 
-  // Set ownership
-  if (!FLAG(o) && !geteuid()) {
-    int u = TT.hdr.uid, g = TT.hdr.gid;
+  // Set ownership (dialectsh: also for --same-owner when not root, which
+  // GNU tar tries and reports; the names and --owner/--group are used)
+  if (!FLAG(o) && (!geteuid() || FLAG(same_owner))
+      && (!geteuid() || !S_ISREG(ala) || !TT.hdr.link_target)) {
+    int u, g;
 
     if (TT.owner) TT.hdr.uid = TT.ouid;
     else if (!FLAG(numeric_owner) && *TT.hdr.uname) {
@@ -793,7 +1015,11 @@ static void extract_to_disk(char *name)
       if (gr) TT.hdr.gid = gr->gr_gid;
     }
 
-    if (lchown(name, u, g)) perror_msg("chown %d:%d '%s'", u, g, name);;
+    u = TT.hdr.uid, g = TT.hdr.gid;
+    if (lchown(name, u, g))
+      perror_msg("%.*s: Cannot change ownership to uid %d, gid %d",
+        (int)strlen(name)-(S_ISDIR(ala) && strlen(name)>1
+        && name[strlen(name)-1]=='/'), name, u, g);
   }
 
   if (!S_ISLNK(ala)) chmod(name, FLAG(p) ? ala : ala&0777&~toys.old_umask);
@@ -851,6 +1077,84 @@ static char *strip_components(char *name)
   return name;
 }
 
+// dialectsh: GNU sparse PAX 0.x keeps the map in the attributes, as repeated
+// offset and numbytes records (0.0) or as one comma separated list (0.1).
+// Collect them, s is the attribute after "GNU.sparse."; 0 if it is another one.
+static int sparse0_field(char *s, int first)
+{
+  long long ll, *to = 0;
+  int list = 0, want = -1;
+
+  if (strstart(&s, "size=")) to = &TT.sp0.size;
+  else if (strstart(&s, "numblocks=")) to = &TT.sp0.count;
+  else if (strstart(&s, "offset=")) want = 0;
+  else if (strstart(&s, "numbytes=")) want = 1;
+  else if (strstart(&s, "map=")) list = 1;
+  else return 0;
+
+  if (first) {
+    TT.sp0.size = TT.sp0.count = -1;
+    TT.sp0.len = TT.sp0.bad = 0;
+  }
+  if (list) TT.sp0.len = 0;
+  else if (want>=0 && (TT.sp0.len&1) != want) TT.sp0.bad = 1;
+
+  do {
+    if (*s<'0' || *s>'9') break;
+    for (ll = 0; *s>='0' && *s<='9'; s++) {
+      if (ll>(LLONG_MAX-(*s-'0'))/10) {
+        TT.sp0.bad = 1;
+        return 1;
+      }
+      ll = 10*ll+(*s-'0');
+    }
+    if (!*s || (list && *s==',')) {
+      if (to) *to = ll;
+      else {
+        // room for the extent sparse0_map() can add
+        if (!(TT.sp0.len&511))
+          TT.sp0.map = xrealloc(TT.sp0.map, (TT.sp0.len+514)*sizeof(ll));
+        TT.sp0.map[TT.sp0.len++] = ll;
+      }
+      if (!*s) return 1;
+    }
+  } while (list && *s++==',');
+  TT.sp0.bad = 1;
+
+  return 1;
+}
+
+// Check the collected 0.x map against the member and use it: extents in order
+// and apart, inside the file's size, and together exactly the data stored.
+static int sparse0_map(void)
+{
+  long long *map = TT.sp0.map, pos = 0, stored = 0;
+  int i, len = TT.sp0.len;
+
+  if (TT.sp0.bad || TT.sp0.size<0 || (len&1) || TT.sp0.count != len/2) return 0;
+  for (i = 0; i<len; i += 2) {
+    if (map[i]<pos || map[i]>TT.sp0.size || map[i+1]>TT.sp0.size-map[i])
+      return 0;
+    pos = map[i]+map[i+1];
+    stored += map[i+1];
+  }
+  if (stored != TT.hdr.size) return 0;
+
+  // an empty extent at the end gives the file its size after a last hole
+  if (!len) map = xrealloc(map, 2*sizeof(*map));
+  if (!len || pos<TT.sp0.size) {
+    map[len++] = TT.sp0.size;
+    map[len++] = 0;
+  }
+  free(TT.sparse);
+  TT.sparse = map;
+  TT.sp0.map = 0;
+  TT.sparselen = len/2;
+  TT.hdr.ssize = TT.sp0.size;
+
+  return 1;
+}
+
 static void unpack_tar(char *first)
 {
   struct tar_operand *operand;
@@ -859,7 +1163,7 @@ static void unpack_tar(char *first)
   struct timespec pax_mtime;
   long long pax_size = -1;
   unsigned maj, min;
-  char *s, *name;
+  char *s, *name, *vname;
 
   for (;;) {
     if (first) {
@@ -871,7 +1175,9 @@ static void unpack_tar(char *first)
       i = readall(TT.fd, &tar, 512);
     }
 
-    if (i && i!=512) error_exit("short header");
+    // dialectsh: a header cut short by the end of the input ends the archive
+    // quietly, as GNU tar
+    if (i && i!=512) return;
 
     // Two consecutive empty headers ends tar even if there's more data
     if (!i || !*tar.name) {
@@ -902,6 +1208,7 @@ static void unpack_tar(char *first)
       else {
         char *p, *pp, *buf = 0;
         unsigned i, len, n;
+        int named = 0;
 
         alloread(&buf, TT.hdr.size);
         for (p = buf; (p-buf)<TT.hdr.size; p += len) {
@@ -950,16 +1257,23 @@ static void unpack_tar(char *first)
             pax_size = strtoll(pp, &end, 10);
             if (errno || end==pp || *end || pax_size<0)
               error_exit("bad PAX size");
-          } else if (strstart(&pp, "path=")) freedup(&TT.hdr.name, pp);
+          // (dialectsh: a sparse member's path is a placeholder)
+          } else if (strstart(&pp, "path=")) {
+            if (!named) freedup(&TT.hdr.name, pp);
+          }
           // (dialectsh: the link's target too, over the ustar field's)
           else if (strstart(&pp, "linkpath="))
             freedup(&TT.hdr.link_target, pp);
-          // PAX 0.x stores extents in attributes, 1.0 in the member data.
-          else if (strstart(&pp, "GNU.sparse.size=") || strstart(&pp, "GNU.sparse.map=")
-                   || strstart(&pp, "GNU.sparse.offset=")) sparse_v0 = 1;
-          else if (strstart(&pp, "GNU.sparse.name=")) freedup(&TT.hdr.name, pp);
-          else if (strstart(&pp, "GNU.sparse.realsize="))
+          else if (strstart(&pp, "GNU.sparse.name=")) {
+            if (*pp) {
+              freedup(&TT.hdr.name, pp);
+              named = 1;
+            }
+          } else if (strstart(&pp, "GNU.sparse.realsize="))
             TT.hdr.oldsparse = atoll(pp);
+          // PAX 0.x stores extents in attributes, 1.0 in the member data.
+          else if (strstart(&pp, "GNU.sparse.") && sparse0_field(pp, !sparse_v0))
+            sparse_v0 |= TT.hdr.size>1<<20 ? 2 : 1;
         }
         free(buf);
       }
@@ -973,6 +1287,13 @@ static void unpack_tar(char *first)
 
     // Handle sparse file type
     TT.sparselen = 0;
+    // dialectsh: sparse_v0 stays set for a 0.x member that is refused: a bad
+    // map, or one from attributes over the 1 MiB budget (still listed)
+    if (sparse_v0) {
+      if ((tar.type && tar.type != '0') || TT.hdr.oldsparse>0 || !sparse0_map())
+        sparse_v0 = 1;
+      else if (FLAG(t) || !(sparse_v0&2)) sparse_v0 = 0;
+    }
     if (tar.type == 'S') {
       char sparse[512];
       int max = 8;
@@ -1002,7 +1323,7 @@ static void unpack_tar(char *first)
       TT.sparselen /= 2;
       if (TT.sparselen)
         TT.hdr.ssize = TT.sparse[2*TT.sparselen-1]+TT.sparse[2*TT.sparselen-2];
-    } else {
+    } else if (!TT.sparselen) {
       TT.hdr.ssize = TT.hdr.size;
 
       // Handle GNU sparse PAX 1.0
@@ -1113,17 +1434,45 @@ static void unpack_tar(char *first)
     }
     if (operand) change_dir(operand->cd);
 
-    // We accept --show-transformed but always do, so it's a NOP.
+    // dialectsh: a listing shows the stored names unless asked for the
+    // transformed ones (--show-transformed-names), as GNU tar
     name = TT.hdr.name;
-    if (xform(&name, 'r')) {
-      free(TT.hdr.name);
-      TT.hdr.name = name;
+    if (!FLAG(t) || FLAG(show_transformed_names)) {
+      if (xform(&name, 'r')) {
+        free(TT.hdr.name);
+        TT.hdr.name = name;
+      }
+      if ((i = "\0hs"[stridx("12", tar.type)+1]))
+        xform(&TT.hdr.link_target, i);
     }
-    if ((i = "\0hs"[stridx("12", tar.type)+1])) xform(&TT.hdr.link_target, i);
+
+    // dialectsh: as GNU tar, no member is written outside the directory: a
+    // leading / and anything up to a ".." component are dropped (and told,
+    // also when listing), a name with a ".." component is not extracted
+    if (!FLAG(P)) {
+      int dd;
+      char *sn = tar_safename(name, &dd, "member names");
+
+      if (!FLAG(t)) {
+        if (dd) {
+          error_msg("%s: Member name contains '..'", name);
+          toys.exitval = 2;
+          skippy(TT.hdr.size);
+          goto done;
+        }
+        name = sn;
+        if (tar.type == '1' && TT.hdr.link_target) {
+          char *l = tar_safename(TT.hdr.link_target, &dd, "hard link targets");
+
+          memmove(TT.hdr.link_target, l, strlen(l)+1);
+        }
+      }
+    }
 
     // dialectsh: a member with too few components is skipped whatever its
     // type, and a hard link's target loses as many, as GNU tar (a short file
     // name overwrote a file of that name at the top)
+    vname = name;
     name = strip_components(name);
     if (*name && TT.strip && tar.type == '1' && TT.hdr.link_target) {
       char *l = strip_components(TT.hdr.link_target);
@@ -1132,22 +1481,31 @@ static void unpack_tar(char *first)
       memmove(TT.hdr.link_target, l, strlen(l)+1);
     }
 
+    if (*name && sparse_v0) error_msg((sparse_v0&2)
+      ? "%s: sparse map in a PAX header over 1 MiB" : "%s: bad sparse map", name);
     if (!*name) skippy(TT.hdr.size);
     else if (FLAG(t)) {
       if (FLAG(v)) {
-        struct tm *lc = localtime(TT.mtime ? &TT.mtt : &TT.hdr.mtime);
-        char perm[12], gname[12];
+        struct tm *lc = (FLAG(utc) ? gmtime : localtime)(TT.mtime ? &TT.mtt
+          : &TT.hdr.mtime);
+        char perm[12], ug[200], size[48];
+        int pad;
 
+        // dialectsh: GNU tar's columns: owner/group and size share a field
+        // of 19 that widens for the rest of the listing when one is longer;
+        // a hard link is type h; --numeric-owner shows the ids
         mode_to_string(TT.hdr.mode, perm);
-        printf("%s", perm);
-        sprintf(perm, "%u", TT.hdr.uid);
-        sprintf(gname, "%u", TT.hdr.gid);
-        printf(" %s/%s ", *TT.hdr.uname ? TT.hdr.uname : perm,
-          *TT.hdr.gname ? TT.hdr.gname : gname);
-        if (tar.type=='3' || tar.type=='4') printf("%u,%u", maj, min);
-        else printf("%9lld", TT.hdr.ssize);
+        if (tar.type == '1') *perm = 'h';
+        printf("%s ", perm);
+        if (FLAG(numeric_owner) || !*TT.hdr.uname || !*TT.hdr.gname)
+          snprintf(ug, sizeof(ug), "%u/%u", TT.hdr.uid, TT.hdr.gid);
+        else snprintf(ug, sizeof(ug), "%s/%s", TT.hdr.uname, TT.hdr.gname);
+        if (tar.type=='3' || tar.type=='4') sprintf(size, "%u,%u", maj, min);
+        else sprintf(size, "%lld", TT.hdr.ssize);
+        if ((pad = strlen(ug)+1+strlen(size)) > TT.ugw) TT.ugw = pad;
+        printf("%s%*s", ug, (int)(TT.ugw-strlen(ug)), size);
         sprintf(perm, ":%02d", lc->tm_sec);
-        printf("  %d-%02d-%02d %02d:%02d%s ", 1900+lc->tm_year, 1+lc->tm_mon,
+        printf(" %d-%02d-%02d %02d:%02d%s ", 1900+lc->tm_year, 1+lc->tm_mon,
           lc->tm_mday, lc->tm_hour, lc->tm_min, FLAG(full_time) ? perm : "");
       }
       // (dialectsh: link targets only with -v, names quoted as GNU tar does)
@@ -1159,13 +1517,13 @@ static void unpack_tar(char *first)
       xputc('\n');
       skippy(TT.hdr.size);
     } else if (sparse_v0) {
-      error_msg("%s: unsupported GNU sparse PAX 0.x (use version 1.0)", name);
       skippy(TT.hdr.size);
     } else {
       if (FLAG(v)) {
         FILE *out = FLAG(O) ? stderr : stdout;
 
-        tar_putname(out, name);
+        // (dialectsh: the name before --strip-components, as GNU tar)
+        tar_putname(out, vname);
         fputc('\n', out);
         xferror(out);
       }
@@ -1224,12 +1582,14 @@ static void add_pattern(struct double_list **list, char *name, long long flags)
 
 static void read_patterns(struct double_list **list, char *file, long long flags)
 {
-  int fd = xopenro(file), delim = list==&TT.incl && (flags&FLAG_null) ? 0 : '\n';
-  FILE *fp = fd ? xfdopen(fd, "r") : stdin;
+  int fd = strcmp(file, "-") ? open(file, O_RDONLY|O_CLOEXEC) : 0,
+    delim = list==&TT.incl && (flags&FLAG_null) ? 0 : '\n';
+  FILE *fp = fd > 0 ? xfdopen(fd, "r") : stdin;
   char *line = 0;
   size_t size = 0;
   ssize_t len;
 
+  if (fd < 0) tar_fatal(file, "stat");
   while ((len = getdelim(&line, &size, delim, fp))>0) {
     if (list==&TT.incl && delim && memchr(line, 0, len)) {
       toys.exitval = 2;
@@ -1248,16 +1608,21 @@ static void read_patterns(struct double_list **list, char *file, long long flags
 
 // args.c has already checked long options and resolved ambiguous prefixes.
 // Replay the positional switches alongside the parsed operands and lists.
+// (dialectsh: --anchored, --wildcards and --wildcards-match-slash share their
+// flag with their no- form, so tar fits toybox's 64 flag bits; the flag says
+// one of the two was given, the words here which and where. ignore-case keeps
+// two flags: sorting reads FLAG(ignore_case).)
 static void pattern_option(char *word, long long *incl, long long *excl)
 {
   static const struct {
     const char *name;
     long long flag, clear;
   } opts[] = {
-    {"wildcards", FLAG_wildcards}, {"no-wildcards", FLAG_no_wildcards, FLAG_wildcards},
+    {"wildcards", FLAG_wildcards}, {"no-wildcards", FLAG_wildcards, FLAG_wildcards},
     {"wildcards-match-slash", FLAG_wildcards_match_slash},
-    {"no-wildcards-match-slash", FLAG_no_wildcards_match_slash, FLAG_wildcards_match_slash},
-    {"anchored", FLAG_anchored}, {"no-anchored", FLAG_no_anchored, FLAG_anchored},
+    {"no-wildcards-match-slash", FLAG_wildcards_match_slash,
+      FLAG_wildcards_match_slash},
+    {"anchored", FLAG_anchored}, {"no-anchored", FLAG_anchored, FLAG_anchored},
     {"ignore-case", FLAG_ignore_case}, {"no-ignore-case", FLAG_no_ignore_case, FLAG_ignore_case},
     {"no-recursion", FLAG_no_recursion}, {"null", FLAG_null}
   };
@@ -1268,15 +1633,113 @@ static void pattern_option(char *word, long long *incl, long long *excl)
   len = strlen(word);
   for (i = 0; i<ARRAY_LEN(opts); i++) {
     if (!(toys.optflags&opts[i].flag) || strncmp(word, opts[i].name, len)) continue;
-    *incl = (*incl & ~opts[i].clear) | opts[i].flag;
-    *excl = (*excl & ~opts[i].clear) | opts[i].flag;
+    *incl = (*incl & ~opts[i].clear) | (opts[i].flag & ~opts[i].clear);
+    *excl = (*excl & ~opts[i].clear) | (opts[i].flag & ~opts[i].clear);
     break;
   }
+}
+
+// dialectsh: a usage error as GNU tar reports it, status 2
+static void tar_usage(char *msg)
+{
+  error_msg("%s", msg);
+  fprintf(stderr, "Try '%s --help' or '%s --usage' for more information.\n",
+    toys.which->name, toys.which->name);
+  toys.exitval = 2;
+  xexit();
+}
+
+// dialectsh: -r and -u write after the last member of the archive (where
+// its zero blocks start); -u keeps each member's name and mtime
+static void tar_seekend(void)
+{
+  struct tar_hdr h;
+  long long off = 0, size;
+  char *longname = 0, *name;
+  int i;
+
+  for (;;) {
+    if (readall(TT.fd, &h, 512) != 512) break;
+    for (i = 0; i<512 && !((char *)&h)[i]; i++);
+    if (i == 512) break;
+    if (!is_tar_header(&h)) {
+      error_msg("This does not look like a tar archive");
+      toys.exitval = 2;
+      error_exit("there were errors (see above)");
+    }
+    size = strchr("123456", h.type) ? 0 : OTOI(h.size);
+    if (h.type == 'L') {
+      free(longname);
+      longname = xzalloc(size+1);
+      xreadall(TT.fd, longname, size);
+      lseek(TT.fd, (512-size%512)%512, SEEK_CUR);
+    } else {
+      if (FLAG(u) && !strchr("KxgX", h.type)) {
+        struct arg_list *al = xzalloc(sizeof(*al));
+
+        i = strnlen(h.prefix, sizeof(h.prefix));
+        name = longname ? longname : xmprintf("%.*s%s%.*s", i, h.prefix,
+          i ? "/" : "", (int)sizeof(h.name), h.name);
+        al->arg = xmprintf("%lld %s", OTOI(h.mtime), name);
+        if (name != longname) free(name);
+        al->next = TT.upd;
+        TT.upd = al;
+      }
+      if (!strchr("KxgX", h.type)) {
+        free(longname);
+        longname = 0;
+      }
+      lseek(TT.fd, (size+511)/512*512, SEEK_CUR);
+    }
+    off = lseek(TT.fd, 0, SEEK_CUR);
+  }
+  free(longname);
+  if (lseek(TT.fd, off, SEEK_SET) != off) perror_exit("seek");
+  TT.blocks = off/512;
+}
+
+// dialectsh: -u leaves out a file the archive holds as new or newer
+static int tar_uptodate(char *name, time_t mtime)
+{
+  struct arg_list *al;
+  char *s, *n = xstrdup(name);
+  int len = strlen(n);
+
+  while (len>1 && n[len-1] == '/') n[--len] = 0;
+  for (al = TT.upd; al; al = al->next) {
+    long long t = strtoll(al->arg, &s, 10);
+    int l = strlen(++s);
+
+    while (l>1 && s[l-1] == '/') l--;
+    if (l == len && !strncmp(s, n, l) && t >= mtime) break;
+  }
+  free(n);
+
+  return !!al;
 }
 
 static char *get_archiver()
 {
   return TT.I ? : FLAG(z)?"gzip" : FLAG(j)?"bzip2" : FLAG(Z)?"zstd" : "xz";
+}
+
+// dialectsh: the (de)compressor's command line; -I PROG may carry options
+// ("gzip -9"), split at blanks as GNU tar does
+static char **tar_filter(char *dflag)
+{
+  char **argv = xzalloc(sizeof(char *)*(strlen(get_archiver())/2+3)), *s, *t;
+  int n = 0;
+
+  for (s = t = xstrdup(get_archiver()); *s; ) {
+    while (*s == ' ' || *s == '\t') *s++ = 0;
+    if (!*s) break;
+    argv[n++] = s;
+    while (*s && *s != ' ' && *s != '\t') s++;
+  }
+  if (!n) argv[n++] = t;
+  if (dflag) argv[n++] = dflag;
+
+  return argv;
 }
 
 // args.c points into the original argument for attached option values.
@@ -1295,6 +1758,29 @@ void tar_main(void)
 
   // Needed when extracting to command
   signal(SIGPIPE, SIG_IGN);
+  TT.ugw = 19;
+  toys.errquote = tar_errquote;
+  // dialectsh: one mode, checked here to word it as GNU tar
+  ii = !!FLAG(t)+!!FLAG(x)+!!FLAG(c)+!!FLAG(r)+!!FLAG(u);
+  if (!ii) tar_usage("You must specify one of the '-Acdtrux', '--delete' or "
+    "'--test-label' options");
+  if (ii>1) tar_usage("You may not specify more than one '-Acdtrux', "
+    "'--delete' or  '--test-label' option");
+  if (TT.H) {
+    char *f[] = {"gnu", "oldgnu", "ustar", "posix", "pax", "v7", 0};
+
+    for (ii = 0; f[ii] && strcmp(f[ii], TT.H); ii++);
+    if (!f[ii]) tar_usage("Invalid archive format");
+    if (ii == 4) TT.H = "posix";
+  }
+  if (FLAG(exclude_vcs)) {
+    char *v[] = {"CVS", "RCS", "SCCS", ".git", ".gitignore", ".gitattributes",
+      ".gitmodules", ".arch-ids", "{arch}", "=RELEASE-ID", "=meta-update",
+      "=update", ".bzr", ".bzrignore", ".bzrtags", ".hg", ".hgignore",
+      ".hgtags", "_darcs", 0};
+
+    for (ii = 0; v[ii]; ii++) add_pattern(&TT.excl, v[ii], excl);
+  }
 
   // Get possible early errors out of the way
   if (FLAG(k) && FLAG(overwrite)) {
@@ -1369,10 +1855,7 @@ void tar_main(void)
         continue;
       }
       fd = openat(TT.dirfds[TT.ncd], TT.C->arg, O_PATH|O_DIRECTORY);
-      if (fd < 0) {
-        toys.exitval = 2;
-        perror_exit("chdir '%s'", TT.C->arg);
-      }
+      if (fd < 0) tar_fatal(TT.C->arg, "open");
       TT.dirfds[++TT.ncd] = fd;
       TT.C = TT.C->next;
     } else if (option_value(*word, TT.T)) {
@@ -1383,8 +1866,10 @@ void tar_main(void)
   }
 
   // If include file list empty, don't create empty archive
-  if (FLAG(c)) {
-    if (!TT.incl && !FLAG(T)) error_exit("empty archive");
+  if (FLAG(c) || FLAG(r) || FLAG(u)) {
+    // (dialectsh: GNU tar's words and status 2)
+    if (!TT.incl && !FLAG(T))
+      tar_usage("Cowardly refusing to create an empty archive");
     TT.fd = 1;
   }
 
@@ -1416,9 +1901,11 @@ void tar_main(void)
 
   // nommu reentry for nonseekable input skips this, parent did it for us
   if (toys.stacktop) {
-    if (archive && strcmp(archive, "-"))
-      TT.fd = xcreate(archive, TT.fd*(O_WRONLY|O_CREAT|O_TRUNC),
-                      0666&~toys.old_umask);
+    if (archive && strcmp(archive, "-")) {
+      TT.fd = open(archive, O_CLOEXEC|((FLAG(r)||FLAG(u)) ? O_RDWR|O_CREAT
+                   : TT.fd*(O_WRONLY|O_CREAT|O_TRUNC)), 0666&~toys.old_umask);
+      if (TT.fd < 0) tar_fatal(archive, "open");
+    }
   }
 
   // Get destination directory
@@ -1429,7 +1916,8 @@ void tar_main(void)
   {
     struct stat st;
 
-    if (!fstat(TT.fd, &st)) {
+    // (dialectsh: an archive on a device, /dev/null, is no file to skip)
+    if (!fstat(TT.fd, &st) && !S_ISCHR(st.st_mode)) {
       TT.archive_di.ino = st.st_ino;
       TT.archive_di.dev = st.st_dev;
     }
@@ -1457,9 +1945,11 @@ void tar_main(void)
         else if (!smemcmp(hdr, "\x28\xb5\x2f\xfd", 4)) toys.optflags|=FLAG_Z;
         else if (peek_be(hdr, 7) == 0xfd377a585a0000ULL) toys.optflags |= FLAG_J;
         else {
-          // (dialectsh: GNU tar's message and status 2)
+          // (dialectsh: GNU tar's messages and status 2)
+          error_msg("This does not look like a tar archive");
+          if (len>0) error_msg("Skipping to next header");
           toys.exitval = 2;
-          error_exit("This does not look like a tar archive");
+          error_exit("there were errors (see above)");
         }
 
         // if we can seek back we don't need to loop and copy data
@@ -1484,7 +1974,7 @@ void tar_main(void)
 
       // Toybox provides more decompressors than compressors, so try them first
       TT.pid = xpopen_both(zcat ? (char *[]){zcat->str, 0} :
-        (char *[]){get_archiver(), "-d", 0}, pipefd);
+        tar_filter("-d"), pipefd);
       if (CFG_TOYBOX_FREE) llist_traverse(zcat, free);
 
       if (!hdr) {
@@ -1535,6 +2025,14 @@ void tar_main(void)
 
       do {
         if (!((struct tar_operand *)dl)->hit) {
+          // FLAG(wildcards): --wildcards or --no-wildcards was given
+          if (!FLAG(wildcards) && !TT.warned_glob
+              && strpbrk(dl->data, "*?[")) {
+            error_msg("Pattern matching characters used in file names");
+            error_msg("Use --wildcards to enable pattern matching, or "
+              "--no-wildcards to suppress this warning");
+            TT.warned_glob = 1;
+          }
           error_msg("%s: Not found in archive", dl->data);
           toys.exitval = 2;
         }
@@ -1545,8 +2043,21 @@ void tar_main(void)
   } else {
     struct double_list *dl = TT.incl;
 
+    if (FLAG(r) || FLAG(u)) {
+      if (FLAG(j)||FLAG(z)||FLAG(I)||FLAG(J)||FLAG(Z)) {
+        toys.exitval = 2;
+        error_exit("Cannot update compressed archives");
+      }
+      if (!archive || !strcmp(archive, "-")) {
+        toys.exitval = 2;
+        error_exit("Options '-Aru' are incompatible with '-f -'");
+      }
+      tar_seekend();
+    }
+
     // autodetect compression type based on -f name. (Use > to avoid.)
-    if (archive && !(FLAG(j)||FLAG(z)||FLAG(I)||FLAG(J)||FLAG(Z))) {
+    if (!FLAG(r) && !FLAG(u) && archive
+        && !(FLAG(j)||FLAG(z)||FLAG(I)||FLAG(J)||FLAG(Z))) {
       char *tbz[] = {".tbz", ".tbz2", ".tar.bz", ".tar.bz2"};
       if (strend(archive, ".tgz") || strend(archive, ".tar.gz"))
         toys.optflags |= FLAG_z;
@@ -1561,12 +2072,26 @@ void tar_main(void)
     if (FLAG(j)||FLAG(z)||FLAG(I)||FLAG(J)||FLAG(Z)) {
       int pipefd[2] = {-1, TT.fd};
 
-      TT.pid = xpopen_both((char *[]){get_archiver(), 0}, pipefd);
+      // (dialectsh: xz has no built-in compressor; a missing one is told as
+      // GNU tar tells it, before anything is written)
+      if (!FLAG(I) && FLAG(J) && !find_in_path(getenv("PATH"), "xz")) {
+        errno = ENOENT;
+        perror_msg("xz: Cannot exec");
+        toys.exitval = 2;
+        error_exit("Error is not recoverable: exiting now");
+      }
+      TT.pid = xpopen_both(tar_filter(0), pipefd);
       close(TT.fd);
       TT.fd = pipefd[0];
     }
+    TT.rblocks = FLAG(b) ? TT.b : FLAG(record_size) ? TT.record_size/512 : 20;
+    if (FLAG(record_size) && TT.record_size%512) {
+      toys.exitval = 2;
+      error_exit("%ld: Invalid record size", TT.record_size);
+    }
     if (dl) do {
       struct tar_operand *op = (struct tar_operand *)dl;
+      int was = toys.exitval;
 
       change_dir(op->cd);
       toys.optflags = (toys.optflags & ~FLAG_no_recursion) | (op->flags & FLAG_no_recursion);
@@ -1574,10 +2099,27 @@ void tar_main(void)
       dirtree_flagread(dl->data,
         DIRTREE_SYMFOLLOW*FLAG(h)|DIRTREE_BREADTH*(FLAG(sort)|FLAG(s)),
         add_to_tar);
+      // (dialectsh: --ignore-failed-read: what could not be read was a
+      // warning only)
+      if (FLAG(ignore_failed_read)) toys.exitval = was;
     } while (TT.incl != (dl = dl->next));
 
-    writeall(TT.fd, toybuf, 1024);
+    // dialectsh: two zero blocks end the archive, and it is padded with
+    // zeroes to a whole record of 20 blocks, as GNU tar writes it
+    memset(toybuf, 0, sizeof(toybuf));
+    TT.blocks += 2;
+    for (ii = 2+(TT.rblocks-TT.blocks%TT.rblocks)%TT.rblocks; ii--;)
+      writeall(TT.fd, toybuf, 512);
     close(TT.fd);
+    // (dialectsh: --remove-files: the directories last, deepest first)
+    while (TT.rmd) {
+      struct arg_list *al = TT.rmd;
+
+      if (vp_askreplace(al->arg) || rmdir(al->arg)) perror_msg("%s: Cannot rmdir", al->arg);
+      TT.rmd = al->next;
+      free(al->arg);
+      free(al);
+    }
   }
   if (TT.dirfds) for (ii = 0; ii <= TT.ncd; ii++) close(TT.dirfds[ii]);
   if (TT.pid) {
@@ -1587,8 +2129,11 @@ void tar_main(void)
     if (TT.pid) {
       error_msg("Child returned status %d", TT.pid);
       toys.exitval = 2;
+      error_exit("Error is not recoverable: exiting now");
     }
   }
+  // dialectsh: GNU tar keeps status 1 for files that differ or changed
+  if (toys.exitval == 1) toys.exitval = 2;
   if (toys.exitval) error_msg("there were errors (see above)");
 
   if (CFG_TOYBOX_FREE) {

@@ -7,11 +7,16 @@ function M.init(P, G)
   local B,N = P.builtins,P.none
   local E = P.class("StatisticsError",{B.ValueError},{__module__="statistics"})
   G.StatisticsError = E
+  G.__all__=P.list({"NormalDist","StatisticsError","correlation","covariance","fmean","geometric_mean",
+    "harmonic_mean","kde","kde_random","linear_regression","mean","median","median_grouped","median_high",
+    "median_low","mode","multimode","pstdev","pvariance","quantiles","stdev","variance"})
   local function invalid(msg) raiseConstructed(P,H,E,msg) end
   R.need("python/statistics_means")(P,G,H,invalid)
+  local decimal_root=R.need("python/statistics_roots")(P,G,H)
   local coerce,convert,finite=R.need("python/statistics_sum")(P,G,H,invalid)
   R.need("python/statistics_pairs")(P,G,H,invalid)
   R.need("python/normaldist")(P,G,H,invalid)
+  R.need("python/statistics_kde")(P,G,H,invalid)
   local function sorted(seq) return H.call(B.sorted,seq).data end
   local function interpolate(x,y,i,n)
     return P.bin("Div",P.bin("Add",P.bin("Mult",x,n-i),P.bin("Mult",y,i)),n)
@@ -43,10 +48,10 @@ function M.init(P, G)
     end)
   end
   G.quantiles = P.native(function(a,k)
-    local opts = H.options(k)
-    local n,method = P.index(opts.n or 4),opts.method or "exclusive"
+    local opts=R.need("python/testargs")(P)(a,k,"data n method",1,1)
+    local n,method = P.index(H.optional(opts.n,4)),H.optional(opts.method,"exclusive")
     if n < 1 then invalid("n must be at least 1") end
-    local d,out = sorted(a[1]),{}
+    local d,out = sorted(opts.data),{}
     if #d == 0 then invalid("must have at least one data point") end
     if method ~= "exclusive" and method ~= "inclusive" then P.fail("ValueError","Unknown method: "..P.repr(method)) end
     for i=1,n-1 do
@@ -92,7 +97,7 @@ function M.init(P, G)
       result = P.bin("Div",squares,#data-minimum+1)
       if not name:find("stdev") then return convert(result,cls) end
       if cls==P.attr(P.import_module("decimal",0),"Decimal") then
-        return H.method(convert(result,cls),"sqrt")
+        return decimal_root(result.n,result.d)
       end
       return math.sqrt(H.call(B.float,result))
     end)

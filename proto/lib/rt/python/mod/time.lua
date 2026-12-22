@@ -24,9 +24,23 @@ function M.init(P, G)
     def(key,f)
     def(key.."_ns",function() return math.floor(f()*1e9) end)
   end
+  local function thread_ns(...)
+    if select("#",...)~=0 then P.fail("TypeError") end
+    local file <close> = io.open("/proc/thread-self/schedstat","r")
+    local line=file and file:read("l")
+    local ns=line and tonumber(line:match("^%d+"))
+    if not ns then P.fail("OSError","thread scheduling statistics unavailable") end
+    return ns
+  end
+  def("thread_time_ns",thread_ns)
+  def("thread_time",function(...) return thread_ns(...)/1e9 end)
   def("get_clock_info",function(name)
     if type(name)~="string" then P.fail("TypeError") end
     local wall=name=="time"
+    if name=="thread_time" then
+      local cls=P.attr(P.import_module("types",0),"SimpleNamespace")
+      return P.call(cls,{},{{"implementation","/proc/thread-self/schedstat"},{"monotonic",true},{"adjustable",false},{"resolution",1e-9}})
+    end
     local process=name=="process_time"
     if not wall and not process and name~="monotonic" and name~="perf_counter" then P.fail("ValueError","unknown clock") end
     local impl=process and "getrusage(RUSAGE_SELF)" or wall and "clock_gettime(CLOCK_REALTIME)" or "clock_gettime(CLOCK_MONOTONIC)"
@@ -43,7 +57,7 @@ function M.init(P, G)
     -- goes on for the time left (PEP 475)
     local deadline=vp.now()+t
     repeat
-      vp.sleep(math.max(0,deadline-vp.now()))
+      vp.sleep(math.max(0,math.min(deadline,P.alarm_deadline and P.alarm_deadline() or deadline)-vp.now()))
       if P.check_signals then P.check_signals(P.current_frame()) end
     until vp.now()>=deadline
     return N
@@ -54,7 +68,7 @@ function M.init(P, G)
   if offset>other then offset,other,zone,second=other,offset,second,zone end
   G.timezone,G.altzone,G.daylight,G.tzname=-offset,-other,offset==other and 0 or 1,P.tuple({zone,second})
   local fields={"year","mon","mday","hour","min","sec","wday","yday","isdst"}
-  local ns={}
+  local ns={__module__="time"}
   ns.__repr__=P.native_method(function(a)
     local values={}
     for i,key in ipairs(fields) do values[i]="tm_"..key.."="..P.repr(a[1].storage.data[i]) end
@@ -67,12 +81,25 @@ function M.init(P, G)
     if #a<9 or #a>11 then P.fail("TypeError") end
     local obj=P.instance(cls)
     obj.storage=P.tuple({table.unpack(a,1,9)})
-    obj.zone,obj.off=z or a[10] or N,off or a[11] or N
+    obj.zone=H.optional(a[10],H.optional(z,N))
+    obj.off=H.optional(a[11],H.optional(off,N))
     return obj
   end
-  cls.constructor=P.native(function(a)
-    return make(H.array(a[1]))
+  cls.constructor=P.native(function(a,k)
+    local v=H.bind(a,k,{"sequence","dict"})
+    if v.sequence==nil or v.dict~=nil and P.kind(v.dict)~="dict" then P.fail("TypeError") end
+    local items=H.array(v.sequence)
+    if not v.dict then return make(items) end
+    return make(items,P.lookup(v.dict,"tm_zone"),P.lookup(v.dict,"tm_gmtoff"))
   end)
+  ns.__reduce__=P.native_method(function(a)
+    local obj=a[1]
+    local attrs=P.dict()
+    P.set(attrs,"tm_zone",obj.zone)
+    P.set(attrs,"tm_gmtoff",obj.off)
+    return P.tuple({cls,P.tuple({obj.storage,attrs})})
+  end)
+  ns.__reduce_ex__=ns.__reduce__
   for i,key in ipairs(fields) do
     ns["tm_"..key]=P.call(B.property,{P.native(function(a) return a[1].storage.data[i] end)},{})
   end

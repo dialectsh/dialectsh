@@ -2,7 +2,7 @@
  * Copyright 2012 <warior.linux@gmail.com>
  * Copyright 2013 <anand.sinha85@gmail.com>
 
-USE_STAT(NEWTOY(stat, "<1c:(format)fLt", TOYFLAG_BIN))
+USE_STAT(NEWTOY(stat, "<1\377(printf):c:(format)f(file-system)L(dereference)t(terse)", TOYFLAG_BIN|TOYFLAG_GNUOPTS))
 
 config STAT
   bool "stat"
@@ -41,7 +41,7 @@ config STAT
 #include "toys.h"
 
 GLOBALS(
-  char *c;
+  char *c, *pf;
 
   union {
     struct stat st;
@@ -49,6 +49,7 @@ GLOBALS(
   } stat;
   char *file, *pattern;
   int patlen;
+  int deflt;
 )
 
 // Force numeric output to long long instead of manually typecasting everything
@@ -72,8 +73,9 @@ static void date_stat_format(struct timespec *ts)
 }
 
 // (dialectsh: a name for %N quoted only when a shell needs it, as GNU stat
-// does: '...' around specials, "..." when the only one is ', and $'\ooo'
-// for bytes that are not printable in the locale)
+// 9.12 does: '...' around specials, "..." when the only one is ', and $'\ooo'
+// for bytes that are not printable in the locale; coreutils 9.7, Debian 13's,
+// quoted every name)
 static void stat_quote(char *s)
 {
   unsigned char *p;
@@ -119,6 +121,43 @@ static void stat_quote(char *s)
   putchar('\'');
 }
 
+// dialectsh: seconds with the precision of %.N (GNU's %.3Y)
+static int stat_seconds(struct timespec *ts)
+{
+  char *dot = memchr(TT.pattern, '.', TT.patlen);
+  long ns = ts->tv_nsec;
+  int p, i;
+
+  if (!dot) return 0;
+  // (%.Y alone: all nine digits)
+  p = isdigit(dot[1]) ? atoi(dot+1) : 9;
+  if (p > 9) p = 9;
+  printf("%lld", (long long)ts->tv_sec);
+  if (p) {
+    for (i = p; i < 9; i++) ns /= 10;
+    printf(".%0*ld", p, ns);
+  }
+
+  return 1;
+}
+
+// dialectsh: the birth time, when the file system keeps one (statx)
+static int stat_birth(struct timespec *ts)
+{
+#ifndef STATX_BTIME
+  return 0;
+#else
+  struct statx sx;
+
+  if (statx(AT_FDCWD, TT.file, FLAG(L) ? 0 : AT_SYMLINK_NOFOLLOW, STATX_BTIME, &sx)
+      || !(sx.stx_mask & STATX_BTIME)) return 0;
+  ts->tv_sec = sx.stx_btime.tv_sec;
+  ts->tv_nsec = sx.stx_btime.tv_nsec;
+
+  return 1;
+#endif
+}
+
 static void print_stat(char type)
 {
   struct stat *stat = (struct stat *)&TT.stat;
@@ -140,8 +179,9 @@ static void print_stat(char type)
   else if (type == 'D') out('x', stat->st_dev);
   else if (type == 'f') out('x', stat->st_mode);
   else if (type == 'F') {
-    char *t = "character device\0directory\0block device\0" \
-              "regular file\0symbolic link\0socket\0FIFO (named pipe)";
+    // (dialectsh: GNU's names)
+    char *t = "character special file\0directory\0block special file\0" \
+              "regular file\0symbolic link\0socket\0fifo";
     int i, filetype = stat->st_mode & S_IFMT;
 
     for (i = 1; filetype != (i*8192) && i < 7; i++) t += strlen(t)+1;
@@ -175,11 +215,20 @@ static void print_stat(char type)
   else if (type == 'u') out('u', stat->st_uid);
   else if (type == 'U') strout(getusername(stat->st_uid));
   else if (type == 'x') date_stat_format(&stat->st_atim);
-  else if (type == 'X') out('u', stat->st_atime);
+  else if (type == 'X') stat_seconds(&stat->st_atim) || (out('u', stat->st_atime), 1);
   else if (type == 'y') date_stat_format(&stat->st_mtim);
-  else if (type == 'Y') out('u', stat->st_mtime);
+  else if (type == 'Y') stat_seconds(&stat->st_mtim) || (out('u', stat->st_mtime), 1);
   else if (type == 'z') date_stat_format(&stat->st_ctim);
-  else if (type == 'Z') out('u', stat->st_ctime);
+  else if (type == 'Z') stat_seconds(&stat->st_ctim) || (out('u', stat->st_ctime), 1);
+  else if (type == 'r') out('u', stat->st_rdev);
+  else if (type == 'R') out('x', stat->st_rdev);
+  else if (type == 'w' || type == 'W') {
+    struct timespec ts;
+
+    if (!stat_birth(&ts)) type == 'w' ? strout("-") : out('u', 0);
+    else if (type == 'w') date_stat_format(&ts);
+    else stat_seconds(&ts) || (out('u', ts.tv_sec), 1);
+  }
   else putchar('?');
 }
 
@@ -212,18 +261,26 @@ void stat_main(void)
 
   if (FLAG(t)) format = FLAG(f)
     ? "%n %i %l %t %s %S %b %f %a %c %d"
-    : "%n %s %b %f %u %g %D %i %h %t %T %X %Y %Z %o";
+    : "%n %s %b %f %u %g %D %i %h %t %T %X %Y %Z %W %o";
   else format = FLAG(f)
     ? "  File: \"%n\"\n    ID: %i Namelen: %l    Type: %T\n"
       "Block Size: %s    Fundamental block size: %S\n"
       "Blocks: Total: %b\tFree: %f\tAvailable: %a\n"
       "Inodes: Total: %c\tFree: %d"
-    : "  File: %N\n  Size: %s\t Blocks: %b\t IO Blocks: %B\t %F\n"
-      "Device: %Dh/%dd\t Inode: %i\t Links: %h\t Device type: %t,%T\n"
-      "Access: (%04a/%A)\tUid: (%5u/%8U)\tGid: (%5g/%8G)\n"
-      "Access: %x\nModify: %y\nChange: %z";
+    // (dialectsh: GNU's layout; the device type only for a device)
+    : "  File: %N\n  Size: %-10s\tBlocks: %-10b IO Block: %-6o %F\n"
+      "Device: %Hd,%Ld\tInode: %-11i Links: %h\n"
+      "Access: (%04a/%10.10A)  Uid: (%5u/%8U)   Gid: (%5g/%8G)\n"
+      "Access: %x\nModify: %y\nChange: %z\n Birth: %w";
+  char *device = "  File: %N\n  Size: %-10s\tBlocks: %-10b IO Block: %-6o %F\n"
+      "Device: %Hd,%Ld\tInode: %-11i Links: %-5h Device type: %Hr,%Lr\n"
+      "Access: (%04a/%10.10A)  Uid: (%5u/%8U)   Gid: (%5g/%8G)\n"
+      "Access: %x\nModify: %y\nChange: %z\n Birth: %w", *given;
 
   if (FLAG(c)) format = TT.c;
+  if (FLAG(X7F)) format = TT.pf;
+  TT.deflt = !FLAG(c) && !FLAG(X7F) && !FLAG(t) && !FLAG(f);
+  given = format;
 
   // loop through files listed on command line
   for (i = 0; toys.optargs[i]; i++) {
@@ -232,23 +289,53 @@ void stat_main(void)
     TT.file = toys.optargs[i];
     if (FLAG(f) && !statfs(TT.file, (void *)&TT.stat));
     else if (FLAG(f) || (FLAG(L) ? stat : lstat)(TT.file, (void *)&TT.stat)) {
-      perror_msg("'%s'", TT.file);
+      // dialectsh: GNU's words
+      if (FLAG(f)) perror_msg("cannot read file system information for '%s'", TT.file);
+      else perror_msg("cannot statx '%s'", TT.file);
       continue;
     }
 
+    format = TT.deflt && (S_ISCHR(TT.stat.st.st_mode) || S_ISBLK(TT.stat.st.st_mode))
+      ? device : given;
     // parse format and print what it says
     for (f = format; *f; f++) {
-      if (*f != '%' || !f[1]) putchar(*f);
+      // dialectsh: --printf takes backslash escapes and adds no newline
+      if (FLAG(X7F) && *f == '\\' && f[1]) {
+        char *esc = "abfnrtv\\\"", *e = strchr(esc, f[1]);
+
+        if (e) {
+          putchar("\a\b\f\n\r\t\v\\\""[e-esc]);
+          f++;
+        } else if (f[1] >= '0' && f[1] <= '7') {
+          int v = 0, k;
+
+          for (k = 0; k < 3 && f[1] >= '0' && f[1] <= '7'; k++) v = v*8 + *++f - '0';
+          putchar(v);
+        } else if (f[1] == 'x' && isxdigit(f[2])) {
+          int v = 0, k;
+
+          for (f++, k = 0; k < 2 && isxdigit(f[1]); k++, f++)
+            v = v*16 + (isdigit(f[1]) ? f[1]-'0' : (f[1]|32)-'a'+10);
+          putchar(v);
+        } else putchar(*f);
+      } else if (*f != '%' || !f[1]) putchar(*f);
       else if (f[1]=='%') putchar(*f++);
       else {
         f = next_printf(f, &TT.pattern);
         TT.patlen = f-TT.pattern;
         if (!*f || TT.patlen>99) error_exit("bad %s", TT.pattern);
-        if (*f == 'n') strout(TT.file);
+        // (GNU's %Hd %Ld %Hr %Lr: the major and minor of the device or of
+        // the device the node is)
+        if (!FLAG(f) && strchr("HL", *f) && f[1] && strchr("dr", f[1])) {
+          struct stat *st = (struct stat *)&TT.stat;
+          dev_t d = f[1] == 'd' ? st->st_dev : st->st_rdev;
+
+          out('u', *f++ == 'H' ? dev_major(d) : dev_minor(d));
+        } else if (*f == 'n') strout(TT.file);
         else if (FLAG(f)) print_statfs(*f);
         else print_stat(*f);
       }
     }
-    xputc('\n');
+    if (!FLAG(X7F)) xputc('\n');
   }
 }

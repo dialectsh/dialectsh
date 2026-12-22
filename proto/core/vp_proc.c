@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-// vp_proc.c - processes as /proc shows them, for core/vp.c: the tree below some pids (timeout signals the whole tree).
+// vp_proc.c - processes as /proc shows them, for core/vp.c: the tree below some pids (timeout signals the whole tree),
+// and the path this process was started by (vp.execfn).
 // MIT
 #include <dirent.h>
 #include <fcntl.h>
@@ -7,6 +8,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/auxv.h>
+#include <sys/stat.h>
 #include "vp_int.h"
 // the processes descended from the nr pids of r (not those): /proc read once, each one's parent from its stat
 int vp_descend(const pid_t *r, int nr, pid_t **out) {
@@ -77,4 +80,16 @@ int vp_descend(const pid_t *r, int nr, pid_t **out) {
   memmove(o, o + nr, (no - nr) * sizeof *o);
   *out = o;
   return no - nr;
+}
+// vp.execfn() -> the path execve was given for this process (AT_EXECFN), as given (it may be relative to the starting
+// directory), or nil. Only when it still names this binary (the same file as /proc/self/exe): an interpreter started
+// for a script, or by fexecve through a /dev/fd path, gets nil. lib/rt/defaultpath.lua uses it for {exedir} when
+// argv[0] is a bare name; a symlink keeps its own name, so the directory is the link's, not the binary's
+int vpl_execfn(lua_State *L) {
+  const char *p = (const char *)getauxval(AT_EXECFN);
+  struct stat a, b;
+  if (!p || !*p || stat(p, &a) || stat("/proc/self/exe", &b) || a.st_dev != b.st_dev || a.st_ino != b.st_ino)
+    return 0;
+  lua_pushstring(L, p);
+  return 1;
 }

@@ -4,7 +4,7 @@
  *
  * http://refspecs.linuxfoundation.org/LSB_4.1.0/LSB-Core-generic/LSB-Core-generic/seq.html
 
-USE_SEQ(NEWTOY(seq, "<1>3?f:s:w[!fw]", TOYFLAG_USR|TOYFLAG_BIN))
+USE_SEQ(NEWTOY(seq, "<1>3?f(format):s(separator):w(equal-width)[!fw]", TOYFLAG_USR|TOYFLAG_BIN|TOYFLAG_GNUOPTS))
 
 config SEQ
   bool "seq"
@@ -46,12 +46,35 @@ static char *hexld(char *start, char *conv, long double n)
   return s;
 }
 
+// dialectsh: N to the 64 significant bits of x86-64's long double, so that
+// first + index * step rounds as GNU seq's there also where the type has 113
+// bits (Android, arm64): seq 0.3 -0.1 0 ends in 0.0 and not in -0.0
+static long double round64(long double n)
+{
+#if LDBL_MANT_DIG > 64
+  int exp;
+
+  if (!isfinite(n)) return n;
+  n = frexpl(n, &exp);
+  n = ldexpl(rintl(ldexpl(n, 64)), exp-64);
+#endif
+
+  return n;
+}
+
+static long double seq_term(long double first, long double step,
+  unsigned long long i)
+{
+  return round64(first+round64(i*step));
+}
+
 // Keep the full precision of first + index * step through printf. Rounding
 // each scaled term independently changes decimal ties in either direction.
 static void formatted_seq(char **args)
 {
-  long double first = strtold(args[0], 0), step = strtold(args[1], 0),
-    last = strtold(args[2], 0), n = first, prev = first;
+  long double first = round64(strtold(args[0], 0)),
+    step = round64(strtold(args[1], 0)), last = round64(strtold(args[2], 0)),
+    n = first, prev = first;
   char *start, *spec = next_printf(TT.f, &start), *conv, *fmt;
   unsigned long long i = 0;
   int hex;
@@ -59,7 +82,7 @@ static void formatted_seq(char **args)
   if (!spec) error_exit("bad -f no %%f");
   conv = spec+(*spec=='L');
   if (stridx("aAeEfFgG", *conv)<0 || next_printf(conv+1, 0))
-    error_exit("bad -f '%s'@%d", TT.f, (int)(conv-TT.f+1));
+    error_exit("format '%s' has unknown %%%c directive", TT.f, *conv);
   if (step>0 ? first>last : first<last) return;
   hex = *conv=='a' || *conv=='A';
   // dialectsh: with %a, the text around the conversion takes its string
@@ -74,7 +97,7 @@ static void formatted_seq(char **args)
       char *field = xmprintf("%.*sL%c", (int)(spec-start), start, *conv);
       char *a = hex ? hexld(start, conv, n) : xmprintf(field, n),
         *b = hex ? hexld(start, conv, prev) : xmprintf(field, prev), *end;
-      int emit = strtold(a, &end)==last && !*end && strcmp(a, b);
+      int emit = round64(strtold(a, &end))==last && !*end && strcmp(a, b);
 
       free(field);
       free(a);
@@ -91,7 +114,7 @@ static void formatted_seq(char **args)
     if (past) break;
     prev = n;
     i++;
-    n = first+i*step;
+    n = seq_term(first, step, i);
   }
   xprintf("\n");
   free(fmt);
@@ -119,6 +142,48 @@ static char *flush_toybuf(char *ss)
 // dialectsh: compare and step decimals in the same integer units. The last
 // operand affects the comparison, but only first and step set output precision.
 // Leave other formats and numbers too wide to scale to the floating path.
+// dialectsh: whole numbers counted up by 1 as decimal strings, so any size
+// counts exactly (GNU seq does this too); returns 0 when they are not that
+static int digit_seq(char **args)
+{
+  char *a = args[0], *z = args[2], *s, *d, *buf;
+  int len, zl, n = 0;
+
+  if (FLAG(f) || FLAG(w) || strcmp(args[1], "1")) return 0;
+  for (s = a; *s; s++) if (!isdigit(*s)) return 0;
+  for (s = z; *s; s++) if (!isdigit(*s)) return 0;
+  while (*a == '0' && a[1]) a++;
+  while (*z == '0' && z[1]) z++;
+  len = strlen(a);
+  zl = strlen(z);
+  if (len < 19 && zl < 19) return 0;
+  if (len > zl || (len == zl && strcmp(a, z) > 0)) return 1;
+  // the number sits at the end of the buffer, room before it to grow to z
+  buf = xzalloc(zl+1);
+  s = buf+zl-len;
+  strcpy(s, a);
+  for (;;) {
+    if (n++) xputsn(TT.s);
+    xputsn(s);
+    if (len == zl && !strcmp(s, z)) break;
+    for (d = buf+zl-1;; d--) {
+      if (d < s) {
+        *--s = '1';
+        len++;
+        break;
+      }
+      if (*d == '9') *d = '0';
+      else {
+        ++*d;
+        break;
+      }
+    }
+  }
+  xputc('\n');
+  free(buf);
+  return 1;
+}
+
 static int decimal_seq(char **args)
 {
   long long v[3] = {0}, scale = 1, unit = 1, n, step;
@@ -184,8 +249,8 @@ static int decimal_seq(char **args)
     int neg = n<0;
 
     // Preserve the sign of a printed zero, including an initial -0.
-    if (!n) neg = index ? strtold(args[0], 0)+index*strtold(args[1], 0)<0
-                         : *args[0]=='-';
+    if (!n) neg = index ? seq_term(round64(strtold(args[0], 0)),
+      round64(strtold(args[1], 0)), index)<0 : *args[0]=='-';
     if (sep) ss = stpcpy(ss, TT.s);
     sep = 1;
     if (neg) *ss++ = '-';
@@ -215,13 +280,20 @@ void seq_main(void)
   double first = 1, increment = 1, last, dd;
   long ii, inc = 1, len, slen;
 
+  // (dialectsh: an option this seq lacks is GNU's invalid option, not a number)
+  for (ii = 0; ii<toys.optc; ii++) {
+    ss = toys.optargs[ii];
+    if (*ss == '-' && isalpha(ss[1]) && strncasecmp(ss+1, "inf", 3) && strncasecmp(ss+1, "nan", 3))
+      help_exit("invalid option -- '%c'", ss[1]);
+  }
+
   // parse arguments
   if (!TT.s) TT.s = "\n";
   switch (toys.optc) {
     case 3: increment = parsef(toys.optargs[1]);
       // (dialectsh: a zero increment is an error, as in GNU seq, not an
       // empty sequence)
-      if (!increment) error_exit("invalid Zero increment value: '%s'",
+      if (!increment) help_exit("invalid Zero increment value: '%s'",
         toys.optargs[1]);
     case 2: first = parsef(*toys.optargs);
     default: last = parsef(toys.optargs[toys.optc-1]);
@@ -237,7 +309,7 @@ void seq_main(void)
     formatted_seq(args);
     return;
   }
-  if (decimal_seq(args)) return;
+  if (digit_seq(args) || decimal_seq(args)) return;
   for (ii = len = 0; ii<3; ii++) {
     dd = (double []){first, increment, last}[ii];
     len = maxof(len, snprintf(0, 0, "%.*f", TT.precision, fabs(dd)));

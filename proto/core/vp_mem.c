@@ -61,7 +61,7 @@ int vpl_memwhy(lua_State *L) {
 // membudget([n]) -> token | nil, message: bytes a Lua builder holds (table chunks, a join's build side, a collect, a
 // Table copied in from a strand), charged to the run account (acct.h) where nothing else charges them: in a state no
 // account holds (acct_lof(L)->a NULL: the level-2 main state) on a strand that has one (vp_acct()). In a state charged
-// as a whole (a strand's, level 3's shell state while the script runs) or in trusted code it charges nothing. n: the
+// as a whole (a strand's) or in trusted code it charges nothing. n: the
 // token starts holding n bytes. t:add(n) -> true | nil, the account's message: a refusal collects garbage and tries
 // once more (a dead token gives back what it held); n < 0 gives back part. t:held() -> bytes; t:release(); __close and
 // __gc release. memheld() -> what this state's tokens hold: a state that holds some is not pooled (__reset)
@@ -84,7 +84,7 @@ static void mbgive(lua_State *L, Mbud *t, long long n) {
 }
 // charge n >= 0 to token t of state L: 0 when refused (acct_hit says by which account; nothing charged)
 static int mbcharge(lua_State *L, Mbud *t, long long n) {
-  // charged only where the state is not: a state an account takes on later (level 3) is charged nothing more here
+  // charged only where the state is not
   AcctL *s = acct_lof(L);
   Acct *a = s && !s->a ? vp_acct() : 0;
   if (!t->held)

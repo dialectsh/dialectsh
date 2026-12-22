@@ -1,0 +1,6 @@
+TypeError
+TypeError
+typing.Generic[~B, ~A]
+TypeError
+TypeError
+typing.Protocol[~B, ~A]

@@ -17,6 +17,10 @@ local REFUSED = {cd = "use .cwd(dir) on the block", read = "use a dialectsh scri
   continue = "use dialectsh script", time = "not in this version",
   jobs = "a job is a value: val j = run { … }.start(), then j.wait() or j.kill()", fg = "a job is a value: val j = run { … }.start(), then j.wait()",
   bg = "a job is a value: val j = run { … }.start()"}
+-- sh's command lookup builtins: a script asks which(1), a program, which prints the path and fails when there is none
+for w in ("command type hash"):gmatch("%S+") do
+  REFUSED[w] = "to find a program write run { which NAME }.text() for its path, or run { which NAME >/dev/null }.ok() to test for it"
+end
 for w in ("if then else elif fi for while until do done case esac function val var fun try throw when"):gmatch("%S+") do
   REFUSED[w] = "use the dialectsh script statement"
 end
@@ -58,6 +62,11 @@ function M.new(H)
       return e
     end
     if p >= #src then fail(p, "E1", "unfinished command", true) end
+    -- "… $1 …" given to sh -c: sh's positional parameter belongs in single quotes, where run { } takes no $
+    if quoted and find(c, "[%d@*#]") then
+      fail(p, "E16", "'$" .. c .. "' in double quotes: run { } has no positional parameters; for text that sh -c reads put it in single "
+        .. "quotes ('… $" .. c .. " …') or write \\$" .. c .. "; the script's arguments are args")
+    end
     if quoted then fail(p, "E16", "'$' needs a name, '(' or '{'; a plain dollar is \\$") end
     fail(p, "E16", c == "?" and "no $? here: the prompt shows a failed status ([1] ▷); in code ask the block: run { … }.status()" or find(c,
         "[%d@*#$!]") and "no $" .. c .. " here; use args and .status()" or "'$' needs a name, '(' or '{'; a plain dollar is '$' in single quotes")
@@ -216,7 +225,8 @@ function M.new(H)
           elseif c == "&" then fail(p, "E10", ch(p + 1) == "&" and "no &&; use separate commands or: if (run { … }.ok())" or "no &; use run { … }.start()")
           elseif c == "(" then local w = cmdend == p and cmd.plain and match(cmd.plain, "^[%a_][%w_]*$")   -- println("x"): dsh code in a command block
             fail(p, "E14", w and "'" .. w
-                .. "(' is not a command: commands take no '('. dialectsh script goes outside run { } (which is not Kotlin's scope function); at the prompt, start it with ':'" or "unexpected '('; quote it")
+                .. "(' is not a command: commands take no '('. dialectsh script goes outside run { } (which is not Kotlin's scope function: for x ?: run { … } write an if, or x ?: throw \"…\"); at the prompt, start it with ':'"
+                or "unexpected '('; quote it")
           elseif c == "#" then fail(p, "E7", "a comment needs its own line; quote the # if it is text")
           -- `// note` after a command: the dialectsh script comment, which a command would
           -- get as arguments; refused as '#' is there (a line of its own that starts with // or # is a comment)

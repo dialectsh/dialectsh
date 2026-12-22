@@ -1,0 +1,4 @@
+Arguments(args=['a', 'limit'], varargs='rest', varkw='opts')
+(a=2, limit=1, *rest=(3,), **opts={'mode': 'x'})
+(a: 2, limit: 1, *rest: (3,), **opts: {'mode': 'x'})
+True True

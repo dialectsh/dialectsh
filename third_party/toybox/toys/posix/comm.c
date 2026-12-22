@@ -5,7 +5,7 @@
  * See http://opengroup.org/onlinepubs/9699919799/utilities/comm.html
 
 // <# and ># take single digit, so 321 define flags
-USE_COMM(NEWTOY(comm, "<2>2321", TOYFLAG_USR|TOYFLAG_BIN))
+USE_COMM(NEWTOY(comm, "<2>2321", TOYFLAG_USR|TOYFLAG_BIN|TOYFLAG_GNUOPTS))
 
 config COMM
   bool "comm"

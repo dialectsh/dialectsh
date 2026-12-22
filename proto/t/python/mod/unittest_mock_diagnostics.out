@@ -1,0 +1,8 @@
+Expected 'mock' to have been called once. Called 2 times.
+Calls: [call(3), call(4)]. NoneType
+Expected 'mock' to be called once. Called 2 times.
+Calls: [call(3), call(4)]. NoneType
+mock() call not found TypeError
+expected call not found.
+Expected: mock()
+  Actual: mock(4) TypeError

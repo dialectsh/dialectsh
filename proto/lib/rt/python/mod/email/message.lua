@@ -19,7 +19,19 @@ function M.init(P, G)
   end)
   local function value(x,v)
     if type(v)=="string" and P.isinstance(P.attr(x,"policy"),P.attr(policy,"EmailPolicy")) then
-      return (v:gsub("\r?\n",""))
+      v=v:gsub("\r?\n","")
+      if not v:find("=%?[^?]+%?[BbQq]%?") then return v end
+      local pieces={}
+      local parts=H.method(P.import_module("email.header",0),"decode_header",v)
+      for part in P.iter(parts) do
+        local raw,charset=table.unpack(part.data)
+        if P.kind(raw)=="bytes" then
+          if charset==N or charset=="unknown-8bit" then charset="ascii" end
+          raw=P.codec.decode(P.buffer(raw),charset,"replace")
+        end
+        pieces[#pieces+1]=raw
+      end
+      return table.concat(pieces)
     end
     return v
   end
@@ -85,6 +97,78 @@ function M.init(P, G)
     local s=H.method(a[1],"get","content-type","text/plain")
     return (s:match("^%s*([^%s;/]+/[^%s;]+)") or "text/plain"):lower()
   end)
+  local function parameter(name,value,quote)
+    if type(name)~="string" then P.fail("TypeError") end
+    if value==N or value=="" then return name end
+    local charset,language
+    if P.kind(value)=="tuple" then
+      if value.n~=3 then P.fail("ValueError") end
+      charset,language,value=table.unpack(value.data)
+    end
+    if type(value)~="string" then P.fail("TypeError") end
+    if charset or value:find("[\128-\255]") then
+      if charset==nil or charset==N then charset="utf-8" end
+      if language==nil or language==N then language="" end
+      local text=H.method(P.import_module("urllib.parse",0),"quote",value,"",charset)
+      return name.."*="..charset.."'"..language.."'"..text
+    end
+    if quote or value:find('[%s%(%)<>@,;:\\"/%[%]%?=]') then
+      value='"'..value:gsub('["\\]',function(c) return "\\"..c end)..'"'
+    end
+    return name.."="..value
+  end
+  ns.add_header=nativeMethod(function(a,k)
+    if #a~=3 or type(a[2])~="string" then P.fail("TypeError") end
+    local parts={}
+    if a[3]~=N then parts[1]=P.show(a[3]) end
+    for _,pair in ipairs(k) do
+      parts[#parts+1]=parameter(pair[1]:gsub("_","-"),pair[2],true)
+    end
+    P.set(a[1],a[2],table.concat(parts,"; "))
+    return N
+  end)
+  local function updateParameter(text,key,item)
+    local first,quoted,escape=1,false,false
+    local parts={}
+    for i=1,#text+1 do
+      local c=text:sub(i,i)
+      if i>#text or c==";" and not quoted then
+        local part=text:sub(first,i-1):match("^%s*(.-)%s*$")
+        local name=part:match("^([^=%s*]+)")
+        if first>1 and name and name:lower()==key then
+          if item then parts[#parts+1]=item end
+          item=nil
+        else parts[#parts+1]=part end
+        first=i+1
+      elseif escape then escape=false
+      elseif quoted and c=="\\" then escape=true
+      elseif c=='"' then quoted=not quoted end
+    end
+    if item then parts[#parts+1]=item end
+    return table.concat(parts,"; ")
+  end
+  ns.set_param=nativeMethod(function(a,k)
+    local o=H.bind(a,k,{"self","param","value","header","requote","charset","language","replace"})
+    local header=H.optional(o.header,"Content-Type")
+    if type(header)~="string" or type(o.param)~="string" then P.fail("TypeError") end
+    local value=H.optional(o.value,N)
+    if o.charset~=nil and o.charset~=N then value=P.tuple({o.charset,H.optional(o.language,""),value}) end
+    local item=parameter(o.param,value,H.enabled(o.requote))
+    local current=H.method(o.self,"get",header)
+    local text=current
+    if text==N then text=header:lower()=="content-type" and "text/plain" or "" end
+    text=text=="" and item or updateParameter(text,o.param:lower(),item)
+    if text:find("[\r\n]") then P.fail("ValueError","invalid header") end
+    if current==N then P.set(o.self,header,text)
+    elseif text~=current then
+      if P.truth(H.optional(o.replace,false)) then H.method(o.self,"replace_header",header,text)
+      else
+        P.delete(o.self,header)
+        P.set(o.self,header,text)
+      end
+    end
+    return N
+  end)
   ns.get_param=nativeMethod(function(a,k)
     local o=H.options(k)
     local s=H.method(a[1],"get",a[4] or o.header or "content-type","")
@@ -121,6 +205,13 @@ function M.init(P, G)
     H.method(P.attr(x,"_payload"),"append",a[2])
     return N
   end)
+  local function payloadBytes(text)
+    if not text:find("[\128-\255]") then return text end
+    local ok,bytes=pcall(P.codec.encode,text,"ascii","surrogateescape")
+    if ok then return bytes end
+    if not P.is_exception(bytes) or not P.matches(bytes,P.builtins.UnicodeEncodeError) then error(bytes,0) end
+    return P.codec.encode(text,"latin-1","backslashreplace")
+  end
   ns.get_payload=nativeMethod(function(a,k)
     local x,o=a[1],H.options(k)
     local i,decode=a[2] or o.i or N,P.truth(H.optional(a[3],o.decode or false))
@@ -128,18 +219,20 @@ function M.init(P, G)
       if decode then return N end
       if i~=N then return P.get(P.attr(x,"_payload"),i) end
     elseif i~=N then P.fail("TypeError")
-    elseif decode and type(P.attr(x,"_payload"))=="string" then
+    elseif decode and P.attr(x,"_payload")~=N then
+      local text=P.attr(x,"_payload")
+      local bytes=type(text)=="string" and payloadBytes(text) or P.buffer(text)
       local enc=H.method(x,"get","Content-Transfer-Encoding",""):lower()
       if enc=="base64" then
-        local data=P.attr(x,"_payload"):gsub("[\r\n]","")
+        local data=bytes:gsub("[\r\n]","")
         local result=H.method(P.import_module("email._encoded_words",0),"decode_b",P.bytes(data))
         for err in P.iter(P.get(result,1)) do H.method(P.attr(x,"policy"),"handle_defect",x,err) end
         return P.get(result,0)
       end
       if enc=="quoted-printable" then
-        return P.bytes(P.attr(x,"_payload"):gsub("=\r?\n",""):gsub("=(%x%x)",function(h) return string.char(tonumber(h,16)) end))
+        return P.bytes(bytes:gsub("=\r?\n",""):gsub("=(%x%x)",function(h) return string.char(tonumber(h,16)) end))
       end
-      return H.method(P.attr(x,"_payload"),"encode","utf-8","surrogateescape")
+      return P.bytes(bytes)
     end
     if type(P.attr(x,"_payload"))=="string" and H.method(x,"get","Content-Transfer-Encoding",""):lower()=="8bit" then
       local charset=H.method(x,"get_content_charset","ascii")
@@ -167,6 +260,10 @@ function M.init(P, G)
     return N
   end)
   ns.get_unixfrom=nativeMethod(function(a) return H.get(a[1],"_unixfrom") end)
+  local addressFields={}
+  for key in ("to from cc bcc sender reply-to resent-to resent-from resent-cc resent-bcc resent-sender"):gmatch("%S+") do
+    addressFields[key]=true
+  end
   ns.as_string=nativeMethod(function(a,k)
     local o=H.bind(a,k,{"self","unixfrom","maxheaderlen"},{policy=true})
     local pol=o.policy
@@ -215,8 +312,11 @@ function M.init(P, G)
       if not refold then line=line..raw
       else
         raw=raw:gsub("\r?\n","")
+        local address=addressFields[p.data[1]:lower()]
         for space,word in raw:gmatch("(%s*)(%S+)") do
-          if limit>0 and #line+#space+#word>limit and #space+#word<=limit then
+          local localpart=address and word:match("^([^@]+)@")
+          local overflow=localpart and #line+#space+#localpart>limit
+          if limit>0 and #line+#space+#word>limit and (overflow or #space+#word<=limit) then
             out[#out+1]=line.."\n"
             line=""
           end
@@ -235,7 +335,11 @@ function M.init(P, G)
     return H.method(s,"encode","utf-8","surrogateescape")
   end)
   ns.__bytes__=ns.as_bytes
-  ns.__str__=ns.as_string
+  ns.__str__=nativeMethod(function(a)
+    if not P.isinstance(a[1],G.EmailMessage) then return H.method(a[1],"as_string") end
+    local pol=P.call(P.attr(P.attr(a[1],"policy"),"clone"),{},{{"utf8",true}})
+    return P.call(P.attr(a[1],"as_string"),{},{{"policy",pol}})
+  end)
   R.need("python/email_parts")(P,H,ns,G.MIMEPart.namespace,G)
 end
 return M

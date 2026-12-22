@@ -1,0 +1,8 @@
+f() missing 3 required positional arguments: 'a', 'b', and 'c'
+f() missing 3 required positional arguments: 'a', 'b' and 'c'
+f() got multiple values for argument 'a'
+f() got multiple values for argument 'a'
+f() missing 1 required keyword-only argument: 'key'
+f() missing 1 required keyword-only argument: 'key'
+f() takes 3 positional arguments but 4 positional arguments (and 1 keyword-only argument) were given
+f() takes 3 positional arguments but 4 positional arguments (and 1 keyword-only argument) were given

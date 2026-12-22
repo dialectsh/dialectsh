@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT
+// Copy hidden profiles into a fresh backup directory.
+val source = File(args[0])
+val backup = File(args[1])
+backup.mkdir()
+for (f in source.glob("\\.profile*")) {
+  if (f.isSymlink() || !f.isFile()) continue
+  val dest = f.copyTo(backup / f.name)
+  dest.setMode("600")
+  println(dest.name, dest.size())
+}

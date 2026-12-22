@@ -1,0 +1,2 @@
+BEGIN TRANSACTION;
+PRAGMA foreign_keys=OFF;

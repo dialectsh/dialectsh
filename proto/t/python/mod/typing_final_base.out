@@ -1,0 +1,9 @@
+type 'typing.ParamSpec' is not an acceptable base type
+Cannot subclass an instance of ParamSpec
+type 'typing.TypeVar' is not an acceptable base type
+Cannot subclass an instance of TypeVar
+type 'typing.TypeVarTuple' is not an acceptable base type
+Cannot subclass an instance of TypeVarTuple
+Cannot subclass an instance of ParamSpecArgs
+Cannot subclass an instance of ParamSpecKwargs
+Cannot subclass typing.Unpack[Ts]

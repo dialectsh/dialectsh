@@ -1,35 +1,26 @@
 -- SPDX-License-Identifier: MIT
 -- runtime of dsh scripts: 0-based lists, ordered maps, operators, members, sql blocks. MIT
 -- Trusted Lua. Compiled scripts reach it only as `__d` (and the sh library as `__sh`); see lib/fe_dsh.lua, spec/10-dsh.md.
--- The pure part (values, operators, members, JSON, loops, try) is lib/rt/dshcore.lua; level 3 runs it in the script's own state (lib/rt/dsh3.lua).
+-- The pure part (values, operators, members, JSON, loops, try) is lib/rt/dshcore.lua.
 local R, vp = R, vp
 local type, select, tostring, getmetatable, setmetatable, concat, mtype = type, select, tostring, getmetatable, setmetatable, table.concat, math.type
 local DB, CURSOR = {__name = "database"}, {__name = "sql cursor"}
 local MYSRC = debug.getinfo(1, "S").source
 local untrusted = vp.untrusted
-local USW, cursoriter
+local cursoriter
 -- the sources of the runtime halves of library blocks (rt_NAME.lua from DSH_BLOCK_PATH): like the runtime's own, they
 -- are never the place a message names (DM.failat names the script's line)
 local HALVES = {}
--- the script's line, for messages raised here: while a separate state (level 3) runs the script, its line; else this state's
+-- the script's line, for messages raised here
 local function where()
-  if untrusted() then
-    USW = USW or require("usand").where
-    local w = USW()
-    if w then
-      local s, l = w:match("^(.*):(%d+)$")
-      if s then
-        return s, math.tointeger(l)
-      end
-    end
-  end
   for l = 2, 60 do local i = debug.getinfo(l, "Sl") if not i then return nil end
     if i.what ~= "C" and i.source ~= MYSRC and i.currentline > 0 and not i.source:find("/lib/rt/", 1, true) and not HALVES[i.source] then
       -- the whole name (short_src cuts a long one to "...tail")
       local c = i.source:sub(1, 1) return (c == "@" or c == "=") and i.source:sub(2) or i.short_src, i.currentline end end end
-local CORESRC = assert(vp.libread(DSH_LIB .. "/rt/dshcore.lua"))
-local M = assert(load(CORESRC, "@" .. DSH_LIB .. "/rt/dshcore.lua", "t"))({where = where, untrusted = untrusted, arity = function(f)
-  local i = debug.getinfo(f, "Su") if i.what ~= "Lua" or i.isvararg then
+-- (compiled as the runtime's other files are, R.libload: a release build's bytecode; the parts too, libpart)
+local M = assert(R.libload(DSH_LIB .. "/rt/dshcore.lua"))({where = where, untrusted = untrusted, arity = function(f)
+  -- (a C function is a vararg one to getinfo)
+  local i = debug.getinfo(f, "u") if i.isvararg then
     return nil
   end local n = 0 for j = 1, i.nparams do
     if not debug.getlocal(f, j):find("^__tr%d*$") then
@@ -44,16 +35,15 @@ end, numtext = function()
   return R.pure("numtext")
 end, ucase = function()
   return R.pure("ucase")
-end, source = CORESRC, trace = function(e, ...)
+end, trace = function(e, ...)
   local fr = R.need("sh").capture(e, ...) return fr
 end,
-  libtext = function(n) return R.readlib("pure/" .. n .. ".lua") end,
-  libchunk = function(n, t) return R.loadmain(assert(load(t, "@" .. DSH_LIB .. "/rt/../pure/" .. n .. ".lua", "t"))) end,
+  libpart = function(n) return R.loadmain(assert(R.libload(DSH_LIB .. "/rt/../pure/" .. n .. ".lua"))) end,
   iter = function(_, m) if m == CURSOR then return cursoriter end end})
 -- a Rational crosses to a strand as its contents and is interned again there (lib/pure/dshnum.lua loads this file in a
 -- state that has not yet)
 if vp.xtype then vp.xtype(M.BOX, "dshnum.Rational") end
--- sh.main runs dsh under a policy in this state, or in a state of its own (level 3): spec/10-dsh.md "Untrusted dialectsh"
+-- sh.main runs dsh under a policy, or with --untrusted, in this state: spec/10-dsh.md "Untrusted dialectsh"
 M.untrusted = "level 2"
 local D, kind, str, fail, failat, newlist, newmap, put, tolist, PBOX, MAXSTR, STREAMCLOSE = M.D, M.kind, M.str, M.fail, M.failat, M.newlist, M.newmap,
     M.put, M.tolist, M.PBOX, M.MAXSTR, M.STREAMCLOSE
@@ -67,11 +57,8 @@ local HT
 function M.hosthttp(op, ...) HT = HT or R.need("dsh_http")(M) return HT(op, ...) end
 -- async tasks (spec/16 §8): the scheduler (lib/pure/dsched.lua, made by lib/pure/dasync.lua on the first async) waits
 -- with vp.waitset. Every blocking wait of the runtime (commands, http) goes through M.hostwait: a fiber suspends, main
--- code with live fibers runs the loop, else it blocks as before. YCO: the coroutines in which level 3 runs a blocking
--- operation of a fiber (lib/rt/dsh3.lua): their waits yield to it
+-- code with live fibers runs the loop, else it blocks as before
 local SCH
-M.YCO = setmetatable({}, {__mode = "k"})
-local YCO = M.YCO
 M.hostschedio = function() return {waitset = vp.waitset, now = vp.now, onsignal = function() R.checksig(R.cur) end,
   reap = function(ids)
     R.reap(ids, 15, 2)
@@ -80,22 +67,14 @@ M.hostschedio = function() return {waitset = vp.waitset, now = vp.now, onsignal 
   end}
 end
 function M.onsched(s) SCH = s end
-M.YCANCEL = {}
 function M.hostwait(c)
-  if YCO[coroutine.running()] then local a, b, w = coroutine.yield(c) if a == M.YCANCEL then error({k = "cancel", msg = "cancelled"}, 0) end return a, b, w end
   if SCH and SCH.active() then return SCH.wait(c) end
   return vp.waitset(c) end
 -- true when a wait with a test (cond.test) can end: a task or the loop of main code with tasks runs it
-function M.hostcanwait() return YCO[coroutine.running()] ~= nil or (SCH ~= nil and SCH.active()) end
-local FW = {wait = M.hostwait,
-  active = function() return YCO[coroutine.running()] ~= nil or (SCH ~= nil and SCH.active()) end,
-  infiber = function() local y = YCO[coroutine.running()] if y ~= nil then return y.fiber end return SCH ~= nil and SCH.current() ~= nil end,
+function M.hostcanwait() return SCH ~= nil and SCH.active() end
+local FW = {wait = M.hostwait, active = M.hostcanwait,
+  infiber = function() return SCH ~= nil and SCH.current() ~= nil end,
   own = function(close)
-    local y = YCO[coroutine.running()]
-    if y then
-      y.owned = y.owned or {} y.owned[#y.owned + 1] = close
-      return
-    end
     if SCH then
       SCH.own(close)
     end
@@ -103,8 +82,7 @@ local FW = {wait = M.hostwait,
 
 -- sqlite ----------------------------------------------------------------------------------
 -- SQLite opens every file (database and journal) through hook(): the runtime's open, so a policy sees each one,
--- and the descriptor lives in the strand's own table (core/mod_sqlite.c, VFS "dsh"). Untrusted, the bytes it writes
--- count against the library write budget, as the File API's do.
+-- and the descriptor lives in the strand's own table (core/mod_sqlite.c, VFS "dsh").
 local SQ
 local function sq() if not SQ then SQ = require("dsql")
     SQ.hook(function(path, mode, ask)
@@ -120,8 +98,7 @@ local function sq() if not SQ then SQ = require("dsql")
       local fd, e = R.open(R.cur, path, mode, mode == "r" and "<" or "<>")
       if e == true then return nil, path .. ": denied by policy" end
       if not fd then return nil, path .. ": " .. tostring(e) end
-      -- untrusted: the file's writes (database and journal) count against the library write budget (spec/16 §1)
-      return fd, untrusted() and R.writelimit() or nil end) end
+      return fd end) end
   return SQ end
 function M.hostsqlite(path, mode) return sq().open(path, mode, MAXSTR, R.sqlmemory()) end
 local DBM = {}
@@ -154,7 +131,7 @@ local function opendb(path, mode)
   if mode ~= "r" and mode ~= "rw" and mode ~= "rwc" then fail("sqlite.open: mode is \"r\", \"rw\" or \"rwc\"") end
   local h, e = sq().open(path, mode, MAXSTR, R.sqlmemory())
   if not h then fail("sqlite.open: " .. path .. ": " .. tostring(e)) end
-  -- an owned object (spec/16 L3): closed however the script ends, at level 3 too (spec/16 §6.7)
+  -- an owned object (spec/16 L3): closed however the script ends (spec/16 §6.7)
   local d = setmetatable({h = h, path = path}, DB)
   d.reg = M.own(d, function() DB.__close(d) end)
   return d end
@@ -219,7 +196,14 @@ local function sqltext(db, line, ...)
               .. (M.islist(v) and "; a list is a parameter only as the whole of an IN list: x in ($xs)" or ""))
         end
         np = np + 1 params[np] = v text[#text + 1] = "?" end
-    else text[#text + 1] = x end end
+    else
+      -- Literal pieces include the newlines occupied by earlier interpolations.
+      -- Advance this local line for parameter errors only. SQLite offsets are
+      -- still relative to the beginning of the block in the caller.
+      for _ in x:gmatch("\n") do line = line + 1 end
+      text[#text + 1] = x
+    end
+  end
   return concat(text), params, np end
 local function sqlfail(sql, line, msg, off)
   local l = line
@@ -259,7 +243,7 @@ local function sqlrun(db, line, ...)
   -- each row is dropped once its map is made, so the two are not held whole at once
   for r = 1, #rows do out[r] = rowmap(names, rows[r]) rows[r] = nil end
   return out end
--- db.use { }, db.transaction { } (lib/rt/dshcore.lua M.dbuse, M.dbtx; level 3 runs them in the script's state)
+-- db.use { }, db.transaction { } (lib/rt/dshcore.lua M.dbuse, M.dbtx)
 local DBOPS = {close = function(d) DB.__close(d) end, exec = function(d, line, s) sqlrun(d, line or 0, s) end, intx = intx}
 function DBM.use(d, f) return M.dbuse(d, f, DBOPS) end
 function DBM.transaction(d, f) return M.dbtx(d, f, DBOPS) end
@@ -274,9 +258,8 @@ local function sqlrows(db, line, ...)
   return c end
 CURSOR.__close = function(c) if c.cur then c.cur:close() c.cur = nil end end
 -- tables (spec/16 §15.3, §15.8; lib/pure/dtable.lua over lib/rt/tsrc.lua) -----------------------------------------
--- The sources and sinks are tsrc's; these are the host's calls the adapter makes (M.host…), the same at level 3, where
--- lib/rt/dsh3.lua hands them streams as handles and the sinks' rows in bounded calls. Their errors are the script's
--- (a store error's text; a SQL error with the block's line)
+-- The sources and sinks are tsrc's; these are the host's calls the adapter makes (M.host…). Their errors are the
+-- script's (a store error's text; a SQL error with the block's line)
 local TS
 local function tsrc() TS = TS or R.need("tsrc") return TS end
 local function tsfail(e) if type(e) == "table" and e.tstore then fail(e.msg) end error(e, 0) end
@@ -312,8 +295,8 @@ local SINKCONV = {datetime = function(v) return dtext(v) end, float = nonan,
     return tsrc().TOSQL.any(v) end}
 -- the sink of toSqlite and sql(a = t) { }: open(db, name, cols, types, ifExists) -> an id; add(id, rows) takes
 -- positional rows of cells; finish(id) -> rows written; close(id) rolls back what was not finished. Each open sink
--- is owned by the script (its transaction and statement are closed at its end, on a signal or at level 3 when the
--- script's state runs out of memory), and a reused state closes any left (__reset)
+-- is owned by the script (its transaction and statement are closed at its end, on a signal too), and a reused state
+-- closes any left (__reset)
 local SINKS, nsink = {}, 0
 local function sinkclose(id) local h = SINKS[id] if h then SINKS[id] = nil if h.reg then M.disown(h.reg, h) end pcall(h.sk.close) end end
 function M.hostsqlsink(op, a, name, cols, types, ie)
@@ -332,7 +315,6 @@ function M.hostsqlsink(op, a, name, cols, types, ie)
     return id end
   local h = SINKS[a]
   if not h then fail("toSqlite: the sink is closed") end
-  if op == "schema" then return h.s end
   if op == "add" then local rows = name local n = #rows if n > 0 then tcall(h.sk.add, tsrc().T.store.mkchunk(h.s, rows, n)) end return end
   SINKS[a] = nil
   if h.reg then M.disown(h.reg, h) h.reg = nil end
@@ -412,7 +394,7 @@ local function shtypes(sh)
   for w in ("allow ignore timeout capture"):gmatch("%S+") do verbs[w] = function(c, x, b) CM[w](c, lua(x), b) return c end end
   for w in ("cwd env input"):gmatch("%S+") do verbs[w] = function(c, x) CM[w](c, lua(M.textnums(x))) return c end end   -- text: numbers as dsh shows them
   for w in ("run text status ok result start"):gmatch("%S+") do verbs[w] = function(c, x) return CM[w](c, lua(x)) end end
-  -- a Sequence of lines (spec/16 §15.3; level 3: lib/rt/dprelude.lua)
+  -- a Sequence of lines (spec/16 §15.3)
   function verbs.stream(c, x) return M.streamseq(CM.stream(c, lua(x))) end
   function verbs.lines(c, x) return D.collect(CM.lines(c, lua(x))) end
   M.register(DC, {name = "command", m = verbs})
@@ -644,7 +626,7 @@ function M.environment(S, args, sh)
   hoststdin = function(op)
     -- with tasks, a read waits for fd 0 as a suspension point (spec/16 §8.2), and reads only when it has bytes now
     local function ready()
-      if not (SCH and SCH.active()) and not YCO[coroutine.running()] then return end
+      if not (SCH and SCH.active()) then return end
       while true do local r = M.hostwait{fds = {{fd = 0}}, what = "a read of stdin"}
         if r and r[1] then local p = vp.poll({{fd = 0}}, 0) if p and p[1] then return end end end end
     local function more()
@@ -712,8 +694,6 @@ function M.environment(S, args, sh)
   function d.sqlrows(db, line, ...) return sqlrows(dbof(db), line, ...) end
   -- sql(db) { … }.toTable(types = …), .toStream(…) (spec/16 §15.8)
   function d.sqltable(m, types, db, line, ...) return M.ext("dtable").sqlresult(m, sqlstream(dbof(db), line, types, ...)) end
-  -- level 3 (lib/rt/dsh3.lua): the cursor stream, which stays here behind a handle
-  function d.sqlstream(db, line, types, ...) return sqlstream(dbof(db), line, types, ...) end
   -- sql(a = t1, b = t2) { … }: a fresh in-memory database, the tables loaded in one transaction each, closed when the
   -- result has been read or the block fails
   function d.sqlover(names, tables, line, ...)
@@ -760,12 +740,10 @@ function M.environment(S, args, sh)
     if rawget(d.B, "task") then d.B.task.finish(rest or d.taskargs or d.args) end
     M.infinish = nil end
   -- owned objects (spec/16 L3): this script's registry, drained at its end (sh.lua's atend: after tasks and onExit, on
-  -- every way out); n3: the count the script's own state drained (level 3). DSH_OWNED shows the count (tests): a
-  -- development build only; a release build never reads it
-  local owner, prevowner, n3 = M.newowner(), M.owner, 0
-  function d.owned(n) if math.type(n) == "integer" and n >= 0 then n3 = n end end
+  -- every way out). DSH_OWNED shows the count (tests): a development build only; a release build never reads it
+  local owner, prevowner = M.newowner(), M.owner
   if sh.atend(function() M.owner = prevowner local k, e = M.drain(owner)
-      if not vp.libembedded() and os.getenv("DSH_OWNED") then vp.write(2, "dialectsh: owned objects open at the end: " .. (k + n3) .. "\n") end
+      if not vp.libembedded() and os.getenv("DSH_OWNED") then vp.write(2, "dialectsh: owned objects open at the end: " .. k .. "\n") end
       -- wake-ups vp.waitset found only by its safety timeout (spec/16 §8.4; t/dsh/async.sh)
       if not vp.libembedded() and os.getenv("DSH_LOSTWAKE") then vp.write(2, "dialectsh: lostwake " .. vp.counts().lostwake .. "\n") end
       if e ~= nil then error(e, 0) end end) then M.owner = owner end

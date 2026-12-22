@@ -21,6 +21,7 @@ local function new(P,G,H)
   end
   local function launch(av,env,path)
     local cmd = av[1]
+    if #R.hooks > 0 then return os.check(cmd,nil,R.need("spawnask")(av,env,path)) end
     if cmd:find("/",1,true) then return os.check(cmd,nil,vp.spawn(cmd,av,env)) end
     local denied
     for dir in (path..":"):gmatch("(.-):") do
@@ -80,7 +81,8 @@ local function new(P,G,H)
     end
     if o.shell then
       table.insert(av,1,"-c")
-      table.insert(av,1,"/bin/sh")
+      -- (under a policy our own sh, which asks about each command)
+      table.insert(av,1,#R.hooks > 0 and "sh" or "/bin/sh")
     end
     if not av[1] then P.fail("IndexError","list index out of range") end
     local env,path = environment(o.env)

@@ -288,6 +288,7 @@ unsigned tar_cksum(void *data);
 int is_tar_header(void *pkt);
 void octal_deslash(char *s);
 int smemcmp(char *one, char *two, unsigned long len);
+char *gnu_quote(char *s);
 
 #define HR_SPACE  1 // Space between number and units
 #define HR_B      2 // Use "B" for single byte units

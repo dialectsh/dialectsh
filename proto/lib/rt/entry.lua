@@ -30,12 +30,17 @@ local HASPY = vp.libhas((DSH_LIB or ".") .. "/fe_python.lua")
 if not HASPY then
   NAMES["dialectsh-python"], FRONTS["dialectsh-python"], DIALECTS.python = nil, nil, nil
 end
+-- --untrusted=3, in every language: nothing runs
+function R.nolevel3()
+  vp.write(2, "dialectsh: " .. R.level3gone("--untrusted=3", "--untrusted") .. "\n")
+  return 2
+end
 function R.usage(own, base)
   if base == "dsh-dsh" then
     return "Usage: " .. own .. " [option...] [-c COMMAND [NAME [ARG...]] | FILE [ARG...]]\n" .. [[
 Runs dialectsh script only. With no file or command, reads standard input or starts the prompt at a terminal.
   -c COMMAND             run COMMAND
-  --untrusted[=2|3]      experimental restricted mode for cooperative scripts
+  --untrusted            experimental restricted mode for cooperative scripts
   --check FILE...        check dialectsh script files without running them
   --version, --help
 ]]
@@ -58,7 +63,7 @@ Runs dialectsh script only. With no file or command, reads standard input or sta
   --dialect NAME         run another language: sh, dsh (dialectsh script), bash, zsh, nu, make,
                          just, ninja, task]] .. (HASPY and ", python (experimental Python 3.13 subset)" or "") .. [[
 
-  --untrusted[=2|3]      experimental restricted mode for cooperative scripts; not a sandbox
+  --untrusted            experimental restricted mode for cooperative scripts; not a sandbox
   --check FILE...        compile supported script files without running them; print every error found
                          as FILE:LINE:COLUMN: MESSAGE; status 0 when there is none
   --dump TEXT            print the compiled Lua of TEXT without running it (put --dialect NAME
@@ -77,6 +82,11 @@ Its Lua library is read from $DSH_LIB when set, else from ../lib beside the real
 links resolved), so a link to it in another directory still finds lib/.
 ]])
 end
+-- which pipe or socket a descriptor is, nil for anything else
+local function channel(fd)
+  local st = vp.stat("/proc/self/fd/" .. fd)
+  if st and (st.type == "p" or st.type == "s") then return st.dev .. ":" .. st.ino end
+end
 function __main(argv)
   local S = R.newstate()
   R.cur = S
@@ -93,9 +103,13 @@ function __main(argv)
   local base = (argv[0] or ""):match("[^/]*$")
   if base:match("^%-.") then base = base:sub(2) end
   if __as then
-    base = __as
+    local name = __as:match("^(.*)%+job$")
+    S.jobshell = name ~= nil
+    base = name or __as
     __as = nil
   end
+  local asked = __asked
+  __asked = nil
   local as = (argv[1] == "--applet" or argv[1] == "--applet-c") and argv[2]
   -- Standalone env must see the inherited environment before shell startup replaces PWD and IFS.
   if (as or base) ~= "env" then
@@ -106,16 +120,21 @@ function __main(argv)
   -- one-language input modes; plain dialectsh is the dialectsh script mode, dsh (old) the sh mode
   local own = base
   base = NAMES[base] or base
-  -- a name that is neither a frontend nor a utility (a renamed copy: dialectsh-0.1, mytool) is the main binary, plain
-  -- dialectsh, never sh (spec/00-naming.md)
-  if not FRONTS[base] and not (R.luacmd[base] or vp.isapplet(base) or util[base]) then base = "dialectsh" end
-  -- --untrusted[=2|3] may come first: the level is set as DSH_UNTRUSTED sets it, and a --dialect after
+  if base:match("^dialectsh%-%d+%.%d+$") or base:match("^dialectsh%-%d+%.%d+%.%d+$") then base = "dialectsh" end
+  if not FRONTS[base] and not (R.luacmd[base] or vp.isapplet(base) or util[base]) then
+    vp.write(2, "dialectsh: " .. base .. ": not found\n")
+    return 127
+  end
+  -- --untrusted (or --untrusted=2, the same) may come first: it is set as DSH_UNTRUSTED sets it, and a --dialect after
   -- it still selects the frontend (it refuses what cannot run untrusted)
   local lead = 1
   if base == "dialectsh" or base == "dsh" then
-    while argv[lead] == "--untrusted" or argv[lead] == "--untrusted=2" or argv[lead] == "--untrusted=3" do
-      lead = lead + 1
-    end
+    while argv[lead] == "--untrusted" or argv[lead] == "--untrusted=2" do lead = lead + 1 end
+    if argv[lead] == "--untrusted=3" then return R.nolevel3() end
+  end
+  -- Accept the multicall shell form used by portable suite drivers.
+  if (base == "dialectsh" or base == "dsh") and argv[lead] == "sh" then
+    table.insert(argv, lead, "--dialect")
   end
   -- --dialect=NAME is --dialect NAME
   if argv[lead] and argv[lead]:match("^%-%-dialect=") then
@@ -134,7 +153,7 @@ function __main(argv)
     if dialect == "dsh" then name, front = "dialectsh", "dialectsh" end
     -- Keep --dump TEXT with the compiler option parser. Zsh has its own entry.
     if front and (argv[lead + 2] ~= "--dump" or front == "zsh") then
-      for k = 1, lead - 1 do vp.untrusted(argv[k] == "--untrusted=3" and 3 or true) end
+      if lead > 1 then vp.untrusted(true) end
       own, base = name, front
       argv = table.move(argv, lead + 2, #argv, 1, {[0] = argv[0]})
       -- make and ninja restart with argv[0] after rebuilding their input.
@@ -245,7 +264,13 @@ function __main(argv)
     else
       k = {R.luacmd[as] and "lua" or "applet", R.luacmd[as], check = true}
     end
+    -- (one exec event for one start: the program of ours that started this one has raised it)
+    k.asked = asked and k[1] ~= "external"
     return toplevel(S, function(S) S.st = R.exec(S, av, nil, true, k) end)
+  end
+  if (base == "sh" or own == "dialectsh-sh") and R.bashsh(S) then
+    S.as_sh = true
+    base = "bash"
   end
   if base ~= "bash" and (argv[1] == "--version" or argv[1] == "--help") then
     local v = R.version(base)
@@ -292,6 +317,10 @@ function __main(argv)
     end
     while argv[i] do
       local x = argv[i]
+      if dashc and S.dialect == "sh" and (x == "-" or x == "--") then
+        i = i + 1
+        break
+      end
       if dashc and not x:match("^[-+][%a]") and x ~= "--" and x ~= "--dialect" and not x:match("^%-%-dialect=") then
         break
       end
@@ -302,14 +331,28 @@ function __main(argv)
         S.check = true
         i = i + 1
       elseif x == "--untrusted=3" then
-        vp.untrusted(3)
-        i = i + 1
+        return R.nolevel3()
       elseif x == "--dialect" then
         S.dialect = argv[i + 1]
         i = i + 2
       elseif x:match("^%-%-dialect=") then
         S.dialect = x:sub(11)
         i = i + 1
+      elseif S.dialect == "python" and x == "-E" then
+        S.python_ignore_env = true
+        i = i+1
+      elseif S.dialect == "python" and x:sub(1,2) == "-X" then
+        if x == "-X" then
+          i = i+1
+          if not argv[i] or argv[i]:match("^%-%-untrusted") then
+            vp.write(2, "python: -X requires an argument\n")
+            return 2
+          end
+        end
+        local options = S.python_xoptions or {}
+        options[#options+1] = x == "-X" and argv[i] or x:sub(3)
+        S.python_xoptions = options
+        i = i+1
       elseif x == "-q" and S.dialect == "python" then
         -- The Python prompt already omits the startup banner.
         i = i + 1
@@ -370,6 +413,7 @@ function __main(argv)
       end
     end
     if clibad then return clibad end
+    if S.dialect == "python" and HASPY and not vp.untrusted() and not R.need("python/cli")(S) then return 1 end
     if not DIALECTS[S.dialect]
         or S.dialect == "lua" and vp.libembedded() and not os.getenv("DSH_TEST_LUA") then
       -- lua is the runtime's own, for tests: a release build refuses it unless DSH_TEST_LUA is set (t/check.sh,
@@ -383,7 +427,7 @@ function __main(argv)
       return 2
     end
     if (argv[0] or ""):match("^%-") then S.shlogin = true end
-    if argv[i] == "--" then i = i + 1 end
+    if argv[i] == "--" and not (dashc and S.dialect == "sh") then i = i + 1 end
     -- input modes are exclusive: a prompt takes one language. Today only sh has one; `dsh-sh` is that mode and nothing
     -- else
     -- (before --check, which holds to them too)
@@ -450,6 +494,9 @@ function __main(argv)
       S.inter = true
     end
   end
+  -- the pipes of standard output and error as the shell starts: what lib/rt/exitjobs.lua leaves open
+  local ends = {channel = channel}
+  if S.dialect == "sh" or S.bash then ends.out, ends.err = channel(1), channel(2) end
   local st = toplevel(S, R.main)
   -- the jobs hear the hangup: of the dsh prompt's on any end (sh's never, as dash's); of interactive bash when it hung
   -- up itself (its SIGHUP, or a terminal gone: a read failed, or the terminal of fds 0 and 2 answers no more, as the
@@ -482,6 +529,8 @@ function __main(argv)
       error(e, 0)
     end
   end
+  -- (DSH_EXIT_JOBS=wait: so do the shell's own jobs, lib/rt/exitjobs.lua)
+  ends.over = not (S.jobs[1] and R.need("exitjobs").waits(S))
   -- background strands live on until they end, as processes would; a signal meanwhile ends the shell.
   -- Once nothing runs, a pending trap runs once more and the shell ends: under a flood of a trapped signal the queue
   -- never stays empty
@@ -490,7 +539,7 @@ function __main(argv)
     local done
     local ok, e = pcall(function()
       if S.trapq then R.runtraps(S) end
-      done = vp.drain()
+      done = (ends.over or not S.jobs[1] or R.need("exitjobs").step(S, ends)) and vp.drain()
       checksig(S)
     end)
     if not ok then
@@ -513,4 +562,17 @@ function __main(argv)
     vp.write(2, string.format("[stats] children=%d strands=%d applets=%d\n", c.spawn, c.strand, c.applet))
   end
   return st
+end
+-- DSH_PROF=FILE (development builds): the main state's run sampled by rt/prof.lua, its report written at the end
+if os.getenv("DSH_PROF") and not vp.libembedded() then
+  local main0 = __main
+  function __main(argv)
+    local P = R.need("prof")
+    P.start()
+    local r = table.pack(pcall(main0, argv))
+    debug.sethook()
+    P.write()
+    if not r[1] then error(r[2], 0) end
+    return r[2]
+  end
 end

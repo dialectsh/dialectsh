@@ -37,6 +37,16 @@ function M.init(P, G)
   end
   local partial=callable("partial")
   G.partial=partial
+  partial.namespace.__get__=P.native_method(function(a,k)
+    if #k~=0 or #a<2 or #a>3 then fail("TypeError") end
+    if a[2]~=N then
+      local warnings=P.import_module("warnings",0)
+      local text="functools.partial will be a method descriptor in future Python versions"
+        ..". Wrap it in staticmethod() if you want to preserve the old behavior"
+      P.call(P.attr(warnings,"warn"),{text,B.FutureWarning},{})
+    end
+    return a[1]
+  end)
   partial.namespace.__new__=P.native(function(a,k)
     local cls=table.remove(a,1)
     if P.kind(cls)~="class" or not P.issubclass(cls,partial) then fail("TypeError") end
@@ -59,10 +69,18 @@ function M.init(P, G)
       local merged=P.dict_copy(obj.keywords)
       for _,p in ipairs(keys) do P.set(merged,p[1],p[2]) end
       local out={}
-      for key in P.iter(merged) do out[#out+1]={key,P.get(merged,key)} end
+      for key in P.iter(merged) do
+        if type(P.payload(key))~="string" then fail("TypeError","keywords must be strings") end
+        out[#out+1]={key,P.get(merged,key)}
+      end
       return P.call(obj.func,all,out)
     end
     return obj
+  end)
+  partial.namespace.__delattr__=P.native_method(function(a,k)
+    checkPositional(P,a,k,2)
+    if a[2]=="__dict__" then fail("TypeError","cannot delete __dict__") end
+    return P.call(B.object.namespace.__delattr__,a,k)
   end)
   partial.generic=true
   for _,key in ipairs({"func","args","keywords"}) do
@@ -82,6 +100,7 @@ function M.init(P, G)
     local values=P.payload(args)
     if kw==N then kw=P.dict() elseif P.kind(kw)~="dict" then kw=P.dict_copy(P.payload(kw)) end
     obj.func,obj.args,obj.keywords=f,values,kw
+    if P.note_release then P.note_release() end
     obj.attributes=nil
     if d~=N then obj.attributes=d end
     return N
@@ -94,7 +113,10 @@ function M.init(P, G)
     local args,kw=obj.args,obj.keywords
     local parts={P.repr(obj.func)}
     for _,v in ipairs(args.data) do parts[#parts+1]=P.repr(v) end
-    for key in P.iter(kw) do parts[#parts+1]=P.call(B.str,{key},{}).."="..P.repr(P.get(kw,key)) end
+    for key in P.iter(kw) do
+      local value=P.get(kw,key)
+      parts[#parts+1]=P.call(B.str,{key},{}).."="..P.repr(value)
+    end
     return P.attr(obj.cls,"__module__").."."..obj.cls.qualname.."("..table.concat(parts,", ")..")"
   end)
   G.WRAPPER_UPDATES=P.tuple({"__dict__"})
@@ -124,6 +146,26 @@ function M.init(P, G)
     return single(function(w) return update(w,f,assigned,updated) end)
   end)
   local wrapper=callable("_lru_cache_wrapper",true)
+  G._lru_cache_wrapper=wrapper
+  -- Heap type with GC, method-descriptor binding and immutable type attributes.
+  wrapper.order=nil
+  wrapper.namespace.__flags__=0x25300
+  for _,name in ipairs({"cache_clear","cache_info"}) do
+    wrapper.namespace[name]=P.native_method(function(a,k)
+      checkPositional(P,a,k,1)
+      if not P.isinstance(a[1],wrapper) then fail("TypeError") end
+      return a[1][name]()
+    end)
+    wrapper.namespace[name].signature_names="self"
+  end
+  wrapper.namespace.__copy__=P.native_method(function(a,k)
+    checkPositional(P,a,k,1)
+    return a[1]
+  end)
+  wrapper.namespace.__deepcopy__=P.native_method(function(a,k)
+    checkPositional(P,a,k,2)
+    return a[1]
+  end)
   wrapper.namespace.__reduce__=P.native_method(function(a)
     return P.attr(a[1],"__qualname__")
   end)
@@ -146,10 +188,12 @@ function M.init(P, G)
     local data=a[1].storage.data
     return ("CacheInfo(hits=%d, misses=%d, maxsize=%s, currsize=%d)"):format(data[1],data[2],P.repr(data[3]),data[4])
   end)
-  local function cache(f,max,typed)
-    local obj=update(P.instance(wrapper),f)
+  local function cache(f,max,typed,info_type)
+    local obj=P.instance(wrapper)
+    if info_type==nil then update(obj,f) end
     local entries,head,tail,hits,misses
     local function clear()
+      if head and P.note_release then P.note_release() end
       entries,head,tail,hits,misses=P.dict(),nil,nil,0,0
       return N
     end
@@ -199,10 +243,11 @@ function M.init(P, G)
       end
       return v
     end
-    P.setattr(obj,"cache_clear",P.native(clear))
-    P.setattr(obj,"cache_info",P.native(function()
-      return H.call(info,hits,misses,max,entries.n)
-    end))
+    obj.cache_clear=clear
+    obj.cache_info=function()
+      return H.call(H.optional(info_type,info),hits,misses,max,entries.n)
+    end
+    if info_type~=nil then return obj end
     P.setattr(obj,"cache_parameters",P.native(function()
       local d=P.dict()
       P.set(d,"maxsize",max)
@@ -211,6 +256,17 @@ function M.init(P, G)
     end))
     return obj
   end
+  wrapper.constructor=P.native(function(a,k)
+    local opts=H.bind(a,k,{"user_function","maxsize","typed","cache_info_type"})
+    local f,max=opts.user_function,opts.maxsize
+    if f==nil or max==nil or opts.typed==nil or opts.cache_info_type==nil then fail("TypeError") end
+    if not H.call(B.callable,f) then fail("TypeError","the first argument must be callable") end
+    if max~=N then
+      if not P.ints.isint(P.payload(max)) and type(max)~="boolean" then fail("TypeError","maxsize should be integer or None") end
+      max=math.max(0,P.index(max))
+    end
+    return cache(f,max,P.truth(opts.typed),opts.cache_info_type)
+  end)
   G.cache=single(function(f) return cache(f,N,false) end)
   G.lru_cache=P.native(function(a,k)
     local opts=H.bind(a,k,{"maxsize","typed"})
@@ -258,21 +314,42 @@ function M.init(P, G)
     return value
   end)
   local ops={__lt__="Lt",__le__="LtE",__gt__="Gt",__ge__="GtE",__eq__="Eq",__ne__="NotEq"}
-  G.cmp_to_key=single(function(cmp)
-    local ns={}
-    local cls=defineDictClass(P, "KeyWrapper",{},ns)
+  do
+    local ns={__module__="functools",__hash__=N}
+    local cls=P.class("KeyWrapper",{},ns)
+    local function wrapper(cmp,item)
+      local obj=P.instance(cls)
+      obj.comparator,obj.item=cmp,item
+      return obj
+    end
+    local function replace(a)
+      if a[1].item~=nil and P.note_release then P.note_release() end
+      a[1].item=a[2]
+      return N
+    end
+    ns.obj=H.call(B.property,single(function(obj)
+      if obj.item==nil then return N end
+      return obj.item
+    end),P.native(replace),P.native(replace))
+    ns.__call__=P.native_method(function(a,k)
+      local args=P.bind_slots(a,k,2,{obj=2})
+      if args[2]==nil then fail("TypeError") end
+      return wrapper(args[1].comparator,args[2])
+    end)
     for name,op in pairs(ops) do
-      ns[name]=P.native_method(function(a)
-        return P.compare(op,P.call(cmp,{a[1].item,a[2].item},{}),0)
+      ns[name]=P.native_method(function(a,k)
+        checkPositional(P,a,k,2)
+        if not P.isinstance(a[2],cls) then fail("TypeError","other argument must be K instance") end
+        if a[1].item==nil or a[2].item==nil then fail("AttributeError","object") end
+        return P.compare(op,H.call(a[1].comparator,a[1].item,a[2].item),0)
       end)
     end
-    return single(function(x)
-      local obj=P.instance(cls)
-      obj.item=x
-      P.setattr(obj,"obj",x)
-      return obj
+    G.cmp_to_key=P.native(function(a,k)
+      local args=P.bind_slots(a,k,1,{mycmp=1})
+      if args[1]==nil then fail("TypeError") end
+      return wrapper(args[1])
     end)
-  end)
+  end
   local order={"__lt__","__le__","__gt__","__ge__"}
   local derived={}
   for _,root in ipairs(order) do
@@ -283,7 +360,7 @@ function M.init(P, G)
         local fn=P.native_method(function(a,k)
           checkPositional(P,a,k,2)
           local x,y=a[1],a[2]
-          local result=P.call(P.attr(x,root),{y},{})
+          local result=P.call(P.special(x,root),{y},{})
           if result==P.notimpl then return result end
           local yes=P.truth(result)
           local reverse=root:sub(3,3)~=name:sub(3,3)
@@ -298,42 +375,39 @@ function M.init(P, G)
     end
   end
   G.total_ordering=single(function(cls)
-    local root
+    local root,defined=nil,{}
     for _,name in ipairs(order) do
-      if cls.namespace[name] then
-        root=name
-        break
+      if P.attr(cls,name)~=P.attr(B.object,name) then
+        defined[name]=true
+        root=root or name
       end
     end
     if not root then fail("ValueError","must define at least one ordering operation: < > <= >=") end
     for name,method in pairs(derived[root]) do
-      if not cls.namespace[name] then
+      if not defined[name] then
         P.setattr(cls,name,method)
       end
     end
     return cls
   end)
+  local find=R.need("python/dispatch_mro")(P,G,H)
   G.singledispatch=single(function(f)
     local registry=P.dict()
     P.set(registry,B.object,f)
+    local cache=H.method(P.import_module("weakref",0),"WeakKeyDictionary")
+    local abc=P.import_module("abc",0)
+    local generation
     local function dispatch(cls)
-      local direct=P.lookup(registry,cls)
-      if direct then return direct end
-      if cls==B.bool and P.has(registry,B.int) then return P.get(registry,B.int) end
-      for _,base in ipairs(cls.mro or {}) do
-        local fn=P.lookup(registry,base)
-        if base~=B.object and fn then return fn end
+      if generation and generation~=H.method(abc,"get_cache_token") then
+        H.method(cache,"clear")
+        generation=H.method(abc,"get_cache_token")
       end
-      local best
-      for candidate in P.iter(registry) do
-        if candidate~=B.object and H.call(B.issubclass,cls,candidate) then
-          if not best or H.call(B.issubclass,candidate,best) then best=candidate
-          elseif not H.call(B.issubclass,best,candidate) then
-            fail("RuntimeError","Ambiguous dispatch: "..P.repr(best).." or "..P.repr(candidate))
-          end
-        end
-      end
-      return P.get(registry,best or B.object)
+      local ok,v=pcall(P.get,cache,cls)
+      if ok then return v end
+      if not P.is_exception(v) or not P.matches(v,B.KeyError) then error(v,0) end
+      local fn=find(cls,registry)
+      P.set(cache,cls,fn)
+      return fn
     end
     local obj=update(P.instance(wrapper),f)
     obj.invoke=function(a,k)
@@ -341,29 +415,44 @@ function M.init(P, G)
       return P.call(dispatch(P.typeof(a[1])),a,k)
     end
     P.setattr(obj,"registry",P.mapping_proxy(registry))
+    P.setattr(obj,"_clear_cache",P.attr(cache,"clear"))
     P.setattr(obj,"dispatch",single(dispatch))
     P.setattr(obj,"register",P.native(function(a,k)
       if #a<1 or #a>2 or #k>0 then fail("TypeError") end
       local cls,fn,key=a[1],a[2]
+      local function invalid()
+        local desc=P.repr(cls)
+        if P.kind(cls)=="function" then desc="<function "..P.attr(cls,"__qualname__")..">" end
+        local hint=". Use either `@register(some_class)` or plain `@register` on an annotated function."
+        fail("TypeError","Invalid first argument to `register()`: "..desc..hint)
+      end
       local target=cls
       if P.isinstance(cls,B.classmethod) or P.isinstance(cls,B.staticmethod) then target=cls.callable end
       if P.kind(target)=="function" and fn==nil then
         fn=cls
         local annotations=P.attr(target,"__annotations__")
         key=P.iter(annotations)()
-        if not key then fail("TypeError","Invalid first argument to register()") end
+        if not key then invalid() end
         cls=P.get(annotations,key)
         if type(cls)=="string" then cls=P.get(H.method(P.import_module("typing",0),"get_type_hints",target),key) end
       end
       local classes=P.kind(cls)=="union" and cls.args.data or {cls}
       for _,item in ipairs(classes) do
         if not P.is_type(item) then
-          if key then fail("TypeError","Invalid annotation for "..P.repr(key)..". "..P.repr(cls).." is not a class.") end
-          fail("TypeError","Invalid first argument to register(). "..P.repr(cls).." is not a class.")
+          if key then
+            local reason=P.kind(cls)=="union" and " not all arguments are classes." or " is not a class."
+            fail("TypeError","Invalid annotation for "..P.repr(key)..". "..P.repr(cls)..reason)
+          end
+          if fn==nil then invalid() end
+          fail("TypeError","Invalid first argument to `register()`. "..P.repr(cls).." is not a class or union type.")
         end
       end
       local function register(g)
-        for _,item in ipairs(classes) do P.set(registry,item,g) end
+        for _,item in ipairs(classes) do
+          P.set(registry,item,g)
+          if P.isinstance(item,P.attr(abc,"ABCMeta")) then generation=H.method(abc,"get_cache_token") end
+        end
+        H.method(cache,"clear")
         return g
       end
       if fn then return register(fn) end

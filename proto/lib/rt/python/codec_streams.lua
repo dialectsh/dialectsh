@@ -113,6 +113,7 @@ return function(P,G)
       return N
     end)
   end
+  reader.charbuffertype=P.builtins.str
   G.StreamReader=P.class("StreamReader",{G.Codec},reader)
   G.StreamWriter=P.class("StreamWriter",{G.Codec},writer)
   for _,recoder in ipairs({false,true}) do

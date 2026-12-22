@@ -1,0 +1,3 @@
+'%' must be followed by '%' or '(', found: '%'
+More than one ':' found: ' end'
+bad interpolation variable reference '${open'

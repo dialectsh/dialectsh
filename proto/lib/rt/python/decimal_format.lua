@@ -47,7 +47,7 @@ return function(P,G,D)
   ns.__float__=m(function(a)
     local x=a[1]
     if x.k=="N" then P.fail("ValueError","cannot convert signaling NaN to float") end
-    if x.k=="n" then return 0/0 end
+    if x.k=="n" then return require("jqmath").f2.copysign(0/0,x.s) end
     if x.k then return x.s*math.huge end
     return x.s*tonumber(x.d.."e"..x.e)
   end)

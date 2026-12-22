@@ -4,8 +4,10 @@ local M = {}
 function M.init(P, G)
   local H,S = R.need("python/stdlib")(P),R.need("python/scheduler")(P)
   local N,B,nativeMethod,f,coro = P.none,P.builtins,P.native_method,P.native,P.native_coroutine
-  local Task,Loop,Timeout,Handle = {},{},{},{}
-  G.Task = H.class("Task",Task)
+  local Future,Task,Loop,Timeout,Handle = {},{},{},{},{}
+  G.Future = H.class("Future",Future)
+  G.Task = P.class("Task",{G.Future},Task)
+  G.Task.has_dict = true
   G.AbstractEventLoop = H.class("AbstractEventLoop",Loop)
   G.Timeout = H.class("Timeout",Timeout)
   G.Handle = H.class("Handle",Handle)
@@ -30,7 +32,31 @@ function M.init(P, G)
     loop.tasks = {}
     return loop
   end
+  G.AbstractEventLoop.constructor = f(new)
+  G.EventLoop = G.AbstractEventLoop
   G.new_event_loop = f(new)
+  G.set_event_loop = f(function(a)
+    default = a[1]~=N and a[1] or nil
+    return N
+  end)
+  local policy
+  local Policy = H.class("_EventLoopPolicy",{})
+  Policy.namespace.get_event_loop = nativeMethod(function()
+    return H.call(G.get_event_loop)
+  end)
+  Policy.namespace.set_event_loop = nativeMethod(function(a)
+    return H.call(G.set_event_loop,a[2])
+  end)
+  Policy.namespace.new_event_loop = nativeMethod(new)
+  G.get_event_loop_policy = f(function()
+    policy = policy or P.instance(Policy)
+    return policy
+  end)
+  G.set_event_loop_policy = f(function(a)
+    policy = a[1]~=N and a[1] or nil
+    default = nil
+    return N
+  end)
   G.get_event_loop = f(function()
     if current() then return running() end
     default = default or new()
@@ -47,8 +73,15 @@ function M.init(P, G)
     end
     return true
   end
+  local finish
   local function cancel(x)
     if x.order then return false end
+    if not x.coro then
+      -- A plain future is done as soon as it is cancelled.
+      x.err = H.call(G.CancelledError)
+      finish(x)
+      return true
+    end
     x.cancel = true
     return true
   end
@@ -82,34 +115,39 @@ function M.init(P, G)
     if ok then x.value = token
     elseif P.is_exception(yielded) then x.err = yielded
     else error(yielded,0) end
-    sequence = sequence+1
-    x.order = sequence
     x.loop.tasks[x] = nil
+    finish(x)
   end
-  local function schedule(loop,c)
+  -- A task runs in a copy of the creating context unless it is given one (context=).
+  local function schedule(loop,c,context)
     if loop.closed then P.fail("RuntimeError","Event loop is closed") end
     if not iscoroutine(c) then P.fail("TypeError","a coroutine was expected") end
+    if context == nil or context == N then
+      context = H.call(P.attr(P.import_module("contextvars",0),"copy_context"))
+    end
     local x = P.instance(G.Task)
     x.coro,x.loop = c,loop
     loop.tasks[x] = true
     local thread = S.current and S.current.thread
-    S.spawn(function()
+    local job = S.spawn(function()
       local function active() return loop.running or loop.closed end
       while not active() do S.pause(active,math.huge) end
       if not loop.closed then drive(x) end
     end,thread,x)
+    job.contextvars = context
     return x
   end
   local function ensure(c)
-    if P.isinstance(c,G.Task) then return c end
+    if P.isinstance(c,G.Future) then return c end
     return schedule(running(),c)
   end
   G.create_task = f(function(a,k)
-    local c = S.args(a,k,{"coro","name","context"},1,1)
-    return schedule(running(),c)
+    local c,_,context = S.args(a,k,{"coro","name","context"},1,1)
+    return schedule(running(),c,context)
   end)
   Loop.create_task = nativeMethod(function(a,k)
-    return schedule(S.args(a,k,{"self","coro","name","context"},2,2))
+    local loop,c,_,context = S.args(a,k,{"self","coro","name","context"},2,2)
+    return schedule(loop,c,context)
   end)
   local function result(x)
     if not x.order then P.fail("RuntimeError","Result is not set.") end
@@ -126,21 +164,21 @@ function M.init(P, G)
     end
     return result(x)
   end
-  Task.__await__ = S.unary(function(a) return P.generator(function() return join(a[1]) end) end)
-  Task.cancel = nativeMethod(function(a,k)
+  Future.__await__ = S.unary(function(a) return P.generator(function() return join(a[1]) end) end)
+  Future.cancel = nativeMethod(function(a,k)
     return cancel(S.args(a,k,{"self","msg"},1))
   end)
-  Task.cancelled = S.unary(function(a) return a[1].err ~= nil and P.matches(a[1].err,G.CancelledError) end)
-  Task.done = S.unary(function(a) return a[1].order ~= nil end)
-  Task.result = S.unary(function(a) return result(a[1]) end)
-  Task.exception = S.unary(function(a)
+  Future.cancelled = S.unary(function(a) return a[1].err ~= nil and P.matches(a[1].err,G.CancelledError) end)
+  Future.done = S.unary(function(a) return a[1].order ~= nil end)
+  Future.result = S.unary(function(a) return result(a[1]) end)
+  Future.exception = S.unary(function(a)
     local x = a[1]
     if not x.order or x.err and P.matches(x.err,G.CancelledError) then return result(x) end
     return x.err or N
   end)
   local function run(loop,c,cleanup)
     if current() then P.fail("RuntimeError","This event loop is already running") end
-    local x = P.isinstance(c,G.Task) and c or schedule(loop,c)
+    local x = P.isinstance(c,G.Future) and c or schedule(loop,c)
     if x.loop ~= loop or loop.closed then P.fail("RuntimeError") end
     loop.running = true
     local ok,err = pcall(S.wait,function() return x.order end)
@@ -260,7 +298,7 @@ function M.init(P, G)
   local function tasks(items,only)
     local seen,out = {},{}
     for _,v in ipairs(items) do
-      if not P.isinstance(v,G.Task) and (only or not iscoroutine(v)) then P.fail("TypeError") end
+      if not P.isinstance(v,G.Future) and (only or not iscoroutine(v)) then P.fail("TypeError") end
     end
     for i,v in ipairs(items) do
       seen[v] = seen[v] or ensure(v)
@@ -348,5 +386,11 @@ function M.init(P, G)
     return take(a[1],false)
   end)
   R.need("python/async_sync")(P,G,wait)
+  -- finish(x) marks a task or future done and runs its done callbacks.
+  finish = R.need("python/async_future")(P,G,{Future=Future,Loop=Loop,result=result,join=join,cancel=cancel,
+    later=later,running=running,schedule=schedule,iscoroutine=iscoroutine,next_order=function()
+      sequence = sequence+1
+      return sequence
+    end})
 end
 return M

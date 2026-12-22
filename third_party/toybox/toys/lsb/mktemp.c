@@ -4,7 +4,7 @@
  *
  * http://refspecs.linuxfoundation.org/LSB_4.1.0/LSB-Core-generic/LSB-Core-generic/mktemp.html
 
-USE_MKTEMP(NEWTOY(mktemp, ">1(suffix):(tmpdir);:uqd(directory)p:t", TOYFLAG_BIN))
+USE_MKTEMP(NEWTOY(mktemp, ">1(suffix):(tmpdir);:u(dry-run)q(quiet)d(directory)p:t", TOYFLAG_BIN|TOYFLAG_GNUOPTS))
 
 config MKTEMP
   bool "mktemp"
@@ -35,6 +35,7 @@ GLOBALS(
 
 void mktemp_main(void)
 {
+  char *orig = 0;
   char *template = *toys.optargs, *dir, *te = getenv("TMPDIR");
   int len, fd = 0;
 
@@ -49,7 +50,6 @@ void mktemp_main(void)
   if (!dir || !*dir) dir = "/tmp";
   if (!template) template = "tmp.XXXXXXXXXX";
   else {
-    if (*template == '/' && TT.p && *TT.p) perror_exit("-p + /template");
     if (!FLAG(p) && !FLAG(t)) dir = 0;
   }
 
@@ -77,11 +77,20 @@ void mktemp_main(void)
     if (strchr(suf, '/')) error_exit("invalid suffix '%s', contains directory separator", suf);
     for (xs = xe; template+xs>base && template[xs-1]=='X'; xs--);
     if (xe-xs < 3) error_exit("too few X's in template '%.*s%s'", (int)xe, template, suf);
+    // (dialectsh: GNU's words, and as there also for -p '', --tmpdir and -t;
+    // upstream added a stale errno's text to a message of its own)
+    if (*toys.optargs && FLAG(t) && strchr(*toys.optargs, '/'))
+      error_exit("invalid template, '%s', contains directory separator",
+        *toys.optargs);
+    if (*toys.optargs && FLAG(p) && **toys.optargs == '/')
+      error_exit("invalid template, '%s'; with --tmpdir, it may not be absolute",
+        *toys.optargs);
     t = xmprintf("%.*s%s", (int)xe, template, suf);
     free(template);
     template = t;
     x = template+xs;
     len = xe;
+    orig = xstrdup(template);
     for (tries = 0; tries<1000; tries++) {
       unsigned long long rr;
       char *s;
@@ -92,7 +101,8 @@ void mktemp_main(void)
         rr >>= 8;
       }
       if (FLAG(u)) break;
-      if (FLAG(d)) fd = mkdir(template, 0700);
+      // (dialectsh: a policy is asked about the directory as about the file)
+      if (FLAG(d)) fd = vp_askcreate(template) ? -1 : mkdir(template, 0700);
       else if ((fd = open(template, O_RDWR|O_CREAT|O_EXCL, 0600)) != -1) close(fd);
       if (fd != -1 || errno != EEXIST) break;
     }
@@ -101,10 +111,21 @@ void mktemp_main(void)
     if (FLAG(q)) {
       toys.exitval = 1;
       return;
-    } else perror_exit("Failed to create %s %s",
-        FLAG(d) ? "directory" : "file", template);
+    // (dialectsh: GNU's words, naming the template)
+    } else perror_exit("failed to create %s via template '%s'",
+        FLAG(d) ? "directory" : "file", orig);
   }
 
-  xputs(template);
+  // (dialectsh: a name that cannot be written is removed again, as GNU)
+  len = strlen(template);
+  template[len] = '\n';
+  if (writeall(1, template, len+1) != len+1) {
+    int e = errno;
+
+    template[len] = 0;
+    if (!FLAG(u)) FLAG(d) ? rmdir(template) : unlink(template);
+    errno = e;
+    perror_exit("write error");
+  }
   if (CFG_TOYBOX_FREE) free(template);
 }

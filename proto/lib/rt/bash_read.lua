@@ -95,8 +95,8 @@ local function ifsclass(ifs, mbm)
   nifsc = nifsc + 1
   return ws, other, cls, wide
 end
-local function ifssplit(S, s, n, prot)
-  local ifs = scalar(S, "IFS")
+local function ifssplit(S, s, n, prot, ifs)
+  ifs = ifs or scalar(S, "IFS")
   if ifs == nil then
     ifs = " \t\n"
   end
@@ -191,7 +191,7 @@ local function ifssplit(S, s, n, prot)
       -- a single trailing non-whitespace delimiter (and the whitespace before it) is removed too
       -- (only when it is the one delimiter left: the rest is then a single field)
       -- (not one that escaped whitespace stripped after it uncovers, bash)
-      if e == eu and not odd and e >= i and isd(e) and not isws(e) then
+      if not S.zsh and e == eu and not odd and e >= i and isd(e) and not isws(e) then
         local k = (dstart[e] or e) - 1
         -- the whitespace that belongs to that delimiter
         while k >= i and isws(k) do
@@ -271,7 +271,7 @@ function X.arrtarget(S, bn, n)
     say(S, bn .. ": " .. n .. ": not an indexed array")
     return true
   end
-  if r and r.ro or not r and X.RODYN[n] and not (S.undyn and S.undyn[n]) then
+  if X.isro(S, n) then
     X.rosay(S, n)
     return true
   end
@@ -279,9 +279,276 @@ function X.arrtarget(S, bn, n)
     return true
   end
 end
+-- Without terminal modes, a deadline or a character limit, use vp.readdelim.
+-- The common case needs neither a buffer of pieces nor a table of protected bytes.
+local function readline(S, fd, delim, raw)
+  local pieces
+  local t, how, why, no = vp.readdelim(fd, delim, not raw)
+  while how == nil and no == 4 do
+    if intr(S) then
+      return 128 + (tointeger(S.lasttrap) or 0)
+    end
+    pieces = pieces or {}
+    pieces[#pieces + 1] = t
+    t, how, why, no = vp.readdelim(fd, delim, not raw)
+  end
+  if how == nil then
+    if why and why ~= "" then
+      say(S, (S.selread and "" or "read: ") .. fd .. ": read error: " .. tostring(why))
+      return 1
+    end
+    t = ""
+  end
+  if pieces then
+    pieces[#pieces + 1] = t
+    t = concat(pieces)
+  end
+  local st = how and 0 or 1
+  if raw or not find(t, "\\", 1, true) then
+    if not S.zsh and find(t, "\0", 1, true) then
+      t = gsub(t, "%z", "")
+    end
+    return st, t
+  end
+  local buf, prot = {}, {}
+  -- (bash drops a NUL byte; a backslash protects the byte after it, a newline after it and a NUL after it go with
+  -- it, one at the end of input is dropped)
+  local n, i = 0, 1
+  while true do
+    local b = find(t, "\\", i, true)
+    local seg = sub(t, i, b and b - 1 or -1)
+    if not S.zsh and find(seg, "\0", 1, true) then
+      seg = gsub(seg, "%z", "")
+    end
+    buf[#buf + 1] = seg
+    n = n + #seg
+    if not b then
+      break
+    end
+    local d = sub(t, b + 1, b + 1)
+    if d ~= "" and (S.zsh or d ~= "\0") and d ~= "\n" then
+      buf[#buf + 1] = d
+      n = n + 1
+      prot[n] = true
+    end
+    i = b + 2
+  end
+  return st, concat(buf), prot
+end
+
+local function readchars(S, fd, delim, raw, deadline, nchars, exact, mbm, ttys)
+  local nread = 0
+  local buf, prot = {}, {}
+  local count = 0
+  local st = 0
+  local pend
+  local function rest(c, left, protect)
+    local b = string.byte(c)
+    local need = (b >= 0xF0 and b <= 0xF4) and 3 or (b >= 0xE0 and b < 0xF0) and 2 or (b >= 0xC2 and b < 0xE0) and 1 or 0
+    for _ = 1, need do
+      local d = readbyte(S, fd, left)
+      if d == nil or d == "" then
+        break
+      end
+      if d == delim and not exact then
+        pend = d
+        break
+      end
+      local x = string.byte(d)
+      if x < 0x80 or x > 0xBF then
+        buf[#buf + 1] = d
+        if protect then
+          prot[#buf] = true
+        end
+        break
+      end
+      buf[#buf + 1] = d
+      if protect then
+        prot[#buf] = true
+      end
+    end
+  end
+  local okl, rv = pcall(function()
+    while true do
+      -- (-n0 or -N0: nothing is read, but a closed descriptor still fails, the name emptied, bash)
+      if nchars and count >= nchars then
+        if nchars == 0 and not vp.dup2(fd, fd) then
+          st = 1
+        end
+        break
+      end
+      local left = deadline and math.max(0, deadline - vp.now())
+      -- (input that keeps coming does not keep it from timing out; that is looked at every 1024 bytes, so input
+      -- that is there already is read as a whole first, as bash's buffered read takes it)
+      nread = nread + 1
+      if left == 0 and not pend and nread % 1024 == 0 then
+        st = 142
+        break
+      end
+      local c, why
+      if pend then
+        c = pend
+        pend = nil
+      else
+        c, why = readbyte(S, fd, left)
+      end
+      if why == "timeout" then
+        st = 142
+        break
+      end
+      -- (nothing is assigned)
+      if why == "trap" then
+        return 128 + (tointeger(S.lasttrap) or 0)
+      end
+      if c == nil then
+        -- (a closed descriptor given by -u was told as an option; the standard input closed is a read error, bash)
+        if why and why ~= "" then
+          say(S, (S.selread and "" or "read: ") .. fd .. ": read error: " .. tostring(why))
+          return 1
+        end
+        R.checksig(S)
+        st = 1
+        break
+      end
+      if c == "" then
+        st = 1
+        break
+      end
+      -- (-d '\\': the backslash escapes first)
+      if not exact and c == delim and (raw or c ~= "\\") then
+        break
+      end
+      -- bash drops a NUL byte
+      if not S.zsh and c == "\0" then
+        goto nextc
+      end
+      if c == "\\" and not raw then
+        -- In sh the input limit applies before unescaping. Leave the following
+        -- character for the next read when the backslash exhausts the limit.
+        if S.dialect == "sh" and nchars then
+          count = count + 1
+          if count >= nchars then break end
+        end
+        local d, why2 = readbyte(S, fd, left)
+        if why2 == "timeout" then
+          st = 142
+          break
+        end
+        if why2 == "trap" then
+          return 128 + (tointeger(S.lasttrap) or 0)
+        end
+        -- (a backslash at the end of input: no line was ended)
+        if d == nil or d == "" then
+          st = 1
+          break
+        end
+        -- (a NUL after it is dropped and takes the escape with it, bash)
+        if not S.zsh and d == "\0" then
+          goto nextc
+        end
+        if d == "\n" then
+          -- a line continuation (with any delimiter)
+          if S.dialect == "sh" and nchars then count = count + 1 end
+        else
+          buf[#buf + 1] = d
+          prot[#buf] = true
+          count = count + 1
+          if mbm then
+            rest(d, left, true)
+          end
+        end
+      else
+        buf[#buf + 1] = c
+        count = count + 1
+        if mbm then
+          rest(c, left)
+        end
+      end
+      ::nextc::
+    end
+  end)
+  if ttys then
+    require("dtty").setmode(fd, ttys)
+  end
+  if not okl then
+    error(rv, 0)
+  end
+  if rv then
+    return rv
+  end
+  local line = concat(buf)
+  if S.dialect == "sh" and nchars and st == 1 then
+    if exact then return 1 end
+    st = count == 0 and 2 or 0
+  end
+  return st, line, prot
+end
+
+-- (a name is looked at when it is given its value: those before it are assigned)
+-- (a name or an array element, the subscript's brackets balanced and the last character the closing one)
+local function badname(S, n)
+  if not S.bash and not isname(n) then
+    R.say(S, "read: " .. n .. ": bad variable name")
+    return true
+  end
+  if not X.lvname(S, n) then
+    say(S, "read: `" .. n .. "': not a valid identifier")
+    return true
+  end
+end
+-- Assign an element through its subscript, refusing a readonly variable.
+-- (any name that cannot take its value: status 1 for the last name, 2 for another or REPLY by default, bash)
+local function put(S, n, v, last)
+  if not S.bash then
+    R.set(S, n, v)
+    return
+  end
+  if not S.zsh and X.setplain(S, n, v) then return end
+  local failure = last and 1 or 2
+  local nn, ix = match(n, "^([%a_][%w_]*)%[(.*)%]$")
+  if X.noasg(S, nn or n) then
+    return failure
+  end
+  if nn then
+    if (ix == "*" or ix == "@") and not (S.vars[X.deref(S, nn)] or {}).A then
+      say(S, n .. ": bad array subscript")
+      return failure
+    end
+    local k = X.aindex(S, nn, ix, nil, not S.shopt.array_expand_once, not find(ix, "[$`'\"\\]"))
+    if k == "" and (S.vars[X.deref(S, nn)] or {}).A then
+      say(S, n .. ": bad array subscript")
+      return failure
+    end
+    local ok, e = pcall(X.assignel, S, nn, n, k, false, v)
+    if not ok then
+      if type(e) == "table" and e.ro then
+        return failure
+      end
+      error(e, 0)
+    end
+    return
+  end
+  local r = S.vars[n]
+  if r and r.ro and not r.n then
+    X.rosay(S, n)
+    return failure
+  end
+  local ok, e = pcall(X.assign, S, n, nil, false, v)
+  if not ok then
+    if type(e) == "table" and e.ro then
+      return failure
+    end
+    error(e, 0)
+  end
+end
+
 BB.read = function(S, a)
   local i = 2
   local raw, arr, delim, prompt, nchars, exact, timeout, fd, silent = false, nil, "\n", nil, nil, false, nil, 0, false
+  if a[i] == "-r" then
+    raw = true
+    i = i + 1
+  end
   while a[i] and sub(a[i], 1, 1) == "-" and a[i] ~= "-" do
     if a[i] == "--" then
       i = i + 1
@@ -300,7 +567,7 @@ BB.read = function(S, a)
         j = #s
         return v
       end
-      if not S.bash and not find("rdnpt", c, 1, true) then
+      if not S.bash and not find("rdnNpt", c, 1, true) then
         R.say(S, "read: unsupported option -" .. c)
         return 2
       end
@@ -372,67 +639,7 @@ BB.read = function(S, a)
     end
     i = i + 1
   end
-  local names = table.move(a, i, #a, 1, {})
-  -- (a name is looked at when it is given its value: those before it are assigned)
-  -- (a name or an array element, the subscript's brackets balanced and the last character the closing one)
-  local function badname(n)
-    if not S.bash and not isname(n) then
-      R.say(S, "read: " .. n .. ": bad variable name")
-      return true
-    end
-    if not X.lvname(n) then
-      say(S, "read: `" .. n .. "': not a valid identifier")
-      return true
-    end
-  end
-  -- a name given its value: an element through its subscript, a readonly variable refused (true: stop)
-  local rost
-  -- (any name that cannot take its value: status 1 for the last name, 2 for another or REPLY by default, bash)
-  local function put(n, v, last)
-    if not S.bash then
-      R.set(S, n, v)
-      return
-    end
-    local function fail()
-      rost = last and 1 or 2
-      return true
-    end
-    local nn, ix = match(n, "^([%a_][%w_]*)%[(.*)%]$")
-    if X.noasg(S, nn or n) then
-      return fail()
-    end
-    if nn then
-      if (ix == "*" or ix == "@") and not (S.vars[X.deref(S, nn)] or {}).A then
-        say(S, n .. ": bad array subscript")
-        return fail()
-      end
-      local k = X.aindex(S, nn, ix, nil, not S.shopt.array_expand_once, not find(ix, "[$`'\"\\]"))
-      if k == "" and (S.vars[X.deref(S, nn)] or {}).A then
-        say(S, n .. ": bad array subscript")
-        return fail()
-      end
-      local ok, e = pcall(X.assignel, S, nn, n, k, false, v)
-      if not ok then
-        if type(e) == "table" and e.ro then
-          return fail()
-        end
-        error(e, 0)
-      end
-      return
-    end
-    local r = S.vars[n]
-    if r and r.ro and not r.n then
-      X.rosay(S, n)
-      return fail()
-    end
-    local ok, e = pcall(X.assign, S, n, nil, false, v)
-    if not ok then
-      if type(e) == "table" and e.ro then
-        return fail()
-      end
-      error(e, 0)
-    end
-  end
+  local count = #a - i + 1
   -- (no -t: TMOUT, a number above 0, is the timeout)
   if S.bash and timeout == nil then
     local tm = R.get(S, "TMOUT")
@@ -458,214 +665,30 @@ BB.read = function(S, a)
       timeout = nil
     end
   end
-  if names[1] and badname(names[1]) then
+  if a[i] and badname(S, a[i]) then
     return 1
   end
   if prompt and vp.isatty(fd) then
     vp.write(2, prompt)
   end
   local deadline = timeout and vp.now() + timeout
-  local nread = 0
-  local buf, prot = {}, {}
-  local got_delim = false
-  local count = 0
-  local st = 0
   -- -n/-N in a UTF-8 locale count characters: the bytes that go on one are read with it (one that does not ends
   -- it and is part of it, as bash takes it; the delimiter is taken next)
-  local mbm, pend = nchars and X.mb(S), nil
+  local mbm = nchars and X.mb(S)
   -- from a terminal: -s reads without echo, -n/-N/-d a character at a time (bash); the modes are put back however
   -- the read ends (a trap's exit too)
   local ttys = (silent or nchars or delim ~= "\n") and vp.isatty(fd) and require("dtty").readmode(fd, not silent, not (nchars or delim ~= "\n")) or nil
-  local function rest(c, left, protect)
-    local b = string.byte(c)
-    local need = (b >= 0xF0 and b <= 0xF4) and 3 or (b >= 0xE0 and b < 0xF0) and 2 or (b >= 0xC2 and b < 0xE0) and 1 or 0
-    for _ = 1, need do
-      local d = readbyte(S, fd, left)
-      if d == nil or d == "" then
-        break
-      end
-      if d == delim and not exact then
-        pend = d
-        break
-      end
-      local x = string.byte(d)
-      if x < 0x80 or x > 0xBF then
-        buf[#buf + 1] = d
-        if protect then
-          prot[#buf] = true
-        end
-        break
-      end
-      buf[#buf + 1] = d
-      if protect then
-        prot[#buf] = true
-      end
-    end
+  local st, line, prot
+  if not deadline and not nchars and not ttys then
+    st, line, prot = readline(S, fd, delim, raw)
+  else
+    st, line, prot = readchars(S, fd, delim, raw, deadline, nchars, exact, mbm, ttys)
   end
-  -- a whole line to the delimiter (no deadline, -n, -N, nor a terminal's modes): vp.readdelim reads it, in blocks from a
-  -- regular file (the offset put back after the delimiter, as bash does) and byte by byte from anything else
-  local whole = not deadline and not nchars and not ttys
-  local okl, rv = pcall(function()
-    while whole do
-      local t, how, why, no = vp.readdelim(fd, delim, not raw)
-      if how == nil and no == 4 then
-        -- (a trapped signal: its trap runs and the reading goes on; posix mode ends it, nothing assigned)
-        if intr(S) then
-          return 128 + (tointeger(S.lasttrap) or 0)
-        end
-        buf[#buf + 1] = t
-      elseif how == nil then
-        if why and why ~= "" then
-          say(S, (S.selread and "" or "read: ") .. fd .. ": read error: " .. tostring(why))
-          return 1
-        end
-        st = 1
-        break
-      else
-        buf[#buf + 1] = t
-        if how then
-          got_delim = true
-        else
-          st = 1
-        end
-        break
-      end
-    end
-    if whole then
-      local t = concat(buf)
-      buf = {}
-      if raw or not find(t, "\\", 1, true) then
-        buf[1] = find(t, "\0", 1, true) and gsub(t, "%z", "") or t
-      else
-        -- (a NUL byte is dropped; a backslash protects the byte after it, a newline after it and a NUL after it go with
-        -- it, one at the end of input is dropped)
-        local n, i = 0, 1
-        while true do
-          local b = find(t, "\\", i, true)
-          local seg = sub(t, i, b and b - 1 or -1)
-          if find(seg, "\0", 1, true) then
-            seg = gsub(seg, "%z", "")
-          end
-          buf[#buf + 1] = seg
-          n = n + #seg
-          if not b then
-            break
-          end
-          local d = sub(t, b + 1, b + 1)
-          if d ~= "" and d ~= "\0" and d ~= "\n" then
-            buf[#buf + 1] = d
-            n = n + 1
-            prot[n] = true
-          end
-          i = b + 2
-        end
-      end
-      return
-    end
-    while true do
-      -- (-n0 or -N0: nothing is read, but a closed descriptor still fails, the name emptied, bash)
-      if nchars and count >= nchars then
-        if nchars == 0 and not vp.dup2(fd, fd) then
-          st = 1
-        end
-        break
-      end
-      local left = deadline and math.max(0, deadline - vp.now())
-      -- (input that keeps coming does not keep it from timing out; that is looked at every 1024 bytes, so input
-      -- that is there already is read as a whole first, as bash's buffered read takes it)
-      nread = nread + 1
-      if left == 0 and not pend and nread % 1024 == 0 then
-        st = 142
-        break
-      end
-      local c, why
-      if pend then
-        c = pend
-        pend = nil
-      else
-        c, why = readbyte(S, fd, left)
-      end
-      if why == "timeout" then
-        st = 142
-        break
-      end
-      -- (nothing is assigned)
-      if why == "trap" then
-        return 128 + (tointeger(S.lasttrap) or 0)
-      end
-      if c == nil then
-        -- (a closed descriptor given by -u was told as an option; the standard input closed is a read error, bash)
-        if why and why ~= "" then
-          say(S, (S.selread and "" or "read: ") .. fd .. ": read error: " .. tostring(why))
-          return 1
-        end
-        R.checksig(S)
-        st = 1
-        break
-      end
-      if c == "" then
-        st = 1
-        break
-      end
-      -- (-d '\\': the backslash escapes first)
-      if not exact and c == delim and (raw or c ~= "\\") then
-        got_delim = true
-        break
-      end
-      -- a NUL byte is dropped
-      if c == "\0" then
-        goto nextc
-      end
-      if c == "\\" and not raw then
-        local d, why2 = readbyte(S, fd, left)
-        if why2 == "timeout" then
-          st = 142
-          break
-        end
-        if why2 == "trap" then
-          return 128 + (tointeger(S.lasttrap) or 0)
-        end
-        -- (a backslash at the end of input: no line was ended)
-        if d == nil or d == "" then
-          st = 1
-          break
-        end
-        -- (a NUL after it is dropped and takes the escape with it, bash)
-        if d == "\0" then
-          goto nextc
-        end
-        if d == "\n" then
-          -- a line continuation (with any delimiter)
-        else
-          buf[#buf + 1] = d
-          prot[#buf] = true
-          count = count + 1
-          if mbm then
-            rest(d, left, true)
-          end
-        end
-      else
-        buf[#buf + 1] = c
-        count = count + 1
-        if mbm then
-          rest(c, left)
-        end
-      end
-      ::nextc::
-    end
-  end)
-  if ttys then
-    require("dtty").setmode(fd, ttys)
+  if not line then
+    return st
   end
-  if not okl then
-    error(rv, 0)
-  end
-  if rv then
-    return rv
-  end
-  local line = concat(buf)
   if a.observe then
-    local result = a.observe(line, prot, st)
+    local result = a.observe(line, prot or {}, st)
     if result then return result end
   end
   -- (-a's name is looked at once the line is read, bash)
@@ -673,7 +696,6 @@ BB.read = function(S, a)
     say(S, "read: `" .. arr .. "': not a valid identifier")
     return 1
   end
-  -- protected positions are by byte; buf holds single bytes
   if exact then
     -- (the whole text to the first name or the array's only element; the other names emptied)
     if arr then
@@ -693,13 +715,12 @@ BB.read = function(S, a)
       end)
       return st
     end
-    if put(names[1] or "REPLY", line, #names == 1) then
-      return rost or 1
-    end
-    for k = 2, #names do
-      if badname(names[k]) or put(names[k], "", k == #names) then
-        return rost or 1
-      end
+    local err = put(S, a[i] or "REPLY", line, count == 1)
+    if err then return err end
+    for k = i + 1, #a do
+      if badname(S, a[k]) then return 1 end
+      err = put(S, a[k], "", k == #a)
+      if err then return err end
     end
     return st
   end
@@ -721,17 +742,23 @@ BB.read = function(S, a)
     end)
     return st
   end
-  if #names == 0 then
-    if put("REPLY", line, false) then
-      return rost or 1
-    end
-    return st
+  if count == 0 then
+    return put(S, "REPLY", line, false) or st
   end
-  local f = ifssplit(S, line, #names, prot)
-  for k, n in ipairs(names) do
-    if badname(n) or put(n, f[k] or "", k == #names) then
-      return rost or 1
+  local ifs = scalar(S, "IFS") or " \t\n"
+  -- A single name takes the whole line with empty IFS, or with default IFS
+  -- when no whitespace needs trimming. Recheck subscripts after the read.
+  if count == 1 and not find(a[i], "[", 1, true) then
+    if ifs == "" or ifs == " \t\n" and not find(line, "^[ \t\n]") and not find(line, "[ \t\n]", -1) then
+      return put(S, a[i], line, true) or st
     end
+  end
+  local f = ifssplit(S, line, count, prot, ifs)
+  for k = i, #a do
+    local n = a[k]
+    if badname(S, n) then return 1 end
+    local err = put(S, n, f[k - i + 1] or "", k == #a)
+    if err then return err end
   end
   return st
 end

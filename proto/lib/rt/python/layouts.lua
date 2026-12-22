@@ -15,13 +15,20 @@ function M.install(P)
     return table.move(args, 2, #args, 1, {})
   end
 
-  local function unwrap(base, obj)
+  local function unwrap(base, obj, key)
+    if obj == nil and key then
+      fail("TypeError", "unbound method " .. base.name .. "." .. key .. "() needs an argument")
+    end
     if obj == nil then fail("TypeError", "missing receiver") end
     if kind(obj) == "instance" and obj.cls.layout == base and obj.storage ~= nil then
       return obj.storage
     end
     if P.typeof(obj) == base then return obj end
     if base == B.int and type(obj) == "boolean" then return P.integer(obj) end
+    if key then
+      fail("TypeError", "descriptor '" .. key .. "' for '" .. base.name ..
+        "' objects doesn't apply to a '" .. P.typeof(obj).name .. "' object")
+    end
     fail("TypeError", "incompatible receiver for " .. base.name)
   end
 
@@ -65,7 +72,11 @@ function M.install(P)
     -- x.append in exactly the same way as a call through super().
     for key, body in pairs(P.method_tables[group] or {}) do
       ns[key] = P.native_method(function(args, kw)
-        return body(unwrap(base, args[1]), tail(args), kw)
+        local receiver = unwrap(base, args[1], key)
+        if #kw > 0 and P.positional_only[body] then
+          fail("TypeError", name .. "." .. key .. "() takes no keyword arguments")
+        end
+        return body(receiver, tail(args), kw)
       end)
     end
     return base
@@ -101,14 +112,17 @@ function M.install(P)
   local function sequence(base)
     comparable(base)
     iterable(base)
-    simple(base, "__add__", 1, function(x, other)
+    local concat = simple(base, "__add__", 1, function(x, other)
       local y = P.payload(other)
       if P.byte_kind(kind(x)) and P.is_memoryview(y) then
         return P[kind(x)](x.raw .. P.buffer(y, "TypeError"))
       end
-      if kind(x) ~= kind(y) and not (P.byte_kind(kind(x)) and P.byte_kind(kind(y))) then return P.notimpl end
+      if kind(x) ~= kind(y) and not (P.byte_kind(kind(x)) and P.byte_kind(kind(y))) then
+        fail("TypeError","can only concatenate "..base.name..' (not "'..P.typeof(other).name..'") to '..base.name)
+      end
       return P.bin("Add", x, y)
     end)
+    concat.concat_base = base
     local function repeat_items(x, count)
       local raw = P.payload(count)
       if not P.ints.isint(raw) and type(raw) ~= "boolean" and not P.special_raw(count, "__index__") then

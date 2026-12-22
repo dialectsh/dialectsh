@@ -6,7 +6,7 @@
  *
  * Deviations from posix: -c
 
-USE_HEAD(NEWTOY(head, "?n(lines)#=10c(bytes)#qv[-nc]", TOYFLAG_USR|TOYFLAG_BIN|TOYFLAG_LINEBUF))
+USE_HEAD(NEWTOY(head, "?z(zero-terminated)n(lines)#=10c(bytes)#q(quiet)(silent)v(verbose)[-nc]", TOYFLAG_USR|TOYFLAG_BIN|TOYFLAG_LINEBUF|TOYFLAG_GNUOPTS))
 
 config HEAD
   bool "head"
@@ -29,7 +29,7 @@ config HEAD
 GLOBALS(
   long c, n;
 
-  int file_no;
+  int file_no, eol;
 )
 
 // (dialectsh: -n -N and -c -N, GNU's "all but the last N": what may be among
@@ -42,14 +42,14 @@ static void head_allbut(int fd, char *name, long n, int bytes)
   for (;;) {
     if (size-used < sizeof(toybuf))
       hold = xrealloc(hold, size = 2*size+sizeof(toybuf));
-    if ((len = read(fd, hold+used, size-used))<0) perror_msg_raw(name);
+    if ((len = read(fd, hold+used, size-used))<0) perror_msg("error reading '%s'", name);
     if (len<1) break;
-    if (!bytes) for (i = used; i<used+len; i++) nl += hold[i]=='\n';
+    if (!bytes) for (i = used; i<used+len; i++) nl += hold[i]==TT.eol;
     used += len;
     // what cannot be among the last n bytes or lines
     if (bytes) i = used>n ? used-n : 0;
     else for (i = 0, s = hold; nl>n; nl--)
-      i = (s = (char *)memchr(s, '\n', hold+used-s)+1)-hold;
+      i = (s = (char *)memchr(s, TT.eol, hold+used-s)+1)-hold;
     if (i) {
       xwrite(1, hold, i);
       memmove(hold, hold+i, used -= i);
@@ -57,7 +57,7 @@ static void head_allbut(int fd, char *name, long n, int bytes)
   }
   // an unended last line is a line too: with n ended ones before it, the
   // first of those is not among the last n
-  if (!bytes && used && hold[used-1]!='\n' && nl==n && (s = memchr(hold, '\n', used)))
+  if (!bytes && used && hold[used-1]!=TT.eol && nl==n && (s = memchr(hold, TT.eol, used)))
     xwrite(1, hold, s+1-hold);
   free(hold);
 }
@@ -65,6 +65,8 @@ static void head_allbut(int fd, char *name, long n, int bytes)
 static void do_head(int fd, char *name)
 {
   long i = 0, len = 0, lines = TT.n, bytes = TT.c;
+
+  TT.eol = FLAG(z) ? 0 : '\n';
 
   if ((toys.optc > 1 && !FLAG(q)) || FLAG(v)) {
     // Print an extra newline for all but the first file
@@ -81,13 +83,13 @@ static void do_head(int fd, char *name)
   while (FLAG(c) ? bytes : lines) {
     len = read(fd, toybuf,
       FLAG(c) && bytes<sizeof(toybuf) ? bytes : sizeof(toybuf));
-    if (len<0) perror_msg_raw(name);
+    if (len<0) perror_msg("error reading '%s'", name);
     if (len<1) break;
 
     if (bytes) {
       i = bytes >= len ? len : bytes;
       bytes -= i;
-    } else for(i = 0; i<len;) if (toybuf[i++] == '\n' && !--lines) break;
+    } else for(i = 0; i<len;) if (toybuf[i++] == TT.eol && !--lines) break;
 
     xwrite(1, toybuf, i);
   }

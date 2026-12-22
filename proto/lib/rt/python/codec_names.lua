@@ -3,6 +3,7 @@ local names={
   punycode="punycode",unicode_escape="unicode_escape",idna="idna",
   utf8="utf_8",utf_8="utf_8",utf="utf_8",u8="utf_8",cp65001="utf_8",
   utf_8_sig="utf_8_sig",
+  utf7="utf_7",utf_7="utf_7",u7="utf_7",unicode_1_1_utf_7="utf_7",
   ascii="ascii",us_ascii="ascii",us="ascii",cp367="ascii",
   latin1="latin_1",latin_1="latin_1",iso88591="latin_1",iso8859_1="latin_1",iso_8859_1="latin_1",
   latin="latin_1",l1="latin_1",cp819="latin_1",

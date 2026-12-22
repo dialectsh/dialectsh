@@ -2,46 +2,103 @@
 -- Install namedtuple and sequence types for collections.
 local M = {}
 function M.init(P,G)
-  local fill_keywords = P.fill_keywords
   local H = R.need("python/stdlib")(P)
   local B,N,m = P.builtins,P.none,P.native_method
-  G.namedtuple = P.native(function(a,kw)
-    local name,fields,opts = a[1],a[2],H.options(kw)
+  local getter = {__module__="collections"}
+  G._tuplegetter = P.class("_tuplegetter",{},getter)
+  G._tuplegetter.constructor = P.native(function(a,k)
+    if #a ~= 2 or #k > 0 then P.fail("TypeError") end
+    local obj = P.instance(G._tuplegetter)
+    obj.field_index,obj.doc = P.index(a[1]),a[2]
+    return obj
+  end)
+  getter.__doc__ = H.call(B.property,
+    P.native(function(a) return a[1].doc end),
+    P.native(function(a) a[1].doc = a[2]; return N end))
+  getter.__get__ = m(function(a,k)
+    if #a < 2 or #a > 3 or #k > 0 then P.fail("TypeError") end
+    if a[2] == N then
+      if a[3] == nil or a[3] == N then P.fail("TypeError","__get__(None, None) is invalid") end
+      return a[1]
+    end
+    local value,index = P.payload(a[2]),a[1].field_index
+    if P.kind(value) ~= "tuple" then P.fail("TypeError") end
+    if index < 0 or index >= value.n then P.fail("IndexError","tuple index out of range") end
+    return value.data[index+1]
+  end)
+  getter.__set__ = m(function() P.fail("AttributeError","can't set attribute") end)
+  getter.__delete__ = m(function() P.fail("AttributeError","can't delete attribute") end)
+  getter.__repr__ = m(function(a)
+    return "_tuplegetter("..a[1].field_index..", "..P.repr(P.attr(a[1],"__doc__"))..")"
+  end)
+  getter.__reduce__ = m(function(a)
+    return P.tuple({G._tuplegetter,P.tuple({a[1].field_index,P.attr(a[1],"__doc__")})})
+  end)
+  local bind=R.need("python/testargs")(P)
+  function P.create_namedtuple(a,kw,bases)
+    local opts=bind(a,kw,"typename field_names rename defaults module",2,2)
+    local name,fields=opts.typename,opts.field_names
+    local keyword=P.attr(P.import_module("keyword",0),"iskeyword")
+    if type(name)~="string" then P.fail("TypeError") end
+    if not H.method(name,"isidentifier") or H.call(keyword,name) then
+      P.fail("ValueError","Invalid type name: "..P.repr(name))
+    end
+    local rename=opts.rename~=nil and P.truth(opts.rename)
     if type(fields) == "string" then fields = H.method((fields:gsub(","," ")),"split") end
     fields = H.array(fields)
     local ns,indices,defaults = {},{},P.dict()
-    local cls = P.class(name,{B.tuple},ns)
+    local module=opts.module
+    if not module or module==N then
+      local frame=P.current_frame()
+      if frame then module=P.lookup(frame.context.globals,"__name__") end
+    end
+    ns.__module__=module
     for i,k in ipairs(fields) do
       if type(k) ~= "string" then P.fail("TypeError") end
-      if indices[k] or k:sub(1,1) == "_" or not H.method(k,"isidentifier") then
-        if not opts.rename then P.fail("ValueError","Invalid field name: "..k) end
+      if indices[k] or k:sub(1,1) == "_" or not H.method(k,"isidentifier") or H.call(keyword,k) then
+        if not rename then P.fail("ValueError","Invalid field name: "..k) end
         k = "_"..(i-1)
         fields[i] = k
       end
       indices[k] = i
-      ns[k] = H.call(B.property,P.native(function(args) return args[1].storage.data[i] end))
+      ns[k] = H.call(G._tuplegetter,i-1,"Alias for field number "..(i-1))
     end
-    if opts.defaults and opts.defaults ~= N then
+    if opts.defaults~=nil and opts.defaults ~= N then
       local values = H.array(opts.defaults)
       if #values > #fields then P.fail("TypeError") end
       for i,v in ipairs(values) do P.set(defaults,fields[#fields-#values+i],v) end
     end
+    ns.__slots__=P.tuple({})
+    ns.__doc__=name.."("..table.concat(fields,", ")..")"
     ns._fields,ns._field_defaults = P.tuple(fields),defaults
     ns.__match_args__ = ns._fields
     local function make(owner,data)
+      if P.kind(owner)~="class" or not P.issubclass(owner,B.tuple) then P.fail("TypeError") end
       if #data ~= #fields then P.fail("TypeError") end
       local obj = P.instance(owner)
       obj.storage = P.tuple(data)
       return obj
     end
-    ns.__new__ = P.native(function(args,keys)
-      local data = {table.unpack(args,2)}
-      fill_keywords(data, keys, function(name) return indices[name] end)
-      for i,k in ipairs(fields) do
-        if data[i] == nil then data[i] = P.lookup(defaults,k) end
-        if data[i] == nil then P.fail("TypeError") end
-      end
-      return make(args[1],data)
+    local names={"_cls",table.unpack(fields)}
+    local globals,builtins=P.dict(),P.dict()
+    P.set(globals,"__builtins__",builtins)
+    P.set(globals,"_tuple_new",P.attr(B.tuple,"__new__"))
+    local global_env,context=P.function_context(globals,builtins)
+    context.filename="<string>"
+    local qualname=name..".__new__"
+    local code=P.code("__new__",1,{},{},names,context,qualname)
+    local function construct(env)
+      local data={}
+      for i,key in ipairs(fields) do data[i]=env[key] end
+      return {value=make(env._cls,data)}
+    end
+    local new=P.fn(names,#names,0,defaults.data,construct,code)
+    new.qualname,new.module=qualname,module
+    P.record_body(new,global_env,context,{})
+    ns.__new__=new
+    ns.__getnewargs__ = m(function(args,keys)
+      if #args~=1 or #keys>0 then P.fail("TypeError") end
+      return args[1].storage
     end)
     ns._make = H.call(B.classmethod,P.native(function(args) return make(args[1],H.array(args[2])) end))
     ns._asdict = m(function(args)
@@ -64,13 +121,23 @@ function M.init(P,G)
       for i,k in ipairs(fields) do parts[i] = k.."="..P.repr(args[1].storage.data[i]) end
       return args[1].cls.name.."("..table.concat(parts,", ")..")"
     end)
-    return cls
-  end)
+    local order={"__doc__","__slots__","_fields","_field_defaults","__new__","_make","_replace",
+      "__replace__","__repr__","_asdict","__getnewargs__","__match_args__"}
+    for _,field in ipairs(fields) do order[#order+1]=field end
+    order[#order+1]="__module__"
+    return P.class(name,bases or {B.tuple},ns,order)
+  end
+  G.namedtuple=P.native(function(a,k) return P.create_namedtuple(a,k) end)
   local ns = {}
+  ns.__module__="collections"
   G.deque = H.class("deque",ns)
   G.deque.native_name = "collections.deque"
   ns.__hash__ = N
+  local function changed(d)
+    d.version = (d.version or 0) + 1
+  end
   ns.__init__ = m(function(a,kw)
+    changed(a[1])
     local limit = H.options(kw).maxlen or a[3] or N
     if limit ~= N and P.index(limit) < 0 then P.fail("ValueError","maxlen must be non-negative") end
     a[1].items,a[1].limit = P.list({}),limit
@@ -106,8 +173,24 @@ function M.init(P,G)
     return result
   end)
   ns.__len__ = m(function(a) return a[1].items.n end)
-  ns.__iter__ = m(function(a) return P.iter_object(a[1].items) end)
-  ns.__reversed__ = m(function(a) return H.call(B.reversed,a[1].items) end)
+  local function deque_iterator(d,reverse)
+    local version,left = d.version,d.items.n
+    local result = P.iterator(function()
+      if reverse and left==0 then return nil end
+      if d.version~=version then
+        left=0
+        P.fail("RuntimeError","deque mutated during iteration")
+      end
+      if left==0 then return nil end
+      local index = reverse and left or d.items.n-left+1
+      left=left-1
+      return d.items.data[index]
+    end)
+    result.length_hint = function() return left end
+    return result
+  end
+  ns.__iter__ = m(function(a) return deque_iterator(a[1],false) end)
+  ns.__reversed__ = m(function(a) return deque_iterator(a[1],true) end)
   ns.__getitem__ = m(function(a) return P.get(a[1].items,P.index(a[2])) end)
   ns.__setitem__ = m(function(a)
     P.set(a[1].items,P.index(a[2]),a[3])
@@ -115,17 +198,22 @@ function M.init(P,G)
   end)
   ns.__delitem__ = m(function(a)
     P.delete(a[1].items,P.index(a[2]))
+    changed(a[1])
     return N
   end)
   for _,key in ipairs({"clear","reverse","count","index","remove","insert"}) do
     ns[key] = m(function(a)
       if key == "insert" and a[1].limit == a[1].items.n then P.fail("IndexError","deque already at its maximum size") end
-      return H.method(a[1].items,key,table.unpack(a,2))
+      local size = a[1].items.n
+      local value = H.method(a[1].items,key,table.unpack(a,2))
+      if size ~= a[1].items.n then changed(a[1]) end
+      return value
     end)
   end
   for _,suffix in ipairs({"","left"}) do
     local left = suffix == "left"
     local function append(d,x)
+      changed(d)
       if left then H.method(d.items,"insert",0,x) else P.push(d.items,x) end
       if d.limit ~= N and d.items.n > d.limit then H.method(d.items,"pop",left and -1 or 0) end
       return N
@@ -139,13 +227,15 @@ function M.init(P,G)
     end)
     ns["pop"..suffix] = m(function(a)
       if a[1].items.n == 0 then P.fail("IndexError","pop from an empty deque") end
+      changed(a[1])
       return H.method(a[1].items,"pop",left and 0 or -1)
     end)
   end
   ns.rotate = m(function(a)
     local data = a[1].items
     local n = P.index(a[2] or 1)
-    if data.n > 0 then
+    if data.n > 1 then
+      changed(a[1])
       local copy = {}
       for i,v in ipairs(data.data) do copy[(i-1+n%data.n)%data.n+1] = v end
       data.data = copy

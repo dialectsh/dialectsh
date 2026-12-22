@@ -4,7 +4,7 @@
  *
  * See http://opengroup.org/onlinepubs/9699919799/utilities/tsort.html
 
-USE_TSORT(NEWTOY(tsort, ">1", TOYFLAG_USR|TOYFLAG_BIN))
+USE_TSORT(NEWTOY(tsort, ">1", TOYFLAG_USR|TOYFLAG_BIN|TOYFLAG_GNUOPTS))
 
 config TSORT
   bool "tsort"
@@ -16,119 +16,147 @@ config TSORT
 
     Read pairs of input strings indicating before/after dependency relationships
     and find an ordering that respects all dependencies. On success output each
-    string once to stdout, on failure print error and output cycle pairs.
+    string once to stdout; a loop is reported and broken, and the status is 1.
 */
 
 #include "toys.h"
 
-// Comparison callback for qsort and bsearch: sort by second element
-static int sbse(char **a, char **b)
+// dialectsh: GNU tsort's order and loop reports, written anew. The names are
+// sorted; those nothing must come before start the output, in that order.
+// Each name output frees its successors, the last given first, and one freed
+// that way goes to the end of the queue. When the queue runs dry with names
+// left, a depth-first walk from the first of them, successors in sorted order,
+// finds a loop: it is reported ("input contains a loop:" and each name), the
+// relation that closed it is dropped, and the output goes on (status 1).
+
+struct tsnode {
+  char *name;
+  long count, nsuc, *suc;
+};
+
+static int tscmp(const void *a, const void *b)
 {
-  return strcmp(a[1], b[1]);
+  return strcmp(*(char **)a, *(char **)b);
 }
 
-// Read pairs of "A must go before B" input strings into pair list. Sort pair
-// list by second element. Loop over list to find pairs where the first string
-// is not any pair's second string (I.E. nothing depends on this) and remove
-// each pair from list. For each removed pair, add first string to output
-// list, and also add second string to output if after removing it no other
-// pair has it as the second string. Suppress duplicates by checking each
-// string added to output against the strings added in the last 2 passes
-// through the pair list. (Because "a b c a" removes "c a" pair after checking
-// "a b" pair, so removing "a b" next pass would try to output "a" again.)
-// If a pass through the pair list finds no pairs to remove, what's left is
-// all circular dependencies.
+static long tsfind(char **names, long n, char *s)
+{
+  char **p = bsearch(&s, names, n, sizeof(char *), tscmp);
 
-// TODO: this treats NUL in input as EOF
+  return p - names;
+}
+
+// a loop reached from START: reported, its closing relation dropped; the
+// node that relation led to is returned
+static long tsloop(struct tsnode *nd, long n, long start, char *name)
+{
+  long *stack = xmalloc(n*sizeof(long)), *at = xzalloc(n*sizeof(long)), sp = 0,
+    found = -1, i, j, w;
+  char *state = xzalloc(n);   // 1 on the stack, 2 explored
+
+  stack[sp++] = start;
+  state[start] = 1;
+  while (sp && found < 0) {
+    long v = stack[sp-1];
+
+    // the successors in sorted order still left, from position at[v]
+    for (w = -1, j = 0; j < nd[v].nsuc; j++) {
+      long c = nd[v].suc[j];
+
+      if (c >= 0 && state[c] != 2 && (w < 0 || c < w) && c >= at[v]) w = c;
+    }
+    if (w < 0) {
+      state[v] = 2;
+      sp--;
+      continue;
+    }
+    at[v] = w+1;
+    if (state[w] == 1) found = w;
+    else {
+      state[w] = 1;
+      stack[sp++] = w;
+    }
+  }
+  if (found >= 0) {
+    long v = stack[sp-1];
+
+    fprintf(stderr, "tsort: %s: input contains a loop:\n", name);
+    for (i = 0; stack[i] != found; i++);
+    for (; i < sp; i++) fprintf(stderr, "tsort: %s\n", nd[stack[i]].name);
+    for (j = 0; nd[v].suc[j] != found; j++);
+    nd[v].suc[j] = -1;
+    nd[found].count--;
+  }
+  free(stack);
+  free(at);
+  free(state);
+
+  return found;
+}
+
 static void do_tsort(int fd, char *name)
 {
   off_t plen = 0;
-  char *ss, **pair, *keep[2];
-  long count,    // remaining unprocessed pairs
-       len,      // total strings in pair list
-       out,      // most recently added output (counts down from len)
-       otop,     // out at start of this loop over pair[]
-       otop2,    // out at start of previous loop over pair[]
-       ii, jj, kk;
-  unsigned long sigh;
+  char *ss, **tok, **names;
+  long len = 0, n = 0, i, j, *queue, qh = 0, qt = 0, done = 0;
+  struct tsnode *nd;
 
-  // bsearch()'s first argument is the element to search for,
-  // and sbse() compares the second element of each pair, so to find
-  // which FIRST element matches a second element, we need to feed bsearch
-  // keep-1 but the compiler clutches its pearls about this even when
-  // typecast to (void *), so do the usual LP64 trick to MAKE IT SHUT UP.
-  // (The search function adds 1 to each argument so we never access
-  // memory outside the pair.)
-  sigh = ((unsigned long)keep)-sizeof(*keep);
-
-  // Count input entries in data block read from fd
   if (!(ss = readfd(fd, 0, &plen))) return;
-  for (ii = len = 0; ii<plen; len++) {
-    while (isspace(ss[ii])) ii++;
-    if (ii==plen) break;
-    while (ii<plen && !isspace(ss[ii])) ii++;
+  tok = xmalloc((plen/2+1)*sizeof(char *));
+  for (i = 0;;) {
+    while (i < plen && isspace(ss[i])) i++;
+    if (i >= plen) break;
+    tok[len++] = ss+i;
+    while (i < plen && !isspace(ss[i])) i++;
+    if (i < plen) ss[i++] = 0;
   }
-  if (len&1) error_exit("bad input (not pairs)");
-
-  // get dependency pair list, null terminate strings, mark depends-on-self
-  pair = xmalloc(len*sizeof(char *));
-  for (ii = len = 0;;) {
-    while (isspace(ss[ii])) ii++;
-    if (ii>=plen) break;
-    pair[len] = ss+ii;
-    while (ii<plen && !isspace(ss[ii])) ii++;
-    if (ii<plen) ss[ii++] = 0;
-    if ((len&1) && !strcmp(pair[len], pair[len-1])) pair[len] = pair[len-1];
-    len++;
+  if (len&1) {
+    error_msg("%s: input contains an odd number of tokens", name);
+    return;
   }
+  names = xmalloc((len+1)*sizeof(char *));
+  memcpy(names, tok, len*sizeof(char *));
+  qsort(names, len, sizeof(char *), tscmp);
+  for (i = 0; i < len; i++) if (!n || strcmp(names[n-1], names[i])) names[n++] = names[i];
+  nd = xzalloc((n+1)*sizeof(*nd));
+  for (i = 0; i < n; i++) nd[i].name = names[i];
+  for (i = 0; i < len; i += 2) {
+    long u = tsfind(names, n, tok[i]), v = tsfind(names, n, tok[i+1]);
 
-  // sort pair list by 2nd element to binary search "does anyone depend on this"
-  count = (out = otop = otop2 = len)/2;
-  qsort(pair, count, sizeof(keep), (void *)sbse);
+    if (u == v) continue;
+    nd[u].suc = xrealloc(nd[u].suc, (nd[u].nsuc+1)*sizeof(long));
+    nd[u].suc[nd[u].nsuc++] = v;
+    nd[v].count++;
+  }
+  queue = xmalloc((n+1)*sizeof(long));
+  for (i = 0; i < n; i++) if (!nd[i].count) queue[qt++] = i;
+  for (;;) {
+    while (qh < qt) {
+      long v = queue[qh++];
 
-  // repeat until pair list empty or nothing added to output list.
-  while (count) {
-    // find/remove/process pairs no other pair depends on
-    for (ii = 0; ii<count; ii++) {
-      // Find pair that depends on itself or no other pair depends on first str
-      memcpy(keep, pair+2*ii, sizeof(keep));
-      // The compiler won't shut up about keep-1 no matter how we typecast it.
-      if (keep[0]!=keep[1] && bsearch((void *)sigh, pair, count, sizeof(keep),
-          (void *)sbse)) continue;
+      xprintf("%s\n", nd[v].name);
+      done++;
+      for (j = nd[v].nsuc; j--;) {
+        long c = nd[v].suc[j];
 
-      // Remove from pair list
-      memmove(pair+2*ii, pair+2*(ii+1), (--count-ii)*sizeof(keep));
-      ii--;
-
-      // Drop depends-on-self pairs that any other pair depends on
-      if (keep[0]==keep[1] &&
-          bsearch(keep, pair, count, sizeof(keep),(void *)sbse)) continue;
-
-      // Process removed pair: add unique strings to output list in reverse
-      // order. Output is stored in space at end of list freed up by memmove(),
-      // defers output until we know there are no cycles, and zaps duplicates.
-      for (kk = 0;; kk++) {
-        // duplicate killer checks through previous TWO passes, because
-        // "a b c a" removes "c a" pair after checking "a b" pair, so removing
-        // "a b" next pass tries to output "a" again.
-
-        for (jj = out; jj<otop2; jj++) if (!strcmp(keep[kk], pair[jj])) break;
-        if (jj==otop2) pair[--out] = keep[kk];
-
-        // Print second string too if no other pair depends on it
-        if (kk || bsearch(keep, pair, count, sizeof(keep), (void *)sbse)) break;
+        if (c >= 0 && !--nd[c].count) queue[qt++] = c;
       }
+      nd[v].nsuc = 0;
     }
-    if (out == otop) break;
-    otop2 = otop;
-    otop = out;
+    if (done == n) break;
+    for (i = 0; i < n && !nd[i].count; i++);
+    if (i == n) break;
+    j = tsloop(nd, n, i, name);
+    toys.exitval = 1;
+    if (j < 0) break;
+    if (!nd[j].count) queue[qt++] = j;
   }
-
-  // If we couldn't empty the list there's a cycle
-  if (count) {
-    error_msg("cycle pairs");
-    while (count--) xprintf("%s %s\n", pair[count*2], pair[count*2+1]);
-  } else while (len>out) xprintf("%s\n", pair[--len]);
+  for (i = 0; i < n; i++) free(nd[i].suc);
+  free(nd);
+  free(queue);
+  free(names);
+  free(tok);
+  free(ss);
 }
 
 void tsort_main(void)

@@ -57,7 +57,7 @@ local function steps(x, y, inc, f)
 end
 -- s -> "n" (numbers) or "c" (letters), from, to, increment (its size), the width zero padding gives (or nil); nil
 -- when s is no sequence
-local function seqspec(s)
+local function seqspec(s, zsh)
   local a, b, n = s:match("^([%-%+]?%d+)%.%.([%-%+]?%d+)%.%.([%-%+]?%d+)$")
   if not a then a, b = s:match("^([%-%+]?%d+)%.%.([%-%+]?%d+)$") end
   local inc = 1
@@ -70,24 +70,34 @@ local function seqspec(s)
     local width = (lead0(a) or lead0(b)) and math.max(#a, #b) or nil
     -- (bounds further apart than a 64-bit integer holds: no sequence, bash)
     if (y > x and y - x < 0) or (x > y and x - y < 0) then return nil end
+    if zsh and n then
+      if lead0(n) then width = math.max(width or 0, #n) end
+      -- A negative step traverses the same aligned sequence in reverse.
+      if n:sub(1, 1) == "-" then
+        local step = x <= y and inc or -inc
+        x, y = x + ((y - x) // step) * step, x
+      end
+    end
     return "n", x, y, inc, width
   end
   local c1, c2, m = s:match("^(%a)%.%.(%a)%.%.([%-%+]?%d+)$")
   if not c1 then c1, c2 = s:match("^(%a)%.%.(%a)$") end
+  if zsh and not c1 then c1, c2 = s:match("^(%g)%.%.(%g)$") end
   if c1 then
     if m then inc = int(m) if not inc or inc == math.mininteger then return nil end inc = math.abs(inc) if inc == 0 then inc = 1 end end
     return "c", c1:byte(), c2:byte(), inc
   end
 end
 -- the number of words a sequence makes (as steps makes them: at most a million), without making them; nil: none
-local function seqlen(s)
-  local k, x, y, inc = seqspec(s)
+local function seqlen(s, zsh)
+  local k, x, y, inc = seqspec(s, zsh)
   if not k then return nil end
   local d = x <= y and y - x or x - y
-  return math.min(d // inc + 1, 1000000)
+  -- (d // inc + 1 wraps negative when the bounds are the whole 64-bit range apart: then the limits never held)
+  return d // inc >= 1000000 and 1000000 or d // inc + 1
 end
-local function sequence(s)
-  local k, x, y, inc, width = seqspec(s)
+local function sequence(s, zsh)
+  local k, x, y, inc, width = seqspec(s, zsh)
   if not k then return nil end
   local o = {}
   if k == "c" then
@@ -101,7 +111,7 @@ local function sequence(s)
 end
 
 -- the first brace expression of a list of items: -> where it opens, where it closes, the commas at its level; nil
-local function find(it)
+local function find(it, zsh)
   local n = #it
   local i = 1
   while i <= n do
@@ -113,7 +123,7 @@ local function find(it)
         local x = it[j]
         if x == "{" then d = d + 1
         -- (a } that closes no list and no sequence is text: the expression runs to a later one, bash)
-        elseif x == "}" then if d == 0 then if #commas > 0 or seqlen(text(it, i + 1, j - 1) or "") then return i, j, commas end else d = d - 1 end
+        elseif x == "}" then if d == 0 then if #commas > 0 or seqlen(text(it, i + 1, j - 1) or "", zsh) then return i, j, commas end else d = d - 1 end
         elseif x == "," and d == 0 then commas[#commas + 1] = j
         elseif x == "\\" then j = j + 1 end
         j = j + 1
@@ -123,18 +133,18 @@ local function find(it)
   end
 end
 -- the number of words expand makes of a list of items, without making them (a float: products can be large)
-local function count(it)
-  local i, close, commas = find(it)
+local function count(it, zsh)
+  local i, close, commas = find(it, zsh)
   if not i then return 1 end
   local alts = 0
   if #commas > 0 then
     local s = i + 1
-    for _, c in ipairs(commas) do alts = alts + count(slice(it, s, c - 1)) s = c + 1 end
-    alts = alts + count(slice(it, s, close - 1))
+    for _, c in ipairs(commas) do alts = alts + count(slice(it, s, c - 1), zsh) s = c + 1 end
+    alts = alts + count(slice(it, s, close - 1), zsh)
   else
-    alts = seqlen(text(it, i + 1, close - 1)) + 0.0
+    alts = seqlen(text(it, i + 1, close - 1), zsh) + 0.0
   end
-  return alts * count(slice(it, close + 1, #it))
+  return alts * count(slice(it, close + 1, #it), zsh)
 end
 
 -- items with each run of text joined into one string (a word's parts, once its braces are found)
@@ -151,8 +161,8 @@ local function pack(it)
   return o
 end
 -- expand a list of items into a list of item lists
-local function expand(it)
-  local i, close, commas = find(it)
+local function expand(it, zsh)
+  local i, close, commas = find(it, zsh)
   if not i then return {it} end
   local pre, post = pack(slice(it, 1, i - 1)), slice(it, close + 1, #it)
   local alts
@@ -163,17 +173,18 @@ local function expand(it)
     alts[#alts + 1] = slice(it, s, close - 1)
   else
     alts = {}
-    for _, s in ipairs(sequence(text(it, i + 1, close - 1))) do
+    for _, s in ipairs(sequence(text(it, i + 1, close - 1), zsh)) do
       -- (bash: a backslash the range makes is taken away by quote removal, leaving an empty word)
-      alts[#alts + 1] = {s == "\\" and {t = "lit", s = "", q = true} or s, seq = true}
+      local literal = s == "\\" or zsh and s:find("^[%[%*%?%^#]$")
+      alts[#alts + 1] = {literal and {t = "lit", s = zsh and s or "", q = true} or s, seq = true}
     end
   end
   local out = {}
-  local posts = expand(post)
+  local posts = expand(post, zsh)
   for k, p in ipairs(posts) do posts[k] = pack(p) end
   for _, a in ipairs(alts) do
     -- (a sequence's word has no brace in it)
-    local eas = a.seq and {a} or expand(a)
+    local eas = a.seq and {a} or expand(a, zsh)
     for _, ea in ipairs(eas) do
       if not a.seq then ea = pack(ea) end
       for _, p in ipairs(posts) do
@@ -188,22 +199,65 @@ local function expand(it)
   return out
 end
 
+-- In zsh an array creates word boundaries before braces expand. Keep
+-- complete literal alternatives together until the array values are known.
+-- M.expand has already checked the limits for the whole word.
+function M.zparts(w)
+  local param = false
+  for _, p in ipairs(w) do
+    if p.t == "zvar" then param = true end
+    if p.t == "lit" and not p.q and p.s:find("[{}]") then
+      if p.s:find("~", 1, true) or p.s:gsub("%b{}", ""):find("[{}]") then return end
+    end
+  end
+  if not param and (#w ~= 1 or not w[1].s:find("%b{}.*%b{}")) then return end
+  local parts, mixed = {}, false
+  for _, p in ipairs(w) do
+    if p.t == "lit" and not p.q and p.s:find("{", 1, true) then
+      local it = items({p})
+      local first = find(it, true)
+      -- A preceding {abc} can still be a runtime BRACE_CCL expression.
+      if first and sub(p.s, 1, first - 1):find("%b{}") then
+        mixed = true
+        parts[#parts + 1] = {t = "lit", s = sub(p.s, 1, first - 1)}
+        it = slice(it, first, #it)
+      end
+      if first and (mixed or param) then
+        local alts = {}
+        for k, alt in ipairs(expand(it, true)) do alts[k] = word(alt) end
+        p = {t = "zbrace", alts = alts}
+      end
+    end
+    parts[#parts + 1] = p
+  end
+  if mixed or param then return parts end
+end
+
 -- the most expand makes in one compile (fe.units calls M.reset): words, and words times their length (the
 -- generated code grows with both)
 M.MAXWORDS, M.MAXSIZE = 100000, 2000000
+-- A zsh range can depend on parameters. Reuse the literal sequence rules
+-- after expansion, without charging the compiler's per-script counters.
+function M.zsequence(s)
+  if not (s:match("^%-?%d+%.%.%-?%d+$") or s:match("^%-?%d+%.%.%-?%d+%.%.%-?%d+$") or s:match("^%g%.%.%g$")) then return end
+  local n = seqlen(s, true)
+  if not n or n > M.MAXWORDS or n * #s > M.MAXSIZE then return end
+  return sequence(s, true)
+end
+
 local used, usedsz = 0, 0
 function M.reset() used, usedsz = 0, 0 end
 -- word -> list of words (the word itself when it has no brace expression), and when it makes too many: {word}, count
-function M.expand(w)
+function M.expand(w, zsh)
   local any = false
   for _, p in ipairs(w) do if p.t == "lit" and not p.q and p.s:find("{", 1, true) then any = true break end end
   if not any then return {w} end
   local its = items(w)
   -- (over the limits: the word as it is, and how many words it would make; the caller refuses it when it runs)
-  local n = count(its)
+  local n = count(its, zsh)
   if used + n > M.MAXWORDS or usedsz + n * #its > M.MAXSIZE then return {w}, string.format("%.0f", math.min(n, 1e18)) end
   used, usedsz = used + n, usedsz + n * #its
-  local r = expand(its)
+  local r = expand(its, zsh)
   if #r == 1 and r[1] == its then return {w} end -- nothing expanded ({01..01} expands to one word: not this)
   local o = {}
   for i, it in ipairs(r) do o[i] = word(it) end

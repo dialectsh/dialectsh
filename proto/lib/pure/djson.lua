@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: MIT
 -- pure/djson.lua: JSON (v.toJson(), s.parseJson(), JSON Lines, ParseFailure) and CSV (s.parseCsv(), s.parseCsvRows(),
 -- l.toCsv()) of dialectsh script. A part of lib/rt/dshcore.lua, which loads it at once, where this code was
--- (part("djson", I)), at both levels; I holds the locals of dshcore.lua it uses. Returns tojson.
+-- (part("djson", I)); I holds the locals of dshcore.lua it uses. Returns tojson.
 return function(M, I)
 local type, select, tostring, getmetatable, setmetatable, rawequal, rawget, concat, mtype, fmt = type, select, tostring, getmetatable, setmetatable, rawequal, rawget, table.concat, math.type, string.format
 local host, NT, OBJ, LIST, MAP, RANGE, THROWN, BOX, LM, MMETH, SM = I.host, I.NT, I.OBJ, I.LIST, I.MAP, I.RANGE, I.THROWN, I.BOX, I.LM, I.MMETH, I.SM
@@ -171,13 +171,15 @@ function SM.parseJsonLines(s)
   JT = JT or host.json()
   local o, ln = newlist(), 0
   if s:sub(1, 3) == "\239\187\191" then s = s:sub(4) end
-  s = s:gsub("[\r\n][%s]*$", "\n")
+  -- Search once from the last non-space. Trying a suffix pattern at every blank line is quadratic.
+  local tail = s:find("[\r\n]", s:match("^.*%S()") or 1)
+  if tail then s = s:sub(1, tail - 1) .. "\n" end
   if s == "" or s == "\n" then return o end
   for l in (s:sub(-1) == "\n" and s or s .. "\n"):gmatch("([^\n]*)\n") do
     ln = ln + 1
     if l:sub(-1) == "\r" then l = l:sub(1, -2) end
     if l:find("^%s*$") then
-      M.pfail("jsonl", "parseJsonLines: line " .. ln .. " is empty; JSON Lines has one value on each line")
+      M.pfail("jsonl", "parseJsonLines: line " .. ln .. " is empty; JSON Lines has one value on each line", ln)
     end
     local ok, v = pcall(JT.decode, l, MK)
     if not ok then
@@ -213,9 +215,15 @@ function SM.parseJson(s)
   local ok, v = pcall(JT.decode, s, MK)
   if not ok then
     if type(v) == "table" and v.pos then
-      local pre = s:sub(1, v.pos - 1)
-      local _, nl = pre:gsub("\n", "")
-      M.pfail("json", "parseJson: line " .. (nl + 1) .. ", column " .. (#pre - (pre:match(".*\n()") or 1) + 2) .. ": "
+      -- A compact export can be one very long line. Count line ends once,
+      -- without copying the prefix or searching for a last LF at every byte.
+      local line, start = 1, 1
+      while true do
+        local nl = s:find("\n", start, true)
+        if not nl or nl >= v.pos then break end
+        line, start = line + 1, nl + 1
+      end
+      M.pfail("json", "parseJson: line " .. line .. ", column " .. (v.pos - start + 1) .. ": "
         .. tostring(v.m))
     end
     fail("parseJson: " .. tostring(type(v) == "table" and v.m or v))
@@ -224,7 +232,7 @@ function SM.parseJson(s)
 end
 -- how many arguments each method takes, read from its definition in this file: a call with more is an error, not a
 -- quiet drop (Kotlin's add(i, x) once lost x). A method with ... takes any number; an alias takes its original's
--- CSV: RFC 4180, strict, the same at both levels. s.parseCsv(sep?) gives
+-- CSV: RFC 4180, strict. s.parseCsv(sep?) gives
 -- rows keyed by the header (strict like SQL rows: a misspelled column is an error), s.parseCsvRows(sep?) lists of
 -- fields; values stay text. l.toCsv(sep?) writes maps (header from the first) or lists, quoting where needed, LF ends.
 -- the separator is given as it is, ";", or by name, sep = ";" (spec/10)
@@ -238,10 +246,10 @@ local function csvsep(sep, what)
 end
 -- -> records (arrays of fields), the line each starts on; its failures are bad input (ParseFailure)
 local function csvrecords(s, sep, what)
-  local function fail(t) M.pfail("csv", t) end
   if s:sub(1, 3) == "\239\187\191" then s = s:sub(4) end
   -- a UTF-8 BOM (Excel)
-  local e = s:find("[\r\n]*$")
+  -- Locate the last non-line-end in one pass, even with a long run of blank lines inside a quoted field.
+  local e = s:match("^.*[^\r\n]()") or 1
   -- blank lines at the end are dropped (an export's), as the table readers do
   local tail = s:sub(e)
   if tail:find("\n.*\n") and not tail:gsub("\r\n", ""):find("\r") then s = s:sub(1, e - 1) .. "\n" end
@@ -251,6 +259,7 @@ local function csvrecords(s, sep, what)
   if n == 0 then return recs, at end
   local stop = "[" .. sep:gsub("%p", "%%%0") .. "\r\n]"
   local p, line, rec, recline, quoted = 1, 1, newlist(), 1, false
+  local function fail(t) M.pfail("csv", t, recline) end
   while true do
     local field
     if s:byte(p) == 34 then
@@ -259,7 +268,8 @@ local function csvrecords(s, sep, what)
       while true do
         local a = s:find('"', q, true)
         if not a then
-          fail(what .. ": the quoted field that starts on line " .. first .. " has no closing quote")
+          local prefix = first == recline and ": " or ": line " .. recline .. ": "
+          fail(what .. prefix .. "the quoted field that starts on line " .. first .. " has no closing quote")
         end
         buf[#buf + 1] = s:sub(q, a - 1)
         if s:byte(a + 1) == 34 then
@@ -276,14 +286,14 @@ local function csvrecords(s, sep, what)
       line = line + nl
       local c = s:sub(p, p)
       if c ~= sep and c ~= "\n" and c ~= "\r" and c ~= "" then
-        fail(what .. ": line " .. line .. ": text after a closing quote; a quote inside a quoted field is doubled: \"\"")
+        fail(what .. ": line " .. recline .. ": text after a closing quote; a quote inside a quoted field is doubled: \"\"")
       end
     else
       local a = s:find(stop, p) or n + 1
       field = s:sub(p, a - 1)
       p = a
       if field:find('"', 1, true) then
-        fail(what .. ": line " .. line .. ": a quote inside an unquoted field (" .. field
+        fail(what .. ": line " .. recline .. ": a quote inside an unquoted field (" .. field
           .. "); quote the field and double the quote: \"5\"\" disk\"")
       end
     end
@@ -294,7 +304,7 @@ local function csvrecords(s, sep, what)
       p = p + 1
     else
       if c == "\r" then
-        if s:byte(p + 1) ~= 10 then fail(what .. ": line " .. line .. ": a CR that is not followed by LF") end
+        if s:byte(p + 1) ~= 10 then fail(what .. ": line " .. recline .. ": a CR that is not followed by LF") end
         p = p + 2
       elseif c == "\n" then
         p = p + 1
@@ -326,11 +336,11 @@ function SM.parseCsv(s, sep)
   local seen = {}
   for j, name in ipairs(h) do
     if name == "" then
-      M.pfail("csv", "parseCsv: header column " .. j .. " has no name; for a file without a header use parseCsvRows()")
+      M.pfail("csv", "parseCsv: header column " .. j .. " has no name; for a file without a header use parseCsvRows()", 1)
     end
     if seen[name] then
       M.pfail("csv", "parseCsv: the header names '" .. name .. "' twice (columns " .. seen[name] .. " and " .. j
-        .. "); parseCsvRows() reads it by position")
+        .. "); parseCsvRows() reads it by position", 1)
     end
     seen[name] = j
   end
@@ -338,7 +348,7 @@ function SM.parseCsv(s, sep)
     local r = recs[i]
     if #r ~= #h then
       M.pfail("csv", "parseCsv: line " .. at[i] .. " has " .. #r .. " field" .. (#r == 1 and "" or "s")
-        .. ", the header " .. #h .. "")
+        .. ", the header " .. #h, at[i])
     end
     local m = newmap()
     for j, name in ipairs(h) do put(m, name, r[j]) end

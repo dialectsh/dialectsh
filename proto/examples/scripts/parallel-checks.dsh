@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: MIT
+// parallel jobs that print: a ping-like sweep with per-host results, failures collected
+val hosts = ["a", "b", "c", "d"]
+val results = hosts.mapAsync(limit = 2) { h ->
+  val r = run { sh -c 'sleep 0.1; [ $1 != c ] && echo up-$1 || exit 3' _ $h }.result()
+  [host: h, ok: r.status == 0, out: r.stdout.trim()]
+}
+for (r in results) println("${r.host}: ${if (r.ok) r.out else "DOWN"}")
+val failed = results.filter { !it.ok }.map { it.host }
+if (failed.isNotEmpty()) { eprintln("failed: ${failed.joinToString()}"); exit(1) }

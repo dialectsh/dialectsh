@@ -3,6 +3,8 @@
 // has gone is a write error (EPIPE), never SIGPIPE: awk's print | "cmd" then reports it and exits 2, as gawk does, and
 // only a write to the applet's standard output dies of the signal. MIT
 #include <errno.h>
+#include <fcntl.h>
+#include "vp.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <unistd.h>
@@ -36,3 +38,54 @@ FILE *vp_popw(int fd) {
   return fopencookie((void *)(intptr_t)fd, "w", io);
 }
 #endif
+
+// Both of the caller's ends stay internal until closed, even across subsequent commands.
+// The writer's cookie removes its descriptor in popw_c. The plain reader needs it here.
+int vp_coclose(FILE *stream) {
+  int fd = fileno(stream);
+  if (fd >= 0)
+    vp_delint(fd);
+  return vp_fclose(stream);
+}
+
+int vp_copipe(const char *cmd, FILE **reader, FILE **writer) {
+  int in[2], out[2], id = -1;
+  if (pipe2(in, O_CLOEXEC))
+    return -1;
+  if (pipe2(out, O_CLOEXEC)) {
+    int e = errno;
+    close(in[0]);
+    close(in[1]);
+    errno = e;
+    return -1;
+  }
+  vp_fflush(NULL);
+  vp_addint(in[1]);
+  vp_addint(out[0]);
+  FILE *r = vp_fdopen(out[0], "r");
+  FILE *w = r && vp_trackroom() ? vp_track(vp_popw(in[1])) : NULL;
+  if (w)
+    id = vp_shpipe(cmd, in[0], out[1]);
+  int e = errno;
+  close(in[0]);
+  close(out[1]);
+  if (id < 0) {
+    if (r)
+      vp_coclose(r);
+    else {
+      vp_delint(out[0]);
+      close(out[0]);
+    }
+    if (w)
+      vp_coclose(w);
+    else {
+      vp_delint(in[1]);
+      close(in[1]);
+    }
+    errno = e;
+    return -1;
+  }
+  *reader = r;
+  *writer = w;
+  return id;
+}

@@ -315,7 +315,7 @@ E
 # Where a seccomp filter refuses unshare(CLONE_FILES | CLONE_FS) (some container runners), strands run as processes:
 # the cases that test thread strands skip there, with the reason, rather than fail.
 printf '%s\n' 'local S=R.newstate() R.cur=S S.dialect="sh" R.eval(S,"(true)") print(vp.nounshare() and "processes" or "threads")' > strands.lua
-strands=$(env -u DSH_POLICY -u DSH_UNTRUSTED "${STRANDS_BIN:-$D}" --dialect lua strands.lua 2>&1)
+strands=$(env -u DSH_POLICY -u DSH_UNTRUSTED "$D" --dialect lua strands.lua 2>&1)
 # $$ in a block is the process's pid (a real child's $PPID), in its $( ) and ( ) too; $PPID is the process's parent
 if [ "$strands" = processes ]; then echo "skip sh-pid (unshare refused: a strand is a process, so a child's PPID is the strand's pid)"; else
 t sh-pid "same ppid/0" <<'E'

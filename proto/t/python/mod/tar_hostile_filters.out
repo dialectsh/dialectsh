@@ -1,0 +1,48 @@
+fully_trusted: 1: dotdot: no error: ESCAPED
+fully_trusted: 1: absolute: no error: ESCAPED
+fully_trusted: 1: through symlink: no error: ESCAPED
+fully_trusted: 1: absolute symlink: no error: ESCAPED
+fully_trusted: 1: symlink then file: no error: ESCAPED
+fully_trusted: 1: hard link: no error: ESCAPED
+fully_trusted: 1: chain: no error: ESCAPED
+fully_trusted: 1: long path: no error: ESCAPED
+fully_trusted: 0: dotdot: no error: ESCAPED
+fully_trusted: 0: absolute: no error: ESCAPED
+fully_trusted: 0: through symlink: no error: ESCAPED
+fully_trusted: 0: absolute symlink: no error: ESCAPED
+fully_trusted: 0: symlink then file: no error: ESCAPED
+fully_trusted: 0: hard link: no error: ESCAPED
+fully_trusted: 0: chain: no error: ESCAPED
+fully_trusted: 0: long path: no error: ESCAPED
+tar: 1: dotdot: OutsideDestinationError: contained
+tar: 1: absolute: no error: contained
+tar: 1: through symlink: OutsideDestinationError: contained
+tar: 1: absolute symlink: OutsideDestinationError: contained
+tar: 1: symlink then file: OutsideDestinationError: contained
+tar: 1: hard link: no error: ESCAPED
+tar: 1: chain: OutsideDestinationError: contained
+tar: 1: long path: OSError: contained
+tar: 0: dotdot: no error: contained
+tar: 0: absolute: no error: contained
+tar: 0: through symlink: no error: contained
+tar: 0: absolute symlink: no error: contained
+tar: 0: symlink then file: no error: contained
+tar: 0: hard link: no error: ESCAPED
+tar: 0: chain: no error: contained
+tar: 0: long path: no error: contained
+data: 1: dotdot: OutsideDestinationError: contained
+data: 1: absolute: no error: contained
+data: 1: through symlink: LinkOutsideDestinationError: contained
+data: 1: absolute symlink: AbsoluteLinkError: contained
+data: 1: symlink then file: LinkOutsideDestinationError: contained
+data: 1: hard link: LinkOutsideDestinationError: contained
+data: 1: chain: LinkOutsideDestinationError: contained
+data: 1: long path: OSError: contained
+data: 0: dotdot: no error: contained
+data: 0: absolute: no error: contained
+data: 0: through symlink: no error: contained
+data: 0: absolute symlink: no error: contained
+data: 0: symlink then file: no error: contained
+data: 0: hard link: no error: contained
+data: 0: chain: no error: contained
+data: 0: long path: no error: contained

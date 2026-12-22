@@ -59,15 +59,16 @@ struct dd_flag {
 };
 
 static const struct dd_flag dd_conv[] = TAGGED_ARRAY(DD_conv,
-  {"fsync"}, {"noerror"}, {"notrunc"}, {"sync"}, {"nocreat"}, // TODO sparse excl
+  {"fsync"}, {"noerror"}, {"notrunc"}, {"sync"}, {"nocreat"}, {"ucase"}, {"lcase"}, // TODO sparse excl
 );
 
+// (dialectsh: GNU's iflag=fullblock and oflag=sync, dsync)
 static const struct dd_flag dd_iflag[] = TAGGED_ARRAY(DD_iflag,
-  {"count_bytes"}, {"direct"}, {"skip_bytes"},
+  {"count_bytes"}, {"direct"}, {"skip_bytes"}, {"fullblock"},
 );
 
 static const struct dd_flag dd_oflag[] = TAGGED_ARRAY(DD_oflag,
-  {"append"}, {"direct"}, {"seek_bytes"},
+  {"append"}, {"direct"}, {"seek_bytes"}, {"sync"}, {"dsync"},
 );
 
 static void status()
@@ -79,11 +80,34 @@ static void status()
             TT.in_full, TT.in_part, TT.out_full, TT.out_part);
 
   if (TT.show_xfer) {
-    human_readable(toybuf, TT.bytes, HR_SPACE|HR_B);
-    fprintf(stderr, "%llu bytes (%s) copied, ", TT.bytes, toybuf);
-    bytes = (bytes>TT.bytes) ? bytes/now : TT.bytes/((now+999)/1000);
-    human_readable(toybuf, bytes, HR_SPACE|HR_B);
-    fprintf(stderr, "%llu.%03u s, %s/s\n", now/1000, (int)(now%1000), toybuf);
+    // (dialectsh: GNU's size words: none under 1000 bytes, then the SI size
+    // and from 1024 bytes the IEC one too, "1500 bytes (1.5 kB, 1.5 KiB)")
+    fprintf(stderr, "%llu bytes ", TT.bytes);
+    if (TT.bytes >= 1000) {
+      char *si = "kMGTPE", *v[2] = {toybuf, toybuf+64};
+      int k, b;
+
+      for (b = 0; b < 2; b++) {
+        double x = TT.bytes;
+
+        for (k = -1; x >= (b ? 1024 : 1000) && k < 5; k++) x /= b ? 1024 : 1000;
+        if (x < 9.95) sprintf(v[b], "%.1f %c%s", x, b ? toupper(si[k]) : si[k], b ? "iB" : "B");
+        else sprintf(v[b], "%.0f %c%s", x, b ? toupper(si[k]) : si[k], b ? "iB" : "B");
+      }
+      if (TT.bytes < 1024) fprintf(stderr, "(%s) ", v[0]);
+      else fprintf(stderr, "(%s, %s) ", v[0], v[1]);
+    }
+    fprintf(stderr, "copied, ");
+    // (the time as %g seconds and the rate in SI units from kB, as GNU)
+    {
+      double rate = TT.bytes*1000.0/now/1000;
+      int k = 0;
+
+      while (rate >= 1000 && k < 5) rate /= 1000, k++;
+      fprintf(stderr, "%g s, %.*f %cB/s\n", now/1000.0, rate < 100 ? 1 : 0, rate,
+        "kMGTPE"[k]);
+    }
+    (void)bytes;
   }
 }
 
@@ -130,7 +154,7 @@ static unsigned long long argxarg(char *arg, int cap, int *bytes)
     if (strchr(new, 'B')) {
       size_t n = strspn(new, "0123456789");
 
-      if (!n || strcmp(new+n, "B")) error_exit("bad %s", arg);
+      if (!n || strcmp(new+n, "B")) error_exit("invalid number: '%s'", arg);
       new[n] = 0;
       if (bytes) *bytes = 1;
     }
@@ -139,7 +163,7 @@ static unsigned long long argxarg(char *arg, int cap, int *bytes)
     else break;
   }
   if (warn) fprintf(stderr, "dd: warning: '0x' is a zero multiplier; use '00x' if that is intended\n");
-  if (s || ll<cap || ll>(cap ? LONG_MAX : LLONG_MAX)) error_exit("bad %s", arg);
+  if (s || ll<cap || ll>(cap ? LONG_MAX : LLONG_MAX)) error_exit("invalid number: '%s'", arg);
   free(arg);
 
   return ll;
@@ -186,6 +210,8 @@ void dd_main()
     else if (strstart(&arg, "status=")) {
       if (!strcmp(arg, "noxfer")) TT.show_xfer = 0;
       else if (!strcmp(arg, "none")) TT.show_xfer = TT.show_records = 0;
+      // (progress: the summary at the end, as GNU's for a short copy)
+      else if (!strcmp(arg, "progress"));
       else error_exit("unknown status '%s'", arg);
     } else if (strstart(&arg, "conv="))
       parse_flags("conv", arg, dd_conv, ARRAY_LEN(dd_conv), &conv);
@@ -223,12 +249,19 @@ void dd_main()
   if (conv & _DD_conv_nocreat) oflags &= ~O_CREAT;
   if (conv & _DD_conv_notrunc) trunc = 0;
   if (oflag & _DD_oflag_append) oflags |= O_APPEND;
+  if (oflag & _DD_oflag_sync) oflags |= O_SYNC;
+  if (oflag & _DD_oflag_dsync) oflags |= O_DSYNC;
   if (oname && (oflag & _DD_oflag_direct)) oflags |= O_DIRECT;
 
   iflags = O_RDONLY|WARN_ONLY; // WARN_ONLY means the opposite with openro()!
   if (iflag & _DD_iflag_direct) iflags |= O_DIRECT;
-  if (iname) ifd = openro(iname, iflags);
-  else iname = "stdin";
+  // (dialectsh: GNU's words, and no counts, for an input it cannot open)
+  if (iname) {
+    if (0>(ifd = strcmp(iname, "-") ? open(iname, iflags&~WARN_ONLY) : 0)) {
+      TT.show_xfer = TT.show_records = 0;
+      perror_exit("failed to open '%s'", iname);
+    }
+  } else iname = "stdin";
   // GNU dd truncates a named output on open when the seek covers
   // less than one output block. Leave inherited output untruncated.
   if (oname) ofd = xcreate(oname, oflags|(seek<obs ? trunc : 0), 0666);
@@ -335,7 +368,36 @@ void dd_main()
       memset(iov[0].iov_base, 0, iov[0].iov_len);
     }
     ii = iovwrap(buf, buflen, len, minof(count, ibs), iov);
-    len = readv(ifd, iov, ii);
+    // (iflag=fullblock: short reads are joined into whole input blocks)
+    if (iflag & _DD_iflag_fullblock) {
+      unsigned long long want = minof(count, ibs), got = 0, at = len;
+      long long r;
+
+      while (got < want) {
+        ii = iovwrap(buf, buflen, (at+got)%buflen, want-got, iov);
+        if ((r = readv(ifd, iov, ii)) < 1) {
+          if (r < 0 && errno == EINTR) continue;
+          if (!got) got = r;
+          break;
+        }
+        got += r;
+      }
+      len = got;
+      ii = iovwrap(buf, buflen, at, len > 0 ? len : 0, iov);
+    } else len = readv(ifd, iov, ii);
+    // (dialectsh: conv=ucase and conv=lcase, as GNU dd)
+    if (len>0 && (conv & (_DD_conv_ucase|_DD_conv_lcase))) {
+      size_t left = len, n, m;
+      int k;
+      char *c;
+
+      for (k = 0; k<ii && left; k++) {
+        n = minof(left, iov[k].iov_len);
+        for (c = iov[k].iov_base, m = 0; m < n; m++)
+          c[m] = (conv & _DD_conv_ucase) ? toupper((unsigned char)c[m]) : tolower((unsigned char)c[m]);
+        left -= n;
+      }
+    }
     if (len<1) {
       if (errno==EINTR) continue;
       if (!len) count = 0;

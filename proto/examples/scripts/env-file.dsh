@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT
+val envFile = """
+    # settings
+    DB_HOST=localhost
+    DB_PORT=5432
+    GREETING="hello world"
+    """
+val vars = envFile.lines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }
+  .associate { val (k, v) = it.split("=", limit = 2); [k, v.removeSurrounding("\"")] }
+println(vars)
+run { sh -c 'echo "$DB_HOST:$DB_PORT $GREETING"' }.env(vars)
+println("%,d".format(1234567), "%08.3f".format(3.14159), "%e".format(12345.678), "%10s|%-10s|".format("r", "l"))
+println("%.2f%%".format(12.345))

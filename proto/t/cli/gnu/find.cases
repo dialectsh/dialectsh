@@ -1,0 +1,173 @@
+#= find: The -delete action automatically turns on -depth, but -prune does nothing when -depth is in effect.  If you want to carry on anyway, just explicitly use the -depth option. => find: -prune has no effect with -delete, which implies -depth; add -depth to run it anyway
+#= find: invalid expression; I was expecting to find a ')' somewhere but did not see one. => find: missing ')'
+# SPDX-License-Identifier: MIT
+# find against GNU findutils 4.10 (t/cli/gnuref.py; "@" compares sorted lines)
+@find .
+@find sub
+@find . -name '*.txt'
+@find . -iname '*.txt'
+@find . -type d
+@find . -type l
+@find . -type f,l -name '*a*'
+@find . -type l -xtype f
+@find -L . -type l
+@find . -path './sub/*'
+@find . -ipath './SUB/*.TXT'
+@find . -path ./sub -prune -o -print
+@find . -name sub -prune -o -type f -name '*.txt' -print
+@find . -maxdepth 1 -type d
+@find . -mindepth 2
+@find . -mindepth 2 -maxdepth 2
+@find . -type f -maxdepth 1
+@find . -name a.txt -maxdepth 1
+@find sub emptydir empty -empty
+@find sub emptydir -empty -type d
+@find . -size 0 ! -type d
+@find . -size -2 ! -type d
+@find . -size +1k ! -type d
+@find . -size 1k ! -type d
+@find . -size 2k ! -type d
+@find . -size -1M ! -type d
+@find . -size +1M ! -type d
+@find . -size 1M ! -type d
+@find . -size 1025c ! -type d
+@find . -size +1023c -size -1026c
+@find . -size 3b ! -type d
+@find . -size 1w ! -type d
+@find . -size 1G ! -type d
+@find . -size 10x ! -type d
+@find . -perm 644 -type f
+@find . -perm -644 -type f
+@find . -perm /4000
+@find . -perm -u+x -type f
+@find . -perm /g+s
+@find . -perm u=rw
+@find . -perm /o+w
+@find . -perm 999
+@find . -newer b.txt
+@find . -newer future.txt
+@find . ! -newer b.txt -type f
+@find . -newermt '2005-01-01' -type f
+@find . -newermt '2005-01-01 00:00 UTC' ! -newermt 2050-01-01 -type f
+@find . -mtime +1000 -type f -name '*.txt'
+@find . -mtime -1
+@find . -mmin -5
+@find . -mtime 0
+@find . -daystart -mtime +5000 -name '[ab]*'
+@find . -anewer b.txt -name '*.txt'
+@find . -regex '.*/[ab]\.txt'
+@find . -regex '\./sub/.*'
+@find . -regex '.*\(c\|d\)\.txt'
+@find . -iregex '.*UPPER.*'
+@find . -regextype posix-extended -regex '.*/(c|d)\.txt'
+@find . -regextype egrep -regex '.*[0-9]{4}'
+@find . -regex 'a.txt'
+@find . -name '*.txt' -print0 | tr '\0' '\n'
+@find . -name '*.txt' -printf '%p %s %m %y\n'
+@find . -type f -name '*.txt' -printf '%f|%h|%P|%d|%D\n' | sed 's/|[0-9]*$/|DEV/'
+@find . -name a.txt -printf '%t|%TY-%Tm-%Td %TH:%TM:%TS|%T@|%Tk|%u|%g|%U|%n\n'
+@find . -name 'k*' -printf '%k %b %s\n'
+@find . -type l -printf '%p -> %l %Y\n'
+@find . -name a.txt -printf '%M %#m %04m %-10s| %10p|\n'
+@find . -name a.txt -printf 'tab\there\\nnew %% \101 \c ignored'
+find . -name a.txt -printf '%'
+find . -name a.txt -printf '%Q\n'
+find . -name a.txt -printf 'x\q\n'
+@find . -name a.txt -printf '%i\n' | grep -c '^[0-9][0-9]*$'
+@find . -name 'a.txt' -exec cat {} \;
+@find . -name '*.txt' -path './sub/*' -exec echo X {} \;
+@find . -name '*.txt' -exec echo {} + | tr ' ' '\n'
+@find sub -type f -exec echo pre-{}-post \;
+@find sub -type f -execdir echo {} \;
+@find sub -type f -execdir pwd \; | sed 's|.*/w/||'
+@find sub -type f -execdir echo {} + | tr ' ' '\n'
+find . -name a.txt -exec false \; ; echo rc=$?
+find . -name a.txt -exec false {} + ; echo rc=$?
+find . -name a.txt -exec ; echo rc=$?
+find . -name a.txt -exec echo {} x + ; echo rc=$?
+find sub -name c.txt -exec nosuchcmd {} \; 2>/dev/null; echo rc=$?
+find sub -name c.txt -exec nosuchcmd {} + 2>/dev/null; echo rc=$?
+# -ok asks in its own words
+~@find . -name a.txt -ok echo {} \; </dev/null
+find sub/deep -name '*.txt' -quit -print
+find sub/deep -name d.txt -print -quit
+find sub -name c.txt -delete; ls sub
+@find . -name 'sub' -delete; echo rc=$?
+find sub -depth -delete; echo rc=$?; test -e sub; echo $?
+find . -name emptydir -delete; test -e emptydir; echo rc=$?
+find . -name '*.txt' -prune -delete; echo rc=$?
+@find . -samefile a.txt
+@find . -samefile link
+@find -L . -samefile a.txt
+@find . -links 2 -type f
+@find . -links +1 -type f
+@find . -inum $(ls -i a.txt | cut -d' ' -f1)
+@find . -user $(id -un) -name a.txt
+@find . -group $(id -gn) -name b.txt
+@find . -nouser
+@find . -user nosuchuserxyz; echo rc=$?
+find . -group nosuchgroupxyz; echo rc=$?
+@find . -uid $(id -u) -name a.txt
+find noread; echo rc=$?
+find . -name hidden.txt; echo rc=$?
+@find . -type f -name '*.c' -o -name '*.sh'
+@find . \( -name '*.c' -o -name '*.sh' \) -print
+@find . -name '*.c' -a -print -o -print -false
+@find . ! -name '*.txt' -type f -name 'p*'
+@find . -not -type d -name 'k*'
+# not built in: the , operator, -fprint/-fprint0/-fprintf, -used, -fstype, --version
+~@find . -name a.txt , -name b.txt
+@find . -true -name 'x*'
+@find . -false
+find nosuch; echo rc=$?
+find nosuch . -maxdepth 0; echo rc=$?
+# an unknown predicate goes to the external find (or the fallback message)
+~find . -bogus; echo rc=$?
+find . -name; echo rc=$?
+find . -type q; echo rc=$?
+find . -maxdepth x; echo rc=$?
+find . -size 3q; echo rc=$?
+find . -mtime abc; echo rc=$?
+find . -newer nosuch; echo rc=$?
+find . \( -name a; echo rc=$?
+find . -name a \); echo rc=$?
+find -name a.txt
+find a.txt b.txt
+find a.txt/ ; echo rc=$?
+find ./sub/../a.txt
+find sub/ -name c.txt
+# the walk joins names with one slash
+~find sub// -name c.txt
+@find -H dirlink
+@find dirlink
+@find -L dirlink
+@find dirlink/
+@find . -lname 'a*'
+@find . -ilname 'A*'
+@find . -readable -name 'p*'
+@find . -writable -name 'p*'
+@find . -executable -type f
+@find . -depth -name 'sub*'
+@find . -wholename './sub/deep'
+@find . -name '[[:upper:]]*'
+@find . -name '\*'
+@find . -name '.*'
+@find . -name 'sp ace.txt' -print
+@find . -name 'nl*' -print | od -c | head -2
+@find . -name 'nl*'
+@find . -name 'nl*' -print0 | od -c | head -2
+@find . -name 'nl*' -printf '%p\n'
+@find . -name 'nl*' -ls | sed 's/^ *[0-9]*  *[0-9]* //'
+@find . -name a.txt -ls | sed 's/^ *[0-9]* *//'
+@find . -name link -ls | sed 's/^ *[0-9]* *//'
+~@find . -name a.txt -fprint ../out; cat ../out
+~@find . -maxdepth 1 -name '*.txt' -fprintf ../out '%f\n'; cat ../out
+~find --version | head -1
+find . -maxdepth 0 -printf '%p\n'
+~@find . -used -1
+@find . -newerma b.txt -type f -name 'a*'
+# birth time: GNU find on this system has none, ours reads the operand differently
+~@find . -newerBt 2000-01-01 -name 'a*'
+~@find . -fstype nosuchfs
+@find . -mount -maxdepth 1 -name a.txt
+@find . -xdev -maxdepth 1 -name a.txt

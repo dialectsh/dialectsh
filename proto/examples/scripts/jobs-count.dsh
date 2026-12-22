@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: MIT
+// Count nonblank lines in parallel. Keep the report in argument order.
+val counts = args.mapAsync(limit = 2) { path ->
+  val result = run { grep -c '[^[:space:]]' < $path }.result()
+  if (result.status > 1) throw "cannot read $path"
+  result.stdout.trim().toInt()
+}
+for (i in args.indices) println(args[i], counts[i])
+println("total", counts.sum())

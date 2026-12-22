@@ -18,6 +18,39 @@ return function(P,G,H)
       G[name].namespace[key]=abstract
     end
   end
+  G.Buffer.namespace.__buffer__.parameters = function(add)
+    add("self",0)
+    add("flags",0,nil,B.int)
+    return B.memoryview
+  end
+  local function abstractDefault(cls,key,fn)
+    local value=m(fn)
+    value.abstract=true
+    G[cls].namespace[key]=value
+  end
+  abstractDefault("Iterable","__iter__",function() return P.iterator(function() end) end)
+  abstractDefault("Iterator","__next__",function() P.fail("StopIteration") end)
+  abstractDefault("Sized","__len__",function() return 0 end)
+  abstractDefault("Container","__contains__",function() return false end)
+  abstractDefault("Generator","send",function() P.fail("StopIteration") end)
+  abstractDefault("Generator","throw",function(a,k)
+    local v=H.bind(a,k,{"self","typ","val","tb"})
+    if v.typ==nil then P.fail("TypeError") end
+    if v.tb~=nil and v.tb~=N and P.kind(v.tb)~="traceback" then P.fail("TypeError") end
+    local err=v.val~=nil and v.val~=N and v.val or v.typ
+    if P.exception_class(err) then err=P.call(err,{},{}) end
+    if v.tb~=nil and v.tb~=N then
+      err=method(err,"with_traceback",v.tb)
+    end
+    P.raise(err)
+  end)
+  G.Generator.namespace.close=m(function(a,k)
+    H.bind(a,k,{"self"})
+    local ok,err=pcall(method,a[1],"throw",B.GeneratorExit)
+    if ok then P.fail("RuntimeError","generator ignored GeneratorExit") end
+    if P.is_exception(err) and (P.matches(err,B.GeneratorExit) or P.matches(err,B.StopIteration)) then return N end
+    error(err,0)
+  end)
   G.Iterator.namespace.__iter__=m(function(a) return a[1] end)
   G.AsyncIterator.namespace.__aiter__=m(function(a) return a[1] end)
   G.Generator.namespace.__next__=m(function(a) return method(a[1],"send",N) end)

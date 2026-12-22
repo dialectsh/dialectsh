@@ -55,7 +55,14 @@ function M.install(P)
   end
 
   local function make(code, globals, name, defaults, closure, kwdefaults, builtins)
-    if kind(code) ~= "code" or not code.template or kind(P.payload(globals)) ~= "dict" then fail("TypeError") end
+    local function invalid(argument, expected, actual)
+      local got = actual == N and "None" or P.typeof(actual).name
+      fail("TypeError", "function() argument '" .. argument .. "' must be " .. expected .. ", not " .. got)
+    end
+    if code == nil or globals == nil then fail("TypeError") end
+    if kind(code) ~= "code" then invalid("code", "code", code) end
+    if kind(P.payload(globals)) ~= "dict" then invalid("globals", "dict", globals) end
+    if not code.template then fail("TypeError", "expected function code") end
     if name == N or name == nil then name = code.name end
     if type(P.payload(name)) ~= "string" then fail("TypeError") end
     if defaults == N then defaults = nil end
@@ -83,6 +90,15 @@ function M.install(P)
     return make(table.unpack(values, 1, 6))
   end)
   P.function_type.name = "function"
+  P.function_new = P.native(function(args, kw)
+    if args[1] ~= P.function_type then fail("TypeError", "expected function type") end
+    return P.call(P.function_type, table.move(args, 2, #args, 1, {}), kw)
+  end)
+
+  P.function_new.parameters = function(add)
+    add("args", 2)
+    add("kwargs", 4)
+  end
 
   function P.execute_body(code, globals, builtins, closure, mode)
     if not code.template then fail("TypeError", "expected executable code") end

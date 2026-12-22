@@ -59,6 +59,8 @@ static inline char *tbs_nl_langinfo(nl_item x) {
 #undef nl_langinfo
 #define nl_langinfo tbs_nl_langinfo
 locale_t vp_applet_locale(int mask, const char *name);
+// vp_pipew(1): this applet takes EPIPE as an error of its own (tee -p), a write to a closed pipe no longer ends it
+void vp_pipew(int d);
 static inline void (*tbs_signal(int s, void (*h)(int)))(int) {
   (void)s, (void)h;
   return SIG_DFL;
@@ -87,6 +89,9 @@ int vp_stat(const char*, struct stat*), vp_lstat(const char*, struct stat*), vp_
 ssize_t vp_readlink(const char*, char*, size_t), vp_readlinkat(int, const char*, char*, size_t);
 #define stat(...) vp_stat(__VA_ARGS__)
 #define lstat(...) vp_lstat(__VA_ARGS__)
+struct statx;
+int vp_statx(int, const char*, int, unsigned, struct statx*);
+#define statx(...) vp_statx(__VA_ARGS__)
 #define fstatat vp_fstatat
 #define access vp_access
 #define faccessat vp_faccessat
@@ -124,6 +129,7 @@ int vp_mkfifoat(int, const char*, mode_t);
 #define mkfifoat vp_mkfifoat
 // temporary files through vp_open, so a policy sees them; a name a utility removes or replaces is asked about first (vp_askreplace)
 int vp_mkstemp(char*), vp_askreplace(const char*), vp_askreplaceat(int, const char*);
+int vp_askcreate(const char*), vp_askchange(const char*), vp_askrenewat(int, const char*, int);
 // errno of a failed read of input by this utility so far (0: none), see vp_read
 int vp_rderror(void);
 #define mkstemp vp_mkstemp

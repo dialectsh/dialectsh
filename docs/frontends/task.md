@@ -99,7 +99,7 @@ to an empty string. Single quotes and a backslash before the dollar sign keep re
 14 case directories with 193 checks, written by this project, each run under go-task v3.55.0 (the official Linux
 amd64 release) and dialectsh-task. stdout, stderr, the exit status and the files left behind are compared; a few
 checks compare sorted output or the status only, where go-task runs dependencies at the same time. All 193 are
-identical. Measured on 2026-12-13 with the development build of the 0.1 code, on an openSUSE Tumbleweed host.
+identical, measured with the 0.1.2 release build against the recorded results of go-task.
 
 The command, from the harness directory: `TASK_REF=/path/to/task sh t/task/diff.sh -v`. The harness is not in this
 repository; it is in the compatibility repository, [dialectsh/dialectsh-tests](https://github.com/dialectsh/dialectsh-tests).

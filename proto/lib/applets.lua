@@ -110,6 +110,7 @@ awk        thread   gates promote asan cancel
 # with no promote.py case (system state, random or rarely used)
 toybox     child    gates
 :          child    gates
+bc         child    gates
 cal        child    gates
 count      child    gates
 dd         child    gates
@@ -117,11 +118,14 @@ df         child    gates
 diff       child    gates
 expr       child    gates promote
 factor     child    gates promote asan
+fallocate  child    gates
 fold       child    gates
 free       child    gates
 fstype     child    gates
 hexdump    child    gates
 logname    child    gates
+lsattr     child    gates
+man        child    gates
 mcookie    child    gates
 nohup      child    gates
 pgrep      child    gates
@@ -130,7 +134,9 @@ pkill      child    gates
 ps         child    gates
 pwdx       child    gates
 shred      child    gates
+taskset    child    gates
 time       child    gates
+top        child    gates
 uptime     child    gates
 uudecode   child    gates
 uuencode   child    gates
@@ -143,6 +149,7 @@ cpio       hostile  gates
 file       hostile  gates
 gunzip     hostile  gates
 patch      hostile  gates
+readelf    hostile  gates
 tar        hostile  gates
 xzcat      hostile  gates
 zcat       hostile  gates

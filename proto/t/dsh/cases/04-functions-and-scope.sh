@@ -115,6 +115,16 @@ val x = run {
   echo b
 }
 E
+# a '.' on the next line continues the block as a receiver, as on its own line: a block of several commands is E4
+# there, not Lua that cannot load (found by t/fuzz/frontends.sh)
+t block-many-nextline-dot "s:1:5: one pipeline here; several commands work only in a statement [E4]/2" <<'E'
+run { true; echo a }
+. j = 1
+E
+t block-nextline-dot "hi/0" <<'E'
+run { echo hi }
+  .lines().forEach { println(it) }
+E
 t block-brace-line "s:2:1: the '{' of a block stands on the line of its name [D14]/2" <<'E'
 val r = sql(sqlite.memory())
 { select 1 }
@@ -370,9 +380,9 @@ t msg-stack-caught "s:1: too many nested calls (stack overflow); does a function
 fun f(n) = f(n + 1)
 try { f(1) } catch (e) { println(e) }
 E
-# the same scripts and more, at levels 2 and 3: none of these words may show
+# the same scripts and more, trusted and untrusted: none of these words may show
 words() { : > words.out; rm -rf w && mkdir w && awk -v RS=@ 'NF { f = sprintf("w/%03d.dsh", ++n); sub(/^\n/, ""); printf "%s\n", $0 > f; close(f) }'
-  for f in w/*.dsh; do for u in "" 3; do DSH_UNTRUSTED=$u timeout 15 "$D" "$f" </dev/null >> words.out 2>&1; done; done
+  for f in w/*.dsh; do for u in "" 2; do DSH_UNTRUSTED=$u timeout 15 "$D" "$f" </dev/null >> words.out 2>&1; done; done
   [ "$(ls w | wc -l)" -ge 26 ] && [ "$(grep -c . words.out)" -ge 52 ] || { echo "BAD msg-words: too few scripts ran"; bad=1; return; }
   if grep -n -E "nil|sh\.[a-z]|local '|upvalue '|global '|field '|\.lua:|table|attempt to|:(input|env|allow|timeout|start)" words.out; then
   echo "BAD msg-words"; bad=1
@@ -474,8 +484,8 @@ t maybe-assign "s:2:9: \${x?} is for arguments; an assignment always has a value
 val x = "v"
 run { A=${x?} true }
 E
-# a thrown string is the script's own text, at both levels: never read as a Lua error
-for u in "" 3; do printf 'throw "stack overflow"\n' > th.dsh; got=$(DSH_UNTRUSTED=$u timeout 15 "$D" th.dsh </dev/null 2>&1 | sed 's,[^ ]*th\.dsh:,th:,')
+# a thrown string is the script's own text, trusted and untrusted: never read as a Lua error
+for u in "" 2; do printf 'throw "stack overflow"\n' > th.dsh; got=$(DSH_UNTRUSTED=$u timeout 15 "$D" th.dsh </dev/null 2>&1 | sed 's,[^ ]*th\.dsh:,th:,')
   if [ "$got" = "th:1: stack overflow" ]; then echo "ok msg-thrown-kept$u"; else echo "BAD msg-thrown-kept$u: got '$got'"; bad=1; fi; done
 
 # arity of declared funs and data classes

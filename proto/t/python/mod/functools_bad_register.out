@@ -1,0 +1,3 @@
+Invalid annotation for 'x'. int | list[int] not all arguments are classes.
+Invalid first argument to `register()`: 3. Use either `@register(some_class)` or plain `@register` on an annotated function.
+default

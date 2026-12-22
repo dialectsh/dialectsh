@@ -12,8 +12,7 @@
 #   min TARGET FILE   minimise a crashing input of TARGET into FILE.min
 # TARGETS: zlib zstd pcre2 sqlite http (the libraries, driven through dialectsh's own modules or options) and tar
 # cpio bzcat xzcat awk (the C utilities, linked from a V=-fuzz build of dialectsh: build-fuzz/), and dialectsh's
-# own C: usand (core/mod_usand.c, level-3 Lua's bridge, with t/usand's stub runtime), pmatch (core/pmatch.c), tz
-# (core/tz.c) and regex (third_party/freebsd-regex as core/rxport.h adapts it). Default: all.
+# own C: pmatch (core/pmatch.c), tz (core/tz.c) and regex (third_party/freebsd-regex as core/rxport.h adapts it). Default: all.
 # The compiler: gcc (FUZZ_CC) with t/fuzz/driver.c, or clang, which makes libFuzzer targets (-fsanitize=fuzzer);
 # without a compiler or ASan every target prints "skip". The utilities and awk run inside bwrap (read-only root,
 # private /tmp, no network, own pid namespace) and cannot execve; without bwrap they are skipped unless
@@ -28,7 +27,7 @@ mode=fuzz
 case $1 in
   fuzz|replay|build|min) mode=$1; shift;;
 esac
-ALL="zlib zstd pcre2 sqlite http tar cpio bzcat xzcat awk usand pmatch tz regex"
+ALL="zlib zstd pcre2 sqlite http tar cpio bzcat xzcat awk pmatch tz regex"
 TG=${*:-$ALL}
 [ $mode = min ] && TG=$1
 { ulimit -u 9000 || ulimit -p 9000; } 2>/dev/null
@@ -122,7 +121,7 @@ has() {
   esac
   return 1
 }
-lib() { has zlib || has zstd || has pcre2 || has sqlite || has usand; }
+lib() { has zlib || has zstd || has pcre2 || has sqlite; }
 # the libraries and dialectsh's own C that the library and module harnesses link
 build_libs() {
   if lib; then
@@ -186,11 +185,6 @@ build_harnesses() {
   for t in zlib zstd pcre2 sqlite; do
     has $t && cc $O/fuzz_$t.o $F/fuzz_$t.c $SAN $COV -Wall -I$LS -I$F
   done
-  if has usand; then
-    cc $O/mod_usand.o core/mod_usand.c $SAN $COV -w -I$LS
-    cc $O/usand_stub.o t/usand/stub.c $SAN -w -DUSAND_ASAN -I$LS -Icore
-    cc $O/fuzz_usand.o $F/fuzz_usand.c $SAN $COV -Wall -I$LS -I$F
-  fi
   has pmatch && {
     cc $O/pmatch.o core/pmatch.c $SAN $COV -Wall
     cc $O/pmatch_cc.o core/pmatch_cc.c $SAN $COV -Wall
@@ -227,7 +221,6 @@ link_libs() {
   has zstd && { lk ${L}zstd $O/fuzz_zstd.o $O/fz_lua.o $O/acct.o $O/mod_zstd.o $O/zs/*.o $O/lua/*.o || return 1; }
   has pcre2 && { lk ${L}pcre2 $O/fuzz_pcre2.o $O/fz_lua.o $O/acct.o $O/mod_pcre.o $O/pcre/*.o $O/lua/*.o ||
     return 1; }
-  has usand && { lk ${L}usand $O/fuzz_usand.o $O/mod_usand.o $O/usand_stub.o $O/acct.o $O/lua/*.o || return 1; }
   has pmatch && { lk ${L}pmatch $O/fuzz_pmatch.o $O/pmatch.o $O/pmatch_cc.o || return 1; }
   has regex && { lk ${L}regex $O/fuzz_regex.o $O/rx/*.o || return 1; }
   has tz && { lk ${L}tz $O/fuzz_tz.o || return 1; }
@@ -314,7 +307,6 @@ build || {
 tlim() {
   case $1 in
     pcre2) echo 40;;
-    usand) echo 20;;
     pmatch) echo 2;;
     *) echo 10;;
   esac
@@ -322,7 +314,7 @@ tlim() {
 maxlen() {
   case $1 in
     pcre2|pmatch|regex) echo 2048;;
-    sqlite|awk|usand) echo 4096;;
+    sqlite|awk) echo 4096;;
     *) echo 65536;;
   esac
 }

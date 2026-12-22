@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: MIT
+// Total a semicolon-delimited export by region without rounding each item.
+val rows = File(args[0]).readText().parseCsv(sep = ";")
+val totals = rows.groupBy { it.region }.map { region, orders ->
+  val total = orders.sumOf { it.qty.toInt() * it.price.toRational() }
+  [region: region, orders: orders.size, total: total.decimal(2)]
+}
+print(totals.toCsv())

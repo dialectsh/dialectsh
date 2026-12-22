@@ -112,17 +112,28 @@ static int libat(const char *nm) {
   }
   return -1;
 }
-// whether a name is a directory: some file's name is it, a / and more
+// whether a name is a directory: some file's name is it, a / and more. The names are in byte order, so those that
+// start with it and a / are together, from the first name not below that prefix: a binary search, not a walk over
+// every name (each in its own chunk: a walk touches every page of the library, and a name looked up that is not
+// there, as cmd/NAME.lua for each command, is a walk)
 static int libisdir(const char *nm) {
   size_t l = strlen(nm);
   if (!l)
     return 1;
-  for (unsigned i = 0; i < dsh_libcount; i++) {
-    const char *q = LIBNAME(i);
-    if (dsh_libindex[i].nlen > l && q[l] == '/' && !memcmp(q, nm, l))
-      return 1;
+  char k[PATH_MAX + 1];
+  if (l + 1 >= sizeof k)
+    return 0;
+  memcpy(k, nm, l);
+  k[l] = '/';
+  unsigned a = 0, b = dsh_libcount;
+  while (a < b) {
+    unsigned m = a + (b - a) / 2;
+    if (libcmp(k, l + 1, m) > 0)
+      a = m + 1;
+    else
+      b = m;
   }
-  return 0;
+  return a < dsh_libcount && dsh_libindex[a].nlen > l && !memcmp(LIBNAME(a), k, l + 1);
 }
 // the index entry of a library file, or -1 and errno as the file system would set it
 static int libfind(const char *p) {
@@ -234,12 +245,50 @@ static int libpath(const char *p, char *f, size_t cap) {
 // a library file's bytes: *own is what to free (0 for a file stored as it is); 0 and errno when there is none. An
 // embedded file is decompressed into a buffer of its own on each read, with a context of its own, so the helper
 // threads may read at the same time
+#if DSH_RELEASE
+static const char *libbytes(int i, size_t *n, char **own);
+#endif
 const char *vp_libget(const char *p, size_t *n, char **own) {
   *own = 0;
 #if DSH_RELEASE
   int i = libfind(p);
   if (i < 0)
     return 0;
+  return libbytes(i, n, own);
+#else
+  // (vp_slurp refuses what is not a regular file: here, a directory)
+  char f[PATH_MAX];
+  if (libpath(p, f, sizeof f))
+    return 0;
+  char *b = vp_slurp(f, n);
+  if (!b && errno == EINVAL)
+    errno = EISDIR;
+  *own = b;
+  return b;
+#endif
+}
+// the bytecode core/mkembed.lua made of a library file (release builds), for any spelling of its path below LIBROOT
+// (rt/../pure/x.lua is pure/x.lua); it is named by the file's own name, which vp_libcompile changes to the chunk name
+// asked for. 0 when there is none (a development build; a path outside the library)
+const char *vp_libgetbc(const char *p, size_t *n, char **own) {
+  *own = 0;
+#if DSH_RELEASE
+  char nm[PATH_MAX], bn[PATH_MAX + 8];
+  int dir;
+  size_t k = strlen(LIBROOT);
+  if (strncmp(p, LIBROOT "/", k + 1) || libname(p, nm, sizeof nm, &dir) || dir)
+    return 0;
+  snprintf(bn, sizeof bn, "\001bc/%s", nm);
+  int i = libat(bn);
+  return i < 0 ? 0 : libbytes(i, n, own);
+#else
+  (void)p;
+  (void)n;
+  return 0;
+#endif
+}
+#if DSH_RELEASE
+static const char *libbytes(int i, size_t *n, char **own) {
   const struct dsh_libent *e = &dsh_libindex[i];
   *n = e->len;
   // stored in one chunk: read in place
@@ -258,18 +307,8 @@ const char *vp_libget(const char *p, size_t *n, char **own) {
   }
   *own = b;
   return b;
-#else
-  // (vp_slurp refuses what is not a regular file: here, a directory)
-  char f[PATH_MAX];
-  if (libpath(p, f, sizeof f))
-    return 0;
-  char *b = vp_slurp(f, n);
-  if (!b && errno == EINVAL)
-    errno = EISDIR;
-  *own = b;
-  return b;
-#endif
 }
+#endif
 // whether a library file is there, without reading it
 int vp_libhas(const char *p) {
 #if DSH_RELEASE
@@ -334,21 +373,155 @@ int vpl_libread(lua_State *L) {
   free(own);
   return 1;
 }
+// a library file compiled onto L's stack under chunk name cn: its bytecode when the build has it (vp_libgetbc) in
+// this Lua's format (one that is not, as from a cross build's host Lua, is left), else its text. A Lua status, the
+// message pushed on failure; LUA_ERRFILE (nothing pushed, errno set) when there is no such file
+// The chunk name of a dump is its main function's source, the first thing after Lua 5.4's header and the count of
+// upvalues: a size (7 bits a byte, the last byte marked by its top bit; the length plus 1) and the bytes. The
+// functions inside have none of their own (the same source as their parent). bcname: where that string is in s (its
+// bytes from *at, *len of them, the dump going on at *end); 0 when s is too short or not of that shape
+#define BCHEAD (sizeof LUA_SIGNATURE - 1 + 2 + 6 + 3 + sizeof(lua_Integer) + sizeof(lua_Number) + 1)
+static int bcname(const char *s, size_t n, size_t *at, size_t *len, size_t *end) {
+  size_t x = 0, i = BCHEAD;
+  for (;;) {
+    if (i >= n || x >> (8 * sizeof x - 8))
+      return 0;
+    unsigned char b = (unsigned char)s[i++];
+    x = x << 7 | (b & 0x7f);
+    if (b & 0x80)
+      break;
+  }
+  if (!x || x - 1 > n - i)
+    return 0;
+  *at = i;
+  *len = x - 1;
+  *end = i + x - 1;
+  return 1;
+}
+// the dump s under chunk name cn: s itself when that is its name already, else a copy with the name changed (*own,
+// to free); 0 when it is not a dump of that shape or there is no memory (the text is compiled instead)
+static const char *bcrename(const char *s, size_t *n, const char *cn, char **own) {
+  size_t at, len, end, cl = strlen(cn);
+  if (!bcname(s, *n, &at, &len, &end))
+    return 0;
+  if (len == cl && !memcmp(s + at, cn, cl))
+    return s;
+  unsigned char sz[16];
+  int k = 0;
+  for (size_t x = cl + 1; k == 0 || x; x >>= 7)
+    sz[k++] = x & 0x7f;
+  sz[0] |= 0x80;
+  size_t m = BCHEAD + k + cl + (*n - end);
+  char *b = malloc(m), *q = b;
+  if (!b)
+    return 0;
+  memcpy(q, s, BCHEAD);
+  q += BCHEAD;
+  while (k)
+    *q++ = (char)sz[--k];
+  memcpy(q, cn, cl);
+  q += cl;
+  memcpy(q, s + end, *n - end);
+  *own = b;
+  *n = m;
+  return b;
+}
+int vp_libcompile(lua_State *L, const char *p, const char *cn) {
+  size_t n;
+  char *own;
+  const char *s = vp_libgetbc(p, &n, &own);
+  char *ren = 0;
+  if (s && !bcrename(s, &n, cn, &ren)) {
+    free(own);
+    s = 0;
+  }
+  if (s) {
+    int r = luaL_loadbufferx(L, ren ? ren : s, n, cn, "b");
+    free(ren);
+    free(own);
+    if (r == LUA_OK || r == LUA_ERRMEM)
+      return r;
+    lua_pop(L, 1);
+  }
+  s = vp_libget(p, &n, &own);
+  if (!s)
+    return LUA_ERRFILE;
+  int r = luaL_loadbufferx(L, s, n, cn, "t");
+  free(own);
+  return r;
+}
+#if DSH_RELEASE
+typedef struct {
+  char b[BCHEAD];
+  size_t n;
+} Bchead;
+static int bchead(lua_State *L, const void *p, size_t n, void *u) {
+  (void)L;
+  Bchead *h = u;
+  size_t k = n < BCHEAD - h->n ? n : BCHEAD - h->n;
+  memcpy(h->b + h->n, p, k);
+  h->n += k;
+  return 0;
+}
+#endif
+// the bytecode of library file p as it is, for the boot state (core/vp.c loadboot): a malloc'd copy of a release
+// build's, *n its length, when it is in this Lua's format (the header of a dump made here, as luaL_loadbufferx checks
+// it) and named cn already; else 0 (the file is compiled, then dumped)
+char *vp_libbootbc(const char *p, const char *cn, size_t *n) {
+#if DSH_RELEASE
+  char *own;
+  const char *s = vp_libgetbc(p, n, &own);
+  size_t at, len, end;
+  if (!s || !bcname(s, *n, &at, &len, &end) || len != strlen(cn) || memcmp(s + at, cn, len)) {
+    free(own);
+    return 0;
+  }
+  Bchead h = {{0}, 0};
+  lua_State *T = luaL_newstate();
+  int same = T && luaL_loadstring(T, "") == LUA_OK && lua_dump(T, bchead, &h, 1) == 0 && h.n == BCHEAD &&
+             !memcmp(h.b, s, BCHEAD - 1);
+  if (T)
+    lua_close(T);
+  if (same && !own && (own = malloc(*n)))
+    memcpy(own, s, *n);
+  else if (!same) {
+    free(own);
+    own = 0;
+  }
+  return own;
+#else
+  (void)p;
+  (void)cn;
+  (void)n;
+  return 0;
+#endif
+}
+// vp.libdigest(path) -> the XXH64 of a release build's bytecode of a library file (16 hex digits), or nil (a
+// development build, or no such file): what the compile cache keys a compiler by, without dumping what was loaded
+unsigned long long ZSTD_XXH64(const void *, size_t, unsigned long long);
+int vpl_libdigest(lua_State *L) {
+  const char *p = ckstr(L, 1);
+  size_t n;
+  char *own;
+  const char *s = vp_libgetbc(p, &n, &own);
+  if (!s) {
+    lua_pushnil(L);
+    return 1;
+  }
+  char hex[17];
+  snprintf(hex, sizeof hex, "%016llx", ZSTD_XXH64(s, n, 0));
+  free(own);
+  lua_pushstring(L, hex);
+  return 1;
+}
 // vp.libload(path [, env]) -> what loadfile(path, "t", env) gives, for a library file
 int vpl_libload(lua_State *L) {
   const char *p = ckstr(L, 1);
   int env = !lua_isnoneornil(L, 2);
-  Libheld *h = libhold(L);
   const char *cn = lua_pushfstring(L, "@%s", p);
-  size_t n;
-  char *own;
-  const char *s = vp_libget(p, &n, &own);
-  h->p = own;
-  if (!s)
+  int r = vp_libcompile(L, p, cn);
+  if (r == LUA_ERRFILE)
     return libfail(L, p);
-  int r = luaL_loadbufferx(L, s, n, cn, "t");
-  h->p = 0;
-  free(own);
   if (r != LUA_OK) {
     luaL_pushfail(L);
     lua_insert(L, -2);
@@ -381,6 +554,9 @@ int vpl_liblist(lua_State *L) {
   for (unsigned i = 0; i < dsh_libcount; i++) {
     const char *q = LIBNAME(i);
     size_t ql = dsh_libindex[i].nlen;
+    // (the bytecode of the files, mkembed.lua's \1bc/ names, is no directory of the library)
+    if (q[0] == '\001')
+      continue;
     if (l && (ql <= l + 1 || memcmp(q, nm, l) || q[l] != '/'))
       continue;
     if (l) {

@@ -10,11 +10,14 @@ function M.install(P)
   local methods = {list = {}, tuple = {}, dict = {}, set = {}, string = {}, slice = {}, range = {}, int = {}}
 
   P.direct_methods = {[0]={}, {}, {}, {}}
+  P.positional_only = {}
   function P.fixed_method(minimum, maximum, body)
-    return function(obj, args, kw)
+    local function method(obj, args, kw)
       if #args < minimum or #args > maximum or #kw ~= 0 then fail("TypeError") end
       return body(obj, table.unpack(args))
     end
+    P.positional_only[method] = true
+    return method
   end
 
   P.MAX_OUTPUT_BYTES = 0x7fffffff
@@ -313,7 +316,12 @@ function M.install(P)
     if I.isint(obj) or type(obj) == "boolean" then group = methods.int end
     local method = group and group[name]
     if method then
-      return P.native(function(args, kw) return method(obj, args, kw) end)
+      return P.native(function(args, kw)
+        if #kw > 0 and P.positional_only[method] then
+          fail("TypeError", P.typeof(obj).name .. "." .. name .. "() takes no keyword arguments")
+        end
+        return method(obj, args, kw)
+      end)
     end
   end
 end

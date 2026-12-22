@@ -124,12 +124,7 @@ function M.init(P, G)
     local bytes=H.method(P.import_module("os",0),"urandom",6)
     return string.unpack(">I6",P.buffer(bytes)) | (1<<40)
   end)
-  local node
-  G.getnode=P.native(function(a,k)
-    checkPositional(P, a, k, 0)
-    node=node or H.call(G._random_getnode)
-    return node
-  end)
+  R.need("python/uuid_node")(P,G,H)
   for version,alg in pairs({[3]="md5",[5]="sha1"}) do
     G["uuid"..version]=P.native(function(a,k)
       local v=P.bind_slots(a,k,2,{namespace=1,name=2})

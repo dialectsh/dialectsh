@@ -91,26 +91,11 @@ return function(P,T)
     end)
   end
   check("CountEqual","first second",2,function(o)
-    local counts={}
-    for i,seq in ipairs({o.first,o.second}) do
-      for x in P.iter(seq) do
-        local row
-        for _,r in ipairs(counts) do
-          if P.truth(P.eq(r.value,x)) then
-            row=r
-            break
-          end
-        end
-        if not row then
-          row={0,0,value=x}
-          counts[#counts+1]=row
-        end
-        row[i]=row[i]+1
-      end
-    end
+    local util=P.import_module("unittest.util",0)
+    local rows=H.method(util,"_count_diff_all_purpose",o.first,o.second)
     local lines={}
-    for _,r in ipairs(counts) do
-      if r[1]~=r[2] then lines[#lines+1]=("First has %d, Second has %d:  %s"):format(r[1],r[2],P.repr(r.value)) end
+    for row in P.iter(rows) do
+      lines[#lines+1]=("First has %d, Second has %d:  %s"):format(P.get(row,0),P.get(row,1),P.repr(P.get(row,2)))
     end
     if #lines>0 then return "Element counts were not equal:\n"..table.concat(lines,"\n") end
   end)
@@ -121,24 +106,46 @@ return function(P,T)
     o.self.equality[o.typeobj]=o["function"]
     return N
   end)
-  local function equality(o,x,y,kind)
+  local summary=R.need("python/unittest_diff")
+  T._diffThreshold=65536
+  T._baseAssertEqual=m(function(a,k)
+    local o=bind_named(a,k,"self first second msg",3)
+    if not P.truth(P.eq(o.first,o.second)) then
+      fail(o.self,summary(P,o.first,o.second),o.msg)
+    end
+    return N
+  end)
+  T._truncateMessage=m(function(a,k)
+    local o=bind_named(a,k,"self message diff",3)
+    local max=P.attr(o.self,"maxDiff")
+    local size=P.length(o.diff)
+    if max~=N and size>max then
+      return o.message.."\nDiff is "..size.." characters long. Set self.maxDiff to None to see it."
+    end
+    return o.message..o.diff
+  end)
+  local function equality(o,x,y,kind,sequence,reason)
     if kind and (not H.call(B.isinstance,x,kind) or not H.call(B.isinstance,y,kind)) then return "Expected two "..kind.name.." objects" end
-    if P.truth(P.eq(x,y)) then return end
-    local text=P.repr(x).." != "..P.repr(y)
+    if not reason and P.truth(P.eq(x,y)) then return end
+    local text=reason or summary(P,x,y)
     local diff
-    if type(x)=="string" and type(y)=="string" and (x:find("\n") or y:find("\n")) then
+    if not sequence and type(x)=="string" and type(y)=="string" then
+      local limit=P.attr(o.self,"_diffThreshold")
+      if P.length(x)>limit or P.length(y)>limit then return text end
+      if x:sub(-1)~="\n" or y:sub(-1)~="\n" then
+        if x~="" then x=x.."\n" end
+        if y~="" then y=y.."\n" end
+      end
       local lines=H.method(P.import_module("difflib",0),"ndiff",H.method(x,"splitlines",true),H.method(y,"splitlines",true))
       diff="\n"..table.concat(H.array(lines))
-    elseif H.call(B.isinstance,x,B.dict) and H.call(B.isinstance,y,B.dict) then
+    elseif sequence or H.call(B.isinstance,x,B.dict) and H.call(B.isinstance,y,B.dict) then
       local pretty=P.import_module("pprint",0)
       local left=H.method(H.method(pretty,"pformat",x),"splitlines")
       local right=H.method(H.method(pretty,"pformat",y),"splitlines")
       diff="\n"..table.concat(H.array(H.method(P.import_module("difflib",0),"ndiff",left,right)),"\n")
     end
     if not diff then return text end
-    local max=P.attr(o.self,"maxDiff")
-    if max~=N and #diff>max then diff="\nDiff is "..#diff.." characters long. Set self.maxDiff to None to see it." end
-    return text..diff
+    return H.method(o.self,"_truncateMessage",text,diff)
   end
   for name,params in pairs({Equal="first second",MultiLineEqual="first second",DictEqual="d1 d2",SetEqual="set1 set2",
       ListEqual="list1 list2",TupleEqual="tuple1 tuple2"}) do
@@ -173,7 +180,16 @@ return function(P,T)
     local o=bind_named(a,k,"self seq1 seq2 msg seq_type",3)
     local kind=o.seq_type
     if kind==N then kind=nil end
-    local text=equality(o,o.seq1,o.seq2,kind)
+    for i,seq in ipairs({o.seq1,o.seq2}) do
+      local ok,err=pcall(H.call,B.len,seq)
+      if not ok then
+        if not P.matches(err,B.TypeError) then error(err,0) end
+        local which=i==1 and "First" or "Second"
+        local reason=which.." sequence has no length.    Non-sequence?"
+        fail(o.self,equality(o,o.seq1,o.seq2,kind,true,reason),o.msg)
+      end
+    end
+    local text=equality(o,o.seq1,o.seq2,kind,true)
     if text and (kind or not P.truth(P.eq(H.call(B.list,o.seq1),H.call(B.list,o.seq2)))) then fail(o.self,text,o.msg) end
     return N
   end)
@@ -183,7 +199,12 @@ return function(P,T)
       local w=P.import_module("warnings",0)
       s.capture=P.call(P.attr(w,"catch_warnings"),{},{{"record",true}})
       s.log=H.method(s.capture,"__enter__")
-      H.method(w,"simplefilter","always")
+      local function filter(cls)
+        if P.kind(cls)=="tuple" then
+          for item in P.iter(cls) do filter(item) end
+        else H.method(w,"simplefilter","always",cls) end
+      end
+      filter(s.expected)
     end
     return s
   end
@@ -200,12 +221,14 @@ return function(P,T)
         local e=P.attr(item,"message")
         if P.matches(e,s.expected) then
           first=first or e
+          if s.negative then fail(s.test,P.attr(P.typeof(e),"__name__").." triggered",s.msg) end
           if matches(e) then
             s.attrs.warning,s.attrs.filename,s.attrs.lineno=e,P.attr(item,"filename"),P.attr(item,"lineno")
             return false
           end
         end
       end
+      if s.negative then return false end
     elseif err~=N then
       if not P.is_exception(err) or not P.matches(err,s.expected) then return false end
       if matches(err) then
@@ -219,6 +242,11 @@ return function(P,T)
     fail(s.test,(name==N and P.repr(s.expected) or name).." not "..(s.warn and "triggered" or "raised")..(s.by or ""),s.msg)
   end
   ctx.namespace.__exit__=m(function(a) return finish(a[1],a[3]) end)
+  T._assertNotWarns=m(function(a,k)
+    local s=P.call(T.assertWarns,a,k)
+    s.negative=true
+    return s
+  end)
   for _,warn in ipairs({false,true}) do
     for _,regex in ipairs({false,true}) do
       T["assert"..(warn and "Warns" or "Raises")..(regex and "Regex" or "")]=m(function(a,k)
@@ -250,7 +278,7 @@ return function(P,T)
         end
         local fn=a[pos]
         local name=H.get(fn,"__name__")
-        s.by=" by "..(name==N and P.show(fn) or name)
+        s.by=" by "..(type(name)=="string" and name or P.show(fn))
         enter(s)
         local ok,err=pcall(P.call,fn,{table.unpack(a,pos+1)},k)
         if ok then err=N end

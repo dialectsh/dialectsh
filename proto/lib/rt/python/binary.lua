@@ -17,7 +17,8 @@ return function(P,fail)
       if c=="c" then return P.bytes(raw:sub(pos,pos)) end
       if c=="?" then return raw:byte(pos)~=0 end
       local n=string.unpack(fmt,raw,pos)
-      if c=="e" then return P.unpack_f16(n) end
+      if c=="e" then n=P.unpack_f16(n) end
+      if n~=n then return P.read_float(n) end
       if n<0 and not signed then return I.add(limit,n) end
       return n
     end
@@ -36,7 +37,7 @@ return function(P,fail)
           if math.abs(n)>=65520 and math.abs(n)<math.huge then P.fail("OverflowError","float too large to pack with e format") end
           n=P.pack_f16(n)
         end
-        local data=string.pack(fmt,n)
+        local data=string.pack(fmt,P.write_float(n))
         if c=="f" and not native and math.abs(n)<math.huge and math.abs((string.unpack(fmt,data)))==math.huge then
           P.fail("OverflowError","float too large to pack with f format")
         end

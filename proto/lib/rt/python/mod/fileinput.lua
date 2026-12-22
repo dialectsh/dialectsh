@@ -54,7 +54,7 @@ function M.init(P, G)
     P.fill_keywords(o,k,function(key)
       if (" files inplace backup mode encoding errors openhook "):find(" "..key.." ",1,true) then return key end
     end)
-    f.attrs._file=N
+    P.write_attribute(f,"_file",N)
     f.edit=P.truth(H.optional(o.inplace,false))
     f.mode=H.optional(o.mode,"r")
     if f.mode~="r" and f.mode~="rb" then P.fail("ValueError","FileInput opening mode must be 'r' or 'rb'") end
@@ -86,7 +86,7 @@ function M.init(P, G)
     end
     if f.stream and not f.stdin then H.method(f.stream,"close") end
     f.stream,f.stdin=nil,false
-    f.attrs._file=N
+    P.write_attribute(f,"_file",N)
     if f.backup and not f.keep then
       local ok,e=pcall(H.method,os,"unlink",f.backup)
       if not ok and not (P.is_exception(e) and P.matches(e,B.OSError)) then error(e,0) end
@@ -101,17 +101,14 @@ function M.init(P, G)
       if f.mode=="rb" then f.stream=H.call(B.getattr,f.stream,"buffer",f.stream) end
       return
     end
-    local function open(mode)
+    local function open_mode(path,mode)
       if f.hook then
         if f.enc==N and f.errors==N then return H.call(f.hook,path,mode) end
         return P.call(f.hook,{path,mode},{{"encoding",f.enc},{"errors",f.errors}})
       end
-      if f.enc~=N and not f.enc:lower():match("^utf[-_]?8$") then
-        return H.method(P.import_module("codecs",0),"open",path,mode,f.enc,f.errors==N and "strict" or f.errors)
-      end
       return H.call(B.open,path,mode,-1,f.enc,f.errors)
     end
-    f.stream=open(f.mode)
+    f.stream=open_mode(path,f.mode)
     if f.edit then
       local backup=path..f.suffix
       local function move()
@@ -123,7 +120,29 @@ function M.init(P, G)
         finish(f)
         error(err,0)
       end
-      local ok,out=pcall(open,f.mode=="r" and "w" or "wb")
+      local function output()
+        local mode=f.mode=="r" and "w" or "wb"
+        local ok,st=pcall(H.method,os,"fstat",H.method(f.stream,"fileno"))
+        if not ok then
+          if not P.matches(st,B.OSError) then error(st,0) end
+          return open_mode(path,mode)
+        end
+        local perm=P.attr(st,"st_mode") & 4095
+        local flags=P.attr(os,"O_CREAT") | P.attr(os,"O_WRONLY") | P.attr(os,"O_EXCL")
+        local fd=H.method(os,"open",path,flags,perm)
+        local opened,stream=pcall(open_mode,fd,mode)
+        if not opened then
+          H.method(os,"close",fd)
+          error(stream,0)
+        end
+        local changed,err=pcall(H.method,os,"chmod",path,perm)
+        if not changed and not P.matches(err,B.OSError) then
+          H.method(stream,"close")
+          error(err,0)
+        end
+        return stream
+      end
+      local ok,out=pcall(output)
       if not ok then
         finish(f)
         H.method(os,"replace",backup,path)
@@ -141,7 +160,7 @@ function M.init(P, G)
         if not path then return nil end
         start(f,path)
       end
-      f.attrs._file=f.stream
+      P.write_attribute(f,"_file",f.stream)
       local s=H.method(f.stream,"readline")
       if P.truth(s) then
         f.total,f.line=f.total+1,f.line+1

@@ -13,14 +13,33 @@ function M.init(P, G)
     P.setattr(a[1],"__isabstractmethod__",true)
     return a[1]
   end)
+  local protocols = setmetatable({}, {__mode="k"})
+  local function satisfies(base,cls)
+    local cache=protocols[base]
+    if not cache then
+      cache=setmetatable({}, {__mode="k"})
+      protocols[base]=cache
+    end
+    if cache[cls]==nil then cache[cls]=base.protocol(cls) end
+    return cache[cls]
+  end
   local function matches(base,cls,seen)
     if cls == base then return true end
-    if not P.is_type(cls) then P.fail("TypeError") end
+    if not P.is_type(cls) then P.fail("TypeError","issubclass() arg 1 must be a class") end
     if P.kind(base) ~= "class" then return false end
+    for _,owner in ipairs(base.mro) do
+      if owner==B.object then break end
+      if owner.namespace.__subclasshook__~=nil then
+        local answer=H.method(base,"__subclasshook__",cls)
+        if answer==true or answer==false then return answer end
+        if answer~=P.notimpl then P.fail("AssertionError","__subclasshook__ must return either False, True, or NotImplemented") end
+        break
+      end
+    end
     if P.kind(cls) == "class" and P.issubclass(cls,base) then return true end
     if seen[base] then return false end
     seen[base] = true
-    if base.protocol and cls.mro and base.protocol(cls) then return true end
+    if base.protocol and cls.mro and satisfies(base,cls) then return true end
     for candidate,items in pairs(registry) do
       if P.issubclass(candidate,base) then
         for other in pairs(items) do
@@ -30,18 +49,43 @@ function M.init(P, G)
     end
     return false
   end
+  local generation = 0
+  G.get_cache_token = P.native(function(a,k)
+    if #a+#k>0 then P.fail("TypeError") end
+    return generation
+  end)
+  ns._abc_registry_clear = nativeMethod(function(a,k)
+    if #a~=1 or #k>0 then P.fail("TypeError") end
+    if registry[a[1]] then
+      registry[a[1]]=nil
+      generation=generation+1
+    end
+    return N
+  end)
+  ns._abc_caches_clear = nativeMethod(function(a,k)
+    if #a~=1 or #k>0 then P.fail("TypeError") end
+    protocols[a[1]]=nil
+    return N
+  end)
   ns.register = nativeMethod(function(a)
     local base,cls = a[1],a[2]
     if not P.is_type(cls) then P.fail("TypeError","Can only register classes") end
-    if base ~= cls and matches(cls,base,{}) then P.fail("RuntimeError","Refusing to create an inheritance cycle") end
+    if matches(base,cls,{}) then return cls end
+    if matches(cls,base,{}) then P.fail("RuntimeError","Refusing to create an inheritance cycle") end
     registry[base] = registry[base] or {}
     registry[base][cls] = true
+    generation = generation + 1
     return cls
   end)
   ns.__instancecheck__ = nativeMethod(function(a)
     local base,obj = a[1],a[2]
+    -- A proxy can advertise a different class. ABCMeta checks that class
+    -- first, then falls back to the real type even when __class__ is absent.
+    local advertised = P.optional_attr(obj,"__class__")
+    local actual = P.typeof(obj)
+    if advertised ~= nil and advertised ~= actual and matches(base,advertised,{}) then return true end
     if base.instance_protocol and base.instance_protocol(obj) then return true end
-    return matches(base,P.typeof(obj),{})
+    return matches(base,actual,{})
   end)
   ns.__subclasscheck__ = nativeMethod(function(a) return matches(a[1],a[2],{}) end)
   ns.__call__ = nativeMethod(function(a,kw)

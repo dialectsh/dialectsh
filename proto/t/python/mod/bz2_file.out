@@ -1,0 +1,30 @@
+5000 5000 wb True False False
+1
+b'00000: som' b'e tex' b'e text for BZ2File\n' 29 True rb
+86995 b'File\n' 100 b'ext f' 95 b'ome text f'
+87000 b'' 0 0
+7 b'00000: ' b'some'
+3000 b''
+True rb
+ValueError I/O operation on closed file
+ValueError I/O operation on closed file
+ValueError I/O operation on closed file
+ValueError I/O operation on closed file
+3000 00000: some text for BZ2File
+b'c\x00a\x00f\x00\xe9\x00\r\x00\n\x00l\x00i\x00n\x00e\x00\r\x00\n\x00'
+FileExistsError
+b'one two'
+EOFError Compressed file ended before the end-of-stream marker was reached
+OSError Invalid data stream
+True False
+b'000' True
+TypeError filename must be a str, bytes, file or PathLike object
+ValueError Invalid mode: 'z'
+ValueError Invalid mode: 'rt'
+ValueError compresslevel must be between 1 and 9
+TypeError BZ2File.__init__() takes from 2 to 3 positional arguments but 4 were given
+ValueError Invalid mode: 'rbt'
+ValueError Argument 'encoding' not supported in binary mode
+ValueError Argument 'newline' not supported in binary mode
+UnsupportedOperation
+UnsupportedOperation Seeking is only supported on files open for reading

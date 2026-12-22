@@ -525,7 +525,7 @@ FILE *xfdopen(int fd, char *mode)
 FILE *xfopen(char *path, char *mode)
 {
   FILE *f = fopen(path, mode);
-  if (!f) perror_exit("No file %s", path);
+  if (!f) perror_exit("%s", path);
   return f;
 }
 
@@ -549,7 +549,8 @@ void xreadall(int fd, void *buf, size_t len)
 
 void xwrite(int fd, void *buf, size_t len)
 {
-  if (len != writeall(fd, buf, len)) perror_exit("xwrite");
+  // (dialectsh: GNU's words, as seq > /dev/full tells it)
+  if (len != writeall(fd, buf, len)) perror_exit("write error");
 }
 
 // Die if lseek fails, probably due to being called on a pipe.
@@ -572,7 +573,14 @@ char *xgetcwd(void)
 
 void xstat(char *path, struct stat *st)
 {
-  if(stat(path, st)) perror_exit("Can't stat %s", path);
+  // dialectsh: GNU's words for the program of this name
+  if(stat(path, st)) {
+    char *n = toys.which->name;
+
+    if (!strcmp(n, "date")) perror_exit("%s", path);
+    if (!strcmp(n, "touch")) perror_exit("failed to get attributes of '%s'", path);
+    perror_exit("cannot stat '%s'", path);
+  }
 }
 
 // Canonicalize path, even to file with one or more missing components at end.
@@ -590,14 +598,12 @@ char *xabspath(char *path, int flags)
   // If we don't resolve path's symlinks, don't resolve last symlink.
   if (flags&ABS_KEEP) flags |= ABS_LAST;
 
-  // If this isn't an absolute path, start with cwd or $PWD.
+  // If this isn't an absolute path, start with cwd. (dialectsh: not with $PWD
+  // for ABS_KEEP: GNU's realpath -s and -L name the directory itself, and ..
+  // from a linked one is not beside the link)
   if (*path != '/') {
-    if ((flags & ABS_KEEP) && (str = getenv("PWD")))
-      splitpath(path, splitpath(str, &todo));
-    else {
-      splitpath(path, splitpath(str = xgetcwd(), &todo));
-      free(str);
-    }
+    splitpath(path, splitpath(str = xgetcwd(), &todo));
+    free(str);
   } else splitpath(path, &todo);
 
   // Iterate through path components in todo, prepend processed ones to done.
@@ -654,11 +660,33 @@ char *xabspath(char *path, int flags)
       if (errno == ENOENT && !(flags & (ABS_PATH<<!todo))) missing++;
       else if (errno != EINVAL && (flags & (ABS_PATH<<!todo))) goto error;
       else if (track) {
+        struct stat st;
+
+        // dialectsh: with -m a file that more components follow is a
+        // missing directory, so f/.. is lexical (GNU's realpath -m f/..)
+        if (todo && !(flags & ABS_PATH) && !fstatat(dirfd, new->str, &st, 0)
+            && !S_ISDIR(st.st_mode)) {
+          missing++;
+          continue;
+        }
         if (-1 == (fd = openat(dirfd, new->str, O_PATH))) goto error;
         close(dirfd);
         dirfd = fd;
       }
       continue;
+    }
+
+    // dialectsh: with -m a symlink that loops is kept as it is, as a missing
+    // entry (GNU's realpath -m loop)
+    if (!(flags & ABS_PATH)) {
+      struct stat st;
+
+      if (fstatat(dirfd, new->str, &st, 0) && errno == ELOOP) {
+        new->next = done;
+        done = new;
+        missing++;
+        continue;
+      }
     }
 
     // If this symlink is to an absolute path, discard existing resolved path
@@ -750,7 +778,9 @@ unsigned xgetuid(char *name)
   uid = estrtol(name, &s, 10);
   if (!errno && s && !*s && uid>=0 && uid<=UINT_MAX) return uid;
 
-  error_exit("bad user '%s'", name);
+  // dialectsh: GNU's words
+  if (!strcmp(toys.which->name, "id")) error_exit("'%s': no such user", name);
+  error_exit("invalid user: '%s'", name);
 }
 
 unsigned xgetgid(char *name)
@@ -764,7 +794,7 @@ unsigned xgetgid(char *name)
   gid = estrtol(name, &s, 10);
   if (!errno && s && !*s && gid>=0 && gid<=UINT_MAX) return gid;
 
-  error_exit("bad group '%s'", name);
+  error_exit("invalid group: '%s'", name);
 }
 
 struct passwd *xgetpwnam(char *name)
@@ -925,7 +955,7 @@ double xstrtod(char *s)
 
   errno = 0;
   d = strtod(s, &end);
-  if (end == s || *end) error_exit("invalid floating point argument: '%s'", s);
+  if (end == s || *end) help_exit("invalid floating point argument: '%s'", s);
   if (errno) perror_exit("strtod %s", s);
 
   return d;
@@ -937,7 +967,8 @@ long xparsetime(char *arg, long zeroes, long *fraction)
   long l, fr = 0, mask = 1;
   char *end;
 
-  if (*arg != '.' && !isdigit(*arg)) error_exit("Not a number '%s'", arg);
+  // (dialectsh: GNU's words)
+  if (*arg != '.' && !isdigit(*arg)) help_exit("invalid time interval '%s'", arg);
   l = strtoul(arg, &end, 10);
   if (*end == '.') {
     end++;
@@ -953,7 +984,7 @@ long xparsetime(char *arg, long zeroes, long *fraction)
   if (*end) {
     int ismhd[]={1,60,3600,86400}, i = stridx("smhd", *end);
 
-    if (i == -1 || *(end+1)) error_exit("Unknown suffix '%s'", end);
+    if (i == -1 || *(end+1)) help_exit("invalid time interval '%s'", arg);
     l *= ismhd[i];
     fr *= ismhd[i];
     l += fr/mask;
@@ -1040,15 +1071,17 @@ time_t xvali_date(struct tm *tm, char *str)
   time_t t;
 
   // (dialectsh: a local time that does not exist, in the gap of a change to
-  // summer time, is refused as GNU date does, not moved by mktime)
+  // summer time, is refused as GNU date does, not moved by mktime; mktime's -1
+  // is a second before 1970 when it set tm_wday)
   int hour = tm ? tm->tm_hour : 0, leapsec = tm && tm->tm_sec == 60;
 
   if (tm && (unsigned)tm->tm_sec<=60 && (unsigned)tm->tm_min<=59
      && (unsigned)tm->tm_hour<=23 && tm->tm_mday && (unsigned)tm->tm_mday<=31
      && (unsigned)tm->tm_mon<=11 && tm->tm_mday<=xvali_mdays(tm)
-     && (t = mktime(tm)) != -1 && (leapsec || tm->tm_hour == hour)) return t;
+     && (tm->tm_wday = -1, t = mktime(tm), tm->tm_wday != -1)
+     && (leapsec || tm->tm_hour == hour)) return t;
 
-  error_exit("bad date %s", str);
+  error_exit(strcmp(toys.which->name, "touch") ? "invalid date '%s'" : "invalid date format '%s'", str);
 }
 
 // (dialectsh: relative items as GNU date reads them: "+1 day", "2 weeks ago",
@@ -1103,6 +1136,11 @@ static int parse_rel(char *p, struct relitems *r)
       int neg = *p == '-', sign = !isdigit(*p);
 
       if (sign) for (p++; isspace(*p);) p++;
+      // (dialectsh: a sign before a unit alone is one of it: "+ day")
+      if (sign && isalpha(*p) && rel_unit(p) && !hasord) {
+        ord = neg ? -1 : 1, hasord = 1;
+        continue;
+      }
       if (!isdigit(*p) || hasord) return 0;
       for (n = 0; isdigit(*p); p++) if (n < 100000000) n = n*10+*p-'0';
       if (*p == ':' && !sign) {
@@ -1134,6 +1172,19 @@ static int parse_rel(char *p, struct relitems *r)
       }
       j = !strcmp(w, "next") ? 1 : !strcmp(w, "last") ? -1 :
         !strcmp(w, "this") ? 0 : 2;
+      // (dialectsh: GNU's ordinal words, first to twelfth; "second" is the unit)
+      if (j == 2) {
+        static const char *const ords[] = {"first", "", "third", "fourth",
+          "fifth", "sixth", "seventh", "eighth", "ninth", "tenth", "eleventh",
+          "twelfth"};
+
+        int o;
+
+        for (o = 0; o<ARRAY_LEN(ords); o++) if (*ords[o] && !strcmp(w, ords[o])) {
+          j = o+1;
+          break;
+        }
+      }
       if (j != 2) {
         ord = j, hasord = 1;
         continue;
@@ -1299,6 +1350,109 @@ static char *zone_end(char *p)
   return p;
 }
 
+// (dialectsh: the forms of GNU date that the formats below do not cover,
+// rewritten into ones they do; written from GNU's documentation of date
+// input: a comment in parentheses is a space; "10am", "10:30 pm" are 10:00
+// and 22:30; a two-digit year "24-02-28" is 2024 (69-99: 19xx); an ISO hour
+// with an offset, "2026-01-10T10+02", is 10:00 (alone GNU refuses it); relative items before a calendar date,
+// "yesterday 2024-02-28" or "1 day 2024-02-28", count from that date, so they
+// go after it. Returns an allocated string.)
+static int parse_rel(char *p, struct relitems *r);
+
+static int date_isdate(char *p)
+{
+  static const char *const mon[] = {"jan", "feb", "mar", "apr", "may", "jun",
+    "jul", "aug", "sep", "oct", "nov", "dec"};
+  int i, n = strspn(p, "0123456789");
+
+  if (n == 8 && (!p[8] || isspace(p[8]))) return 1;
+  if (n && (p[n] == '-' || p[n] == '/')) return 1;
+  for (i = 0; i<12; i++) if (!strncasecmp(p, mon[i], 3)) return 1;
+
+  return 0;
+}
+
+static char *date_prep(char *str)
+{
+  char *s = xmalloc(strlen(str)*2+8), *o = s, *p = str, *q;
+  int depth = 0;
+
+  // comments, and am/pm after a clock time
+  while (*p) {
+    if (*p == '(') depth++;
+    if (depth) {
+      if (*p++ == ')') depth--;
+      if (!depth) *o++ = ' ';
+      continue;
+    }
+    if (isdigit(*p) && (p == str || !isalnum(p[-1]))) {
+      unsigned h, m = 0, sec = 0, n = 0, k = 0, x = 0;
+      char *e;
+
+      if (sscanf(p, "%2u%n:%2u%n:%2u%n", &h, &n, &m, &k, &sec, &x) >= 1) {
+        e = p+(x ? x : k ? k : n);
+        if (!isdigit(*e)) {
+          char *f = e+strspn(e, " ");
+          int pm = -1;
+
+          if (!strncasecmp(f, "am", 2) || !strncasecmp(f, "a.m.", 4)) pm = 0;
+          else if (!strncasecmp(f, "pm", 2) || !strncasecmp(f, "p.m.", 4)) pm = 1;
+          if (pm >= 0 && h >= 1 && h <= 12 && !isalpha(f[f[1] == '.' ? 4 : 2])) {
+            h = h%12+12*pm;
+            o += sprintf(o, x ? "%02u:%02u:%02u" : "%02u:%02u", h, m, sec);
+            p = f+(f[1] == '.' ? 4 : 2);
+            continue;
+          }
+        }
+      }
+    }
+    *o++ = *p++;
+  }
+  *o = 0;
+
+  // a two-digit year at the start, and an ISO hour without minutes
+  p = s+strspn(s, " ");
+  if (isdigit(p[0]) && isdigit(p[1]) && p[2] == '-' && isdigit(p[3])) {
+    memmove(p+2, p, strlen(p)+1);
+    p[0] = (p[2] >= '7' || (p[2] == '6' && p[3] == '9')) ? '1' : '2';
+    p[1] = p[0] == '1' ? '9' : '0';
+  }
+  if ((q = strchr(p, 'T')) && q > p && isdigit(q[-1]) && isdigit(q[1])
+      && isdigit(q[2]) && (q[3] == '+' || q[3] == '-') && isdigit(q[4])) {
+    memmove(q+6, q+3, strlen(q+3)+1);
+    memcpy(q+3, ":00", 3);
+  }
+
+  // relative items before a calendar date
+  for (q = p; *q;) {
+    struct relitems r;
+    char c, *rest;
+
+    q += strcspn(q, " ");
+    if (!*q) break;
+    rest = q+strspn(q, " ");
+    if (!date_isdate(rest)) {
+      q = rest;
+      continue;
+    }
+    c = *q;
+    *q = 0;
+    memset(&r, 0, sizeof(r));
+    // (a weekday before a month name is date(1)'s own output: left alone)
+    if (!strchr(p, ':') && parse_rel(p, &r) && r.items
+        && !(r.haswd && r.items == 1 && !isdigit(*rest))) {
+      char *t = xmprintf("%s %s", rest, p);
+
+      free(s);
+      return t;
+    }
+    *q = c;
+    q = rest;
+  }
+
+  return s;
+}
+
 // Parse date string (relative to current *t). Sets time_t and nanoseconds.
 void xparsedate(char *str, time_t *t, unsigned *nano, int endian)
 {
@@ -1321,22 +1475,26 @@ void xparsedate_tz(char *str, time_t *t, unsigned *nano, int endian,
   // (dialectsh: then the forms GNU date also reads: openssl's notAfter, RFC 2822,
   // "Mar 10 2026", "10 Mar", "03/10/2026" or "03/10/26" (month first),
   // "2026/03/10", "20260310")
-  char *s = str, *p, *oldtz = 0, *zp, *z, fb[32], *formats[] = {"%Y-%m-%d %T", "%Y-%m-%dT%T",
+  char *s = str, *prep, *p, *oldtz = 0, *zp, *z, fb[32], *formats[] = {"%Y-%m-%d %T", "%Y-%m-%dT%T",
     "%a %b %e %H:%M:%S %Z %Y", // date(1) output format in POSIX/C locale.
     "%H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d", "%H:%M", "%m%d%H%M",
     endian ? "%m%d%H%M%y" : "%y%m%d%H%M",
     endian ? "%m%d%H%M%C%y" : "%C%y%m%d%H%M",
     "%Y-%m-%dT%H:%M", "%b %e %H:%M:%S %Y", "%a, %d %b %Y %T",
     "%a %d %b %Y %T", "%d %b %Y %T", "%a, %d %b %Y %H:%M", "%d %b %Y %H:%M",
+    "%b %d, %Y %T", "%b %d, %Y %H:%M", "%b %d %Y %T", "%b %d %Y %H:%M",
     "%b %d, %Y", "%b %d %Y", "%d %b %Y", "%b %d", "%d %b",
+    "%d-%b-%Y %T", "%d-%b-%Y %H:%M", "%d-%b-%Y", "%Y%m%d %H%M",
     "%m/%d/%y %T", "%m/%d/%Y %T", "%m/%d/%y %H:%M", "%m/%d/%Y %H:%M",
     "%m/%d/%y", "%m/%d/%Y",
     "%Y/%m/%d %T", "%Y/%m/%d %H:%M", "%Y/%m/%d", "%Y%m%d",
     "%a %b %e %H:%M:%S %Y"}; // (dialectsh: asctime, local time)
 
   *nano = 0;
+  s = prep = date_prep(str);
 
-  // Parse @UNIXTIME[.FRACTION]
+  // Parse @UNIXTIME[.FRACTION] (dialectsh: blanks around it, as GNU)
+  s += strspn(s, " \t");
   if (1 == sscanf(s, "@%lld%n", &ll, &len)) {
     if (*(s+=len)=='.') for (len = 0, s++; len<9; len++) {
       *nano *= 10;
@@ -1345,11 +1503,15 @@ void xparsedate_tz(char *str, time_t *t, unsigned *nano, int endian,
     // Can't be sure t is 64 bit (yet) for %lld above
     *t = ll;
     // (dialectsh: before 1970 the fraction counts back too: @-1.5 is -2 + .5)
-    if (str[1] == '-' && *nano) {
+    if (strchr(str, '-') && *nano) {
       *t -= 1;
       *nano = 1000000000-*nano;
     }
-    if (!*s) return;
+    s += strspn(s, " \t");
+    if (!*s) {
+      free(prep);
+      return;
+    }
     xvali_date(0, str);
   }
 
@@ -1415,7 +1577,11 @@ void xparsedate_tz(char *str, time_t *t, unsigned *nano, int endian,
       if (zp) {
         z = zone_end(zp);
         if ((zr = zone_read(&zp, &tm, str, &off, nametz)) < 1 || zp != z) continue;
-      } else if ((zr = zone_read(&p, &tm, str, &off, nametz)) < 0) continue;
+      // (a signed number after a date without a time is no zone: GNU
+      // refuses "2024-02-28 +1")
+      } else if (!strstr(formats[i], "%H") && !strstr(formats[i], "%T")
+          && (*p == '+' || *p == '-')) continue;
+      else if ((zr = zone_read(&p, &tm, str, &off, nametz)) < 0) continue;
       if (zr) {
         if (!tzchanged) {
           oldtz = getenv("TZ");
@@ -1473,13 +1639,13 @@ void xparsedate_tz(char *str, time_t *t, unsigned *nano, int endian,
     tm.tm_mon += rel.mo;
     tm.tm_mday += rel.d;
     tm.tm_isdst = -1;
-    if ((*t = mktime(&tm)) == -1) error_exit("bad date %s", str);
+    if ((*t = mktime(&tm)) == -1) error_exit(strcmp(toys.which->name, "touch") ? "invalid date '%s'" : "invalid date format '%s'", str);
   }
   if (rel.haswd && !hasdate) {
     tm.tm_mday += (rel.wd-tm.tm_wday+7)%7
       + 7*(rel.wdord-(rel.wdord>0 && tm.tm_wday!=rel.wd));
     tm.tm_isdst = -1;
-    if ((*t = mktime(&tm)) == -1) error_exit("bad date %s", str);
+    if ((*t = mktime(&tm)) == -1) error_exit(strcmp(toys.which->name, "touch") ? "invalid date '%s'" : "invalid date format '%s'", str);
   }
   *t += rel.secs;
 
@@ -1487,6 +1653,7 @@ void xparsedate_tz(char *str, time_t *t, unsigned *nano, int endian,
   if (oldtz) setenv("TZ", oldtz, 1);
   else if (tzchanged) unsetenv("TZ");
   free(oldtz);
+  free(prep);
 }
 
 // Return line of text from file.
@@ -1498,7 +1665,9 @@ char *xgetdelim(FILE *fp, int delim)
 
   errno = 0;
   if (1>(ll = getdelim(&new, &len, delim, fp))) {
-    if (errno && errno != EINTR) perror_msg("getline");
+    // (dialectsh: a read error only when the stream says so; Bionic's stdio
+    // leaves ENOTTY at a clean end of /dev/null)
+    if (ferror(fp) && errno != EINTR) perror_msg("getline");
     free(new);
     new = 0;
   }

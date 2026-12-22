@@ -1,7 +1,6 @@
 -- SPDX-License-Identifier: MIT
 -- Bytes (spec/16 L2): immutable bytes as a dsh value. MIT
--- Pure: lib/rt/dshcore.lua loads it on first use (M.ext("dbytes")), in the script's own state at level 3, where a
--- Bytes crosses the bridge as a tagged string ({Y = text}). Made by s.toBytes(), "00ff".fromHex(), s.fromBase64(),
+-- Pure: lib/rt/dshcore.lua loads it on first use (M.ext("dbytes")). Made by s.toBytes(), "00ff".fromHex(), s.fromBase64(),
 -- s.fromBase64Url(), Bytes.of(1, 2, 255). The codecs are lib/pure/codec.lua.
 local type, select, getmetatable, setmetatable, char, byte, concat = type, select, getmetatable, setmetatable, string.char, string.byte, table.concat
 return function(M)
@@ -68,8 +67,7 @@ return function(M)
     eq = function(a, x) return a.s == x.s end,
     noarg = "Bytes is not a command argument; write b.toText() for its text, or give it to the command's input: run { … }.input(b)",
     json = "; write b.toBase64() for its text",
-    text = function(b) return b.s end,
-    cross = function(b) return {Y = b.s} end})
+    text = function(b) return b.s end})
   local function of(...)
     local n, o, t = select("#", ...), {}, {}
     for i = 1, n do local v = select(i, ...) if not isint(v) or v < 0 or v > 255 then fail("Bytes.of takes integers from 0 to 255, not " .. str(v)) end

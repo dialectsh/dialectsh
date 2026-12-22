@@ -32,3 +32,60 @@ with Path("lib/rt/python/normalization.lua").open("w") as out:
             print(*entries[i:i+8], file=out)
         print("]],", file=out)
     print("}", file=out)
+
+
+def write_table(stem, **fields):
+    with Path(f"lib/rt/python/{stem}.lua").open("w") as out:
+        print("-- SPDX-License-Identifier: MIT AND Unicode-3.0", file=out)
+        print("-- Unicode Character Database via t/python/gen_normalization.py", file=out)
+        print("-- Unicode-3.0 (licenses/Unicode-3.0.txt).", file=out)
+        print("return {", file=out)
+        for key, items in fields.items():
+            print(f"  {key} = [[", file=out)
+            line = ""
+            for item in items:
+                if len(line) + len(item) > 148:
+                    print(line, file=out)
+                    line = ""
+                line = (line + " " + item).strip()
+            if line:
+                print(line, file=out)
+            print("]],", file=out)
+        print("}", file=out)
+
+
+def properties_for(db):
+    ranges, numbers = [], []
+    previous = None
+    for cp in range(0x110000):
+        c = chr(cp)
+        current = (db.east_asian_width(c), db.mirrored(c))
+        if db is not u:
+            current += (db.category(c), db.bidirectional(c), db.combining(c))
+        if previous != current:
+            ranges.append(f"{cp:x}:" + ":".join(map(str, current)))
+            previous = current
+        values = (db.decimal(c, None), db.digit(c, None), db.numeric(c, None))
+        if any(v is not None for v in values):
+            numbers.append(f"{cp:x}:" + ":".join("" if v is None else str(v) for v in values))
+    return dict(ranges=ranges, numbers=numbers)
+
+
+compatibility = []
+for cp in range(0x110000):
+    mapping = u.decomposition(chr(cp))
+    if mapping.startswith("<"):
+        compatibility.append(f"{cp:x}:" + mapping.replace(" ", ","))
+write_table("ucd_extra", **properties_for(u), compatibility=compatibility)
+write_table("ucd_legacy", **properties_for(u.ucd_3_2_0))
+
+# Name aliases and named sequences are enumerable through the native
+# namereplace handler's private code space, in Unicode file order.
+aliases = []
+for cp in range(0xf0000, 0x100000):
+    escaped = chr(cp).encode("ascii", "namereplace").decode("ascii")
+    if escaped.startswith(r"\N{"):
+        name = escaped[3:-1]
+        targets = ",".join(f"{ord(c):x}" for c in u.lookup(name))
+        aliases.append(f"{cp:x}:{targets}:{name.replace(' ', '_')}")
+write_table("ucd_aliases", aliases=aliases)

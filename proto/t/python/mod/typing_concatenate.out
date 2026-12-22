@@ -1,0 +1,4 @@
+Cannot take a Concatenate of no types.
+The last parameter to Concatenate should be a ParamSpec variable or ellipsis.
+typing.Concatenate[int, ...]
+typing.Concatenate[str, ~P]

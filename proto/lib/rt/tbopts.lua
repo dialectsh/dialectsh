@@ -78,15 +78,6 @@ local SIGNAL = "^%-%w+$"
 local OPERAND = {head = "^%-%d+$", tail = "^%-%d+$", chmod = "^%-[ugoarwxXst,=+%-0-7]+$", stty = "^%-%a",
   chattr = "^%-%a", kill = SIGNAL, killall = SIGNAL, killall5 = SIGNAL, pkill = SIGNAL, echo = "", printf = ""}
 
--- the counts head and tail take: GNU's decimal and IEC suffixes (1KB is 1000, 1KiB 1024) are not toybox's, which
--- reads K, M, b and the like only; such a count goes to GNU's program
-local COUNT = {n = true, c = true, lines = true, bytes = true}
-local COUNTOF = {head = COUNT, tail = COUNT}
-local function valueok(name, opt, v)
-  local t = COUNTOF[name]
-  return not (t and t[opt] and v and v:match("^[+-]?%d+%a*B$"))
-end
-
 -- a GNU program's second spelling of one option, which getopt does not count as another (grep --col: --color and
 -- --colour)
 local SAME = {colour = "color"}
@@ -125,15 +116,24 @@ local function shorts(c, x)
 end
 
 -- the applets that answer an option the GNU program lacks too with GNU's own message and status (TOYFLAG_GNUOPTS
--- in toybox's lib/toyflags.h), and the GNU program's short options: such an option is ours to refuse, as the GNU
--- program would; one only the GNU program has still goes to it
-local GNUOPTS = {date = "dfIrRsu"}
+-- in toybox's lib/toyflags.h), and the GNU program's short options (from its --help, coreutils 9.7): such an option
+-- is ours to refuse, as the GNU program would; one only the GNU program has still goes to it
+local GNUOPTS = {base32 = "diw", base64 = "diw", basename = "asz", cat = "AETbenstuv", chgrp = "HLPRcfhv",
+  chmod = "HLPRcfhv", chown = "HLPRcfhv", cksum = "aclwz", comm = "123z", cut = "Mbcdfnsz", date = "dfIrRsu",
+  df = "BHPTahikltvx", dirname = "z", du = "0BDHLPSXabcdhklmstx", expand = "it", head = "cnqvz", id = "GZagnruz",
+  install = "CDSTZbcdgmopstv", link = "", ln = "FLPSTbdfinrstv", ls = "1ABCDFGHILNQRSTUXZabcdfghiklmnopqrstuvwx",
+  md5sum = "bctwz", mkdir = "Zmpv", mkfifo = "Zm", mknod = "Zm", mktemp = "dpqtu", mv = "STZbfintuv",
+  nl = "bdfhilnpsvw", nproc = "", od = "ANSabcdfijlostvwx", paste = "dsz", readlink = "efmnqsvz",
+  realpath = "LPemqsz", rm = "IRdfirv", rmdir = "pv", seq = "fsw", sha1sum = "bctwz", sha256sum = "bctwz",
+  sha512sum = "bctwz", sleep = "", sort = "CMRSTVbcdfghikmnorstuz", stat = "Lcft", tac = "brs", tail = "Fcfnqsvz",
+  tee = "aip", touch = "acdfhmrt", tr = "Ccdst", truncate = "cors", tsort = "", tty = "s", uname = "aimnoprsv",
+  uniq = "Dcdfisuwz", unlink = "", wc = "Lclmw", whoami = ""}
 local function gnulacks(name, l, nm)
   local g = GNUOPTS[name]
   if not g then return false end
   if l then return not g:find(l, 1, true) end
   gnu = gnu or R.need("gnulong")
-  for x in gnu[name]:gmatch("%S+") do
+  for x in (gnu[name] or ""):gmatch("%S+") do
     if x:sub(1, #nm) == nm then return false end
   end
   return true
@@ -153,19 +153,17 @@ function M.accepts(a)
   while a[i] do
     local x = a[i]
     if x == "--" then return true end
+    -- toybox answers --help and --version itself, before it acts on anything (main.c check_help)
+    if x == "--help" or x == "--version" then return true end
     if x:sub(1, 2) == "--" then
-      local raw, eq, v = x:match("^%-%-([^=]+)(=?)(.*)")
+      local raw, eq = x:match("^%-%-([^=]+)(=?)")
       local nm = raw and longname(c, name, raw)
       if not nm then return raw and gnulacks(name, nil, raw) or false end
-      if c.lo[nm] == true and eq == "" then
-        i = i + 1
-        v = a[i]
-      end
-      if c.lo[nm] and not valueok(name, nm, v) then return false end
+      if c.lo[nm] == true and eq == "" then i = i + 1 end
     elseif x:match("^%-.") then
-      local skip, l, v = shorts(c, x)
-      if skip ~= nil and l and not valueok(name, l, skip and a[i + 1] or v) then return false end
-      if skip == nil and gnulacks(name, l) then return true end
+      local skip, l = shorts(c, x)
+      -- (a digit where ours reads counts, -5 or -3c, is left to the operand rules below)
+      if skip == nil and not (c.any and l:match("%d")) and gnulacks(name, l) then return true end
       if skip == nil then
         if not (c.any and x:match(OPERAND[name] or NUMBER)) then return false end
         if c.stop then return true end

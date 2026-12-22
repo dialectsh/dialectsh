@@ -17,7 +17,12 @@ return function(P,G,H,matcher,groups)
   end)
   local function render(o)
     local obj=o.self
-    local seq=matcher(o.fromlines,o.tolines,obj.junk,true)
+    local function prepare(lines)
+      local out={}
+      for line in P.iter(lines) do out[#out+1]=H.method(line,"rstrip","\n") end
+      return P.list(out)
+    end
+    local seq=matcher(prepare(o.fromlines),prepare(o.tolines),obj.junk,true)
     local codes=seq.codes()
     local blocks=P.truth(o.context or false) and groups(codes,P.index(o.numlines or 5)) or {codes}
     local out={'<table class="diff">'}
@@ -67,7 +72,8 @@ return function(P,G,H,matcher,groups)
       local charset=o.charset or "utf-8"
       if not charset:match("^[%w._-]+$") then P.fail("ValueError") end
       local css=".diff{font-family:monospace}.diff_add{background:#afa}.diff_sub{background:#faa}.diff_chg{background:#ffa}"
-      return '<!DOCTYPE html><html><head><meta charset="'..charset..'"><style>'..css..'</style></head><body>'..body..'</body></html>'
+      local page='<!DOCTYPE html><html><head><meta http-equiv="Content-Type" content="text/html; charset='..charset..'"><style>'..css..'</style></head><body>'..body..'</body></html>'
+      return H.method(H.method(page,"encode",charset,"xmlcharrefreplace"),"decode",charset)
     end)
   end
 end

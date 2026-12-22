@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
-# the values of spec/16 (Bytes, Sequence, error records), at level 2 and again at level 3: t/dsh/values.sh [dsh]. MIT
+# the values of spec/16 (Bytes, Sequence, error records), untrusted (level 2): t/dsh/values.sh [dsh]. MIT
 H=$(realpath "$(dirname "$0")/../.."); D=${1:-$H/build/dsh}; case $D in /*) ;; *) D=$PWD/$D;; esac; T=$(mktemp -d); bad=0
 cd "$T" || exit 1
 embedded=$("$D" --dialect lua -c 'io.write(tostring(vp.libembedded()))') || exit 1
@@ -11,9 +11,9 @@ pipeign=false; v=$(sed -n 's/^SigIgn:[[:space:]]*//p' /proc/$$/status 2>/dev/nul
 t() { tn=$1 tw=$2; shift 2; cat > s.dsh
   case $embedded:$tn in true:seq-owned-*) echo "skip $tn (DSH_OWNED is a development diagnostic)"; return;; esac
   case $pipeign:$tn in true:ok-upstream-signal) echo "skip $tn (SIGPIPE ignored on entry)"; return;; esac
-  for lv in 2 3; do if [ $lv = 3 ]; then F=--untrusted=3; else F=--untrusted; fi
-    got=$(timeout 15 "$D" $F s.dsh "$@" </dev/null 2>&1; echo "/$?"); got=$(printf %s "$got" | sed -e '/^  [ 0-9]* | /d' -e "s,[^ ]*s\.dsh:,s:,g" | tr '\n\t' '  ' | sed 's, */\([0-9]*\) *$,/\1,')
-    if [ "$got" = "$tw" ]; then echo "ok $tn/$lv"; else echo "BAD $tn/$lv: want '$tw' got '$got'"; bad=1; fi; done; }
+  got=$(timeout 15 "$D" --untrusted s.dsh "$@" </dev/null 2>&1; echo "/$?")
+  got=$(printf %s "$got" | sed -e '/^  [ 0-9]* | /d' -e "s,[^ ]*s\.dsh:,s:,g" | tr '\n\t' '  ' | sed 's, */\([0-9]*\) *$,/\1,')
+  if [ "$got" = "$tw" ]; then echo "ok $tn/2"; else echo "BAD $tn/2: want '$tw' got '$got'"; bad=1; fi; }
 
 # Bytes (L2)
 t bytes-make "Bytes(size=6) 6 104 195 68c3a96c6c6f aMOpbGxv héllo/0" <<'E'
@@ -180,7 +180,7 @@ t built-withTimeout "1/0" <<'E'
 println(withTimeout(1) { 1 })
 E
 
-# Option values and pipeline failures at both trust levels.
+# Option values and pipeline failures.
 # after an option, a value that looks like an option itself (-k2,2) needs ${x!}; text and numbers pass
 t dash-after-option "-m|-5 degrees|-m|-k2,2|-n|-5| s:6: argument 2 of sort starts with '-' and looks like an option, after -r: if it is -r's value write \${x!} (it may start with '-'), or join them: -r=\$x or -r\$x/1" <<'E'
 val key = "-k2,2"
@@ -190,7 +190,7 @@ run { printf "%s|" -m $m -m ${key!} -n $n }
 println()
 run { sort -r $key }
 E
-# ${x!} at level 3 too, a list as well
+# ${x!} of a list as well
 t opts-pass "-n|x|-v|/0" <<'E'
 val a = ["-n", "x"]
 val v = "-v"
@@ -246,7 +246,7 @@ E
 t unit-literal "s:1:17: the value of g is declared Unit, which is no value, but it gives an integer; drop ': Unit' to give a value [D33]/2" <<'E'
 fun g(): Unit = 42
 E
-# json { } objects are data maps, nested and long ones too, and jq's results keep it across level 3
+# json { } objects are data maps, nested and long ones too, and jq's results keep it
 t json-block-data "size size size 52 size/0" <<'E'
 fun w(f: () -> Any) { try { println(f()) } catch (e) { println(e.message.substringAfter("'").substringBefore("'")) } }
 w { json { "x": 1 }.size }

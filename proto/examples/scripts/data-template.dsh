@@ -1,0 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Fill {{field}} from JSON, leaving unknown fields visible for review.
+val config = File(args[0]).readJson()
+val template = File(args[1]).readText()
+val slot = re { \{\{(\w+)\}\} }
+print(template.replace(slot) { m -> config[m.groups[1]]?.toString() ?: m.value })

@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: MIT
 -- pure/dtime.lua: dates and times of dialectsh script (spec/10): toEpoch, toEpochLocal, utcText, localText, offsetText. MIT
--- Pure: lib/rt/dshcore.lua loads it on first use (M.ext("dtime")), at both levels; the host gives M.hostwall and M.hostlocaloff.
+-- Pure: lib/rt/dshcore.lua loads it on first use (M.ext("dtime")); the host gives M.hostwall and M.hostlocaloff.
 -- Moved from dshcore.lua as it was.
 local type, tonumber, tostring, ipairs, mtype = type, tonumber, tostring, ipairs, math.type
 return function(M)
@@ -8,7 +8,7 @@ local fail, numstr, isexact, floorof, str = M.fail, M.numstr, M.isexact, M.floor
 local D = M.D
 local SM, NUMM = {}, {}
 -- dates and times: a time is a number of seconds since 1970 UTC, exact;
--- its text is ISO 8601. The calendar is computed here (proleptic Gregorian, years 1 to 9999), the same at both levels;
+-- its text is ISO 8601. The calendar is computed here (proleptic Gregorian, years 1 to 9999);
 -- the host gives only now() (M.hostwall) and the local offset at a time (M.hostlocaloff: the zone's rule for that date)
 local function daysof(y, m, d)                   -- days from 1970-01-01 (H. Hinnant's days_from_civil)
   y = m <= 2 and y - 1 or y

@@ -1,0 +1,7 @@
+2 b'ab'
+EOFError
+2 b'abef'
+ValueError
+1 b'abef'
+ValueError
+0 b'abef'

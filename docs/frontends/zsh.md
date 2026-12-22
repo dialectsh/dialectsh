@@ -1,8 +1,8 @@
 # zsh
 
 **Status: experimental, early.** `dialectsh-zsh` runs non-interactive zsh scripts, plus the non-interactive parts of
-zsh dotfiles and plugins. It is not an interactive zsh, and most of zsh's own tests still fail (see Measured).
-`dialectsh --install-links DIR` leaves the `zsh` name out; to have it, name it: `dialectsh --install-links DIR zsh`.
+zsh dotfiles and plugins. It does not provide an interactive zsh session.
+`dialectsh --install-links DIR` omits `zsh`. Request it explicitly with `dialectsh --install-links DIR zsh`.
 
 ```console
 $ dialectsh-zsh script.zsh args
@@ -10,89 +10,84 @@ $ dialectsh-zsh -c 'files=(a.txt b.log c.txt); print -l ${(o)files:#*.log}'
 a.txt
 c.txt
 $ dialectsh-zsh --version | head -n 1
-dialectsh 0.1.1 (zsh 5.9 compatible script mode, non-interactive)
+dialectsh 0.1.2 (zsh 5.9 compatible script mode, non-interactive)
 ```
 
 A link named `zsh` runs the same mode.
 
 ## What works
 
-zsh's script language:
-
-- arrays and associative arrays, including `[[ -v items[(i)name] ]]` to test for a matching element
-  and `${keys:^values}` to interleave two arrays;
-- parameter flags (`(o)`, `(k)`, `(kv)`, `(U)`, `(s:…:)`, `(j:…:)`, …) and modifiers (`:t`, `:r`, …);
-- `for k v in …` and the short forms of `for`, `if` and `while`;
-- globbing with qualifiers, including `*.log(P:--file:)` to insert an argument before each matching path;
-- the glob flags `(#i)`, `(#b)` (`$match`), `(#m)` (`$MATCH`), `(#s)` and `(#e)` in patterns: `[[ ]]`, `case`,
-  `${x#…}`, `${x/…/…}` (the replacement sees each match);
-- `print`, `typeset`, `autoload`, `functions -c`, and `emulate sh` and `emulate ksh`;
-- the defaults of `zsh -f`.
+- Indexed and associative arrays, parameter flags and modifiers, reverse subscripts, and
+  assignments such as `${cache[$key]:=default}`.
+- Scalar and array pairs with `typeset -T`, explicit widths with `-L`, `-R` and `-Z`, and integer
+  bases. For example, `typeset -T SEARCH dirs` ties the colon-separated value to the array.
+- Short loops, `foreach`, anonymous functions, global and suffix aliases, and `emulate -L`.
+- Extended patterns with exclusions and counted repetitions, KSH_GLOB, glob qualifiers and
+  brace expansion. Conditional matches can populate `$MATCH` and `$match`, or `$BASH_REMATCH`.
+- Script prompts with `print -P` and `(%)`, including source locations, colors, bold, underline
+  and standout, date formats and selected conditions. The clock provides microsecond precision, so nine-digit fractional
+  timestamps have three trailing zeroes.
+- `autoload`, function copying, `whence`, `which` and `where`. The built-in implementations of
+  `is-at-least`, `add-zsh-hook` and `colors` require autoloading. The hook helper supports `chpwd`.
+- Local options and traps, directory stacks, `cdpath`, and `=command` path lookup.
+- Bare redirections with `NULLCMD` and `READNULLCMD`. File substitution with `=(...)` produces
+  seekable input via a descriptor path. Scripts that need a persistent filename must create one.
+- Context-based `zstyle` definitions and lookups, including evaluated values, and
+  `zformat` message templates and aligned columns.
+- Arithmetic functions registered with `functions -M`, function tracing and
+  `DEBUG` trap command skipping. Time formatting with `strftime` accepts explicit nanoseconds.
 
 ## Measured
 
-Both measured on 2026-12-11 against zsh 5.9 (Debian 5.9-8+b25), with the 0.1 release build, in a Debian 13.8
-container:
+The project differential suite compares the development build with zsh 5.9 on
+openSUSE. Run `sh t/zsh/diff.sh -v` from `proto` with normal signal dispositions. Of 262 cases,
+261 matched on stdout and status, and 257 matched on stderr. In `w7_dirs`, native zsh finds
+the system function file for `autoload +X is-at-least`. The built-in implementation can run
+without that file, but the explicit load still reports the missing file.
 
-- **Differential cases written by this project:** 77 cases, each run as `zsh -f` and as dialectsh-zsh. 76 are
-  identical in stdout and exit status; one (`brace_glued`, a brace expansion glued to other text) differs. stderr
-  is also identical in 72 of the 77.
-- **zsh's own test files** (`Test/*.ztst` from zsh 5.9, 2,110 tests), run one test at a time through an adapter
-  that runs each file's `%prep` first. Compared with zsh: 913 tests (43.3%) give identical stdout and status, 424
-  are refused with a "not supported in zsh script mode" message, and 773 give a different result (one of them a
-  timeout). Scored against the expected results in the test files, zsh passes 1,471 under this adapter and
-  dialectsh-zsh 749.
+The [compatibility harness](https://github.com/dialectsh/dialectsh-tests) runs each upstream
+case with its file's setup in a fresh directory. With the 0.1.2 release build, 1,314 of the 2,110 `zsh-ztst` cases
+match, where the stored reference zsh passes 1,387, and 89 of the 93 `zsh-cases`. Many of the other upstream cases also
+fail for the reference: they depend on state from earlier cases, an upstream build tree, or interactive facilities.
 
-The 773 different results have not been sorted by cause. The upstream files include interactive, module and
-order-dependent tests that the adapter cannot run as zsh's own runner does, and a test that both shells fail
-the same way counts as identical. So these are agreement scores under the adapter, not a bound on zsh
-compatibility, and it is not known how many of the differences come from the adapter.
-
-The commands, from the harness directory: `ZSH_REF=/usr/bin/zsh ZSH_DSH=dialectsh-zsh sh t/zsh/diff.sh -v` for
-the cases, and `ZTST_DIR=zsh-5.9/Test ZSH_REF=/usr/bin/zsh ZSH_DSH=dialectsh-zsh python3 -u -I t/zsh/ztst.py` for
-the expected-result scores; the identical, refused and different counts come from a variant of that adapter that
-also compares each test's output with zsh's. The harnesses are not in this repository; they are in
-the compatibility repository, [dialectsh/dialectsh-tests](https://github.com/dialectsh/dialectsh-tests).
+Of 711 files from oh-my-zsh, zsh-users, pure and zsh-defer, 608 behave as in zsh when sourced, 98 are refused with a
+message because they need interactive zsh, and 5 differ.
 
 ## Refused
 
-Direct use of the commands and features listed here is refused: the script stops with status 1 and runs nothing
-after it. The message has the form
-`NAME:LINE: WHAT: not supported in zsh script mode (WAY OUT)`:
+Direct use of these features stops the script with status 1. The message has the form
+`NAME:LINE: WHAT: not supported in zsh script mode (WAY OUT)`.
 
 ```console
 $ dialectsh-zsh -c 'bindkey -e'
 zsh:1: bindkey: not supported in zsh script mode (dialectsh runs zsh scripts, not interactive zsh: put interactive setup under if [[ -o interactive ]]; then ... fi)
 ```
 
-- Interactive zsh: `-i`, `-m`, zle, `bindkey`, `vared`, completion (`compinit`, `compdef`, …), `zstyle`, prompts
-  (`print -P`, `(%)`), history (`fc`, `history`), `sched`, `add-zsh-hook`.
-- Module commands such as `zpty`, `zsocket`, `ztcp`, `zselect` and `zcurses`, and the builtins `zcompile`, `zformat`,
-  `zcalc`, `zargs` and `zmv`.
-- Glob flags other than `(#i)`, `(#b)`, `(#m)`, `(#s)`, `(#e)` and their off forms, the last four in filename
-  generation, the `:x` and `:c` modifiers, `typeset -T/-L/-R/-Z`, global and suffix
-  aliases, `noglob` reached through an expansion, `emulate csh`, and options that change how a script behaves and are not implemented
-  (`ksh_glob`, `rc_expand_param`, …).
+- Interactive mode, job control, ZLE, `bindkey`, `vared`, completion, history and `sched`.
+- Module commands including `zpty`, `zsocket`, `ztcp`, `zselect` and `zcurses`.
+- `emulate csh`, deferred justification widths, selected glob flags and options such as KSH_TYPESET.
 
 Loading an unsupported module with `zmodload` prints a diagnostic and returns status 1. This failure can be
-tested, and execution can continue: `zmodload zsh/zpty; print after` prints `after` and ends with status 0.
+tested, and execution can continue. For example, `zmodload zsh/zpty; print after` prints `after` and ends with status 0.
 Calling `zpty` directly stops the script with status 1.
 
-zsh's function library (`colors`, `zargs`, `zmv`, …) is not shipped.
+`zmodload zsh/stat` gives `zstat`. The rest of zsh's function library (`zargs`, `zmv`, …) is not shipped.
 
-## Known differences
+## Remaining compatibility gaps
 
-Unsupported behaviour outside the refusal list may fail differently or give a different result.
-The project cases include a known difference in `brace_glued`, a brace expansion glued to other text.
+The file prefixes below refer to upstream zsh tests.
 
-When reading the upstream results, several groups of failures have common causes.
-
-- Each test starts fresh. A parameter or file set by an earlier test can be missing even after the
-  file's setup code runs. Some tests also expect a zsh source tree with a built shell in `Src/zsh`.
-- The glob tests create files with a single redirection to several brace-expanded paths. This can
-  fail with an ambiguous redirect before the qualifier being tested runs.
-- Parameter expansion still lacks some pattern search and match-position flags, and reverse
-  subscripts on strings do not implement general substring searches.
-- Function listings, autoload search options and POSIX trap mode differ from zsh. A function
-  that runs successfully can still print differently when listed.
-- Interactive editing, completion and loadable modules depend on facilities outside script mode.
+| Files | Remaining cause |
+|---|---|
+| A01, A02, A03, D08 | Rare grammar, quoting and alias combinations require changes to when the parser recognizes errors and expands tokens. |
+| A04, A05, E01 | MULTIOS and coprocess redirections need coordinated descriptor ownership, streaming and child cleanup. |
+| A04, E01 | NO_CLOBBER append and CLOBBER_EMPTY need file-open semantics that avoid a race between checking and opening a file. |
+| A06, B02, D06 | Array slices in declarations, unusual key escaping and hash iteration depend on declaration context or native hash order. |
+| B04, B12 | The interactive buffer and resource-limit module are outside script mode. In B12, missing module support now causes setup to return before the test runs. |
+| B07, E01, E03 | Alternate emulations and reserved word handling affect both parsing and execution. |
+| D07 | Multibyte identifiers and invalid byte sequences require coordinated lexer, locale and matcher behavior. |
+| C02, C04 | Exact function listings need more source information. Autoload diagnostics vary by emulation. |
+| C05, E02 | Debug events for logical lists and tracing redefined functions require additional execution context. |
+| D01, D02, D04 | Custom directory displays, pattern disabling and uncommon flag combinations need further prompt and expansion work. |
+| D03 | Nested file substitution still has parsing and temporary path lifetime differences. |
+| V, X, Y, Z | Loadable modules, line editing and completion require facilities beyond non-interactive scripts. |

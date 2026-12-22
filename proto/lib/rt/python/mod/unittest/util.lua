@@ -20,20 +20,66 @@ function M.init(P, G)
     end
     return s
   end)
-  for _,name in ipairs({"sorted_list_difference","unorderable_list_difference"}) do
-    G[name] = P.native(function(a,k)
-      checkPositional(P, a, k, 2)
-      local function missing(x,y)
-        local out = {}
-        for v in P.iter(x) do
-          if not P.truth(P.compare("In",v,y)) then
-            if #out==0 or not P.truth(P.eq(v,out[#out])) then out[#out+1] = v end
+  local mismatch=H.method(P.import_module("collections",0),"namedtuple","Mismatch","actual expected value")
+  G._Mismatch=mismatch
+  local function compare(a,k,hashed)
+    checkPositional(P,a,k,2)
+    local counts,index={},P.dict()
+    for i,seq in ipairs(a) do
+      for x in P.iter(seq) do
+        local row
+        if hashed then
+          local pos=P.lookup(index,x)
+          if pos then row=counts[pos] end
+        else
+          for _,candidate in ipairs(counts) do
+            if P.identical(candidate.value,x) or P.truth(P.eq(candidate.value,x)) then
+              row=candidate
+              break
+            end
           end
         end
-        return P.list(out)
+        if not row then
+          row={0,0,value=x}
+          counts[#counts+1]=row
+          if hashed then P.set(index,x,#counts) end
+        end
+        row[i]=row[i]+1
       end
-      return P.tuple({missing(a[1],a[2]),missing(a[2],a[1])})
-    end)
+    end
+    local output={}
+    for _,row in ipairs(counts) do
+      if row[1]~=row[2] then output[#output+1]=H.call(mismatch,row[1],row[2],row.value) end
+    end
+    return P.list(output)
   end
+  G._count_diff_hashable=P.native(function(a,k) return compare(a,k,true) end)
+  G._count_diff_all_purpose=P.native(function(a,k) return compare(a,k,false) end)
+  G.unorderable_list_difference=P.native(function(a,k)
+    checkPositional(P,a,k,2)
+    local missing={}
+    while P.truth(a[1]) do
+      local item=H.method(a[1],"pop")
+      local ok,err=pcall(H.method,a[2],"remove",item)
+      if not ok then
+        if not P.matches(err,P.builtins.ValueError) then error(err,0) end
+        missing[#missing+1]=item
+      end
+    end
+    return P.tuple({P.list(missing),a[2]})
+  end)
+  G.sorted_list_difference=P.native(function(a,k)
+    checkPositional(P, a, k, 2)
+    local function missing(x,y)
+      local out = {}
+      for v in P.iter(x) do
+        if not P.truth(P.compare("In",v,y)) then
+          if #out==0 or not P.truth(P.eq(v,out[#out])) then out[#out+1] = v end
+        end
+      end
+      return P.list(out)
+    end
+    return P.tuple({missing(a[1],a[2]),missing(a[2],a[1])})
+  end)
 end
 return M

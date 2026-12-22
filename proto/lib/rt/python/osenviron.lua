@@ -23,10 +23,15 @@ local function install(P,G,H)
     P.set(data,k,v)
     return N
   end
+  local function required(k)
+    local key=string_arg(k)
+    if not P.has(data,key) then P.raise(P.make_exception(P.builtins.KeyError,{k}),N) end
+    return key
+  end
   local function remove(k)
-    k = string_arg(k)
-    export(k)
-    P.delete(data,k)
+    local key=string_arg(k)
+    export(key)
+    P.delete(data,required(k))
     return N
   end
   local function get(k,default)
@@ -41,7 +46,8 @@ local function install(P,G,H)
       return fn(a[2],a[3])
     end)
   end
-  method("__getitem__",1,1,function(k) return P.get(data,string_arg(k)) end)
+  method("__repr__",0,0,function() return "environ("..P.repr(data)..")" end)
+  method("__getitem__",1,1,function(k) return P.get(data,required(k)) end)
   method("__setitem__",2,2,put)
   method("__delitem__",1,1,remove)
   method("__iter__",0,0,function() return P.iter_object(P.dict_copy(data)) end)

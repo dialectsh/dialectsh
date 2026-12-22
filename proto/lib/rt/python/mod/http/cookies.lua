@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: MIT
 -- Python imports http.cookies for HTTP cookie parsing and serialization.
 local raiseConstructed = R.need("python/mod/native-helpers").raiseConstructed
+local defineDictClass = R.need("python/mod/native-helpers").defineDictClass
 local M = {}
 function M.init(P, G)
   local H=R.need("python/stdlib")(P)
@@ -8,12 +9,31 @@ function M.init(P, G)
   local labels={path="Path",domain="Domain",secure="Secure",httponly="HttpOnly",expires="expires",comment="Comment",
     ["max-age"]="Max-Age",samesite="SameSite",version="Version"}
   local keys={"comment","domain","expires","httponly","max-age","path","samesite","secure","version"}
-  local ms,ns={},{}
-  G.Morsel=P.class("Morsel",{P.builtins.dict},ms)
-  G.SimpleCookie=P.class("SimpleCookie",{P.builtins.dict},ns)
+  local ms,ns={__module__="http.cookies"},{__module__="http.cookies"}
+  for _,fields in ipairs({ms,ns}) do
+    fields.__dict__=H.call(P.builtins.property,P.native(function(a) return P.attribute_dict(a[1]) end))
+  end
+  G.Morsel=defineDictClass(P,"Morsel",{P.builtins.dict},ms)
+  G.SimpleCookie=defineDictClass(P,"SimpleCookie",{P.builtins.dict},ns)
   G.CookieError=P.class("CookieError",{P.builtins.Exception},{})
   local function invalid(key) raiseConstructed(P,H,G.CookieError,"Invalid key "..P.repr(key)) end
+  local bind=R.need("python/testargs")(P)
+  ms.__getstate__=nativeMethod(function(a,k)
+    local self=bind(a,k,"self",1).self
+    local state=P.dict()
+    for _,key in ipairs({"key","value","coded_value"}) do P.set(state,key,H.get(self,key)) end
+    return state
+  end)
+  ms.__setstate__=nativeMethod(function(a,k)
+    local o=bind(a,k,"self state",2)
+    if not P.isinstance(o.self,G.Morsel) then P.fail("TypeError") end
+    local key,value,code=P.get(o.state,"key"),P.get(o.state,"value"),P.get(o.state,"coded_value")
+    local t=o.self.attrs
+    t.key,t.value,t.coded_value=key,value,code
+    return N
+  end)
   ms.__init__=nativeMethod(function(a)
+    a[1].attrs.key,a[1].attrs.value,a[1].attrs.coded_value=N,N,N
     for _,key in ipairs(keys) do P.set(a[1].storage,key,"") end
     return N
   end)
@@ -54,7 +74,8 @@ function M.init(P, G)
     return item
   end
   ns.__setitem__=nativeMethod(function(a)
-    put(a[1],a[2],a[3])
+    if P.isinstance(a[3],G.Morsel) then P.set(a[1].storage,a[2],a[3])
+    else put(a[1],a[2],a[3]) end
     return N
   end)
   ns.load=nativeMethod(function(a)

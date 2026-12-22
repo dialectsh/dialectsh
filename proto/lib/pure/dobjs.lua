@@ -1,17 +1,15 @@
 -- SPDX-License-Identifier: MIT
 -- pure/dobjs.lua: objects of dialectsh script that live in its state: databases (db.use { }, db.transaction { }), Bytes,
 -- File, async tasks, the prelude objects of the small library, data classes (regclass), hoisted functions and their
--- stubs, D.b. A part of lib/rt/dshcore.lua, which loads it at once, where this code was (part("dobjs", I)), at both
--- levels; I holds the locals of dshcore.lua it uses. Returns CLS and regclass, which the rest of dshcore.lua uses too.
+-- stubs, D.b. A part of lib/rt/dshcore.lua, which loads it at once, where this code was (part("dobjs", I));
+-- I holds the locals of dshcore.lua it uses. Returns CLS and regclass, which the rest of dshcore.lua uses too.
 return function(M, I)
 local type, select, tostring, getmetatable, setmetatable = type, select, tostring, getmetatable, setmetatable
 local rawequal, rawget, concat, mtype, fmt = rawequal, rawget, table.concat, math.type, string.format
 local host, where, D, OBJ, fail, failat, islist, ismap, isnum, kind = I.host, I.where, I.D, I.OBJ, I.fail, I.failat, I.islist, I.ismap, I.isnum, I.kind
 local newmap, put, room, cindex = I.newmap, I.put, I.room, I.cindex
--- databases (spec/16 §6.7): db.use { } and db.transaction { }, run by the script's state at both levels. ops:
--- close(db),
--- exec(db, line, sql), intx(db) (a transaction is open); at level 3 they cross the bridge, and the trusted side owns
--- every database it opened, so a signal (no finally runs there) still closes it, which rolls back an open transaction
+-- databases (spec/16 §6.7): db.use { } and db.transaction { }, ops:
+-- close(db), exec(db, line, sql), intx(db) (a transaction is open)
 -- the block runs under M.tpcall, so an error out of it keeps its call trace (spec/10 "Call traces")
 function M.dbuse(db, f, ops)
   if type(f) ~= "function" then fail("use needs a block: db.use { db -> … }") end
@@ -84,8 +82,7 @@ end
 -- prelude objects and functions of spec/16 (L5) that come with later packages: each is a name now, and any use of it
 -- (a call, a member, a method) says so
 -- File (spec/16 §3): File(p), File.createTemp(…), File.createTempDir(…), File.withTempDir { }; the kind itself is
--- lib/pure/dfile.lua. Effects go to M.hostfs(op, …): the trusted runtime (lib/rt/dsh_file.lua), or the bridge at level
--- 3
+-- lib/pure/dfile.lua. Effects go to M.hostfs(op, …): the trusted runtime (lib/rt/dsh_file.lua)
 M.hostfs = function() fail("files are not available here") end
 do
   local FC = {__name = "File"}
@@ -231,12 +228,11 @@ do
     if top then d.taskargs = rest end
     return rec
   end
-  -- the host's random bytes (getrandom): lib/rt/dsh.lua, and at level 3 the bridge
+  -- the host's random bytes (getrandom): lib/rt/dsh.lua
   M.hostrandom = function() fail("random numbers are not available here") end
   M.hostu7 = function() fail("uuid7 is not available here") end
   M.hosttoascii = function() fail("toAscii is not available here") end
-  -- script: the running script's facts, from the host (M.hostscript() -> {file =, dir =, name =, pid =, ppid =}; level
-  -- 3: copied in)
+  -- script: the running script's facts, from the host (M.hostscript() -> {file =, dir =, name =, pid =, ppid =})
   local SC = {__name = "script"}
   local function fact(k) return function() return M.hostscript()[k] end end
   -- script.file and script.dir are Files (spec/16 §6.3); null for -c and the prompt
@@ -268,7 +264,7 @@ end
 -- data classes: a record is a map with cls (the name, for messages), cid (the declaration: equality and copy go by it)
 -- and
 -- the declaration's var fields (CLS[cid].var; the others are read-only). cid is a string the compiler makes unique per
--- declaration in this process, so it crosses to the other level and back unchanged.
+-- declaration in this process
 local CLS = {}
 -- ty: the declared types of the properties (name -> spec), checked when a var property changes and in copy()
 local function regclass(cid, vars, ty)
@@ -277,16 +273,12 @@ local function regclass(cid, vars, ty)
     if ty and not c.ty then c.ty = ty end
     return c
   end
-  c = {var = {}, vars = vars, ty = ty}
+  c = {var = {}, ty = ty}
   for f in vars:gmatch("%S+") do c.var[f] = true end
   CLS[cid] = c
   return c
 end
 M.regclass = regclass
-function M.classvars(cid)
-  local c = CLS[cid]
-  return c and c.vars or ""
-end
 function D.rec(cls, cid, vars, keys, ...)
   regclass(cid, vars, keys.ty)
   local m = newmap()

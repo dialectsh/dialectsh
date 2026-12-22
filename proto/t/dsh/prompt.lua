@@ -301,6 +301,106 @@ for k=1,3000 do local t={} for i=1,math.random(10) do t[i]=ch[math.random(#ch)] 
     end
   end
   ok,r=pcall(P.complete,S,x,c) if not ok then bad("complete",("%q"):format(x),r) break end end
+-- Ctrl-R owns pasted text. An abort or a failed search must leave the draft editable.
+do
+  local h = R.need("../edit/history").open(nil)
+  h:add("echo café", "/")
+  local e = R.need("../edit/editor").new{history=h, enter=function() return "run" end}
+  e:set("draft", 3)
+  e:key("search")
+  e.pend = "\27[200~caf"
+  e:feed()
+  e.pend = "é\r\n\27[201~"
+  e:feed()
+  N=N+1
+  if e.search ~= "café" or not e.menu or #e.menu.items ~= 1 then bad("search paste") end
+  e:key("abort")
+  N=N+1
+  if e.search or e.buf ~= "draft" or e.cur ~= 3 then bad("abort search") end
+  e:key("search")
+  e:text("missing")
+  N=N+1
+  if e:enter() or e.search or e.buf ~= "draft" or e.cur ~= 3 then bad("failed search") end
+end
+do
+  local e = R.need("../edit/editor").new{}
+  for _, text in ipairs{"éé", "漢", "e\u{301}e\u{301}"} do
+    e:set("abcde\n"..text)
+    e:key("up")
+    N=N+1
+    if e.cur ~= 3 then bad("up by columns", text, e.cur) end
+    e:key("down")
+    N=N+1
+    if e.cur ~= #e.buf+1 then bad("down by columns", text, e.cur) end
+  end
+end
+-- Process completion includes descriptions and excludes other users.
+do
+  local C=R.need("../edit/complete")
+  local items=C.kind("pid",{}, {})
+  local e = R.need("../edit/editor").new{}
+  N=N+1
+  if e:common{{text="123",kind="pid"},{text="124",kind="pid"}} ~= "" then bad("partial pid") end
+  local last=math.huge
+  for _,it in ipairs(items) do
+    N=N+1
+    local status=C.readall("/proc/"..it.text.."/status")
+    local own=C.readall("/proc/self/status")
+    if status and status:match("Uid:%s*(%d+)")~=own:match("Uid:%s*(%d+)") then bad("pid owner",it.text) end
+    if it.kind~="pid" or not it.desc or it.desc=="" or it.started>last then bad("pid description/order",it.text) end
+    last=it.started
+  end
+  local spec=C.spec("rm")
+  for _,opt in ipairs(spec.opts) do
+    N=N+1
+    if not opt.text then bad("rm description",opt[1]) end
+  end
+end
+-- Continuation spacing is display-only and follows delimiter tokens, not quoted text.
+for src, want in pairs{["if (true) {\n"]="  ", ["println(\n"]="  ",
+    ["if (true) { println(\n"]="    ", ['println("{")\n']="", ["if (true) { }\n"]=""} do
+  N=N+1
+  local got=P.indent(src)[#src]
+  if got ~= want then bad("indent",src,got,#want) end
+end
+do
+  local src='if (true) {\nprintln(\n"${1}")\nrun {\necho ok\n}\n}\n'
+  local padding=P.indent(src)
+  local expected={2,4,2,4,4,2,0}
+  local i=1
+  for p in src:gmatch("()\n") do
+    N=N+1
+    if padding[p] ~= (" "):rep(expected[i]) then bad("paste indent",i,padding[p]) end
+    i=i+1
+  end
+end
+do
+  local H=R.need("../edit/history") local h=H.open(nil)
+  for i=1,21 do h.list[i]={cmd="cmd"..i} end
+  local write=vp.write local out
+  vp.write=function(fd,t) if fd==1 then out=out..t end return #t end
+  local function listing(arg, first, last, nonum)
+    N=N+1
+    out=""
+    local st=h:command(arg,true)
+    local want={}
+    for i=first,last,first<=last and 1 or -1 do
+      want[#want+1]=(nonum and "" or i).."\t cmd"..i.."\n"
+    end
+    if st~=0 or out~=table.concat(want) then bad("fc",arg,st,out) end
+  end
+  listing("-l",5,20)
+  listing("-ln",5,20,true)
+  listing("-l -3",18,20)
+  listing("-l 10 20",10,20)
+  listing("-l -5 -1",16,20)
+  listing("-ln -2 -1",19,20,true)
+  listing("-l -1 -3",20,18)
+  listing("-l 0",20,20)
+  listing("-l 21 3",1,3)
+  listing("-n -l -- -2",19,20,true)
+  vp.write=write
+end
 d.println=pl
 print((BAD==0 and "ok" or "BAD").." dsh prompt "..N.." checks, "..BAD.." bad")
 if BAD>0 then R.throw("exit",1) end

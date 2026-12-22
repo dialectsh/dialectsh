@@ -198,7 +198,8 @@ Creme brulee, 5 EUR naive !
 ```
 
 Strings count characters, not bytes. Every double-quoted string is a template: `$name` and `${expr}`. Triple quotes
-remove the common indentation. `split` and `replace` take plain text, as in Kotlin; a regex comes from a `re { }`
+remove the common indentation and, as Kotlin's `trimIndent()`, the line break after the opening `"""` and the one before
+the closing `"""`, so the text has no final line end: add `"\n"` where a file or a command wants one. `split` and `replace` take plain text, as in Kotlin; a regex comes from a `re { }`
 block (below). `toInt()` is strict: `" 42 "` and `"3.0"` are errors, not quiet guesses.
 `toAscii()` transliterates with the table of iconv `//TRANSLIT`, the same in every locale; what has no ASCII form
 becomes `?`, or the text you give (`""` drops it).
@@ -347,14 +348,10 @@ cleanup
 
 A failed command raises, as `set -e` would make it in sh. An error the runtime raises is a record with `message`,
 `file`, `line` and `kind`. `catch (e: T)` takes one kind. `try` is also a value. `exit(n)` and signals skip
-`catch`. `finally` runs on `exit(n)` at every trust level.
+`catch`. `finally` runs on `exit(n)`, and when SIGHUP, SIGINT (Ctrl-C) or SIGTERM ends the script.
 
-In trusted scripts and at untrusted level 2, `finally` also runs when SIGHUP, SIGINT (Ctrl-C) or SIGTERM ends
-the script. `onExit { e -> … }` runs once at script end, after `finally`. On exit or a signal these blocks share
+`onExit { e -> … }` runs once at script end, after `finally`. On exit or a signal these blocks share
 five seconds for cleanup. A second signal skips the rest. `kill -9` or a crash skips cleanup.
-
-At **untrusted level 3**, a signal that ends the script skips `finally`. A script that uses `onExit` is refused
-before it starts, even if the call would never run.
 
 ## Commands
 
@@ -635,7 +632,7 @@ Recipe lines start with a tab, as in any Makefile.
 | `echo … >&2` | `eprintln(…)` |
 | `trap 'rm -rf $tmp' EXIT` | `onExit { run { rm -rf $tmp } }` |
 | `"$x"` with `x` unset | an error naming the hole; write `${x ?: ""}` when nothing is meant |
-| a here-document | `"""…"""` for text, or a fenced `sh {{ … }}` block |
+| a here-document, `cat > f <<EOF` | `run { cat > f }.input("""…""" + "\n")` or `File(f).writeText(…)`, or a fenced `sh {{ … }}` block |
 
 ## If you know Kotlin
 
@@ -650,6 +647,7 @@ Recipe lines start with a tab, as in any Makefile.
 | classes, interfaces, generics | data classes only |
 | `throw Exception("x")` | `throw "x"` or any other value, including `null` |
 | `m.groupValues[1]` on a regex match | `m.groups[1]` |
+| `m.groups["year"]?.value` for a named group | `m.named.year` |
 | `sortedWith(compareBy({ it.a }, { it.b }))` | `sortedBy { [it.a, it.b] }` |
 | `"a\nb\n".lines()` is `[a, b, ""]` | `[a, b]`: the last line end ends a line, as a command's output does |
 

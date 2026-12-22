@@ -73,7 +73,15 @@ function M.init(P, G)
     if not P.is_exception(n) or not P.matches(n,P.builtins.TypeError) then error(n,0) end
     if P.kind(a[1])=="iterator" then
       local hint=a[1].length_hint or a[1].remaining
-      if hint then return P.index(hint()) end
+      if hint then
+        local success,value=pcall(hint)
+        if not success then
+          if P.is_exception(value) and P.matches(value,P.builtins.TypeError) then return default end
+          error(value,0)
+        end
+        if value==P.notimpl then return default end
+        return P.index(value)
+      end
     end
     local f=P.special(a[1],"__length_hint__")
     if f then

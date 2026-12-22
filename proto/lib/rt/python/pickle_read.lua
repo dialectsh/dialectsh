@@ -6,17 +6,18 @@ local extension_width = {[op.EXT1]=1, [op.EXT2]=2, [op.EXT4]=4}
 
 local function reader(P,H,reg,fail)
   local N,B = P.none,P.builtins
-  local function find(module,name,compat)
+  local function find(module,name,compat,protocol)
     if type(module)~="string" or type(name)~="string" then fail("STACK_GLOBAL requires str") end
     if compat then
-      if module == "exceptions" then module="builtins" end
       module,name=R.need("python/mod/_compat_pickle").translate(P,module,name,false)
+      if module == "exceptions" then module="builtins" end
     end
     if module == "_codecs" and name == "encode" then
       return P.native(function(a) return H.method(a[1],"encode",a[2]) end)
     end
     local x = P.import_module(module,0)
-    for part in name:gmatch("[^.]+") do x = P.attr(x,part) end
+    if protocol<4 then return P.attr(x,name) end
+    for part in (name.."."):gmatch("([^.]*)%.") do x=P.attr(x,part) end
     return x
   end
   local function build(x,state)
@@ -27,7 +28,11 @@ local function reader(P,H,reg,fail)
     if P.kind(state) == "tuple" and state.n == 2 then state,slots = table.unpack(state.data) end
     if state~=N and P.kind(P.payload(state))~="dict" then fail("invalid instance state") end
     if slots~=nil and slots~=N and P.kind(P.payload(slots))~="dict" then fail("invalid slot state") end
-    if state ~= N then H.method(P.attr(x,"__dict__"),"update",state) end
+    if state ~= N then
+      local attrs=P.payload(P.attr(x,"__dict__"))
+      local data=P.payload(state)
+      for key in P.iter(data) do P.set(attrs,key,P.stored(data,key)) end
+    end
     if slots and slots ~= N then
       for key in P.iter(slots) do P.setattr(x,key,P.get(slots,key)) end
     end
@@ -46,7 +51,7 @@ local function reader(P,H,reg,fail)
       local c=s:sub(i,i)
       if c=="\\" then
         i=i+1
-        if i==#s then fail("trailing escape") end
+        if i==#s then P.fail("ValueError","Trailing \\ in string") end
         c=s:sub(i,i)
         if c=="x" then
           local digits=s:match("^x(%x%x)",i)
@@ -91,9 +96,16 @@ local function reader(P,H,reg,fail)
       if s:sub(-1) ~= "\n" then fail("pickle data was truncated") end
       return s:sub(1,-2)
     end
-    local function uint(n) return (string.unpack("<I"..n,read(n))) end
+    local function uint(n,name)
+      local value=string.unpack("<I"..n,read(n))
+      if value<0 then
+        local prefix=name=="FRAME" and "FRAME length exceeds system's maximum" or name.." exceeds system's maximum size"
+        P.fail("OverflowError",prefix.." of "..math.maxinteger.." bytes")
+      end
+      return value
+    end
     local function install_frame()
-      local size=uint(8)
+      local size=uint(8,"FRAME")
       if pos<=#frame then fail("unexpected FRAME") end
       frame,pos=read(size),1
     end
@@ -106,7 +118,7 @@ local function reader(P,H,reg,fail)
     local function resolve(module,name)
       if type(module)~="string" or type(name)~="string" then fail("STACK_GLOBAL requires str") end
       if owner then return H.method(owner,"find_class",module,name) end
-      return find(module,name,state.protocol<3 and H.enabled(state.fix_imports))
+      return find(module,name,state.protocol<3 and H.enabled(state.fix_imports),state.protocol)
     end
     local function legacy(raw)
       local bytes=P.bytes(raw)
@@ -185,7 +197,10 @@ local function reader(P,H,reg,fail)
       elseif c == op.DUP then push(top())
       elseif c == op.PERSID or c == op.BINPERSID then
         local id
-        if c == op.PERSID then id=line() else id=pop() end
+        if c == op.PERSID then
+          id=line()
+          if id:find("[^%z\1-\127]") then fail("persistent IDs in protocol 0 must be ASCII strings") end
+        else id=pop() end
         local hook=owner and H.get(owner,"persistent_load") or N
         if hook==N then fail("unsupported persistent id encountered") end
         push(H.call(hook,id))
@@ -203,17 +218,19 @@ local function reader(P,H,reg,fail)
         local raw = read(uint(c == op.LONG1 and 1 or 4))
         push(P.call(P.attr(B.int,"from_bytes"),{P.bytes(raw),"little"},{{"signed",true}}))
       elseif c == op.FLOAT then push(H.call(B.float,line()))
-      elseif c == op.BINFLOAT then push(string.unpack(">d",read(8)))
+      elseif c == op.BINFLOAT then push(P.read_float(string.unpack(">d",read(8))))
       elseif c == op.STRING then push(quoted(line(), legacy))
-      elseif c == op.BINSTRING or c == op.SHORT_BINSTRING then push(legacy(read(uint(c==op.BINSTRING and 4 or 1))))
+      elseif c == op.BINSTRING or c == op.SHORT_BINSTRING then
+        local count=c==op.BINSTRING and string.unpack("<i4",read(4)) or uint(1)
+        if count<0 then fail("BINSTRING pickle has negative byte count") end
+        push(legacy(read(count)))
       elseif c == op.UNICODE then push(unicode(line()))
       elseif c == op.BINUNICODE or c == op.SHORT_BINUNICODE or c == op.BINUNICODE8 then
-        local text=read(uint(c == op.BINUNICODE and 4 or c == op.SHORT_BINUNICODE and 1 or 8))
-        if not utf8.len(text,1,-1,true) then fail("invalid UTF-8 string") end
-        push(text)
+        local text=read(uint(c == op.BINUNICODE and 4 or c == op.SHORT_BINUNICODE and 1 or 8,"BINUNICODE"))
+        push(P.codec.decode(text,"utf-8","surrogatepass"))
       elseif c == op.BINBYTES or c == op.SHORT_BINBYTES or c == op.BINBYTES8 then
-        push(P.bytes(read(uint(c == op.BINBYTES and 4 or c == op.SHORT_BINBYTES and 1 or 8))))
-      elseif c == op.BYTEARRAY8 then push(P.bytearray(read(uint(8))))
+        push(P.bytes(read(uint(c == op.BINBYTES and 4 or c == op.SHORT_BINBYTES and 1 or 8,"BINBYTES"))))
+      elseif c == op.BYTEARRAY8 then push(P.bytearray(read(uint(8,"BYTEARRAY8"))))
       elseif c == op.NEXT_BUFFER then
         if not state.next_buffer then fail("pickle stream refers to out-of-band data but no buffers argument was given") end
         local item=state.next_buffer()
@@ -277,7 +294,10 @@ local function reader(P,H,reg,fail)
         if #args==0 and P.kind(cls)=="class" and H.get(cls,"__getinitargs__")==N then
           push(H.method(reg,"__newobj__",cls))
         else push(P.call(cls,args,{})) end
-      elseif c == op.GLOBAL then push(resolve(line(),line()))
+      elseif c == op.GLOBAL then
+        local module,name=line(),line()
+        if module=="" or name=="" then fail("pickle data was truncated") end
+        push(resolve(P.codec.decode(module,"utf-8","strict"),P.codec.decode(name,"utf-8","strict")))
       elseif c == op.STACK_GLOBAL then
         local name = pop()
         push(resolve(pop(),name))

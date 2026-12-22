@@ -1,0 +1,4 @@
+Entry(a=...,
+      b='two')
+namespace(z=3,
+          a=1)

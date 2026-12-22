@@ -11,6 +11,16 @@ function M.install(P)
   Cell.final = true
   local cells = setmetatable({}, {__mode="k"})
 
+  function P.wrap_native(wrapper, fn, attrs)
+    attrs = attrs or {}
+    attrs.__wrapped__ = fn
+    for _, key in ipairs({"__module__", "__name__", "__qualname__", "__doc__", "__annotations__", "__type_params__"}) do
+      attrs[key] = P.optional_attr(fn, key)
+    end
+    wrapper.metadata = attrs
+    return wrapper
+  end
+
   function P.share_cells(env, aliases) cells[env] = aliases end
 
   function P.cell(env, name)

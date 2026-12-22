@@ -9,12 +9,28 @@ function M.install(P)
   Type.solid = Type
   B.type = Type
   local ns = Type.namespace
+  -- type.__or__ and type.__ror__ build int | str; an operand that is not a type gives NotImplemented.
+  for _, name in ipairs({"__or__", "__ror__"}) do
+    ns[name] = P.native_method(function(args, kw)
+      if #args ~= 2 or #kw ~= 0 then fail("TypeError") end
+      local left, right = args[1], args[2]
+      if name == "__ror__" then left, right = right, left end
+      -- Generic aliases and typing forms answer through their own __or__/__ror__.
+      for _, v in ipairs({left, right}) do
+        if not (v == N or P.is_type(v) or kind(v) == "union" and not v.typing) then return P.notimpl end
+      end
+      local ok, union = pcall(P.make_union, left, right)
+      if ok then return union end
+      if P.is_exception(union) and P.matches(union, B.TypeError) then return P.notimpl end
+      error(union, 0)
+    end)
+  end
 
   local function select_meta(meta, bases)
     if meta ~= nil and kind(meta) ~= "class" then return meta end
     local winner = meta or Type
     for _, base in ipairs(bases) do
-      if kind(base) ~= "class" then fail("TypeError", "invalid base class") end
+      if kind(base) ~= "class" then fail("TypeError", "bases must be types") end
       local candidate = base.meta or Type
       if P.issubclass(candidate, winner) then
         winner = candidate

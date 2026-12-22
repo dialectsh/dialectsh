@@ -4,7 +4,7 @@
  *
  * No standard
 
-USE_SHRED(NEWTOY(shred, "<1zxus#<1n#<1o#<0f", TOYFLAG_USR|TOYFLAG_BIN))
+USE_SHRED(NEWTOY(shred, "<1z(zero)x(exact)us(size)#<1n(iterations)#<1o#<0f(force)", TOYFLAG_USR|TOYFLAG_BIN))
 
 config SHRED
   bool "shred"
@@ -48,8 +48,11 @@ void shred_main(void)
 
     // do -f chmod if necessary
     if (fd == -1 && FLAG(f)) {
-      chmod(*try, 0600);
-      fd = open(*try, O_RDWR);
+      // (dialectsh: a policy is asked about the file whose mode changes)
+      if (!vp_askchange(*try)) {
+        chmod(*try, 0600);
+        fd = open(*try, O_RDWR);
+      }
     }
     if (fd == -1) {
       perror_msg_raw(*try);
@@ -88,12 +91,14 @@ void shred_main(void)
       // Determine length, read random data if not zeroing, write.
 
       throw = sizeof(toybuf);
-      if (FLAG(x) && len-pos < throw) throw = len-pos;
+      // (dialectsh: -s N writes exactly N bytes, as GNU; only the file's own
+      // length is rounded up to a block, unless -x)
+      if ((FLAG(x) || FLAG(s)) && len-pos < throw) throw = len-pos;
 
       if (iter != TT.n) xgetrandom(toybuf, throw);
       if (throw != writeall(fd, toybuf, throw)) perror_msg_raw(*try);
       pos += throw;
     }
-    if (FLAG(u) && unlink(*try)) perror_msg("unlink '%s'", *try);
+    if (FLAG(u) && (vp_askreplace(*try) || unlink(*try))) perror_msg("unlink '%s'", *try);
   }
 }

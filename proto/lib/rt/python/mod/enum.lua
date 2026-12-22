@@ -74,6 +74,7 @@ function M.init(P, G)
     obj.label,obj.value = key,v
     obj.attrs._name_,obj.attrs._value_=key,v
     if cls.layout == B.int then obj.storage = P.integer(v) end
+    if cls.layout == B.tuple then obj.storage=P.payload(v) end
     if cls.layout == B.float then obj.storage = H.call(B.float,v) end
     if cls.layout == B.str then
       if type(v)~="string" then P.fail("TypeError") end
@@ -87,14 +88,11 @@ function M.init(P, G)
       local x = P.get(cls.members,key)
       if P.eq(x.value,v) then return x end
     end
-  end
-  local function components(cls,v)
-    local items = {}
-    for x in P.iter(cls.canonical) do
-      if x.value & v ~= 0 then items[#items+1] = x end
+    for _,pair in ipairs(cls.value_aliases or {}) do
+      if P.eq(pair[1],v) then return pair[2] end
     end
-    return items
   end
+  local combine=R.need("python/enum_flags")(P,G,H,member,find,meta,flags)
   meta.__bool__=nativeMethod(function() return true end)
   local function directory(cls,obj)
     local names=P.dict()
@@ -136,20 +134,6 @@ function M.init(P, G)
   meta.__iter__ = nativeMethod(function(a) return P.iter_object(a[1].canonical) end)
   meta.__len__ = nativeMethod(function(a) return a[1].canonical.n end)
   meta.__getitem__ = nativeMethod(function(a) return P.get(a[1].members,a[2]) end)
-  meta.__contains__ = nativeMethod(function(a)
-    local cls,v=a[1],a[2]
-    if find(cls,v) then return true end
-    if not P.issubclass(cls,G.Flag) or not cls.combos or math.type(v)~="integer" then return false end
-    local policy=cls.namespace._boundary_
-    if policy==G.KEEP or policy==G.CONFORM then return true end
-    if v<0 then
-      local bits=cls.mask
-      for shift=0,5 do bits=bits | (bits >> (1 << shift)) end
-      if v < ~bits then return false end
-      v=v & bits
-    end
-    return v & ~cls.mask==0
-  end)
   meta.__members__ = H.call(B.property,P.native(function(a) return P.mapping_proxy(a[1].members) end))
   meta.__repr__ = nativeMethod(function(a)
     return (P.issubclass(a[1],G.Flag) and "<flag '" or "<enum '")..a[1].name.."'>"
@@ -157,6 +141,7 @@ function M.init(P, G)
   local redirect=P.class("property",{B.property},{
     __get__=nativeMethod(function(a,k)
       if a[2]==N then return a[1].member end
+      if a[1].inherited then return P.attr(P.super(a[1].member.cls,a[2]),a[1].inherited) end
       return P.call(B.property.namespace.__get__,a,k)
     end)
   })
@@ -168,34 +153,74 @@ function M.init(P, G)
           local field=H.call(redirect,prop.getter,prop.setter,prop.deleter)
           field.member=obj
           return P.class_write(cls,key,field)
+        elseif P.kind(prop)=="function" or P.kind(prop)=="native" or P.special(prop,"__get__") then
+          local field=H.call(redirect)
+          field.member,field.inherited=obj,key
+          return P.class_write(cls,key,field)
         end
         break
       end
     end
     P.class_write(cls,key,obj)
   end
+  common._add_alias_=nativeMethod(function(a,k)
+    local o=H.bind(a,k,{"self","name"})
+    local cls,key=o.self.cls,o.name
+    if type(key)~="string" then P.fail("TypeError") end
+    local old=P.lookup(cls.members,key)
+    if old and old~=o.self then P.fail("NameError",key.." is already bound") end
+    if not old then
+      expose(cls,key,o.self)
+      P.set(cls.members,key,o.self)
+    end
+    return N
+  end)
+  common._add_value_alias_=nativeMethod(function(a,k)
+    local o=H.bind(a,k,{"self","value"})
+    local cls=o.self.cls
+    local old=find(cls,o.value)
+    if old and old~=o.self then P.fail("ValueError",P.repr(o.value).." is already bound") end
+    if not old then
+      cls.value_aliases=cls.value_aliases or {}
+      table.insert(cls.value_aliases,{o.value,o.self})
+    end
+    return N
+  end)
   meta.__call__ = nativeMethod(function(a,kw)
     local cls,v = a[1],a[2]
     local opts=H.options(kw)
-    if (a[3] or opts.type or cls.canonical.n==0) and type(v) == "string" then
-      local names,values = a[3] or P.list({}),P.dict()
+    if #a>2 and P.length(cls.members)>0 then
+      v=P.tuple({table.unpack(a,2)})
+    elseif P.length(cls.members)==0 and type(v) == "string" then
+      if #a>3 or a[3]~=nil and opts.names~=nil then P.fail("TypeError") end
+      for key in pairs(opts) do
+        if key~="names" and key~="type" and key~="module" and key~="qualname" and key~="boundary" and key~="start" then
+          P.fail("TypeError","unexpected keyword argument "..P.repr(key))
+        end
+      end
+      local names,values = a[3],P.dict()
+      if names==nil then names=opts.names end
+      if names==nil then names=P.list({}) end
+      if math.type(names)=="integer" or P.isinstance(names,B.int) then P.fail("TypeError",P.repr(P.typeof(names).name).." object is not iterable") end
       if type(names) == "string" then names = H.method((names:gsub(","," ")),"split") end
       local index = H.options(kw).start or 1
       local generator=H.get(cls,"_generate_next_value_")
       local prior={}
       for k in P.iter(names) do
-        if P.kind(names) == "dict" then P.set(values,k,P.get(names,k))
+        if P.kind(P.payload(names)) == "dict" then P.set(values,k,P.get(names,k))
         elseif P.kind(k) == "tuple" then P.set(values,k.data[1],k.data[2])
         else
           local value=index
-          if generator~=N then value=H.call(generator,k,opts.start or 1,#prior,P.list({table.unpack(prior)})) end
+          if generator~=N then value=H.call(generator,k,opts.start or 1,#prior,P.list({table.unpack(prior)}))
+          elseif P.issubclass(cls,G.StrEnum) then value=H.method(k,"lower") end
           prior[#prior+1]=value
           P.set(values,k,value)
           index = P.issubclass(cls,G.Flag) and index*2 or index+1
         end
       end
-      local bases=opts.type and {opts.type,cls} or {cls}
-      if opts.module then P.set(values,"__module__",opts.module) end
+      local bases=opts.type and opts.type~=N and {opts.type,cls} or {cls}
+      if opts.qualname and opts.qualname~=N then P.set(values,"__qualname__",opts.qualname) end
+      if opts.module and opts.module~=N then P.set(values,"__module__",opts.module) end
       local keys=opts.boundary and {{"boundary",opts.boundary}} or {}
       return P.call(G.EnumType,{v,P.tuple(bases),values},keys)
     end
@@ -203,46 +228,82 @@ function M.init(P, G)
     if P.length(cls.members)==0 then P.fail("TypeError",P.repr(cls).." has no members") end
     local x = find(cls,v)
     if x then return x end
-    if P.issubclass(cls,G.Flag) and math.type(v) == "integer" then
-      if v < 0 then v = v & cls.mask end
-      if cls.combos[v] then return cls.combos[v] end
-      local extra = v & ~cls.mask
-      local boundary=cls.namespace._boundary_
-      if extra~=0 and boundary==G.EJECT then return v end
-      if extra~=0 and boundary==G.CONFORM then return H.call(cls,v & cls.mask) end
-      if extra == 0 or boundary==G.KEEP then
-        local names = {}
-        for i,part in ipairs(components(cls,v)) do names[i] = part.label end
-        if extra ~= 0 and #names > 0 then names[#names+1] = tostring(extra) end
-        x = member(cls,#names > 0 and table.concat(names,"|") or N,v)
-        cls.combos[v] = x
-        return x
+    local missing=H.get(cls,"_missing_")
+    if missing~=N then
+      local ok,result=pcall(H.call,missing,v)
+      if ok and P.isinstance(result,cls) then
+        if result.label==nil then
+          result.label=P.read_attribute(result,"_name_")
+          result.value=P.read_attribute(result,"_value_")
+        end
+        return result
       end
+      local invalid=P.make_exception(B.ValueError,{P.repr(v).." is not a valid "..cls.name})
+      if ok and result==N then P.raise(invalid) end
+      if ok then result=P.make_exception(B.TypeError,{"error in "..cls.name.."._missing_: returned "..P.repr(result)}) end
+      if P.is_exception(result) then result.context=invalid end
+      error(result,0)
     end
+    local source
+    if P.issubclass(cls,G.IntFlag) and P.isinstance(v,G.IntFlag) then
+      source,v=v.cls,v.value
+    end
+    if P.issubclass(cls,G.Flag) and P.ints.isint(v) and cls.combos then return combine(cls,v,source) end
     P.fail("ValueError",P.repr(v).." is not a valid "..cls.name)
   end)
-  local function validateNamespace(namespace)
-    local allowed={_generate_next_value_=true,_missing_=true,_ignore_=true,_order_=true,
-      _numeric_repr_=true,_add_alias_=true,_add_value_alias_=true}
-    for key in P.iter(namespace) do
-      if key=="mro" or key=="" or key:match("^_[^_].*[^_]_$") and not allowed[key] and not key:match("^_repr_") then
-        P.fail("ValueError","invalid enum name: "..key)
-      end
-    end
-    local g=P.lookup(namespace,"_generate_next_value_")
-    if P.kind(g)=="function" then P.set(namespace,"_generate_next_value_",H.call(B.staticmethod,g)) end
+  local bind=R.need("python/testargs")(P)
+  local function wrapped(key,edge)
+    local n=#edge
+    return #key>2*n and key:sub(1,n)==edge and key:sub(-n)==edge
+      and key:sub(n+1,n+1)~="_" and key:sub(-n-1,-n-1)~="_"
   end
-
+  local function private(cls,key)
+    local prefix="_"..cls.."__"
+    return key:sub(1,#prefix)==prefix and key:sub(-2)~="__"
+  end
+  local function descriptor(obj)
+    return H.call(B.hasattr,obj,"__get__") or H.call(B.hasattr,obj,"__set__") or H.call(B.hasattr,obj,"__delete__")
+  end
+  for name,edge in pairs({_is_dunder="__",_is_sunder="_"}) do
+    G[name]=P.native(function(a,k)
+      local key=bind(a,k,"name",1).name
+      if type(key)~="string" then P.fail("TypeError") end
+      return wrapped(key,edge)
+    end)
+  end
+  G._is_private=P.native(function(a,k)
+    local o=bind(a,k,"cls_name name",2)
+    if type(o.cls_name)~="string" or type(o.name)~="string" then P.fail("TypeError") end
+    return private(o.cls_name,o.name)
+  end)
+  G._is_descriptor=P.native(function(a,k) return descriptor(bind(a,k,"obj",1).obj) end)
+  local memberBuilder,resolver=R.need("python/enum_members")(P,G,H,member,find,expose)
+  local validateNamespace,isMember=R.need("python/enum_namespace")(P,G,H,meta,wrapped,private,descriptor,resolver)
   local function configureMembers(cls,opts)
     local mixin,direct=B.object,false
     for _,parent in ipairs(cls.bases) do
-      if not parent.members then mixin,direct=parent,true
-      elseif parent.namespace._member_type_ and parent.namespace._member_type_~=B.object then mixin=parent.namespace._member_type_ end
+      local data=parent.namespace._member_type_
+      if not parent.members then
+        direct=true
+        for _,base in ipairs(parent.mro) do
+          if base==B.object then break end
+          if base.layout or base.namespace.__new__ or base.namespace.__dataclass_fields__ then
+            data=parent
+            break
+          end
+        end
+      end
+      if data and data~=B.object then
+        if mixin~=B.object and mixin~=data then P.fail("TypeError","too many data types for "..cls.name) end
+        mixin=data
+      end
     end
     local ns=cls.namespace
     ns._value_repr_=mixin~=B.object and P.attr(mixin,"__repr__") or N
-    if direct then
-      local minimal=P.issubclass(cls,G.ReprEnum)
+    if direct and mixin~=B.object then
+      local minimal=P.issubclass(cls,G.ReprEnum) or P.issubclass(cls,G.IntEnum)
+        or P.issubclass(cls,G.IntFlag) or P.issubclass(cls,G.StrEnum)
+      ns.__reduce_ex__=ns.__reduce_ex__ or common.__reduce_ex__
       ns.__repr__=ns.__repr__ or common.__repr__
       ns.__str__=ns.__str__ or (minimal and value_str or common.__str__)
       ns.__format__=ns.__format__ or (minimal and value_format or common.__format__)
@@ -259,94 +320,70 @@ function M.init(P, G)
     end
     ns._new_member_=cls.member_new or P.attr(mixin,"__new__")
     ns.__new__=lookup
-    cls.namespace._boundary_=opts.boundary or (cls.layout==B.int and G.KEEP or G.STRICT)
+    if P.issubclass(cls,G.Flag) then
+      local inherited=P.attr(cls,"_boundary_")
+      ns._boundary_=opts.boundary and opts.boundary~=N and opts.boundary or inherited
+      ns._singles_mask_,ns._flag_mask_,ns._all_bits_=0,0,0
+      if direct then
+        for key,fn in pairs(flags) do
+          if key=="__invert__" or key:match("^__r?[aox]") then ns[key]=ns[key] or fn end
+        end
+      end
+    end
     cls.members,cls.canonical,cls.mask,cls.combos = P.dict(),P.list({}),0,{}
     cls.namespace._member_map_=cls.members
     cls.namespace._member_names_=P.list({})
     return mixin
   end
 
-  local function memberBuilder(cls,mixin)
-    local flag = P.issubclass(cls,G.Flag)
-    local generated,history={},{}
-    local generator=H.get(cls,"_generate_next_value_")
-    local nextvalue = 1
-    local function resolveAuto(key,token)
-      local v
-      if generated[token]~=nil then v=generated[token]
-      elseif generator~=N then v=H.call(generator,key,1,#history,P.list({table.unpack(history)}))
-      elseif P.issubclass(cls,G.StrEnum) then v=key:lower()
-      else v=nextvalue end
-      generated[token]=v
-      return v
-    end
-
-    local function constructMember(v)
-      local custom,supplied
-      if cls.member_new then
-        local args=P.kind(v)=="tuple" and v.data or {v}
-        cls.constructing=true
-        custom=P.call(cls.member_new,{cls,table.unpack(args)},{})
-        cls.constructing=nil
-        if not P.isinstance(custom,cls) then P.fail("TypeError","invalid enum member") end
-        supplied=P.read_attribute(custom,"_value_")
-        if supplied~=nil then v=supplied end
-      end
-      return custom,supplied,v
-    end
-
-    local function registerMember(key,v,custom)
-      local obj = find(cls,v)
-      if not obj then
-        if custom then
-          obj=custom
-          obj.label,obj.value=key,v
-          P.write_attribute(obj,"_name_",key)
-          P.write_attribute(obj,"_value_",v)
-        else obj=member(cls,key,v) end
-        if not flag or v > 0 and v & (v-1) == 0 then
-          P.push(cls.canonical,obj)
-          P.push(cls.namespace._member_names_,key)
-        end
-      end
-      -- Aliases stay addressable by name. Only canonical members enter iteration.
-      P.set(cls.members,key,obj)
-      expose(cls,key,obj)
-    end
-
-    return function(key,v)
-      if P.isinstance(v,G.auto) then v=resolveAuto(key,v) end
-      local custom,supplied
-      custom,supplied,v=constructMember(v)
-      -- Future auto generators see the resolved value before mixin conversion.
-      history[#history+1]=v
-      if flag then
-        v = P.index(v)
-        cls.mask = cls.mask | v
-        while nextvalue > 0 and nextvalue <= v do nextvalue = nextvalue << 1 end
-      elseif math.type(v) == "integer" then nextvalue = math.max(nextvalue,v+1) end
-      if supplied==nil and mixin~=B.object and not P.isinstance(v,mixin) then
-        local args=P.kind(v)=="tuple" and v.data or {v}
-        v=P.call(mixin,args,{})
-      end
-      registerMember(key,v,custom)
-    end
-  end
 
   meta.__new__ = P.native(function(a,kw)
-    validateNamespace(a[4])
+    validateNamespace(a[4],a[2])
+    local enumBase,lastBase
+    for parent in P.iter(a[3]) do
+      lastBase=parent
+      if parent.members then
+        enumBase=true
+        if parent.canonical.n>0 then
+          P.fail("TypeError","<enum '"..a[2].."'> cannot extend <enum '"..parent.name.."'>")
+        end
+      end
+    end
+    if enumBase and not lastBase.members then
+      P.fail("TypeError","new enumerations must end with an enum base")
+    end
     local opts=H.options(kw)
     local cls = P.call(B.type.namespace.__new__,a,{})
     local mixin=configureMembers(cls,opts)
     local addMember=memberBuilder(cls,mixin)
     for key in P.iter(a[4]) do
       local v = P.get(a[4],key)
-      local t = P.kind(v)
-      if G.nonmember and P.isinstance(v,G.nonmember) then
+      if key=="_generate_next_value_" then addMember(key,v)
+      elseif G.nonmember and P.isinstance(v,G.nonmember) then
         P.setattr(cls,key,v.attrs.value)
-      elseif key:sub(1,1) ~= "_" and t ~= "function" and t ~= "native" and P.special(v,"__get__") == nil then
+      elseif isMember(cls.name,key,v) then
         if G.member and P.isinstance(v,G.member) then v=v.attrs.value end
         addMember(key,v)
+      end
+    end
+    local order=P.lookup(P.payload(a[4]),"_order_")
+    if order~=nil then
+      local names={}
+      if type(order)=="string" then
+        for name in order:gmatch("[^,%s]+") do names[#names+1]=name end
+      else
+        for name in P.iter(order) do names[#names+1]=name end
+      end
+      local filtered={}
+      for _,name in ipairs(names) do
+        local item=P.lookup(cls.members,name)
+        if item==nil or item.label==name and
+            (not P.issubclass(cls,G.Flag) or item.value~=N and not P.ints.negative(item.value) and P.ints.bit_count(item.value)==1) then
+          filtered[#filtered+1]=name
+        end
+      end
+      if not P.eq(P.list(filtered),cls.namespace._member_names_) then
+        P.fail("TypeError","member order does not match _order_")
       end
     end
     return cls
@@ -360,23 +397,6 @@ function M.init(P, G)
     if #duplicates > 0 then P.fail("ValueError","duplicate values found in "..P.repr(cls)..": "..table.concat(duplicates,", ")) end
     return cls
   end)
-  for key,op in pairs({__or__="BitOr",__and__="BitAnd",__xor__="BitXor"}) do
-    flags[key] = nativeMethod(function(a)
-      local x,y = a[1],a[2]
-      if P.isinstance(y,x.cls) then y = y.value
-      elseif x.cls.layout ~= B.int then return P.notimpl end
-      return H.call(x.cls,P.bin(op,x.value,y))
-    end)
-    flags["__r"..key:sub(3)] = flags[key]
-  end
-  flags.__invert__ = nativeMethod(function(a) return H.call(a[1].cls,~a[1].value & a[1].cls.mask) end)
-  flags.__bool__ = nativeMethod(function(a) return a[1].value ~= 0 end)
-  flags.__contains__ = nativeMethod(function(a)
-    if not P.isinstance(a[2],a[1].cls) then P.fail("TypeError") end
-    return a[1].value & a[2].value == a[2].value
-  end)
-  flags.__iter__ = nativeMethod(function(a) return P.iter_object(P.list(components(a[1].cls,a[1].value))) end)
-  flags.__len__ = nativeMethod(function(a) return #components(a[1].cls,a[1].value) end)
   defineClass("StrEnum",{B.str,G.Enum},{__repr__=common.__repr__,__str__=value_str,__format__=value_format})
   integer("IntEnum",G.Enum)
   integer("IntFlag",G.Flag)
@@ -385,49 +405,16 @@ function M.init(P, G)
   local function constants(name,values)
     local d=P.dict()
     for _,pair in ipairs(values) do P.set(d,pair[1],pair[2]) end
-    local cls=H.call(G.StrEnum,name,d)
+    local cls=P.call(G.StrEnum,{name,d},{{"module","enum"}})
     G[name]=cls
     for _,pair in ipairs(values) do G[pair[1]]=P.get(cls,pair[1]) end
   end
   constants("FlagBoundary",{{"STRICT","strict"},{"CONFORM","conform"},{"EJECT","eject"},{"KEEP","keep"}})
+  G.Flag.namespace._boundary_=G.STRICT
+  G.IntFlag.namespace._boundary_=G.KEEP
   constants("EnumCheck",{{"UNIQUE","one name per value"},{"CONTINUOUS","no skipped integer values"},
     {"NAMED_FLAGS","multi-flag aliases may not contain unnamed flags"}})
-  G._iter_bits_lsb=P.native(function(a)
-    local v=P.index(a[1])
-    if v<0 then P.fail("ValueError",v.." is not a positive integer") end
-    local bits={}
-    while v~=0 do
-      bits[#bits+1]=v & -v
-      v=v & (v-1)
-    end
-    return P.iter_object(P.list(bits))
-  end)
-  G.verify=P.native(function(checks)
-    return P.native(function(a)
-      local cls=a[1]
-      local bits=0
-      for x in P.iter(cls.canonical) do
-        if math.type(x.value)=="integer" then bits=bits | x.value end
-      end
-      for _,check in ipairs(checks) do
-        if check==G.UNIQUE then H.call(G.unique,cls)
-        elseif check==G.NAMED_FLAGS and cls.mask & ~bits~=0 then
-          P.fail("ValueError","unnamed flags in "..cls.name)
-        elseif check==G.CONTINUOUS and cls.canonical.n>1 then
-          local values={}
-          for x in P.iter(cls.canonical) do values[#values+1]=P.index(x.value) end
-          table.sort(values)
-          for i=2,#values do
-            local prev=values[i-1]
-            if values[i]~=(P.issubclass(cls,G.Flag) and prev*2 or prev+1) then
-              P.fail("ValueError","missing values in "..cls.name)
-            end
-          end
-        end
-      end
-      return cls
-    end)
-  end)
+  R.need("python/enum_verify")(P,G,H)
   for _,name in ipairs({"member","nonmember"}) do
     G[name]=H.class(name,{__init__=nativeMethod(function(a)
       if #a~=2 then P.fail("TypeError") end
@@ -435,21 +422,6 @@ function M.init(P, G)
       return N
     end)})
   end
-  G.EnumDict=P.class("EnumDict",{B.dict},{
-    __init__=nativeMethod(function(a)
-      a[1].attrs.member_names=P.list({})
-      return N
-    end),
-    __setitem__=nativeMethod(function(a)
-      local obj,key,v=table.unpack(a)
-      if type(key)=="string" and key:sub(1,1)~="_" and not P.special(v,"__get__") then
-        if P.lookup(obj.storage,key)~=nil then P.fail("TypeError") end
-        P.push(obj.attrs.member_names,key)
-      end
-      P.set(obj.storage,key,v)
-      return N
-    end)
-  })
   G._simple_enum=P.native(function(a,k)
     return P.native(function(args)
       local cls=args[1]
@@ -466,11 +438,89 @@ function M.init(P, G)
     end
     return N
   end)
-  G.global_enum=P.native(function(a)
-    local cls=a[1]
-    local mod=P.get(P.modules,P.attr(cls,"__module__"))
+  G.pickle_by_global_name=nativeMethod(function(a,k)
+    if #a~=2 or #k>0 then P.fail("TypeError") end
+    return P.attr(a[1],"_name_")
+  end)
+  G._reduce_ex_by_global_name=G.pickle_by_global_name
+  G.pickle_by_enum_name=nativeMethod(function(a,k)
+    if #a~=2 or #k>0 then P.fail("TypeError") end
+    return P.tuple({B.getattr,P.tuple({P.typeof(a[1]),P.attr(a[1],"_name_")})})
+  end)
+  G._make_class_unpicklable=P.native(function(a,k)
+    local target=bind(a,k,"obj",1).obj
+    local put=P.kind(P.payload(target))=="dict" and P.set or P.setattr
+    put(target,"__reduce_ex__",nativeMethod(function(args)
+      P.fail("TypeError", "cannot pickle "..P.repr(args[1]))
+    end))
+    put(target,"__module__","<unknown>")
+    return N
+  end)
+  local function publish(cls,mod)
     for name in P.iter(cls.members) do P.setattr(mod,name,P.get(cls.members,name)) end
+  end
+  local function globalName(x)
+    return x.label==N and x.cls.name.."("..P.show(x.value)..")" or x.label
+  end
+  G.global_str=nativeMethod(function(a) return globalName(a[1]) end)
+  local function prefix(x)
+    return P.attr(x.cls,"__module__"):match("[^.]+$").."."
+  end
+  G.global_enum_repr=nativeMethod(function(a)
+    return prefix(a[1])..globalName(a[1])
+  end)
+  G.global_flag_repr=nativeMethod(function(a)
+    local x=a[1]
+    if x.label==N then return prefix(x)..globalName(x) end
+    local parts={}
+    for part in x.label:gmatch("[^|]+") do
+      parts[#parts+1]=part:match("^%d+$") and part or prefix(x)..part
+    end
+    return table.concat(parts,"|")
+  end)
+  G.__all__=P.list({"EnumType","EnumMeta","EnumDict","Enum","IntEnum","StrEnum","Flag","IntFlag",
+    "ReprEnum","auto","unique","property","verify","member","nonmember","FlagBoundary","STRICT",
+    "CONFORM","EJECT","KEEP","global_flag_repr","global_enum_repr","global_str","global_enum",
+    "EnumCheck","CONTINUOUS","NAMED_FLAGS","UNIQUE","pickle_by_global_name","pickle_by_enum_name"})
+  G.global_enum=P.native(function(a,k)
+    local o=bind(a,k,"cls update_str",1)
+    local cls=o.cls
+    local module=P.attr(cls,"__module__")
+    local mod=P.get(P.modules,module)
+    local update=o.update_str~=nil and P.truth(o.update_str)
+    P.class_write(cls,"__repr__",P.issubclass(cls,G.Flag) and G.global_flag_repr or G.global_enum_repr)
+    if update or not (P.issubclass(cls,G.IntEnum) or P.issubclass(cls,G.IntFlag) or P.issubclass(cls,G.StrEnum) or P.issubclass(cls,G.ReprEnum)) then
+      P.class_write(cls,"__str__",G.global_str)
+    end
+    publish(cls,mod)
     return cls
   end)
+  common._convert_=H.call(B.classmethod,P.native(function(a,k)
+    local o=bind(a,k,"cls name module filter source boundary as_global",4,5)
+    if type(o.name)~="string" or type(o.module)~="string" or not H.call(B.callable,o.filter) then P.fail("TypeError") end
+    local global=o.as_global~=nil and P.truth(o.as_global)
+    local mod=P.get(P.modules,o.module)
+    local source=o.source
+    if source==nil or source==N then source=mod end
+    local fields=P.attr(source,"__dict__")
+    local selected={}
+    for key in P.iter(fields) do
+      if P.truth(H.call(o.filter,key)) then selected[#selected+1]=P.tuple({P.get(fields,key),key}) end
+    end
+    local ok,ordered=pcall(H.call,B.sorted,P.list(selected))
+    if not ok then
+      if not P.matches(ordered,B.TypeError) then error(ordered,0) end
+      table.sort(selected,function(x,y) return x.data[2]<y.data[2] end)
+      ordered=P.list(selected)
+    end
+    local values=P.dict()
+    for pair in P.iter(ordered) do P.set(values,pair.data[2],pair.data[1]) end
+    local kw={{"module",o.module}}
+    if o.boundary~=nil and o.boundary~=N then kw[#kw+1]={"boundary",o.boundary} end
+    local cls=P.call(o.cls,{o.name,values},kw)
+    if global then H.call(G.global_enum,cls) else publish(cls,mod) end
+    P.setattr(mod,o.name,cls)
+    return cls
+  end))
 end
 return M

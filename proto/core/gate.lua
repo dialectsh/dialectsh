@@ -160,7 +160,8 @@ local function made(n) return n:sub(1, 2) == '.L' or n:sub(1, 5) == '__odr' or n
 local function app_ok(n) return tb_ok[n] or tb_ok[n:match('^tb_(.*)') or ''] or made(n) end
 -- the PCRE2 defaults are only ever copied; the other PCRE2 names are tables never written (gcc -O2 moves them to .rodata, tcc does not)
 local lib_ok = set '_pcre2_unicode_version_8 _pcre2_default_compile_context_8 _pcre2_default_match_context_8 _pcre2_default_convert_context_8 g_debuglevel g_poolCtx g_ZSTD_threading_useless_symbol'
-local lib_tab = set 'meta_extra_lengths chartypeoffset posix_substitutes configured_link_size pcre2_escaped_literals posix_meta_escapes posix_classes'
+-- libbzip2's CRC and randomisation tables (bz) are never written; upstream declares them without const
+local lib_tab = set 'BZ2_crc32Table BZ2_rNums meta_extra_lengths chartypeoffset posix_substitutes configured_link_size pcre2_escaped_literals posix_meta_escapes posix_classes'
 -- curl (cu): the allocator hooks, the SSL backend choice, the init counter and lock, and the hash seed are written once by
 -- curl_global_init (core/mod_http.c calls it under pthread_once); the connection filter types are never written; the version
 -- buffers are written only by curl_version*, which dialectsh never calls. mbedTLS (mb): the PSA state and the mutex hooks are

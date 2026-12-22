@@ -1,0 +1,5 @@
+builtins abs True
+builtins len True
+builtins isinstance True
+inspect isclass True
+inspect isfunction True

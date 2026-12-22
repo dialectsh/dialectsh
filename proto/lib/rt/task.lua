@@ -1074,7 +1074,7 @@ function runtask(name, callvars, opts, top)
 function runtask2(c, callvars, opts, top)
   -- a failed command: the saved checksum no longer stands for the outputs (go-task removes it, forced runs too)
   function c.onerror()
-    if not CFG.dry and get(c.raw, "sources") ~= nil and c.method == "checksum" then local sf = statefile("checksum", c.label) if R.askreplace(R.cur, sf) then os.remove(sf) end end end
+    if not CFG.dry and get(c.raw, "sources") ~= nil and c.method == "checksum" then local sf = statefile("checksum", c.label) R.remove(sf) end end
   -- prompt: only with --yes (asking on the terminal is not supported); a dry run skips it
   local pr = get(c.raw, "prompt")
   if pr ~= nil and CFG.yes and not CFG.dry then

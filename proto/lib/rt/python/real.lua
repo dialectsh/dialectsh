@@ -47,7 +47,7 @@ function M.install(P, method, unwrap)
     if s:match("^inf%s*$") or s:match("^infinity%s*$") then
       value = math.huge
     elseif s:match("^nan%s*$") then
-      value = 0.0 / 0.0
+      value = P.new_nan(false)
     else
       s = s:gsub("^0x", "")
       local mantissa, pos = s:match("^(%x*%.?%x*)()")

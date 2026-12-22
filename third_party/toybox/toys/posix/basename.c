@@ -5,7 +5,7 @@
  * See http://opengroup.org/onlinepubs/9699919799/utilities/basename.html
 
 
-USE_BASENAME(NEWTOY(basename, "^<1as:", TOYFLAG_USR|TOYFLAG_BIN))
+USE_BASENAME(NEWTOY(basename, "^<1z(zero)a(multiple)s(suffix):", TOYFLAG_USR|TOYFLAG_BIN|TOYFLAG_GNUOPTS))
 
 config BASENAME
   bool "basename"
@@ -33,7 +33,7 @@ void basename_main(void)
   if (FLAG(s)) toys.optflags |= FLAG_a;
 
   if (!FLAG(a)) {
-    if (toys.optc>2) error_exit("too many args");
+    if (toys.optc>2) help_exit("extra operand '%s'", toys.optargs[2]);
     TT.s = toys.optargs[1];
     toys.optargs[1] = 0;
   }
@@ -41,12 +41,12 @@ void basename_main(void)
   for (arg = toys.optargs; *arg; ++arg) {
     // (dialectsh: an empty name stays empty, as GNU)
     if (!**arg) {
-      puts("");
+      putchar(FLAG(z) ? 0 : '\n');
       continue;
     }
     // Chop off the suffix if provided.
     base = basename(*arg);
     if (TT.s && *TT.s && (p = strend(base, TT.s))) *p = 0;
-    puts(base);
+    printf("%s%c", base, FLAG(z) ? 0 : '\n');
   }
 }

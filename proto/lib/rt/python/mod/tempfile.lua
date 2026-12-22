@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: MIT
 -- Python imports tempfile for temporary file and directory creation and cleanup.
-local dfs=require("dfs")
+local dfs=R.dfs()
 local paths=R.need("python/pathglob")
 local disk=R.need("python/disk")
 local M = {}
@@ -156,8 +156,8 @@ function M.init(P, G)
   local function remove_tree(h)
     local previous
     while true do
-      local ok,msg,n,where=h:rmtree()
-      if ok or n~=13 or not where or where==previous then return ok,msg,n end
+      local ok,msg,n,where,refused=h:rmtree()
+      if ok or refused or n~=13 or not where or where==previous then return ok,msg,n end
       previous=where
       -- Hold each entry by name so chmod works even without search access.
       -- dir(true) verifies that the held entry itself is a directory.
@@ -188,7 +188,12 @@ function M.init(P, G)
     obj.attrs.name=path
     obj.path,obj.identity=raw,h:stat(true)
     obj.dir=h
-    if obj.delete then obj.guard=disk.track(P,function() remove_tree(h) end) end
+    if obj.delete then
+      obj.guard=disk.track(P,function()
+        remove_tree(h)
+        P.queue_gc_warning("ResourceWarning","Implicitly cleaning up TemporaryDirectory")
+      end)
+    end
     return obj
   end,{suffix=1,prefix=2,dir=3,ignore_cleanup_errors=4,delete=5})
   cls.constructor=G.TemporaryDirectory
@@ -274,41 +279,6 @@ function M.init(P, G)
     a[9]=a[8]
     return file(a,false)
   end,{mode=1,buffering=2,encoding=3,newline=4,suffix=5,prefix=6,dir=7,errors=8})
-  define("SpooledTemporaryFile",0,9,function(a)
-    local limit=P.index(a[1] or 0)
-    local mode=a[2] or "w+b"
-    local binary=mode:find("b")
-    local buffer=stdlib.method(io,"BytesIO")
-    local obj=buffer
-    if not binary then
-      obj=stdlib.method(io,"TextIOWrapper",buffer,stdlib.optional(a[4],N),stdlib.optional(a[9],N),stdlib.optional(a[5],N))
-    end
-    local s=obj.stream
-    obj.attrs.name,obj.attrs.mode,obj.attrs._rolled=N,mode,false
-    local function roll()
-      if obj.stream.closed then P.fail("ValueError") end
-      if obj.attrs._rolled then return N end
-      local data,pos=buffer.stream.value(),s.tell()
-      local f=file({mode,a[3],a[4],a[5],a[6],a[7],a[8],[9]=a[9]},false)
-      f.stream.push(data)
-      f.stream.seek(pos,"set")
-      if not binary then obj.attrs.buffer=nil end
-      obj.stream=f.stream
-      obj.stream.obj=obj
-      obj.attrs.name,obj.attrs.mode,obj.attrs._rolled=f.attrs.name,f.attrs.mode,true
-      return N
-    end
-    local push=s.push
-    s.push=function(raw)
-      push(raw)
-      if limit~=0 and s.tell()>limit then roll() end
-    end
-    obj.attrs.rollover=P.native(roll)
-    obj.attrs.fileno=P.native(function()
-      roll()
-      return obj.stream.fd
-    end)
-    return obj
-  end,{max_size=1,mode=2,buffering=3,encoding=4,newline=5,suffix=6,prefix=7,dir=8,errors=9})
+  R.need("python/spooled_file")(P,G,stdlib,io,define,file)
 end
 return M

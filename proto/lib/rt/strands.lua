@@ -18,8 +18,10 @@ local function statecopy(S)
   for k, v in pairs(S.traps) do
     if v == "" and not (S.bash and (k == "ERR" or k == "DEBUG" or k == "RETURN")) then tr[k] = "" end
   end
+  if S.opts.errtrace and (S.bash or S.dialect == "sh") then tr.ERR = S.traps.ERR end
+  -- zsh keeps its command traps active in subshells and substitutions.
+  if S.zsh then tr.ERR, tr.DEBUG = S.traps.ERR, S.traps.DEBUG end
   if S.bash then
-    if S.opts.errtrace then tr.ERR = S.traps.ERR end
     if S.opts.functrace then
       tr.DEBUG = S.traps.DEBUG
       tr.RETURN = S.traps.RETURN
@@ -42,15 +44,18 @@ local function statecopy(S)
   S.nojobs = nil
   S.jcur = nil
   S.jprev = nil
-  local psj, psl, cps, bgs = S.psubj, S.psublast, S.coprocs, S.bgst
+  local psj, psl, cps, bgs, bgo = S.psubj, S.psublast, S.coprocs, S.bgst, S.bgsto
   S.psubj = nil
   S.psublast = nil
   S.coprocs = nil
   -- the parent's process substitutions, coprocs and ended jobs are not the subshell's children (a coproc's variables
   -- stay)
-  S.bgst = nil
+  S.bgst, S.bgsto = nil, nil
   local da, il = S.darr, S.inlast
   S.darr = nil
+  -- the prompt's history list is not copied (every pipeline and $( ) would carry all of it): its file is
+  local eh = S.editorhist
+  if eh then S.editorhist = {path = eh.path or false} end
   S.inlast = nil
   -- (a ( ) in a trap is no trap's: $BASH_COMMAND is its commands'; a $( )'s stays the trap's, bash)
   local trg = S.trapping
@@ -90,10 +95,11 @@ local function statecopy(S)
     S.jprev = jp
     S.darr = da
     S.inlast = il
+    S.editorhist = eh
     S.psubj = psj
     S.psublast = psl
     S.coprocs = cps
-    S.bgst = bgs
+    S.bgst, S.bgsto = bgs, bgo
     S.intrap = itr
     S.trapst = its
     S.trapbusy = tb
@@ -118,8 +124,14 @@ function R.worker(text, need)
   end
   return w
 end
--- reserve: a pipeline stage; the launch also takes a strand slot for its command and charges its environment, so
--- nothing the stage does after can fail the launch (spec/16 S6): a later failure is the stage's outcome, at wait
+-- what a pipeline stage's launch charges for its command (vp.strand): the environment, the number of arguments
+local function stagecharge(args)
+  return function(S) return environ(S), #args.argv end
+end
+-- reserve: a pipeline stage (args: rt/sh.lua's); the launch also takes a strand slot for its command and charges what
+-- the command's own launch will (the shell's environment, its start with its arguments), so nothing the stage does
+-- after can fail the launch (spec/16 S6): a later failure (variables of the command's own, X=$big cmd, that there is
+-- no room for) is the stage's outcome, at wait
 -- pg: a job of monitor mode, in its own process group; fds: list of {from,to}; code must be upvalue-free; hold: it
 -- waits for vp.go(id)
 function R.strand(S, fn, fds, bg, args, hold, pg, reserve)
@@ -154,7 +166,7 @@ function R.strand(S, fn, fds, bg, args, hold, pg, reserve)
   S.rdu = nil
   S.strandfds = fds
   S.strandneed = WNEED[fn]
-  local okc, id, e = pcall(vp.strand, code, S, bg, args, hold, pg, reserve and environ or nil, S.keeploops == "c"
+  local okc, id, e = pcall(vp.strand, code, S, bg, args, hold, pg, reserve and stagecharge(args) or nil, S.keeploops == "c"
     and not bg)
   S.strandfds = nil
   S.strandneed = nil
@@ -174,8 +186,7 @@ end
 function R.runexit(S)
   local mk = S.make
   if mk and mk.owner and mk.owner == vp.self() and mk.tempstdin then
-    if R.askreplace(S, mk.tempstdin) then os.remove(mk.tempstdin) end
-    mk.tempstdin = nil
+    R.need("make_cli").removeStdin(S, mk)
   end
   local t = S.traps[0]
   if t and t ~= "" and not S.intrap then
@@ -238,12 +249,6 @@ local function toplevel(S, fn)
       end
     else
       if type(e) == "string" and e:find("^[^\n]*:%d+: not enough memory$") then e = "not enough memory" end
-      local mo = e == "not enough memory" and vp.memout()
-      if mo then
-        vp.write(2, mo .. "\n")
-        S.st = 1
-        return R.runexit(S)
-      end
       -- (the process itself out of memory, not a run account: status 2, as bash's failed xmalloc; at start-up too,
       -- W7-43)
       local proc
@@ -267,7 +272,15 @@ local function toplevel(S, fn)
   -- a signal that comes once the main part is over (a terminal's SIGHUP just after the input ended) ends the shell
   -- here too: it is noted as what the shell died of, never an internal error
   local ok2, r = pcall(R.runexit, S)
-  if ok2 then return r end
+  if ok2 then
+    -- At normal shell shutdown the zsh exit hooks follow EXIT. A child
+    -- runs them only for an explicit exit, never at the end of a stage.
+    if S.zsh and (S.funcs.zshexit or S.vars.zshexit_functions or S.zauto and S.zauto.zshexit)
+        and (ok and not S.sub or type(e) == "table" and e.k == "exit" and not e.ee) then
+      return R.bx.Z.exithooks(S, r)
+    end
+    return r
+  end
   if type(r) == "table" and r.k == "sig" then
     S.diedof = r.n
     vp.died(r.n)
@@ -294,23 +307,30 @@ function __strand(code, S, args)
       S.traps[n] = ""
     end
     return function()
+      if P.in_ then
+        vp.dup2(P.in_, 0)
+        vp.close(P.in_)
+      end
+      if P.out then
+        vp.dup2(P.out, 1)
+        vp.close(P.out)
+      end
       if P.argv then
         S.bashpath = hasbashpath(P.env)
-        if P.in_ then
-          vp.dup2(P.in_, 0)
-          vp.close(P.in_)
-        end
-        if P.out then
-          vp.dup2(P.out, 1)
-          vp.close(P.out)
-        end
         return toplevel(S, function(S) S.st = R.exec(S, P.argv, nil, S.bashpath and "util" or true) end)
       end
       if P.rep then
         vp.dup2(P.fd, P.rep)
         vp.close(P.fd)
       end
-      return toplevel(S, function(S) R.eval(S, P.cmd) end)
+      return toplevel(S, function(S)
+        -- (a utility's own sh -c, awk's system(): the utility's environment decides here too)
+        local nested = S.vars.DSH_UNTRUSTED and R.need("nestedshell")
+        if not (nested and nested.asks(S)) then return R.eval(S, P.cmd) end
+        local id = nested.start(S, "sh", {"sh", "-c", P.cmd})
+        S.st = id and R.waitfor(S, id) or 126
+        if id and S.wsig and S.wsig > 0 and S.st == 128 + S.wsig then vp.died(S.wsig) end
+      end)
     end
   end
   -- (S.forkone: bash's child for one simple command, or for a command substitution: a builtin's usage error there
@@ -339,6 +359,7 @@ function __strand(code, S, args)
   S.bgstage = nil
   -- (S.simpledepth: the subshell depth of a child made for one simple command, a pipeline stage or one run with &)
   S.simpledepth = ((kl and kl ~= "c") or S.bgsimple) and (S.subdepth or 0) or nil
+  S.simplejob = S.bgsimple
   S.bgsimple = nil
   for _, n in ipairs(vp.ignored()) do
     if not (S.bgign and S.bgign[n]) then S.traps[n] = S.traps[n] or "" end
@@ -363,6 +384,8 @@ function __strand(code, S, args)
       end
     end
   end
+  -- the applet registry, which its first utility asks
+  R.inproc("")
   -- bash's runtime, loaded before the job's code runs
   if S.bash then local _ = R.bx.say end
   return function()
@@ -386,6 +409,8 @@ end
 -- A CHLD handler's own children do not trigger it. Jobs already running can finish during the handler:
 -- append those notifications to the queue being drained so they run after the handler returns.
 function R.chld(S, j)
+  -- zsh notifies for background jobs, never a foreground command.
+  if S.zsh and (not j or j.psub) then return end
   local t = S.bash and not S.inutil and S.traps[17]
   if not t or t == "" then return end
   if S.chldq then
@@ -828,6 +853,7 @@ function R.pipeline(S, stages, neg, inlast, defer)
     return S.st
   end
   if defer then return st end
+  if S.dialect == "sh" then S.psfresh = true end
   return R.status(S, st)
 end
 -- a stage: the new strand inherits fds 0/1 as they are when it is launched
@@ -1111,9 +1137,9 @@ function R.parallel(S, code, argslist)
 end
 -- a trap is set (not only ignored): the shell stays around its last command to run it (an ignored signal stays ignored
 -- across exec)
-function R.trapset(S)
-  for _, v in pairs(S.traps) do
-    if v ~= "" then return true end
+function R.trapset(S, job)
+  for name, v in pairs(S.traps) do
+    if v ~= "" and not (job and name == "ERR") then return true end
   end
   return false
 end
@@ -1130,7 +1156,7 @@ end
 -- would exec it (no shell process in between); a utility of ours runs as our binary under its name. Anything else,
 -- or a launch that fails (its message is the job's), goes through a process of the shell
 local function bgdirect(S, ew, pg)
-  if not ew or not DSH_CHILD or #hooks > 0 or R.isoall or R.trapset(S) then return nil end
+  if S.restricted or not ew or not DSH_CHILD or #hooks > 0 or R.isoall or R.trapset(S) then return nil end
   local kind, impl, fc = R.resolve(S, ew[1])
   local av = table.move(ew, 1, #ew, 1, {})
   if fc == "collate" and (fbenv("DSH_NOFALLBACK") or fbenv("DSH_FALLBACK_LOG")) then return nil end
@@ -1292,7 +1318,7 @@ function R.csub(S, fn)
   if S.bash and not S.inter and S.wsig == 2 then __onsignal(2) end
   local o = concat(t)
   -- bash drops a NUL and tells so, once for the substitution
-  if o:find("\0", 1, true) then
+  if not S.zsh and o:find("\0", 1, true) then
     if S.bash then R.bx.say(S, "warning: command substitution: ignored null byte in input") end
     o = o:gsub("%z", "")
   end
@@ -1320,12 +1346,19 @@ end
 -- process, not a strand
 -- (bash: a process substitution is still in the loop around it, as a command substitution is)
 function R.psub(S, fn, mode)
-  local r, w = vp.pipe()
-  if not r then R.die(S, "pipe: " .. tostring(w), 2) end
+  local r, w
+  if mode == "=" then
+    -- zsh =(...) is seekable and complete before the consumer starts.
+    w, r = R.tmpfds(R.get(S, "TMPDIR") or "/tmp")
+    if not w then R.die(S, "process substitution: " .. tostring(r), 2) end
+  else
+    r, w = vp.pipe()
+    if not r then R.die(S, "pipe: " .. tostring(w), 2) end
+  end
   local id, fd, ok
   S.keeploops = S.bash and "c" or nil
-  if mode == "<" then
-    ok, id = pcall(R.stage, S, fn, nil, w, true)
+  if mode == "<" or mode == "=" then
+    ok, id = pcall(R.stage, S, fn, nil, w, mode == "<")
     vp.close(w)
     fd = r
   else
@@ -1337,6 +1370,14 @@ function R.psub(S, fn, mode)
   if not ok then
     vp.close(fd)
     error(id, 0)
+  end
+  if mode == "=" then
+    local waited, err = pcall(R.waitfor, S, id)
+    if not waited then
+      vp.close(fd)
+      error(err, 0)
+    end
+    id = nil
   end
   local t, limit = R.hifd()
   local moved, err

@@ -11,7 +11,13 @@ function M.install(P)
   local function defaults()
     if not builtin_table then
       builtin_table = P.dict()
-      for key, value in pairs(B) do P.set(builtin_table, key, value) end
+      for key, value in pairs(B) do
+        if kind(value) == "native" and not value.name then
+          value.function_name = value.function_name or key
+          value.function_module = "builtins"
+        end
+        P.set(builtin_table, key, value)
+      end
       P.set(builtin_table, "__debug__", true)
       P.set(builtin_table, "__name__", "builtins")
       P.set(builtin_table, "None", N)
@@ -22,6 +28,26 @@ function M.install(P)
   end
 
   P.default_builtins = defaults
+
+  local function name_writer(storage, direct)
+    if not direct then
+      return function(_, key, value)
+        if value ~= nil then P.set(storage, key, value)
+        elseif kind(storage) == "dict" then P.pop(storage, key, false)
+        else P.delete(storage, key) end
+      end
+    end
+    return function(_, key, value)
+      local data = storage.data
+      if value == nil then
+        P.pop(storage, key, false)
+      elseif not storage.hashes and not storage.changed and not storage.positions and data[key] ~= nil then
+        data[key] = value
+      else
+        P.store_name(storage, key, value)
+      end
+    end
+  end
 
   -- A module's code writes to locals unless the compiler marked a name
   -- global. A function created in the module always closes over globals.
@@ -42,19 +68,7 @@ function M.install(P)
         if P.is_exception(value) and P.matches(value, B.KeyError) then return nil end
         error(value, 0)
       end,
-      __newindex = function(_, key, value)
-        if value == nil then
-          if kind(storage) == "dict" then P.pop(storage, key, false) else P.delete(storage, key) end
-        else
-          if not direct then
-            P.set(storage, key, value)
-          elseif not storage.hashes and not storage.changed and not storage.positions and storage.data[key] ~= nil then
-            storage.data[key] = value
-          else
-            P.store_name(storage, key, value)
-          end
-        end
-      end,
+      __newindex = name_writer(storage, direct),
     })
   end
 
@@ -114,6 +128,7 @@ function M.install(P)
   local function module_reader(locals, globals, context)
     local d, builtins = context.globals, context.builtins
     if locals == globals and kind(d) == "dict" and kind(builtins) == "dict" then
+      context.names = d
       return function(name)
         if not d.hashes then
           local value = d.data[name]
@@ -129,20 +144,25 @@ function M.install(P)
     return function(name) return P.class_read(locals, globals, name) end
   end
 
-  function P.run_unit(init, globals, locals, filename, builtins, unit)
+  function P.run_unit(init, globals, locals, filename, builtins, unit, called)
     if builtins == nil then builtins = prepare(globals, locals) end
     local raw = P.payload(globals)
-    local context = {globals=globals, locals=locals, builtins=builtins, filename=filename, unit=unit}
+    local context = {globals=globals, locals=locals, builtins=builtins, filename=filename, unit=unit, called=called}
     local G = namespace(globals, builtins)
     local L = raw == locals and G or namespace(locals)
     context.read_name = module_reader(L, G, context)
+    context.store = getmetatable(L).__newindex
     local value = init(P, G, L, context)
     if value == nil then return N end
     return value
   end
 
   function P.interactive(value)
-    if value ~= N then P.write(P.repr(value) .. "\n") end
+    if not P.sys then P.import_module("sys", 0) end
+    -- Interactive display reads the dictionary directly, bypassing __getattr__.
+    local hook = P.lookup(P.sys, "displayhook")
+    if hook == nil then P.fail("RuntimeError", "lost sys.displayhook") end
+    P.call(hook, {value}, {})
   end
 
   local function syntax(err, filename)
@@ -155,7 +175,7 @@ function M.install(P)
     P.raise(obj)
   end
 
-  local function compile(source, filename, mode, strip, inherited, optimize, interactive, explicit)
+  local function compile(source, filename, mode, strip, inherited, optimize, interactive, explicit, only_ast)
     local text = P.payload(source)
     if type(text) == "string" and text:find("\237[\160-\191]") then
       P.codec.encode(text,"utf-8","strict")
@@ -167,18 +187,44 @@ function M.install(P)
     if strip then text = text:gsub("^[ \t]+", "") end
     if mode ~= "eval" and mode ~= "exec" and mode ~= "single" then fail("ValueError", "invalid compile mode") end
     if inherited == nil then inherited = P.current_context().future_flags end
-    local ok, code, flags = pcall(R.frontend("python").compile, text, mode, inherited, optimize, interactive)
+    local frontend = R.frontend("python")
+    local ok, code, flags
+    if only_ast then
+      ok, code = pcall(frontend.parse, text, mode, nil, P.ints.digit_limit)
+    else
+      ok, code, flags = pcall(frontend.compile, text, mode, inherited, optimize, interactive, P.ints.digit_limit)
+    end
     if not ok then
       if type(code) == "table" and code.k == "syntax" then
+        if code.parser_stack then fail("MemoryError", code.m) end
+        if code.recursion then
+          local phase = only_ast and "ast construction" or "compilation"
+          fail("RecursionError", "maximum recursion depth exceeded during " .. phase)
+        end
         if interactive and code.incomplete then return nil end
         syntax(code, filename)
       end
       error(code, 0)
     end
+    if only_ast then
+      if not P.ast_from_body then P.import_module("ast", 0) end
+      if not P.ast_from_body then fail("ImportError", "ast unavailable") end
+      return P.ast_from_body(code, mode)
+    end
     -- A compile() label need not point to the source passed by the caller.
     if not explicit then P.remember_source(filename, text) end
     local unit = P.code("<module>", 1, {}, {}, {}, {filename=filename, future_flags=flags})
-    local chunk, err = load(code, "=python", "t", {main=function(init) unit.init = init end})
+    local function main(init, layout)
+      unit.init = init
+      -- Introspection before the first exec must not run user statements.
+      unit.info = function()
+        unit.info = nil
+        if unit.codes then return end
+        layout(P, {filename=filename, future_flags=flags, unit=unit})
+        return unit.info and unit.info()
+      end
+    end
+    local chunk, err = load(code, "=python", "t", {main=main})
     if not chunk then syntax({m=err}, filename) end
     chunk()
     -- A module code object can also be installed on a zero-argument
@@ -186,7 +232,7 @@ function M.install(P)
     unit.qualname = "<module>"
     unit.template = {names={}, positional_count=0, posonly_count=0, byname={}, body=function(_, fn)
       local g = fn.context.globals
-      local result = P.run_unit(unit.init, g, g, unit.filename, fn.context.builtins, unit)
+      local result = P.run_unit(unit.init, g, g, unit.filename, fn.context.builtins, unit, true)
       return {why="return", value=result}
     end}
     return unit
@@ -202,7 +248,8 @@ function M.install(P)
     return values
   end
 
-  local ACCEPTED_COMPILE_FLAGS = 0x1fe0010
+  local ONLY_AST = 0x400
+  local ACCEPTED_COMPILE_FLAGS = 0x1fe0010 | ONLY_AST
   local IGNORED_COMPILE_FLAGS = 0x10
   local INT32_MIN, INT32_MAX = -2147483648, 2147483647
   local function compiler_int(value)
@@ -226,7 +273,7 @@ function M.install(P)
     -- Filter accepted options before inheriting the caller’s future flags.
     flags = flags & ~IGNORED_COMPILE_FLAGS
     if not isolated then flags = flags | (P.current_context().future_flags or 0) end
-    return compile(values[1], filename, mode, false, flags, optimize, nil, true)
+    return compile(values[1], filename, mode, false, flags, optimize, nil, true, flags & ONLY_AST ~= 0)
   end)
 
   local function execute(mode)

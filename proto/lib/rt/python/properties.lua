@@ -51,6 +51,20 @@ function M.install(P, checked_method, Object, StaticMethod, ClassMethod)
     return checked_method(total_arity, body, check_prop)
   end
 
+  local function prop_name(prop)
+    if prop.prop_name~=nil then return prop.prop_name end
+    if prop.getter~=N then
+      local ok,name=pcall(P.attr,prop.getter,"__name__")
+      if ok then return name end
+      if not P.matches(name,P.builtins.AttributeError) then error(name,0) end
+    end
+  end
+  local function missing(prop,obj,operation)
+    local name=prop_name(prop)
+    local label=name~=nil and " "..P.repr(name) or ""
+    fail("AttributeError","property"..label.." of '"..P.typeof(obj).name.."' object has no "..operation)
+  end
+
   Property = P.class("property", {Object}, {
     __new__ = P.native(function(args, kw)
       local cls = args[1]
@@ -63,21 +77,25 @@ function M.install(P, checked_method, Object, StaticMethod, ClassMethod)
       check_prop(args[1])
       return init_property(args[1], args, kw)
     end),
+    __set_name__ = method(3,function(prop,owner,name)
+      prop.prop_name=name
+      return N
+    end),
     __get__ = P.native_method(function(args, kw)
       if #kw ~= 0 or #args < 2 or #args > 3 then fail("TypeError") end
       local prop = check_prop(args[1])
       local obj = args[2]
       if obj == N then return prop end
-      if prop.getter == N then fail("AttributeError") end
+      if prop.getter == N then missing(prop,obj,"getter") end
       return P.call(prop.getter, {obj}, {})
     end),
     __set__ = method(3, function(prop, obj, value)
-      if prop.setter == N then fail("AttributeError") end
+      if prop.setter == N then missing(prop,obj,"setter") end
       P.call(prop.setter, {obj, value}, {})
       return N
     end),
     __delete__ = method(2, function(prop, obj)
-      if prop.deleter == N then fail("AttributeError") end
+      if prop.deleter == N then missing(prop,obj,"deleter") end
       P.call(prop.deleter, {obj}, {})
       return N
     end),
@@ -96,6 +114,14 @@ function M.install(P, checked_method, Object, StaticMethod, ClassMethod)
     p.getter, p.setter, p.deleter, p.prop_doc = getter, setter or N, N, N
     return p
   end
+  Property.namespace.__name__=make_prop(P.checked_method(1,function(prop)
+    local name=prop_name(prop)
+    if name==nil then fail("AttributeError","'property' object has no attribute '__name__'") end
+    return name
+  end),P.checked_method(2,function(prop,name)
+    prop.prop_name=name
+    return N
+  end))
   Property.namespace.fget = make_prop(prop_ro("getter"))
   Property.namespace.fset = make_prop(prop_ro("setter"))
   Property.namespace.fdel = make_prop(prop_ro("deleter"))

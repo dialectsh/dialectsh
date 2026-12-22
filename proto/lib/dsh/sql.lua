@@ -23,12 +23,17 @@ function M.new(H)
           .. "); values are bound, never pasted into the SQL: write the name in the block")
     end
   end
-  -- the value is the whole of an IN list, `in ($xs)`: a list there becomes one JSON text (lib/rt/dsh.lua sqltext)
-  local function inslot(e, t1, t2) return t1 == "(" and t2 == "in" and find(src, "^%s*%)", e) ~= nil end
   local function parse(p0)
     local parts, p, depth, a = {strays = {}}, p0, 0, p0
-    local t1, t2
-    local function tok(t) t2 = t1 t1 = t end
+    local t1, t2, candidate
+    local function tok(t)
+      -- A sole IN parameter can bind a list. Wait for the next significant token
+      -- so that SQL comments on either side of the parameter count as whitespace.
+      if candidate then candidate.inl = t == ")" end
+      candidate = t == "$" and t1 == "(" and t2 == "in" and parts[#parts]
+      t2 = t1
+      t1 = t
+    end
     local function flush(z) if z >= a then parts[#parts + 1] = {t = "lit", s = sub(src, a, z), line = lineof(a)} end end
     local function quoted(p, close, what)       -- p at the opening character; SQL doubles the quote to escape it
       local q = p + 1
@@ -63,10 +68,10 @@ function M.new(H)
           flush(p - 1) if span then span("interp", p, p + 1) end
           if find(src, "^%s*}", p + 2) then fail(p, "S2", "empty ${ }") end
           local fr, e = H.expr(p + 1) namepos(p, e, t1) parts[#parts + 1] = {t = "val", frag = fr, line = lineof(p), nl = select(2, sub(src, p,
-              e - 1):gsub("\n", "")), inl = inslot(e, t1, t2)} p = e a = p tok("$")
+              e - 1):gsub("\n", ""))} p = e a = p tok("$")
         elseif n then
           flush(p - 1) if span then span("var", p, p + #n, n) end namepos(p, p + 1 + #n, t1)
-          parts[#parts + 1] = {t = "val", frag = H.name(n, p), line = lineof(p), inl = inslot(p + 1 + #n, t1, t2)} p = p + 1 + #n a = p tok("$")
+          parts[#parts + 1] = {t = "val", frag = H.name(n, p), line = lineof(p)} p = p + 1 + #n a = p tok("$")
         else fail(p, "S2", "'$' needs a name or '{'; a dollar as text belongs in SQL quotes") end
       elseif c == "?" or ((c == ":" or c == "@") and find(src, "^[%a_]", p + 1)) then
         fail(p, "S3", "the block binds its own parameters: write $name or ${ expression }")
@@ -104,6 +109,8 @@ M.block = {args = true, methods = TMETHODS, chainopts = {toTable = {"types"}, to
     return S.parse(b.open + 1) end,
   lower = function(C, b, parts, chain)
     local F, J, q = C.F, C.J, C.q
+    -- SQL offsets start inside the brace, after a possibly multiline sql(db).
+    local start = parts[1] and parts[1].line or b.line
     chain = chain or {}
     local o
     -- the call's head; the text pieces and values follow
@@ -112,7 +119,7 @@ M.block = {args = true, methods = TMETHODS, chainopts = {toTable = {"types"}, to
       for i, x in ipairs(b.named) do o = J(o, (i > 1 and ", " or "") .. q(x.n)) end
       o = J(o, "}, {")
       for i, x in ipairs(b.named) do o = J(o, i > 1 and ", " or "", x.f) end
-      o = J(o, "}, " .. b.line)
+      o = J(o, "}, " .. start)
     elseif #chain > 0 then
       local c = chain[1]
       if #chain > 1 then
@@ -122,10 +129,10 @@ M.block = {args = true, methods = TMETHODS, chainopts = {toTable = {"types"}, to
       if #c.args > 0 then C.fail(c.at, "S4", "'." .. c.n .. "()' takes only types = …") end
       local ty
       for _, x in ipairs(c.args.named or {}) do if x.n == "types" then ty = x.f end end
-      o = J(F(b.line, "__d.sqltable(" .. q(c.n) .. ", "), ty or "nil", ", ", b.args and b.args[1] or "nil", ", " .. b.line)
+      o = J(F(b.line, "__d.sqltable(" .. q(c.n) .. ", "), ty or "nil", ", ", b.args and b.args[1] or "nil", ", " .. start)
     else
       -- a for loop gets the rows one at a time
-      o = J(F(b.line, b.ctx == "iterate" and "__d.sqlrows(" or "__d.sql("), b.args and b.args[1] or "nil", ", " .. b.line)
+      o = J(F(b.line, b.ctx == "iterate" and "__d.sqlrows(" or "__d.sql("), b.args and b.args[1] or "nil", ", " .. start)
     end
     for _, x in ipairs(parts) do
       if x.t == "lit" then

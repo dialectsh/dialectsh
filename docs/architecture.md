@@ -111,13 +111,13 @@ both run without starting a child process.
 Without a policy, the runtime passes calls it recognizes as unsupported to the next program of that name
 on `PATH`, skipping links to dialectsh. Before launch it checks option names for `awk`, tests and actions
 for `find` and operand names for `dd`. For `dd` it also checks `status` and every entry in `conv`, `iflag`
-and `oflag`. Examples that use the host include `awk --posix`, `find . -mount`, `dd conv=swab`,
-`dd iflag=fullblock` and `dd oflag=sync`. Here the host's GNU sort answers as one child process.
+and `oflag`. Examples that use the host include `awk --sandbox`, `find . -fprint list`, `dd conv=swab`
+and `dd iflag=nocache`. Here the host's GNU sort answers as one child process.
 
 ```console
-$ DSH_STATS=1 dialectsh-sh -c 'sort --version | head -n 1'
-sort (GNU coreutils) 9.12
-[stats] children=1 strands=2 applets=1
+$ DSH_STATS=1 dialectsh-sh -c "printf 'b\na\n' | sort -S 1M | head -n 1"
+a
+[stats] children=1 strands=3 applets=1
 ```
 
 If there is no such program, these calls fail with a message and status 2. Checks before launch do not
@@ -249,12 +249,13 @@ All dialects pass a few choke points, after expansion, with the final data:
 | Event | What a hook sees | What it may do |
 | --- | --- | --- |
 | `exec` | command name, argv, command kind, external path if applicable, cwd, environment | allow, deny, answer with a status, replace argv for shell commands |
-| `open` | path, resolved path (`real`), mode (file redirections, opens by utilities, the script File API) | allow, deny |
+| `open` | path, resolved path (`real`), mode (file redirections, opens by utilities, the names utilities replace, make or remove as a part of their work, the script File API) | allow, deny |
 | `look`, `fs` | file facts and file changes made by dialectsh script's File API | allow, deny |
 | `net` | the HTTP client's requests and connections | allow, deny |
 
 File redirections raise separate `open` events before `exec`. Denying a command or returning a status at
-`exec` leaves any file creation or truncation in place.
+`exec` leaves any file creation or truncation in place, so a policy is not a dry run: with a hook that answers every
+command with status 0, `sort g > f` still empties `f`.
 
 The hooks are experimental, and their interface will change. A policy is a Lua file named by the `DSH_POLICY`
 environment variable. It is read once at start, before any code runs, and its hook list is
@@ -282,7 +283,7 @@ sh: 1: rm: denied by policy
 ```
 
 `R.cooperative = true` says that the policy is for audit and control of scripts you trust: they run as they would without a
-policy, and the hooks see what they do. Without it, a policy makes the session untrusted: dialectsh script runs in its
+policy, apart from the calls refused under any policy (below), and the hooks see what they do. Without it, a policy makes the session untrusted: dialectsh script runs in its
 restricted mode (see below), where for example `.capture()` is refused, and an event kind that the policy does not
 handle (see `R.events` below) is denied instead of allowed.
 
@@ -312,7 +313,7 @@ access, so `pairs(ev)` and `rawget` can miss them.
 | `exec` | `real` | an external program: that file with every link resolved, the file that runs |
 | `exec` | `interp` | an external `#!` script: its interpreter |
 | `exec` | `fallback` | `true` when the host's program runs because the bundled utility does not support the call (`R.hostfallback`) |
-| `exec` | `env` | the command environment, a table mapping string names to string values. For external processes this includes Bash’s adjustments to `_` and `SHLVL`, filtering of script-supplied variables and restoration of start-only values such as `TMPDIR`. When the command is dialectsh itself, the event also shows the `DSH_*` variables the shell adds to pass its policy, level and memory limit to the child (`DSH_POLICY`, `DSH_POLICY_FD`, `DSH_UNTRUSTED`, `DSH_MEMLIM`, `DSH_LIB`) |
+| `exec` | `env` | the command environment, a table mapping string names to string values. For external processes this includes Bash’s adjustments to `_` and `SHLVL`, filtering of script-supplied variables and restoration of start-only values such as `TMPDIR`. When the command is dialectsh itself, the event also shows the `DSH_*` variables the shell adds to pass its policy, the untrusted mode and its memory limit to the child (`DSH_POLICY`, `DSH_POLICY_FD`, `DSH_UNTRUSTED`, `DSH_MEMLIM`, `DSH_LIB`) |
 | `exec` | `ins` | in a dialectsh script `run { }` before any rewrite, one boolean per `argv` entry, true for inserted values and glob matches. The bundled `env`, `nice`, `time`, `timeout` and `xargs` preserve each forwarded word’s flag. Words added or substituted from `xargs` input count as inserted. If the wrapper starts afresh as a separate utility process, its new invocation has no `ins` |
 | `open` | `path` | the path as written, relative or absolute |
 | `open` | `real` | the resolved path. If resolution fails, the unresolved suffix can follow the resolved prefix |
@@ -346,9 +347,28 @@ R.hooks[1] = function(S, ev)
 end
 ```
 
-Renames, removals and other changes made without opening a file (`mv`, `rm`, `mkdir`, `ln`, `chmod`) are not
-opens. A policy that must keep a directory out of reach also needs `fs` rules for File API changes and `exec`
-rules for commands. The `fs` events cover File API renames and removals, not those made by bundled utilities.
+A bundled utility asks about every name it opens, and about each one it makes, replaces, renames or removes on the
+way, as a write (mode `">"`): the file that `sed -i` or `patch` rewrites, a backup, a `.rej` file, the input that `gzip` or
+`tar --remove-files` deletes, the directories and links that `cp -r`, `tar -x`, `unzip` and `install -D` make, the
+file whose times `touch` sets (what a link leads to, except with `-h`). The experimental Python frontend's `os`, `shutil`,
+`tarfile` and `tempfile` ask the same way, `os.remove`, `os.mkdir` and `os.chown` included; `os.link`, `os.mkfifo` and
+`os.mknod` ask and are then refused, as hard links and nodes made by the utilities are; `shutil.rmtree` asks about every
+name in the tree and removes nothing when one is refused. The names inside a directory that is renamed are not asked about. A directory
+that is already there and that the policy keeps from being written keeps its mode and times under `tar -x` and `cp -a`;
+what goes into it is asked about on its own.
+
+What the question is worth differs. An open, and any change made by a utility written in Lua or by Python, acts in the
+directory that was resolved for the question. The utilities in C ask about a name and then act by that name, so another
+process (or the hook) that replaces a directory on the path in between is not noticed. That holds for what they do beside
+opening files: replacing, renaming, removing, making directories and links, and setting modes and times in `cp`,
+`install`, `mv -b`, `ln`, `tar`, `cpio`, `sed -i`, `dos2unix`, `unix2dos`, `touch`, `shred`, `mktemp -d` and the fallback
+form of `patch`. The private directory `.dsh.XXXXXXXX` in which a Lua utility writes a file before it renames it over
+the one it asked about raises no event, nor do looking at a file's facts and listing a directory. Python's sockets raise none.
+
+The commands whose whole effect is such a change (`mv`, `rm`, `rmdir`, `unlink`, `mkdir`, `mkfifo`, `chmod`, `chown`,
+`chgrp`, a new link by `ln`, and `find -delete`) raise no `open` event: their `exec` event is the one to rule on.
+A policy that must keep a directory out of reach also needs `fs` rules for File API changes and `exec`
+rules for these commands. The `fs` events cover File API renames and removals, not those made by bundled utilities.
 For example, this open-only policy allows `mv secret s2; cat s2/key` to read the renamed file.
 
 ```console
@@ -381,13 +401,24 @@ audit.lua
 Inside the process there is no boundary either. All threads share one address space, so a bug in Lua, in a bundled
 library or in an applet can do anything the process can.
 
-dialectsh also has experimental restricted modes for dialectsh script (`--untrusted`): a reduced language (level
-2), and at level 3 also a separate Lua state; both limit threads and library file writes. Memory (`R.limits.memory`, 8 GiB unless the policy sets it) is charged for strands' Lua states, the utilities' heap and the C libraries (SQLite, zlib, PCRE2, zstd). At level 2 the script itself runs in the main Lua state, which is not capped; level 3 runs it in a separate Lua state with its own fixed cap of 256 MiB, which is not part of `R.limits.memory` and not changed by it. The limit covers the whole session's use in this process; a C utility that runs as its own process (awk, sort, grep and the other bundled C utilities after `ulimit`, as the last command of `bash -c`, tar, cpio, bzcat, xzcat, or where `unshare` is unavailable) receives the limit from its parent, applies it before it runs (the limit of such a process is the smaller of the policy limit and 8 GiB: a policy that raises `R.limits.memory` above 8 GiB does not raise it for these processes, and a `DSH_MEMLIM` set by anything else can only lower it), and counts its own use against it separately from the parent: each such process may use up to the full limit, so a script that starts many of them can hold more than the limit in total. A bundled utility written in Lua (jq, zip, unzip, rg and others) that runs as its own process, and a shell started as its own process (`sh -c … &`), are not limited by `R.limits.memory` in 0.1; inside the shell's process (in a subshell or a pipeline) they are.
-The write budget (`R.limits.write`) counts only library writes (File API, codecs and SQLite). Commands in
-`run { }` and their redirections are outside that budget; use `ulimit -f` or another OS limit for command writes.
-At both levels `.capture()` is refused with a message that names `for (line in run { … })` and `.result()` as the ways to read the output.
-These modes contain mistakes in well-behaved scripts. They are not built to withstand attacks, and 0.1 makes no security claim for them. For
+dialectsh also has an experimental restricted mode (`--untrusted`, and any policy without `R.cooperative = true`): a reduced
+dialectsh script language, no Lua or Python, and in every language some refused operations (hard links, FIFOs,
+`/dev/tcp`, HTTP that no policy allows), a cleaned environment for child processes, and a limit on threads (`R.limits.strands`, 1000) and memory. It
+runs any external program that the policy does not refuse. Memory (`R.limits.memory`, 8 GiB unless the policy sets it) is charged
+for strands' Lua states, the utilities' heap and the C libraries (SQLite, zlib, PCRE2, zstd). The script itself runs
+in the main Lua state, which is not capped: limit it from outside (`ulimit -v`, a cgroup, a container). The limit covers the whole session's use in this process; a C utility that runs as its own process (awk, sort, grep and the other bundled C utilities after `ulimit`, as the last command of `bash -c`, tar, cpio, bzcat, xzcat, or where `unshare` is unavailable) receives the limit from its parent, applies it before it runs (the limit of such a process is the smaller of the policy limit and 8 GiB: a policy that raises `R.limits.memory` above 8 GiB does not raise it for these processes, and a `DSH_MEMLIM` set by anything else can only lower it), and counts its own use against it separately from the parent: each such process may use up to the full limit, so a script that starts many of them can hold more than the limit in total. A bundled utility written in Lua (jq, zip, unzip, rg and others) that runs as its own process, and a shell started as its own process (`sh -c … &`), are not limited by `R.limits.memory` in 0.1; inside the shell's process (in a subshell or a pipeline) they are.
+What the script and its commands write is not limited: use `ulimit -f` (the size of each file; the kernel ends a process
+that passes it, or the write fails where SIGXFSZ is ignored), a disk quota or a file system of a fixed size.
+`.capture()` is refused with a message that names `for (line in run { … })` and `.result()` as the ways to read the output.
+The mode catches mistakes in scripts you trust. It is not built to withstand attacks, and 0.1 makes no security claim for it. For
 untrusted code, use an OS mechanism around the whole process: a container, a separate user, seccomp or Landlock.
+
+With bubblewrap, for example, a script can read what you can read, but writes only below the current directory and has no
+network:
+
+```sh
+bwrap --ro-bind / / --bind "$PWD" "$PWD" --dev /dev --proc /proc --tmpfs /tmp --unshare-net dialectsh-sh script.sh
+```
 
 ## What is unusual, and why
 
@@ -437,17 +468,49 @@ steady (spread under 5%). The `bash` column ran GNU awk.
 | `while read` over a 100 MB file | 0.77 | 1.61 | 0.91 | 0.87 |
 | `awk '{print $3}'` on 100 MB | 0.17 | 0.18 | 0.045 | 0.19 |
 
+The shell rows were measured again after later work on shell loops and startup, with a 0.1.x release build on the
+second machine, against GNU bash 5.3.20 and a Debian build of dash. Each workload ran as one `SHELL -c` script,
+pinned to four CPUs at nice 5, with all shells interleaved; the table gives the median of nine runs after a warm-up,
+in seconds. The spread was under 17% in every cell and under 5% in most. Two rows are new: 10,000 `( : )`
+subshells and 2,000 runs of `/usr/bin/true`. An earlier 0.1 release build, run beside it on this machine, took
+0.53 s for the arithmetic loop and 6.3 ms per start in dialectsh-sh; its command substitutions, pipelines and
+subshells were within 7% of the new build's.
+
+| Workload | dialectsh-sh | dialectsh-bash | dash | bash | dialectsh script |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 100,000 turns of `i=$((i + 1))` | 0.20 | 0.27 | 0.054 | 0.14 | 0.018 |
+| 10,000 `x=$(printf x)` | 0.60 | 0.74 | 0.49 | 0.92 | |
+| 2,000 `printf 'alpha\nbeta\n' \| grep alpha \| wc -l` | 0.60 | 0.72 | 0.65 | 0.78 | |
+| 10,000 `( : )` | 0.54 | 0.64 | 0.46 | 0.84 | |
+| 2,000 `/usr/bin/true` | 0.33 | 0.35 | 0.25 | 0.35 | |
+| 1,000 starts of `SHELL -c true` | 2.66 | 4.51 | 0.18 | 0.39 | 13.1 |
+
+The startup row was measured once more after later start-up work, the build before against the build after,
+interleaved, pinned the same way, median of five runs: 1.74 s for dialectsh-sh
+(2.88 s before, in the same runs), 3.36 s for dialectsh-bash (4.75 s) and 5.26 s for dialectsh script (13.65 s);
+dash 0.22 s and bash 0.45 s.
+
+Over five more loop bodies, 200,000 turns each (`: $((i+=1))`, `echo x >/dev/null`, `test -n x`, two
+`${x#*/}`-style trims, and a function call), dialectsh-sh took 1.2 to 1.8 times as long as bash and 3.3 to 4.9
+times as long as dash, and dialectsh-bash 1.8 to 2.7 times as long as bash.
+
 What the numbers say:
 
-- **Faster in dialectsh-sh: `$(…)` and short pipelines.** They start threads, not processes: 3.0 times faster than
-  bash for the command substitutions and 2.5 times for the pipelines, and faster than dash too. dialectsh-bash is
-  faster than bash in both, but slightly slower than dash for the command substitutions (1.05 s against 0.99 s).
-- **Slower: startup.** One `dialectsh-sh -c true` costs about 8.6 ms, against 0.7 ms for dash and 0.9 ms for bash.
-  These figures include about 0.6 ms per start of the measuring driver itself, which was not subtracted. A
-  dialectsh script start costs about 27 ms.
-- **Slower: shell arithmetic loops.** The loop runs as Lua with full shell semantics: 2.5 times slower than bash and
-  7.7 times slower than dash in dialectsh-sh, 5.9 times slower than bash in dialectsh-bash. The same loop in
-  dialectsh script is the fastest of all.
+- **Faster than bash: `$(…)`, subshells and short pipelines.** They start threads, not processes. On the first
+  machine dialectsh-sh was 3.0 times faster than bash for the command substitutions and 2.5 times for the
+  pipelines, and faster than dash too. On the second machine, where a process starts faster, dialectsh-sh was 1.5
+  times faster than bash for the command substitutions and the subshells and 1.3 times for the pipelines; there dash
+  was faster than dialectsh-sh for the command substitutions (0.49 s against 0.60 s) and the subshells (0.46 s
+  against 0.54 s), and slightly slower for the pipelines. dialectsh-bash is faster than bash in all three, and slower
+  than dash. An external command costs about what it costs in bash (dash: 0.25 s against 0.33 s).
+- **Slower: startup.** One `dialectsh-sh -c true` costs about 1.7 ms on the second machine (2.7-2.9 ms before the
+  start-up work), against 0.2 ms for dash and 0.45 ms for bash; dialectsh-bash about 3.4 ms (was 4.5-4.7
+  ms), and a dialectsh script start about 4 ms, 5.3 ms with one `run { }` (was 11-14 ms). These figures include about
+  0.15-0.2 ms per start of the measuring driver itself, which was not subtracted. On the first machine, with the
+  0.1 build, dialectsh-sh took about 8.6 ms (with a driver cost of about 0.6 ms).
+- **Slower: shell loops.** The loop runs as Lua with full shell semantics. In the remeasurement dialectsh-sh took
+  1.2 to 1.8 times as long as bash (1.4 times for the arithmetic loop) and 3.3 to 4.9 times as long as dash;
+  dialectsh-bash took 1.8 to 2.7 times as long as bash. The same loop in dialectsh script is the fastest of all.
 - **Slower: bulk text utilities.** On 100 MB, the bundled `grep` is about 11 times slower than GNU grep and the
   bundled `awk` (onetrue-awk) about 4 times slower than gawk (remeasured, above); `sed` and `sort` are about 3 times
   slower. When
@@ -514,7 +577,7 @@ are untested.
   2.35 (Ubuntu 22.04), 2.36 (Debian 12) and 2.44; it does not compile with glibc 2.31 (Ubuntu 20.04), whose headers
   lack `statx`'s mount id. 2.32 to 2.34 are untested. A binary needs at least the glibc version it was built
   against: `objdump -T build/dialectsh | grep -o 'GLIBC_[0-9.]*' | sort -V | tail -1` names it.
-- **C library: musl.** The development, release and static release builds pass the checks (`t/check.sh`) on
+- **C library: musl.** With 0.1.1, the development, release and static release builds passed the checks (`t/check.sh`) on
   Alpine 3.21 and 3.22 (musl 1.2.5) with gcc and clang. `./build.sh -static` there gives one static executable
   that also runs on glibc systems. What differs with musl:
   - musl has no locale data: collation is in byte order in every locale, `printf "%'d"` does not group digits,
@@ -553,7 +616,9 @@ are untested.
   `memfd_create` and `statx`; below API level 34 `dfs.copy` reads and writes instead of `copy_file_range`, and below
   33 `dd` cannot append to an inherited output. On Bionic the shell's `dotglob` patterns are matched by dialectsh's
   own walk (Bionic's `glob` has no `GLOB_PERIOD`), `realpath` and `ttyname` read `/proc/thread-self`, and fdsan is
-  turned off for the process (a strand's descriptor table is its own).
+  turned off for the process (a strand's descriptor table is its own). Bionic takes character classes, case
+  and widths outside ASCII from ICU, which a static executable cannot load, so there they come from the bundled Unicode tables
+  (`core/wctab.c`, build option `DSH_WCTAB`), with glibc's answers for classes and case.
 - **Compiler:** a C11 compiler, gcc or clang, and a POSIX sh. Nothing else is needed to build.
 - **Continuous integration** (`.github/workflows/ci.yml`) builds and checks on GitHub's Ubuntu 24.04 and 26.04
   runners, and in containers on Alpine 3.22 (musl: development, release and static builds), Ubuntu 22.04

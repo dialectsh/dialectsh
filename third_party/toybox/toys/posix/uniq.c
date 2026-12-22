@@ -4,7 +4,7 @@
  *
  * See http://opengroup.org/onlinepubs/9699919799/utilities/uniq.html
 
-USE_UNIQ(NEWTOY(uniq, "f#<0s#<0w#<0zicdu", TOYFLAG_USR|TOYFLAG_BIN))
+USE_UNIQ(NEWTOY(uniq, "\376(group):;D(all-repeated):;f(skip-fields)#<0s(skip-chars)#<0w(check-chars)#<0z(zero-terminated)i(ignore-case)c(count)d(repeated)u(unique)", TOYFLAG_USR|TOYFLAG_BIN|TOYFLAG_GNUOPTS))
 
 config UNIQ
   bool "uniq"
@@ -29,8 +29,10 @@ config UNIQ
 
 GLOBALS(
   long w, s, f;
+  char *D, *group;
 
   long repeats;
+  int method, groups;
 )
 
 // (dialectsh: a line is its bytes up to the delimiter, so a NUL inside one is
@@ -93,10 +95,34 @@ static int linediff(char *a, long al, char *b, long bl)
 
 static void print_line(FILE *f, char *line, long len)
 {
+  if (FLAG(D) || FLAG(X7E)) return;
   if (TT.repeats ? FLAG(u) : FLAG(d)) return;
   if (FLAG(c)) fprintf(f, "%7lu ", TT.repeats + 1);
   fwrite(line, 1, len, f);
   fputc(FLAG(z) ? 0 : '\n', f);
+}
+
+// dialectsh: -D/--all-repeated and --group print every line of a group, with
+// a separator line chosen by METHOD: 0 none, 1 prepend, 2 separate, 3 append,
+// 4 both
+static void group_line(FILE *f, char *line, long len, int newgroup)
+{
+  char eol = FLAG(z) ? 0 : '\n';
+
+  if (newgroup && (TT.groups++ ? TT.method : TT.method==1 || TT.method==4))
+    fputc(eol, f);
+  fwrite(line, 1, len, f);
+  fputc(eol, f);
+}
+
+static int uniq_method(char *s, char **names, char *opt)
+{
+  int i;
+
+  if (!s) return 0;
+  for (i = 0; names[i]; i++) if (*names[i] && !strcmp(s, names[i])) return i;
+  error_msg("invalid argument '%s' for '--%s'", s, opt);
+  help_exit(0);
 }
 
 void uniq_main(void)
@@ -106,7 +132,7 @@ void uniq_main(void)
   size_t thissize = 0, prevsize = 0, tmpsize;
   long thislen, prevlen;
 
-  if (toys.optc>2) error_exit("extra operand '%s'", toys.optargs[2]);
+  if (toys.optc>2) help_exit("extra operand '%s'", toys.optargs[2]);
 
   // (dialectsh: "-" is standard input as INPUT and standard output as
   // OUTPUT, as POSIX says; never a file named "-" overwritten)
@@ -116,17 +142,30 @@ void uniq_main(void)
     outfile = xfopen(toys.optargs[1], "w");
 
   if (FLAG(z)) eol = 0;
+  if (FLAG(D)) TT.method = uniq_method(TT.D,
+    (char *[]){"none", "prepend", "separate", 0}, "all-repeated");
+  if (FLAG(X7E)) {
+    TT.method = TT.group ? uniq_method(TT.group,
+      (char *[]){"", "prepend", "separate", "append", "both", 0}, "group") : 2;
+    if (FLAG(c)||FLAG(d)||FLAG(u)||FLAG(D)) help_exit("--group is mutually exclusive with -c/-d/-D/-u");
+  }
+  if (FLAG(D) && FLAG(c)) help_exit("printing all duplicated lines and repeat counts is meaningless");
 
   // If first line can't be read
   if ((prevlen = getdelim(&prevline, &prevsize, eol, infile)) < 0) return;
   if (prevlen && prevline[prevlen-1] == eol) prevlen--;
+  if (FLAG(X7E)) group_line(outfile, prevline, prevlen, 1);
 
   while ((thislen = getdelim(&thisline, &thissize, eol, infile)) > 0) {
     long tmplen;
 
     if (thisline[thislen-1] == eol) thislen--;
-    if (!linediff(thisline, thislen, prevline, prevlen)) TT.repeats++;
-    else {
+    if (!linediff(thisline, thislen, prevline, prevlen)) {
+      if (FLAG(D) && !TT.repeats) group_line(outfile, prevline, prevlen, 1);
+      if (FLAG(D) || FLAG(X7E)) group_line(outfile, thisline, thislen, 0);
+      TT.repeats++;
+    } else {
+      if (FLAG(X7E)) group_line(outfile, thisline, thislen, 1);
       print_line(outfile, prevline, prevlen);
       tmplen = prevlen;
       prevlen = thislen;
@@ -145,6 +184,7 @@ void uniq_main(void)
   }
 
   print_line(outfile, prevline, prevlen);
+  if (FLAG(X7E) && (TT.method==3 || TT.method==4)) fputc(eol, outfile);
 
   if (CFG_TOYBOX_FREE) {
     if (outfile != stdout) fclose(outfile);

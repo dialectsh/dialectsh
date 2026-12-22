@@ -4,6 +4,32 @@ R = {}
 local vp, R = vp, R
 local concat, tostring, type = table.concat, tostring, type
 local LIB = DSH_LIB or "."
+-- a sh or bash script that ends leaves its & jobs running ("leave") or waits for them ("wait", lib/rt/exitjobs.lua): the
+-- one place for the default of DSH_EXIT_JOBS (build.sh)
+R.exitjobs = "leave"
+-- embedded shell defaults
+if not vp.libembedded() then
+  local exe = vp.realpath("/proc/self/exe")
+  local file = exe and io.open(exe:match("^.*/") .. "shell-defaults", "rb")
+  if file then
+    local jobs
+    R.shmode, jobs = (file:read("l") or ""):match("^(%S*) ?(.*)")
+    if jobs ~= "" then R.exitjobs = jobs end
+    if file:read("l") == "x" then R.defaultpath = file:read("a") end
+    file:close()
+  end
+end
+local pathready = false
+function R.initialpath()
+  if not pathready and R.defaultpath then
+    R.defaultpath = R.need("defaultpath").expand(R.defaultpath)
+  end
+  pathready = true
+  return R.defaultpath
+end
+function R.bashsh(S)
+  return (R.get(S, "DIALECTSH_SH") or R.shmode) == "bash"
+end
 local SIG = {
   URG = 23, WINCH = 28, TTIN = 21, TTOU = 22, IO = 29, XCPU = 24, XFSZ = 25, VTALRM = 26, PROF = 27, SYS = 31, TRAP = 5,
   BUS = 7, STKFLT = 16, PWR = 30, HUP = 1, INT = 2, QUIT = 3, ILL = 4, ABRT = 6, FPE = 8, KILL = 9, USR1 = 10,
@@ -26,8 +52,10 @@ end
 -- a library file of ours: compiled once per process tree (vp.chunk keeps the bytecode; a child strand gets the
 -- parent's). Only files under LIB, loaded here as text, go in. The bytecode is made (string.dump) only when another
 -- state may want it: before a strand starts (R.strand), when the compile cache takes the library's fingerprint,
--- or when the file is asked for again; a shell that starts none (most) does not pay for it
+-- or when the file is asked for again; a shell that starts none (most) does not pay for it. A release build keeps
+-- none: every state takes the bytecode from the binary itself, as this one did, and dumping it would be all cost
 local pend, npend = {}, 0
+local EMB = vp.libembedded()
 function R.chunkflush()
   if npend == 0 then return end
   for p, f in pairs(pend) do vp.chunk(p, string.dump(f)) end
@@ -42,19 +70,24 @@ local function libload(path, env)
     return load(bc, "@" .. path, "b")
   end
   local f, e = vp.libload(path, env)
-  if f then
+  if f and not EMB then
     pend[path] = f
     npend = npend + 1
   end
   return f, e
 end
 R.libload = libload
--- R.loadmain(f): f() with signals held; those that came are taken after, in order
+-- R.loadmain(f): f() with signals held; those that came are taken after, in order. The collector waits meanwhile
+-- (as it does while core/vp.c makes a state): what loading a library file makes stays, so a cycle would only walk
+-- it; it runs again after the outermost load, unless it was stopped already
 function R.loadmain(f)
   if R.holdsig then return f() end
   R.holdsig = true
   R.heldsig = {}
+  local gc = collectgarbage("isrunning")
+  if gc then collectgarbage("stop") end
   local ok, m = pcall(f)
+  if gc then collectgarbage("restart") end
   R.holdsig = nil
   local h = R.heldsig
   R.heldsig = nil
@@ -66,16 +99,16 @@ local rtmods = {}
 function R.need(n)
   local m = rtmods[n]
   if m == nil then
-    m = R.loadmain(assert(libload(LIB .. "/rt/" .. n .. ".lua")))
+    -- (compiled inside the load too: what compiling makes stays as well)
+    m = R.loadmain(function() return assert(libload(LIB .. "/rt/" .. n .. ".lua"))() end)
     rtmods[n] = m or true
   end
   return rtmods[n]
 end
-function R.readlib(n) return assert(vp.libread(LIB .. "/" .. n)) end
 function R.pure(n) return R.need("../pure/" .. n) end
 
 -- variables ---------------------------------------------------------------
--- IFS's characters: in a multibyte locale (bash) a UTF-8 sequence is one character, which splits and joins whole
+-- IFS's characters: in a multibyte locale (sh and bash) a UTF-8 sequence is one character, which splits and joins whole
 -- R.chat: the character at byte i of s (mbm: that locale); R.ifs1: the first character of IFS, which joins $*
 local LEAD = {}
 for b = 0xC2, 0xDF do LEAD[b] = 2 end
@@ -91,9 +124,13 @@ function R.chat(mbm, s, i)
   end
   return s:sub(i, i)
 end
+function R.ifsmb(S, ifs)
+  if S.bash then return R.bx.ismb(S) end
+  return S.dialect == "sh" and ifs:find("[\128-\255]") and R.bx.ismb(S)
+end
 function R.ifs1(S, ifs)
   if ifs == nil then return " " end
-  return R.chat(S.bash and R.bx.ismb(S), ifs, 1)
+  return R.chat(R.ifsmb(S, ifs), ifs, 1)
 end
 -- (bash: a name reference is followed: declare -n IFS=sep splits at $sep)
 local function getv(S, n)
@@ -114,6 +151,11 @@ function R.get(S, n)
   -- value or nil if unset
   local c = n:byte()
   if not c then return nil end
+  -- (a set plain variable: no special parameter, dynamic name or reference to look at)
+  if c >= 65 and not S.zsh then
+    local v = S.vars[n]
+    if v and not v.n and v.v ~= nil then return v.v end
+  end
   if c >= 48 and c <= 57 then
     local i = tonumber(n)
     if i == 0 then return S.arg0 end
@@ -133,7 +175,7 @@ function R.get(S, n)
     local o = {}
     for k, f in pairs({
           errexit = "e", nounset = "u", noglob = "f", xtrace = "x", noexec = "n", allexport = "a", noclobber = "C",
-          verbose = "v", monitor = "m"
+          verbose = "v", monitor = "m", errtrace = "E", hashall = "h", utf8 = "U"
         }) do
       if S.opts[k] then o[#o + 1] = f end
     end
@@ -144,6 +186,8 @@ function R.get(S, n)
     if #S.pos == 0 then return nil end
     local ifs = getv(S, "IFS")
     return concat(S.pos, R.ifs1(S, ifs))
+  elseif n == "PIPESTATUS" and S.dialect == "sh" and not S.vars[n] then
+    return tostring(S.pipestatus and S.pipestatus[1] or S.st)
   elseif n == "status" and S.zsh then
     return tostring(S.st)
   elseif n == "LINENO" and not S.vars.LINENO and not (S.undyn and S.undyn.LINENO) then
@@ -169,8 +213,10 @@ function R.set(S, n, v)
   if S.bash then return R.bx.assign(S, n, nil, false, v) end
   if n == "PATH" then S.owncache = nil end
   if x then
-    if x.ro then R.die(S, n .. ": is read only", 1) end
+    if x.ro then R.die(S, n .. ": is read only", 2) end
+    if x.assoc then R.die(S, n .. ": associative assignment needs a key") end
     if n == "OPTIND" then x.go = nil end
+    if x.ibase or x.width then v = R.need("sh_typeset").assign(S, x, v) end
     x.v = v
     if S.opts.allexport then x.x = true end
   else
@@ -190,9 +236,10 @@ local function environ(S, extra)
   -- (not a global variable a function's reference to its own name holds meanwhile, hidden by that local: bx.upref)
   for k, v in pairs(S.vars) do
     if k:sub(1, 1) == "\0" then v = {} end
-    if v.x and v.v ~= nil and not (extra and extra[k]) and not (k == "_" and S.bash) then
+    if v.x and not v.items and v.v ~= nil and not (extra and extra[k]) and not (k == "_" and S.bash) then
       local t = v.s or (type(v.v) ~= "table" and tostring(v.v))
       if t then
+        if S.zsh and (v.uc or v.lc) then t = R.bx.casefold(S, v, t) end
         i = i + 1
         e[i] = k .. "=" .. t
       end
@@ -213,7 +260,9 @@ local function environ(S, extra)
             if o.x and isset(o) then
               if o.v ~= nil and type(o.v) ~= "table" then
                 i = i + 1
-                e[i] = k .. "=" .. (o.s or tostring(o.v))
+                local value = o.s or tostring(o.v)
+                if S.zsh and (o.uc or o.lc) then value = R.bx.casefold(S, o, value) end
+                e[i] = k .. "=" .. value
               end
               break
             end
@@ -286,7 +335,7 @@ end
 -- Only our own dispatchers receive this entry. Without an '=' it cannot be
 -- a variable assignment and is never exported to the command they start.
 local bashpath = "@dialectsh:bash-path"
-local dispatches = {env = true, timeout = true, xargs = true, find = true}
+local dispatches = {env = true, timeout = true, xargs = true, find = true, taskset = true}
 local function hasbashpath(list)
   for _, e in ipairs(list) do
     if e == bashpath then return true end
@@ -402,19 +451,21 @@ local hooks = R.need("policy").hooks
 -- failure, S.zerrbase)
 function R.status(S, n)
   local pf = S.psfresh
+  if S.dialect == "sh" and not pf then S.pipestatus = nil end
   S.st = n
   S.nost = nil
+  -- (S.pendlast: the id of the command whose last word S.pendarg is, rt/bash_simple.lua)
   local pl = S.pendlast
   if pl then
-    S.lastarg = pl[2]
+    S.lastarg = S.pendarg
     S.pendlast = nil
   end
   local ne = S.noerrst
   S.noerrst = nil
   if n ~= 0 and S.traps.ERR and not ne and S.noerr == 0 and not S.inerr and S.noerrt ~= S.depth
-        and (S.depth == 0 or S.bash) then
+        and (S.depth == 0 or S.bash or S.dialect == "sh" and S.opts.errtrace) then
     S.inerr = true
-    if pl then S.errfor = pl[1] end
+    if pl then S.errfor = pl end
     local l = S.traps.ERR
     local tp, ps, ots = S.trapping, S.pipestatus, S.trapst
     S.trapst = {n, S.depth}
@@ -501,6 +552,8 @@ function R.loop(S, body)
   end
   error(e, 0)
 end
+-- the while, until and for runners the compilers emit (R.whilel, R.forl): lib/rt/loops.lua, loaded here
+R.need("loops")
 
 -- strands, signal delivery, waiting, pipelines, processes, background jobs and substitutions (R.strand, R.waitfor,
 -- R.pipeline, R.bg, R.csub, __strand, __onsignal ...): lib/rt/strands.lua, loaded here
@@ -533,6 +586,8 @@ function R.frontend(d)
   local parts = {}
   local function libload(p, env)
     local m, e = R.libload(p, env)
+    -- A compile failure for a fallback module must survive the earlier missing-file error.
+    if not m and e == "not enough memory" then error(e, 0) end
     if m then parts[#parts + 1] = p end
     return m, e
   end
@@ -558,6 +613,13 @@ function R.frontend(d)
     if type(x) == "string" then return nil end
     return getmetatable(x)
   end
+  -- A compilation failure for lack of memory must not turn into a
+  -- misleading missing-file diagnostic from a different directory.
+  local function module(path)
+    local m, e = libload(path, E)
+    if not m and e == "not enough memory" then error(e, 0) end
+    return m, e
+  end
   -- a module name is a plain string checked with the host's own string library (never a method of the argument:
   -- a table can answer :match one way and concatenate another)
   function E.require(n)
@@ -565,9 +627,9 @@ function R.frontend(d)
       error("bad module name " .. (type(n) == "string" and n or type(n)), 2)
     end
     if mods[n] == nil then
-      local m, e = libload(LIB .. "/" .. d .. "/" .. n .. ".lua", E)
-      if not m then m = libload(LIB .. "/pure/" .. n .. ".lua", E) end
-      if not m and n == "shtool" then m = libload(LIB .. "/sh/tool.lua", E) end
+      local m, e = module(LIB .. "/" .. d .. "/" .. n .. ".lua")
+      if not m then m = module(LIB .. "/pure/" .. n .. ".lua") end
+      if not m and n == "shtool" then m = module(LIB .. "/sh/tool.lua") end
       -- the sh prompt's scanner (pure): colours inside sh { }
       -- library blocks (block_*) from DSH_BLOCK_PATH, sealed like ours, only when no built-in has the name
       if not m and d == "dsh" and n:match("^block_") then m = R.blockfile(n, E) end
@@ -577,7 +639,6 @@ function R.frontend(d)
     return mods[n]
   end
   local m, e = libload(LIB .. "/fe_" .. d .. ".lua", E)
-  if not m and e == "not enough memory" then error(e, 0) end
   if not m then
     error({k = "exit", n = 2, err = true, m = "unknown dialect " .. d .. ": " .. tostring(e)}, 0)
   end
@@ -634,6 +695,7 @@ local function feopts(S, fe, line, strict)
       return a and R.roview(a, views)
     end
   }
+  if fe.environment == "python" then o.digit_limit = S.python_digit_limit end
   -- operators: a pure type check of two literals; null is a sentinel of this session (the runtime's NULL stays out)
   if fe.values then
     local N = R.values()
@@ -780,7 +842,7 @@ function R.check(S, files)
       st = 2
     else
       local fe = R.frontend(d)
-      local errs, code, onexit
+      local errs, code
       local nul = src:find("\0", 1, true)
       -- columns count characters (UTF-8 lead bytes), as the check's own do
       if nul then
@@ -791,7 +853,7 @@ function R.check(S, files)
       else
         local o = feopts(S, fe)
         o.verify = function(b) return R.blockcheck(S, b) end
-        errs, code, onexit = fe.check(src, o)
+        errs, code = fe.check(src, o)
       end
       -- Lua's own limits (200 names in a function, its registers) show when the code is loaded: so load it, run nothing
       if code and #errs == 0 then
@@ -811,23 +873,6 @@ function R.check(S, files)
           errs[#errs + 1] = {line = l, col = (text:find("%S") or 1), m = m}
         end
       end
-      -- level 3 refuses onExit before the script starts (lib/rt/sh.lua main): so does the check, beside the other
-      -- errors
-      -- (after the load, which a script with no other error gets)
-      if onexit and select(2, vp.untrusted()) == 3 then
-        local at = tonumber(onexit)
-        local k = #errs + 1
-        for j, x in ipairs(errs) do
-          if x.line > at then
-            k = j
-            break
-          end
-        end
-        table.insert(errs, k, {
-          line = at, col = 1,
-          m = "onExit (anywhere in the script) is not available to untrusted scripts (level 3): after a signal they get no more time to run; clean up in try { } finally { } (it runs on exit(), not on a signal)"
-        })
-      end
       for _, x in ipairs(errs) do vp.write(1, f .. ":" .. x.line .. ":" .. x.col .. ": " .. x.m .. "\n") end
       if #errs > 0 and st == 0 then st = 1 end
     end
@@ -839,7 +884,7 @@ function R.analyze(d, src)
   return fe.analyze and fe.analyze(src, feopts(R.cur or R.newstate(), fe))
 end
 -- compile and run one unit at a time (aliases and syntax errors take effect in order)
-function R.eval(S, src, d, name, line)
+function R.eval(S, src, d, name, line, streamEnd)
   if (d or S.dialect) == "bash" then
     if src:find("\0", 1, true) then src = src:gsub("%z", "") end
     return R.bx.eval(S, src, name, line)
@@ -860,6 +905,7 @@ function R.eval(S, src, d, name, line)
   o.tail = S.ctail
   S.ctail = nil
   o.name = name
+  o.streamEnd = streamEnd
   local ok, nx = pcall(fe.units, src, o)
   local lead = ok
   local units = 0
@@ -923,7 +969,7 @@ function R.eval(S, src, d, name, line)
   return units
 end
 -- untrusted, a script's source (a file, stdin, a launch record's text) is at most R.MAXSRC bytes, checked while it
--- is read: it is read and compiled in the runtime's state, charged to the run account at level 3 (spec/16 §1)
+-- is read (spec/16 §1)
 R.MAXSRC = 1 << 26
 local function srcbig(S, what)
   R.die(S, what .. ": larger than " .. (R.MAXSRC >> 20) .. " MiB, the most an untrusted script's source may be", 2)
@@ -941,6 +987,16 @@ local STDCLOSE = {
 }
 local function stdquote(l) return l:find("['\"]") end
 local function stdbq(l) return l:find("`", 1, true) end
+-- The editor and an explicit sh -i reading a pipe expand the same
+-- prompt. A substitution in the prompt must not change the last status.
+function R.shprompttext(S, n)
+  local v = R.get(S, "PS" .. n)
+  if not v then return nil end
+  local st, sub = S.st, S.csubst
+  local ok, text = pcall(R.word, S, v)
+  S.st, S.csubst = st, sub
+  return ok and type(text) == "string" and text or v
+end
 function R.stdin(S)
   -- feed stdin unit by unit without over-reading; program dialects read it whole
   local fe = R.frontend(S.dialect)
@@ -962,10 +1018,18 @@ function R.stdin(S)
   -- stand for a closer) every line can
   -- a trapped signal while waiting for a line (EINTR): its trap runs now and the line is read on, as bash
   local t, size, line, n, need, pre = {}, 0, 1, 1, nil, ""
+  local prompts = S.dialect == "sh" and S.inter
+  local retry
   while true do
+    if prompts and not retry then
+      local first = #t == 0
+      vp.write(2, R.shprompttext(S, first and 1 or 2) or (first and "$ " or "> "))
+    end
+    retry = false
     local l, ok, _, en = vp.readline(0)
     if ok == nil and en == 4 then
       pre = pre .. l
+      retry = true
       R.checksig(S)
       goto more
     end
@@ -977,7 +1041,7 @@ function R.stdin(S)
     t[#t + 1] = l .. (ok and "\n" or "")
     if not ok then
       local buf = concat(t)
-      if buf ~= "" then R.eval(S, buf, nil, "stdin", line) end
+      if buf ~= "" then R.eval(S, buf, nil, "stdin", line, true) end
       return
     end
     if not need or need(l) then
@@ -990,7 +1054,14 @@ function R.stdin(S)
         t, size, need = {}, 0, nil
         local ln = line
         line = n
-        R.eval(S, buf, nil, "stdin", ln)
+        -- A complete but malformed interactive input unit is discarded.
+        -- As in the line editor, leave the next prompt a status of 2.
+        if prompts and not good and type(e) == "table" and e.k == "syntax" then
+          R.report(S, e)
+          S.st = 2
+        else
+          R.eval(S, buf, nil, "stdin", ln)
+        end
       else
         local m = tostring(e.m or "")
         t = {buf}
@@ -1012,6 +1083,17 @@ function R.stdin(S)
 end
 -- expand a string as one double-quoted word of the sh dialect (PS4)
 function R.word(S, txt) return load(R.frontend("sh").word(txt, feopts(S, {})), "=word", "t", R.genv)()(S) end
+-- The input of a redirection-only $(<file) runs in the substitution's strand.
+-- Leave both descriptors open for the enclosing R.with to restore.
+function R.copyinput(S)
+  while true do
+    local data, err = vp.read(0, 65536)
+    if not data then R.die(S, "read: " .. tostring(err), 1) end
+    if data == "" then return R.status(S, 0) end
+    local ok, why = vp.write(1, data)
+    if not ok then R.die(S, "write: " .. tostring(why), 1) end
+  end
+end
 function R.readfd(fd)
   local t, n, cap = {}, 0, vp.untrusted() and R.MAXSRC
   while true do
@@ -1107,7 +1189,7 @@ R.need("utilbuiltins")
 -- the version (spec/00-naming.md): dialectsh first, then what it is compatible with. DIALECTSH_VERSION holds it in
 -- every
 -- dialect; BASH_VERSION, BASH_VERSINFO and MAKE_VERSION keep the values scripts test
-R.VERSION="0.1.1"
+R.VERSION="0.1.2"
 local COMPAT = {
   sh = "POSIX sh", ["dsh-sh"] = "POSIX sh", nu = "nu 0.117 compatible subset", bash = "GNU bash 5.3 compatible",
   make = "GNU make 4.4.1 compatible", just = "just 1.59.0 compatible subset", task = "go-task 3.55.0 compatible subset",
@@ -1164,8 +1246,16 @@ R.bx = setmetatable({}, {
     return m[k]
   end
 })
-local ABI = {}
-for n in ("arith bg shbg bx case cond csub defun die fields loop param pat ptrim pipeline pos pword rep set simple status str astr subshell sv tilde values with"):gmatch(
+-- Ordinary scalar commands and the other frontends need no array code.
+R.sharrays = setmetatable({}, {
+  __index = function(t, k)
+    local m = R.need("sh_arrays")
+    setmetatable(t, {__index = m})
+    return m[k]
+  end
+})
+local ABI = {sharrays = R.sharrays}
+for n in ("arith bg shbg bx case cond copyinput csub defun die fields field1 loop param pat ptrim pipeline pos pword pwstr rep set simple status str astr subshell sv tilde values whilel forl with"):gmatch(
       "%S+"
     ) do
   ABI[n] = assert(R[n], n)
@@ -1186,6 +1276,31 @@ for _, n in ipairs{"math", "string", "table", "utf8"} do
   GENV[n] = c
 end
 GENV.string.dump = nil
+-- K: the generated code's constants (fe_sh.lua and fe_bash.lua, K()). A key is the code of a value that never changes
+-- and that nothing writes to (a literal fragment, a list of them, a closure that uses only those); it is made at its
+-- first use in this state and kept, so a loop turn makes no new table or closure for it. Generated functions travel as
+-- bytecode without upvalues (R.defun, strands), so the constants are found by their text. Past KMAX values the table
+-- starts again empty: any value can be made again.
+do
+  local KMAX, kn = 20000, 0
+  GENV.K = setmetatable({}, {
+    __index = function(t, code)
+      if type(code) ~= "string" then error("bad constant", 2) end
+      local f, e = load("return " .. code, "=K", "t", GENV)
+      if not f then error(e, 2) end
+      local v = f()
+      if kn >= KMAX then
+        for k in pairs(t) do t[k] = nil end
+        kn = 0
+      end
+      kn = kn + 1
+      rawset(t, code, v)
+      return v
+    end,
+    __newindex = function() error("the constants table is read-only", 2) end,
+    __metatable = false
+  })
+end
 setmetatable(GENV, {
   __index = function(_, k)
     error("generated code uses '" .. tostring(k) .. "', which is not in the ABI", 2)

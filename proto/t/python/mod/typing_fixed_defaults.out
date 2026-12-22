@@ -1,0 +1,5 @@
+(~T,)
+(<class 'str'>, <class 'bytes'>, <class 'int'>)
+(<class 'str'>, *tuple[int, ...], <class 'int'>)
+ actual 1, expected at least 2
+bare pack

@@ -23,7 +23,7 @@ if [ "$rel" = true ]; then
 fi
 c lua-dialect-test-env "1/0" env DSH_TEST_LUA=1 "$D" --dialect lua -c 'print(1)'
 # Startup diagnostics use the public binary name in both builds.
-c untrusted-name "dialectsh: DSH_UNTRUSTED must be 1, 2 or 3 (or unset)/2" env DSH_UNTRUSTED=x "$D" -c ':'
+c untrusted-name "dialectsh: DSH_UNTRUSTED must be 1 or 2 (or unset)/2" env DSH_UNTRUSTED=x "$D" -c ':'
 c strand-name "dialectsh: DSH_STRAND: not started by a dialectsh parent (or a sandbox refused the check of its channel)/126" env DSH_STRAND=0:1 "$D" -c ':'
 # --dialect names the valid dialects when it gets another; zsh runs as dialectsh-zsh; bash --help is usage
 B=$(dirname "$(realpath "$D")")
@@ -62,7 +62,7 @@ if [ ! -f "$L/fe_python.lua" ]; then
 else
   c python-version "$V (Python 3.13 subset, experimental)/0" "$B/dialectsh" --dialect python --version
   c python-name-version "${V} (Python 3.13 subset, experimental)/0" ./dialectsh-python --version
-  c python-untrusted-refused "eval: python scripts cannot run untrusted yet (a policy is set)/2" "$B/dialectsh" --untrusted=3 --dialect python -c 'print(1)'
+  c python-untrusted-refused "eval: python scripts cannot run untrusted yet (a policy is set)/2" "$B/dialectsh" --untrusted --dialect python -c 'print(1)'
 fi
 dump() {
   got=$(timeout 20 "$B/dialectsh" --dialect "$1" --dump "$2" 2>&1 </dev/null); st=$?
@@ -105,7 +105,7 @@ c seam-has "true false false/0" env -u DSH_LIB "$D" --dialect lua -c 'io.write(t
 # in a listing, and a file named as a directory (or a directory as a file) fails the same way
 c seam-outside "nil nil false nil nil/0" env -u DSH_LIB "$D" --dialect lua -c 'io.write(tostring(vp.libread("/etc/passwd")), " ", tostring(vp.libread(DSH_LIB.."/../../third_party/zlib-1.3.1/zlib.h")), " ", tostring(vp.libhas(DSH_LIB.."/../core/vp.c")), " ", tostring(vp.liblist(DSH_LIB.."/..")), " ", tostring(vp.liblist(DSH_LIB.."/../../third_party")))'
 c seam-nul "false false false false/0" env -u DSH_LIB "$D" --dialect lua -c 'local p = DSH_LIB.."/runtime.lua\0x" io.write(tostring(pcall(vp.libread, p)), " ", tostring(pcall(vp.libload, p)), " ", tostring(pcall(vp.libhas, p)), " ", tostring(pcall(vp.liblist, DSH_LIB.."\0x")))'
-c seam-nodots "0 32/0" env -u DSH_LIB "$D" --dialect lua -c 'local d = 0 for _, n in ipairs(vp.liblist(DSH_LIB)) do if n == "." or n == ".." then d = d + 1 end end
+c seam-nodots "0 34/0" env -u DSH_LIB "$D" --dialect lua -c 'local d = 0 for _, n in ipairs(vp.liblist(DSH_LIB)) do if n == "." or n == ".." then d = d + 1 end end
 local k = 0 for _, n in ipairs(vp.liblist(DSH_LIB.."/clitools/")) do if n:sub(-4) == ".lua" then k = k + 1 end end io.write(d, " ", k)'
 c seam-kinds "Not a directory|Not a directory|Not a directory|Is a directory|false/0" env -u DSH_LIB "$D" --dialect lua -c 'local function m(f, p) local _, e = f(DSH_LIB..p) return (e:match(": ([^:]*)$")) end
 io.write(m(vp.libread, "/runtime.lua/"), "|", m(vp.libread, "/runtime.lua/."), "|", m(vp.liblist, "/runtime.lua"), "|", m(vp.libread, "/rt"), "|", tostring(vp.libhas(DSH_LIB.."/runtime.lua/")))'
@@ -132,10 +132,11 @@ EOF
   ck() { case $2 in $3) echo "ok $1";; *) echo "BAD $1: $2"; bad=1;; esac; }
   mkt; ln -s a.lua "$T/embtree/lib/c.lua"; ck mkembed-link-file "$(me)" "*lib/c.lua is a symbolic link*/1"
   mkt; ln -s sub "$T/embtree/lib/sub2"; ck mkembed-link-dir "$(me)" "*lib/sub2 is a symbolic link*/1"
-  mkt; ck mkembed-no-git "$(me) $(grep -c 'dsh_libcount = 2;' "$T/embtree/out.c")" "/0 1"
+  # (each file is two entries, its text and its bytecode)
+  mkt; ck mkembed-no-git "$(me) $(grep -c 'dsh_libcount = 4;' "$T/embtree/out.c")" "/0 1"
   # an `exclude NAME` row leaves a file or a directory out; any other form of the row stops the build
   mkt; echo 'exclude sub' >> "$T/embtree/core/embed.lst"
-  ck mkembed-exclude "$(me) $(grep -c 'dsh_libcount = 1;' "$T/embtree/out.c")" "/0 1"
+  ck mkembed-exclude "$(me) $(grep -c 'dsh_libcount = 2;' "$T/embtree/out.c")" "/0 1"
   for row in 'exclude a.lua # private' 'exclude a.lua sub' 'exclude' '  exclude	'; do
     mkt; printf '%s\n' "$row" >> "$T/embtree/core/embed.lst"; ck "mkembed-bad-exclude($row)" "$(me)" "*embed.lst: bad line: *$row*/1"
   done
@@ -158,7 +159,7 @@ c block-trojan-none "absent/0" sh -c "test -e '$T/PWNED' || echo absent"
 c block-fifo-none "true hi
 task/0" env DSH_BLOCK_PATH="$T/fifo" "$D" bt.dsh t
 c block-fifo-import "[[a: 1]] true hi/0" env DSH_BLOCK_PATH="$T/fifo:$EXB" "$D" bi.dsh
-c block-fifo-l3 "true hi/0" env DSH_BLOCK_PATH="$T/fifo" "$D" --untrusted=3 --dialect dsh -c 'println(re { a+ }.matches("aa"), sh { echo hi })'
+c block-fifo-l2 "true hi/0" env DSH_BLOCK_PATH="$T/fifo" "$D" --untrusted --dialect dsh -c 'println(re { a+ }.matches("aa"), sh { echo hi })'
 if [ "$rel" = false ]; then
   c dev-reads-lib "FAKE-RUNTIME/0" env DSH_LIB="$T/fake" "$D" -c 'echo real'
   # DSH_OWNED (a test switch) shows the owned objects left at the end in a development build
@@ -191,8 +192,8 @@ c alone-bash "3 b/0" "$B/bash" -c 'a=(1 2 3); declare -A m=([k]=b); echo ${#a[@]
 printf 'val m = [a: 1, b: [1, 2]]\nprintln(m.toJson())\nprintln(sh { echo hi | tr a-z A-Z })\n' > s.dsh
 c alone-dsh '{"a":1,"b":[1,2]}
 HI/0' "$B/dialectsh" s.dsh
-c alone-dsh-l3 '{"a":1,"b":[1,2]}
-HI/0' "$B/dialectsh" --untrusted=3 s.dsh
+c alone-dsh-l2 '{"a":1,"b":[1,2]}
+HI/0' "$B/dialectsh" --untrusted s.dsh
 printf 'all:\n\t@echo made $(words a b)\n' > mk
 c alone-make "made 2/0" "$B/dialectsh-make" -f mk
 c alone-jq "[1,2]/0" sh -c "echo '{\"a\":[1,2]}' | '$B/dialectsh-jq' -c .a"
@@ -207,10 +208,10 @@ c alone-zsh "y 3/0" "$B/dialectsh-zsh" -c 'a=(x y z); echo $a[2] ${#a}'
 # python from the embedded library: native modules (rt/python/mod, a dotted one too) and an ext/ module
 c alone-python "[1, 2] True 3.0 True/0" "$B/dialectsh-python" -c 'import json, collections.abc, decimal, orjson
 print(json.loads("[1,2]"), issubclass(list, collections.abc.Sequence), decimal.Decimal("1.5") * 2, orjson.loads(b"1") == 1)'
-c alone-python-untrusted "eval: python scripts cannot run untrusted yet (a policy is set)/2" "$B/dialectsh-python" --untrusted=3 -c 'print(1)'
+c alone-python-untrusted "eval: python scripts cannot run untrusted yet (a policy is set)/2" "$B/dialectsh-python" --untrusted -c 'print(1)'
 # utilities written in Lua, from lib/cmd and the third-party scripts (no external program on PATH)
 c alone-luacmd "x/0" env PATH="$B" "$B/sh" -c 'echo x | gzip | zcat'
-c alone-no-column "127/0" env PATH="$B" "$B/sh" -c 'column -t 2>/dev/null; echo $?'
+c alone-column "a  b/0" env PATH="$B" "$B/sh" -c 'echo a b | column -t'
 printf '{"a":1}\n' > fe/j.json
 c alone-file "fe/j.json: JSON text data/0" env PATH="$B" "$B/sh" -c 'file fe/j.json'
 c alone-rg "2:cd/0" env PATH="$B" "$B/sh" -c 'printf "ab\ncd\n" > fe/r.txt; rg -n c fe/r.txt'
@@ -221,5 +222,5 @@ c alone-bg "sub
 bg 0/0" "$B/bash" -c 'sleep 0.1 & p=$!; (echo sub) & wait $p; wait; echo bg $?'
 # nested: our binary behind env, under a policy and untrusted, the script's DSH_LIB a trojan
 c alone-nested "nested/0" "$B/sh" -c "export DSH_LIB='$T/fake'; /usr/bin/env '$B/sh' -c 'echo nested'"
-c alone-nested-l3 "nested 0/0" "$B/dialectsh" --untrusted=3 -c "env.DSH_LIB = \"$T/fake\"; val r = run { /usr/bin/env '$B/sh' -c 'echo nested' }.result(); println(r.stdout.trim(), r.status)"
+c alone-nested-l2 "nested 0/0" "$B/dialectsh" --untrusted -c "env.DSH_LIB = \"$T/fake\"; val r = run { /usr/bin/env '$B/sh' -c 'echo nested' }.result(); println(r.stdout.trim(), r.status)"
 [ $bad = 0 ] && echo "all ok"; exit $bad

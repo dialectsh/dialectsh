@@ -1,14 +1,15 @@
 -- SPDX-License-Identifier: MIT
 -- Python imports pathlib for path objects and the method adapters used by pathfiles.
 local paths=R.need("python/pathglob")
-local function split(s)
+local function split(s,raw)
   local anchor=s:match("^/*")
   if #anchor>2 then anchor="/" end
   local parts={}
   if anchor~="" then parts[1]=anchor end
   for p in s:gmatch("[^/]+") do
-    if p~="." then parts[#parts+1]=p end
+    if raw or p~="." then parts[#parts+1]=p end
   end
+  if raw and #s>#anchor and s:sub(-1)=="/" then parts[#parts+1]="" end
   return parts,anchor
 end
 
@@ -29,7 +30,7 @@ function M.init(P, G)
   pure.__module__="pathlib"
   local abc=P.import_module("pathlib._abc",0)
   G.UnsupportedOperation=P.attr(abc,"UnsupportedOperation")
-  G.PurePath=P.class("PurePath",{P.attr(abc,"PurePathBase")},pure)
+  G.PurePath=P.class("PurePath",{P.attr(abc,"PurePathBase"),P.attr(os,"PathLike")},pure)
   G.PurePosixPath=P.class("PurePosixPath",{G.PurePath},{})
   G.Path=P.class("Path",{G.PurePath,P.attr(abc,"PathBase")},concrete)
   G.PosixPath=P.class("PosixPath",{G.Path,G.PurePosixPath},{})
@@ -45,7 +46,10 @@ function M.init(P, G)
   local function winparts(s)
     local root=P.call(P.attr(nt,"splitroot"),{(s:gsub("/","\\"))},{})
     local drive,sep,tail=P.get(root,0),P.get(root,1),P.get(root,2)
-    if sep=="" and drive:match("^\\\\[^\\]+\\[^\\]+$") then sep="\\" end
+    if sep=="" then
+      local host=drive:match("^\\\\([^\\]+)\\[^\\]+$")
+      if host and host~="." and host~="?" or drive:upper():match("^\\\\%?\\UNC\\[^\\]+\\[^\\]+$") then sep="\\" end
+    end
     local parts=split((tail:gsub("\\","/")))
     if parts[1] and parts[1]:find("/") then table.remove(parts,1) end
     if drive..sep~="" then table.insert(parts,1,drive..sep) end
@@ -77,17 +81,26 @@ function M.init(P, G)
     ns[key]=P.native_method(funcs[key].body)
   end
   local function property(key,fn)
-    pure[key]=P.call(B.property,{P.native(function(a) return fn(a[1]) end)},{})
+    pure[key]=P.call(B.property,{P.native(function(a)
+      if a[1].unsupported then raiseConstructed(P,U,G.UnsupportedOperation) end
+      return fn(a[1])
+    end)},{})
   end
   local function text(obj)
+    if P.isinstance(obj,P.attr(abc,"PurePathBase")) then return P.show(obj) end
     local s,b=H.path(obj,true)
     if b then
       P.fail("TypeError","argument should be a str or an os.PathLike object where __fspath__ returns a str, not 'bytes'")
     end
     return s
   end
+  local function require_parser(x)
+    if x.unsupported then raiseConstructed(P,U,G.UnsupportedOperation) end
+  end
   local function make(cls,...)
     local x=P.instance(cls)
+    x.raw_path=not P.issubclass(cls,G.PurePath)
+    x.unsupported=P.typeof(P.attr(cls,"parser"))==P.attr(abc,"ParserBase")
     local s=""
     if P.attr(cls,"parser")==nt then
       local items={}
@@ -95,6 +108,7 @@ function M.init(P, G)
       if #items>0 then s=P.call(P.attr(nt,"join"),items,{}) end
       x.parts,x.anchor,x.drive,x.root=winparts(s)
       x.path=render(x.parts,x.anchor):gsub("/","\\")
+      if x.anchor=="" and x.path:sub(2,2)==":" then x.path=".\\"..x.path end
     else
       for i=1,select("#",...) do
         local item=select(i,...)
@@ -102,8 +116,8 @@ function M.init(P, G)
         if type(item)=="table" and item.drive and item.parts then part=part:gsub("\\","/") end
         s=part:sub(1,1)=="/" and part or paths.join(s,part)
       end
-      x.parts,x.anchor=split(s)
-      x.path=render(x.parts,x.anchor)
+      x.parts,x.anchor=split(s,x.raw_path)
+      x.path=x.raw_path and s or render(x.parts,x.anchor)
     end
     x.name=x.parts[#x.parts] or ""
     if x.name==x.anchor then x.name="" end
@@ -111,15 +125,16 @@ function M.init(P, G)
     x.stem=x.name:sub(1,#x.name-#x.suffix)
     return x
   end
-  pure.__init__=P.native_method(function(a,k)
-    if #k>0 then P.fail("TypeError") end
-    local obj=make(a[1].cls,table.unpack(a,2))
-    for _,key in ipairs({"parts","anchor","path","name","suffix","stem","drive","root"}) do a[1][key]=obj[key] end
-    return N
-  end)
   local function warn(message)
     U.method(P.import_module("warnings",0),"warn",message,B.DeprecationWarning)
   end
+  pure.__init__=P.native_method(function(a,k)
+    if #k>0 then warn("Passing keyword arguments to pathlib constructors is deprecated") end
+    local obj=make(a[1].cls,table.unpack(a,2))
+    a[1].raw_path,a[1].unsupported=obj.raw_path,obj.unsupported
+    for _,key in ipairs({"parts","anchor","path","name","suffix","stem","drive","root"}) do a[1][key]=obj[key] end
+    return N
+  end)
   G.PureWindowsPath.constructor=P.native(function(a,k)
     if #k>0 then warn("Passing keyword arguments to pathlib constructors is deprecated") end
     return make(G.PureWindowsPath,table.unpack(a))
@@ -148,9 +163,14 @@ function M.init(P, G)
     return P.list(out)
   end)
   local function derive(x,...)
+    require_parser(x)
     return U.method(x,"with_segments",...)
   end
-  local function parent(x,n) return derive(x,render(x.parts,x.anchor,n or #x.parts-1)) end
+  local function parent(x,n)
+    n=n or #x.parts-1
+    if n<=0 and x.raw_path then return derive(x,x.anchor) end
+    return derive(x,render(x.parts,x.anchor,n))
+  end
   property("parent",parent)
   property("parents",function(x)
     local out={}
@@ -169,7 +189,7 @@ function M.init(P, G)
     if x.drive then return (x.path:gsub("\\","/")) end
     return x.path
   end)
-  local function folded(x,s) return x.drive and s:lower() or s end
+  local function folded(x,s) return x.drive and U.method(s,"lower") or s end
   local function comparable(x)
     local out={}
     for i,s in ipairs(x.parts) do out[i]=folded(x,s) end
@@ -186,24 +206,34 @@ function M.init(P, G)
     end)
   end
   bindMethod(pure,"joinpath",0,math.huge,function(x,a) return derive(x,x.path,table.unpack(a)) end)
-  bindMethod(pure,"__truediv__",1,1,function(x,a) return derive(x,x.path,a[1]) end)
-  bindMethod(pure,"__rtruediv__",1,1,function(x,a) return derive(x,a[1],x.path) end)
+  local function divide(x,lhs,rhs)
+    local ok,result=pcall(derive,x,lhs,rhs)
+    if ok then return result end
+    if P.is_exception(result) and P.matches(result,B.TypeError) then return P.notimpl end
+    error(result,0)
+  end
+  bindMethod(pure,"__truediv__",1,1,function(x,a) return divide(x,x.path,a[1]) end)
+  bindMethod(pure,"__rtruediv__",1,1,function(x,a) return divide(x,a[1],x.path) end)
   bindMethod(pure,"is_absolute",0,0,function(x)
-    if x.drive then return x.drive~="" and x.root~="" end
+    require_parser(x)
+    if x.drive then return x.drive:sub(1,2)=="\\\\" or x.drive~="" and x.root~="" end
     return x.anchor~=""
   end)
   for _,key in ipairs({"with_name","with_suffix","with_stem"}) do
     bindMethod(pure,key,1,1,function(x,a)
+      require_parser(x)
       local name=a[1]
       if type(name)~="string" then P.fail("TypeError") end
       if key=="with_suffix" then
+        if x.name=="" then P.fail("ValueError") end
         if name~="" and not name:match("^%..+") then P.fail("ValueError") end
         name=x.stem..name
       elseif key=="with_stem" then
-        if name=="" then P.fail("ValueError") end
+        if name=="" and (not x.raw_path or x.suffix~="") then P.fail("ValueError") end
         name=name..x.suffix
       end
-      if x.name=="" or name=="" or name=="." or name:find("/") or x.drive and name:find("\\") then P.fail("ValueError") end
+      if not x.raw_path and (x.name=="" or name=="" or name==".") or name:find("/") or x.drive and name:find("\\") then P.fail("ValueError") end
+      if x.drive and name:sub(2,2)==":" then name="./"..name end
       return derive(x,parent(x),name)
     end,{[key:sub(6)]=2})
   end
@@ -221,6 +251,7 @@ function M.init(P, G)
       if opts.other==nil then P.fail("TypeError") end
       if #args>2 then warn("Passing more than one argument to "..key.."() is deprecated") end
       local y=derive(x,opts.other,table.unpack(args,3))
+      if y.raw_path and y.parts[#y.parts]=="" then y=parent(y) end
       local i=1
       while x.parts[i] and y.parts[i] and folded(x,x.parts[i])==folded(y,y.parts[i]) do i=i+1 end
       local same=folded(x,x.anchor)==folded(y,y.anchor)
@@ -236,11 +267,12 @@ function M.init(P, G)
   end
   for _,key in ipairs({"match","full_match"}) do
     bindMethod(pure,key,1,1,function(x,a)
+      require_parser(x)
       local parse=x.drive and winparts or split
-      local pat,anchor=parse(text(a[1]))
+      local pat,anchor=parse(text(a[1]),x.raw_path)
       local full=key=="full_match"
       if not full and #pat==0 then P.fail("ValueError") end
-      if anchor~="" and anchor~=x.anchor then return false end
+      if anchor~="" and x.anchor=="" then return false end
       local sensitive=a[2]
       if x.drive and (sensitive==nil or sensitive==N) then sensitive=false end
       local test=paths.matcher(P,sensitive)
@@ -268,7 +300,10 @@ function M.init(P, G)
   end)
   local base=P.attr(abc,"PurePathBase").namespace
   for key,fn in pairs(pure) do
-    if key~="parser" and key~="__module__" then base[key]=fn end
+    if key~="parser" and key~="as_uri" and key~="is_reserved" and not key:match("^__") then base[key]=fn end
+  end
+  for _,key in ipairs({"__init__","__str__","__truediv__","__rtruediv__"}) do
+    base[key]=pure[key]
   end
   base.parser=P.instance(P.attr(abc,"ParserBase"))
   R.need("python/pathfiles").install(P,G,H,bindMethod,make,derive,concrete,os,posix)

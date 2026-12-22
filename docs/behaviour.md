@@ -10,8 +10,8 @@ When dialectsh recognises input it does not support, it stops with a message, be
 instead of substituting a nearby behaviour. A refusal costs one edit; a plausible wrong result can go unnoticed.
 
 ```console
-$ dialectsh-make --debug
-dialectsh-make: unsupported: the option --debug is not in dialectsh-make
+$ dialectsh-make --print-data-base
+dialectsh-make: unsupported: the option --print-data-base is not in dialectsh-make
 ```
 
 `dialectsh-nu -c 'print 1; http get URL'` stops before `print 1` runs, naming `http get` as not implemented. Some
@@ -113,7 +113,7 @@ $ PATH=$PWD/fake:$PATH dialectsh -c 'println(run { echo a | grep a }.text())'
 FAKE-GREP
 ```
 
-Without a policy, a call that a bundled utility recognises as unsupported, such as `sort --version`, goes to the
+Without a policy, a call that a bundled utility recognises as unsupported, such as `dd conv=swab`, goes to the
 next program of that name on `PATH`. Bash mode outside the C locale uses the system's `sort`, `join`, `comm` and
 `uniq` for collation. With `DSH_NOFALLBACK=1` such a call fails instead (status 2, the option named), so a
 script that passes there does not depend on the host's tools. The C library, time zone data and CA certificates
@@ -138,7 +138,7 @@ Under a policy (`DSH_POLICY`), what would get past the hooks is refused by defau
 [architecture.md](architecture.md#hooks-and-policy):
 
 ```console
-$ DSH_POLICY=$PWD/audit.lua dialectsh-sh -c "awk --posix 'BEGIN { print 1 }'; echo \"status \$?\""
+$ DSH_POLICY=$PWD/audit.lua dialectsh-sh -c "awk --sandbox 'BEGIN { print 1 }'; echo \"status \$?\""
 awk: option or input not supported by the built-in awk (under a policy the host's awk is not run in its place; run it by its path if the policy allows that)
 audit: echo status 2
 status 2
@@ -169,8 +169,8 @@ See [awk script compatibility](awk.md) for the built-in applet and its remaining
 ### Reading tar archives
 
 For ordinary `tar -tf archive` and `tar -xf archive` calls, the bundled reader checks the named file for
-headers that need conversion before reading it. This includes PAX paths with an empty legacy name, old GNU sparse
-maps and GNU volume labels. A label appears in the listing and creates no file. A bad PAX timestamp can leave the
+headers that need conversion before reading it. This includes PAX paths with an empty legacy name and GNU
+volume labels. A label appears in the listing and creates no file. A bad PAX timestamp can leave the
 member readable while the command reports status 2. Check the exit status even when the listing looks complete.
 
 The same checks cover automatically detected gzip, bzip2 and xz files up to 1 MiB if their expanded data also

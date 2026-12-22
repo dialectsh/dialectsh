@@ -16,12 +16,12 @@
  *
  * coreutils supports --status but not -s, busybox supports -s but not --status
 
-USE_MD5SUM(NEWTOY(md5sum, "bc(check)s(status)[!bc]", TOYFLAG_USR|TOYFLAG_BIN))
-USE_SHA1SUM(OLDTOY(sha1sum, md5sum, TOYFLAG_USR|TOYFLAG_BIN))
+USE_MD5SUM(NEWTOY(md5sum, "\377(ignore-missing)\376(strict)\375(quiet)\374(tag)z(zero)w(warn)t(text)b(binary)c(check)s(status)[!bc]", TOYFLAG_USR|TOYFLAG_BIN|TOYFLAG_GNUOPTS))
+USE_SHA1SUM(OLDTOY(sha1sum, md5sum, TOYFLAG_USR|TOYFLAG_BIN|TOYFLAG_GNUOPTS))
 USE_SHA224SUM(OLDTOY(sha224sum, md5sum, TOYFLAG_USR|TOYFLAG_BIN))
-USE_SHA256SUM(OLDTOY(sha256sum, md5sum, TOYFLAG_USR|TOYFLAG_BIN))
+USE_SHA256SUM(OLDTOY(sha256sum, md5sum, TOYFLAG_USR|TOYFLAG_BIN|TOYFLAG_GNUOPTS))
 USE_SHA384SUM(OLDTOY(sha384sum, md5sum, TOYFLAG_USR|TOYFLAG_BIN))
-USE_SHA512SUM(OLDTOY(sha512sum, md5sum, TOYFLAG_USR|TOYFLAG_BIN))
+USE_SHA512SUM(OLDTOY(sha512sum, md5sum, TOYFLAG_USR|TOYFLAG_BIN|TOYFLAG_GNUOPTS))
 
 config MD5SUM
   bool "md5sum"
@@ -73,8 +73,34 @@ config SHA512SUM
 #include "toys.h"
 
 GLOBALS(
-  int sawline, bad, unread, mismatch;
+  int sawline, bad, unread, mismatch, lineno, escaped, verified;
+  char *name;
 )
+
+// dialectsh: the algorithm's name as GNU's --tag and messages give it (MD5, SHA256)
+static char *algo_name(void)
+{
+  char *s = toys.which->name, *d = libbuf;
+
+  while (*s && strcmp(s, "sum")) *d++ = toupper(*s++);
+  *d = 0;
+
+  return libbuf;
+}
+
+// a name with \, newline or carriage return escaped, as GNU writes it
+static void put_name(char *name, int escape)
+{
+  char *p;
+
+  if (!escape) fputs(name, stdout);
+  else for (p = name; *p; p++) {
+    if (*p=='\\') fputs("\\\\", stdout);
+    else if (*p=='\n') fputs("\\n", stdout);
+    else if (*p=='\r') fputs("\\r", stdout);
+    else putchar(*p);
+  }
+}
 
 // Callback for loopfiles()
 // Call builtin or lib hash function, then display output if necessary
@@ -88,24 +114,27 @@ static void do_hash(int fd, char *name)
   char *p;
 
   if (hash_one(fd)) {
-    // dialectsh: a failed read gives no record (the status is nonzero)
+    // dialectsh: a failed read gives no record (the status is nonzero), and
+    // its reason, as GNU
+    perror_msg_raw(name);
     toys.exitval = 1;
     return;
   }
 
   // dialectsh: -b is binary mode as coreutils, " *" before the name;
   // a name with a backslash or newline is escaped, the record starts with '\\'
+  // (not under -z); --tag writes ALGO (NAME) = HASH
   if (!name) return;
-  if (strpbrk(name, "\\\n\r")) {
-    printf("\\%s %c", toybuf, FLAG(b) ? '*' : ' ');
-    for (p = name; *p; p++) {
-      if (*p=='\\') fputs("\\\\", stdout);
-      else if (*p=='\n') fputs("\\n", stdout);
-      else if (*p=='\r') fputs("\\r", stdout);
-      else putchar(*p);
-    }
-    putchar('\n');
-  } else printf("%s %c%s\n", toybuf, FLAG(b) ? '*' : ' ', name);
+  p = (!FLAG(z) && strpbrk(name, "\\\n\r")) ? "\\" : "";
+  if (FLAG(X7C)) {
+    printf("%s%s (", p, algo_name());
+    put_name(name, *p);
+    printf(") = %s", toybuf);
+  } else {
+    printf("%s%s %c", p, toybuf, FLAG(b) ? '*' : ' ');
+    put_name(name, *p);
+  }
+  putchar(FLAG(z) ? 0 : '\n');
 }
 
 // Decode a plain or tagged record and return the filename in place.
@@ -116,7 +145,7 @@ static char *checksum_name(char **digest, int len)
 
   // dialectsh: leading blanks are allowed, as coreutils
   while (isblank(*p)) p++;
-  escaped = *p=='\\';
+  TT.escaped = escaped = *p=='\\';
   p += escaped;
   if (!strncasecmp(p, algorithm, tag)) {
     p += tag;
@@ -136,7 +165,8 @@ static char *checksum_name(char **digest, int len)
   } else {
     *digest = p;
     while (isxdigit(*p)) p++;
-    if (p-*digest!=len || *p!=' ') return 0;
+    // (dialectsh: a tab separates as a space does, as coreutils)
+    if (p-*digest!=len || !isblank(*p)) return 0;
     *p++ = 0;
     name = p+(*p==' ' || *p=='*');
     if (!*name) return 0;
@@ -162,14 +192,24 @@ static void do_c_line(char *line)
 
   if (strstart(&n, "sha")) len = atoi(n)==1 ? 40 : atoi(n)/4;
   else len = 32;
+  TT.lineno++;
   if (!(name = checksum_name(&line, len))) {
     TT.bad++;
+    // (dialectsh: -w tells each one, as GNU)
+    if (FLAG(w)) {
+      fflush(stdout);
+      fprintf(stderr, "%s: %s: %d: improperly formatted %s checksum line\n", toys.which->name, TT.name,
+        TT.lineno, algo_name());
+    }
     return;
   }
 
   fd = !strcmp(name, "-") ? 0 : open(name, O_RDONLY);
 
   TT.sawline = 1;
+  // (dialectsh: --ignore-missing passes over a file that is not there)
+  if (fd==-1 && errno==ENOENT && FLAG(X7F)) return;
+  TT.verified = 1;
   if (fd==-1) {
     fflush(stdout);
     perror_msg_raw(name);
@@ -190,7 +230,14 @@ static void do_c_line(char *line)
     toys.exitval = fail = 1;
     TT.mismatch++;
   }
-  if (!FLAG(s)) printf("%s: %s\n", name, fail ? "FAILED" : "OK");
+  // (dialectsh: --quiet leaves out OK; a name that needs it is printed
+  // escaped, one that was escaped needlessly plain, as coreutils)
+  if (!FLAG(s) && !(FLAG(X7D) && !fail)) {
+    TT.escaped = !!strpbrk(name, "\\\n\r");
+    if (TT.escaped) putchar('\\');
+    put_name(name, TT.escaped);
+    printf(": %s\n", fail ? "FAILED" : "OK");
+  }
   if (fd>0) close(fd);
 }
 
@@ -209,7 +256,8 @@ static void do_c_file(char *name)
 
   if (!fp) return perror_msg_raw(name);
 
-  TT.sawline = TT.bad = TT.unread = TT.mismatch = 0;
+  TT.sawline = TT.bad = TT.unread = TT.mismatch = TT.lineno = TT.verified = 0;
+  TT.name = name;
 
   for (;;) {
     if (!(line = xgetline(fp))) break;
@@ -223,6 +271,11 @@ static void do_c_file(char *name)
     error_msg("%s: no properly formatted checksum lines found", name);
     return;
   }
+  if (TT.bad && FLAG(X7E)) toys.exitval = 1;
+  if (FLAG(X7F) && !TT.verified) {
+    fflush(stdout);
+    error_msg("%s: no file was verified", name);
+  }
   c_warn(TT.bad, "line is improperly formatted", "lines are improperly formatted");
   c_warn(TT.unread, "listed file could not be read", "listed files could not be read");
   c_warn(TT.mismatch, "computed checksum did NOT match", "computed checksums did NOT match");
@@ -234,6 +287,9 @@ void md5sum_main(void)
 
   // -c with no file reads the list from stdin, as GNU does (do_c_file warns about mismatches)
   if (FLAG(c)) {
+    // (dialectsh: --tag does not go with -c, GNU's words)
+    if (FLAG(X7C))
+      help_exit("the --tag option is meaningless when verifying checksums");
     if (!*toys.optargs) do_c_file("-");
     for (i = 0; toys.optargs[i]; i++) do_c_file(toys.optargs[i]);
   } else {

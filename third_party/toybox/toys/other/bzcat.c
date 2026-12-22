@@ -64,7 +64,8 @@ config BZCAT
 
 // This is what we know about each huffman coding group
 struct group_data {
-  int limit[MAX_HUFCODE_BITS+1], base[MAX_HUFCODE_BITS], permute[MAX_SYMBOLS];
+  // index 0 unused: lengths start at 1 (base-1 formed a pointer before the array); the decoder reads [maxLen+1]
+  int limit[MAX_HUFCODE_BITS+2], base[MAX_HUFCODE_BITS+2], permute[MAX_SYMBOLS];
   char minLen, maxLen;
 };
 
@@ -278,8 +279,8 @@ static int read_block_header(struct bunzip_data *bd, struct bwdata *bw)
     // Note that minLen can't be smaller than 1, so we adjust the base
     // and limit array pointers so we're not always wasting the first
     // entry.  We do this again when using them (during symbol decoding).
-    base = hufGroup->base-1;
-    limit = hufGroup->limit-1;
+    base = hufGroup->base;
+    limit = hufGroup->limit;
 
     // zero temp[] and limit[], and calculate permute[]
     pp = 0;
@@ -353,8 +354,8 @@ static int read_huffman_data(struct bunzip_data *bd, struct bwdata *bw)
       symCount = GROUP_SIZE-1;
       if (selector >= bd->nSelectors) return RETVAL_DATA_ERROR;
       hufGroup = bd->groups + bd->selectors[selector++];
-      base = hufGroup->base-1;
-      limit = hufGroup->limit-1;
+      base = hufGroup->base;
+      limit = hufGroup->limit;
     }
 
     // Read next huffman-coded symbol (into jj).

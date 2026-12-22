@@ -26,7 +26,7 @@ return function(P,G,H,bind)
     local o=bind(a,k,"dfunc a b fromfile tofile fromfiledate tofiledate n lineterm",3)
     local function decode(v,default)
       if v==nil then return default end
-      if P.kind(v)~="bytes" then P.fail("TypeError","all arguments must be bytes, not "..P.repr(v).." ("..P.typeof(v).name..")") end
+      if P.kind(v)~="bytes" then P.fail("TypeError","all arguments must be bytes, not "..P.typeof(v).name.." ("..P.repr(v)..")") end
       return H.method(v,"decode","latin1")
     end
     local function lines(seq)

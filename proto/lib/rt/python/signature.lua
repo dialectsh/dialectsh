@@ -38,9 +38,9 @@ return function(P, G, named, unwrap, annotations)
   end
   local function type_error(msg) P.fail("TypeError", msg or "") end
   local function value_error(msg) P.fail("ValueError", msg) end
-  local function parameter(name, kind_value, default, annotation)
+  local function parameter(name, kind_value, default, annotation, obj)
     if name == empty then value_error("name is a required attribute for Parameter") end
-    if type(name) ~= "string" then type_error() end
+    if type(name) ~= "string" then type_error("name must be a str, not a "..P.typeof(name).name) end
     local index = P.payload(kind_value)
     if type(index) ~= "number" or not labels[index + 1] then value_error("value "..P.repr(kind_value).." is not a valid Parameter.kind") end
     if not H.method(name, "isidentifier") or (index ~= POSITIONAL_ONLY and H.call(keyword, name)) then
@@ -49,12 +49,17 @@ return function(P, G, named, unwrap, annotations)
     if default ~= nil and default ~= empty and (index == VAR_POSITIONAL or index == VAR_KEYWORD) then
       value_error(desc[index + 1].." parameters cannot have default values")
     end
-    local obj = P.instance(G.Parameter)
+    obj = obj or P.instance(G.Parameter)
     obj.name, obj.index, obj.kind = name, index, parameter_ns[labels[index + 1]]
     obj.default, obj.annotation = H.optional(default, empty), H.optional(annotation, empty)
     return obj
   end
   G.Parameter.constructor = fn({"name", "kind", "default", "annotation"}, 2, parameter, 2)
+  parameter_ns.__init__ = native_method(function(a,k)
+    local self,name,kind,default,ann = bind(a,k,{"self","name","kind","default","annotation"},3,3,1)
+    parameter(name,kind,default,ann,self)
+    return N
+  end)
   local function format(x, relative)
     if P.is_type(x) then
       local mod = get(x, "__module__", "builtins")
@@ -91,9 +96,10 @@ return function(P, G, named, unwrap, annotations)
   end)
   parameter_ns.replace = native_method(function(args, kw)
     local p, name, index, default, annotation = bind(args, kw, {"self", "name", "kind", "default", "annotation"}, 1, 1, 1)
-    return parameter(H.optional(name, p.name), H.optional(index, p.kind), H.optional(default, p.default), H.optional(annotation, p.annotation))
+    return parameter(H.optional(name, p.name), H.optional(index, p.kind), H.optional(default, p.default), H.optional(annotation, p.annotation), P.instance(p.cls))
   end)
-  local function signature(params, result)
+  local ordered = P.attr(P.import_module("collections",0),"OrderedDict")
+  local function signature(params, result, obj)
     local seq, parameters, last, optional = {}, P.dict(), -1, false
     if params ~= nil and params ~= N then
       for p in P.iter(params) do
@@ -108,25 +114,39 @@ return function(P, G, named, unwrap, annotations)
         P.set(parameters, p.name, p)
       end
     end
-    local s = P.instance(G.Signature)
-    s.seq, s.parameters, s.return_annotation = seq, P.mapping_proxy(parameters), H.optional(result, empty)
+    local s = obj or P.instance(G.Signature)
+    s.seq, s.parameters, s.return_annotation = seq, P.mapping_proxy(H.call(ordered, parameters)), H.optional(result, empty)
     return s
   end
   G.Signature.constructor = fn({"parameters", "return_annotation"}, 0, signature, 1)
-  local function reduction(ns, name, n, restore, parts)
+  signature_ns.__init__ = native_method(function(a,k)
+    local self,params,ann = bind(a,k,{"self","parameters","return_annotation"},1,2,1)
+    signature(params,ann,self)
+    return N
+  end)
+  local function reduction(ns, name, n, restore, parts, base)
     local f = P.native(function(args, kw)
-      if #args ~= n or #kw ~= 0 then type_error() end
+      if #args == n+1 and base then
+        local cls = args[n+1]
+        if not P.issubclass(cls,base) then type_error() end
+        args[n+1] = P.instance(cls)
+      elseif #args ~= n then type_error() end
+      if #kw ~= 0 then type_error() end
       return restore(table.unpack(args))
     end)
     G[name], f.name, f.module = f, name, "inspect"
-    ns.__reduce__ = native_method(function(args) return P.tuple({f, P.tuple(parts(args[1]))}) end)
+    ns.__reduce__ = native_method(function(args)
+      local values = parts(args[1])
+      if base and args[1].cls ~= base then table.insert(values,args[1].cls) end
+      return P.tuple({f, P.tuple(values)})
+    end)
   end
   reduction(parameter_ns, "_restore_parameter", 4, parameter, function(p)
     return {p.name, p.index, p.default, p.annotation}
-  end)
+  end,G.Parameter)
   reduction(signature_ns, "_restore_signature", 2, signature, function(s)
     return {P.tuple(s.seq), s.return_annotation}
-  end)
+  end,G.Signature)
   local function bound_arguments(signature, values)
     local obj = P.instance(G.BoundArguments)
     obj.signature, obj.arguments = signature, values
@@ -137,7 +157,7 @@ return function(P, G, named, unwrap, annotations)
   end)
   signature_ns.replace = native_method(function(args, kw)
     local s, params, result = bind(args, kw, {"self", "parameters", "return_annotation"}, 1, 1, 1)
-    return signature(H.optional(params, P.list(s.seq)), H.optional(result, s.return_annotation))
+    return signature(H.optional(params, P.list(s.seq)), H.optional(result, s.return_annotation), P.instance(s.cls))
   end)
   parameter_ns.__replace__ = parameter_ns.replace
   signature_ns.__replace__ = signature_ns.replace
@@ -183,7 +203,7 @@ return function(P, G, named, unwrap, annotations)
     local pending_keywords, bound_values = P.dict(), P.dict()
     local kwargs_name
     for _, pair in ipairs(kw) do P.set(pending_keywords, pair[1], pair[2]) end
-    for _, p in ipairs(signature.seq) do
+    for index, p in ipairs(signature.seq) do
       local key, value = p.name
       if p.index == VAR_KEYWORD then kwargs_name = key
       elseif p.index == VAR_POSITIONAL then
@@ -202,7 +222,8 @@ return function(P, G, named, unwrap, annotations)
         misplaced[#misplaced + 1] = key
       elseif not partial and p.default == empty then
         if next_arg <= #args then type_error("too many positional arguments") end
-        type_error("missing a required argument: "..P.repr(key))
+        local label=p.index==KEYWORD_ONLY and index==#args and "keyword-only " or ""
+        type_error("missing a required "..label.."argument: "..P.repr(key))
       end
       if value ~= nil then P.set(bound_values, key, value) end
     end
@@ -261,51 +282,13 @@ return function(P, G, named, unwrap, annotations)
   end)
 
   local slots = {}
-  local function literal(s)
-    if s == "" then return nil end
-    if s == "None" then return N end
-    if s == "False" then return false end
-    if s == "True" then return true end
-    if s == "()" then return P.tuple({}) end
-    if s == "{}" then return P.dict() end
-    if s == "Warning" or s == "getattr" or s == "float" then return B[s] end
-    if s == "sys.maxsize" then return math.maxinteger end
-    local number = tonumber(s)
-    if number then return number end
-    local bytes, str = s:match("^(b?)'(.*)'$")
-    if str then
-      if str == "\\n" then str = "\n" end
-      if bytes == "b" then return P.bytes(str) end
-      return str
-    end
-    value_error("invalid builtin signature")
-  end
   local function parameter_kind(prefix, default_kind)
     if prefix == "*" then return VAR_POSITIONAL end
     if prefix == "**" then return VAR_KEYWORD end
     return default_kind
   end
 
-  local function from_text(text, skip_receiver)
-    if not text then value_error("no signature found for builtin") end
-    if type(text) ~= "string" or not text:match("^%(.*%)$") then value_error("invalid signature") end
-    local params = {}
-    local index = text:find("/", 1, true) and POSITIONAL_ONLY or POSITIONAL_OR_KEYWORD
-    for part in text:sub(2, -2):gmatch("[^,]+") do
-      local arg = part:match("^%s*(.-)%s*$")
-      if arg == "/" then index = POSITIONAL_OR_KEYWORD
-      elseif arg == "*" then index = KEYWORD_ONLY
-      else
-        local prefix, name, default = arg:match("^([%$%*]*)([%w_]+)=?(.*)$")
-        if not name then value_error("invalid builtin signature") end
-        local kind = parameter_kind(prefix, index)
-        if skip_receiver or prefix == "$" and name ~= "self" then skip_receiver = false
-        else params[#params + 1] = parameter(name, kind, literal(default)) end
-        if kind == VAR_POSITIONAL then index = KEYWORD_ONLY end
-      end
-    end
-    return signature(P.list(params))
-  end
+  local from_text = R.need("python/signature_text")(P,G,parameter,signature,parameter_kind)
   local function methods(names, params)
     for name in names:gmatch("%S+") do slots["__"..name.."__"] = params end
   end
@@ -361,6 +344,9 @@ return function(P, G, named, unwrap, annotations)
       if ns.__new__ and P.kind(ns.__new__) ~= "native" then return get(cls, "__new__"), true end
       if ns.__init__ then
         local init = get(cls, "__init__")
+        if P.kind(init)=="instance" and init.is_partial then
+          return H.method(init,"__get__",cls,cls),false
+        end
         return init, P.kind(init) == "function" and not P.isinstance(ns.__init__, B.staticmethod)
           or P.kind(init) == "native"
       end
@@ -374,9 +360,26 @@ return function(P, G, named, unwrap, annotations)
     return signature(P.list({table.unpack(sig.seq, 2)}), sig.return_annotation)
   end
 
-  local function python_signature(fn, skip_receiver, globals, locals, eval)
+  local function function_info(obj)
+    local code = get(obj, "__code__")
+    if P.kind(code) ~= "code" or type(get(obj, "__name__")) ~= "string" then return end
+    local defaults = P.optional_attr(obj, "__defaults__")
+    local kw = P.optional_attr(obj, "__kwdefaults__")
+    local ann = get(obj, "__annotations__")
+    if defaults ~= N and P.kind(P.payload(defaults)) ~= "tuple" then return end
+    if kw ~= N and P.kind(P.payload(kw)) ~= "dict" then return end
+    if ann ~= N and P.kind(P.payload(ann)) ~= "dict" then return end
+    local args = H.call(G.getargs, code)
+    local info = {names=P.get(args,0).data, positional_count=code.argcount or 0, posonly_count=code.posonly or 0}
+    if defaults ~= N then info.defaults = defaults end
+    if kw ~= N then info.kwdefaults = kw end
+    if P.get(args,1) ~= N then info.vararg = P.get(args,1) end
+    if P.get(args,2) ~= N then info.kwarg = P.get(args,2) end
+    return info
+  end
+  local function python_signature(fn, skip_receiver, globals, locals, eval, original)
     if skip_receiver and fn.positional_count == 0 and not fn.vararg then value_error("invalid method signature") end
-    local ann, params = annotations(fn, globals, locals, eval), {}
+    local ann, params = annotations(original or fn, globals, locals, eval), {}
     local function add(name, index, default)
       if name then params[#params + 1] = parameter(name, index, default, P.lookup(ann, name)) end
     end
@@ -420,14 +423,25 @@ return function(P, G, named, unwrap, annotations)
     return signature(P.list(params), sig.return_annotation)
   end
 
-  local stop = P.native(function(args) return get(args[1], "__signature__") ~= N end)
+  local stop = P.native(function(args)
+    return P.kind(args[1]) == "bound" or P.optional_attr(args[1], "__signature__") ~= nil
+  end)
   local function describe(f, follow, globals, locals, eval, full, seen)
     local skip_receiver = false
     if not H.call(B.callable, f) then type_error(P.repr(f).." is not a callable object") end
-    if P.kind(f) == "bound" then skip_receiver, f = not full, f.fn end
     if H.enabled(follow) then f = unwrap(f, stop) end
+    if P.kind(f) == "bound" then
+      seen = seen or {}
+      if seen[f.fn] then value_error("recursive method signature") end
+      seen[f.fn] = true
+      local sig = describe(f.fn, follow, globals, locals, eval, full, seen)
+      if not full then return drop_receiver(sig) end
+      return sig
+    end
     local custom = get(f, "__signature__")
     if custom ~= N then
+      if H.call(B.callable, custom) then custom = H.call(custom) end
+      if type(custom) == "string" then return from_text(custom, false) end
       if not P.isinstance(custom, G.Signature) then type_error() end
       return custom
     end
@@ -457,13 +471,17 @@ return function(P, G, named, unwrap, annotations)
     if P.kind(f) == "class" then
       local target, implicit = class_signature_target(f)
       if not target or target == B.object.namespace.__init__ then return signature() end
-      if P.kind(target) == "native" then return native_signature(target, implicit and not full) end
+      if P.kind(target) == "native" and not target.partial_method then return native_signature(target, implicit and not full) end
       local sig = describe(target, follow, globals, locals, eval, full, seen)
       if implicit and not full then return drop_receiver(sig) end
       return sig
     elseif P.kind(f) == "instance" then
+      local info = function_info(f)
+      if info then return python_signature(info, false, globals, locals, eval, f) end
       f = get(f, "__call__")
-      if P.kind(f) == "instance" and f.is_partial then return describe(f, follow, globals, locals, eval, full, seen) end
+      if P.kind(f) == "native" or P.kind(f) == "bound" or P.kind(f) == "instance" and f.is_partial then
+        return describe(f, follow, globals, locals, eval, full, seen)
+      end
       if not H.call(B.callable, f) then type_error(P.repr(f).." is not a callable object") end
     end
     if P.kind(f) == "bound" then skip_receiver, f = not full, f.fn end
@@ -474,11 +492,27 @@ return function(P, G, named, unwrap, annotations)
   end
 
   G.signature = fn({"obj", "follow_wrapped", "globals", "locals", "eval_str"}, 1, describe, 1)
-  signature_ns.from_callable = fn({"obj", "follow_wrapped", "globals", "locals", "eval_str"}, 1, describe, 1)
+  signature_ns.from_callable = H.call(B.classmethod, native_method(function(a,k)
+    local cls = table.remove(a,1)
+    local sig = P.call(G.signature,a,k)
+    if cls == G.Signature then return sig end
+    return P.call(cls,{P.list(sig.seq)},{{"return_annotation",sig.return_annotation}})
+  end))
   G.FullArgSpec = H.call(named, "FullArgSpec", "args varargs varkw defaults kwonlyargs kwonlydefaults annotations")
   G.getcallargs = P.native(function(args, kw)
     if #args == 0 then type_error() end
     local f = args[1]
+    local func=P.kind(f)=="bound" and f.fn or f
+    if P.kind(func)=="function" then
+      local supplied={table.unpack(args,2)}
+      if f~=func then table.insert(supplied,1,f.receiver) end
+      local values=P.bindargs(func,supplied,kw,true)
+      local result=P.dict()
+      for _,name in ipairs(func.names) do P.set(result,name,values[name]) end
+      if func.vararg then P.set(result,func.vararg,values[func.vararg]) end
+      if func.kwarg then P.set(result,func.kwarg,values[func.kwarg]) end
+      return result
+    end
     args[1] = describe(f, false, nil, nil, false, true)
     if P.kind(f) == "bound" then table.insert(args, 2, f.receiver) end
     local obj = assign(args, kw, false)

@@ -4,7 +4,7 @@
  *
  * See http://opengroup.org/onlinepubs/9699919799/utilities/tee.html
 
-USE_TEE(NEWTOY(tee, "ia", TOYFLAG_USR|TOYFLAG_BIN))
+USE_TEE(NEWTOY(tee, "p(output-error):;i(ignore-interrupts)a(append)", TOYFLAG_USR|TOYFLAG_BIN|TOYFLAG_GNUOPTS))
 
 config TEE
   bool "tee"
@@ -24,6 +24,7 @@ config TEE
 #include "toys.h"
 
 GLOBALS(
+  char *p;
   void *outputs;
   int out;
 )
@@ -44,10 +45,20 @@ static void do_tee_open(int fd, char *name)
   // included once, regardless of how many times it is named.
   if (!fd) return;
   temp = xmalloc(sizeof(struct fd_list));
-  temp->next = TT.outputs;
+  temp->next = 0;
   temp->name = name;
   if (1 == (temp->fd = fd)) TT.out++;
-  TT.outputs = temp;
+  // dialectsh: written in GNU's order, standard output first and then the
+  // files as named, so --output-error=exit stops at the same file
+  if (!name) {
+    temp->next = TT.outputs;
+    TT.outputs = temp;
+  } else {
+    struct fd_list **at = (struct fd_list **)&TT.outputs;
+
+    while (*at) at = &(*at)->next;
+    *at = temp;
+  }
 }
 
 void tee_main(void)
@@ -55,7 +66,33 @@ void tee_main(void)
   struct fd_list *fdl;
   int len;
 
+  // dialectsh: --output-error[=MODE], GNU's words: warn and exit diagnose any
+  // failed output, the -nopipe forms (the default MODE) drop a closed pipe
+  // quietly; the exit forms end tee at the first one diagnosed
+  int pipeok = 0, quit = 0;
+
+  if (FLAG(p)) {
+    char *m = TT.p ? TT.p : "warn-nopipe";
+
+    if (!strcmp(m, "warn-nopipe")) pipeok = 1;
+    else if (!strcmp(m, "exit")) quit = 1;
+    else if (!strcmp(m, "exit-nopipe")) pipeok = quit = 1;
+    else if (strcmp(m, "warn")) {
+      fprintf(stderr, "tee: invalid argument '%s' for '--output-error'\n"
+        "Valid arguments are:\n  - 'warn'\n  - 'warn-nopipe'\n  - 'exit'\n"
+        "  - 'exit-nopipe'\nTry 'tee --help' for more information.\n", m);
+      toys.exitval = 1;
+      xexit();
+    }
+  }
+  if (FLAG(p)) vp_pipew(1);
   if (FLAG(i)) xsignal(SIGINT, SIG_IGN);
+  // (dialectsh: "-" is a file of that name, as GNU tee 9 has it)
+  {
+    char **a;
+
+    for (a = toys.optargs; *a; a++) if (!strcmp(*a, "-")) *a = "./-";
+  }
 
   // Open output files (plus stdout if not already in output list)
   loopfiles_rw(toys.optargs,
@@ -70,10 +107,19 @@ void tee_main(void)
     // output is dropped; the others go on
     for (fdl = TT.outputs; fdl;fdl = fdl->next)
       if (fdl->fd != -1 && len != writeall(fdl->fd, toybuf, len)) {
-        if (errno != EPIPE || fdl->fd != 1)
-          perror_msg("%s", fdl->name ? : "standard output");
+        int quiet = errno == EPIPE && (pipeok || (!FLAG(p) && fdl->fd == 1));
+
+        // (written here: perror_msg is silent on EPIPE)
+        if (!quiet) {
+          int e = errno;
+
+          fflush(stdout);
+          fprintf(stderr, "tee: %s: %s\n", fdl->name ? : "'standard output'",
+            strerror(e));
+        }
         fdl->fd = -1;
-        toys.exitval = 1;
+        if (!quiet || !FLAG(p)) toys.exitval = 1;
+        if (quit && !quiet) xexit();
       }
   }
 }

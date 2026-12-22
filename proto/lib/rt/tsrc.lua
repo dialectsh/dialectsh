@@ -585,7 +585,7 @@ end
 -- the SQLite insert sink (toSqlite; the tables of sql(a = t) { }) ----------------------------------------------------
 -- One transaction (a savepoint inside one already open), one prepared statement; the table is made on the first
 -- rows (or at the end), so an any column can be declared from them. sink:add(chunk), sink:finish() -> rows written,
--- sink:close() (rolls back what was not finished; never raises). Level 3 feeds it in several calls.
+-- sink:close() (rolls back what was not finished; never raises).
 local DECL = {int = "INTEGER", float = "REAL", bool = "BOOLEAN", string = "TEXT", bytes = "BLOB", filesize = "INTEGER", duration = "REAL",
     datetime = "DATETIME"}
 M.DECL = DECL

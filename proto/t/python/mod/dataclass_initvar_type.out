@@ -1,0 +1,3 @@
+True dataclasses.InitVar[int]
+True dataclasses.InitVar[list[str]]
+True dataclasses.InitVar[int | str]

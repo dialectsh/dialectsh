@@ -29,7 +29,9 @@ return function(P,G,conn,class,m,db,check,programming)
     local row=P.index(a[4])
     local ro=opts.readonly~=nil and P.truth(opts.readonly)
     local h=db(a[1])
-    local _,cols=check(h:exec("SELECT name FROM pragma_table_xinfo(?,?)",{a[2],name},2))
+    local names,cols=h:exec("SELECT name FROM pragma_table_xinfo(?,?)",{a[2],name},2)
+    if not names and cols:match("^unknown database ") then operational("no such table: "..name.."."..a[2]) end
+    check(names,cols)
     local fields={}
     for _,v in ipairs(cols) do fields[v[1]:lower()]=true end
     if #cols==0 then operational("no such table: "..name.."."..a[2]) end
@@ -111,6 +113,11 @@ return function(P,G,conn,class,m,db,check,programming)
       local bytes=P.buffer(v)
       if #bytes~=P.length(P.get(buf,key)) then P.fail("IndexError","Blob slice assignment is wrong size") end
       v=P.bytes(bytes)
+    else
+      key=P.index(key)
+      if key< -#b.raw or key>=#b.raw then P.fail("IndexError","Blob index out of range") end
+      v=P.wide_index(v)
+      if P.ints.negative(v) or P.ints.cmp(v,255)>0 then P.fail("ValueError","byte must be in range(0, 256)") end
     end
     P.set(buf,key,v)
     store(b,P.buffer(buf))

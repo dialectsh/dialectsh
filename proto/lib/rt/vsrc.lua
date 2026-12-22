@@ -390,7 +390,7 @@ local function sq()
     if e == true then return nil, path .. ": denied by policy" end
     if not fd then lastno = no return nil, path .. ": " .. tostring(e) end
     if mode == "r" then N.inputfile(R.cur, path, require("dfs").fstat(fd)) end
-    return fd, vp.untrusted() and R.writelimit() or nil
+    return fd
   end)
   return SQ
 end

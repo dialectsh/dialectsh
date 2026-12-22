@@ -26,9 +26,11 @@ local function ignore_pipe(S)
   return setmetatable({}, {__close=function() vp.trapmask(SIGPIPE, trapped, false) end})
 end
 
-function M.environment(S, args)
+function M.new_state(S, args, parent)
   local P = core.new()
   P.shell = S
+  P.identity = parent and parent.identity or {counter=0}
+  P.ints.digit_limit = S.python_digit_limit or P.ints.digit_limit
   function P.sink(bytes)
     local ok, message, errno = vp.write(1, bytes)
     if not ok then R.need("python/oshost").new(P).check(nil, nil, ok, message, errno) end
@@ -49,11 +51,16 @@ function M.environment(S, args)
   P.set(globals, "__doc__", P.none)
   P.set(globals, "__package__", P.none)
   P.set(globals, "__spec__", P.none)
-  if S.file then P.set(globals, "__file__", S.file) end
+  if S.file and not parent then P.set(globals, "__file__", S.file) end
   P.builtins.open = P.native(function(a,kw)
     return R.need("python/mod/io").open(P,a,kw)
   end)
   P.setup_modules(globals)
+  return P, globals
+end
+
+function M.environment(S, args)
+  local P, globals = M.new_state(S, args)
 
   local function report(text)
     local stream = P.sys and P.lookup(P.sys, "stderr")
@@ -89,6 +96,7 @@ function M.environment(S, args)
   local function main(init)
     local pipe <close> = ignore_pipe(S)
     local cleanup <close> = setmetatable({}, {__close=function()
+      if P.close_interpreters then P.close_interpreters() end
       P.detach_generators()
       if P.restore_signals then P.restore_signals() end
       if P.close_files then P.close_files() end

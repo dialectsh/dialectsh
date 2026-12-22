@@ -1,0 +1,3 @@
+Namespace(paths=['one', 'two', '-three'], mode='all')
+(Namespace(paths=['one', 'two'], mode=None), ['--unknown'])
+parse_intermixed_args: positional arg with nargs=A...

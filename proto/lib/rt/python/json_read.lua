@@ -3,12 +3,12 @@
 local function reader(P,G,H)
   local N,B = P.none,P.builtins
   G.JSONDecodeError = P.class("JSONDecodeError",{B.ValueError},{})
-  local function exception(msg,s,pos)
+  local function exception(msg,s,pos,cls)
     local prefix = s:sub(1,(utf8.offset(s,pos+1) or #s+1)-1)
     local _,lines = prefix:gsub("\n","")
     local col = P.length(prefix:match("[^\n]*$"))+1
     local text = ("%s: line %d column %d (char %d)"):format(msg,lines+1,col,pos)
-    local e = P.make_exception(G.JSONDecodeError,{text})
+    local e = P.make_exception(cls or G.JSONDecodeError,{text})
     e.attrs.msg,e.attrs.doc,e.attrs.pos = msg,s,pos
     e.attrs.lineno,e.attrs.colno = lines+1,col
     return e
@@ -16,21 +16,21 @@ local function reader(P,G,H)
   G.JSONDecodeError.constructor = P.native(function(a) return exception(table.unpack(a)) end)
   local escapes = {['"']='"',["\\"]="\\",["/"]="/",b="\b",f="\f",n="\n",r="\r",t="\t"}
   local cleanup={__close=function(scope) H.method(scope.memo,"clear") end}
-  return function(s,o,index)
+  return function(s,o,index,scan)
     local scope <close> = o.memo and setmetatable({memo=o.memo},cleanup)
     s = P.payload(s)
     if type(s) ~= "string" then P.fail("TypeError") end
     local i = 1
     local function bad(msg,pos)
-      P.raise(exception(msg,s,P.length(s:sub(1,(pos or i)-1))))
+      P.raise(exception(msg,s,P.length(s:sub(1,(pos or i)-1)),o.error_class))
     end
     local function space()
       i = s:match("^[ \n\r\t]*()",i)
       return s:sub(i,i)
     end
-    local function quoted()
-      local start,out = i,{}
-      i = i+1
+    local function quoted(start)
+      local out = {}
+      if not start then start,i = i,i+1 end
       while true do
         local j = s:find('["\\%z\1-\31]',i)
         if not j then bad("Unterminated string starting at",start) end
@@ -119,6 +119,12 @@ local function reader(P,G,H)
       local f,base = o.parse_int,B.int
       if i ~= stop then f,base = o.parse_float,B.float end
       return H.call(f and f ~= N and f or base,s:sub(start,i-1))
+    end
+    if scan then
+      if index < 0 or index > P.length(s) then P.fail("ValueError","end is out of bounds") end
+      i = utf8.offset(s,index+1)
+      local result = quoted(index > 0 and utf8.offset(s,index) or 1)
+      return P.tuple({result,P.length(s:sub(1,i-1))})
     end
     if index ~= nil then
       if index < 0 then P.fail("ValueError","idx cannot be negative") end

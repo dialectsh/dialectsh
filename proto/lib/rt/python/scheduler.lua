@@ -97,7 +97,8 @@ return function(P)
   local function wait_until(ready,deadline,fds,signals)
     while not ready() do
       if vp.now() >= deadline then return false end
-      S.pause(ready,deadline,fds)
+      local wake = signals and not S.current and P.alarm_deadline and P.alarm_deadline()
+      S.pause(ready,wake and math.min(deadline,wake) or deadline,fds)
       if signals and S.current == nil and P.check_signals then P.check_signals(P.current_frame()) end
     end
     return true

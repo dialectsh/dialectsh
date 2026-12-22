@@ -1,0 +1,19 @@
+ChainMap({'a': 2,
+          'z': 1},
+         {'a': 2,
+          'z': 1})
+Counter({'c': 3,
+         'b': 2,
+         'x': 1})
+OrderedDict([('z',
+              1),
+             ('a',
+              2)])
+defaultdict(<class 'int'>,
+            {'a': 2,
+             'z': 1})
+deque(['z',
+       'a'],
+      maxlen=4)
+mappingproxy({'a': 2,
+              'z': 1})

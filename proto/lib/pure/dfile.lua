@@ -1,9 +1,8 @@
 -- SPDX-License-Identifier: MIT
 -- File (spec/16 §3): path text with IO methods, Kotlin's java.io.File and kotlin.io.path. MIT
--- Pure: lib/rt/dshcore.lua loads it on first use (M.ext("dfile")), in the script's own state at level 3, where a File
--- crosses the bridge as a tagged string ({F = path}). The path methods are text work done here; every effect goes to
--- M.hostfs(op, …) (lib/rt/dsh_file.lua; at level 3 through the bridge), which answers plain values or nil, why,
--- message, errno: the IOFailure record is made here, so a catch sees it at both levels the same.
+-- Pure: lib/rt/dshcore.lua loads it on first use (M.ext("dfile")). The path methods are text work done
+-- here; every effect goes to M.hostfs(op, …) (lib/rt/dsh_file.lua), which answers plain values or nil, why, message,
+-- errno: the IOFailure record is made here.
 local type, select, getmetatable, setmetatable, pcall, error, concat, pack, unpack = type, select, getmetatable, setmetatable, pcall, error,
     table.concat, table.pack, table.unpack
 return function(M)
@@ -50,14 +49,19 @@ return function(M)
     if r[1] == nil and r.n >= 2 then iofail(r[2], r[3], r[4], path) end
     return unpack(r, 1, r.n) end
   -- the arguments of a call: the positional ones, the options box (or an empty one), a trailing lambda
-  local function args(name, npos, ...)
+  local function blockargs(name, npos, ...)
     local n = select("#", ...) local a = pack(...) local fn, box
     if n > 0 and type(a[n]) == "function" then fn = a[n] n = n - 1 end
     if n > 0 and getmetatable(a[n]) == M.NBOX then box = a[n] n = n - 1 end
     if n > npos then fail(name .. " takes " .. (npos == 0 and "no arguments" or npos == 1 and "one argument" or npos .. " arguments") .. ", not " .. n) end
     for i = n + 1, npos do a[i] = nil end
     return box or {}, fn, unpack(a, 1, npos) end
-  local function nofn(name, fn) if fn then fail(name .. " takes no block") end end
+  -- Refuse stray blocks before any effect, even for calls that need no arguments.
+  local function args(name, npos, ...)
+    local o, fn, x = blockargs(name, npos, ...)
+    if fn then fail(name .. " takes no block") end
+    return o, x
+  end
   local function bool(v, what) if v ~= nil and type(v) ~= "boolean" then fail(what .. " is true or false, not " .. kind(v)) end return v end
   local function int(v, what, lo)
     if v ~= nil and (not isint(v) or (lo and v < lo)) then
@@ -168,7 +172,7 @@ return function(M)
     if #cb > #ca then return false end
     for i = 1, #cb do if ca[i] ~= cb[i] then return false end end return true end
   -- reading ---------------------------------------------------------------------------------------
-  local function readtext(f, name, ...) local o, fn = args(name, 0, ...) nofn(name, fn) return fx(f.p, "read", f.p, int(o.maxSize, "maxSize", 0)) end
+  local function readtext(f, name, ...) local o = args(name, 0, ...) return fx(f.p, "read", f.p, int(o.maxSize, "maxSize", 0)) end
   function m.readText(f, ...) return readtext(f, "readText", ...) end
   -- f.readJson() and the other document readers: readText, then the parser; a ParseFailure names the file (message
   -- "path: parseJson: line 3: …", and its path field), so three config files read in one script are told apart
@@ -196,7 +200,7 @@ return function(M)
   -- lineSequence(codec): a Sequence of lines, read in blocks; the source is closed at its end or the script's
   -- blocks = true (the table readers, lib/pure/dtable.lua): the decoded text in pieces as read, line ends kept
   function m.lineSequence(f, ...)
-    local o, fn, c = args("lineSequence", 1, ...) nofn("lineSequence", fn)
+    local o, c = args("lineSequence", 1, ...)
     c = codecname(c == nil and o.codec or c, "lineSequence")
     local id = fx(f.p, "lopen", f.p, c, o.blocks == true)
     local batch, i, done = nil, 0, false
@@ -212,7 +216,7 @@ return function(M)
   local WM = {}
   local function wopts(o, name) return bool(o.atomic, name .. ": atomic"), bool(o.durable, name .. ": durable") end
   function m.writeText(f, ...)
-    local o, fn, s = args("writeText", 1, ...) nofn("writeText", fn) text(s, "writeText", true)
+    local o, s = args("writeText", 1, ...) text(s, "writeText", true)
     local a, d = wopts(o, "writeText") fx(f.p, "write", target(f.p, "writeText"), s, "w", a, d)
   end
   local function bytesof(b, what)
@@ -223,10 +227,10 @@ return function(M)
     return b.s
   end
   function m.writeBytes(f, ...)
-    local o, fn, b = args("writeBytes", 1, ...) nofn("writeBytes", fn)
+    local o, b = args("writeBytes", 1, ...)
     local a, d = wopts(o, "writeBytes") fx(f.p, "write", target(f.p, "writeBytes"), bytesof(b, "writeBytes"), "w", a, d)
   end
-  function m.writeLines(f, ...) local o, fn, l = args("writeLines", 1, ...) nofn("writeLines", fn)
+  function m.writeLines(f, ...) local o, l = args("writeLines", 1, ...)
     -- a Sequence is written as it is read (a log filtered into a file keeps constant memory)
     if M.EXT.dseq and getmetatable(l) == M.EXT.dseq.SEQ then local a, d = wopts(o, "writeLines")
       return m.useWriter(f, setmetatable({atomic = a, durable = d}, M.NBOX), function(w) for _, x in M.EXT.dseq.each(l) do WM.println(w, x) end end) end
@@ -235,10 +239,10 @@ return function(M)
     local a, d = wopts(o, "writeLines") fx(f.p, "write", target(f.p, "writeLines"), l.n > 0 and concat(t, "\n") .. "\n" or "", "w", a, d) end
   -- appendText: never atomic, one write(2)
   function m.appendText(f, ...)
-    local _, fn, s = args("appendText", 1, ...) nofn("appendText", fn) text(s, "appendText", true) fx(f.p, "write", target(f.p, "appendText"), s, "a")
+    local _, s = args("appendText", 1, ...) text(s, "appendText", true) fx(f.p, "write", target(f.p, "appendText"), s, "a")
   end
   function m.appendBytes(f, ...)
-    local _, fn, b = args("appendBytes", 1, ...) nofn("appendBytes", fn) fx(f.p, "write", target(f.p, "appendBytes"), bytesof(b, "appendBytes"), "a")
+    local _, b = args("appendBytes", 1, ...) fx(f.p, "write", target(f.p, "appendBytes"), bytesof(b, "appendBytes"), "a")
   end
   local function glevel(o, what)
     local l = int(o.level, what .. ": level")
@@ -253,7 +257,7 @@ return function(M)
   -- useWriter(codec) { w -> w.print(x); w.println(x); w.write(bytes) }: the file appears whole when the block ends
   -- well (atomic); after an error nothing is written. Writes gather in 64 KiB pieces
   function m.useWriter(f, ...)
-    local o, fn, c = args("useWriter", 1, ...)
+    local o, fn, c = blockargs("useWriter", 1, ...)
     if not fn then fail("useWriter needs a block: f.useWriter { w -> w.println(x) }") end
     if c ~= nil and o.codec ~= nil then fail("useWriter: the codec is given twice (as an argument and as codec =)") end
     c = codecname(c == nil and o.codec or c, "useWriter")
@@ -301,13 +305,13 @@ return function(M)
     for _, k in ipairs{"uid", "gid", "ino", "dev", "nlink"} do put(r, k, st.v[k]) end
     r.cls = "Stat" return r end
   -- changes ---------------------------------------------------------------------------------------
-  function m.delete(f, ...) local _, fn = args("delete", 0, ...) nofn("delete", fn) return fx(f.p, "delete", f.p) end
+  function m.delete(f, ...) args("delete", 0, ...) return fx(f.p, "delete", f.p) end
   -- kotlin.io.path's deleteIfExists: true when it deleted, false when nothing was there (no exists() first: no race)
-  function m.deleteIfExists(f, ...) local _, fn = args("deleteIfExists", 0, ...) nofn("deleteIfExists", fn)
+  function m.deleteIfExists(f, ...) args("deleteIfExists", 0, ...)
     local r = pack(M.hostfs("delete", f.p))
     if r[1] == nil and r.n >= 2 then if r[2] == "missing" then return false end iofail(r[2], r[3], r[4], f.p) end
     return true end
-  function m.deleteRecursively(f, ...) local _, fn = args("deleteRecursively", 0, ...) nofn("deleteRecursively", fn) return fx(f.p, "rmtree", f.p) end
+  function m.deleteRecursively(f, ...) args("deleteRecursively", 0, ...) return fx(f.p, "rmtree", f.p) end
   function m.mkdir(f, ...) args("mkdir", 0, ...) return fx(f.p, "mkdir", f.p) end
   function m.mkdirs(f, ...) args("mkdirs", 0, ...) return fx(f.p, "mkdirs", f.p) end
   function m.touch(f, ...) args("touch", 0, ...) return fx(f.p, "touch", f.p) end
@@ -316,8 +320,8 @@ return function(M)
       fail(what .. " takes octal text such as \"644\", not " .. str(s) .. (isint(s) and "; write the digits as text: \"" .. s .. "\"" or ""))
     end
     return math.tointeger(tonumber(s, 8)) end
-  function m.setMode(f, ...) local _, _, s = args("setMode", 1, ...) return fx(f.p, "chmod", f.p, modeof(s, "setMode")) end
-  function m.setLastModified(f, ...) local o, _, t = args("setLastModified", 1, ...)
+  function m.setMode(f, ...) local _, s = args("setMode", 1, ...) return fx(f.p, "chmod", f.p, modeof(s, "setMode")) end
+  function m.setLastModified(f, ...) local o, t = args("setLastModified", 1, ...)
     if o.ns ~= nil then
       if t ~= nil then fail("setLastModified takes the seconds or ns = nanoseconds, not both") end
       if not isint(o.ns) then fail("setLastModified: ns is an integer count of nanoseconds since 1970, not " .. str(o.ns)) end
@@ -325,7 +329,7 @@ return function(M)
     if not M.isnum(t) then fail("setLastModified takes seconds since 1970, not " .. kind(t)) end
     local s = M.D.m(t, "floorDiv", 1) local frac = M.D.sub(t, s) local ns = M.D.m(M.D.mul(frac, 1000000000), "floorDiv", 1)
     return fx(f.p, "utime", f.p, s, ns) end
-  function m.createSymlink(f, ...) local _, _, t = args("createSymlink", 1, ...) return fx(f.p, "symlink", f.p, pathof(t, "createSymlink")) end
+  function m.createSymlink(f, ...) local _, t = args("createSymlink", 1, ...) return fx(f.p, "symlink", f.p, pathof(t, "createSymlink")) end
   function m.readSymlink(f, ...) args("readSymlink", 0, ...) return new(fx(f.p, "readlink", f.p)) end
   -- copy or move f to the path t; when it fails because of the target, the error says what about it: a directory there
   -- (the target is a file path), or no directory to put it in
@@ -341,14 +345,14 @@ return function(M)
       end
     end
     iofail(r[2], r[3], r[4], f.p) end
-  function m.copyTo(f, ...) local o, fn, d = args("copyTo", 1, ...) nofn("copyTo", fn) local t = target(pathof(d, "copyTo"), "copyTo")
+  function m.copyTo(f, ...) local o, d = args("copyTo", 1, ...) local t = target(pathof(d, "copyTo"), "copyTo")
     copyish("copy", f, t, bool(o.overwrite, "copyTo: overwrite") == true) return new(t) end
-  function m.moveTo(f, ...) local o, fn, d = args("moveTo", 1, ...) nofn("moveTo", fn) local t = target(pathof(d, "moveTo"), "moveTo")
+  function m.moveTo(f, ...) local o, d = args("moveTo", 1, ...) local t = target(pathof(d, "moveTo"), "moveTo")
     copyish("move", f, t, bool(o.overwrite, "moveTo: overwrite") == true) return new(t) end
   -- listing ---------------------------------------------------------------------------------------
   local function list(p) local l = fx(p, "list", p) local o = {} for i = 1, l.n do local n, t = l[i]:match("^(.*)%z(.)$") o[i] = {n, t} end return o end
   function m.listFiles(f, ...)
-    local _, fn = args("listFiles", 0, ...) nofn("listFiles", fn)
+    args("listFiles", 0, ...)
     local l = list(f.p)
     local o = newlist(#l)
     for i, e in ipairs(l) do
@@ -359,7 +363,7 @@ return function(M)
   -- walk(maxDepth, followLinks, bottomUp, type) { dir -> Boolean }: the tree from f (f itself first), a Sequence;
   -- the block, when given, says whether to enter a directory (Kotlin's onEnter). A loop through links is an error
   function m.walk(f, ...)
-    local o, prune = args("walk", 0, ...)
+    local o, prune = blockargs("walk", 0, ...)
     local maxd = int(o.maxDepth, "walk: maxDepth", -1) or -1
     local follow, bottom = bool(o.followLinks, "walk: followLinks"), bool(o.bottomUp, "walk: bottomUp")
     local want = o.type if want ~= nil and want ~= "file" and want ~= "dir" then fail("walk: type is \"file\" or \"dir\", not " .. str(want)) end
@@ -412,8 +416,7 @@ return function(M)
   local STAR, ANY = {}, {}
   local PCLS = {alpha = "%a", digit = "%d", alnum = "%w", upper = "%u", lower = "%l", space = "%s", blank = "[ \t]", punct = "%p",
     xdigit = "%x", cntrl = "%c", print = "[\32-\126]", graph = "[\33-\126]"}
-  local function chlen(s, i) local c = byte(s, i) local n = c < 0xC2 and 1 or c < 0xE0 and 2 or c < 0xF0 and 3 or c < 0xF5 and 4 or 1
-    for k = 1, n - 1 do local d = byte(s, i + k) if not d or d < 0x80 or d > 0xBF then return 1 end end return n end
+  local function chlen(s, i) return M.cend(s, i) - i + 1 end
   local function cpof(ch) if #ch == 1 then return byte(ch) end local ok, c = pcall(utf8.codepoint, ch) if ok then return c end return byte(ch) end
   local function chars(s) local o, i = {}, 1 while i <= #s do local n = chlen(s, i) o[#o + 1] = s:sub(i, i + n - 1) i = i + n end return o end
   local function nobrace() fail("glob: braces are not expanded; give the patterns one by one, or several globs; \\{ is a literal brace") end
@@ -503,7 +506,7 @@ return function(M)
           if dironly then if fx(p, "test", p, "dir") then res[#res + 1] = r .. "/" end
           elseif fx(p, "test", p, "symlink") or fx(p, "test", p, "exists") then res[#res + 1] = r end
         else go(p, r, k + 1) end return end
-      local dots = sg.s:sub(1, 1) == "."
+      local dots = sg.t[1] == "." -- a literal dot, including an escaped one
       for _, e in ipairs(glist(dir)) do
         if (dots or not hidden(e[1])) and tmatch(sg.t, 1, chars(e[1]), 1) then
           local p, r = join(dir, e[1]), rel and join(rel, e[1]) or e[1]
@@ -512,7 +515,7 @@ return function(M)
     go(base, nil, 1)
     table.sort(res) local o = newlist(#res) local seen, n = {}, 0
     for _, r in ipairs(res) do if not seen[r] then seen[r] = true n = n + 1 o[n] = r end end o.n = n return o end
-  function m.glob(f, ...) local _, fn, p = args("glob", 1, ...) nofn("glob", fn) if type(p) ~= "string" then fail("glob takes a pattern, not " .. kind(p)) end
+  function m.glob(f, ...) local _, p = args("glob", 1, ...) if type(p) ~= "string" then fail("glob takes a pattern, not " .. kind(p)) end
     -- the directory it looks in must be there (a mistyped one would match nothing quietly)
     if fx(f.p, "test", f.p, "dir") ~= true then
       if fx(f.p, "test", f.p, "exists") then iofail("notDirectory", f.p .. ": glob looks in a directory, and this is not one", 20, f.p) end
@@ -520,7 +523,7 @@ return function(M)
     local l = globin(f.p, p) for i = 1, l.n do l[i] = new(join(f.p, l[i])) end return l end
   -- copyRecursively(dst, overwrite): directories made, files copied (with their modes), symlinks copied as symlinks
   function m.copyRecursively(f, ...)
-    local o, fn, d = args("copyRecursively", 1, ...) nofn("copyRecursively", fn)
+    local o, d = args("copyRecursively", 1, ...)
     local t = pathof(d, "copyRecursively")
     local ow = bool(o.overwrite, "copyRecursively: overwrite") == true
     local st = stat(f, false)
@@ -551,7 +554,7 @@ return function(M)
     if not ok then iofail(w, msg, no, path or t) end
     return true end
   -- temporary files ---------------------------------------------------------------------------------
-  function m.deleteOnExit(f, ...) local _, fn = args("deleteOnExit", 0, ...) nofn("deleteOnExit", fn) fx(f.p, "owndelete", f.p) end
+  function m.deleteOnExit(f, ...) args("deleteOnExit", 0, ...) fx(f.p, "owndelete", f.p) end
   -- hashes and codecs -------------------------------------------------------------------------------
   -- the hashes of the file's bytes, streamed (any size), as String's and Bytes' (spec/16 §6.1)
   for _, h in ipairs{"md5", "sha1", "sha256", "sha512"} do m[h] = function(f, ...) args(h, 0, ...) return M.ext("dnet").hexof(h, f, h) end end
@@ -568,7 +571,7 @@ return function(M)
     return w
   end
   local function codecto(f, name, c, mode, ...)
-    local o, fn, d = args(name, 1, ...) nofn(name, fn) local t = target(pathof(d, name), name)
+    local o, d = args(name, 1, ...) local t = target(pathof(d, name), name)
     local lvl = mode == "c" and (c == "zstd" and zlevel(o, name) or glevel(o, name)) or nil
     return fx(f.p, "codec", f.p, t, c, mode, lvl, int(o.maxSize, name .. ": maxSize", 0), bool(o.overwrite, name .. ": overwrite") == true, window(o, name)) end
   function m.zstdTo(f, ...) return codecto(f, "zstdTo", "zstd", "c", ...) end
@@ -614,6 +617,7 @@ return function(M)
     csvStream = {"codec", "sep", "header", "columns", "types"}, tsvStream = {"codec", "header", "columns", "types"}, jsonLinesStream = {"codec", "columns"}}
   for k in pairs(TREAD) do m[k] = function(f, ...) return M.ext("dtable").FILEM[k](f, ...) end end
   M.register(FILE, {name = "File", m = m, get = get,
+    arity = {normalize = 0, absolute = 0, resolve = 1, resolveSibling = 1, relativeTo = 1, startsWith = 1},
     any = function(f, n)
       if CALLS[n] then
         fail("File." .. n .. " touches the file system, so it is a call: f." .. (CALLS[n] == 1 and n or CALLS[n]) .. "()")
@@ -641,11 +645,10 @@ return function(M)
       -- a String method on a File (script.file was a String before): its text is f.path, its last part f.name
       if M.SM and M.SM[n] then return "; a File is a path, not text: its text is f.path, its last part f.name (f.path." .. n .. "(…))" end
       return "" end,
-    json = "; write f.path for its text",
-    cross = function(f) return {F = f.p} end})
+    json = "; write f.path for its text"})
   -- the File class: File(p), File.createTemp(prefix, suffix, dir), File.createTempDir(prefix), File.withTempDir { d -> }
   local function createTemp(isdir, name, ...)
-    local o, fn, pre = args(name, 1, ...) nofn(name, fn)
+    local o, pre = args(name, 1, ...)
     pre = pre or o.prefix or "tmp" text(pre, name .. ": prefix")
     local suf = o.suffix or "" text(suf, name .. ": suffix")
     if pre:find("/", 1, true) or suf:find("/", 1, true) then fail(name .. ": the prefix and suffix are names, without '/'; the directory is dir = …") end
@@ -657,7 +660,7 @@ return function(M)
   function CM.createTemp(_, ...) return createTemp(false, "createTemp", ...) end
   function CM.createTempDir(_, ...) return createTemp(true, "createTempDir", ...) end
   function CM.withTempDir(_, ...)
-    local o, fn = args("withTempDir", 0, ...)
+    local o, fn = blockargs("withTempDir", 0, ...)
     if not fn then fail("withTempDir needs a block: File.withTempDir { d -> … }") end
     local d, id = createTemp(true, "withTempDir", o.prefix and M.D.N("prefix", o.prefix) or nil)
     local r = pack(M.tpcall(fn, d))

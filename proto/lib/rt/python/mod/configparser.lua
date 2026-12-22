@@ -13,11 +13,13 @@ function M.init(P, G)
   G.DEFAULTSECT="DEFAULT"
   G._default_dict=B.dict
   G._UNSET=H.call(B.object)
-  G.UNNAMED_SECTION=H.call(B.object)
+  G.UNNAMED_SECTION=P.instance(H.class("_UnnamedSection",{
+    __repr__=nativeMethod(function() return "<UNNAMED_SECTION>" end)
+  }))
   for key in ("Error NoSectionError NoOptionError DuplicateSectionError DuplicateOptionError "..
-    "ParsingError MissingSectionHeaderError "..
+    "ParsingError MissingSectionHeaderError MultilineContinuationError "..
     "InterpolationError InterpolationMissingOptionError InterpolationSyntaxError InterpolationDepthError"):gmatch("%w+") do
-    local base=key:find("^Interpolation") and G.InterpolationError or key=="MissingSectionHeaderError" and G.ParsingError
+    local base=key:find("^Interpolation") and G.InterpolationError or (key=="MissingSectionHeaderError" or key=="MultilineContinuationError") and G.ParsingError
     G[key]=defineDictClass(P, key,{base or G.Error or B.Exception},{__module__="configparser"})
   end
   for _,name in ipairs({"NoSectionError","NoOptionError","DuplicateSectionError","DuplicateOptionError"}) do
@@ -62,14 +64,15 @@ function M.init(P, G)
     ns.__repr__=ns.__str__
   end
   local parsing_error=R.need("python/config_errors")(P,G,H)
-  G.BasicInterpolation=H.class("BasicInterpolation",{})
-  G.ExtendedInterpolation=H.class("ExtendedInterpolation",{})
+  G.Interpolation=H.class("Interpolation",{})
+  G.BasicInterpolation=P.class("BasicInterpolation",{G.Interpolation},{})
+  G.ExtendedInterpolation=P.class("ExtendedInterpolation",{G.Interpolation},{})
   local ns,proxy={},{}
-  G.RawConfigParser=H.class("RawConfigParser",ns)
-  G.ConfigParser=P.class("ConfigParser",{G.RawConfigParser},{})
+  G.RawConfigParser=defineDictClass(P,"RawConfigParser",{},ns)
+  G.ConfigParser=defineDictClass(P,"ConfigParser",{G.RawConfigParser},{})
   G.SectionProxy=H.class("SectionProxy",proxy)
   local function section(parser,sectionName)
-    return P.lookup(parser.data,sectionName) or raiseConstructed(P,H,G.NoSectionError,sectionName)
+    return P.lookup(parser.data,sectionName) or P.raise(H.call(G.NoSectionError,sectionName),N)
   end
   local function add(parser,sectionName)
     if P.isinstance(parser,G.ConfigParser) and sectionName~=G.UNNAMED_SECTION and type(P.payload(sectionName))~="string" then
@@ -77,15 +80,32 @@ function M.init(P, G)
     end
     if sectionName==parser.default then P.fail("ValueError","Invalid section name: "..P.repr(sectionName)) end
     if P.lookup(parser.data,sectionName) then raiseConstructed(P,H,G.DuplicateSectionError,sectionName) end
-    P.set(parser.data,sectionName,P.dict())
+    if sectionName==G.UNNAMED_SECTION then
+      local ordered=P.dict()
+      P.set(ordered,parser.default,P.get(parser.data,parser.default))
+      P.set(ordered,sectionName,P.dict())
+      P.update(ordered,parser.data)
+      parser.data=ordered
+    else
+      P.set(parser.data,sectionName,P.dict())
+    end
     return N
   end
   local function key(parser,optionName) return H.method(parser,"optionxform",optionName) end
+  proxy.__repr__=nativeMethod(function(a) return "<Section: "..P.show(a[1].section)..">" end)
   R.need("python/config_mutate")(P,H,ns,proxy,key,section)
   ns.optionxform=nativeMethod(function(a) return H.method(a[2],"lower") end)
   local function store(parser,sectionName,optionName,valueText)
     if P.isinstance(parser,G.ConfigParser) and type(P.payload(optionName))~="string" then
       P.fail("TypeError","option keys must be strings")
+    end
+    if parser.valueless and (valueText==N or valueText==nil) then
+      P.set(section(parser,sectionName),key(parser,optionName),N)
+      return N
+    end
+    if not parser.mark and not P.isinstance(parser,G.ConfigParser) then
+      P.set(section(parser,sectionName),key(parser,optionName),H.optional(valueText,N))
+      return N
     end
     valueText=P.payload(valueText)
     if type(valueText)~="string" then P.fail("TypeError","option values must be strings") end
@@ -105,7 +125,7 @@ function M.init(P, G)
         raiseConstructed(P,H,G.DuplicateOptionError,sectionName,opt,source or "<dict>")
       end
       seen[opt]=true
-      store(parser,sectionName,opt,P.show(valueText))
+      store(parser,sectionName,opt,valueText==N and N or P.show(valueText))
     end)
     return N
   end
@@ -128,6 +148,10 @@ function M.init(P, G)
   end
   ns.__init__=nativeMethod(function(a,k)
     local parser,o=a[1],H.options(k)
+    if o.interpolation==G._UNSET then o.interpolation=nil end
+    if o.interpolation~=nil and o.interpolation~=N and not P.isinstance(o.interpolation,G.Interpolation) then
+      P.fail("TypeError","interpolation must be an Interpolation instance or None")
+    end
     parser.default=o.default_section or "DEFAULT"
     setup(parser,o)
     parser.attrs.converters=P.dict()
@@ -138,16 +162,25 @@ function M.init(P, G)
     end
     parser.data=P.dict()
     P.set(parser.data,parser.default,P.dict())
+    parser.unnamed=P.truth(H.optional(o.allow_unnamed_section,false))
+    parser.valueless=P.truth(H.optional(a[4],H.optional(o.allow_no_value,false)))
     parser.empty_lines=H.enabled(o.empty_lines_in_values)
     parser.strict=H.enabled(o.strict)
-    if o.interpolation==G._UNSET then o.interpolation=nil end
     parser.attrs._dict=o.dict_type or B.dict
-    if o.interpolation~=N and (o.interpolation or P.isinstance(parser,G.ConfigParser)) then
+    parser.mark=nil
+    if o.interpolation==nil and P.isinstance(parser,G.ConfigParser)
+        or P.isinstance(o.interpolation,G.BasicInterpolation) or P.isinstance(o.interpolation,G.ExtendedInterpolation) then
       parser.mark=o.interpolation and P.isinstance(o.interpolation,G.ExtendedInterpolation) and "$" or "%"
       parser.pattern=parser.mark=="%" and "%%%(([^)]+)%)s" or "%$".."{([^}]+)}"
     end
     local defaults=a[2] or o.defaults
-    if defaults and defaults~=N then loadmap(parser,parser.default,defaults) end
+    if defaults and defaults~=N then
+      if P.isinstance(parser,G.ConfigParser) then loadmap(parser,parser.default,defaults)
+      else
+        local mapping=section(parser,parser.default)
+        P.merge_mapping(defaults,function(name,value) P.set(mapping,key(parser,name),value) end)
+      end
+    end
     return N
   end)
   local function parse(parser,text,source)
@@ -158,6 +191,7 @@ function M.init(P, G)
     local sectionName,activeOption,indent,lineNumber=nil,nil,0,0
     local function parseOption(trimmedLine,original,newIndent)
       local option,valueText=split(parser,trimmedLine)
+      if not option and parser.valueless then option,valueText=trimmedLine,N end
       if not option or option=="" then
         P.push(errors,P.tuple({lineNumber,original}))
         return nil,indent
@@ -182,6 +216,9 @@ function M.init(P, G)
       elseif trimmedLine then
         if activeOption and #pre>indent then
           local mapping=section(parser,sectionName)
+          if P.get(mapping,activeOption)==N then
+            raiseConstructed(P,H,G.MultilineContinuationError,source,lineNumber,original)
+          end
           P.set(mapping,activeOption,P.get(mapping,activeOption)..("\n"):rep(blanks+1)..trimmedLine)
         elseif name then
           if seenSections[name] and parser.strict then raiseConstructed(P,H,G.DuplicateSectionError,name,source,lineNumber) end
@@ -189,9 +226,12 @@ function M.init(P, G)
           sectionName,activeOption=name,nil
           seenSections[name]=true
           seenOptions={}
-        elseif not sectionName then
-          raiseConstructed(P,H,G.MissingSectionHeaderError,source,lineNumber,original)
         else
+          if not sectionName then
+            if not parser.unnamed then raiseConstructed(P,H,G.MissingSectionHeaderError,source,lineNumber,original) end
+            sectionName=G.UNNAMED_SECTION
+            if not P.lookup(parser.data,sectionName) then add(parser,sectionName) end
+          end
           activeOption,indent=parseOption(trimmedLine,original,#pre)
         end
         blanks=0
@@ -203,7 +243,13 @@ function M.init(P, G)
   ns.read_string=nativeMethod(function(a,k) return parse(a[1],a[2],a[3] or H.options(k).source or "<string>") end)
   ns.read_dict=nativeMethod(function(a,k)
     local source=a[3] or H.options(k).source
-    P.merge_mapping(a[2],function(sectionName,mapping) loadmap(a[1],P.show(sectionName),mapping,source) end)
+    local seen={}
+    P.merge_mapping(a[2],function(sectionName,mapping)
+      local name=P.show(sectionName)
+      if a[1].strict and seen[name] then raiseConstructed(P,H,G.DuplicateSectionError,name) end
+      seen[name]=true
+      loadmap(a[1],name,mapping,source)
+    end)
     return N
   end)
   ns.read_file=nativeMethod(function(a,k)
@@ -245,10 +291,14 @@ function M.init(P, G)
         if key(parser,k)==optionName then return P.show(P.get(overrides.vars,k)) end
       end
     end
-    return P.lookup(mapping,optionName) or P.lookup(section(parser,parser.default),optionName)
+    local value=P.lookup(mapping,optionName)
+    if value~=nil then return value end
+    return P.lookup(section(parser,parser.default),optionName)
   end
   local function expand(parser,sectionName,optionName,valueText,overrides,depth)
-    if depth>MAX_INTERPOLATION_DEPTH then raiseConstructed(P,H,G.InterpolationDepthError,optionName,sectionName,valueText) end
+    if valueText==N then return "" end
+    if not valueText:find(parser.mark,1,true) then return valueText end
+    if depth>MAX_INTERPOLATION_DEPTH then raiseConstructed(P,H,G.InterpolationDepthError,optionName,sectionName,raw(parser,sectionName,optionName,{})) end
     local i,out=1,{}
     while true do
       local j=valueText:find(parser.mark,i,true)
@@ -260,14 +310,35 @@ function M.init(P, G)
       else
         local ref
         ref,i=valueText:match("^"..parser.pattern.."()",j)
-        if not ref then raiseConstructed(P,H,G.InterpolationSyntaxError,optionName,sectionName,"invalid interpolation syntax") end
+        if not ref then
+          local mark=parser.mark
+          local open=mark=="%" and "(" or "{"
+          local message="bad interpolation variable reference "
+          if valueText:sub(j+1,j+1)~=open then
+            message=("'"..mark.."' must be followed by '"..mark.."' or '"..open.."', found: ")
+          end
+          raiseConstructed(P,H,G.InterpolationSyntaxError,optionName,sectionName,message..P.repr(valueText:sub(j)))
+        end
         local target,opt
-        if parser.mark=="$" then target,opt=ref:match("^([^:]+):([^:]+)$") end
+        if parser.mark=="$" then
+          if ref:find(":.*:") then
+            local message="More than one ':' found: "..P.repr(valueText:sub(i))
+            raiseConstructed(P,H,G.InterpolationSyntaxError,optionName,sectionName,message)
+          end
+          target,opt=ref:match("^([^:]*):([^:]*)$")
+        end
         local scope=target and {} or overrides
         target,opt=target or sectionName,key(parser,opt or ref)
         local value=raw(parser,target,opt,scope)
-        if not value then raiseConstructed(P,H,G.InterpolationMissingOptionError,optionName,sectionName,valueText,parser.mark=="%" and opt or ref) end
-        out[#out+1]=expand(parser,target,opt,value,parser.mark=="$" and {} or overrides,depth+1)
+        if not value then
+          local missing=H.call(G.InterpolationMissingOptionError,optionName,sectionName,valueText,parser.mark=="%" and opt or ref)
+          P.raise(missing,N)
+        end
+        if parser.mark=="%" then
+          out[#out+1]=expand(parser,sectionName,optionName,value,overrides,depth+1)
+        else
+          out[#out+1]=expand(parser,target,opt,value,{},depth+1)
+        end
       end
     end
   end
@@ -275,12 +346,12 @@ function M.init(P, G)
   local function get(parser,sectionName,optionName,overrides,kind)
     optionName=key(parser,optionName)
     local valueText=raw(parser,sectionName,optionName,overrides)
-    if not valueText then
+    if valueText==nil then
       if overrides.fallback~=nil then return overrides.fallback end
       section(parser,sectionName)
       raiseConstructed(P,H,G.NoOptionError,optionName,sectionName)
     end
-    if parser.mark and not P.truth(H.optional(overrides.raw,false)) then valueText=expand(parser,sectionName,optionName,valueText,overrides,1) end
+    if valueText~=N and parser.mark and not P.truth(H.optional(overrides.raw,false)) then valueText=expand(parser,sectionName,optionName,valueText,overrides,1) end
     if kind=="boolean" then
       if bool[valueText:lower()]==nil then P.fail("ValueError","Not a boolean: "..valueText) end
       return bool[valueText:lower()]
@@ -335,10 +406,14 @@ function M.init(P, G)
     for sectionName in P.iter(a[1].data) do
       local mapping=section(a[1],sectionName)
       if sectionName~=a[1].default or P.truth(mapping) then
-        H.method(a[2],"write","["..sectionName.."]\n")
+        if sectionName~=G.UNNAMED_SECTION then H.method(a[2],"write","["..sectionName.."]\n") end
         for optionName in P.iter(mapping) do
-          local text=P.get(mapping,optionName):gsub("\r\n?","\n"):gsub("\n","\n\t")
-          H.method(a[2],"write",optionName..sep..text.."\n")
+          local value=P.get(mapping,optionName)
+          local suffix=""
+          if value~=N or not a[1].valueless then
+            suffix=sep..P.show(value):gsub("\r\n?","\n"):gsub("\n","\n\t")
+          end
+          H.method(a[2],"write",optionName..suffix.."\n")
         end
         H.method(a[2],"write","\n")
       end
@@ -398,7 +473,7 @@ function M.init(P, G)
   proxy.name=H.call(B.property,P.native(function(a) return a[1].section end))
   proxy.__getitem__=nativeMethod(function(a)
     local parser,sectionName=a[1].parser,a[1].section
-    if not raw(parser,sectionName,key(parser,a[2]),{}) then P.fail("KeyError",a[2]) end
+    if raw(parser,sectionName,key(parser,a[2]),{})==nil then P.fail("KeyError",a[2]) end
     return get(parser,sectionName,a[2],{})
   end)
   proxy.__setitem__=nativeMethod(function(a) return store(a[1].parser,a[1].section,a[2],a[3]) end)

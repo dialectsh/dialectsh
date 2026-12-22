@@ -11,8 +11,9 @@ function M.init(P, G)
   ordered.__module__,default.__module__,counter.__module__="collections","collections","collections"
   G._count_elements = P.native(function(a,k)
     checkPositional(P, a, k, 2)
+    local iter = P.iter(a[2])
     local get = P.attr(a[1],"get")
-    for key in P.iter(a[2]) do P.set(a[1],key,P.bin("Add",H.call(get,key,0),1)) end
+    for key in iter do P.set(a[1],key,P.bin("Add",H.call(get,key,0),1)) end
     return N
   end)
   G.OrderedDict = P.class("OrderedDict",{B.dict},ordered)
@@ -25,6 +26,12 @@ function M.init(P, G)
       return H.call(d.cls,d)
     end)
     ns.__copy__ = ns.copy
+  end
+  for _,view in ipairs({"keys","values","items"}) do
+    ordered[view] = nativeMethod(function(a,k)
+      checkPositional(P,a,k,1)
+      return {tag="view",view=view,source=a[1].storage,ordered=true}
+    end)
   end
   ordered.__repr__ = nativeMethod(function(a)
     local d = a[1].storage
@@ -60,12 +67,31 @@ function M.init(P, G)
     local k = H.call(B.next,H.call(B.iter,d))
     return P.tuple({k,H.method(d,"pop",k)})
   end)
+  default.default_factory=H.call(B.property,P.native(function(a)
+    return H.optional(P.read_attribute(a[1],"default_factory"),N)
+  end),P.native(function(a)
+    return P.write_attribute(a[1],"default_factory",a[2])
+  end),P.native(function(a)
+    return P.write_attribute(a[1],"default_factory",N)
+  end))
   default.__init__ = nativeMethod(function(a,kw)
     local f = a[2] or N
     if f ~= N and not H.call(B.callable,f) then P.fail("TypeError","first argument must be callable or None") end
     P.write_attribute(a[1],"default_factory",f)
     return P.call(P.attr(a[1].storage,"update"),{table.unpack(a,3)},kw)
   end)
+  for _,name in ipairs({"__or__","__ror__"}) do
+    default[name] = nativeMethod(function(a,k)
+      checkPositional(P,a,k,2)
+      if P.kind(P.payload(a[2])) ~= "dict" then return P.notimpl end
+      local left,right = a[1],a[2]
+      if name == "__ror__" then left,right = right,left end
+      local result = H.call(a[1].cls,P.attr(a[1],"default_factory"),left)
+      if P.kind(P.payload(result)) ~= "dict" then P.fail("SystemError") end
+      P.update(P.payload(result),P.payload(right))
+      return result
+    end)
+  end
   default.__reduce__ = nativeMethod(function(a,k)
     checkPositional(P,a,k,1)
     local obj = a[1]
@@ -152,9 +178,14 @@ function M.init(P, G)
     if n and n ~= N then return P.get(out,P.slice(N,math.max(0,P.index(n)),N)) end
     return out
   end)
+  counter.fromkeys=H.call(B.classmethod,P.native(function()
+    P.fail("NotImplementedError","Counter.fromkeys() is undefined. Use Counter(iterable) instead.")
+  end))
   counter.__repr__ = nativeMethod(function(a)
-    local d = H.call(B.dict,H.method(a[1],"most_common"))
-    return "Counter("..(d.n > 0 and P.repr(d) or "")..")"
+    local ok,items=pcall(H.method,a[1],"most_common")
+    if not ok and not P.matches(items,B.TypeError) then error(items,0) end
+    local d=ok and H.call(B.dict,items) or a[1].storage
+    return a[1].cls.name.."("..(d.n > 0 and P.repr(d) or "")..")"
   end)
   for key,op in pairs({__add__="Add",__sub__="Sub",__or__="max",__and__="min",__pos__="pos",__neg__="neg"}) do
     counter[key] = nativeMethod(function(a)

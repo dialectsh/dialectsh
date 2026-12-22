@@ -263,6 +263,7 @@ BB.help = function(S, a)
   end
   if not a[i] then
     out(
+      "dialectsh bash, version " .. X.VERSION .. "\nThese shell commands are defined internally.\n" ..
       "dialectsh bash dialect: the builtin commands and keywords. `help NAME' shows one; `help -d PATTERN' says in a\
 line what each one that matches does.\n\n")
     for _, t in ipairs(helptopics) do

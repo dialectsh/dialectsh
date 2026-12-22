@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: MIT
 # CI for the public release repository: build as the README says, then run the curated checks (proto/t/check.sh).
-# The checks need no network, no reference tools and no Python (t/check.sh runs the python frontend's smoke and syntax
-# suites against recorded CPython results); the "Python differential" step compares the python frontend with CPython
+# The checks need no network and no reference tools. One suite, the comparison with recorded GNU output, is a Python
+# script: the check job on the hosted runners must run it (CHECK_PYTHON), the container jobs install no Python and skip it
+# by name. t/check.sh runs the python frontend's smoke and syntax suites against recorded CPython results; the "Python differential" step compares the python frontend with CPython
 # 3.13 where the runner has one and prints "skip" otherwise (this workflow installs no Python). They use unshare(CLONE_FILES | CLONE_FS) on threads,
 # which GitHub's hosted Ubuntu runners allow (it creates no namespace). Where a seccomp filter refuses unshare (some
 # container runners), dialectsh runs its strands as processes instead, and the cases that need a thread strand
@@ -87,7 +88,11 @@ jobs:
           ./build.sh
           build/dialectsh --version
       - name: Check
+        # the hosted runners have python3: here the comparison with recorded GNU output must run (elsewhere it is skipped
+        # without python3)
         working-directory: proto
+        env:
+          CHECK_PYTHON: "1"
         run: |
           ulimit -u 9000
           sh t/check.sh build/dialectsh
@@ -322,7 +327,7 @@ jobs:
       DIALECTSH_TESTS_REPOSITORY: dialectsh/dialectsh-tests
       # The full commit id of the tests repository this tree is tested against (64 hex digits: both repositories use
       # SHA-256 objects); a change to the tests repository reaches this CI only when a commit here moves the pin.
-      DIALECTSH_TESTS_SHA: e96d87826120a952e30f97d2a5afeb5b0a055d78defca03e8f0a7af162f9e1b6
+      DIALECTSH_TESTS_SHA: 5d6ac98d966ca9e4c4fbd1fdb50323f0d480b41e2149d052f2f9d1a4107465f1
       DIALECTSH_TESTS: ${{ github.workspace }}/dialectsh-tests
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

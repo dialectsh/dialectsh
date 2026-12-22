@@ -1,0 +1,4 @@
+rb enter
+wb enter
+wb b'data'
+rb b'data'

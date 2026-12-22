@@ -1,0 +1,5 @@
+Entry(key='x', count=1, value=2) ('key', 'value')
+[('key', False), ('count', True), ('value', False)]
+'x' is a field but has no type annotation
+field x is a ClassVar but specifies kw_only
+'b' is KW_ONLY, but KW_ONLY has already been specified

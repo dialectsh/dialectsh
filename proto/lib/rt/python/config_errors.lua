@@ -43,15 +43,19 @@ return function(P,G,H)
     P.push(d.errors,P.tuple({o.lineno,o.line}))
     return P.none
   end)
-  G.MissingSectionHeaderError.namespace.__init__=m(function(a,k)
-    local o=H.bind(a,k,{"self","filename","lineno","line"})
-    if o.filename==nil or o.lineno==nil or o.line==nil then P.fail("TypeError") end
-    local d=o.self.attrs
-    d.source,d.lineno,d.line=o.filename,o.lineno,o.line
-    d.message="File contains no section headers.\nfile: "..P.repr(o.filename)..", line: "..P.show(o.lineno).."\n"..P.repr(o.line)
-    o.self.args=P.tuple({o.filename,o.lineno,o.line})
-    return P.none
-  end)
+  local function lineError(title)
+    return m(function(a,k)
+      local o=H.bind(a,k,{"self","filename","lineno","line"})
+      if o.filename==nil or o.lineno==nil or o.line==nil then P.fail("TypeError") end
+      local d=o.self.attrs
+      d.source,d.lineno,d.line=o.filename,o.lineno,o.line
+      d.message=title.."\nfile: "..P.repr(o.filename)..", line: "..P.show(o.lineno).."\n"..P.repr(o.line)
+      o.self.args=P.tuple({o.filename,o.lineno,o.line})
+      return P.none
+    end)
+  end
+  G.MissingSectionHeaderError.namespace.__init__=lineError("File contains no section headers.")
+  G.MultilineContinuationError.namespace.__init__=lineError("Key without value continued with an indented line.")
   local function interpolation(cls,fields,kind)
     cls.namespace.__init__=m(function(a,k)
       local o=H.bind(a,k,fields)

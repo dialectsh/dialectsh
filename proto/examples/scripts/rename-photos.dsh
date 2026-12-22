@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT
+// Normalise photo names: lower-case extension, spaces -> _, ASCII only; dry-run by default
+val dir = File(args.getOrNull(0) ?: "photos")
+val doIt = "--apply" in args
+var n = 0
+for (f in dir.listFiles().sortedBy { it.name }) {
+  if (!f.isFile()) continue
+  val ext = f.extension.lowercase()
+  if (ext !in ["jpg", "jpeg"]) continue
+  val base = f.nameWithoutExtension.toAscii("").replace(" ", "_").lowercase()
+  val target = dir / "$base.jpg"
+  if (target.name == f.name) continue
+  if (target.exists()) { eprintln("skip ${f.name}: ${target.name} exists"); continue }
+  println("${f.name} -> ${target.name}")
+  if (doIt) { f.moveTo(target); n++ }
+}
+println("renamed $n")
+for (f in dir.listFiles().sortedBy { it.name }) println(f.name)

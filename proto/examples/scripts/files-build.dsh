@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: MIT
+// Generate object paths for a C build.
+val root = File("src")
+for (src in root.glob("**/*.c")) {
+  val target = File("build") / src.relativeTo(root)
+  target.parent.mkdirs()
+  println(src, target.resolveSibling("${src.nameWithoutExtension}.o"))
+}

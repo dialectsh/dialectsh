@@ -29,15 +29,15 @@ t() {
   check_output
 }
 
-# tb NAME WANT: t, then t again at level 3 (--untrusted=3), the same WANT
+# tb NAME WANT: t, then t again untrusted (level 2), the same WANT
 tb() {
   tbn=$1 tbw=$2
   shift 2
   cat > tb.dsh
   t "$tbn" "$tbw" "$@" < tb.dsh
   tbd=$D
-  D=$T/d3
-  t "$tbn/3" "$tbw" "$@" < tb.dsh
+  D=$T/d2
+  t "$tbn/2" "$tbw" "$@" < tb.dsh
   D=$tbd
 }
 

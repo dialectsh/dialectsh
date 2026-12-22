@@ -1,8 +1,8 @@
 -- SPDX-License-Identifier: MIT
 -- random numbers and UUIDs of the dsh library (spec/16 §6.1). MIT
 -- Pure: lib/rt/dshcore.lua loads it on first use (M.ext("drandom")). Random is xoshiro256** (Blackman and Vigna, public
--- domain), seeded by splitmix64 from an Int, or from the host's getrandom (M.hostrandom(n) -> n bytes; level 3: over
--- the bridge). SecureRandom, uuid() and uuid7() take every bit from getrandom.
+-- domain), seeded by splitmix64 from an Int, or from the host's getrandom (M.hostrandom(n) -> n bytes).
+-- SecureRandom, uuid() and uuid7() take every bit from getrandom.
 local type, getmetatable, setmetatable, pairs, byte, char = type, getmetatable, setmetatable, pairs, string.byte, string.char
 return function(M)
   local fail, str, isint, kind = M.fail, M.str, M.isint, M.kind

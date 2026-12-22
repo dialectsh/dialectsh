@@ -15,7 +15,7 @@ local function decode(data)
     ut,std,leaps,count,types,chars,pos=header(pos)
     width=8
   end
-  assert(count<=#data and types>0 and types<=256)
+  assert(count<=#data and types<=256)
   local transitions,records={},{}
   for i=1,count do
     transitions[i]={at=string.unpack(">i"..width,data,pos)}
@@ -30,7 +30,12 @@ local function decode(data)
     records[i]={off=off,dst=dst==1,name=name}
     pos=pos+6
   end
-  transitions[0]={record=records[1]}
+  if width==8 then
+    local footer=names+chars+leaps*12+std+ut
+    local rule=data:sub(footer):match("^\n([^\n]+)\n")
+    if rule then transitions.rule=R.need("python/tzrule")(rule) end
+  end
+  transitions[0]={record=assert(records[1] or transitions.rule and transitions.rule.standard)}
   for i,t in ipairs(transitions) do
     local r=assert(records[data:byte(indices+i-1)+1])
     local prev=transitions[i-1].record
@@ -54,6 +59,10 @@ local function lookup(z,x,utc)
     end
     if stamp>=boundary then lo=i else hi=i-1 end
   end
+  if rows.rule and lo==#rows and (lo==0 or stamp>rows[lo].at+(utc and 0 or rows[lo].record.off)) then
+    if rows.rule.lookup then return rows.rule.lookup(stamp,utc,x.fold) end
+    return rows.rule.standard,false
+  end
   local t=rows[lo]
   local fold=lo>0 and stamp-t.at<rows[lo-1].record.off-t.record.off
   return t.record,fold
@@ -66,8 +75,8 @@ function M.init(P, G)
   G.ZoneInfo=P.class("ZoneInfo",{P.attr(dt,"tzinfo")},ns)
   G.ZoneInfoNotFoundError=P.class("ZoneInfoNotFoundError",{P.builtins.KeyError},{__module__="zoneinfo._common"})
   ns.key=H.call(P.builtins.property,P.native(function(a) return a[1].key end))
-  ns.__str__=P.native_method(function(a) return a[1].key end)
-  ns.__repr__=P.native_method(function(a) return "zoneinfo.ZoneInfo(key="..P.repr(a[1].key)..")" end)
+  ns.__str__=P.native_method(function(a) return a[1].key==P.none and a[1].description or a[1].key end)
+  ns.__repr__=P.native_method(function(a) return a[1].description or "zoneinfo.ZoneInfo(key="..P.repr(a[1].key)..")" end)
   local roots
   G.InvalidTZPathWarning=P.class("InvalidTZPathWarning",{P.builtins.RuntimeWarning},{__module__="zoneinfo._tzpath"})
   G.reset_tzpath=P.native(function(a,k)
@@ -94,9 +103,32 @@ function M.init(P, G)
     return P.none
   end)
   H.call(G.reset_tzpath)
-  local function load(key)
+  local function parse(cls,data,key)
+    local valid,rows=pcall(decode,P.buffer(data))
+    if not valid then P.fail("ValueError","Invalid TZif file") end
+    local z=P.instance(cls)
+    z.rows,z.key=rows,key
+    return z
+  end
+  ns.from_file=H.call(P.builtins.classmethod,P.native(function(a,k)
+    local v=P.bind_slots(a,k,3,{key=3})
+    if not v[2] then P.fail("TypeError") end
+    local z=parse(v[1],H.method(v[2],"read"),H.optional(v[3],P.none))
+    z.description="zoneinfo.ZoneInfo.from_file("..P.repr(v[2])..")"
+    return z
+  end))
+  ns.clear_cache=H.call(P.builtins.classmethod,P.native(function(a,k)
+    if #a~=1 then P.fail("TypeError") end
+    local only=P.bind_slots(a,k,2,{only_keys=2})[2]
+    if only==nil or only==P.none then cache={}
+    else
+      for key in P.iter(only) do cache[key]=nil end
+    end
+    return P.none
+  end))
+  local function load(key,bypass)
     if type(key)~="string" then P.fail("TypeError") end
-    if cache[key] then return cache[key] end
+    if not bypass and cache[key] then return cache[key] end
     if key:sub(1,1)=="/" then P.fail("ValueError","ZoneInfo keys may not be absolute paths, got: "..key) end
     for part in (key.."/"):gmatch("([^/]*)/") do
       if part==".." then P.fail("ValueError","ZoneInfo keys must refer to subdirectories of TZPATH, got: "..key) end
@@ -112,21 +144,21 @@ function M.init(P, G)
     if not ok then raiseConstructed(P,H,G.ZoneInfoNotFoundError,"No time zone found with key "..key) end
     local data=H.method(file,"read",1048576)
     H.method(file,"close")
-    local valid,rows=pcall(decode,data.raw)
-    if not valid then P.fail("ValueError","Invalid TZif file: magic not found") end
-    local z=P.instance(G.ZoneInfo)
-    z.rows,z.key=rows,key
-    cache[key]=z
+    local z=parse(G.ZoneInfo,data,key)
+    if not bypass then cache[key]=z end
     return z
   end
-  G.ZoneInfo.constructor=R.need("python/gregorian").bind(P,"key",load)
+  G.ZoneInfo.constructor=R.need("python/gregorian").bind(P,"key",function(key) return load(key) end)
+  ns.no_cache=H.call(P.builtins.classmethod,P.native(function(a,k)
+    return load(P.bind_slots(a,k,2,{key=2})[2],true)
+  end))
   local function duration(seconds) return H.method(dt,"timedelta",0,seconds) end
   for _,k in ipairs({"tzname","utcoffset","dst"}) do
     ns[k]=P.native_method(function(a)
       local z,x=a[1],a[2]
       local r
       if x==P.none then
-        if #z.rows>0 then return P.none end
+        if #z.rows>0 or z.rows.rule and z.rows.rule.lookup then return P.none end
         r=z.rows[0].record
       else
         if not P.isinstance(x,P.attr(dt,"datetime")) then P.fail("TypeError") end

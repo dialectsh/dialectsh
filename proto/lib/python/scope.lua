@@ -24,7 +24,7 @@ local function private(prefix, name)
 end
 
 -- Mangle bindings and references in place before collecting lexical names.
-function M.prepare(node, prefix)
+local function prepare(node, prefix, globals)
   if type(node) ~= "table" then return end
   local kind = node.kind
   if kind == "Name" then
@@ -37,11 +37,11 @@ function M.prepare(node, prefix)
       local stripped = node.name:gsub("^_+", "")
       local inner = stripped ~= "" and "_" .. stripped or nil
       local base_prefix = node.type_params and inner or prefix
-      M.prepare(node.decorator_list, prefix)
-      M.prepare(node.type_params, inner)
-      M.prepare(node.bases, base_prefix)
-      M.prepare(node.keywords, base_prefix)
-      M.prepare(node.body, inner)
+      prepare(node.decorator_list, prefix, globals)
+      prepare(node.type_params, inner, globals)
+      prepare(node.bases, base_prefix, globals)
+      prepare(node.keywords, base_prefix, globals)
+      prepare(node.body, inner, globals)
       return
     end
   elseif kind == "TypeParameter" then
@@ -60,9 +60,26 @@ function M.prepare(node, prefix)
   elseif kind == "ExceptHandler" then
     node.name = private(prefix, node.name)
   elseif kind == "Nonlocal" or kind == "Global" then
-    for i, name in ipairs(node.names) do node.names[i] = private(prefix, name) end
+    for i, name in ipairs(node.names) do
+      node.names[i] = private(prefix, name)
+      if kind == "Global" then globals[node.names[i]] = node end
+    end
   end
-  for _, value in pairs(node) do M.prepare(value, prefix) end
+  for _, value in pairs(node) do prepare(value, prefix, globals) end
+end
+
+-- A nested global declaration also changes module name resolution in
+-- exec(code, globals, locals). Check declaration order in its own scope
+-- before merging the names into the module for code generation.
+function M.module(body)
+  local globals = {}
+  prepare(body, nil, globals)
+  local scope = M.new(nil, "module", body)
+  for name in pairs(globals) do
+    scope.globals[name] = true
+    scope.names[name] = nil
+  end
+  return scope
 end
 
 local function before(a, b)
@@ -476,7 +493,10 @@ local function resolve_slot(current, name, writing)
   end
   if current.kind == "module" and not current.globals[name] then
     if writing then return "L[" .. quoted_name .. "]", "namespace" end
-    return "context.read_name(" .. quoted_name .. ")"
+    local read = "context.read_name(" .. quoted_name .. ")"
+    if not current.names[name] then return read end
+    -- False goes through the reader again, only after an exact dict hit.
+    return "(names and not names.hashes and names.data[" .. quoted_name .. "] or " .. read .. ")"
   end
   if not writing and current.kind == "class" and not current.globals[name] then
     return "P.class_read(" .. current.env .. ", G, " .. quoted_name .. ")"
@@ -484,6 +504,19 @@ local function resolve_slot(current, name, writing)
   if writing then return "G[" .. quoted_name .. "]", "global" end
   M.record_read(current, "global_reads", name)
   return "P.global(G, " .. quoted_name .. ")"
+end
+
+local function owner_storage(owner)
+  return owner.env .. (owner.kind == "class" and "cells" or "")
+end
+
+-- Two free names from one parent need two owner entries but only one Lua local.
+function M.owner_references(child, free)
+  local owners = {}
+  for i, name in ipairs(free) do
+    owners[i] = owner_storage(child.free[name])
+  end
+  return owners
 end
 
 function M.read_slot(current, name)

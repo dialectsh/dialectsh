@@ -1,0 +1,3 @@
+(<class 'typing.Protocol'>,) (<class 'typing.Protocol'>, <class 'object'>)
+Subscripted generics cannot be used with class and instance checks
+Cannot subclass typing.Union[int, str]

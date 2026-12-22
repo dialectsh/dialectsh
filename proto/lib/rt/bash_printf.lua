@@ -68,6 +68,10 @@ local function pnum(S, s, bad, uns)
   if s == nil then
     return 0
   end
+  -- (a plain decimal of up to 18 characters: its value, which the steps below come to)
+  if #s <= 18 and find(s, "^%-?[1-9]%d*$") then
+    return tointeger(tonumber(s))
+  end
   local c = sub(s, 1, 1)
   if c == "'" or c == '"' then
     local r = sub(s, 2)
@@ -404,8 +408,54 @@ local function fmtesc(f)
   return concat(o)
 end
 X.fmtesc = fmtesc
+-- a format of text and plain %s, %d and %i only (no flags, width, precision or length; escapes \n and \t at most):
+-- its pieces, a conversion as 1 (%s) or 2 (%d, %i); false for any other format
+local plans, nplans = {}, 0
+local function mkplan(f)
+  local t, i = {}, 1
+  while true do
+    local p = find(f, "%", i, true)
+    local lit = sub(f, i, p and p - 1 or #f)
+    if find(lit, "\\[^nt]") or find(lit, "\\$") then return false end
+    if lit ~= "" then t[#t + 1] = fmtesc(lit) end
+    if not p then return t end
+    local c = sub(f, p + 1, p + 1)
+    if c == "%" then t[#t + 1] = "%"
+    elseif c == "s" then t[#t + 1] = 1
+    elseif c == "d" or c == "i" then t[#t + 1] = 2
+    else return false end
+    i = p + 2
+  end
+end
+-- one pass of such a format, as printf1 makes it
+local function planned(S, plan, args, ai, bad)
+  local o, used = {}, 0
+  for k = 1, #plan do
+    local x = plan[k]
+    if x == 1 or x == 2 then
+      if bad.emit and o[1] then o = {bad.emit(concat(o))} end
+      local v = args[ai]
+      if v ~= nil then ai = ai + 1 used = used + 1 end
+      if x == 1 then o[#o + 1] = v or ""
+      else
+        local numl = X.numname(S)
+        local n = pnum(S, v, bad)
+        if numl then o[#o + 1] = (vp.cfmt("%d", n, numl)) else o[#o + 1] = format("%d", n) end
+      end
+    else
+      o[#o + 1] = x
+    end
+  end
+  return concat(o), ai, false, used
+end
 -- format one pass; returns text, args used, stop (\c in %b)
 local function printf1(S, f, args, ai, bad)
+  local plan = plans[f]
+  if plan == nil then
+    plan = mkplan(f)
+    if nplans < 512 then plans[f] = plan nplans = nplans + 1 end
+  end
+  if plan then return planned(S, plan, args, ai, bad) end
   local o = {}
   -- (what this pass has sent already: %n counts it)
   local sent = 0
@@ -482,7 +532,7 @@ local function printf1(S, f, args, ai, bad)
       local c = sub(f, i, i)
       i = i + 1
       -- %ls %lc %S %C: in a multibyte locale width and precision count characters (bash)
-      local mbw = (c == "S" or c == "C" or (find(lm, "l", 1, true) and (c == "s" or c == "c"))) and X.ismb(S)
+      local mbw = (S.zsh and c == "s" or c == "S" or c == "C" or (find(lm, "l", 1, true) and (c == "s" or c == "c"))) and X.ismb(S)
       if c == "S" then
         c = "s"
       elseif c == "C" then
@@ -731,23 +781,20 @@ local function printf1(S, f, args, ai, bad)
 end
 local printf0
 -- (printf: a \x with no hex digit after it, in the format or a %b argument, is told; the status stays)
+-- (the handlers tell of it for the printf running, xS; one run within this one, through %n's subscript, has its own,
+-- then this one's comes back)
+local xS
+local function onx() say(xS, "printf: missing hex digit for \\x") end
+local function onu(d) say(xS, "printf: missing unicode digit for \\" .. d) end
+local function unwind(prev, prevu, ps, ok, ...)
+  X.onxmiss, X.onumiss, xS = prev, prevu, ps
+  if not ok then error((...), 0) end
+  return ...
+end
 BB.printf = function(S, a)
-  -- (a printf run within this one, through %n's subscript: its own, then this one's again)
-  local prev = X.onxmiss
-  X.onxmiss = function()
-    say(S, "printf: missing hex digit for \\x")
-  end
-  local prevu = X.onumiss
-  X.onumiss = function(d)
-    say(S, "printf: missing unicode digit for \\" .. d)
-  end
-  local r = table.pack(pcall(printf0, S, a))
-  X.onxmiss = prev
-  X.onumiss = prevu
-  if not r[1] then
-    error(r[2], 0)
-  end
-  return table.unpack(r, 2, r.n)
+  local prev, prevu, ps = X.onxmiss, X.onumiss, xS
+  X.onxmiss, X.onumiss, xS = onx, onu, S
+  return unwind(prev, prevu, ps, pcall(printf0, S, a))
 end
 printf0 = function(S, a)
   local i = 2
@@ -774,7 +821,7 @@ printf0 = function(S, a)
     else
       break
     end
-    if not X.lvname(var) then
+    if not X.lvname(S, var) then
       say(S, "printf: `" .. var .. "': not a valid identifier")
       return 2
     end
@@ -840,7 +887,7 @@ printf0 = function(S, a)
   local text = concat(o)
   if var then
     -- (a variable's value ends at a NUL, bash)
-    text = match(text, "^[^%z]*")
+    if not S.zsh then text = match(text, "^[^%z]*") end
     local n, ix = match(var, "^([%a_][%w_]*)%[(.*)%]$")
     if X.noasg(S, n or var) then
       return 1
@@ -859,7 +906,11 @@ printf0 = function(S, a)
       end
       X.assignel(S, n, var, k, false, text)
     else
-      X.assign(S, var, nil, false, text)
+      if S.zsh and #o > 1 and S.vars[var] and S.vars[var].a then
+        X.setarr(S, var, false, function() return o end)
+      else
+        X.assign(S, var, nil, false, text)
+      end
     end
   elseif not wok then
     return X.wfail(S, "printf", we, wno)

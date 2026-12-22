@@ -58,3 +58,10 @@ Object merge too deep
 Equality check too deep
 Comparison too deep' ]
 echo 'ok jq depth limits'
+
+[ "$("$jq" -nr '"x" | try test("[") catch . | startswith("Regex failure")')" = true ]
+echo 'ok jq caught regex failure prefix'
+
+[ "$("$jq" -nc '"é中" | [match(""; "g").offset]')" = '[0,1,2]' ]
+[ "$("$jq" -nc '1 | try ltrimstr("a") catch .')" = '"startswith() requires string inputs"' ]
+echo 'ok jq codepoint offsets and strict trim inputs'

@@ -26,6 +26,11 @@ function M.init(P, G)
   G.UnionType,G.GenericAlias = P.typeexpr_types.union,P.typeexpr_types.alias
   G.BuiltinFunctionType = P.typeof(B.len)
   G.BuiltinMethodType = G.BuiltinFunctionType
+  G.GetSetDescriptorType,G.MemberDescriptorType=P.getset_type,P.member_type
+  G.MethodDescriptorType=P.typeof({tag="method_descriptor"})
+  G.WrapperDescriptorType=P.typeof({tag="wrapper_descriptor"})
+  G.MethodWrapperType=P.typeof({tag="method-wrapper"})
+  G.ClassMethodDescriptorType=P.typeof({tag="classmethod_descriptor"})
   G.CellType = P.typeof(P.cell({},1))
   for name,tag in pairs({GeneratorType="generator",MethodType="bound",FrameType="frame",CodeType="code",TracebackType="traceback"}) do
     G[name] = P.typeof({tag=tag})

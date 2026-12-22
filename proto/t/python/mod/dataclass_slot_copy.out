@@ -1,0 +1,2 @@
+cannot assign to field 'x'
+Record(x=7)

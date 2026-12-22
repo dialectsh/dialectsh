@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: MIT
 -- the effects of dialectsh scripts' http (spec/16 §5): trusted Lua over core/mod_http.c (dhttp). MIT
--- lib/pure/dnet.lua (the http object, clients, Response, HttpFailure, in the script's own state at level 3) calls
--- http(op, …) here; level 3 through the bridge (lib/rt/dsh3.lua, O.http). Arguments and results are plain: text,
+-- lib/pure/dnet.lua (the http object, clients, Response, HttpFailure) calls
+-- http(op, …) here. Arguments and results are plain: text,
 -- numbers, Booleans, dsh lists and maps. A failure comes back as nil, why, message, status, headers, body.
 --   send(req) -> status, headers, url, body        the whole exchange, redirects and retries included
 --   open(req) -> id, status, headers, url          the same up to the headers of the last response; then
@@ -326,7 +326,7 @@ return function(M)
     for _, k in ipairs(m.k) do r[k] = m.v[k] end
     if type(r.url) ~= "string" or type(r.method) ~= "string" then error("http: a bad request", 0) end
     if r.headers == nil then r.headers = newlist() end
-    -- the script's input checks again on this side (at level 3 the request comes over the bridge): CR, LF or NUL in the
+    -- the script's input checks again: CR, LF or NUL in the
     -- method, URL or a header would split the request
     local bad
     if r.compressed ~= nil and type(r.compressed) ~= "boolean" or r.follow ~= nil and type(r.follow) ~= "boolean" then return nil, "http: a bad request" end
@@ -337,7 +337,7 @@ return function(M)
       return nil, "http: caFile and insecure are the policy's in an untrusted script (R.net.ca, R.net.insecure)"
     end
     -- the cap of a value in memory is for the buffered form; a streamed body (the lambda form: saveTo, lineSequence) has
-    -- no default limit, its reads into memory keep their own caps and an untrusted script's writes its write budget
+    -- no default limit, its reads into memory keep their own caps
     local cap = MAXSTR
     if not stream and (r.maxSize == nil or r.maxSize > cap and vp.untrusted()) then r.maxSize = r.maxSize and math.min(r.maxSize, cap) or cap end
     return r end
@@ -364,8 +364,7 @@ return function(M)
     if not x then return nil, f[1], f[2], f[3], f[4] end
     nextid = nextid + 1
     local id = nextid
-    -- an owned object of this side: closed when the script ends however it ends (level 3: also when its state stops
-    -- answering before the lambda's close)
+    -- an owned object: closed when the script ends however it ends
     local s = {x = x, r = r}
     streams[id] = s s.reg = M.own(s, function() H.close(id) end)
     return nextid, status, hl, (x:info()), reason end
@@ -397,7 +396,7 @@ return function(M)
     end
   end
   function H.close(id) local s = streams[id] if s then streams[id] = nil M.disown(s.reg, s) drop(s.x) end return true end
-  -- hashes (spec/16 §6.1): C behind the bridge at level 3
+  -- hashes (spec/16 §6.1), in C
   local dhash = require("dhash")
   function H.digest(alg, s) local r, e = dhash.digest(alg, s) if not r then return nil, e end return r end
   function H.hmac(alg, k, s) local r, e = dhash.hmac(alg, k, s) if not r then return nil, e end return r end

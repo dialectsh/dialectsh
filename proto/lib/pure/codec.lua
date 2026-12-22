@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: MIT
 -- codecs of the dsh library (spec/16 §6.1): base64, base64url, hex, CRC-32. MIT
--- Pure: lib/rt/dshcore.lua loads it on first use (M.ext("codec")), in the script's own state at level 3. Decoders are
+-- Pure: lib/rt/dshcore.lua loads it on first use (M.ext("codec")). Decoders are
 -- strict: a bad character, wrong padding or a blank is a ParseFailure naming its offset (0-based), never skipped.
 local byte, char, concat, sub = string.byte, string.char, table.concat, string.sub
 return function(M)

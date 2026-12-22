@@ -1,0 +1,4 @@
+__main__ Table.Cell
+['tuple', 'Generic']
+('ok',) Row(code='ok')
+(3,) Cell(value=3)

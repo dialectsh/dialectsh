@@ -5,6 +5,8 @@ local scope = require("scope")
 local ast = require("ast")
 local diagnostics = require("diagnostics")
 local quote, reject = scope.quote, diagnostics.reject
+local codeinfo = require("codeinfo")
+local constant = codeinfo.constant
 local Gen = {}
 Gen.__index = Gen
 
@@ -56,26 +58,14 @@ function Gen:read_slot(name, expr)
   local value = self:temp(source, expr)
   -- A boolean marks a local or free slot. Only unbound reads need the runtime.
   if free ~= nil then
-    self:put("if " .. value .. " == nil then P.local_read(nil, " .. tostring(free) .. ") end")
+    local argument = free and "true, " .. quote(name) or "false"
+    self:put("if " .. value .. " == nil then P.local_read(nil, " .. argument .. ") end")
   end
   return value
 end
 
 function Gen:write_slot(name)
   return scope.write_slot(self.scope, name)
-end
-
-local function owner_storage(owner)
-  return owner.env .. (owner.kind == "class" and "cells" or "")
-end
-
--- Two free names from one parent need two owner entries but only one Lua local.
-local function owner_references(child, free)
-  local owners = {}
-  for i, name in ipairs(free) do
-    owners[i] = owner_storage(child.free[name])
-  end
-  return owners
 end
 
 -- Nested bodies reveal the captures needed to finish each frame call.
@@ -98,40 +88,50 @@ function Gen:reserve_frame(child, name, node)
     or (parent and (parent.kind == "function" or parent.kind == "lazy" or parent.nested)) or false
   local first = node.decorator_list and node.decorator_list[1] or node
   local index = #self.codes + 1
-  self.codes[index] = {scope=child, name=name, line=first.line}
+  self.codes[index] = {scope=child, name=name, line=first.line, node=node}
   local code = "codes[" .. index .. "]"
-  self.codes[index].frame_call = self:reserve_line("local frame <close> = P.frame(" .. code .. ", context")
+  local frame_code = child.kind == "function" and "activation.code" or code
+  self.codes[index].frame_call = self:reserve_line("local frame <close> = P.frame(" .. frame_code .. ", context")
   return code
 end
 
 local function frame_arguments(child, free)
-  if child.kind == "module" then return "nil, context.locals" end
+  if child.kind == "module" then return "nil, context.locals, nil, context.called" end
   if child.kind == "class" then return "nil, plan.mapping" end
-  local owners = #free == 0 and "nil" or array(owner_references(child, free))
+  local owners = #free == 0 and "nil" or array(scope.owner_references(child, free))
   local args = child.env .. ", nil, " .. owners
-  if child.kind == "function" then return args .. ", thread" end
+  if child.kind == "function" or child.kind == "comp" then return args .. ", true" end
   return args
 end
 
 -- Only after all bodies have emitted can code metadata and frame arguments
 -- use the same complete, sorted list of free names.
-function Gen:finish_code_table()
-  local lines = {"local codes = context.unit and context.unit.codes or {"}
+function Gen:finish_code_table(body)
+  local lines = {"local function layout(P, context)", "  local codes = {"}
   for _, code in ipairs(self.codes) do
     local child = code.scope
     local cells, free, names = scope.variables(child)
     local reuse = child.kind == "module" and "context.unit or " or ""
     local reads = ""
-    if child.global_reads or child.attribute_reads then
+    local description
+    if child.kind == "function" and #cells == 0 and #free == 0 and not child.generator and not child.is_async then
+      description = codeinfo.describe(code, names, self.optimize)
+    end
+    if child.global_reads or child.attribute_reads or description then
       reads = ", " .. strings(child.global_reads or {}) .. ", " .. strings(child.attribute_reads or {})
     end
+    if description then reads = reads .. ", " .. description end
     lines[#lines + 1] = "    " .. reuse .. "P.code(" .. quote(code.name) .. ", " .. code.line .. ", " ..
       strings(cells) .. ", " .. strings(free) .. ", " .. strings(names) .. ", context, " ..
       quote(child.qualname) .. ", " .. tostring(child.nested) .. reads .. "),"
     append_line(code.frame_call, ", " .. frame_arguments(child, free) .. ")")
   end
   lines[#lines + 1] = "  }"
+  local module = self.mode ~= "single" and codeinfo.module(body, self.codes, self.optimize, self.mode)
+  if module then lines[#lines + 1] = "  codes[1].info = " .. module end
   lines[#lines + 1] = "  if context.unit then context.unit.codes = codes end"
+  lines[#lines + 1] = "  return codes"
+  lines[#lines + 1] = "end"
   return table.concat(lines, "\n")
 end
 
@@ -220,7 +220,7 @@ function Gen:dictionary(expr)
   return dict_ref
 end
 
-function Gen:keywords(expr)
+function Gen:keywords(expr, callable)
   local kw, names = "{}", {}
   if #expr.keywords > 0 then
     local expanded = false
@@ -234,7 +234,7 @@ function Gen:keywords(expr)
       local value = self:expr(pair.value)
       expanded = expanded or not pair.arg
       if expanded then
-        self:put("P.keyword(" .. kw .. ", " .. key .. ", " .. value .. ")")
+        self:put("P.keyword(" .. kw .. ", " .. key .. ", " .. value .. ", " .. (callable or "nil") .. ")")
       else
         self:put(kw .. "[#" .. kw .. " + 1] = {" .. key .. ", " .. value .. "}")
       end
@@ -330,7 +330,7 @@ function Gen:call(expr, loop)
     end
     if explicit then return self:named_call(expr, fn, args) .. (loop and ", " .. fn or "") end
   end
-  local kw = self:keywords(expr)
+  local kw = self:keywords(expr, fn)
   if spread then self:put("P.extend(" .. args .. ", " .. spread .. ")") end
   return self:temp("P.call(" .. fn .. ", " .. args .. ", " .. kw .. ")", expr) .. (loop and ", " .. fn or "")
 end
@@ -378,18 +378,6 @@ function Gen:branch(expr, test)
     self:close("until true")
   end
   return result
-end
-
-local function constant(expr)
-  local value = expr.value
-  if value == nil then return "P.none" end
-  if type(value) == "string" then return quote(value) end
-  if type(value) == "boolean" then return tostring(value) end
-  if value == math.huge then return "(1.0/0.0)" end
-  if value == -math.huge then return "(-1.0/0.0)" end
-  if value ~= value then reject(expr, "unsupported numeric literal") end
-  -- %a preserves the float subtype and all the bits of a finite double.
-  return math.type(value) == "float" and string.format("%a", value) or tostring(value)
 end
 
 local collections = {List="list", Tuple="tuple", Set="setof"}
@@ -594,7 +582,7 @@ function Gen:attach_body(result, child, closure_line, doc)
   end
   self:put(result .. ".qualname = " .. quote(child.qualname))
   local _, free = scope.variables(child)
-  local owners = owner_references(child, free)
+  local owners = scope.owner_references(child, free)
   if #free > 0 then
     local cells, sources, refs, seen = {}, {}, {}, {}
     for i, name in ipairs(free) do
@@ -716,7 +704,12 @@ function Gen:store(target, value)
   self:record_static_attribute(target)
   local kind = target.kind
   if kind == "Name" then
-    self:put(self:write_slot(target.id) .. " = " .. value)
+    local slot, storage = self:write_slot(target.id)
+    if storage == "namespace" and self.scope.kind == "module" then
+      self:put("store(L, " .. quote(target.id) .. ", " .. value .. ")")
+    else
+      self:put(slot .. " = " .. value)
+    end
   elseif kind == "Attribute" or kind == "Subscript" then
     local address, ops = self:target_address(target)
     self:put(store_target(address, ops, value))
@@ -917,7 +910,7 @@ function Gen:func(node)
   child.is_async = node.is_async
   if positional_count > 0 then child.first_positional_name = names[1] end
   self:open(result .. " = P.fn(" .. regular .. ", " .. positional_count .. ", " ..
-    #arguments.posonlyargs .. ", " .. array(defaults) .. ", function(" .. child.env .. ", activation, thread)")
+    #arguments.posonlyargs .. ", " .. array(defaults) .. ", function(" .. child.env .. ", activation)")
   self:put("local G, context = activation.global_env, activation.context")
   local closure_line = self:reserve_line("")
   self.scope = child
@@ -1409,6 +1402,7 @@ function Gen:statement(stmt)
     self:augmented(stmt)
   elseif kind == "Delete" then
     for _, target in ipairs(stmt.targets) do self:delete(target) end
+    self:put("if P.weak_refs then P.weak_dirty = true end")
   elseif kind == "Return" or kind == "Break" or kind == "Continue" then
     self:control_transfer(stmt)
   elseif kind == "Raise" then
@@ -1456,23 +1450,26 @@ function Gen:block(body)
       append_line(start, " local " .. table.concat(temp_locals, ", "))
     end
     self:close()
+    -- Statement temporaries must be off the Lua stack before probing liveness.
+    self:put("if P.finish_statement then P.finish_statement(frame" .. (kind == "Delete" and ",true" or "") .. ") end")
     self.temp_locals, self.serial = outer_temp_locals, outer_serial
   end
 end
 
 local function compile(body, mode, future_flags, optimize)
-  scope.prepare(body)
   local gen = setmetatable({
     lines={}, codes={},
     indent=0, serial=0,
-    scope=scope.new(nil, "module", body),
+    scope=scope.module(body),
   }, Gen)
   gen.mode, gen.optimize = mode, optimize or 0
+  local definitions = gen:reserve_line("")
   gen:open("main(function(P, G, L, context)")
   if future_flags and future_flags ~= 0 then
     gen:put("context.future_flags = " .. future_flags)
   end
-  local definitions = gen:reserve_line("")
+  gen:put("local codes = context.unit and context.unit.codes or layout(P, context)")
+  gen:put("local names, store = context.names, context.store")
   gen:reserve_frame(gen.scope, "<module>", {line=1})
   if mode == "eval" then gen:put("local t = {}") end
   if gen.scope.annotated then
@@ -1485,12 +1482,12 @@ local function compile(body, mode, future_flags, optimize)
     local first = body[1]
     local doc_text = ast.docstring_text(first)
     if gen.optimize < 2 and doc_text and mode ~= "single" then
-      gen:put("L.__doc__ = " .. quote(doc_text))
+      gen:put(gen:write_slot("__doc__") .. " = " .. quote(doc_text))
     end
     gen:block(body)
   end
-  gen:close("end)")
-  replace_line(definitions, gen:finish_code_table())
+  gen:close("end, layout)")
+  replace_line(definitions, gen:finish_code_table(body))
   return table.concat(gen.lines, "\n")
 end
 

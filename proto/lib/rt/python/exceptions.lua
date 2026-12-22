@@ -23,10 +23,10 @@ function M.install(P)
     OSError EOFError BufferError ReferenceError SyntaxError SystemError Warning]])
   group(B.ArithmeticError, "ZeroDivisionError OverflowError FloatingPointError")
   group(B.ImportError, "ModuleNotFoundError")
-  group(B.RuntimeError, "RecursionError NotImplementedError")
+  group(B.RuntimeError, "RecursionError NotImplementedError PythonFinalizationError")
   group(B.NameError, "UnboundLocalError")
   group(B.LookupError, "KeyError IndexError")
-  group(B.SyntaxError, "IndentationError")
+  group(B.SyntaxError, "IndentationError _IncompleteInputError")
   group(B.IndentationError, "TabError")
   group(B.ValueError, "UnicodeError")
   group(B.UnicodeError, "UnicodeEncodeError UnicodeDecodeError UnicodeTranslateError")
@@ -164,6 +164,27 @@ function M.install(P)
       if name == "cause" then obj.suppressed = true end
     end)
   end
+  -- Pickle and copy rebuild an exception from its class and args, then restore its __dict__.
+  ns.__reduce__ = method(1, function(obj)
+    local args = obj.args
+    if obj.file_error and obj.attrs.filename ~= nil and obj.attrs.filename ~= N then
+      local values = {obj.errno or N, obj.attrs.strerror or N, obj.attrs.filename}
+      if obj.attrs.filename2 ~= nil and obj.attrs.filename2 ~= N then values[4], values[5] = N, obj.attrs.filename2 end
+      args = P.tuple(values)
+    end
+    local state = P.attribute_dict(obj)
+    if kind(state) == "dict" and state.n > 0 then return P.tuple({P.typeof(obj), args, state}) end
+    return P.tuple({P.typeof(obj), args})
+  end)
+  ns.__setstate__ = method(2, function(obj, state)
+    if state == N then return N end
+    if kind(P.payload(state)) ~= "dict" then fail("TypeError", "state is not a dictionary") end
+    for _, key in ipairs(P.payload(state).keys) do
+      local value = P.lookup(P.payload(state), key)
+      if value ~= nil then P.setattr(obj, key, value) end
+    end
+    return N
+  end)
   ns.add_note = method(2, function(obj, text)
     if type(P.payload(text)) ~= "string" then fail("TypeError") end
     local ok, notes = pcall(P.attr, obj, "__notes__")
@@ -187,6 +208,13 @@ function M.install(P)
     rendering[obj] = true
     local ok, text = pcall(function()
       local args = obj.args
+      if not repr and obj.attrs.msg and P.issubclass(obj.cls,B.SyntaxError) then
+        local file,line=obj.attrs.filename,obj.attrs.lineno
+        local name=type(file)=="string" and file:match("[^/]+$")
+        local location=name or ""
+        if line and line~=N then location=location..(name and ", " or "").."line "..P.show(line) end
+        return P.show(obj.attrs.msg)..(location=="" and "" or " ("..location..")")
+      end
       if not repr and obj.file_error then
         local s = "[Errno " .. P.show(obj.errno) .. "] " .. P.show(obj.attrs.strerror)
         if obj.attrs.filename ~= nil and obj.attrs.filename ~= N then s = s .. ": " .. P.repr(obj.attrs.filename) end

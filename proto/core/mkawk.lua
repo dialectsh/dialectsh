@@ -177,7 +177,16 @@ edit('lib.c', '\t\t\t\t*rr++ = c;\n\t\t\t}\n\t\t\tif (*rs == sep || c == EOF)',
 -- the character type locale (vp_ctype): a UTF-8 locale in the environment makes length, substr, index, match,
 -- toupper and regex dots count characters, as gawk does; C stays bytes. setlocale is a no-op in a utility thread
 edit('main.c', '\tawk_mb_cur_max = MB_CUR_MAX;', '\tvp_ctype(); awk_mb_cur_max = MB_CUR_MAX;', 1)
-edit('main.c', 'int main(int argc, char *argv[])', 'void vp_ctype(void);\nint main(int argc, char *argv[])', 1)
+edit('main.c', 'int main(int argc, char *argv[])', 'void vp_ctype(void);\nvoid vp_ctype_bytes(void);\nint main(int argc, char *argv[])', 1)
+-- A byte-oriented run leaves ENVIRON untouched, including for system().
+edit('main.c', 'if (strcmp(argv[1], "--csv") == 0)', [[if (!strcmp(argv[1], "-b") || !strcmp(argv[1], "--characters-as-bytes")) {
+            vp_ctype_bytes();
+            awk_mb_cur_max = 1;
+            argc--;
+            argv++;
+            continue;
+        }
+        if (strcmp(argv[1], "--csv") == 0)]], 1)
 do
   local p = out .. '/main.c'; local m = readf(p)
   m = plain(m, 'int main(int argc, char *argv[])\n{', protos .. '\nint awk_main(int argc, char *argv[])\n{ ' .. calls, 1)
@@ -224,7 +233,7 @@ edit('tran.c', 'symtabloc->sval = (char *) symtab;', [[symtabloc->sval = (char *
     }]], 1)
 edit('run.c', 'Cell *awkgetline(Node **a, int n)', [[
 #include <errno.h>
-static void awk_io_error(int code)
+void awk_io_error(int code)
 {
     Cell *err = setsymtab("ERRNO", "", 0, STR, symtab);
     setsval(err, code ? strerror(code) : "close of redirection that was never opened");
@@ -458,8 +467,23 @@ edit('run.c', '} else if (do_posix) {', [=[} else if (sptr[2] == '\\' && sptr[3]
 -- existing rejection of overflow, as covered by the libc drift suite.
 edit('lib.c', 'if (ep == s || errno == ERANGE)', 'if (ep == s || (errno == ERANGE && isinf(r)))', 1)
 assert(loadfile('core/mkawk_type.lua'))(edit)
+assert(loadfile('core/mkawk_indirect.lua'))(edit)
+assert(loadfile('core/mkawk_regexp.lua'))(edit)
 
 -- Integral doubles print in decimal even beyond 30 digits. Allow for
 -- 309 digits plus a sign and terminator without changing OFMT's bound.
 edit('tran.c', 'char s[256];', 'char s[312];', 1)
 edit('tran.c', 'dsh_fmt_a(s, sizeof (s), one_double_fmt', 'dsh_fmt_a(s, 256, one_double_fmt', 1)
+assert(loadfile('core/mkawk_include.lua'))(edit)
+assert(loadfile('core/mkawk_format.lua'))(edit)
+assert(loadfile('core/mkawk_arrays.lua'))(edit)
+assert(loadfile('core/mkawk_files.lua'))(edit)
+assert(loadfile('core/mkawk_namespace.lua'))(edit)
+assert(loadfile('core/mkawk_output.lua'))(edit)
+assert(loadfile('core/mkawk_pipe.lua'))(edit)
+assert(loadfile('core/mkawk_load.lua'))(edit)
+assert(loadfile('core/mkawk_switch.lua'))(edit)
+assert(loadfile('core/mkawk_diagnostics.lua'))(edit)
+assert(loadfile('core/mkawk_lint.lua'))(edit)
+assert(loadfile('core/mkawk_pretty.lua'))(edit)
+assert(loadfile('core/mkawk_gawkopts.lua'))(edit)

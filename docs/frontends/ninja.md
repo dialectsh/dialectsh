@@ -53,7 +53,7 @@ are not part of the measured cases below.
 77 differential cases, written by this project, each run in fresh directories under ninja 1.13.2 and under
 dialectsh-ninja. stdout, stderr, the statuses, the files made, whether `.ninja_deps` exists, and the `.ninja_log` entries (each output with its command
 hash) must all match, and all
-77 do (measured 2026-12-13, development build of the 0.1 code, openSUSE Tumbleweed host). The cases cover dry runs, real
+77 do (development build of 0.1.2, openSUSE Tumbleweed host). The cases cover dry runs, real
 builds, second runs, touched inputs and headers, restat, generators, pools, errors and the tools.
 
 The command, from the harness directory: `sh t/ninja/diff.sh` (`NINJA_REF` picks the reference). The harness is

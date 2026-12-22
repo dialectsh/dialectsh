@@ -52,11 +52,27 @@ function M.init(P,G)
     end)
     local methods = base == B.str and "count index upper lower strip split join replace"
       or base == B.list and "append insert extend pop remove clear count index reverse sort"
-      or "get keys values items clear pop popitem setdefault update"
+      or "get keys values items clear popitem setdefault update"
     for key in methods:gmatch("%w+") do
       ns[key] = m(function(a,kw) return P.call(P.attr(data(a[1]),key),{table.unpack(a,2)},kw) end)
     end
-    if base == B.str then
+    if base == B.dict then
+      local absent=H.call(B.object)
+      local bind=R.need("python/testargs")(P)
+      ns.pop=m(function(a,k)
+        local o=bind(a,k,"self key default",2)
+        local d=data(o.self)
+        if o.default==nil or o.default==absent then return H.method(d,"pop",o.key) end
+        return H.method(d,"pop",o.key,o.default)
+      end)
+      ns.pop.parameters=function(add)
+        add("self",1)
+        add("key",1)
+        add("default",1,absent)
+      end
+    elseif base == B.str then
+      ns.maketrans=B.str.namespace.maketrans
+      ns.copy.parameters=function(add) add("self",1) end
       ns.__str__ = m(function(a) return data(a[1]) end)
       ns.__hash__ = m(function(a) return H.call(B.hash,data(a[1])) end)
       ns.__setitem__,ns.__delitem__ = nil,nil
@@ -85,8 +101,31 @@ function M.init(P,G)
     for i,d in ipairs(maps(a[1])) do out[i] = P.repr(d) end
     return "ChainMap("..table.concat(out,", ")..")"
   end)
-  ns.__len__ = m(function(a) return merged(a[1]).n end)
-  ns.__iter__ = m(function(a) return P.iter_object(merged(a[1])) end)
+  local function merged_keys(obj)
+    local layers,keys=maps(obj),P.dict()
+    for i=#layers,1,-1 do
+      for key in P.iter(layers[i]) do P.set(keys,key,N) end
+    end
+    return keys
+  end
+  ns.__len__ = m(function(a) return merged_keys(a[1]).n end)
+  ns.__iter__ = m(function(a) return P.iter_object(merged_keys(a[1])) end)
+  ns.__contains__ = m(function(a)
+    for _,layer in ipairs(maps(a[1])) do
+      if P.contains(layer,a[2]) then return true end
+    end
+    return false
+  end)
+  ns.get=m(function(a,k)
+    local o=H.bind(a,k,{"self","key","default"})
+    if o.key==nil then P.fail("TypeError") end
+    if P.contains(o.self,o.key) then return P.get(o.self,o.key) end
+    return H.optional(o.default,N)
+  end)
+  ns.keys=m(function(a,k)
+    if #a~=1 or #k>0 then P.fail("TypeError") end
+    return H.method(merged_keys(a[1]),"keys")
+  end)
   ns.__getitem__ = m(function(a)
     for _,d in ipairs(maps(a[1])) do
       local ok,x = pcall(P.get,d,a[2])
@@ -105,9 +144,9 @@ function M.init(P,G)
     P.delete(maps(a[1])[1],a[2])
     return N
   end)
-  for _,key in ipairs({"keys","items","values","get","pop","popitem","update","clear"}) do
+  for _,key in ipairs({"items","values","pop","popitem","update","clear"}) do
     ns[key] = m(function(a,kw)
-      local read = key == "keys" or key == "items" or key == "values" or key == "get"
+      local read = key == "items" or key == "values"
       local target = read and merged(a[1]) or maps(a[1])[1]
       return P.call(P.attr(target,key),{table.unpack(a,2)},kw)
     end)

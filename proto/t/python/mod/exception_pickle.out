@@ -1,0 +1,9 @@
+ValueError (3, 'a') kept None None
+ValueError(3, 'a') kept
+KeyError ('k',) kept None None
+KeyError('k') kept
+FileNotFoundError (2, 'missing') kept /x None
+FileNotFoundError(2, 'missing') kept
+Custom (1, 2) kept None 1
+Custom(1, 2) kept
+(<class 'ValueError'>, (1,)) (1, 'a', 'f', None, 'g')

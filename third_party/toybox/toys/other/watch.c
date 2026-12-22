@@ -65,7 +65,8 @@ static int watch_escape(FILE *out, int cols, int wc)
 
 void watch_main(void)
 {
-  char *cmdv[] = {"/bin/sh", "-c", 0, 0}, *cmd, *ss;
+  // (dialectsh: by name, so it is our own sh and a policy sees its commands)
+  char *cmdv[] = {"sh", "-c", 0, 0}, *cmd, *ss;
   long long now, then = millitime();
   unsigned width, height, i, cmdlen, len, xx QUIET, yy QUIET, active QUIET;
   struct pollfd pfd[2];

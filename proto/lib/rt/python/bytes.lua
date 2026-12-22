@@ -133,11 +133,11 @@ function M.install(P)
   end)
   P.method_tables.string.encode = function(text, args, kw)
     local values = bind_slots(args, kw, 2, {encoding=1, errors=2})
-    return P.bytes(codec.encode(text, values[1], values[2]))
+    return P.bytes(codec.encode(text, codec.controls("encode", values[1], values[2])))
   end
   methods.decode = function(obj, args, kw)
     local values = bind_slots(args, kw, 2, {encoding=1, errors=2})
-    return codec.decode(obj.raw, values[1], values[2])
+    return codec.decode(obj.raw, codec.controls("decode", values[1], values[2]))
   end
 
   -- Slice bounds can invoke Python. Both conversion of the replacement and
@@ -230,6 +230,12 @@ function M.install(P)
     array.namespace.maketrans = P.call(P.builtins.staticmethod, {P.native(P.byte_maketrans)}, {})
     sequence(bytes)
     sequence(array)
+    simple(bytes,"__str__",0,P.repr)
+    array.namespace.__str__=P.native_method(function(a,k)
+      if #a~=1 or #k~=0 then fail("TypeError") end
+      local raw=unwrap(array,a[1])
+      return P.bytes_repr(raw,P.typeof(a[1]).name)
+    end)
     simple(bytes, "__mod__", 1, P.byte_format)
     simple(array, "__mod__", 1, P.byte_format)
     simple(bytes, "__hash__", 0, function(obj) return P.call(B.hash, {obj}, {}) end)

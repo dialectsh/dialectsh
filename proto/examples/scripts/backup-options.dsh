@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT
+// backup tool with options
+val o = cli(args) {
+  usage "backup [options] SRC... DEST"
+  about "Copy sources into a dated archive."
+  version "0.3"
+  -n, --dry-run: bool "show what would happen"
+  -v, --verbose: count "more output"
+  -c, --compress: choice(none|gzip|zstd) = gzip "compression"
+  -k, --keep N: int(1..100) = 7 "archives to keep"
+  -x, --exclude PAT: list "patterns to skip"
+  SRC...: file "sources"
+  DEST "destination directory"
+}
+println(o.dryRun, o.verbose, o.compress, o.keep, o.exclude, o.src, o.dest)
+if (o.verbose > 1) eprintln("very verbose")

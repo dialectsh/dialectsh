@@ -15,10 +15,9 @@ function M.init(P, G)
     if not ok then return P.list({}) end
     local data = H.method(f,"readlines")
     H.method(f,"close")
-    if data.n > 0 then
-      local last = data.data[data.n]
-      if last:sub(-1) ~= "\n" then data.data[data.n] = last.."\n" end
-    end
+    if data.n == 0 then return P.list({"\n"}) end
+    local last = data.data[data.n]
+    if last:sub(-1) ~= "\n" then data.data[data.n] = last.."\n" end
     return data
   end
   G.getlines = P.native(function(a) return lines(a[1]) end)

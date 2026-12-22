@@ -34,7 +34,7 @@ GLOBALS(
 
     long long len, pos, ppos;
     const char *fmt;
-    unsigned int fn, bc;  // file number and byte count
+    unsigned int fn, bc, shown;  // file number and byte count
     char linebuf[16];  // line buffer - serves double duty for sqeezing repeat
                        // lines and for accumulating full lines accross file
                        // boundaries if necessesary.
@@ -68,7 +68,9 @@ void do_hexdump(int fd, char *name)
   TT.fn++;  // keep track of how many files have been printed.
   // skipp ahead, if necessary skip entire files:
   if (FLAG(s) && (TT.s-TT.pos>0)) {
-    fs = xlseek(fd, 0L, SEEK_END);
+    // (dialectsh: util-linux's words for an input that cannot seek)
+    if (0 > (fs = lseek(fd, 0L, SEEK_END)))
+      perror_exit("%s", strcmp(name, "-") ? name : "stdin");
 
     if (fs < TT.s) {
       TT.pos += fs;
@@ -90,7 +92,9 @@ void do_hexdump(int fd, char *name)
     // If a * has already been printed to indicate a skipped line, printing the
     // * is also skipped.
     for (i = 0; i < 16 && i < TT.len; i++){
-      if (FLAG(v) || TT.len < 16 || toybuf[i] != TT.linebuf[i]) goto newline;
+      // (dialectsh: the first line is always shown, zeros or not)
+      if (FLAG(v) || !TT.shown || TT.len < 16 || toybuf[i] != TT.linebuf[i])
+        goto newline;
     }
     if (sl == 0) {
       printf("*\n");
@@ -101,6 +105,7 @@ void do_hexdump(int fd, char *name)
 
 newline:
     memcpy(TT.linebuf+(TT.bc%16), toybuf, TT.len);
+    TT.shown = 1;
     TT.bc = TT.bc % 16 + TT.len;
     sl = 0;
     // (local: with no file operand stdin is the one file, so its last part line is shown too)
@@ -147,9 +152,11 @@ newline:
 
 void hexdump_main(void)
 {
+  // (dialectsh: util-linux's columns, each unit as wide as its -x, -d, -o)
   if FLAG(b) TT.fmt = " %03o";
-  else if FLAG(d) TT.fmt = " %05d";
-  else if FLAG(o) TT.fmt = " %06o";
+  else if FLAG(d) TT.fmt = "   %05u";
+  else if FLAG(o) TT.fmt = "  %06o";
+  else if FLAG(x) TT.fmt = "    %04x";
   else TT.fmt = " %04x";
 
   loopfiles(toys.optargs, do_hexdump);

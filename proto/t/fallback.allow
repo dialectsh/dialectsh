@@ -8,5 +8,4 @@
 sort collation # bash mode under a collating locale (LANG, LC_COLLATE, LC_ALL not C): ours compares bytes; follow-up: collate with tb_collate as ls does
 uniq collation # the same for uniq; follow-up: as sort
 comm collation # the same for comm; follow-up: as sort
-diff (call) # toybox 0.8.15 diff is off (upstream bugs), so every diff goes to the host; follow-up: fix and enable a built-in diff
 ps (exec) # (b) deliberate: ps as the last command or under exec becomes the system's ps, as bash execs it (it shows itself as ps; t/bash tail-exec, exec-limit-trap-wait); not an option gap

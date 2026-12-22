@@ -1,0 +1,4 @@
+(<class 'str'>, <class 'float'>)
+(<class 'bytes'>, <class 'int'>, <class 'str'>)
+Unpack[...] must be used with a tuple type
+(<class 'bytes'>, <class 'int'>)

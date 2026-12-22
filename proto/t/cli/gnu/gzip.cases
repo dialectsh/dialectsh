@@ -1,0 +1,145 @@
+# SPDX-License-Identifier: MIT
+# gzip, gunzip, zcat and the z* scripts against Debian gzip 1.13 (t/cli/gnuref.py)
+gzip a.txt
+gzip -k a.txt
+gzip -c a.txt | gunzip
+gzip -d g.txt.gz
+gunzip g.txt.gz
+gunzip -k g.txt.gz
+gunzip -c g.txt.gz | head -2
+zcat g.txt.gz | wc -l
+zcat two.gz
+gzip -dc two.gz
+gzip -l g.txt.gz
+gzip -lv g.txt.gz
+gzip -l two.gz
+gzip -l g.txt.gz two.gz
+gzip -l bad.gz; echo rc=$?
+gzip -lq g.txt.gz
+gzip -t g.txt.gz; echo rc=$?
+gzip -tv g.txt.gz; echo rc=$?
+gzip -t bad.gz; echo rc=$?
+gzip -t trunc.gz; echo rc=$?
+gzip -tv trunc.gz; echo rc=$?
+gzip -v a.txt
+gzip -vk a.txt b.txt
+gzip -dv g.txt.gz
+gzip -vc a.txt > /dev/null
+gzip -dvc g.txt.gz > /dev/null
+gzip nosuch; echo rc=$?
+gzip -d nosuch; echo rc=$?
+gzip -d nosuch.gz; echo rc=$?
+gunzip a.txt; echo rc=$?
+gunzip bad.gz; echo rc=$?
+gunzip trunc.gz; echo rc=$?
+zcat bad.gz; echo rc=$?
+zcat a.txt; echo rc=$?
+zcat -f a.txt; echo rc=$?
+gzip -dcf a.txt | head -1
+gzip a.txt && gzip a.txt; echo rc=$?
+gzip -f a.txt && gzip a.txt.gz; echo rc=$?
+gzip g.txt.gz; echo rc=$?
+gzip -f g.txt.gz; echo rc=$?
+gzip sub; echo rc=$?
+gzip -r sub
+@gzip -rv sub
+gzip -d -r sub; echo rc=$?
+gzip link; echo rc=$?
+gzip -f link; echo rc=$?
+gzip hard; echo rc=$?
+gzip -f hard; echo rc=$?
+gzip empty
+gzip -c empty | gzip -l
+gzip -S .z a.txt
+gzip -S '' a.txt; echo rc=$?
+gzip -n a.txt && gzip -lv a.txt.gz
+gzip -N a.txt && mv a.txt.gz x.gz && gunzip -N x.gz
+gzip -c a.txt > x.gz && gunzip -vN x.gz
+gzip -1 big.txt && gzip -l big.txt.gz | tail -1 | awk '{print $2 > 0}'
+gzip -9 -c big.txt | gunzip | cmp - big.txt
+gzip --best -c a.txt | gunzip
+gzip --fast -c a.txt | gunzip
+gzip -c a.txt b.txt | gunzip
+gzip -q nosuch; echo rc=$?
+gzip --bogus; echo rc=$?
+gzip -Q a.txt; echo rc=$?
+gzip -10 a.txt; echo rc=$?
+# AR2C-GZ-1: the version line names the implementation after GNU's (kept, own prose)
+~gzip --version | head -1
+gunzip --version | head -1
+zcat --version | head -1
+gzip -h | head -1
+gzip < a.txt | gunzip
+gzip -c < a.txt > ../o.gz; gunzip -c ../o.gz | head -1
+gzip; echo rc=$?
+cat g.txt.gz | gunzip -c
+gzip -d < bad.gz; echo rc=$?
+gzip -cd g.txt.gz trunc.gz > /dev/null; echo rc=$?
+zgrep text g.txt.gz
+zgrep -c text g.txt.gz
+zgrep -l text g.txt.gz a.txt
+zgrep nosuchtext g.txt.gz; echo rc=$?
+zgrep -h hello a.txt
+zgrep -i GZIPPED g.txt.gz | head -1
+zegrep 'text|nothing' g.txt.gz | head -1
+zfgrep text g.txt.gz | head -1
+zgrep text nosuch.gz; echo rc=$?
+zdiff g.txt.gz g.txt.gz; echo rc=$?
+zcmp g.txt.gz g.txt.gz; echo rc=$?
+gzip -c a.txt > a.gz && zdiff a.gz a.txt; echo rc=$?
+gzip -c a.txt > a.gz && zdiff a.gz b.txt; echo rc=$?
+zmore g.txt.gz | head -3
+# no less(1) in the test PATH; zless is a pager front end
+~zless g.txt.gz | head -2
+znew 2>&1 | sed "s|/usr/bin/||g"
+znew a.txt; echo rc=$?
+zforce g.txt.gz; echo rc=$?
+cp g.txt.gz gfile && zforce gfile; ls gfile*
+gzip -c a.txt > ../q && zcat ../q | head -1
+gzip -c nosuch a.txt > ../o.gz; echo rc=$?
+touch -d @0 a.txt && gzip a.txt; echo rc=$?
+touch -d @0 b.txt && gzip b.txt; echo rc=$?
+touch -d @5000000000 b.txt && gzip -c b.txt > /dev/null; echo rc=$?
+touch -d @5000000000 a.txt && gzip a.txt; echo rc=$?
+gzip -k a.txt && gzip -lv a.txt.gz
+gzip --rsyncable -c a.txt | gunzip
+gzip -c --no-name a.txt | od -An -tx1 -j4 -N4
+uncompress g.txt.gz; echo rc=$?
+gzip -dt g.txt.gz; echo rc=$?
+gunzip -t g.txt.gz bad.gz; echo rc=$?
+gzip -k a.txt && gzip -k a.txt; echo rc=$?
+gzip -k a.txt && gzip -kf a.txt; echo rc=$?
+chmod a-w sub && gzip sub/c.txt; echo rc=$?
+chmod a-w sub && gunzip -c g.txt.gz > /dev/null && cp g.txt.gz sub/ 2>/dev/null; chmod a-w sub; gzip -d sub/nosuch.gz; echo rc=$?
+cp g.txt.gz sub/ && chmod a-w sub && gunzip sub/g.txt.gz; echo rc=$?
+gzip -N -c a.txt > x.gz && gunzip -vN x.gz
+gzip -c a.txt > x.gz && gzip -dvN x.gz
+gzip -N -c a.txt > x.gz && gunzip -vvN x.gz
+gzip -c a.txt > x.gz && gunzip -vv x.gz
+zforce 2>&1 | sed "s|/usr/bin/||g"
+# bzip2 and bunzip2 (lib/cmd/bzip2.lua) against bzip2 1.0.8
+bzip2 a.txt
+bzip2 -k b.txt && bunzip2 -c b.txt.bz2 | cmp - b.txt
+bzip2 -v b.txt words
+bzip2 -c big.txt | bzip2 -d | cmp - big.txt
+bzip2 -1 -k big.txt && bzip2 -t big.txt.bz2; echo rc=$?
+bzip2 -k b.txt && bzip2 -tv b.txt.bz2
+bzip2 -k b.txt && bzip2 -dv b.txt.bz2; echo rc=$?
+bzip2 -k b.txt && bzip2 -df b.txt.bz2; echo rc=$?
+bzip2 -k b.txt && mv b.txt.bz2 q && bzip2 -d q; echo rc=$?
+bzip2 -k b.txt && mv b.txt.bz2 t.tbz2 && bunzip2 t.tbz2
+bzip2 nosuch; echo rc=$?
+bzip2 -d bad.gz; echo rc=$?
+cp bad.gz x.bz2 && bzip2 -d x.bz2; echo rc=$?
+cp bad.gz x.bz2 && bzip2 -t x.bz2; echo rc=$?
+bzip2 -k b.txt && bzip2 b.txt.bz2; echo rc=$?
+bzip2 -k b.txt && bzip2 a.txt; echo rc=$?
+bzip2 -v empty
+bzip2 sub; echo rc=$?
+bzip2 < b.txt | bzip2 -d
+bzip2 -c a.txt b.txt | bzip2 -dc
+bzip2 -k b.txt && cat b.txt.bz2 b.txt.bz2 | bunzip2
+# bzip2 1.0.8 adds a long advice text and status 1 here
+~bzip2 -k b.txt && head -c 30 b.txt.bz2 > t.bz2 && bzip2 -d t.bz2; echo rc=$?
+bzip2 link; echo rc=$?
+bzip2 -f a.txt; echo rc=$?

@@ -259,7 +259,8 @@ function M.install(P)
     if code == "c" then return P.bytes(raw:sub(pos, pos)) end
     if code == "?" then return raw:byte(pos) ~= 0 end
     local n = string.unpack(formats[code], raw, pos)
-    if code == "e" then return unpack_f16(n) end
+    if code == "e" then n = unpack_f16(n) end
+    if n ~= n then return P.read_float(n) end
     if n < 0 and code:match("^[QLNP]$") then return P.ints.add(P.ints.shift(1, 64, true), n) end
     return n
   end
@@ -365,7 +366,7 @@ function M.install(P)
         and P.special_raw(value, "__float__") == nil then fail("TypeError") end
       local x = P.call(B.float, {value}, {})
       if code == "e" then return string.pack("H", pack_f16(x)) end
-      return string.pack(formats[code], x)
+      return string.pack(formats[code], P.write_float(x))
     end
     local n, I = P.wide_index(value), P.ints
     local signed = code:match("^%l$") ~= nil

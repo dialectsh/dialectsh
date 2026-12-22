@@ -69,27 +69,66 @@ function M.init(P, G)
     return N
   end)
   bindMethod("__len__",length)
-  bindMethod("__iter__",function(o)
-    local i=0
-    return P.iterator(function()
-      if not o or i>=length(o) then
-        o=nil
-        return nil
+  local iterator=P.class("arrayiterator",{},{
+    __iter__=P.native_method(function(a) return a[1] end),
+    __next__=P.native_method(function(a)
+      local it=a[1]
+      if not it.source or it.pos>=length(it.source) then
+        it.source=nil
+        P.fail("StopIteration")
       end
-      i=i+1
-      return read(o,i-1)
+      local x=read(it.source,it.pos)
+      it.pos=it.pos+1
+      return x
     end)
+  })
+  bindMethod("__iter__",function(o)
+    local it=P.instance(iterator)
+    it.source,it.pos=o,0
+    return it
   end)
+  ns.fromfile=P.native_method(function(a,k)
+    if #a~=3 or #k>0 then P.fail("TypeError") end
+    local o,n=a[1],P.index(a[3])
+    if n<0 or n>math.maxinteger//o.width then P.fail("ValueError","negative count") end
+    local size=n*o.width
+    local data=P.payload(H.method(a[2],"read",size))
+    if P.kind(data)~="bytes" then P.fail("TypeError","read() didn't return bytes") end
+    frombytes(o,data)
+    if #data.raw~=size then P.fail("EOFError","read() didn't return enough bytes") end
+    return N
+  end)
+  bindMethod("tofile",function(o,file)
+    local raw=o.storage.raw
+    for i=1,#raw,65536 do H.method(file,"write",P.bytes(raw:sub(i,i+65535))) end
+    return N
+  end)
+  bindMethod("clear",function(o) return replace(o,"") end)
   bindMethod("frombytes",frombytes)
   bindMethod("tobytes",function(o) return P.bytes(o.storage.raw) end)
   bindMethod("append",function(o,x) return add(o,o.field.write(x)) end)
   bindMethod("extend",function(o,v)
-    if array(v) then same(o,v) end
-    return extend(o,v)
-  end)
-  bindMethod("fromlist",function(o,v)
-    if P.kind(P.payload(v))~="list" then P.fail("TypeError","arg must be list") end
-    return extend(o,v)
+    if array(v) then return add(o,same(o,v)) end
+    if P.kind(v)=="list" or P.kind(v)=="tuple" then
+      local plain=true
+      for i=1,v.n do
+        if type(v.data[i])=="table" then
+          plain=false
+          break
+        end
+      end
+      if plain then
+        local parts={}
+        local ok,err=pcall(function()
+          for i=1,v.n do parts[i]=o.field.write(v.data[i]) end
+        end)
+        add(o,table.concat(parts))
+        if not ok then error(err,0) end
+        return N
+      end
+    end
+    for x in P.iter(v) do add(o,o.field.write(x)) end
+    return N
   end)
   bindMethod("fromunicode",function(o,v)
     if o.field~=unicode or type(v)~="string" then P.fail("ValueError") end
@@ -102,6 +141,35 @@ function M.init(P, G)
   end
   local function list(o) return P.list(values(o)) end
   bindMethod("tolist",list)
+  -- Pickle machine format codes. Multibyte formats come in little/big endian pairs.
+  local formats={B=0,b=1,H=2,h=4,I=6,i=8,L=10,l=12,Q=10,q=12,f=14,d=16,u=20,w=20}
+  local integers={[0]="B","b","H","H","h","h","I","I","i","i","Q","Q","q","q"}
+  G._array_reconstructor=P.native(function(a,k)
+    if #a~=4 or #k>0 then P.fail("TypeError") end
+    local target,c,fmt,data=a[1],a[2],P.index(a[3]),P.payload(a[4])
+    if not P.issubclass(target,cls) or P.kind(data)~="bytes" then P.fail("TypeError") end
+    if type(c)~="string" or utf8.len(c)~=1 then P.fail("TypeError") end
+    if not formats[c] then P.fail("ValueError","second argument must be a valid type code") end
+    if fmt<0 or fmt>21 then P.fail("ValueError","third argument must be a valid machine format code.") end
+    if formats[c]==fmt then return H.call(target,c,data) end
+    local big=fmt%2==1
+    if fmt>=18 then
+      local codec=(fmt<20 and "utf-16-" or "utf-32-")..(big and "be" or "le")
+      return H.call(target,c,P.codec.decode(data.raw,codec,"strict"))
+    end
+    local code=integers[fmt] or (fmt<16 and "f" or "d")
+    local f=field(code,true,big and ">" or "<")
+    if #data.raw%f.width~=0 then P.fail("ValueError","bytes length not a multiple of item size") end
+    local items={}
+    for i=1,#data.raw,f.width do items[#items+1]=f.read(data.raw,i) end
+    return H.call(target,integers[fmt] or c,P.list(items))
+  end)
+  bindMethod("__reduce_ex__",function(o,protocol)
+    local state=o.cls~=cls and H.instance_state(o) or N
+    if P.index(protocol)<3 then return P.tuple({o.cls,P.tuple({o.code,list(o)}),state}) end
+    local args=P.tuple({o.cls,o.code,formats[o.code],P.bytes(o.storage.raw)})
+    return P.tuple({G._array_reconstructor,args,state})
+  end)
   bindMethod("tounicode",function(o)
     if o.field~=unicode then P.fail("ValueError") end
     return table.concat(values(o))
@@ -127,6 +195,39 @@ function M.init(P, G)
     local raw=o.storage.raw
     return replace(o,raw:sub(1,lo*o.width)..s..raw:sub(math.max(lo,hi)*o.width+1))
   end
+  bindMethod("fromlist",function(o,v)
+    v=P.payload(v)
+    if P.kind(v)~="list" then P.fail("TypeError","arg must be list") end
+    local start,n=length(o),v.n
+    if n==0 then return N end
+    -- Reserve the whole slice before invoking conversions. A callback can
+    -- mutate either object or export a view that prevents rollback.
+    add(o,string.rep("\0",n*o.width))
+    local ok,err=pcall(function()
+      local parts={}
+      local function flush(pos)
+        if #parts==0 then return end
+        splice(o,pos-#parts,pos,table.concat(parts))
+        parts={}
+      end
+      for i=1,n do
+        local item=v.data[i]
+        if type(item)=="table" then flush(start+i-1) end
+        local packed=o.field.write(item)
+        if length(o)<start+i then P.fail("IndexError","array assignment index out of range") end
+        parts[#parts+1]=packed
+        if v.n~=n then P.fail("RuntimeError","list changed size during iteration") end
+      end
+      flush(start+n)
+    end)
+    if not ok then
+      local size=start*o.width
+      local raw=o.storage.raw
+      replace(o,raw:sub(1,size)..string.rep("\0",math.max(0,size-#raw)))
+      error(err,0)
+    end
+    return N
+  end)
   local function assign(o,k,v)
     if P.kind(k)~="slice" then
       local pos=P.position(o,k,"array assignment index out of range")
@@ -159,7 +260,13 @@ function M.init(P, G)
   for key,op in pairs({eq="Eq",ne="NotEq",lt="Lt",le="LtE",gt="Gt",ge="GtE"}) do
     bindMethod("__"..key.."__",function(o,v)
       if not array(v) then return P.notimpl end
-      return P.compare(op,list(o),list(v))
+      local n,m=length(o),length(v)
+      if n~=m and (op=="Eq" or op=="NotEq") then return op=="NotEq" end
+      for i=0,math.min(n,m)-1 do
+        local x,y=read(o,i),read(v,i)
+        if not P.truth(P.eq(x,y)) then return P.compare(op,x,y) end
+      end
+      return P.compare(op,n,m)
     end)
   end
   bindMethod("insert",function(o,k,x)
@@ -175,9 +282,35 @@ function M.init(P, G)
     splice(o,i-1,i,"")
     return x
   end)
-  bindMethod("count",function(o,x) return H.method(list(o),"count",x) end)
-  bindMethod("index",function(o,...) return H.method(list(o),"index",...) end)
-  bindMethod("remove",function(o,x) return assign(o,H.method(list(o),"index",x)) end)
+  -- Equality can mutate the array. Read each item only when reached.
+  local function search(o,x,mode,start,stop)
+    local i=start~=nil and P.clip_index(P.wide_index(start)) or 0
+    local last=stop~=nil and P.clip_index(P.wide_index(stop)) or math.maxinteger
+    if i<0 then i=math.max(0,i+length(o)) end
+    if last<0 then last=last+length(o) end
+    local count=0
+    while i<last and i<length(o) do
+      if P.truth(P.eq(read(o,i),x)) then
+        if mode=="__contains__" then return true end
+        if mode=="index" then return i end
+        if mode=="remove" then
+          if i<length(o) then splice(o,i,i+1,"") end
+          return N
+        end
+        count=count+1
+      end
+      i=i+1
+    end
+    if mode=="count" then return count end
+    if mode=="__contains__" then return false end
+    P.fail("ValueError","array."..mode.."(x): x not in array")
+  end
+  for _,mode in ipairs({"index","count","remove","__contains__"}) do
+    bindMethod(mode,function(o,x,start,stop,...)
+      if x==nil or (mode~="index" and start~=nil) or select("#",...)>0 then P.fail("TypeError") end
+      return search(o,x,mode,start,stop)
+    end)
+  end
   for _,name in ipairs({"reverse","byteswap"}) do
     bindMethod(name,function(o)
       local t={}

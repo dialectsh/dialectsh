@@ -9,10 +9,7 @@
 // extensions are compiled out. Files: the VFS "dsh" opens every file through the Lua function set by hook(fn) (the
 // runtime's open, so a policy sees it), in the strand's own descriptor table, with open-file-description locks: no
 // process-wide inode table, and two connections of one process exclude each other as two processes would. No shared
-// memory: WAL needs exclusive locking mode. Untrusted: the open hook also gives a write limit, and the bytes that make
-// a file (database or journal) longer count against the library write budget (spec/16 §1, dfs_budget in core/mod_fs.c);
-// past it the write fails as on a full disk (SQLITE_FULL). Pages written over in place are not counted: a rollback
-// writes only those, so it never fails for the budget. Ctrl-C: a progress handler and the busy handler stop at the
+// memory: WAL needs exclusive locking mode. Ctrl-C: a progress handler and the busy handler stop at the
 // strand's pending signal (vp_pending_sig).
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
@@ -34,20 +31,17 @@
 int vp_pending_sig(void), vp_restricted(void);
 void vp_checkint(lua_State *L);
 void vp_fdgone(int fd);
-int dfs_budget(long long n, long long lim, long long *used);
 
 #define HOOK "dsql.hook"
 
 // the VFS ---------------------------------------------------------------------------------
 static _Thread_local lua_State *curL;   // the Lua state of the strand that calls SQLite now
 static _Thread_local char lasterr[256]; // why the last open failed, for the message
-static _Thread_local char fullerr[256]; // why the last write was refused (the write budget), for the message
 static _Thread_local char autherr[256]; // why the authorizer refused a pragma, for the message
 typedef struct {
   sqlite3_file base;
   int fd, lock;
-  long long lim;
-} File; // lim: the write budget's limit, < 0 none
+} File;
 #define PENDING 0x40000000LL
 #define RESERVED (PENDING + 1)
 #define SHARED_FIRST (PENDING + 2)
@@ -100,16 +94,6 @@ static int f_write(sqlite3_file *f, const void *b, int n, sqlite3_int64 off) {
   File *p = (File *)f;
   const char *c = b;
   int put = 0;
-  long long used;
-  struct stat s;
-  if (p->lim >= 0 && fstat(p->fd, &s))
-    return SQLITE_IOERR_WRITE;
-  if (p->lim >= 0 && off + n > s.st_size && !dfs_budget(off + n - s.st_size, p->lim, &used)) {
-    snprintf(fullerr, sizeof fullerr,
-             "the library write budget of %lld bytes is used up (%lld written so far; R.limits.write in the policy)",
-             p->lim, used);
-    return SQLITE_FULL;
-  }
   while (put < n) {
     ssize_t r = pwrite(p->fd, c + put, n - put, off + put);
     if (r < 0) {
@@ -225,7 +209,6 @@ static int v_open(sqlite3_vfs *v, sqlite3_filename name, sqlite3_file *f, int fl
   p->base.pMethods = NULL;
   p->fd = -1;
   p->lock = 0;
-  p->lim = -1;
   lua_State *L = curL;
   if (!name || !L) {
     snprintf(lasterr, sizeof lasterr, "%s", !name ? "no temporary files" : "not opened from dsh");
@@ -273,8 +256,6 @@ static int v_open(sqlite3_vfs *v, sqlite3_filename name, sqlite3_file *f, int fl
     return SQLITE_CANTOPEN;
   }
   p->fd = (int)lua_tointeger(L, -2);
-  if (lua_isinteger(L, -1))
-    p->lim = (long long)lua_tointeger(L, -1);
   lua_settop(L, top);
   p->base.pMethods = &IO;
   lasterr[0] = 0;
@@ -368,7 +349,7 @@ static void reg(void) {
 
 // memory -----------------------------------------------------------------------------------
 // Untrusted or under a policy, all the memory SQLite takes (pages, sorters, transient indices, statements) is charged
-// to an account of the process, the scope of the write budget (dfs_budget): 256 MiB unless the policy sets
+// to an account of the process: 256 MiB unless the policy sets
 // R.limits.sqlmemory (spec/16 §6.7). Past it a block is refused and the call fails with SQLITE_NOMEM, which the message
 // names. Each block has a 16-byte header, its account and its size, so a free on any thread credits the account it was
 // charged to. The account lies inside the run account (R.limits.memory, core/acct.h): a block is charged to both, and
@@ -376,7 +357,7 @@ static void reg(void) {
 // curL is; with none (trusted code, SQLite's own start) nothing is charged.
 static Acct sqacct = {0, 256LL << 20, &acct_run, "R.limits.sqlmemory"};
 static _Thread_local Acct *curA;
-static _Thread_local Acct *memhit; // the account that refused a block since the call began (cleared as fullerr is)
+static _Thread_local Acct *memhit; // the account that refused a block since the call began (cleared as lasterr is)
 static void *m_malloc(int n) {
   Acct *a = curA;
   acct_hit = NULL;
@@ -412,7 +393,7 @@ static void m_shutdown(void *u) {
 static const sqlite3_mem_methods MEM = {m_malloc, m_free, m_realloc, m_size, m_roundup, m_init, m_shutdown, NULL};
 
 // connections ------------------------------------------------------------------------------
-// Untrusted or under a policy, SQLite's memory stays within the 256 MiB a level-3 script has: an in-memory main
+// Untrusted or under a policy, SQLite's memory stays within 256 MiB: an in-memory main
 // database up to MAINPG pages and the temporary one (temp tables, always in memory here) up to TEMPPG, of 4096 bytes,
 // so the two together hold 256 MiB; the rows one exec gathers up to ROWMAX bytes (spec/16 §6.7). The memory account
 // above bounds all of it together, transient memory of a query too; the page caps stay for their clearer message.
@@ -642,11 +623,10 @@ static void pushwhy(lua_State *L, sqlite3 *db) {
     return;
   } // whatever the code: the refusal is why it failed
   const char *m = lasterr[0] && rc == SQLITE_CANTOPEN ? lasterr
-                  : fullerr[0] && rc == SQLITE_FULL   ? fullerr
                   : autherr[0] && rc == SQLITE_AUTH   ? autherr
                                                       : sqlite3_errmsg(db);
   // restricted, a full database not on disk is an in-memory one at its size (MAINPG, TEMPPG)
-  if (rc == SQLITE_FULL && !fullerr[0] && vp_restricted())
+  if (rc == SQLITE_FULL && vp_restricted())
     lua_pushfstring(
         L,
         "%s (untrusted code or code under a policy has an in-memory database of %d MiB and temporary tables of %d MiB)",
@@ -676,7 +656,7 @@ void dsq_enter(lua_State *L, Db *d, DsqSave *s) {
   curL = L;
   curA = d->a;
   memhit = NULL;
-  lasterr[0] = fullerr[0] = autherr[0] = 0;
+  lasterr[0] = autherr[0] = 0;
 }
 void dsq_leave(Db *d, DsqSave *s) {
   d->runL = s->L;
@@ -871,7 +851,6 @@ static int exec_(lua_State *L, int stream) {
   lua_State *sv = curL;
   curL = L;
   lasterr[0] = 0;
-  fullerr[0] = 0;
   autherr[0] = 0;
   while (z < end) {
     sqlite3_stmt *st = NULL;
@@ -993,7 +972,7 @@ static int exec_(lua_State *L, int stream) {
   return 3;
 }
 // the account is current for the whole call; a Lua error out of it leaves it set, which the next call replaces
-// exec_ runs under a protected call: a Lua error out of it (a bad parameter, a signal, memory at level 3) finalizes
+// exec_ runs under a protected call: a Lua error out of it (a bad parameter, a signal) finalizes
 // the statement and puts the Lua state and the account back before it goes on
 static int execbody(lua_State *L) {
   return exec_(L, (int)lua_tointeger(L, lua_upvalueindex(1)));
@@ -1082,7 +1061,6 @@ static int stepbody(lua_State *L) {
   memhit = NULL;
   lua_State *sv = curL;
   curL = L;
-  fullerr[0] = 0;
   autherr[0] = 0;
   int rc = sqlite3_step(c->st);
   curL = sv;
@@ -1233,7 +1211,6 @@ static int runbody(lua_State *L) {
   memhit = NULL;
   lua_State *sv = curL;
   curL = L;
-  fullerr[0] = 0;
   autherr[0] = 0;
   sqlite3 *db = sqlite3_db_handle(c->st);
   int rc = SQLITE_OK;

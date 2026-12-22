@@ -4,7 +4,7 @@
  *
  * See http://opengroup.org/onlinepubs/9699919799/utilities/wc.html
 
-USE_WC(NEWTOY(wc, "Lcmwl", TOYFLAG_USR|TOYFLAG_BIN))
+USE_WC(NEWTOY(wc, "\376(files0-from):\377(total):L(max-line-length)c(bytes)m(chars)w(words)l(lines)", TOYFLAG_USR|TOYFLAG_BIN|TOYFLAG_GNUOPTS))
 
 config WC
   bool "wc"
@@ -29,7 +29,9 @@ config WC
 #include "toys.h"
 
 GLOBALS(
+  char *total, *files0;
   unsigned long totals[5];
+  int width;
 )
 
 static void show_lengths(unsigned long *lengths, char *name)
@@ -43,19 +45,45 @@ static void show_lengths(unsigned long *lengths, char *name)
   // And, yes, folks have test scripts that rely on all this nonsense :-(
   // Note: sufficiently modern versions of coreutils wc will use the smallest
   // column width necessary to have all columns be equal width rather than 0.
-  if (!(!toys.optc && !(toys.optflags & (toys.optflags-1))) && toys.optc!=1)
-    space = 7;
+  // dialectsh: GNU's width, from the sizes of the inputs (wc_main)
+  space = TT.width;
 
   for (i = 0; i<ARRAY_LEN(TT.totals); i++) {
-    if (toys.optflags&(1<<i)) {
+    if (toys.optflags&(1<<i) && !(TT.total && !strcmp(TT.total, "only"))) {
       printf(" %*ld"+first, space, lengths[i]);
       first = 0;
     }
     if (i==4) TT.totals[i] = maxof(TT.totals[i], lengths[i]);
     else TT.totals[i] += lengths[i];
   }
-  if (*toys.optargs) printf(" %s", name);
-  xputc('\n');
+  if (*toys.optargs && !(TT.total && !strcmp(TT.total, "only"))) printf(" %s", name);
+  if (!(TT.total && !strcmp(TT.total, "only"))) xputc('\n');
+}
+
+// dialectsh: GNU's column width. One count of one input: none. Otherwise the
+// digits of the inputs' total size, at least 7 when one is not a regular
+// file (a pipe, a directory, a terminal).
+static int wc_width(char **names)
+{
+  struct stat st;
+  long long size = 0;
+  int min = 1, w = 1, n = 0, counts = 0, i;
+
+  for (i = 0; i<5; i++) if (toys.optflags&(1<<i)) counts++;
+  for (; names && *names; names++, n++) {
+    if (strcmp(*names, "-") ? stat(*names, &st) : fstat(0, &st)) continue;
+    if (S_ISREG(st.st_mode)) size += st.st_size;
+    else min = 7;
+  }
+  if (!names || !n) {
+    n = 1;
+    if (fstat(0, &st) || !S_ISREG(st.st_mode)) min = 7;
+    else size = st.st_size;
+  }
+  if (n == 1 && counts == 1) return 0;
+  for (; size>9; size /= 10) w++;
+
+  return w>min ? w : min;
 }
 
 static void do_wc(int fd, char *name)
@@ -119,9 +147,12 @@ static void do_wc(int fd, char *name)
             line = 0;
           }
 
-          space = iswspace(wchar);
+          // (dialectsh: the no-break spaces part words too, as coreutils)
+          space = iswspace(wchar) || ((wchar==0xa0 || wchar==0x2007
+            || wchar==0x202f) && !getenv("POSIXLY_CORRECT"));
         }
-      } else space = isspace(toybuf[pos]);
+      } else space = isspace(toybuf[pos])
+        || ((unsigned char)toybuf[pos]==0xa0 && !getenv("POSIXLY_CORRECT"));
 
 word:
       if (space) word=0;
@@ -142,7 +173,43 @@ show:
 
 void wc_main(void)
 {
-  if (!toys.optflags) toys.optflags = FLAG_l|FLAG_w|FLAG_c;
+  char **names = toys.optargs, *list = 0, *how;
+
+  if (!(toys.optflags&(FLAG_L|FLAG_c|FLAG_m|FLAG_w|FLAG_l)))
+    toys.optflags |= FLAG_l|FLAG_w|FLAG_c;
+  // --files0-from=F: the names, NUL-ended, from F ("-": standard input)
+  if (TT.files0) {
+    int fd = strcmp(TT.files0, "-") ? xopenro(TT.files0) : 0, n = 0;
+    off_t len = 0;
+    char *s;
+
+    if (toys.optc) help_exit("extra operand '%s'", *toys.optargs);
+    // (dialectsh: a directory there, or a failed read, is an error, in GNU's
+    // words; it crashed)
+    if (!(list = readfd(fd, 0, &len))) perror_exit("%s: read error", TT.files0);
+    if (fd) close(fd);
+    names = xzalloc((len+2)*sizeof(char *));
+    for (s = list; s < list+len; s += strlen(s)+1) names[n++] = s;
+    toys.optargs = names;
+    toys.optc = n;
+  }
+  how = TT.total ? TT.total : "auto";
+  if (strcmp(how, "auto") && strcmp(how, "always") && strcmp(how, "only")
+      && strcmp(how, "never"))
+    help_exit("invalid argument '%s' for '--total'", how);
+  TT.width = !strcmp(how, "only") ? 0 : wc_width(toys.optc ? names : 0);
   loopfiles(toys.optargs, do_wc);
-  if (toys.optc>1) show_lengths(TT.totals, "total");
+  if (!strcmp(how, "only")) {
+    int i, first = 1;
+
+    TT.total = 0;
+    for (i = 0; i<5; i++) if (toys.optflags&(1<<i)) {
+      printf(" %ld"+first, TT.totals[i]);
+      first = 0;
+    }
+    xputc('\n');
+  } else if ((toys.optc>1 && strcmp(how, "never")) || !strcmp(how, "always")) {
+    TT.total = 0;
+    show_lengths(TT.totals, "total");
+  }
 }

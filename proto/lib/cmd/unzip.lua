@@ -147,7 +147,7 @@ return {accepts=function(a) return parse(a)~=nil end,
     local function mkdirp(p) if made[p] or p=="" or p=="." then return true end
       local ok=dfs.stat(p) if ok then made[p]=true return true end
       local parent=p:match("^(.*)/[^/]+/?$") if parent and parent~="" then mkdirp(parent) end
-      local r,e=dfs.mkdir(p,511) made[p]=true return r end
+      local h <close> = dfs.hold(p,false) made[p]=true return h and h:mkdir(511,true) end
     if dir and not o.t and not o.p then
       local st=dfs.stat(dir)
       if st and st.type~="d" then
@@ -224,6 +224,8 @@ return {accepts=function(a) return parse(a)~=nil end,
           if e.mode then dfs.chmod(d,(e.mode&511)&~umask|192) end
           goto cont end
         local par=target:match("^(.*)/[^/]+$") if par then mkdirp(par) end
+        -- (the hold of a file that is replaced is the one the new file is made through)
+        local kept <close> = setmetatable({},{__close=function(t) if t.h then t.h:close() end end})
         local ex=dfs.stat(target,true)
         if ex then
           if o.n or skipall then goto cont end
@@ -275,19 +277,14 @@ return {accepts=function(a) return parse(a)~=nil end,
           end
           if ex then
             if ex.type=="d" then err(string.format("error:  cannot create %s\n        Is a directory\n",vis(target))) status=1 goto cont end
-            if vp.askreplace then
-              local ok,ae=vp.askreplace(target)
-              if not ok then
-                err(string.format("error:  cannot create %s\n        %s\n",vis(target),tostring(ae))) status=1
-                goto cont
-              end
-            end
-            if not is_link then
-              local ok,ue=dgz.unlink(target)
-              if not ok then
-                err(string.format("error:  cannot create %s\n        %s\n",vis(target),tostring(ue))) status=1
-                goto cont
-              end
+            -- (a link is asked about now and replaced at the end)
+            local ue
+            kept.h,ue=dfs.hold(target,false)
+            local ok=kept.h
+            if ok and is_link then ok,ue=ok:claim() elseif ok then ok,ue=ok:renew() end
+            if not ok then
+              err(string.format("error:  cannot create %s\n        %s\n",vis(target),tostring(ue))) status=1
+              goto cont
             end
           end
         end
@@ -298,7 +295,13 @@ return {accepts=function(a) return parse(a)~=nil end,
           end
           goto cont
         end
-        local fd,oe=vp.open(target,"x")
+        local h,oe=kept.h
+        if not h then
+          h,oe=dfs.hold(target,false)
+          kept.h=h
+        end
+        local fd
+        if h then fd,oe=h:open("wx",438) end
         if not fd then
           err(string.format("error:  cannot create %s\n        %s\n",vis(target),tostring(oe))) status=1
           goto cont
@@ -311,10 +314,10 @@ return {accepts=function(a) return parse(a)~=nil end,
             break
           end pos=pos+(1<<20)
         end
-        vp.close(fd)
         if q==0 then w(string.format("%s: %-22s  \n",e.method==0 and " extracting" or "  inflating",vis(target))) end
-        if e.mode then dfs.chmod(target,(e.mode&511)&~umask) end
-        dfs.utime(target,e.mtime or Z.dos2time(e.date,e.time))
+        if e.mode then dfs.fchmod(fd,(e.mode&511)&~umask) end
+        vp.close(fd)
+        h:utime(math.floor(e.mtime or Z.dos2time(e.date,e.time)))
       end
       ::cont::
       if #out>8192 then flush() end
@@ -324,7 +327,11 @@ return {accepts=function(a) return parse(a)~=nil end,
       for _,l in ipairs(links) do local through=throughlink(l[3],#l[3]-1) local st=not through and dfs.stat(l[1],true)
         if through then linkwarn(l[4],through)
         elseif st and st.type=="d" then err(string.format("error:  cannot create %s\n        Is a directory\n",vis(l[1]))) status=1
-        else if st then dgz.unlink(l[1]) end local ok,se=dfs.symlink(l[2],l[1])
+        else
+          local h <close>,se=dfs.hold(l[1],false)
+          local ok=h
+          if ok and st then ok,se=h:unlink() end
+          if ok then ok,se=h:symlink(l[2]) end
           if not ok then
             err(string.format("error:  cannot create %s\n        %s\n",vis(l[1]),tostring(se))) status=1
           elseif q==0 then

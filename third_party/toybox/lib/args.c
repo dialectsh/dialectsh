@@ -139,6 +139,26 @@ static void forget_arg(struct opts *opt)
   }
 }
 
+// dialectsh: a missing or extra operand in GNU's words, with its pointer to --help (GNU coreutils status 1)
+static void operand_exit(int maxargs)
+{
+  char *name = toys.which->name, *last = toys.optc ? toys.optargs[toys.optc-1] : 0;
+  int files = !strcmp(name, "cp") || !strcmp(name, "mv") || !strcmp(name, "install") || !strcmp(name, "ln");
+
+  if (toys.optc > maxargs && !strcmp(name, "mktemp"))
+    fprintf(stderr, "%s: too many templates\n", name);
+  else if (toys.optc > maxargs)
+    fprintf(stderr, "%s: extra operand '%s'\n", name, toys.optargs[maxargs]);
+  else if (files && last)
+    fprintf(stderr, "%s: missing destination file operand after '%s'\n", name, last);
+  else if (files || !strcmp(name, "touch")) fprintf(stderr, "%s: missing file operand\n", name);
+  else if (last) fprintf(stderr, "%s: missing operand after '%s'\n", name, last);
+  else fprintf(stderr, "%s: missing operand\n", name);
+  fprintf(stderr, "Try '%s --help' for more information.\n", name);
+  toys.exitval = (toys.which->flags>>24) ? : 1;
+  xexit();
+}
+
 // Use getoptflagstate to parse one command line option from argv
 // Sets flags, saves/clears opt->arg, advances gof->arg/gof->argc as necessary
 static void gotflag(struct getoptflagstate *gof, struct opts *opt, int longopt)
@@ -157,6 +177,15 @@ static void gotflag(struct getoptflagstate *gof, struct opts *opt, int longopt)
       if (longopt) fprintf(stderr, "%s: unrecognized option '--%s'\n", name,
         gof->arg);
       else fprintf(stderr, "%s: invalid option -- '%c'\n", name, *gof->arg);
+      // GNU rm points at a file whose name only looks like an option
+      if (!strcmp(name, "rm")) {
+        struct stat st;
+        char **a;
+
+        for (a = toys.argv+1; *a; a++)
+          if (**a=='-' && (*a)[1] && strcmp(*a, "--") && !lstat(*a, &st))
+            fprintf(stderr, "Try '%s ./%s' to remove the file '%s'.\n", name, *a, *a);
+      }
       fprintf(stderr, "Try '%s --help' for more information.\n", name);
       toys.exitval = (toys.which->flags>>24) ? : 1;
       xexit();
@@ -409,7 +438,7 @@ void get_optflags(void)
   struct getoptflagstate gof;
   struct opts *catch;
   unsigned long long saveflags;
-  char *letters[]={"s",""}, *ss;
+  char *ss;
 
   // Option parsing is a two stage process: parse the option string into
   // a struct opts list, then use that list to process argv[];
@@ -452,8 +481,15 @@ void get_optflags(void)
           continue;
         }
 
+        // (dialectsh: --help and --version, unless the applet has an option of that very name: sort's
+        // --version-sort does not make --version an abbreviation)
+        if (!strcmp(gof.arg, "help") || !strcmp(gof.arg, "version")) {
+          for (lo = gof.longopts; lo; lo = lo->next)
+            if (lo->len == strlen(gof.arg) && !strncmp(gof.arg, lo->str, lo->len)) break;
+          if (!lo) check_help(toys.argv+gof.argc);
+        }
+
         // unambiguously match the start of a known --longopt?
-        check_help(toys.argv+gof.argc);
         for (lo = gof.longopts; lo; lo = lo->next) {
           for (ii = 0; ii<lo->len; ii++) if (gof.arg[ii] != lo->str[ii]) break;
 
@@ -534,11 +570,7 @@ notflag:
   }
 
   // Sanity check
-  if (toys.optc<gof.minargs)
-    help_exit("Need%s %d argument%s", letters[!!(gof.minargs-1)],
-      gof.minargs, letters[!(gof.minargs-1)]);
-  if (toys.optc>gof.maxargs)
-    help_exit("Max %d argument%s", gof.maxargs, letters[!(gof.maxargs-1)]);
+  if (toys.optc<gof.minargs || toys.optc>gof.maxargs) operand_exit(gof.maxargs);
   if (gof.requires && !(gof.requires & toys.optflags)) {
     struct opts *req;
     char needs[32], *s = needs;

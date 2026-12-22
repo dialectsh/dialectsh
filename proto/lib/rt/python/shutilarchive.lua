@@ -25,6 +25,7 @@ return function(P,G,check)
     local formats={
       tar={ext={".tar"},text="uncompressed tar file"},
       gztar={ext={".tar.gz",".tgz"},text="gzip'ed tar-file"},
+      bztar={ext={".tar.bz2",".tbz2"},text="bzip2'ed tar-file"},
       zip={ext={".zip"},text="ZIP file"}
     }
     local prefix=read and "unpack" or "archive"
@@ -123,7 +124,7 @@ return function(P,G,check)
       H.method(z,"close")
       if not ok then error(err,0) end
     else
-      local t=H.method(P.import_module("tarfile",0),"open",dest,v.format=="tar" and "w" or "w:gz")
+      local t=H.method(P.import_module("tarfile",0),"open",dest,v.format=="tar" and "w" or v.format=="bztar" and "w:bz2" or "w:gz")
       local ok,err=pcall(H.method,t,"add",source,arc)
       H.method(t,"close")
       if not ok then error(err,0) end
@@ -160,14 +161,6 @@ return function(P,G,check)
       error(t,0)
     end
     local extract=P.attr(t,"extractall")
-    if zip or v.filter~=nil and v.filter~=N then return P.call(extract,{dir},opts) end
-    local warnings=P.import_module("warnings",0)
-    local context=H.method(warnings,"catch_warnings")
-    H.method(context,"__enter__")
-    local restore <close> = setmetatable({},{__close=function()
-      H.method(context,"__exit__",N,N,N)
-    end})
-    H.method(warnings,"simplefilter","ignore",P.builtins.DeprecationWarning,0,true)
     return P.call(extract,{dir},opts)
   end)
 end

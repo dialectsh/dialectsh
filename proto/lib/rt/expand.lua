@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: MIT
 -- rt/expand.lua: word expansion (fragments, fields, IFS splitting, globs), patterns, parameters ${...},
--- assignments, and arithmetic (text compiled to a closure, cached). lib/runtime.lua loads it at start, where this
+-- assignments and arithmetic dispatch (see sh_arith.lua). lib/runtime.lua loads it at start, where this
 -- code was, so every state has these R functions.
 local vp, R = vp, R
 local concat, tostring, type = table.concat, tostring, type
@@ -14,8 +14,29 @@ R.esc = esc
 local function zesc(s) return (s:gsub("[%*%?%[%]\\%(%)|@!%+%-%^:%.=~#<>]", "\\%0")) end
 local function besc(s) return (s:gsub("[%*%?%[%]\\%(%)|@!%+%-%^:%.=]", "\\%0")) end
 -- bash: extglob operators too; : . = (no [:class:], [.x.], [=x=] made of quoted text)
+-- Only source words introduce extended pathname patterns. Text from
+-- parameter splitting may still contain ordinary shell wildcards.
+function R.shext(S, p)
+  return S.dialect == "sh" and p:find("(", 1, true) and p:find("[*@+!?]%(")
+end
 local function unesc(s) return (s:gsub("\\(.)", "%1")) end
+-- In an unquoted Bash alternative with nonempty IFS, join $@ and
+-- ${array[@]} with spaces before splitting. Leave $* and quoted lists alone.
+function R.join_alt_lists(frags)
+  for i, f in ipairs(frags) do
+    if f[1] == 6 and not f[3] then
+      R.join_alt_lists(f[2])
+    elseif f[1] == 5 and not f[3] then
+      frags[i] = {2, concat(f[2], " ")}
+    end
+  end
+end
 local function flat(fr)
+  -- A lone expansion already owns its list. Only siblings need merging.
+  while #fr == 1 do
+    if fr[1][1] ~= 6 then return fr end
+    fr = fr[1][2]
+  end
   local nest
   for i = 1, #fr do
     if fr[i][1] == 6 then nest = true end
@@ -84,6 +105,18 @@ function R.pword(S, n, op, colon, w, q)
   if n == "@" then return {{q and 4 or 5, S.pos}} end
   return {{q and 3 or 2, v}}
 end
+-- R.pwstr(S, n, op, colon, w): R.str(S, R.pword(S, n, op, colon, w, q)) for op - or + and a name other than @ and *,
+-- without the lists (R.str of the word's list is the same with or without pword's leading empty quoted part)
+function R.pwstr(S, n, op, colon, w)
+  local v = R.get(S, n)
+  local null = v == nil or (colon and v == "")
+  if op == "-" then
+    if not null then return v end
+  elseif null then
+    return ""
+  end
+  return R.str(S, w(S))
+end
 -- bash: a word is a pattern when it has * or ?, an extglob group, or a [ with its closing ] (a lone [ is text:
 -- no failglob, no nullglob); \ quotes the next character
 function R.ispat(p, ext)
@@ -136,7 +169,38 @@ function R.shellglob(S, pat, flags)
   end
   return dirs
 end
-function R.fields(S, out, frags)
+local function declaration(a)
+  if a[1] ~= "command" and a[1] ~= "builtin" then return false end
+  local i = 1
+  while a[i] == "command" or a[i] == "builtin" do
+    i = i + 1
+    if a[i] == "--" then i = i + 1 end
+  end
+  return a[i] == "export" or a[i] == "readonly" or a[i] == "local" or a[i] == "typeset" or a[i] == "integer"
+end
+-- R.field1(S, out, kind, v): R.fields(S, out, {{kind, v}}) for one expansion of kind 1 or 2, without its tables
+-- where the value needs no splitting or globbing (as R.fields's first short cut decides)
+function R.field1(S, out, k, v)
+  local ifs = S.vars.IFS
+  if v ~= "" and not S.bash and (ifs == nil or ifs.v == " \t\n" or ifs.v == nil and not ifs.n)
+        and not v:find(k == 1 and "[%*%?%[]" or "[%s%*%?%[]") and not (k == 1 and S.dialect == "sh" and R.shext(S, v)) then
+    out[#out + 1] = v
+    return out
+  end
+  return R.fields(S, out, {{k, v}})
+end
+function R.fields(S, out, frags, assignment)
+  -- A computed prefix may resolve to command or builtin. Both pass
+  -- declaration semantics through to its arguments. A bare $cmd uses
+  -- normal field splitting even when its value is export or readonly.
+  if assignment and declaration(out) then
+    local text = R.str(S, frags)
+    if type(assignment) == "string" then
+      text = assignment .. "=" .. (R.get(S, assignment) or "") .. text:sub(#assignment + 3)
+    end
+    out[#out + 1] = text
+    return out
+  end
   local f1 = frags[1]
   if f1 and not frags[2] and f1[1] < 3 then
     local v = f1[2]
@@ -144,6 +208,7 @@ function R.fields(S, out, frags)
     if ifs and ifs.n and S.bash then ifs = {v = getv(S, "IFS")} end
     if v ~= "" and (f1[1] == 1 or ifs == nil or ifs.v == " \t\n" or ifs.v == nil)
           and not v:find(f1[1] == 1 and "[%*%?%[]" or "[%s%*%?%[]")
+          and not (f1[1] == 1 and S.dialect == "sh" and R.shext(S, v))
           and not (S.bash and S.shopt.extglob and v:find("[+@!]%(")) then
       out[#out + 1] = v
       return out
@@ -175,11 +240,17 @@ function R.fields(S, out, frags)
     if not present then return end
     local pat, plain, hasglob = {}, {}, false
     local ext = S.bash and S.shopt.extglob
+    local shext
+    if S.dialect == "sh" then
+      for _, f in ipairs(cur) do
+        if f[3] and R.shext(S, f[1]) then shext, ext = true, true break end
+      end
+    end
     for i = 1, #cur do
       local f = cur[i]
       plain[i] = f[1]
       if f[2] then
-        pat[i] = (S.bash and besc or esc)(f[1])
+        pat[i] = ((S.bash or shext) and besc or esc)(f[1])
       else
         pat[i] = f[1]
         if f[1]:find("[%*%?%[]") or (ext and f[1]:find("[+@!]%(")) then hasglob = true end
@@ -194,8 +265,12 @@ function R.fields(S, out, frags)
       -- (a GLOBIGNORE assignment set dotglob)
       local dot = sh and sh.dotglob and "." or nil
       local g
-      if sh and R.bx.needwalk(S, pt) then
-        g = R.bx.walkglob(S, pt, dot)
+      local charwild = S.dialect == "sh" and pt:find("[%?%[]") and R.bx.ismb(S)
+      -- A wildcard must not turn a hidden-file glob into a traversal of
+      -- the parent directory. Walk such components before visiting children.
+      local dotwild = S.dialect == "sh" and ("/" .. pt):find("/%.[^/]*[%*%?%[]")
+      if shext or charwild or dotwild or sh and R.bx.needwalk(S, pt) then
+        g = R.bx.walkglob(S, pt, dot, shext)
       else
         g = R.shellglob(S, pt, (dot or "") .. ((S.bash and not R.bx.ismb(S)) and "c" or ""))
       end
@@ -218,8 +293,8 @@ function R.fields(S, out, frags)
   local wsend = false
   -- (lastsawn: the last list element ended with a non-whitespace IFS character: the boundary after it is no more)
   local lastsawn = false
-  local function add(t, q)
-    cur[#cur + 1] = {t, q}
+  local function add(t, q, literal)
+    cur[#cur + 1] = {t, q, literal}
     if q or t ~= "" then
       present = true
       wsend = false
@@ -229,16 +304,19 @@ function R.fields(S, out, frags)
   -- lead: a list's words (unquoted $@, ${a[@]}); IFS whitespace that starts the word takes the separator after it
   -- into the same delimiter, where a string's would end an empty field (bash: " " and x with IFS=": " are one
   -- field, x; the string " :x" is two)
-  local function split(s, lead)
+  -- Zsh splits command output and SH_WORD_SPLIT parameters independently
+  -- of filename generation. A parameter may override GLOB_SUBST with ~.
+  local function split(s, lead, glob)
+    if S.zsh and glob == nil then glob = R.bx.Z.opt(S, "globsubst") end
     lastsawn = false
     local ifs = getv(S, "IFS")
     if ifs == nil then ifs = " \t\n" end
     if ifs == "" then
-      if s ~= "" then add(s, false) end
+      if s ~= "" then add(s, glob == false) end
       return
     end
     local ws, nws = {}, {}
-    local mbm = S.bash and R.bx.ismb(S)
+    local mbm = R.ifsmb(S, ifs)
     -- (bash: IFS whitespace is any space character, carriage return, vertical tab and form feed too)
     do
       local k = 1
@@ -282,7 +360,7 @@ function R.fields(S, out, frags)
         if ws[c] or nws[c] then break end
         i = i + #c
       end
-      if i > a then add(s:sub(a, i - 1), false) end
+      if i > a then add(s:sub(a, i - 1), glob == false) end
       if i <= n then
         local sawn = false
         while i <= n and isws(i) do
@@ -309,11 +387,11 @@ function R.fields(S, out, frags)
     local f = frags[i]
     local t, v = f[1], f[2]
     if t == 1 then
-      add(v, false)
+      add(v, false, true)
     elseif t == 3 then
       add(v, true)
     elseif t == 2 then
-      split(v)
+      split(v, false, f.glob)
     elseif t == 4 then
       for j = 1, #v do
         if j > 1 then
@@ -330,14 +408,14 @@ function R.fields(S, out, frags)
       -- Keep the separators across empty elements, including when IFS starts with whitespace: with " :",
       -- the list ":", "", ":" splits like ":  :" and yields two empty fields.
       if c1 and c1 ~= "" then
-        split(concat(v, c1), true)
+        split(concat(v, c1), true, f.glob)
       else
         for j = 1, #v do
           if j > 1 then
             flush()
             wsend = not lastsawn
           end
-          split(v[j], j == 1)
+          split(v[j], j == 1, f.glob)
         end
       end
     end
@@ -358,6 +436,9 @@ local function jl(S, f)
 end
 function R.str(S, frags)
   frags = flat(frags)
+  if #frags == 1 and frags[1][1] < 4 and type(frags[1][2]) == "string" then
+    return frags[1][2]
+  end
   local o = {}
   for i = 1, #frags do
     local f = frags[i]
@@ -388,9 +469,15 @@ function R.rep(S, frags)
 end
 -- (third result: whether any of it was quoted)
 function R.pat(S, frags, cs)
+  local f1 = frags[1]
+  -- (one unquoted part: the text as it is)
+  if not frags[2] and f1 and (f1[1] == 1 or f1[1] == 2) then
+    local v = f1[2]
+    return v, v ~= "" and v:match("^[#%%]") or nil, false
+  end
   frags = flat(frags)
   local o = {}
-  local e = S.zsh and zesc or S.bash and besc or esc
+  local e = S.zsh and zesc or (S.bash or S.dialect == "sh") and besc or esc
   local anc
   local hq = false
   for i = 1, #frags do
@@ -422,6 +509,9 @@ local function opsep(S, f)
 end
 function R.astr(S, frags)
   frags = flat(frags)
+  if #frags == 1 and frags[1][1] < 4 and type(frags[1][2]) == "string" then
+    return frags[1][2]
+  end
   local o = {}
   for i = 1, #frags do
     local f = frags[i]
@@ -436,13 +526,16 @@ end
 function R.pos(S) return S.pos end
 function R.tilde(S, u, arg)
   local get = S.bash and R.bx.scalar or R.get
-  if arg and S.opts.posix then return "~" .. u end
+  if arg and (S.opts.posix or S.zsh and not R.bx.Z.opt(S, "magicequalsubst")) then return "~" .. u end
   if u == "" then return get(S, "HOME") or (S.bash and vp.homedir()) or "~" end
   -- bash: HOME unset, the user's home from the password database
-  if S.bash and (u == "+" or u == "-") then return get(S, u == "+" and "PWD" or "OLDPWD") or "~" .. u end
-  -- bash: ~+ $PWD, ~- $OLDPWD
+  if (S.bash or S.dialect == "sh") and (u == "+" or u == "-") then
+    return get(S, u == "+" and "PWD" or "OLDPWD") or "~" .. u
+  end
   if S.bash and u:match("^[+-]?%d+$") then return R.bx.tildedir(S, u) or "~" .. u end
   -- bash: the directory stack
+  if S.zsh and u:sub(1, 1) == "[" then return R.need("zsh_prompt").resolve(S, u) end
+  if S.zdirs and S.zdirs[u] then return S.zdirs[u] end
   return vp.homedir(u) or "~" .. u
 end
 -- (bash, with no command left: each assignment traced as it is made)
@@ -454,26 +547,49 @@ function R.setall(S, l)
     R.set(S, l[i][1], v)
   end
 end
+local function restore_prefix(S, saved)
+  for n, v in pairs(saved) do S.vars[n] = v or nil end
+end
 function R.assigns(S, l)
+  -- A prefix binding only needs to be visible to later expansions.
+  -- With a single literal assignment the generated list is already complete.
+  if #l == 1 and type(l[1][2]) ~= "function" then return l end
   local sv, o = {}, {}
   for i = 1, #l do
     local n = l[i][1]
     local v = l[i][2]
-    if type(v) == "function" then v = v(S) end
+    if type(v) == "function" then
+      if i > 1 and S.dialect == "sh" then
+        -- A failed expansion can run an EXIT trap. It must see the
+        -- original bindings, even when the command never starts.
+        local ok, value = pcall(v, S)
+        if not ok then
+          restore_prefix(S, sv)
+          error(value, 0)
+        end
+        v = value
+      else
+        v = v(S)
+      end
+    end
     o[i] = {n, v}
-    if sv[n] == nil then sv[n] = S.vars[n] or false end
-    S.vars[n] = {v = v, x = true}
+    if i < #l then
+      if sv[n] == nil then sv[n] = S.vars[n] or false end
+      S.vars[n] = {v = v, x = true}
+    end
   end
-  for n, v in pairs(sv) do S.vars[n] = v or nil end
+  restore_prefix(S, sv)
   return o
 end
 -- ${n op word}: w is a thunk returning string/pattern. Returns string or nil->use word fragments
 function R.param(S, n, op, colon, w, size)
-  local v
-  if n == "@" or n == "*" then
-    v = R.get(S, n)
-  else
-    v = R.get(S, n)
+  local v = R.get(S, n)
+  if op == "+=" then
+    if S.vars[n] and S.vars[n].ibase then
+      local old = S.vars[n].ivalue or 0
+      return tostring(old + R.arith(S, w))
+    end
+    return (v or "") .. w
   end
   local null = v == nil or (colon and v == "")
   if op == "-" then
@@ -503,16 +619,67 @@ function R.param(S, n, op, colon, w, size)
   end
   if op == "replace" then return w(S, v) end
   if op == "slice" then return R.bx.slice(S, v, w(S), size) end
+  if op == "columns" then return R.need("sh_typeset").columns(S, v) end
   if op == "len" then
-    local loc = getv(S, "LC_ALL")
-    if not loc or loc == "" then loc = getv(S, "LC_CTYPE") end
-    if not loc or loc == "" then loc = getv(S, "LANG") end
-    if not loc or loc == "" or loc == "C" or loc == "POSIX" then return tostring(#v) end
+    if not v:find("[\128-\255]") or not R.bx.ismb(S) then return tostring(#v) end
     return tostring(utf8.len(v) or #v)
   end
-  return R.trimv(v, op, w(S))
+  return R.trimv(v, op, w(S), S)
 end
-function R.trimv(v, op, p)
+-- In a Korn trim expression an unquoted (a|b) is short for @(a|b).
+-- Keep ordinary parentheses and separators such as ${line#*|} literal.
+local function trim_groups(p)
+  if not p:find("(", 1, true) or not p:find("|", 1, true) then return p end
+  local groups, starts, i = {}, {}, 1
+  while i <= #p do
+    local ch = p:sub(i, i)
+    if ch == "\\" then
+      i = i+1
+    elseif ch == "[" then
+      i = p:find("]", i+1, true) or i
+    elseif ch == "(" then
+      groups[#groups+1] = {start=i}
+    elseif ch == "|" and #groups > 0 then
+      groups[#groups].alternatives = true
+    elseif ch == ")" and #groups > 0 then
+      local group = table.remove(groups)
+      local j = group.start
+      if group.alternatives and not (j > 1 and p:sub(j-1,j-1):find("[+*@!?]")) then
+        starts[j] = true
+      end
+    end
+    i = i+1
+  end
+  return (p:gsub("()%(", function(at) return starts[at] and "@(" or "(" end))
+end
+-- Both shell frontends can cut at a literal ASCII separator without
+-- enumerating candidate prefixes and suffixes, even in UTF-8 text.
+local function trimsep(v, op, sep, left)
+  local i
+  if op == "#" or op == "%%" then
+    i = v:find(sep, 1, true)
+  else
+    local rev = string.reverse(v):find(sep, 1, true)
+    if rev then i = #v + 1 - rev end
+  end
+  if not i then return v end
+  if left then return v:sub(i + 1) end
+  return v:sub(1, i - 1)
+end
+R.trimsep = trimsep
+
+function R.trimv(v, op, p, S)
+  if S and S.dialect == "sh" then
+    if #p == 2 then
+      local left = op == "#" or op == "##"
+      local sep = left and p:match("^%*(.)$") or not left and p:match("^(.)%*$")
+      if sep and not sep:find("[%*%?%[%(\\\128-\255]") then
+        return trimsep(v, op, sep, left)
+      end
+    end
+    p = trim_groups(p)
+    if S.opts.utf8 or R.shext(S, p) then return R.bx.trim(S, v, op, p) end
+  end
   if op == "#" then
     for i = 0, #v do
       if vp.fnmatch(p, v:sub(1, i)) then return v:sub(i + 1) end
@@ -538,260 +705,51 @@ function R.ptrim(S, n, op, w, q)
   local l = {}
   if #S.pos > 0 then
     local p = w(S)
-    for i = 1, #S.pos do l[i] = R.trimv(S.pos[i], op, p) end
+    for i = 1, #S.pos do l[i] = R.trimv(S.pos[i], op, p, S) end
   end
   if n == "@" then return {q and 4 or 5, l} end
   if q then return {3, concat(l, R.ifs1(S, getv(S, "IFS")))} end
   return {5, l, true}
 end
-function R.case(S, w, p) return vp.fnmatch(p, w) end
+function R.case(S, w, p)
+  if R.shext(S, p) then return R.bx.patmatch(S, p, w, true) end
+  -- Keep sh's byte-oriented character classes for ASCII patterns.
+  local charwild = p:find("?", 1, true) or p:find("%[[^%]]*[\128-\255]")
+  if S.dialect == "sh" and charwild and w:find("[\128-\255]") then
+    return R.bx.patmatch(S, p, w)
+  end
+  return vp.fnmatch(p, w)
+end
 
 -- arithmetic: text -> closure, cached -------------------------------------
-local acache, acount = {}, 0
-local evaluate
-local function acompile(src)
-  local i = 1
-  local function ws() i = src:find("[^ \t\n]", i) or #src + 1 end
-  local function peek(s)
-    ws()
-    return src:sub(i, i + #s - 1) == s
+-- Shell literals of the form base#digits. Above base 36, case matters.
+function R.basedint(base, digits)
+  local alphabet = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ@_"
+  if base <= 36 then digits = digits:lower() end
+  local value = 0
+  for i = 1, #digits do
+    local c = digits:sub(i, i)
+    if c == "#" then return nil, i == 1 and "invalid integer constant" or "invalid number" end
+    local n = alphabet:find(c, 1, true)
+    if not n or n > base then return nil, "value too great for base" end
+    value = value * base + (n - 1)
   end
-  local expr
-  local function fail(m) error({k = "arith", m = m}, 0) end
-  local function num(S, v, d)
-    if v == nil or v == "" then return 0 end
-    local x = tostring(v):match("^%s*(.-)%s*$")
-    local sg = 1
-    local y = x:match("^%-(.*)")
-    if y then
-      sg = -1
-      x = y
-    else
-      y = x:match("^%+(.*)")
-      if y then x = y end
-    end
-    if x:match("^0%d+$") and x:find("[89]") then fail("invalid number: " .. v) end
-    if x:match("^0[xX]%x+$") then
-      return sg * math.tointeger(tonumber(x))
-    elseif x:match("^0[0-7]*$") then
-      return sg * (tonumber(x, 8) or 0)
-    elseif x:match("^%d+$") then
-      -- An explicit base keeps conversion in integer arithmetic even beyond INT64_MAX.
-      return sg * tonumber(x, 10)
-    end
-    if d > 20 then fail("variable recursion too deep: " .. v) end
-    return evaluate(S, tostring(v), d + 1)
-  end
-  local function update(name, op, post)
-    local step = op == "++" and 1 or -1
-    return function(S, d)
-      local v = R.get(S, name)
-      if v == nil and S.opts.nounset then R.die(S, name .. ": parameter not set", 2) end
-      local old = num(S, v, d)
-      R.set(S, name, tostring(old + step))
-      return post and old or old + step
-    end
-  end
-  local function prim()
-    ws()
-    local c = src:sub(i, i)
-    if c == "(" then
-      i = i + 1
-      local e = expr(0)
-      ws()
-      if src:sub(i, i) ~= ")" then fail() end
-      i = i + 1
-      return e
-    end
-    local sign = src:sub(i, i + 1)
-    if sign == "++" or sign == "--" then
-      local name, after = src:match("^%s*([%a_][%w_]*)()", i + 2)
-      if name then
-        i = after
-        return update(name, sign, false)
-      end
-    end
-    if c == "-" or c == "+" or c == "!" or c == "~" then
-      i = i + 1
-      local e = prim()
-      if c == "-" then
-        return function(S, d) return -e(S, d) end
-      elseif c == "+" then
-        return e
-      elseif c == "!" then
-        return function(S, d) return e(S, d) == 0 and 1 or 0 end
-      else
-        return function(S, d) return ~e(S, d) end
-      end
-    end
-    local base, digits, after = src:match("^([1-9]%d*)#(%w+)()", i)
-    if base then
-      base = tonumber(base)
-      if base < 2 or base > 36 then fail() end
-      local n = tonumber(digits, base)
-      if not n then fail() end
-      i = after
-      return function() return n end
-    end
-    local t = src:match("^%d%w*", i)
-    if t then
-      i = i + #t
-      if not (t:match("^0[xX]%x+$") or t:match("^%d+$")) then fail() end
-      local n = num(nil, t)
-      return function() return n end
-    end
-    t = src:match("^[%a_][%w_]*", i)
-    if not t then fail() end
-    i = i + #t
-    ws()
-    local a3, a2 = src:sub(i, i + 2), src:sub(i, i + 1)
-    local op
-    if a2 == "++" or a2 == "--" then
-      i = i + 2
-      return update(t, a2, true)
-    end
-    if a3 == "<<=" or a3 == ">>=" then
-      op = a3
-    elseif a2:match("^[%+%-%*/%%&|%^]=$") then
-      op = a2
-    elseif src:sub(i, i) == "=" and a2 ~= "==" then
-      op = "="
-    end
-    if op then
-      i = i + #op
-      local e = expr(1)
-      local o = op:sub(1, -2)
-      local f = o ~= "" and R.aop[o]
-      return function(S, d)
-        local r = e(S, d)
-        if f then r = f(num(S, R.get(S, t), d), r) end
-        R.set(S, t, tostring(r))
-        return r
-      end
-    end
-    return function(S, d)
-      local v = R.get(S, t)
-      if v == nil and S.opts.nounset then R.die(S, t .. ": parameter not set", 2) end
-      return num(S, v, d)
-    end
-  end
-  local prec = {
-    ["||"] = 2, ["&&"] = 3, ["|"] = 4, ["^"] = 5, ["&"] = 6, ["=="] = 7, ["!="] = 7, ["<"] = 8, [">"] = 8, ["<="] = 8,
-    [">="] = 8, ["<<"] = 9, [">>"] = 9, ["+"] = 10, ["-"] = 10, ["*"] = 11, ["/"] = 11, ["%"] = 11
-  }
-  local function op()
-    ws()
-    local a = src:sub(i, i + 1)
-    if prec[a] then return a end
-    a = src:sub(i, i)
-    if prec[a] then return a end
-  end
-  function expr(min)
-    local l = prim()
-    while true do
-      local o = op()
-      if o and prec[o] >= math.max(min, 2) then
-        i = i + #o
-        local r = expr(prec[o] + 1)
-        local a = l
-        local f = R.aop[o]
-        if o == "&&" then
-          l = function(S, d) return a(S, d) ~= 0 and r(S, d) ~= 0 and 1 or 0 end
-        elseif o == "||" then
-          l = function(S, d) return (a(S, d) ~= 0 or r(S, d) ~= 0) and 1 or 0 end
-        else
-          l = function(S, d)
-            local x = a(S, d)
-            return f(x, r(S, d))
-          end
-        end
-      elseif min == 0 and peek(",") then
-        i = i + 1
-        local first, nextval = l, expr(1)
-        l = function(S, d)
-          first(S, d)
-          return nextval(S, d)
-        end
-      elseif peek("?") and min <= 1 then
-        i = i + 1
-        local a = l
-        local y = expr(0)
-        ws()
-        if src:sub(i, i) ~= ":" then fail() end
-        i = i + 1
-        local z = expr(1)
-        l = function(S, d)
-          if a(S, d) ~= 0 then
-            return y(S, d)
-          else
-            return z(S, d)
-          end
-        end
-      else
-        return l
-      end
-    end
-  end
-  ws()
-  if i > #src then return function() return 0 end end
-  local e = expr(0)
-  ws()
-  if i <= #src then fail() end
-  return e
+  return value
 end
-local function tdiv(a, b)
-  if b == 0 then error({k = "arith", m = "division by zero"}, 0) end
-  if b == -1 then return -a end
-  local q = a // b
-  if q < 0 and q * b ~= a then q = q + 1 end
-  return q
-end
-local function b(x) return x and 1 or 0 end
-R.aop = {
-  ["+"] = function(a, c) return a + c end,
-  ["-"] = function(a, c) return a - c end,
-  ["*"] = function(a, c) return a * c end,
-  ["/"] = tdiv,
-  ["%"] = function(a, c) return a - tdiv(a, c) * c end,
-  ["<<"] = function(a, c) return a << (c & 63) end,
-  [">>"] = function(a, c)
-    c = c & 63
-    local r = a >> c
-    if a < 0 and c > 0 then r = r | ~(-1 >> c) end
-    return r
-  end,
-  ["&"] = function(a, c) return a & c end,
-  ["|"] = function(a, c) return a | c end,
-  ["^"] = function(a, c) return a ~ c end,
-  ["=="] = function(a, c) return b(a == c) end,
-  ["!="] = function(a, c) return b(a ~= c) end,
-  ["<"] = function(a, c) return b(a < c) end,
-  [">"] = function(a, c) return b(a > c) end,
-  ["<="] = function(a, c) return b(a <= c) end,
-  [">="] = function(a, c) return b(a >= c) end
-}
-function evaluate(S, src, d)
-  local f = acache[src]
-  if not f then
-    local ok
-    ok, f = pcall(acompile, src)
-    if not ok then error({k = "arith", syntax = src}, 0) end
-    if acount >= 4096 then acache, acount = {}, 0 end
-    acount = acount + 1
-    acache[src] = f
+
+-- Integer exponentiation by squaring for nonnegative exponents.
+function R.intpow(a, b)
+  local result = 1
+  while b > 0 do
+    if b & 1 == 1 then result = result * a end
+    a = a * a
+    b = b >> 1
   end
-  return f(S, d)
+  return result
 end
+-- Keep a stable ABI entry even when a strand loads arithmetic after startup.
+local arith
 function R.arith(S, src, d, soft)
-  local ok, r = pcall(evaluate, S, src, d or 0)
-  if ok then return r end
-  if type(r) == "table" and r.k ~= "arith" then error(r, 0) end
-  local msg = type(r) == "table" and r.m or "invalid expression: " .. src
-  if type(r) == "table" and r.syntax then
-    msg = "arithmetic syntax error: " .. r.syntax
-  else
-    msg = "arithmetic: " .. msg
-  end
-  if soft then return nil, msg end
-  R.die(S, msg, 2)
+  if not arith then arith = R.need("sh_arith").arith end
+  return arith(S, src, d, soft)
 end

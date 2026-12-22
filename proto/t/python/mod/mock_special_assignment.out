@@ -1,0 +1,4 @@
+label True 4 [call.__int__()] []
+Attempting to set unsupported magic method '__setattr__'.
+label True 4 [call.__int__()] []
+Attempting to set unsupported magic method '__setattr__'.

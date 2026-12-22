@@ -1,0 +1,4 @@
+Level.HIGH 0 4
+<flag 'Mask'> invalid value 3
+    given 0b0 0011
+  allowed 0b0 1001

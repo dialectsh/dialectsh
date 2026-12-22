@@ -54,9 +54,10 @@ function M.install(P)
     return obj
   end
 
-  function P.native_coroutine(fn)
+  function P.native_coroutine(fn,name)
     local driver = P.generator(fn)
     driver.flavor = "coroutine"
+    driver.qualname=name
     return create(Coroutine,driver)
   end
 

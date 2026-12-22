@@ -1,0 +1,4 @@
+scandir True NotADirectoryError
+rmdir True NotADirectoryError
+True
+['file']

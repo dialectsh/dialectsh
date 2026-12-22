@@ -23,17 +23,36 @@ function M.init(P, G)
     end
     return same and state[0] or table.concat(all,";")
   end
+  local function invalid()
+    raiseConstructed(P,H,G.Error,"unsupported locale setting")
+  end
+  local function normalize(name)
+    if name=="" then return "C.UTF-8" end
+    if name=="POSIX" then return "C" end
+    if name=="C" or name=="C.UTF-8" or name=="C.utf8" then return name end
+    invalid()
+  end
   G.setlocale = P.native(function(a,k)
-    local c,name = a[1],a[2] or H.options(k).locale
-    if not name or name == N then return query(c) end
-    if name == "" then name = "C.UTF-8" end
-    if name == "POSIX" then name = "C" end
-    if name ~= "C" and name ~= "C.UTF-8" and name ~= "C.utf8" then raiseConstructed(P,H,G.Error,"unsupported locale setting") end
-    query(c)
-    if c == G.LC_ALL then
-      for i=0,5 do state[i] = name end
-    else state[c] = name end
-    return name
+    local o=H.bind(a,k,{"category","locale"})
+    local c,name=P.index(o.category),o.locale
+    local previous=query(c)
+    if name==nil or name==N then return previous end
+    if type(name)~="string" then P.fail("TypeError") end
+    if c==G.LC_ALL and name:find("=",1,true) then
+      local updates={}
+      for part in (name..";"):gmatch("([^;]*);") do
+        local key,value=part:match("^(LC_%u+)=(.+)$")
+        local id=G[key]
+        if not id or id==G.LC_ALL or updates[id] then invalid() end
+        updates[id]=normalize(value)
+      end
+      for i=0,5 do if not updates[i] then invalid() end end
+      for i=0,5 do state[i]=updates[i] end
+    elseif c==G.LC_ALL then
+      local value=normalize(name)
+      for i=0,5 do state[i]=value end
+    else state[c]=normalize(name) end
+    return query(c)
   end)
   G.getlocale = P.native(function(a,k)
     local c = a[1] or H.options(k).category or 0

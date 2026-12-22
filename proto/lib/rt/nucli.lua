@@ -78,7 +78,7 @@ function M.cli(S, argv, own)
     local x = argv[i]
     -- dialectsh's own options, before nu's
     if x == "--untrusted" or x == "--untrusted=2" then vp.untrusted(true) i = i + 1
-    elseif x == "--untrusted=3" then vp.untrusted(3) i = i + 1
+    elseif x == "--untrusted=3" then return R.nolevel3()
     elseif x == "--" then i = i + 1 break
     elseif x:match("^%-%-[%a]") then
       local name, val = x:match("^%-%-([^=]+)=(.*)$")

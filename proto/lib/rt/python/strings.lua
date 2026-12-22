@@ -21,7 +21,7 @@ function M.install(P, methods, fixed, bounded_index)
       if i > n then return table.concat(data, separator, 1, n) end
     end
     local parts = {}
-    for value in P.iter(iterable) do parts[#parts + 1] = value end
+    P.extend(parts, P.iter_object(iterable))
     for i, value in ipairs(parts) do parts[i] = text(value) end
     return table.concat(parts, separator)
   end)
@@ -106,6 +106,7 @@ function M.install(P, methods, fixed, bounded_index)
   end
 
   local whitespace = unicode.space
+  local byte = string.byte
   local ascii_space = {}
   for code = 0, 127 do ascii_space[code] = whitespace(code) end
 
@@ -141,10 +142,10 @@ function M.install(P, methods, fixed, bounded_index)
       if removable == whitespace and obj == P.ascii_line then
         local first, last = 1, #obj
         if name ~= "rstrip" then
-          while ascii_space[obj:byte(first)] do first = first + 1 end
+          while ascii_space[byte(obj, first)] do first = first + 1 end
         end
         if name ~= "lstrip" then
-          while last >= first and ascii_space[obj:byte(last)] do last = last - 1 end
+          while last >= first and ascii_space[byte(obj, last)] do last = last - 1 end
         end
         local result = obj:sub(first, last)
         P.ascii_line = result

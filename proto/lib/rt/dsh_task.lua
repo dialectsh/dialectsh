@@ -297,6 +297,12 @@ function M.new(d, E, DM, S)
       else names[#names + 1] = a end end
     local function list() for _, n in ipairs(order) do d.println(n .. (tasks[n].desc and "  " .. str(tasks[n].desc) or "")) end end
     for _, a in ipairs(names) do
+      if a == "\0help" then   -- after cli(args)'s help (lib/pure/dcli.lua)
+        d.println("")
+        d.println("Tasks:")
+        for _, n in ipairs(order) do d.println("  " .. n .. (tasks[n].desc and "  " .. str(tasks[n].desc) or "")) end
+        return
+      end
       if (a == "--help" or a == "-h" or a == "--tasks") and not tasks[a] then
         list()
         return

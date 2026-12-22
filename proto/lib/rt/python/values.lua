@@ -8,7 +8,11 @@ function M.install(P)
   local I = P.ints
 
   function P.list(values) return {tag="list", data=values, n=#values} end
-  function P.tuple(values) return {tag="tuple", data=values, n=#values} end
+  local empty_tuple = {tag="tuple", data={}, n=0}
+  function P.tuple(values)
+    if #values == 0 then return empty_tuple end
+    return {tag="tuple", data=values, n=#values}
+  end
   function P.dict() return {tag="dict", data={}, keys={}, n=0} end
   function P.setof(values)
     local self = P.dict()
@@ -35,8 +39,8 @@ function M.install(P)
   end
   function P.truth(v)
     if v==N or v==false or v==0 or v=="" then return false end
-    if v == true then return true end
-    local tag=kind(v)
+    if v == true or type(v) ~= "table" then return true end
+    local tag=v.tag
     if tag=="view" then return v.source.n~=0 end
     if P.byte_kind(tag) then return #v.raw~=0 end
     if tag=="instance" or tag=="class" then
@@ -128,17 +132,52 @@ function M.install(P)
     return false
   end
 
+  -- Lua floats are unboxed. Preserve aliases by giving each constructed
+  -- quiet NaN its own payload. Save nonstandard binary payloads separately
+  -- so that writing a float back to bytes preserves the original bits.
+  local quiet, serial = 0x7ff8000000000000, 0
+  local payloads = {}
+  function P.new_nan(negative, bits)
+    serial = serial + 1
+    local tag = quiet | serial
+    if bits and bits ~= quiet then payloads[tag] = bits end
+    if negative then tag = tag | math.mininteger end
+    return (string.unpack("d", string.pack("i8", tag)))
+  end
+  function P.read_float(x)
+    if x == x then return x end
+    local bits = string.unpack("i8", string.pack("d", x))
+    return P.new_nan(bits < 0, bits & math.maxinteger)
+  end
+  function P.write_float(x)
+    if x == x then return x end
+    local bits = string.unpack("i8", string.pack("d", x))
+    local tag = bits & math.maxinteger
+    if tag <= quiet or tag > quiet + serial then return x end
+    local raw = payloads[tag] or quiet
+    return (string.unpack("d", string.pack("i8", raw | (bits & math.mininteger))))
+  end
+
   -- Retain the first inserted key. A direct index handles normal scalar keys.
   -- The first lookup needing a computed or supplied hash creates buckets.
   -- Save hashes so existing keys never need to run __hash__ again.
-  local NAN_KEY = {}
+
+  -- A NaN cannot be a Lua table key. Intern a token while a dictionary
+  -- still holds the key, in a namespace separate from Python strings.
+  local nan_keys = setmetatable({}, {__mode="v"})
   local HASH_BITS = 61
   local HASH_MODULUS = (1 << HASH_BITS) - 1
   local HASH_INF = 314159
 
   local function normalize(k)
-    if type(k)=="boolean" then return integer(k) end
-    if type(k)=="number" and k~=k then return NAN_KEY end
+    if k==true then return 1 end
+    if k==false then return 0 end
+    if k~=k then
+      local bits = string.pack("d", k)
+      local token = nan_keys[bits] or {}
+      nan_keys[bits] = token
+      return token
+    end
     return k
   end
   local function int_hash(x)
@@ -148,6 +187,7 @@ function M.install(P)
     return h
   end
   local function scalar_hash(x)
+    if x==N then return 0xfca86420 end
     if kind(x)=="bytes" then x=x.raw end
     if kind(x)=="union" or kind(x)=="alias" then return P.typeexpr_hash(x) end
     -- Only equality and the signed hash contract are portable. CPython's
@@ -204,11 +244,11 @@ function M.install(P)
   -- Values are stable within an environment, not CPython's per-process secrets.
   local function value_hash(k)
     local tag=kind(k)
+    if tag=="instance" then return user_hash(k) or P.object_id(k) end
     if tag=="list" or tag=="dict" or tag=="set" or tag=="bytearray" or (tag=="view" and k.view~="values") then
       fail("TypeError","unhashable type: '"..tag.."'")
     end
-    local h
-    if tag ~= "instance" then h = scalar_hash(normalize(k)) end
+    local h = scalar_hash(type(k) == "boolean" and integer(k) or k)
     if h == nil then h = user_hash(k) end
     if h~=nil then return h end
     if tag=="slice" then return value_hash(P.slice_parts(k)) end
@@ -268,16 +308,15 @@ function M.install(P)
   -- key's identity, even when the caller supplied a different object.
   -- hash_source is a source container or a record carrying known_hash.
   local function key_id(d,requested_key,hash_source)
-    -- Plain string and numeric keys already have their Lua storage identity.
-    if not d.hashes and not hash_source then
-      local t = type(requested_key)
-      if t == "string" or (t == "number" and requested_key == requested_key) then return requested_key end
+    local lookup_id=normalize(requested_key)
+    local hash
+    if hash_source then
+      hash=hash_source.known_hash or (hash_source.hashes and hash_source.hashes[lookup_id])
     end
-    local tag,lookup_id=kind(requested_key),normalize(requested_key)
-    if tag=="dict" or tag=="list" or tag=="set" then fail("TypeError","unhashable type: '"..tag.."'") end
-    local hash=hash_source and (hash_source.known_hash or (hash_source.hashes and hash_source.hashes[lookup_id]))
-    if hash==nil and (d.hashes or type(requested_key)=="table" or lookup_id==NAN_KEY) then hash=value_hash(requested_key) end
-    if hash==nil then return lookup_id end
+    if hash==nil then
+      if not d.hashes and type(lookup_id)~="table" then return lookup_id end
+      hash=value_hash(requested_key)
+    end
     if not d.hashes then
       d.hashes,d.buckets={},{}
       for _,candidate in ipairs(d.keys) do
@@ -319,17 +358,6 @@ function M.install(P)
     if not d.hashes then return d.data[name] end
     return (P.lookup(d, name))
   end
-  function P.store_name(d, name, value)
-    if d.hashes or d.changed or d.positions then
-      P.set(d, name, value)
-      return
-    end
-    if d.data[name] == nil then
-      d.n = d.n + 1
-      d.keys[d.n] = name
-    end
-    d.data[name] = value
-  end
   function P.has(d,k) return P.lookup(d,k)~=nil end
   local function insert(d,requested_key,v,keep,hash_source)
     local lookup_id,hash=key_id(d,requested_key,hash_source)
@@ -342,9 +370,24 @@ function M.install(P)
       end
       if d.hashes then remember(d,requested_key,lookup_id,hash) end
     elseif keep then return d.data[lookup_id] end
+    if P.note_store then P.note_store(v,d.data[lookup_id]) end
     d.data[lookup_id]=v
     if d.changed then d.changed(requested_key,v) end
     return v
+  end
+  -- Exact strings and non-NaN Lua numbers can share the name store path.
+  function P.store_name(d, name, value)
+    if d.hashes or d.changed or d.positions then
+      insert(d, name, value)
+      return
+    end
+    local old = d.data[name]
+    if old == nil then
+      d.n = d.n + 1
+      d.keys[d.n] = name
+    end
+    if type(value) == "table" and P.note_store then P.note_store(value,old) end
+    d.data[name] = value
   end
   function P.insert_known(d,k,v,hash_source) return insert(d,k,v,false,hash_source) end
   function P.setdefault(d,k,v) return insert(d,k,v,true) end
@@ -420,12 +463,18 @@ function M.install(P)
   function P.slice_parts(s) return P.tuple({s.lo,s.hi,s.step}) end
   -- Converting a slice and materializing its replacement may both run Python
   -- and resize the target. Normalize bounds against the resulting length.
+  local function slice_index(value)
+    if not I.isint(P.payload(value)) and type(value)~="boolean" and not P.special_raw(value,"__index__") then
+      fail("TypeError","slice indices must be integers or None or have an __index__ method")
+    end
+    return P.wide_index(value)
+  end
   local function unpack_slice(s)
-    local step=s.step==N and 1 or P.wide_index(s.step)
+    local step=s.step==N and 1 or slice_index(s.step)
     if step==0 then fail("ValueError","slice step cannot be zero") end
     local start,stop
-    if s.lo~=N then start=P.wide_index(s.lo) end
-    if s.hi~=N then stop=P.wide_index(s.hi) end
+    if s.lo~=N then start=slice_index(s.lo) end
+    if s.hi~=N then stop=slice_index(s.hi) end
     return start,stop,step
   end
   local function bounds(n,start,stop,step)
@@ -493,6 +542,12 @@ function M.install(P)
       if at>=0 and at<v.n then return v.data[at+1] end
     end
     if tag=="dict" then
+      -- Before hash buckets exist, only plain scalar storage keys can hit.
+      -- A miss can still match, for example True looking up 1.
+      if not v.hashes then
+        local value=v.data[k]
+        if value~=nil then return value end
+      end
       local value=P.lookup(v,k)
       if value==nil then fail("KeyError",k) end
       return value
@@ -541,18 +596,41 @@ function M.install(P)
       end
     end
   end
+  -- A sequence slot still converts an integer key before rejecting a write.
+  -- User classes have sequence slots even if they define no item methods.
+  local sequence = {tuple=true, string=true, bytes=true, range=true, set=true, frozenset=true}
+  local function unsupported_write(v,k,deleting)
+    local tag=kind(v)
+    local indexed=sequence[tag] or (tag=="instance" and v.cls~=B.object)
+    indexed=indexed and (I.isint(P.payload(k)) or type(k)=="boolean" or P.special_raw(k,"__index__")~=nil)
+    if indexed and type(P.wide_index(k))=="table" then
+      fail("IndexError","cannot fit '"..P.typeof(k).name.."' into an index-sized integer")
+    end
+    -- __index__ can rename the class, so resolve the name last.
+    local verb=deleting and indexed and "doesn't" or "does not"
+    local action=deleting and "deletion" or "assignment"
+    fail("TypeError","'"..P.typeof(v).name.."' object "..verb.." support item "..action)
+  end
   function P.set(v,k,x)
-    if kind(v)=="dict" then insert(v,k,x)
-    elseif kind(v)=="bytearray" then P.replace_bytes(v,k,x)
-    elseif kind(v)=="list" then
-      if kind(k)=="slice" then replace(v,k,x)
+    local tag=kind(v)
+    if tag=="dict" then
+      local t=type(k)
+      if t=="string" or (t=="number" and k==k) then return P.store_name(v,k,x) end
+      insert(v,k,x)
+    elseif tag=="bytearray" then P.replace_bytes(v,k,x)
+    elseif tag=="list" then
+      if math.type(k)=="integer" then
+        local at=k<0 and k+v.n or k
+        if at<0 or at>=v.n then fail("IndexError","list assignment index out of range") end
+        v.data[at+1]=x
+      elseif kind(k)=="slice" then replace(v,k,x)
       else
         local at=position(v,k,"list assignment index out of range")
         v.data[at]=x
       end
     else
       local set=P.special(v,"__setitem__")
-      if not set then fail("TypeError") end
+      if not set then unsupported_write(v,k,false) end
       P.call(set,{k,x},{})
     end
   end
@@ -569,7 +647,7 @@ function M.install(P)
       P.pop(v,k)
     else
       local del=P.special(v,"__delitem__")
-      if not del then fail("TypeError") end
+      if not del then unsupported_write(v,k,true) end
       P.call(del,{k},{})
     end
   end

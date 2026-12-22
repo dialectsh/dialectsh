@@ -1,0 +1,2 @@
+{'x': 1} mappingproxy({'x': 1})
+{'x': 1, 'y': 2} mappingproxy({'x': 1, 'y': 2})

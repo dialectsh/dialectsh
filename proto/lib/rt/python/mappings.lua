@@ -45,11 +45,22 @@ function M.install(P)
   end
 
   -- Each keyword is {text, value, original_key_if_distinct}.
-  function P.keyword(kw, name, value)
+  function P.keyword(kw, name, value, callable)
     local function check(key)
       for _, entry in ipairs(kw) do
         local first = entry[3] or entry[1]
-        if rawequal(first, key) or P.truth(P.eq(first, key)) then fail("TypeError", "multiple values for keyword argument") end
+        if rawequal(first, key) or P.truth(P.eq(first, key)) then
+          local fn = kind(callable) == "bound" and callable.fn or callable
+          local owner = ""
+          if kind(fn) == "function" then
+            local module = type(fn.module) == "string" and fn.module .. "." or ""
+            owner = module .. P.payload(fn.qualname or fn.name) .. "() "
+          elseif kind(fn) == "native" then
+            local label = fn.function_name or fn.method or fn.name
+            if label then owner = label .. "() " end
+          end
+          fail("TypeError", owner .. "got multiple values for keyword argument '" .. P.show(key) .. "'")
+        end
       end
     end
     local function put(key, item)
@@ -93,6 +104,7 @@ function M.install(P)
       for key in P.iter(args[2]) do P.set(result, key, value) end
       return result
     end)}, {})
+    ns.fromkeys.callable.function_name="fromkeys"
     simple(base, "__len__", 0, P.length)
     simple(base, "__iter__", 0, P.iter_object)
     simple(base, "__reversed__", 0, P.reversed_dict)

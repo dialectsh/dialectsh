@@ -167,7 +167,7 @@ static int group_fd(struct link_group *g)
 void cpio_main(void)
 {
   int pipe, afd = FLAG(o), reown = !geteuid() && !FLAG(no_preserve_owner),
-      empty = 1, trailer = 0;
+      empty = 1, trailer = 0, warned = 0;
   pid_t pid = 0;
   long Ruid = -1, Rgid = -1;
   char *tofree = 0;
@@ -273,8 +273,28 @@ void cpio_main(void)
     }
 
     // If you want to extract absolute paths, "cd /" and run cpio.
-    while (*name == '/') name++;
-    // TODO: remove .. entries
+    // dialectsh: and a name that climbs out with .. loses everything up to
+    // its last .. (said once, as BusyBox and GNU tar); a name that is .. or
+    // ends in it is skipped
+    {
+      char *start = name, *p;
+      int dots = 0;
+
+      for (;; dots = 1) {
+        while (*name == '/') name++;
+        if (!strncmp(name, "../", 3)) name += 3;
+        else if ((p = strstr(name, "/../"))) name = p+4;
+        else break;
+      }
+      if (dots && !warned++)
+        fprintf(stderr, "cpio: removing leading '%.*s' from member names\n",
+          (int)(name-start), start);
+      p = strrchr(name, '/');
+      if (!strcmp(p ? p+1 : name, "..")) {
+        if (!FLAG(t)) error_msg("skipping unsafe name '%s'", start);
+        selected = 0;
+      }
+    }
 
     size = x8u(toybuf+54);
     mode = x8u(toybuf+14);
@@ -304,6 +324,15 @@ void cpio_main(void)
         } else if (S_ISDIR(st.st_mode)) rmdir(name);
         else if (S_ISREG(mode)) replace = 1;
         else unlink(name);
+      }
+    }
+    // dialectsh: a new directory or link is not opened: asked about here
+    if (!test && !S_ISREG(mode)) {
+      struct stat st;
+
+      if (lstat(name, &st) && vp_askreplace(name)) {
+        perror_msg("%s", name);
+        test++;
       }
     }
 

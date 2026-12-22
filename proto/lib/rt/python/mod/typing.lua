@@ -32,6 +32,23 @@ function M.init(P, G)
       return function() return x end
     end
   end
+  local function checkArgument(x,outer)
+    local alias=P.kind(x)=="alias"
+    local origin=alias and x.origin or x
+    if P.kind(origin)~="class" then return end
+    if origin.generic_marker or not alias and origin.special_form and not origin.no_subscript
+      or origin.qualifier and outer~=G.ClassVar and outer~=G.Final and outer~=G.Annotated
+      or not outer and origin.unpack_form then
+      P.fail("TypeError","invalid type argument")
+    end
+  end
+  local function bound(value)
+    if value==nil or value==N then return nil end
+    if P.kind(value)=="tuple" then P.fail("TypeError","Bound must be a type. Got "..P.repr(value)..".") end
+    checkArgument(value)
+    if type(value)=="string" then value=H.call(G.ForwardRef,value) end
+    return defer(value)
+  end
   for _,form in ipairs({"ParamSpec","TypeVarTuple","TypeVar"}) do
     local cls = P.type_parameter("T",form).cls
     G[form] = cls
@@ -66,18 +83,8 @@ function M.init(P, G)
       if opts.bound~=nil and opts.bound~=N then P.fail("TypeError","Constraints cannot be combined with bound") end
       constraints=P.tuple({table.unpack(a,2)})
     end
-    return parameter(P.type_parameter(opts.name,"TypeVar",defer(opts.bound),defer(constraints),defer(opts.default)),opts)
+    return parameter(P.type_parameter(opts.name,"TypeVar",bound(opts.bound),defer(constraints),defer(opts.default)),opts)
   end)
-  local function checkArgument(x,outer)
-    local alias=P.kind(x)=="alias"
-    local origin=alias and x.origin or x
-    if P.kind(origin)~="class" then return end
-    if origin.generic_marker or not alias and origin.special_form and not origin.no_subscript
-      or origin.qualifier and outer~=G.ClassVar and outer~=G.Final and outer~=G.Annotated
-      or not outer and origin.unpack_form then
-      P.fail("TypeError","invalid type argument")
-    end
-  end
   G.TypeVar.namespace.__typing_subst__=nativeMethod(function(a,k)
     checkPositional(P, a, k, 2)
     local x=a[2]
@@ -103,6 +110,7 @@ function M.init(P, G)
       if base==G.Generic or base==G.Protocol then
         local items=P.kind(key)=="tuple" and key.data or {key}
         local seen={}
+        local variadic,defaulted=false,false
         if #items==0 then P.fail("TypeError","Parameter list cannot be empty") end
         for _,item in ipairs(items) do
           if type(item)=="string" then H.call(G.ForwardRef,item) end
@@ -112,6 +120,13 @@ function M.init(P, G)
           end
           if seen[param] then P.fail("TypeError","Parameters to "..base.name.." must all be unique") end
           seen[param]=true
+          if param.default then
+            if variadic then P.fail("TypeError","Type parameter with a default follows TypeVarTuple") end
+            defaulted=true
+          elseif defaulted then
+            P.fail("TypeError","Type parameter "..P.repr(param).." without a default follows type parameter with a default")
+          end
+          if param.unpack then variadic=true end
         end
       end
       return P.alias(base,key)
@@ -150,8 +165,8 @@ function M.init(P, G)
       local x=a[1].attrs
       return H.call(B.hash,P.tuple({x.__forward_arg__,x.__forward_module__}))
     end),
-    __or__=nativeMethod(function(a) return P.make_union(a[1],a[2],true) end),
-    __ror__=nativeMethod(function(a) return P.make_union(a[2],a[1],true) end),
+    __or__=nativeMethod(function(a) return P.get(G.Union,P.tuple({a[1],a[2]})) end),
+    __ror__=nativeMethod(function(a) return P.get(G.Union,P.tuple({a[2],a[1]})) end),
     __repr__=nativeMethod(function(a)
       local x=a[1].attrs
       local suffix=x.__forward_module__==N and "" or ", module="..P.repr(x.__forward_module__)
@@ -162,8 +177,15 @@ function M.init(P, G)
     P.fail("TypeError","invalid operation on a typing special form")
   end
   local caches={}
+  G._cleanups=P.list({P.native(function(a,k)
+    if #a+#k>0 then P.fail("TypeError") end
+    caches={}
+    P.clear_specializations()
+    return N
+  end)})
   local function intern(form,value)
     local args=value.args
+    if form==G.Union then value.union_origin=form end
     if form==G.Literal or form==G.Annotated then
       local typed={}
       for i,x in ipairs(args.data) do typed[i]=P.tuple({P.typeof(x),x}) end
@@ -182,7 +204,11 @@ function M.init(P, G)
   local meta = P.class("_SpecialForm",{B.type},{
     __iter__=N,
     __subclasscheck__=nativeMethod(function(a)
-      if a[1].typing_origin then return H.call(B.issubclass,a[2],a[1].typing_origin) end
+      if a[1].typing_origin then
+        local cls=a[2]
+        if P.kind(cls)=="class" then cls=cls.typing_origin or cls end
+        return H.call(B.issubclass,cls,a[1].typing_origin)
+      end
       if a[1].special_form then invalid() end
       return P.issubclass(a[2],a[1])
     end),
@@ -195,9 +221,35 @@ function M.init(P, G)
     __getitem__=nativeMethod(function(a)
       local cls,key = a[1],a[2]
       local count=P.kind(key)=="tuple" and key.n or 1
-      if cls.no_subscript or cls.unary_form and count~=1 or cls==G.Annotated and count<2
+      if cls==G.Concatenate then
+        if count==0 then P.fail("TypeError","Cannot take a Concatenate of no types.") end
+        local last=key
+        if P.kind(key)=="tuple" then last=key.data[count] end
+        if last~=B.Ellipsis and not P.isinstance(last,G.ParamSpec) then
+          P.fail("TypeError","The last parameter to Concatenate should be a ParamSpec variable or ellipsis.")
+        end
+      end
+      if cls==G.Annotated then
+        if count<2 then P.fail("TypeError","Annotated[...] should be used with at least two arguments (a type and an annotation).") end
+        local first=key.data[1]
+        if P.kind(first)=="instance" and first.param and first.param.unpack==first
+            or P.kind(first)=="alias" and (first.origin==G.Unpack or first.unpacked) then
+          P.fail("TypeError","Annotated[...] should not be used with an unpacked TypeVarTuple")
+        end
+      end
+      if cls.no_subscript or cls.unary_form and count~=1
         or cls==G.Union and count==0 then invalid() end
-      if cls ~= G.Literal then
+      if cls==G.Literal then
+        local items=P.kind(key)=="tuple" and key.data or {key}
+        local args={}
+        for _,item in ipairs(items) do
+          local group=P.kind(item)=="alias" and item.origin==cls and item.args.data or {item}
+          for _,value in ipairs(group) do
+            if not P.literal_contains(args,value) then args[#args+1]=value end
+          end
+        end
+        key=P.tuple(args)
+      else
         local items = P.kind(key) == "tuple" and key.data or {key}
         local args = {}
         for i,v in ipairs(items) do
@@ -210,6 +262,18 @@ function M.init(P, G)
             for _,item in ipairs(v.args.data) do args[#args+1] = item end
           else args[#args+1] = v end
         end
+        local limit=cls.arity
+        if limit then
+          local minimum=cls.argument_default and 1 or limit
+          if count<minimum or count>limit then
+            local name="typing."..cls.name
+            if limit==0 then P.fail("TypeError",name.." is not a generic class") end
+            local what=count<minimum and "few" or "many"
+            local expected=minimum==limit and tostring(limit) or "at least "..minimum
+            P.fail("TypeError","Too "..what.." arguments for "..name.."; actual "..count..", expected "..expected)
+          end
+          for i=count+1,limit do args[i]=cls.argument_default end
+        end
         key = #args == 1 and args[1] or P.tuple(args)
       end
       if cls == G.Unpack and P.kind(key) == "instance" and key.unpack then return key.unpack end
@@ -219,6 +283,7 @@ function M.init(P, G)
         return result
       end
       if cls == G.Union then
+        if P.kind(key)=="union" then key=key.args end
         if P.kind(key) ~= "tuple" then return key end
         local result = key.data[1]
         for _,v in ipairs(key.data) do
@@ -234,13 +299,28 @@ function M.init(P, G)
   local names = [[Any Optional Union List Dict Tuple Set FrozenSet Callable Iterable Iterator Generator
     Literal Final ClassVar Type Mapping MutableMapping Sequence MutableSequence MutableSet
     Awaitable AsyncIterable AsyncIterator AsyncGenerator Collection Container
-    Annotated Required NotRequired NoReturn Never Self TypeAlias IO TextIO BinaryIO Pattern Match
+    Annotated Required NotRequired NoReturn Never Self TypeAlias Pattern Match
     AbstractSet ByteString Hashable ItemsView KeysView MappingView Sized ValuesView Coroutine Reversible
     ContextManager AsyncContextManager
     ChainMap Counter DefaultDict OrderedDict Deque LiteralString ReadOnly TypeGuard TypeIs Unpack Concatenate]]
   for name in names:gmatch("%S+") do G[name] = P.class(name,{},{__module__="typing"},nil,meta) end
   for name in names:gmatch("%S+") do G[name].typing_form = true end
   meta.typing_internal,P.typing_alias.typing_internal=true,true
+  local arities={
+    [0]="ByteString Hashable Sized",
+    [[List Set FrozenSet Iterable Iterator Type Sequence MutableSequence MutableSet Awaitable AsyncIterable
+      AsyncIterator Collection Container Pattern Match AbstractSet KeysView MappingView ValuesView Reversible Counter Deque]],
+    [[Dict Mapping MutableMapping AsyncGenerator ItemsView ContextManager AsyncContextManager ChainMap DefaultDict OrderedDict]],
+    "Generator Coroutine"
+  }
+  for count,group in pairs(arities) do
+    for name in group:gmatch("%S+") do G[name].arity=count end
+  end
+  G.Generator.argument_default=P.typeof(N)
+  G.AsyncGenerator.argument_default=P.typeof(N)
+  G.ContextManager.argument_default=P.make_union(B.bool,N,false)
+  G.AsyncContextManager.argument_default=G.ContextManager.argument_default
+  G.Literal.literal_form=true
   meta.final=true
   meta.constructor=P.native(invalid)
   P.typing_alias.final=true
@@ -272,10 +352,17 @@ function M.init(P, G)
   G.Any.meta=anyMeta
   G.Any.constructor=P.native(invalid)
   G.Annotated.annotated = true
+  G.Annotated.constructor=P.native(function() P.fail("TypeError","Cannot instantiate typing.Annotated") end)
   G.Callable.callable_form=true
   G.Callable.callable_alias=true
   G.ParamSpec.param_spec=true
   G.Concatenate.concatenate=true
+  -- TypeVar survives a fresh import. Resolve the current Union at call time.
+  local function unionOf(left,right)
+    return P.get(P.attr(P.import_module("typing",0),"Union"),P.tuple({left,right}))
+  end
+  G.TypeVar.namespace.__or__=nativeMethod(function(a) return unionOf(a[1],a[2]) end)
+  G.TypeVar.namespace.__ror__=nativeMethod(function(a) return unionOf(a[2],a[1]) end)
   P.typing_union = G.Union
   local origins = {[G.List]=B.list,[G.Dict]=B.dict,[G.Tuple]=B.tuple,[G.Set]=B.set,[G.FrozenSet]=B.frozenset,[G.Type]=B.type}
   for form,origin in pairs(origins) do
@@ -284,6 +371,11 @@ function M.init(P, G)
     end)
   end
   local abc = P.import_module("collections.abc",0)
+  local regex=P.import_module("re",0)
+  origins[G.Pattern],origins[G.Match]=P.attr(regex,"Pattern"),P.attr(regex,"Match")
+  local contexts=P.import_module("contextlib",0)
+  origins[G.ContextManager]=P.attr(contexts,"AbstractContextManager")
+  origins[G.AsyncContextManager]=P.attr(contexts,"AbstractAsyncContextManager")
   local containers = [[Callable Iterable Iterator Generator Mapping MutableMapping Sequence MutableSequence
     MutableSet Awaitable AsyncIterable AsyncIterator AsyncGenerator Collection Container
     ByteString Hashable ItemsView KeysView MappingView Sized ValuesView Coroutine Reversible]]
@@ -303,13 +395,22 @@ function M.init(P, G)
   for form,origin in pairs(origins) do
     form.typing_origin,form.typing_generic = origin,G.Generic
   end
-  G.get_origin = P.native(function(a)
+  G.get_origin = P.native(function(a,k)
+    checkPositional(P,a,k,1)
     local x = a[1]
+    if x==G.Generic then return x end
+    if P.kind(x)=="instance" then
+      if x.param and x.param.unpack==x then return G.Unpack end
+      if x.cls==G.ParamSpecArgs or x.cls==G.ParamSpecKwargs then return x.origin end
+    end
     if P.kind(x) == "union" then return x.typing and G.Union or P.typeexpr_types.union end
     if P.kind(x) == "alias" then return origins[x.origin] or x.origin end
     return origins[x] or N
   end)
-  G.get_args = P.native(function(a)
+  G.get_args = P.native(function(a,k)
+    checkPositional(P,a,k,1)
+    local x=a[1]
+    if P.kind(x)=="instance" and x.param and x.param.unpack==x then return P.tuple({x.param}) end
     if P.kind(a[1]) == "alias" or P.kind(a[1]) == "union" then return P.callable_args(a[1],false) end
     return P.tuple({})
   end)
@@ -317,7 +418,7 @@ function M.init(P, G)
   G.get_type_hints = R.need("python/type_hints")(P,G,H,qualifiers)
   local reserved = {__new__=true,__init__=true,__slots__=true,__getnewargs__=true,_fields=true,
     _field_defaults=true,_make=true,_replace=true,_asdict=true,_source=true}
-  local function record(name,hints,body)
+  local function record(name,hints,body,bases)
     local fields,defaults = {},{}
     for key in P.iter(hints) do
       fields[#fields+1] = key
@@ -327,29 +428,33 @@ function M.init(P, G)
         P.fail("TypeError","Non-default namedtuple field "..key.." cannot follow default fields")
       end
     end
-    local factory = P.attr(P.import_module("collections",0),"namedtuple")
-    local cls = P.call(factory,{name,P.list(fields)},{{"defaults",P.list(defaults)}})
+    local cls = P.create_namedtuple({name,P.list(fields)},{{"defaults",P.list(defaults)}},bases)
     cls.namespace.__orig_bases__ = P.tuple({G.NamedTuple})
     if body then
       for key in P.iter(body) do
         if reserved[key] then P.fail("AttributeError","Cannot overwrite NamedTuple attribute "..key) end
         if not P.has(hints,key) then cls.namespace[key] = P.get(body,key) end
       end
+      cls.qualname=P.lookup(body,"__qualname__") or name
+      if #bases>1 then P.generic_class(cls) end
       for key in P.iter(body) do
         P.set_descriptor_name(cls,key,P.get(body,key))
       end
     end
     cls.namespace.__annotations__ = hints
+    cls.namespace.__new__.annotations=hints
+    cls.namespace.__new__.module=cls.namespace.__module__
     return cls
   end
   local factory = P.class("_NamedTupleMeta",{B.type},{
     __new__=P.native(function(a)
-      local found = false
+      local found,bases = false,{}
       for base in P.iter(a[3]) do
+        bases[#bases+1]=base==G.NamedTuple and B.tuple or base
         if base == G.NamedTuple and not found then found = true
         elseif base ~= G.Generic then P.fail("TypeError","can only inherit from a NamedTuple type and Generic") end
       end
-      return record(a[2],P.lookup(a[4],"__annotations__") or P.dict(),a[4])
+      return record(a[2],P.lookup(a[4],"__annotations__") or P.dict(),a[4],bases)
     end),
     __call__=nativeMethod(function(a,k)
       local name,fields = a[2],a[3]

@@ -6,5 +6,5 @@
 -- value is used: the compiler tells those apart and is not told here. A list of names, no code. MIT
 return [[map mapIndexed mapNotNull flatMap filter filterNot filterIndexed sortedBy sortedByDescending sortBy groupBy
   associate associateBy associateWith distinctBy fold reduce sumOf maxBy minBy any all none count first last firstOrNull
-  find partition mapValues takeWhile dropWhile removeIf removeAll retainAll getOrPut replace replaceFirst joinToString
+  find partition mapValues mapKeys lastOrNull takeWhile dropWhile removeIf removeAll retainAll getOrPut replace replaceFirst joinToString
   sortByDescending sortWith sortedWith]]

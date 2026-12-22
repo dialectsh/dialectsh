@@ -43,8 +43,13 @@ return function(P,G,H,invalid)
     local product=x*y
     if product<0 then P.fail("ValueError","math domain error") end
     if x==0 or y==0 or product~=product then return math.sqrt(product) end
+    if math.abs(x)==math.huge or math.abs(y)==math.huge then return math.sqrt(product) end
     if product==math.huge or product<2.2250738585072014e-308 then
-      return math.sqrt(math.abs(x))*math.sqrt(math.abs(y))
+      local a,m=lm.frexp(x)
+      local b,n=lm.frexp(y)
+      local power=m+n
+      if power%2~=0 then a=a*2 end
+      return lm.f2.ldexp(sqrtprod(a,b),power//2)
     end
     local root=math.sqrt(product)
     return root+(lm.fma(x,y,-product)-lm.fma(root,root,-product))/(2*root)

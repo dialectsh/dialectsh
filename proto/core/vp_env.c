@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MIT
 // vp_env.c - what a child process of a strand gets in its environment: the start-only names a script cannot change
 // under a policy or untrusted (vp.startonly), the session's policy and trust level for our own binary (vp_childenv,
-// vp_untenv, vp.childenv), and the argument and variable lists made from Lua tables (vp_strlist, vp_tolist).
+// vp_untenv, vp.childenv), the argument and variable lists made from Lua tables (vp_strlist, vp_tolist), and the
+// process environment and a user's home directory for Lua (vp.environ, vp.homedir).
 // A move out of core/vp.c. MIT
 #include <errno.h>
+#include <pwd.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -67,9 +69,20 @@ char **vp_tolist(lua_State *L, int i, int c) {
   }
   return v;
 }
-// what children get: the level of untrusted code (spec/10-dsh.md)
-const char *vp_untenv(int l) {
-  return l >= 3 ? "DSH_UNTRUSTED=3" : "DSH_UNTRUSTED=1";
+// the trust level a child under a policy or untrusted code gets, as an environment entry (malloced) or 0: at least the
+// session's, and untrusted also when the script asks for it (1 or 2). A value the binary refuses is passed on, so that
+// it does. The script can never loosen the level: unset, empty and every other value leave the session's
+static char *untlevel(char **ev) {
+  const char *r = vp_cur->untrusted ? UNTENV : 0;
+  for (; *ev; ev++) {
+    const char *v = *ev + 14;
+    if (strncmp(*ev, "DSH_UNTRUSTED=", 14) || !*v)
+      continue;
+    if ((*v != '1' && *v != '2') || v[1])
+      return strdup(*ev);
+    r = UNTENV;
+  }
+  return r ? strdup(r) : 0;
 }
 // what a child under a policy or untrusted code never gets from the script: what changes the code a nested dialectsh
 // or the dynamic loader loads (loadsenv). The start-only names are what a nested dialectsh takes from its start
@@ -205,6 +218,7 @@ char **vp_childenv(lua_State *L, const char **pathp, char **ev, char *fp, int *p
     snprintf(fp, 64, "/proc/self/fd/%d", ckint(L, 4));
     path = fp;
   } // the file of a launch record: the child's own table
+  char *unt = vp_policy || vp_cur->untrusted ? untlevel(ev) : 0;
   if (vp_policy || vp_cur->untrusted) {
     struct stat a, b;
     if (!stat(strcmp(path, "/proc/self/exe") && !strncmp(path, "/proc/self/fd/", 14)
@@ -215,8 +229,8 @@ char **vp_childenv(lua_State *L, const char **pathp, char **ev, char *fp, int *p
       int z;
       own = 1;
       ev = startfix(ev, 4, &z);
-      if (vp_cur->untrusted)
-        ev[z++] = strdup(vp_untenv(vp_cur->untrusted));
+      if (unt)
+        ev[z++] = unt;
       if (vp_policy) {
         ev[z] = malloc(strlen(vp_policypath) + 12);
         sprintf(ev[z++], "DSH_POLICY=%s", vp_policypath);
@@ -245,8 +259,8 @@ char **vp_childenv(lua_State *L, const char **pathp, char **ev, char *fp, int *p
   if ((vp_policy || vp_cur->untrusted) && !own) {
     int z;
     ev = startfix(ev, 4, &z);
-    if (vp_cur->untrusted)
-      ev[z++] = strdup(vp_untenv(vp_cur->untrusted));
+    if (unt)
+      ev[z++] = unt;
     if (vp_policy) {
       ev[z] = malloc(strlen(vp_policypath) + 12);
       sprintf(ev[z++], "DSH_POLICY=%s", vp_policypath);
@@ -289,4 +303,24 @@ int vpl_childenv(lua_State *L) {
   int err = lua_pcall(L, 1, 1, 0);
   freelist(ev);
   return err ? lua_error(L) : 1;
+}
+// no name: the user's own
+int vpl_homedir(lua_State *L) {
+  struct passwd p, *r = 0;
+  char b[4096];
+  if (lua_isnoneornil(L, 1) ? getpwuid_r(getuid(), &p, b, sizeof b, &r) : getpwnam_r(ckstr(L, 1), &p, b, sizeof b, &r))
+    return 0;
+  if (!r)
+    return 0;
+  lua_pushstring(L, p.pw_dir);
+  return 1;
+}
+int vpl_environ(lua_State *L) {
+  lua_newtable(L);
+  int i = 0;
+  for (char **e = environ; *e; e++) {
+    lua_pushstring(L, *e);
+    lua_rawseti(L, -2, ++i);
+  }
+  return 1;
 }

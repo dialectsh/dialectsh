@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: MIT
 -- Install argument parsing and subcommand dispatch for argparse.ArgumentParser.
 local function install(P,G,H,parser,stream,prefix,label)
-  local N,B,get,put = P.none,P.builtins,P.read_attribute,P.write_attribute
+  local N,B,get,put = P.none,P.builtins,P.optional_attr,P.setattr
   local function fail(p,d,msg)
     local err = H.call(G.ArgumentError,d and d.object or N,msg)
     if P.truth(get(p,"exit_on_error")) then return H.method(p,"error",P.str_object(err)) end
@@ -9,14 +9,19 @@ local function install(P,G,H,parser,stream,prefix,label)
   end
   local function convert(p,d,s,skip)
     local v = s
-    if d.type then
-      local ok,result = pcall(H.call,d.type,s)
+    local registry=P.lookup(p.registries,"type")
+    local declared=P.attr(d.object,"type")
+    local converter=declared
+    if registry then converter=H.optional(P.lookup(registry,declared),declared) end
+    if converter~=N then
+      if not H.call(B.callable,converter) then fail(p,d,P.repr(converter).." is not callable") end
+      local ok,result = pcall(H.call,converter,s)
       if not ok then
         if P.is_exception(result) then
           if P.matches(result,G.ArgumentTypeError) then fail(p,d,P.str_object(result)) end
           if P.matches(result,B.TypeError) or P.matches(result,B.ValueError) then
-            local name = H.get(d.type,"__name__")
-            if name == N then name = P.repr(d.type) end
+            local name = H.get(declared,"__name__")
+            if name == N then name = P.repr(declared) end
             fail(p,d,"invalid "..name.." value: "..P.repr(s))
           end
         end
@@ -36,7 +41,7 @@ local function install(P,G,H,parser,stream,prefix,label)
   end
   local function bounds(d)
     local n = d.nargs
-    if d.children or n == "+" then return 1,math.huge end
+    if d.children or n == G.PARSER or n == "+" then return 1,math.huge end
     if n == "*" or n == "..." then return 0,math.huge end
     if n == "?" then return 0,1 end
     return n or 1,n or 1
@@ -73,7 +78,7 @@ local function install(P,G,H,parser,stream,prefix,label)
     if d.pos and d.nargs == "*" and #raw == 0 and d.default ~= N then return d.default end
     if not d.nargs or d.nargs == "?" then return convert(p,d,raw[1]) end
     local out = {}
-    for i,s in ipairs(raw) do out[i] = convert(p,d,s,d.nargs == "...") end
+    for i,s in ipairs(raw) do out[i] = convert(p,d,s,d.nargs == "..." or d.nargs == G.PARSER and i > 1) end
     return P.list(out)
   end
   local function apply(p,ns,d,key,raw)
@@ -147,7 +152,7 @@ local function install(P,G,H,parser,stream,prefix,label)
       local low = bounds(p.pos[k])
       if required+low > count then break end
       required,finish = required+low,k
-      if p.pos[k].children or p.pos[k].nargs == "..." then break end
+      if p.pos[k].children or p.pos[k].nargs == G.PARSER or p.pos[k].nargs == "..." then break end
     end
     return required, finish
   end
@@ -157,7 +162,7 @@ local function install(P,G,H,parser,stream,prefix,label)
     for _,d in ipairs(p.actions) do
       if not seen[d] then
         if d.pos and (d.nargs == "*" or d.nargs == "..." or d.nargs == "?") then take(d,nil,{})
-        elseif d.required then table.insert(missing,label(d))
+        elseif P.truth(P.attr(d.object,"required")) then table.insert(missing,label(d))
         elseif type(d.default) == "string" and get(ns,d.dest) == d.default then
           put(ns,d.dest,convert(p,d,d.default,true))
         end
@@ -175,12 +180,28 @@ local function install(P,G,H,parser,stream,prefix,label)
     end
   end
 
-  local function parse(p,args,ns,known)
+  local function parse(p,args,ns,known,mixed)
+    if mixed then
+      for _,d in ipairs(p.pos) do
+        if d.children or d.nargs=="..." or d.nargs=="A..." then
+          P.fail("TypeError","parse_intermixed_args: positional arg with nargs="..(d.children and "A..." or d.nargs))
+        end
+      end
+    end
     local prefixes=get(p,"fromfile_prefix_chars")
     if prefixes and prefixes~=N then args=expand_files(p,args,prefixes,{},0) end
     local seen,chosen,rest = {},{},{}
+    local warned = {}
+    local function warn(kind,name)
+      if warned[name] then return end
+      warned[name] = true
+      H.method(p,"_print_message",get(p,"prog")..": warning: "..kind.." '"..name.."' is deprecated\n")
+    end
     seed_defaults(p, ns)
     local function take(d,key,raw)
+      if (key or #raw > 0) and P.truth(H.get(d.object,"deprecated")) then
+        warn(key and "option" or "argument", key or d.dest)
+      end
       seen[d] = true
       if d.mutex and (key or #raw > 0) then
         local old = chosen[d.mutex]
@@ -189,6 +210,7 @@ local function install(P,G,H,parser,stream,prefix,label)
       end
       if not d.children then return apply(p,ns,d,key,raw) end
       local cmd = convert(p,d,raw[1])
+      if d.deprecated_commands and d.deprecated_commands[cmd] then warn("command",cmd) end
       if d.dest ~= G.SUPPRESS then put(ns,d.dest,cmd) end
       local child = H.call(G.Namespace)
       local unused = parse(d.children[cmd],{table.unpack(raw,2)},child,true)
@@ -221,7 +243,7 @@ local function install(P,G,H,parser,stream,prefix,label)
           if value then raw[1] = value
           else
             while arg_index <= #args and #raw < high do
-              if d.nargs ~= "..." and (args[arg_index] == "--" or option(p,args[arg_index])) then break end
+              if d.nargs ~= "..." and (d.nargs ~= G.PARSER or #raw == 0) and (args[arg_index] == "--" or option(p,args[arg_index])) then break end
               table.insert(raw,args[arg_index])
               arg_index = arg_index+1
             end
@@ -254,7 +276,7 @@ local function install(P,G,H,parser,stream,prefix,label)
         local d = p.pos[positional_index]
         local low,high = bounds(d)
         required = required-low
-        if d.children or d.nargs == "..." then
+        if d.children or d.nargs == G.PARSER or d.nargs == "..." then
           if marker and (marker > arg_index or d.nargs == "..." and positional_index == 1) then table.insert(args,marker,"--") end
           last = #args+1
         end
@@ -269,17 +291,27 @@ local function install(P,G,H,parser,stream,prefix,label)
         arg_index = arg_index + 1
       end
     end
+    local pending={}
     while arg_index <= #args do
       local s = args[arg_index]
       if not stop and s ~= "--" and option(p,s) then consume_option(s)
-      else positional() end
+      elseif not mixed then positional()
+      else
+        if s=="--" and not stop then stop=true
+        else pending[#pending+1]=s end
+        arg_index=arg_index+1
+      end
+    end
+    if #pending>0 then
+      args,arg_index,stop=pending,1,true
+      positional()
     end
     check_required(p, ns, seen, chosen, take)
     if not known and #rest > 0 then fail(p,nil,"unrecognized arguments: "..table.concat(rest," ")) end
     return rest
   end
-  for _,known in ipairs({true,false}) do
-    parser[known and "parse_known_args" or "parse_args"] = P.native_method(function(a,kw)
+  local function entry(known,mixed)
+    return P.native_method(function(a,kw)
       local bind_named = R.need("python/testargs")(P)
       local o = bind_named(a,kw,"self args namespace",1)
       local argv,ns = o.args,o.namespace
@@ -289,10 +321,14 @@ local function install(P,G,H,parser,stream,prefix,label)
         args = H.array(stream("argv"))
         table.remove(args,1)
       else args = H.array(argv) end
-      local rest = parse(a[1],args,ns,known)
+      local rest = parse(a[1],args,ns,known,mixed)
       if known then return P.tuple({ns,P.list(rest)}) end
       return ns
     end)
   end
+  parser.parse_args=entry(false,false)
+  parser.parse_known_args=entry(true,false)
+  parser.parse_intermixed_args=entry(false,true)
+  parser.parse_known_intermixed_args=entry(true,true)
 end
 return install

@@ -16,6 +16,23 @@
 #include <sys/stat.h>
 #include "vp_int.h"
 #include "vp_strand.h"
+// A whole-file lock attached to this open description. Unlike POSIX process
+// locks this excludes other strands opening the same make output mutex.
+int vpl_outputlock(lua_State *L) {
+  int fd = ckint(L, 1);
+  struct flock lock = {0};
+  lock.l_type = lua_toboolean(L, 2) ? F_WRLCK : F_UNLCK;
+  lock.l_whence = SEEK_SET;
+  if (fcntl(fd, F_OFD_SETLK, &lock) == 0) {
+    lua_pushboolean(L, 1);
+    return 1;
+  }
+  if (errno == EAGAIN || errno == EACCES || errno == EINTR) {
+    lua_pushboolean(L, 0);
+    return 1;
+  }
+  return err(L);
+}
 // pipe() -> read end, write end | nil, message, errno (no pipe, or no room for its ends: RLIMIT_NOFILE)
 int vpl_pipe(lua_State *L) {
   int p[2];
@@ -85,6 +102,8 @@ static int openm(int at, const char *p, const char *m, int x) {
 static int openm0(int at, const char *p, const char *m,
                   int x) { // mode letter to descriptor, relative to directory `at` (or AT_FDCWD)
 #define OP(fl) (at == AT_FDCWD ? vp_open(p, (fl) | x, 0666) : openat(at, p, (fl) | x | O_CLOEXEC, 0666))
+  if (!strcmp(m, "fifo"))
+    return OP(O_RDWR | O_NONBLOCK);
   if (!strcmp(m, "p"))
     return at == AT_FDCWD ? vp_open(p, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | x, 0600)
                           : openat(at, p, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | x | O_CLOEXEC,
@@ -113,6 +132,14 @@ int vp_fstatat(int a, const char *p, struct stat *b, int f) {
   p = vp_metapath(a, p, v, f);
   return p ? fstatat(a, p, b, f) : -1;
 }
+// statx (stat %w, the birth time) through the same path mapping as fstatat (a C library without it: none)
+#ifdef STATX_BTIME
+int vp_statx(int a, const char *p, int f, unsigned m, struct statx *b) {
+  char v[PATH_MAX];
+  p = vp_metapath(a, p, v, f);
+  return p ? statx(a, p, f, m, b) : -1;
+}
+#endif
 int vp_stat(const char *p, struct stat *b) {
   return vp_fstatat(AT_FDCWD, p, b, 0);
 }

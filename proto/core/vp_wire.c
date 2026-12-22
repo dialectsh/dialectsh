@@ -182,13 +182,11 @@ static void bvalr(Buf *b, lua_State *L, int i, int d) {
     }
     break;
   case LUA_TTABLE:
-    if (lua_getfield(L, i, "t") == LUA_TSTRING && !strcmp(lua_tostring(L, -1), "null")) {
-      lua_pop(L, 1);
+    if (vp_xnull(L, i)) { // dsh's null: the receiver's own __NULL (as vp_xcopy)
       t = 102;
       vp_bput(b, &t, 1);
       break;
     }
-    lua_pop(L, 1); // dsh's null: the receiver's own __NULL (as vp_xcopy)
     {
       const void *p = lua_topointer(L, i);
       int id = pmget(bseen, p);

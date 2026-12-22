@@ -1,0 +1,44 @@
+symlink over file fully_trusted 1 ok {'full': 'dir', 'kdir': 'dir', 'keep': '-> kdir/k', 'sym': '-> keep', 'twin': 'old keep x1'}
+symlink over file fully_trusted 2 ok {'full': 'dir', 'kdir': 'dir', 'keep': '-> kdir/k', 'sym': '-> keep', 'twin': 'old keep x1'}
+symlink over file data 1 ok {'full': 'dir', 'kdir': 'dir', 'keep': '-> kdir/k', 'sym': '-> keep', 'twin': 'old keep x1'}
+symlink over file data 2 ok {'full': 'dir', 'kdir': 'dir', 'keep': '-> kdir/k', 'sym': '-> keep', 'twin': 'old keep x1'}
+symlink over symlink fully_trusted 1 ok {'full': 'dir', 'kdir': 'dir', 'keep': 'old keep x2', 'sym': '-> kdir', 'twin': 'old keep x2'}
+symlink over symlink fully_trusted 2 ok {'full': 'dir', 'kdir': 'dir', 'keep': 'old keep x2', 'sym': '-> kdir', 'twin': 'old keep x2'}
+symlink over symlink data 1 ok {'full': 'dir', 'kdir': 'dir', 'keep': 'old keep x2', 'sym': '-> kdir', 'twin': 'old keep x2'}
+symlink over symlink data 2 ok {'full': 'dir', 'kdir': 'dir', 'keep': 'old keep x2', 'sym': '-> kdir', 'twin': 'old keep x2'}
+symlink over directory fully_trusted 1 ok {'full': 'dir', 'kdir': 'dir', 'keep': 'old keep x2', 'sym': '-> keep', 'twin': 'old keep x2'}
+symlink over directory fully_trusted 2 ExtractError {'full': 'dir', 'kdir': 'dir', 'keep': 'old keep x2', 'sym': '-> keep', 'twin': 'old keep x2'}
+symlink over directory data 1 ok {'full': 'dir', 'kdir': 'dir', 'keep': 'old keep x2', 'sym': '-> keep', 'twin': 'old keep x2'}
+symlink over directory data 2 ExtractError {'full': 'dir', 'kdir': 'dir', 'keep': 'old keep x2', 'sym': '-> keep', 'twin': 'old keep x2'}
+hard link to a file on disk fully_trusted 1 ok {'full': 'dir', 'kdir': 'dir', 'keep': 'old kdir/k x2', 'sym': '-> keep', 'twin': 'old keep x1'}
+hard link to a file on disk fully_trusted 2 ok {'full': 'dir', 'kdir': 'dir', 'keep': 'old kdir/k x2', 'sym': '-> keep', 'twin': 'old keep x1'}
+hard link to a file on disk data 1 ok {'full': 'dir', 'kdir': 'dir', 'keep': 'old kdir/k x2', 'sym': '-> keep', 'twin': 'old keep x1'}
+hard link to a file on disk data 2 ok {'full': 'dir', 'kdir': 'dir', 'keep': 'old kdir/k x2', 'sym': '-> keep', 'twin': 'old keep x1'}
+hard link over a symlink fully_trusted 1 ok {'full': 'dir', 'kdir': 'dir', 'keep': 'old keep x2', 'sym': 'old kdir/k x2', 'twin': 'old keep x2'}
+hard link over a symlink fully_trusted 2 ok {'full': 'dir', 'kdir': 'dir', 'keep': 'old keep x2', 'sym': 'old kdir/k x2', 'twin': 'old keep x2'}
+hard link over a symlink data 1 ok {'full': 'dir', 'kdir': 'dir', 'keep': 'old keep x2', 'sym': 'old kdir/k x2', 'twin': 'old keep x2'}
+hard link over a symlink data 2 ok {'full': 'dir', 'kdir': 'dir', 'keep': 'old keep x2', 'sym': 'old kdir/k x2', 'twin': 'old keep x2'}
+hard link over the same file fully_trusted 1 ok {'full': 'dir', 'kdir': 'dir', 'keep': 'old keep x2', 'sym': '-> keep', 'twin': 'old keep x2'}
+hard link over the same file fully_trusted 2 ok {'full': 'dir', 'kdir': 'dir', 'keep': 'old keep x2', 'sym': '-> keep', 'twin': 'old keep x2'}
+hard link over the same file data 1 ok {'full': 'dir', 'kdir': 'dir', 'keep': 'old keep x2', 'sym': '-> keep', 'twin': 'old keep x2'}
+hard link over the same file data 2 ok {'full': 'dir', 'kdir': 'dir', 'keep': 'old keep x2', 'sym': '-> keep', 'twin': 'old keep x2'}
+hard link over directory fully_trusted 1 ok {'full': 'dir', 'kdir': 'dir', 'keep': 'old keep x2', 'sym': '-> keep', 'twin': 'old keep x2'}
+hard link over directory fully_trusted 2 ExtractError {'full': 'dir', 'kdir': 'dir', 'keep': 'old keep x2', 'sym': '-> keep', 'twin': 'old keep x2'}
+hard link over directory data 1 ok {'full': 'dir', 'kdir': 'dir', 'keep': 'old keep x2', 'sym': '-> keep', 'twin': 'old keep x2'}
+hard link over directory data 2 ExtractError {'full': 'dir', 'kdir': 'dir', 'keep': 'old keep x2', 'sym': '-> keep', 'twin': 'old keep x2'}
+hard link to nothing fully_trusted 1 KeyError {'full': 'dir', 'kdir': 'dir', 'keep': 'old keep x2', 'sym': '-> keep', 'twin': 'old keep x2'}
+hard link to nothing fully_trusted 2 KeyError {'full': 'dir', 'kdir': 'dir', 'keep': 'old keep x2', 'sym': '-> keep', 'twin': 'old keep x2'}
+hard link to nothing data 1 KeyError {'full': 'dir', 'kdir': 'dir', 'keep': 'old keep x2', 'sym': '-> keep', 'twin': 'old keep x2'}
+hard link to nothing data 2 KeyError {'full': 'dir', 'kdir': 'dir', 'keep': 'old keep x2', 'sym': '-> keep', 'twin': 'old keep x2'}
+fifo over file fully_trusted 1 FileExistsError {'full': 'dir', 'kdir': 'dir', 'keep': 'old keep x2', 'sym': '-> keep', 'twin': 'old keep x2'}
+fifo over file fully_trusted 2 FileExistsError {'full': 'dir', 'kdir': 'dir', 'keep': 'old keep x2', 'sym': '-> keep', 'twin': 'old keep x2'}
+fifo over file data 1 SpecialFileError {'full': 'dir', 'kdir': 'dir', 'keep': 'old keep x2', 'sym': '-> keep', 'twin': 'old keep x2'}
+fifo over file data 2 SpecialFileError {'full': 'dir', 'kdir': 'dir', 'keep': 'old keep x2', 'sym': '-> keep', 'twin': 'old keep x2'}
+fifo over symlink fully_trusted 1 FileExistsError {'full': 'dir', 'kdir': 'dir', 'keep': 'old keep x2', 'sym': '-> keep', 'twin': 'old keep x2'}
+fifo over symlink fully_trusted 2 FileExistsError {'full': 'dir', 'kdir': 'dir', 'keep': 'old keep x2', 'sym': '-> keep', 'twin': 'old keep x2'}
+fifo over symlink data 1 SpecialFileError {'full': 'dir', 'kdir': 'dir', 'keep': 'old keep x2', 'sym': '-> keep', 'twin': 'old keep x2'}
+fifo over symlink data 2 SpecialFileError {'full': 'dir', 'kdir': 'dir', 'keep': 'old keep x2', 'sym': '-> keep', 'twin': 'old keep x2'}
+file and link fully_trusted 1 ok {'full': 'dir', 'kdir': 'dir', 'keep': 'new x2', 'new': 'new x2', 'sym': '-> new', 'twin': 'old keep x1'}
+file and link fully_trusted 2 ok {'full': 'dir', 'kdir': 'dir', 'keep': 'new x2', 'new': 'new x2', 'sym': '-> new', 'twin': 'old keep x1'}
+file and link data 1 ok {'full': 'dir', 'kdir': 'dir', 'keep': 'new x2', 'new': 'new x2', 'sym': '-> new', 'twin': 'old keep x1'}
+file and link data 2 ok {'full': 'dir', 'kdir': 'dir', 'keep': 'new x2', 'new': 'new x2', 'sym': '-> new', 'twin': 'old keep x1'}

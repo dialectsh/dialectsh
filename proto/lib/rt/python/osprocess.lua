@@ -7,7 +7,13 @@ local function install(P,G,H)
     return P.attr(P.import_name("subprocess",nil,0),key)
   end
   H.define("system",1,1,function(a)
-    local rc = P.call(subprocess("call"),{a[1]},{{"shell",true}})
+    local rc
+    P.protect(function() rc = P.call(subprocess("call"),{a[1]},{{"shell",true}}) end,
+      {{function() return P.builtins.PermissionError end,function(err)
+        -- the shell itself was refused: a status, as from the C library's system
+        vp.write(2,"sh: "..tostring(err.attrs.strerror).."\n")
+        rc = 126
+      end}})
     return rc < 0 and -rc or rc*256
   end,{command=1})
   local ns = {}

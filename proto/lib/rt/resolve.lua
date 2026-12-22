@@ -10,6 +10,14 @@ local hooks, NOTMP = POL.hooks, POL.NOTMP
 -- commands -----------------------------------------------------------------------
 R.builtin = {}
 local B = R.builtin
+-- history and fc at a prompt (S.editorhist, lib/edit/session.lua). A strand has only the file of it (statecopy in
+-- lib/rt/strands.lua), and reads it when the command runs
+function R.histbuiltin(S, a)
+  local H = R.need("../edit/history")
+  local h = S.editorhist
+  if getmetatable(h) ~= H then h = H.open(h.path or nil) end
+  return h:command(a[1] == "fc" and table.concat(a, " ", 2) or (a[3] and " " or a[2] or ""), a[1] == "fc")
+end
 R.special = {
   [":"] = 1, ["."] = 1, ["break"] = 1, ["continue"] = 1, eval = 1, exec = 1, exit = 1, export = 1, readonly = 1,
   ["return"] = 1, set = 1, shift = 1, times = 1, trap = 1, unset = 1
@@ -18,18 +26,19 @@ R.isoall = DSH_CHILD and (not DSH_EMBED or os.getenv("DSH_ISOLATE") == "all")
 -- the applet registry (lib/applets.lua; spec/03 "Applets in-process", spec/01 "Phasing out subprocesses"): name ->
 -- {stage=, ev={token=true}}. An applet runs in this process, as a thread, only when its row's stage is thread (or test,
 -- the runtime's own test applets); any other stage, or no row, runs it as a child: dsh --applet NAME
-R.applets = {}
-do
-  local text = load(R.readlib("applets.lua"), "=applets.lua", "t", {})()
-  for l in text:gmatch("[^\n]+") do
-    local n, st, ev = l:match("^%s*([^%s#]%S*)%s+(%S+)%s*(.-)%s*$")
-    if n then
-      local e = {}
-      for w in ev:gmatch("%S+") do e[w] = true end
-      R.applets[n] = {stage = st, ev = e}
-    end
-  end
-end
+-- The text is read on first use (a strand reads it while it sets itself up: rt/strands.lua), and a row when its name is
+-- first asked for. A read that fails (no memory) leaves nothing behind: the next one tries again
+local rows
+R.applets = setmetatable({}, {__index = function(t, n)
+  rows = rows or assert(libload(LIB .. "/applets.lua", {}))()
+  if type(n) ~= "string" or n == "" or n:find("[%s#]") then return nil end
+  local st, ev = rows:match("\n[ \t]*" .. n:gsub("%W", "%%%0") .. "[ \t]+(%S+)[ \t]*([^\n]*)")
+  if not st then return nil end
+  local r = {stage = st, ev = {}}
+  for w in ev:gmatch("%S+") do r.ev[w] = true end
+  t[n] = r
+  return r
+end})
 function R.inproc(name)
   local r = R.applets[name]
   return r ~= nil and (r.stage == "thread" or r.stage == "test")
@@ -59,7 +68,8 @@ local function tbaccepts(a) return R.need("tbopts").accepts(a) end
 -- toybox date keeps its zone to itself (core/tz.c: -u, TZ="..." and Z or +hh:mm in a date string change only its
 -- own TZ). An option GNU date lacks too (toybox's -D) is refused by ours as GNU's (lib/rt/tbopts.lua GNUOPTS)
 -- toybox sort keeps every line in memory and has no temporary files: -S (--buffer-size), the memory bound GNU sort
--- keeps by spilling to TMPDIR, goes to the host's sort, or is refused (B5 wave 6; spec/01 rule 6)
+-- keeps by spilling to TMPDIR, goes to the host's sort (B5 wave 6; spec/01 rule 6); with none, ours sorts in memory
+-- (R.ownok: a call ours can run when no other program of that name is there)
 local function sortok(a)
   for i = 2, #a do
     local x = a[i]
@@ -78,13 +88,11 @@ local function sametz(as)
   end
   return tz == os.getenv("TZ")
 end
--- upstream toybox 0.8.15 bugs, confirmed with a pristine build: fold prints files twice (cut's line without a
--- delimiter, printed again for each field, is fixed in our cut.c)
+-- upstream toybox 0.8.15 bugs, confirmed with a pristine build: fold prints files twice, so lib/cmd/fold.lua stands in
+-- (cut's line without a delimiter, printed again for each field, is fixed in our cut.c)
 R.accepts = {
-  fold = function(a) return false end,
-  diff = function(a) return false end,
   cal = function(a) return false end,
-  yes = function(a) return #a <= 2 and noopts(a) end,
+  yes = function(a) return noopts(a) or R.helpcall(a) end,
   sort = function(a) return sortok(a) and tbaccepts(a) end,
   gzip = function(a)
     for i = 2, #a do
@@ -124,10 +132,14 @@ do
       if not x:match("^%-.") or x == "--" or awkinfo[x] then break end
       if x:match("^%-[fFv]") then
         if #x == 2 then i = i + 1 end
+      elseif x:match("^%-o") or x == "--pretty-print" or x:match("^%-%-pretty%-print=") then
+        -- The optional filename is attached, never a separate argument.
       elseif x:match("^%-W") then
         local w = #x == 2 and a[i + 1] or x:sub(3)
         return w == "version" or w == "v" or w == "usage" or w == "help"
-      elseif x ~= "--csv" and x ~= "-safe" and not x:match("^%-d%d*$") then
+      elseif x == "--posix" or x == "--re-interval" or x == "-r" or x == "--lint" or x:match("^%-%-lint=") then
+        -- gawk options core/mkawk_gawkopts.lua takes
+      elseif x ~= "-b" and x ~= "--characters-as-bytes" and x ~= "--csv" and x ~= "-safe" and not x:match("^%-d%d*$") then
         return false
       end
       i = i + 1
@@ -135,9 +147,10 @@ do
     return true
   end
   local findplain = names([[xdev mount follow delete depth d o or not true false a and noleaf print print0 empty
-    nouser nogroup prune executable readable writable quit]])
+    nouser nogroup prune executable readable writable quit daystart ls]])
   local findarg = names([[name iname wholename iwholename path ipath lname ilname regextype regex iregex perm
-    type xtype atime ctime mtime amin cmin mmin uid gid size links inum mindepth maxdepth user group newer samefile printf]])
+    type xtype atime ctime mtime amin cmin mmin uid gid size links inum mindepth maxdepth user group newer samefile printf
+    anewer cnewer]])
   local findexec = names("exec execdir ok okdir")
   R.accepts.find = function(a)
     local i = 2
@@ -164,8 +177,8 @@ do
   end
   local ddargs = names("bs ibs obs count if of seek skip")
   local ddflags = {
-    conv = names("fsync noerror notrunc sync nocreat"), iflag = names("count_bytes direct skip_bytes"),
-    oflag = names("append direct seek_bytes")
+    conv = names("fsync noerror notrunc sync nocreat ucase lcase"),
+    iflag = names("count_bytes direct skip_bytes fullblock"), oflag = names("append direct seek_bytes sync dsync")
   }
   R.accepts.dd = function(a)
     for i = 2, #a do
@@ -175,7 +188,7 @@ do
           if not ddflags[k][flag] then return false end
         end
       elseif k == "status" then
-        if v ~= "none" and v ~= "noxfer" then return false end
+        if v ~= "none" and v ~= "noxfer" and v ~= "progress" then return false end
       elseif not ddargs[k] and a[i] ~= "--" then
         return false
       end
@@ -184,6 +197,7 @@ do
   end
 end
 setmetatable(R.accepts, {__index = function() return tbaccepts end})
+R.ownok = {sort = tbaccepts}
 -- not as threads
 R.never = {sh = true, nohup = true, watch = true, chroot = true}
 -- with a policy, utilities written in Lua open files through the open record
@@ -225,10 +239,19 @@ local function xstd(fn, m)
     return fn(f)
   end
 end
+-- (the "dfs" module, os.remove, os.rename and the modules R.need loads: lib/rt/cmdguard.lua). -> the chunk and the
+-- R to call it with, or nil and why
 local function cmdload(path)
-  if #hooks == 0 then return libload(path) end
+  if #hooks == 0 then
+    local f, e = libload(path)
+    return f, f and R or e
+  end
+  -- (no utility of ours in Lua: nothing is loaded to say so)
+  if not vp.libhas(path) then return nil end
+  local G = R.need("cmdguard")
   local E
   E = setmetatable({
+    os = G.os, require = G.require,
     vp = setmetatable({
       open = function(p, m)
         local h, e, no = R.open(R.cur, p, m)
@@ -254,7 +277,9 @@ local function cmdload(path)
     }, {__index = io}),
     loadfile = function(p, m, e) return loadfile(p, m, e or E) end
   }, {__index = _G})
-  return vp.libload(path, E)
+  E.R = G.runtime(E)
+  local f, e = vp.libload(path, E)
+  return f, f and E.R or e
 end
 -- utilities written in Lua: fn(S,argv)->status
 R.luacmd = {}
@@ -262,6 +287,24 @@ R.luacmd = {}
 -- argument and descriptor changes run only inside the launched utility.
 R.prepareapplet = {}
 local ttyreader = {}
+-- the utilities written in Lua that answer --help and --version themselves; every other one is answered here when
+-- either is its first argument, as the GNU programs do, so neither is ever read as an operand (a file, a command)
+local OWNHELP = {}
+for n in ([[cmp cp cpio dialectsh-jq diff diff3 egrep envsubst fgrep grep gunzip gzexe gzip hexdump httpd iconv join
+    jq more numfmt patch ps sdiff sed tar uncompress zcat zcmp zdiff zegrep zfgrep zforce zgrep zless zmore znew]]):gmatch("%S+") do
+  OWNHELP[n] = true
+end
+-- -> whether the call a is NAME --help or NAME --version
+function R.helpcall(a) return a[2] == "--help" or a[2] == "--version" end
+local function generichelp(k, a)
+  if a[2] == "--version" then
+    vp.write(1, k .. " (dialectsh) " .. R.VERSION .. "\n")
+  else
+    vp.write(1, "Usage: " .. k .. " [OPTION]... [ARGUMENT]...\n" .. "dialectsh's " .. k .. " reads the options of the GNU or "
+      .. "POSIX " .. k .. " that scripts use; one it does not support is refused with a message.\n")
+  end
+  return 0
+end
 do
   -- lazy: lib/cmd/NAME.lua returns {run=fn(S,argv)->status, accepts=fn(argv)->bool}; loaded on first use
   local none = {}
@@ -283,7 +326,7 @@ do
         rawset(t, k, run)
         return run
       end
-      local m = f(R, k)
+      local m = f(e, k)
       if type(m) == "table" and m.prepare then R.prepareapplet[k] = m.prepare end
       if type(m) ~= "table" or not m.run then
         none[k] = true
@@ -291,18 +334,26 @@ do
       end
       ttyreader[k] = m.ttyreader
       local run = m.run
+      if not OWNHELP[k] then
+        local own = run
+        run = function(S, a)
+          if R.helpcall(a) then return generichelp(k, a) end
+          return own(S, a)
+        end
+      end
       if m.accepts then
         R.accepts[k] = m.accepts
         -- reached only when R.exec found no external program to hand an unsupported call to: fail loudly, never differ
         -- silently
+        local own = run
         run = function(S, a)
           local ok, acc = pcall(m.accepts, a)
-          if ok and not acc then
+          if ok and not acc and not (R.helpcall(a) and not OWNHELP[k]) then
             vp.write(2, k .. ": option or input not supported by the built-in " .. k .. " (and no external " .. k
               .. " found)\n")
             return m.unsupported_status or 2
           end
-          return m.run(S, a)
+          return own(S, a)
         end
       end
       -- an exit raised inside a command line is that command's status, not the shell's; an error of the utility's own
@@ -366,8 +417,15 @@ end
 -- -> the path, (bash) the two working-directory flags below, whether the file is this program, and whether
 -- the search crossed a relative directory. other: pass over
 -- files that are this program (an implementation other than ours, to hand a call over to)
-function R.which(S, name, other)
-  if name:find("/", 1, true) then return vp.access(name, "f") and name end
+-- For sh execution, remember an unusable candidate for status 126 on a miss.
+function R.which(S, name, other, diagnose)
+  local denied
+  if name:find("/", 1, true) then
+    if vp.access(name, "f") then return name end
+    if not S.zsh or not R.bx.Z.opt(S, "pathdirs") or name:match("^/") or name:match("^%.%.?/") then
+      return false
+    end
+  end
   local dot, relative = false, false
   local function isdot(b)
     if b == "." then return true end
@@ -382,7 +440,7 @@ function R.which(S, name, other)
     local b = d == "" and "." or d
     local p = (S.bash and unset) and name or b .. ((S.bash and b:sub(-1) == "/") and "" or "/") .. name
     if b:sub(1, 1) ~= "/" then relative = true end
-    if vp.access(p, "x") then
+    if vp.access(p, "x") or (#hooks == 0 and vp.access(p, "f") and R.need("noexec").script(p)) then
       local s = vp.stat(p)
       if s and s.type == "f" and not ign(p) then
         local me = R.selfstat()
@@ -390,8 +448,10 @@ function R.which(S, name, other)
         if not (me and other) then return p, dot, S.bash and b:sub(1, 1) ~= "/" and isdot(b), me, relative end
       end
     end
+    if diagnose and not denied and vp.access(p, "f") then denied = "Permission denied" end
     if S.bash and not dot and b:sub(1, 1) ~= "/" then dot = isdot(b) end
   end
+  return nil, denied
 end
 -- a name quoted as GNU utilities quote it in messages: ‘x’ under a UTF-8 locale, else 'x'
 function R.lquote(S, s)
@@ -404,8 +464,9 @@ local function sysp(p) return p:match("^/usr/s?bin/+[^/]+$") ~= nil or p:match("
 -- its path, and
 -- whether ours runs in its place (the file is this program, or the system's own copy in /usr/bin or /bin); nil: none
 -- on PATH; third, whether it is this program. A bash hash entry h stands for the search; other shells keep the answer
--- per PATH value until a PATH change or hash -r (a search crossing a relative entry is not kept)
-function R.ownpath(S, name, h)
+-- per PATH value until a PATH change or hash -r. sh also remembers external commands found through
+-- relative entries until cd.
+function R.ownpath(S, name, h, diagnose)
   if h then
     if h.me == nil then
       local s, me = vp.stat(h.p), R.selfstat()
@@ -438,17 +499,26 @@ function R.ownpath(S, name, h)
     end
   end
   if e then return e[1], e[2], e[3] end
-  local p, _, _, me, relative = R.which(S, name)
-  if not p then return nil end
-  e = {p, me or sysp(p), me}
-  if not relative then c.t[name] = e end
+  local p, denied, _, me, relative = R.which(S, name, false, diagnose)
+  if not p then return nil, nil, nil, denied end
+  e = {p, me or sysp(p), me, external = diagnose}
+  if not relative then
+    c.t[name] = e
+  elseif diagnose then
+    c.relative = true
+    e.relative = true
+    c.t[name] = e
+  end
   return p, e[2], me
 end
 -- pluggable order. nofunc: no function; "exec": the exec builtin's (no function or builtin of the shell); "util": a
 -- command a utility starts (env, nohup: as exec, and found on the PATH it has, never through the shell's hash table)
 function R.resolve(S, name, nofunc, assigns)
-  -- (a name with a NUL in it, which zsh's strings can hold, names nothing: not found, never a Lua error)
-  if name:find("\0", 1, true) then return nil end
+  -- A NUL can be part of an in-memory zsh function name, never a path for lookup or autoload.
+  if name:find("\0", 1, true) then
+    if S.zsh and not nofunc and S.funcs[name] then return "function", S.funcs[name] end
+    return nil
+  end
   local util = nofunc == "util" or nofunc == "exec"
   local off = S.bash and S.bdisabled and S.bdisabled[name]
   -- env can build a separate state for the command, even an empty one with -i.
@@ -521,7 +591,17 @@ function R.resolve(S, name, nofunc, assigns)
   if not nofunc and S.funcs[name] and not (S.bash and S.opts.posix and name:find("/", 1, true)) then
     return "function", S.funcs[name]
   end
+  if S.dialect == "sh" and not util then
+    if name == "typeset" or name == "integer" then return "builtin", R.need("sh_typeset").typeset end
+    if name == "print" then return "builtin", R.shprint end
+    if name == "builtin" then return "builtin", R.shbuiltin end
+    if name == "whence" then return "builtin", R.shwhence end
+    if name == "source" then return "builtin", B["."] end
+    if name == "chdir" then return "builtin", B.cd end
+  end
   if B[name] and not util and not off then return "builtin", B[name] end
+  -- history and fc of an input mode, in a pipeline or a $( ) too: the strand has the session's history file
+  if S.editorhist and (name == "history" or name == "fc") and not util and not off then return "builtin", R.histbuiltin end
   -- without child mode a quarantined utility is not served
   local own = not os.getenv("DSH_NOAPPLET")
     and (R.luacmd[name] and "lua" or vp.isapplet(name) and (DSH_CHILD or R.inproc(name)) and "applet")
@@ -536,8 +616,16 @@ function R.resolve(S, name, nofunc, assigns)
   end
   -- ours not served: a link to this program serves it no better (it would start itself again and again)
   local noself = name ~= "sh" and (R.luacmd[name] or vp.isapplet(name)) and true or nil
-  local p = R.which(S, name, noself)
+  -- Remember external commands by the same rules as shipped utilities.
+  -- Utilities search their own environment and explicit paths bypass PATH.
+  if S.dialect == "sh" and nofunc ~= "util" and not noself and name ~= "" and not name:find("/", 1, true) then
+    local p, _, _, denied = R.ownpath(S, name, nil, true)
+    if p then return "external", p end
+    return nil, denied
+  end
+  local p, denied = R.which(S, name, noself, S.dialect == "sh" and not noself and name ~= "")
   if p then return "external", p end
+  if denied then return nil, denied end
   if S.bash then
     p = R.bx.bwhich(S, name, "exec")
     if p and not (noself and R.isself(p)) then return "external", p end

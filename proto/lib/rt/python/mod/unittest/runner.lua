@@ -5,9 +5,11 @@ function M.init(P,G)
   local H=R.need("python/stdlib")(P)
   local bind=R.need("python/testargs")(P)
   local unittest=P.import_module("unittest",0)
+  G.registerResult=P.attr(unittest,"registerResult")
   G.TextTestRunner=P.attr(unittest,"TextTestRunner")
   G.TextTestResult=P.attr(unittest,"TextTestResult")
-  local ns={}
+  local ns={__module__="unittest.runner"}
+  ns.__dict__=H.call(P.builtins.property,P.native(function(a) return P.attribute_dict(a[1]) end))
   G._WritelnDecorator=H.class("_WritelnDecorator",ns)
   ns.__init__=P.native_method(function(a,k)
     local v=bind(a,k,"self stream",2)

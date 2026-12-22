@@ -91,12 +91,12 @@ function M.init(P, G)
     end)
   end)
   G.contextmanager = P.native(function(a)
-    return nativeMethod(function(args,kw)
+    return P.wrap_native(nativeMethod(function(args,kw)
       local obj = P.instance(gen)
       obj.create = function() return P.call(a[1],args,kw) end
       obj.gen = obj.create()
       return obj
-    end)
+    end),a[1])
   end)
   local function unwind(a)
     local stack,raised,suppressed = a[1].stack,nil,false

@@ -1,0 +1,23 @@
+1 b'BZh1' True
+5 b'BZh5' True
+9 b'BZh9' True
+b'BZh9\x17rE8P\x90\x00\x00\x00\x00' b''
+True True
+bad OSError Invalid data stream
+truncated ValueError Compressed data ended before the end-of-stream marker was reached
+prefix OSError Invalid data stream
+True
+ValueError Repeated call to flush()
+ValueError Compressor has been flushed
+ValueError compresslevel must be between 1 and 9
+ValueError compresslevel must be between 1 and 9
+True True False b''
+EOFError End of stream already reached
+1000 False False
+True b'tail' False
+OSError Invalid data stream False False
+ValueError Decompressor is unusable after a previous error
+TypeError cannot pickle '_bz2.BZ2Compressor' object
+TypeError cannot pickle '_bz2.BZ2Decompressor' object
+True
+True

@@ -1,12 +1,12 @@
 -- SPDX-License-Identifier: MIT
 -- pure/darith.lua: the operators on numbers and values of dialectsh script (spec/10 "Numbers", "Operators"): + - * /,
 -- %, div, floorDiv and mod, comparison, ==, === and when, 'in'. A part of lib/rt/dshcore.lua, which loads it at once,
--- where this code was (part("darith", I)), at both levels; I holds the locals of dshcore.lua it uses. Returns uparts,
+-- where this code was (part("darith", I)); I holds the locals of dshcore.lua it uses. Returns uparts,
 -- eq and mixed, which the rest of dshcore.lua uses too.
 return function(M, I)
 local type, select, tostring, getmetatable, setmetatable = type, select, tostring, getmetatable, setmetatable
 local rawequal, rawget, concat, mtype, fmt = rawequal, rawget, table.concat, math.type, string.format
-local memory, spec, D, NT, OBJ, BOX, LIST, MAP, RANGE = I.memory, I.spec, I.D, I.NT, I.OBJ, I.BOX, I.LIST, I.MAP, I.RANGE
+local spec, D, NT, OBJ, BOX, LIST, MAP, RANGE = I.spec, I.D, I.NT, I.OBJ, I.BOX, I.LIST, I.MAP, I.RANGE
 local NOKEY, MAXI, MININT, fail, numover, isexact, isint, israt = I.NOKEY, I.MAXI, I.MININT, I.fail, I.numover, I.isexact, I.isint, I.israt
 local isnum, islist, ismap, kind, numstr, str, keyof, twin = I.isnum, I.islist, I.ismap, I.kind, I.numstr, I.str, I.keyof, I.twin
 local num, parts, pack, ratio, gcd, asdouble, ncmp, addp, mulp = I.num, I.parts, I.pack, I.ratio, I.gcd, I.asdouble, I.ncmp, I.addp, I.mulp
@@ -49,7 +49,6 @@ function NT.join(a, b)
     fail("'+' joins text with null; to show the word null write s + x.toString(), if nothing is meant s + (x ?: \"\")")
   end
   local sa, sb = str(a), M.shown(b)
-  if memory and #sa + #sb > 1048576 then memory(#sa + #sb) end
   return sa .. sb
 end
 -- the advice of D.add for text that reads as a number: the conversion that takes this text, and a join that shows
@@ -73,7 +72,6 @@ function D.add(a, b)
   end
   -- two strings join (NT.join without its checks, which pass)
   if type(a) == "string" and type(b) == "string" then
-    if memory and #a + #b > 1048576 then memory(#a + #b) end
     return a .. b
   end
   if isnum(a) and isnum(b) then
@@ -153,7 +151,7 @@ function D.sub(a, b)
     if s and s.sub then return s.sub(a, b) end
   end
   num(a, "-")
-  num(b, "-")
+  num(b, "-", true)
   if exact(a) and exact(b) then
     local na, pa, qa = parts(a)
     local nb, pb, qb = parts(b)

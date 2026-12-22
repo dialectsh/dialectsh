@@ -25,6 +25,25 @@ int dirtree_notdotdot(struct dirtree *catch)
 // (This doesn't open directory filehandles yet so as not to exhaust the
 // filehandle space on large trees, dirtree_handle_callback() does that.)
 
+// dialectsh: a walk diagnostic, the path quoted (or described) when the applet
+// asks for it
+static void dirtree_perror(char *a, char *b, char *c, int opening)
+{
+  int e = errno;
+  char *s = xmprintf("%s%s%s", a, b, c), *q;
+
+  if (toys.errquote) {
+    q = toys.errquote(s, opening);
+    errno = e;
+    perror_msg_raw(q);
+    free(q);
+  } else {
+    errno = e;
+    perror_msg_raw(s);
+  }
+  free(s);
+}
+
 struct dirtree *dirtree_add_node(struct dirtree *parent, char *name, int flags)
 {
   struct dirtree *dt = 0;
@@ -69,7 +88,7 @@ error:
   if (!(flags&DIRTREE_SHUTUP) && !isdotdot(name)) {
     char *path = parent ? dirtree_path(parent, 0) : "";
 
-    perror_msg("%s%s%s", path, parent ? "/" : "", name);
+    dirtree_perror(path, parent ? "/" : "", name, 0);
     if (parent) free(path);
   }
   if (parent) parent->symlink = (char *)1;
@@ -327,7 +346,8 @@ static int dirtree_walk(struct dirtree *node,
   if (!dir) {
     if (!(flags & DIRTREE_SHUTUP)) {
       char *path = dirtree_path(node, 0);
-      perror_msg_raw(path);
+
+      dirtree_perror(path, "", "", 1);
       free(path);
     }
     if (callback && (flags & DIRTREE_COMEAGAIN) && (flags & DIRTREE_FAILAGAIN)) {

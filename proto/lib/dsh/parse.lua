@@ -415,6 +415,9 @@ return function(I)
       advance()
       return {k = "name", n = t.v, at = t.a}
     end
+    if t.t == "kw" and t.v == "do" then
+      fail(t.a, "D2", "'do' is not in this version: for a loop that runs at least once write while (true) { …; if (!(cond)) break }")
+    end
     if t.t == "kw" then
       fail(t.a, "D2", "'" .. t.v .. "' " .. ((t.v == "class" or t.v == "object" or t.v == "this" or t.v == "do") and "is not in this version" or "cannot stand here"))
     end
@@ -441,7 +444,8 @@ return function(I)
           if a.named and m == "copy" and #a == 0 then
             a.copy = true
           end
-          if m == "split" and a[2] and a[2].k == "num" and a[2].v == "1" then
+          local lim = a[2] or a.named and a.named[1] and a.named[1].n == "limit" and a.named[1].e
+          if m == "split" and lim and lim.k == "num" and lim.v == "1" then
             fail(mat, "D30", "split(sep, 1) is the whole string (a limit counts pieces, as in Kotlin); to split once write split(sep, 2)")
           end
           do
@@ -1081,7 +1085,8 @@ return function(I)
       chainopts(ca, L, m)
       chain[#chain + 1] = {n = m, at = at, args = ca}
     end
-    b.stmt = cand and (T.t == "eof" or T.nl or is";" or is"}" or is"else")  -- nothing follows: the block is the statement
+    -- nothing follows: the block is the statement; a '.' on the next line continues it (a receiver, as on its line)
+    b.stmt = cand and (T.t == "eof" or T.nl and not (is"." or is"?.") or is";" or is"}" or is"else")
     b.cand = cand  -- a statement's place, whatever follows (a grouped if's last branch: statement)
     b.ctx = b.stmt and "statement" or (iter and is")") and "iterate" or "value"  -- lowering context (statement, iteration or value)
     return {k = "block", L = L, b = b, node = node, chain = chain, subs = inner, l = l0}

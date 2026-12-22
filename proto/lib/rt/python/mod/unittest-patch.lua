@@ -2,6 +2,15 @@
 -- unittest.mock installs patch decorators and reversible replacements here.
 local M = {}
 
+function M.check_options(P,unsafe,extras)
+  if unsafe~=nil and P.truth(unsafe) then return end
+  for _,v in ipairs(extras) do
+    if v[1]=="autospect" or v[1]=="auto_spec" or v[1]=="set_spec" then
+      P.fail("RuntimeError","invalid patch option "..v[1])
+    end
+  end
+end
+
 function M.install(P,G,H,default,join)
   local bindOptions=R.need("python/testargs")(P)
   local B,N,nativeMethod=P.builtins,P.none,P.native_method
@@ -37,6 +46,14 @@ function M.install(P,G,H,default,join)
     if P.kind(obj)=="instance" and (obj.cls==B.staticmethod or obj.cls==B.classmethod) then obj=obj.callable end
     return method(P.import_module("inspect",0),"iscoroutinefunction",obj)
   end
+  local function callableSpec(spec,instance)
+    if P.kind(spec)=="list" or P.kind(spec)=="tuple" then return P.contains(spec,"__call__") end
+    if not instance then return call(B.callable,spec) end
+    for _,base in ipairs(spec.mro) do
+      if base.namespace.__call__~=nil then return true end
+    end
+    return false
+  end
   local function makeReplacement(patch,old)
     local replacement=patch.new
     if replacement==default then
@@ -44,6 +61,15 @@ function M.install(P,G,H,default,join)
       if patch.autospec~=nil then
         local spec=patch.autospec
         if spec==true then spec=old end
+        local label=P.repr(patch.key)
+        if P.isinstance(patch.target,G.NonCallableMock) then
+          P.raise(call(G.InvalidSpecError,"Cannot autospec attr "..label.." as the patch target is a Mock"))
+        end
+        if P.isinstance(spec,G.NonCallableMock) then
+          local target=call(B.getattr,patch.target,"__name__",patch.target)
+          P.raise(call(G.InvalidSpecError,"Cannot autospec attr "..label.." from target "..P.repr(target)))
+        end
+        kw[#kw+1]={"name",patch.key}
         if patch.strict then kw[#kw+1]={"spec_set",true} end
         return P.call(G.create_autospec,{spec},kw)
       end
@@ -51,16 +77,39 @@ function M.install(P,G,H,default,join)
       if patch.spec~=nil then
         local spec=patch.spec
         if spec==true then spec=old end
+        if P.isinstance(spec,G.NonCallableMock) then
+          local option=patch.strict and "spec_set" or "spec"
+          local msg="Cannot spec attr "..P.repr(patch.key).." as the "..option.." is a Mock"
+          P.raise(call(G.InvalidSpecError,msg))
+        end
         source=spec
-        kw[#kw+1]={"spec",spec}
+        kw[#kw+1]={patch.strict and "spec_set" or "spec",spec}
       end
       local factory=patch.factory
-      if factory==N then factory=coroutineFunction(source) and G.AsyncMock or G.MagicMock end
+      if factory==N then
+        factory=coroutineFunction(source) and G.AsyncMock or G.MagicMock
+        if patch.spec~=nil and not callableSpec(source,false) then factory=G.NonCallableMagicMock end
+        if patch.spec~=nil and P.kind(old)=="class" and factory==G.MagicMock then
+          local cls=callableSpec(source,P.kind(source)=="class") and G.MagicMock or G.NonCallableMagicMock
+          local result=P.call(cls,{},{{patch.strict and "spec_set" or "spec",source}})
+          for i,pair in ipairs(kw) do
+            if pair[1]=="return_value" then table.remove(kw,i) break end
+          end
+          kw[#kw+1]={"return_value",result}
+        end
+      end
+      if P.kind(factory)=="class" and P.issubclass(factory,G.NonCallableMock) then
+        local named=false
+        for _,pair in ipairs(kw) do
+          if pair[1]=="name" then named=true end
+        end
+        if not named then kw[#kw+1]={"name",patch.key} end
+      end
       replacement=P.call(factory,{},kw)
     end
     return replacement
   end
-  local function start(p)
+  local function startOne(p)
     local target=p.target
     if p.lookup then target=resolve(target) end
     if p.dict then return startMappingPatch(p,target) end
@@ -89,6 +138,32 @@ function M.install(P,G,H,default,join)
     end
     return false
   end
+  local function start(p)
+    if not p.multiple then return startOne(p) end
+    local target=p.target
+    if type(target)=="string" then target=resolve(target) end
+    local active={}
+    local function restore()
+      for i=#active,1,-1 do stop(active[i]) end
+    end
+    local function apply()
+      local created=P.dict()
+      for _,item in ipairs(p.multiple) do
+        item.target=target
+        local value=startOne(item)
+        active[#active+1]=item
+        if item.new==default then P.set(created,item.key,value) end
+      end
+      return created
+    end
+    local ok,result=pcall(apply)
+    if not ok then
+      restore()
+      error(result,0)
+    end
+    p.undo=restore
+    return result
+  end
   patcher.__enter__=nativeMethod(function(a) return start(a[1]) end)
   patcher.__exit__=nativeMethod(function(a) return stop(a[1]) end)
   patcher.start=nativeMethod(function(a,k) return start(bindOptions(a,k,"self",1).self) end)
@@ -106,7 +181,9 @@ function M.install(P,G,H,default,join)
       for _,p in ipairs(w.patches) do
         local v=start(p)
         active[#active+1]=p
-        if p.new==default then a[#a+1]=v end
+        if p.multiple then
+          for name in P.iter(v) do k[#k+1]={name,P.get(v,name)} end
+        elseif p.new==default then a[#a+1]=v end
       end
       local result=P.call(w.fn,a,k)
       if w.async_wrapper then return P.await(result) end
@@ -164,13 +241,10 @@ function M.install(P,G,H,default,join)
     if present(o.spec) then p.spec=o.spec end
     if not p.autospec and present(o.spec_set) then
       if p.spec~=nil and o.spec_set~=true then P.fail("TypeError") end
+      p.strict=true
       p.spec=H.optional(p.spec,o.spec_set)
     end
-    if o.unsafe==nil or not P.truth(o.unsafe) then
-      for _,v in ipairs(extras) do
-        if v[1]=="autospect" or v[1]=="auto_spec" or v[1]=="set_spec" then P.fail("RuntimeError","invalid patch option "..v[1]) end
-      end
-    end
+    M.check_options(P,o.unsafe,extras)
     p.new=H.optional(o.new,default)
     p.factory=H.optional(o.new_callable,N)
     if p.new~=default and p.factory~=N then P.fail("ValueError","Cannot use 'new' and 'new_callable' together") end
@@ -186,6 +260,27 @@ function M.install(P,G,H,default,join)
   })
   G.patch=P.instance(factory)
   G.patch.attrs.object=P.native(function(a,k) return make(a,k,true) end)
+  G.patch.attrs.multiple=P.native(function(a,k)
+    local names="target spec create spec_set autospec new_callable"
+    local known,options,changes={},{},{}
+    for key in names:gmatch("%S+") do known[key]=true end
+    for _,pair in ipairs(k) do
+      local dest=known[pair[1]] and options or changes
+      dest[#dest+1]=pair
+    end
+    local o=bindOptions(a,options,names,1)
+    if #changes==0 then P.fail("ValueError","Must supply at least one keyword argument with patch.multiple") end
+    local p=P.instance(Patch)
+    p.target,p.multiple=o.target,{}
+    local settings={}
+    for key,value in pairs(o) do
+      if key~="target" then settings[#settings+1]={key,value} end
+    end
+    for _,pair in ipairs(changes) do
+      p.multiple[#p.multiple+1]=make({N,pair[1],pair[2]},settings,true)
+    end
+    return p
+  end)
   G.patch.attrs.dict=P.native(function(a,k)
     local fields,extras={},{}
     for _,v in ipairs(k) do

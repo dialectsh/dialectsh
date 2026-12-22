@@ -1,0 +1,2 @@
+(self, /, n=7, mask=21)
+("(self, /, name='x')", 0)

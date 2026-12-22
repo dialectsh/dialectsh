@@ -3,81 +3,119 @@
 -- Adds what is naturally per-run: the guarded output file (unlinked by discard) and the z-script shell. MIT
 local C = package.preload["dgz"]("dgz")
 local M = setmetatable({}, { __index = C })
-local guard, output_dir
-local directories = {}
--- the front end runs inside the caller's strand (no process of its own): it must never close the caller's stdio
--- a write that hits a closed pipe ends the command silently with 141, as SIGPIPE kills the real tool
-local function epipe(...) local a, b, c, e = ...; if a == nil and e == 32 then error({ gzip_exit = 141 }, 0) end return ... end
+local fs = package.preload["dfs"]("dfs")
+local function epipe(...)
+  local ok, kind, msg, code = ...
+  if not ok and (code == 32 or msg == 32) then
+    for _, n in ipairs(vp.ignored()) do
+      if n == 13 then return ... end
+    end
+    error({gzip_exit=141}, 0)
+  end
+  return ...
+end
 function M.write(fd, s) return epipe(C.write(fd, s)) end
-function M.deflate(...) return epipe(C.deflate(...)) end
+function M.blocking(fd) return fs.blocking(fd) end
+function M.deflate(input, output, level, header, rsync)
+  if rsync then return require("gziprsync")(M, input, output, level, header) end
+  return epipe(C.deflate(input, output, level, header, false))
+end
 function M.reader(fd)
   local r = C.reader(fd); local P = {}
   for _, k in ipairs { "byte", "bytes", "peek", "eof", "count", "total" } do P[k] = function(_, ...) return r[k](r, ...) end end
-  for _, k in ipairs { "inflate", "stored", "lzw", "copy" } do P[k] = function(_, ...) local x = table.pack(r[k](r, ...)) if x[1] == nil and x[4] == 32 then error({ gzip_exit = 141 }, 0) end return table.unpack(x, 1, x.n) end end
+  for _, k in ipairs { "inflate", "stored" } do
+    P[k] = function(_, ...) return epipe(r[k](r, ...)) end
+  end
+  function P:copy(out)
+    if out >= 0 then return epipe(r:copy(out)) end
+    local n = 0
+    while true do
+      local data, msg, code = r:bytes(65536)
+      if not data then return nil, "read", msg, code end
+      if data == "" then return n end
+      n = n + #data
+    end
+  end
+  function P:lzw(out, flags)
+    return require("gziplzw")(r, out, flags, M.write)
+  end
   return P
 end
--- DSH: the policy needs held directories and identity-checked cleanup; native codecs stay in dgz.
-function M.opendir(path)
-  local fd, msg, code = C.opendirfd(path)
-  if fd then directories[fd] = path end
-  return fd, msg, code
-end
-function M.setdir(fd) output_dir = fd; return true end
-function M.close(fd)
-  if fd <= 2 then return true end
-  if guard and guard.fd == fd then guard.fd = nil end
-  directories[fd] = nil
-  return C.close(fd)
-end
-local function full(dir, name)
-  return assert(directories[dir]) .. "/" .. name:match("[^/]*$")
-end
-function M.lstat_out(path) return C.lstatat(assert(output_dir), path) end
-local function remember(fd, path, temporary)
-  if fd then
-    local st = assert(C.fstat(fd))
-    guard = { fd = fd, dir = output_dir, path = path, full = full(output_dir, path), dev = st.dev, ino = st.ino }
+-- Only standalone utilities own the process signal dispositions.
+function M.catch()
+  if not R.utilproc then return end
+  for _, n in ipairs {1, 2, 15} do
+    if not vp.startign(n) then vp.realtrap(n, "h") end
   end
-  return fd, temporary
+  vp.realtrap(25, "i")
 end
-function M.create(path)
-  local fd, msg, code = C.createat(assert(output_dir), path)
-  if not fd then return nil, msg, code end
-  return remember(fd, path)
+
+local function allowed(h, path, exclusive)
+  return not R.fileask(R.cur, {kind="open", path=path, real=h:info(),
+    mode=">", excl=exclusive or nil, utility=true})
 end
-function M.create_temp(path)
-  local fd, name, code = C.tempat(assert(output_dir), path)
-  if not fd then return nil, name, code end
-  return remember(fd, name, name)
+
+function M.destination(x)
+  local h, msg, code = fs.hold(x.output, false)
+  if not h then return nil, msg, code end
+  x.target = h
+  return h:stat(true)
 end
-function M.rename(a, b)
-  local ok, msg, code = C.renameat(assert(output_dir), a, b)
-  if ok then guard = nil end
-  return ok, msg, code
+
+function M.stage(x, existing)
+  if not allowed(x.target, x.output, not existing) then return nil, "Permission denied", 13 end
+  x.replacement = existing
+  local mask = vp.mask(1)
+  local fd, temp, dir = x.target:temp()
+  if fd then x.outfd, x.temp, x.dir = fd, temp, dir end
+  vp.mask(mask)
+  return fd, temp, dir
 end
-function M.unguard()
-  if guard then
-    local st, msg, code = C.lstatat(guard.dir, guard.path)
-    if not st then return nil, msg, code end
-    if st.dev ~= guard.dev or st.ino ~= guard.ino then return nil, "changed", 5 end
+
+function M.publish(x)
+  if x.replacement then
+    local ok, msg, code = x.target:same()
+    if not ok then return nil, msg, code end
   end
-  guard = nil; return true
-end
-function M.fsyncdirfd(fd) return C.fsyncdirfd(fd) end
-function M.unlinkat_same(dir, name, dev, ino)
-  return C.unlinkat_same(dir, name, dev, ino, false, full(dir, name))
-end
-function M.unlink_out(name, dev, ino)
-  return C.unlinkat_same(assert(output_dir), name, dev, ino, true, full(output_dir, name))
-end
-function M.unlink(p) return C.unlink(p) end
-function M.discard(fd)
-  local g = guard; guard = nil
-  if g then
-    if g.fd then C.close(g.fd) end
-    C.unlinkat_same(g.dir, g.path, g.dev, g.ino, true, g.full)
-  elseif fd and fd > 2 then C.close(fd) end
+  local staged = x.temp:stat()
+  local ok, msg, code = fs.renameh(x.temp, x.target, not x.replacement)
+  if not ok and not x.replacement and (code == 22 or code == 38) then
+    ok, msg, code = fs.linkh(x.temp, x.target)
+  end
+  if not ok then return nil, msg, code end
+  local published <close> = fs.hold(x.output, false)
+  local synced, why, eno = x.target:fsyncdir()
+  -- A searchable, writable directory may not allow opening it for reading.
+  if not synced and eno ~= 13 then
+    local st = published and published:stat()
+    if not x.replacement and st and staged and st.dev == staged.dev and st.ino == staged.ino then
+      published:unlink()
+    end
+    return nil, why, eno
+  end
   return true
+end
+
+function M.remove_input(x)
+  local h <close>, msg, code = fs.hold(x.name, false)
+  if not h then return nil, msg, code end
+  local st = h:stat()
+  if not st or st.dev ~= x.stat.dev or st.ino ~= x.stat.ino then return nil, "changed" end
+  local path = x.name:find("/", 1, true) and x.name or "./" .. x.name
+  if not allowed(h, path) then return nil, "Permission denied", 13 end
+  return h:unlink()
+end
+
+function M.discard(x)
+  if x.outfd and x.disk then C.close(x.outfd) end
+  if x.temp then
+    x.temp:unlink()
+    x.temp:close()
+    x.dir:unlink(true)
+    x.dir:close()
+  end
+  if x.target then x.target:close() end
+  if x.infd and not x.stdin then C.close(x.infd) end
 end
 function M.execsh(text, zero, ...) -- the z* scripts: /bin/sh semantics through the dsh sh, $0 = zero
   local st = R.luacmd.sh(R.cur, { "sh", "-c", text, zero, ... })

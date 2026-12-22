@@ -118,7 +118,7 @@ end
 -- A returned process can still be writing stderr. Its finish owns the descriptors.
 function N.flushoutputs(S, outputs, p)
   if not p or not p.id then
-    for _, out in ipairs(outputs) do N.redir_write(S, out.path, out.r, out.append, nil, nil, out) end
+    for _, out in ipairs(outputs) do N.redir_write(S, out.path, out.r, out.append, nil, out) end
     return
   end
   local finish = p.finish
@@ -289,13 +289,11 @@ function N.complete(S, inp)
   return r
 end
 -- text is a string or the read descriptor of a buffered redirect.
--- charge(): called once the file is open, before a byte is written (save's write budget); an error closes the file
-function N.redir_write(S, path, text, append, charge, inp, out)
+function N.redir_write(S, path, text, append, inp, out)
   N.checkoutput(S, path, inp, out)
   local mode, fd = append and "a" or "w"
   if out then fd = outputfd(path, vp.openheld(out.held, mode))
   else fd = outputfd(path, R.open(S, path, mode)) end
-  if charge then local ok, ce = pcall(charge) if not ok then vp.close(fd) error(ce, 0) end end
   -- (a failed write is the command's error, as nu's: a full disk is no_storage_space, not a quiet partial file)
   local ok, we, wno = true
   if type(text) == "number" then ok, we, wno = require("dfs").copy(text, fd)

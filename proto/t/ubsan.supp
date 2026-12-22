@@ -5,6 +5,11 @@
 nonnull-attribute:parse_pattern
 # toybox cut: qsort(toybuf, ...), the same thread-local toybuf as above
 nonnull-attribute:cut_main
+# toybox iconv: memmove(toybuf, ...), the same thread-local toybuf (seen in t/drift.sh under the sanitizer build)
+nonnull-attribute:do_iconv
+# toybox grep: regmatch_t *mm = (void *)toybuf, the same 4096-byte thread-local toybuf; gcc's object-size check
+# sees no space at the thread-local address (seen in t/drift.sh under the sanitizer build)
+object-size:do_grep
 # toybox ls of an empty directory: qsort(NULL, 0, ...) (ls.c listfiles leaves the array unallocated when there are
 # no entries); sorting zero elements reads nothing
 nonnull-attribute:listfiles
@@ -14,3 +19,9 @@ nonnull-attribute:x509_crt.c
 # onetrue-awk growfldtab: (nf+1) for $2147483647 overflows int (upstream; found by t/fuzz/fuzz_awk); the size check
 # after it sees the wrap and awk stops with "out of space" (t/fuzz/known/awk-growfldtab-overflow)
 signed-integer-overflow:growfldtab
+# toybox ps get_ps: struct procpid *tb = (void *)toybuf, the same thread-local toybuf; gcc's object-size check sees
+# no space at the thread-local address (seen by t/sancheck.sh in the utility-options suite)
+object-size:get_ps
+# toybox bzcat get_bits: (1 << inbufBitCount) - 1 with 31 bits buffered is INT_MIN - 1; the wrapped value is the mask
+# it wants, 0x7fffffff (gcc and clang wrap; seen by t/sancheck.sh in the bash suite's tar-pax-path)
+signed-integer-overflow:get_bits

@@ -7,7 +7,7 @@
  * -f is ignored for BSD/macOS compatibility. busybox/coreutils also support
  * this, but only coreutils documents it in --help output.
 
-USE_TOUCH(NEWTOY(touch, "<1acd:fmr:t:h[!dtr]", TOYFLAG_BIN))
+USE_TOUCH(NEWTOY(touch, "<1ac(no-create)d(date):fmr(reference):t:h(no-dereference)", TOYFLAG_BIN|TOYFLAG_GNUOPTS))
 
 config TOUCH
   bool "touch"
@@ -33,12 +33,45 @@ GLOBALS(
   char *t, *r, *d;
 )
 
+// dialectsh: -t is [[CC]YY]MMDDhhmm[.ss] and nothing else, as GNU touch
+// (YY 69-99 is 19YY); a field out of range or a time the clock skips is an
+// invalid date
+static void touch_t(char *arg, time_t *t, unsigned *nano)
+{
+  struct tm tm;
+  int n = strspn(arg, "0123456789"), v[6], i, y;
+  char *s = arg;
+
+  if ((n != 8 && n != 10 && n != 12) || (arg[n] && (arg[n] != '.'
+      || strspn(arg+n+1, "0123456789") != 2 || arg[n+3])))
+    error_exit("invalid date format '%s'", arg);
+  localtime_r(t, &tm);
+  for (i = 0; i<n/2; i++, s += 2) v[i] = (s[0]-'0')*10+s[1]-'0';
+  i = 0;
+  if (n == 12) y = v[0]*100+v[1], i = 2;
+  else if (n == 10) y = v[0]+(v[0] < 69 ? 2000 : 1900), i = 1;
+  else y = tm.tm_year+1900;
+  tm.tm_year = y-1900;
+  tm.tm_mon = v[i]-1;
+  tm.tm_mday = v[i+1];
+  tm.tm_hour = v[i+2];
+  tm.tm_min = v[i+3];
+  tm.tm_sec = arg[n] ? (s[1]-'0')*10+s[2]-'0' : 0;
+  tm.tm_isdst = -1;
+  *t = xvali_date(&tm, arg);
+  *nano = 0;
+}
+
 void touch_main(void)
 {
   struct timespec ts[2];
   char **ss;
   int fd;
 
+  // (dialectsh: -t with -d or -r in GNU's words; -d with -r counts from the
+  // reference)
+  if (FLAG(t) && (FLAG(d) || FLAG(r)))
+    help_exit("cannot specify times from more than one source");
   // use current time if no -t or -d
   ts[0].tv_nsec = UTIME_NOW;
 
@@ -46,7 +79,8 @@ void touch_main(void)
     time_t t = time(0);
     unsigned nano;
 
-    xparsedate(TT.t ? TT.t : TT.d, &t, &nano, 0);
+    if (TT.t) touch_t(TT.t, &t, &nano);
+    else xparsedate(TT.d, &t, &nano, 0);
     ts->tv_sec = t;
     ts->tv_nsec = nano;
   }
@@ -56,9 +90,27 @@ void touch_main(void)
     struct stat st;
 
     if (fstatat(AT_FDCWD, TT.r, &st, FLAG(h)*AT_SYMLINK_NOFOLLOW))
-      perror_exit("Can't stat %s", TT.r);
+      perror_exit("failed to get attributes of '%s'", TT.r);
     ts[0] = st.st_atim;
     ts[1] = st.st_mtim;
+    // dialectsh: with -d, its relative items count from the reference's
+    // times (touch -r ref -d '1 day': a day after each), as GNU
+    if (TT.d) {
+      int i;
+
+      for (i = 0; i < 2; i++) {
+        time_t t = ts[i].tv_sec, t2 = t+1;
+        unsigned nano = ts[i].tv_nsec, n2;
+
+        xparsedate(TT.d, &t, &nano, 0);
+        xparsedate(TT.d, &t2, &n2, 0);
+        // (only relative items, the result moving with the base: the
+        // reference's nanoseconds stay)
+        if (t2 == t+1) nano = ts[i].tv_nsec;
+        ts[i].tv_sec = t;
+        ts[i].tv_nsec = nano;
+      }
+    }
   }
 
   // Which time(s) should we actually change?
@@ -71,6 +123,16 @@ void touch_main(void)
     if (!strcmp(s, "-")) {
       if (!futimens(1, ts)) continue;
     } else {
+      struct stat st;
+
+      // dialectsh: a policy is asked before the times of what is there change
+      // (core/vp_open.c; a new file is asked about where it is made)
+      // -h changes the link itself, otherwise the file it leads to
+      if (!(FLAG(h) ? lstat(s, &st) : stat(s, &st))
+          && (FLAG(h) ? vp_askreplace(s) : vp_askchange(s))) {
+        perror_msg("cannot touch '%s'", s);
+        continue;
+      }
       if (!utimensat(AT_FDCWD, s, ts, FLAG(h)*AT_SYMLINK_NOFOLLOW)) continue;
       if (FLAG(c)) continue;
       // dialectsh: -h creates nothing (coreutils)
@@ -84,6 +146,6 @@ void touch_main(void)
         continue;
       }
     }
-    perror_msg("'%s'", s);
+    perror_msg("cannot touch '%s'", s);
   }
 }

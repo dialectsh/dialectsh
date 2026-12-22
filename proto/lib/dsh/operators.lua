@@ -13,7 +13,7 @@ return function(I)
   -- consumers known to use a lambda's value: D28 is checked there only (a user's function may drop it). The runtime
   -- reads the same list (lib/pure/lamuse.lua); let, ifEmpty and getOrElse are the compiler's own (markdrops)
   local USES = set(require("lamuse") .. " let ifEmpty getOrElse")
-  local MAPKV = set"forEach map filter mapValues count"
+  local MAPKV = set"forEach map filter mapValues mapKeys count"
   -- x?.let { run { … } } as a statement drops the lambda's value: no D29 there (dropped, from exprstmt), and so does
   -- ifEmpty; getOrElse is a statement as often as a value. The callback is the last argument: fold's first is its seed
   local function markdrops(n, a, dropped)
@@ -66,13 +66,21 @@ return function(I)
       end
       return a
     end
-    local ofstmts
+    local ofstmts, ofstmts1
+    local vals = {}
     local function of(e)
       while e.k == "paren" do
         e = e.e
       end
       if e.k == "name" then
-        return pv and e.v == pv and "same" or nil
+        if pv and e.v == pv then
+          return "same"
+        end
+        local d = vals[e.n]
+        if d and d ~= e then
+          return of(d)
+        end
+        return nil
       end
       if e.k == "mcall" and e.m == "copy" and not e.safe and not e.trailonly and e.o.k == "name" and pv and e.o.v == pv then
         local a = e.args
@@ -109,6 +117,19 @@ return function(I)
       if not s then
         return nil
       end
+      -- a name the block gives a val (val r = [b: it.a]; r) has the shape of its value, as the value written there
+      local outer = vals
+      vals = setmetatable({}, {__index = outer})
+      for i = 1, #st - 1 do
+        if st[i].k == "decl" and st[i].kind == "val" and st[i].e and not st[i].ty then
+          vals[st[i].n] = st[i].e
+        end
+      end
+      local r = ofstmts1(s)
+      vals = outer
+      return r
+    end
+    function ofstmts1(s)
       if s.k == "expr" then
         return of(s.e)
       end

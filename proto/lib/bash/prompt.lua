@@ -54,6 +54,29 @@ function V:search(q) local o, seen, lq, l = {}, {}, q:lower(), self.list
 -- the reader: names = {builtins = {name = desc}, keywords = {...}} of bash. Returns read(prompt) -> the line with its
 -- newline | nil at the end of the input (Ctrl-D on an empty line, a hangup); Ctrl-C raises the cancel of the line
 -- ({k = "sig", n = 2, typed = true}: X.script1 drops what was read of the command, and a fresh prompt follows)
+local function inputmode(S)
+  local path = R.get(S, "INPUTRC")
+  if not path or path == "" then path = (R.get(S, "HOME") or "~") .. "/.inputrc" end
+  local st = vp.stat(path)
+  if not st or st.type ~= "f" then return end
+  local text = R.source(S, path)
+  local mode, active, stack = nil, true, {}
+  for line in (text or ""):lower():gmatch("[^\n]+") do
+    local app = line:match("^%s*%$if%s+(%S+)")
+    if app then
+      stack[#stack + 1] = active
+      active = active and app == "bash"
+    elseif line:match("^%s*%$else%s*$") and #stack > 0 then
+      active = stack[#stack] and not active
+    elseif line:match("^%s*%$endif%s*$") and #stack > 0 then
+      active = table.remove(stack)
+    elseif active then
+      mode = line:match("^%s*set%s+editing%-mode%s+(%w+)%s*$") or mode
+    end
+  end
+  return mode == "vi"
+end
+
 function M.reader(S, names, histwords)
   local F = FA.new() SHP.facts(F)
   local hist, nextnum = M.view(S)
@@ -65,6 +88,7 @@ function M.reader(S, names, histwords)
   local function hint(b) if b:find("%s$") or b:find("\n") then return nil end local r, why = complete(b, #b + 1) if why == "pending" then return nil, "pending" end
     if not r or #r.items ~= 1 or r.last ~= #b or r.last < r.first then return nil end
     local t, w = r.items[1].text, b:sub(r.first, r.last) if #t > #w and t:sub(1, #w) == w then return t:sub(#w + 1) end end
+  local vi = inputmode(S)
   local ed = ED.new{fd = 2, prompt = function() return segs end, cont = "> ", history = hist, facts = F, hint = hint, complete = complete,
     spans = function(b, c) local ok, r = pcall(SHP.spans, S, b, c, names) return ok and r or {} end,
     enter = function() return "run" end, -- (bash's parser asks for the rest of a command with PS2)
@@ -85,6 +109,8 @@ function M.reader(S, names, histwords)
     for n, v in pairs{COLUMNS = c, LINES = l} do local t = tostring(v) if R.get(S, n) ~= t then pcall(R.set, S, n, t) end end end
   return function(ps)
     winsize()
+    local usevi = S.opts.vi or (vi and not S.opts.emacs)
+    ed.o.vi = usevi and R.need("../edit/vi")
     segs = M.segments(ps or "")
     hist:reset() F:begin()
     -- output that did not end its last line stays: past it, the spaces wrap to a new row (the cursor at the start of

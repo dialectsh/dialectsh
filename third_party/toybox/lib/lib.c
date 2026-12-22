@@ -16,8 +16,9 @@ void verror_msg(char *msg, int err, va_list va)
     if (msg) vfprintf(stderr, msg, va);
     else s+=2;
     if (err>0) fprintf(stderr, s, strerror(err));
-    if (err<0 && CFG_TOYBOX_HELP)
-      fprintf(stderr, " (see \"%s --help\")", toys.which->name);
+    // dialectsh: a usage error points to --help as GNU's programs do
+    if (err<0)
+      fprintf(stderr, "\nTry '%s --help' for more information.", toys.which->name);
     if (msg || err) putc('\n', stderr);
   }
   if (!toys.exitval) toys.exitval = (toys.which->flags>>24) ? : 1;
@@ -202,8 +203,19 @@ int mkpathat(int atfd, char *dir, mode_t lastmode, int flags)
       else break;
     }
 
+    // dialectsh: the directories cp, install, tar, cpio and patch make are asked
+    // about when a policy is set (core/vp_open.c); mkdir itself is one command,
+    // which the policy is asked about by name
+    if (strcmp(toys.which->name, "mkdir") && fstatat(atfd, dir, &buf, 0)
+        && vp_askreplaceat(atfd, dir)) return 1;
     if (mkdirat(atfd, dir, mode)) {
       if (!(flags&MKPATHAT_MAKE) || errno != EEXIST) return 1;
+      // dialectsh: a component in the way that is no directory is the error,
+      // named as far as it goes (the path is left cut there), as coreutils
+      if (save && (fstatat(atfd, dir, &buf, 0) || !S_ISDIR(buf.st_mode))) {
+        if (!errno || errno == EEXIST) errno = ENOTDIR;
+        return 1;
+      }
     } else {
       // mkdir(2) may clear set-id bits; only the new final directory gets -m.
       if (!save && (flags&MKPATHAT_MODE)) {
@@ -322,14 +334,44 @@ long long xstrtol(char *str, char **end, int base)
 
 // atol() with the kilo/mega/giga/tera/peta/exa extensions, plus word and block.
 // (zetta and yotta don't fit in 64 bits.)
+// dialectsh: GNU's words for a number it cannot read, by program
+static void notnum(char *numstr)
+{
+  char *n = toys.which->name;
+
+  // an option tail's "?" took for a count: GNU's invalid option
+  if ((!strcmp(n, "head") || !strcmp(n, "tail")) && *numstr == '-' && isalpha(numstr[1])) {
+    toys.exitval = 1;
+    fprintf(stderr, "%s: invalid option -- '%c'\nTry '%s --help' for more information.\n", n, numstr[1], n);
+    xexit();
+  }
+  if (!strcmp(n, "head") || !strcmp(n, "tail"))
+  {
+    char **a;
+    int bytes = 0;
+
+    for (a = toys.argv+1; *a; a++)
+      if (!strncmp(*a, "--bytes", 7) || (**a == '-' && strchr(*a, 'c') && (*a)[1] != '-')) bytes = 1;
+    error_exit("invalid number of %s: '%s'", bytes ? "bytes" : "lines", numstr);
+  }
+  if (!strcmp(n, "test") || !strcmp(n, "[")) error_exit("invalid integer '%s'", numstr);
+  if (!strcmp(n, "truncate")) error_exit("Invalid number: '%s'", numstr);
+  error_exit("invalid number: '%s'", numstr);
+}
+
 long long atolx(char *numstr)
 {
   char *c = numstr, *suffixes="cwbkmgtpe", *end;
   long long val;
 
   // exclude octal to avoid confusion
-  val = xstrtol(numstr, &c, strstr(numstr, "0x") ? 0 : 10);
-  if (c==numstr) error_exit("not integer: %s", numstr);
+  // (dialectsh: a count too large for head and tail is as many as there are, as GNU)
+  if (!strcmp(toys.which->name, "head") || !strcmp(toys.which->name, "tail")) {
+    val = estrtol(numstr, &c, strstr(numstr, "0x") ? 0 : 10);
+    if (errno == ERANGE) val = val<0 ? LLONG_MIN : LLONG_MAX;
+    else if (errno) perror_exit_raw(numstr);
+  } else val = xstrtol(numstr, &c, strstr(numstr, "0x") ? 0 : 10);
+  if (c==numstr) notnum(numstr);
   if (*c && (end = strchr(suffixes, tolower(*c)))) {
     int shift = end-suffixes-2;
     long long scale = 1;
@@ -338,15 +380,19 @@ long long atolx(char *numstr)
     if (shift==-1) scale = 2;
     else if (!shift) scale = 512;
     else if (shift>0) {
-      if (*c && tolower(*c)=='d') {
+      // (dialectsh: GNU's KB, kB and KiB: B after the letter is decimal, iB binary)
+      if (*c && (tolower(*c)=='d' || *c=='B')) {
         c++;
         while (shift--) scale *= 1000;
-      } else scale = 1LL<<(shift*10);
+      } else {
+        if (*c=='i' && c[1]=='B') c += 2;
+        scale = 1LL<<(shift*10);
+      }
     }
     if (__builtin_mul_overflow(val, scale, &val)) error_exit("overflow: %s", numstr);
   }
   while (isspace(*c)) c++;
-  if (*c) error_exit("not integer: %s", numstr);
+  if (*c) notnum(numstr);
 
   return val;
 }
@@ -733,6 +779,21 @@ long long peek(void *ptr, unsigned size)
 // returns, otherwise filehandles must be closed by function().
 // pass WARN_ONLY to produce warning messages about files it couldn't
 // open/create, and skip them. Otherwise function is called with fd -1.
+// dialectsh: the words GNU's program of this name uses for an input it cannot open
+static char *open_words(void)
+{
+  char *n = toys.which->name;
+
+  if (!strcmp(n, "head") || !strcmp(n, "tail") || !strcmp(n, "split") || !strcmp(n, "fmt"))
+    return "cannot open '%s' for reading";
+  if (!strcmp(n, "tac")) return "failed to open '%s' for reading";
+  if (!strcmp(n, "sort")) return "cannot read: %s";
+  if (!strcmp(n, "dd")) return "failed to open '%s'";
+  if (!strcmp(n, "truncate")) return "cannot open '%s' for writing";
+
+  return "%s";
+}
+
 void loopfiles_rw(char **argv, int flags, int permissions,
   void (*function)(int fd, char *name))
 {
@@ -748,7 +809,7 @@ void loopfiles_rw(char **argv, int flags, int permissions,
 
     if (!strcmp(*argv, "-")) fd = 0;
     else if (0>(fd = xnotstdio(open(*argv, flags, permissions))) && !failok) {
-      perror_msg_raw(*argv);
+      perror_msg(open_words(), *argv);
       if (!anyway) continue;
     }
     function(fd, *argv);
@@ -890,14 +951,16 @@ int fyesno(FILE *in, int def)
 {
   char buf;
 
-  fprintf(stderr, " (%c/%c):", def ? 'Y' : 'y', def ? 'n' : 'N');
+  int first = 1;
+
+  // dialectsh: GNU's prompt and answer: "? ", then a line that starts with y
+  // or Y is yes, any other line no (the default only at the end of input)
+  fprintf(stderr, "? ");
   fflush(stderr);
   while (fread(&buf, 1, 1, in)) {
-    int new;
-
-    // The letter changes the value, the newline (or space) returns it.
-    if (isspace(buf)) break;
-    if (-1 != (new = stridx("ny", tolower(buf)))) def = new;
+    if (first) def = buf == 'y' || buf == 'Y';
+    first = 0;
+    if (buf == '\n') break;
   }
 
   return def;
@@ -1010,7 +1073,12 @@ unsigned string_to_mode(char *modestr, unsigned mode)
         for (j=0; j<3; j++) {
           int where = 1<<((3*i)+j);
 
-          if (amask & where) continue;
+          // dialectsh: = without who clears the bits the umask hides too,
+          // and sets only the others (umask 077; chmod =r f: 400), as GNU
+          if (amask & where) {
+            if (dohow == '=') mode &= ~where;
+            continue;
+          }
 
           // Figure out new value at this location
           bit = 0;
@@ -1043,7 +1111,9 @@ unsigned string_to_mode(char *modestr, unsigned mode)
   }
 
 barf:
-  error_exit("bad mode '%s'", modestr);
+  // dialectsh: GNU's words (chmod's is a usage error)
+  if (!strcmp(toys.which->name, "chmod")) help_exit("invalid mode: '%s'", modestr);
+  error_exit("invalid mode '%s'", modestr);
 }
 
 // Format access mode into a drwxrwxrwx string
@@ -1130,7 +1200,8 @@ char *relative_path(char *from, char *to, int abs)
     if (to[j]=='/') j++;
     ret = xstrdup(to[j] ? to+j : ".");
   } else {
-    s = ret = xmprintf("%*c%s", 3*k-!!k, ' ', to+j);
+    // (dialectsh: to "/" itself adds no trailing slash: ../.., not ../../)
+    s = ret = xmprintf("%*c%s", 3*k-!!k, ' ', strcmp(to+j, "/") ? to+j : "");
     for (i = 0; i<k; i++) s = mepcpy(s, "/.."+!i, 3-!i);
   }
 
@@ -1577,3 +1648,36 @@ int smemcmp(char *one, char *two, unsigned long len)
   return ii;
 }
 
+
+// dialectsh: a file name quoted as GNU tools quote it in diagnostics (gnulib's
+// locale style): '...' in a single-byte locale, U+2018/U+2019 in a UTF-8 one;
+// a backslash, the quote (straight quotes only), control characters and bytes
+// that are not printable characters as C escapes or 3-digit octal. Free it.
+char *gnu_quote(char *s)
+{
+  int utf = MB_CUR_MAX > 1, n;
+  char *out = xmalloc(4*strlen(s)+8), *o = out, *e;
+  unsigned wc;
+
+  o = stpcpy(o, utf ? "\xe2\x80\x98" : "'");
+  while (*s) {
+    unsigned char c = *s;
+
+    if (utf && c >= 128 && (n = utf8towc(&wc, s, 4)) > 1 && iswprint(wc)) {
+      memcpy(o, s, n);
+      o += n;
+      s += n;
+      continue;
+    }
+    s++;
+    if (c == '\\' || (c == '\'' && !utf)) *o++ = '\\', *o++ = c;
+    else if (c >= 32 && c < 127) *o++ = c;
+    else if ((e = strchr("\aa\bb\ff\nn\rr\tt\vv", c)) && c) {
+      *o++ = '\\';
+      *o++ = e[1];
+    } else o += sprintf(o, "\\%03o", c);
+  }
+  strcpy(o, utf ? "\xe2\x80\x99" : "'");
+
+  return out;
+}

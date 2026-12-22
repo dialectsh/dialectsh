@@ -55,6 +55,25 @@ function M.init(P, G)
     return P.call(f,{x},{})
   end
   local bindOptions=R.need("python/testargs")(P)
+  local function deprecated()
+    local msg="Pickle, copy, and deepcopy support will be removed from itertools in Python 3.14."
+    H.method(P.import_module("warnings",0),"warn",msg,P.builtins.DeprecationWarning)
+  end
+  local function reducible(obj,save,restore)
+    obj.reduce=function()
+      deprecated()
+      local args,state,factory=save()
+      return P.tuple({factory or obj.cls,P.tuple(args),state})
+    end
+    if restore then
+      obj.setstate=function(state)
+        deprecated()
+        restore(state)
+        return N
+      end
+    end
+    return obj
+  end
   local function stateful(name,params,required,init,advance,args)
     local ns={__module__="itertools"}
     local cls=P.class(name,{},ns)
@@ -80,8 +99,7 @@ function M.init(P, G)
       return a[1].cls.name.."("..table.concat(parts,", ")..")"
     end)
     ns.__reduce__=nativeMethod(function(a)
-      local msg="Pickle, copy, and deepcopy support will be removed from itertools in Python 3.14."
-      H.method(P.import_module("warnings",0),"warn",msg,P.builtins.DeprecationWarning)
+      deprecated()
       return P.tuple({a[1].cls,P.tuple(args(a[1]))})
     end)
     return ns
@@ -123,84 +141,132 @@ function M.init(P, G)
     return P.iter(seq)
   end
   def("cycle",1,1,{},function(seq)
-    local source,cache,i=source_of(seq),{},0
-    return lazy(function()
+    local input,cache,replay=P.iter_object(seq),P.list({}),false
+    local source=P.consume(input)
+    local i=0
+    local obj=lazy(function()
       if source then
         local x=source()
         if x~=nil then
-          cache[#cache+1]=x
+          if not replay then P.push(cache,x) end
           return x
         end
-        source=nil
+        source,input,replay=nil,nil,true
       end
-      if #cache>0 then
-        i=i%#cache+1
-        return cache[i]
+      if cache.n>0 then
+        i=i%cache.n+1
+        return cache.data[i]
       end
+    end)
+    return reducible(obj,function()
+      local it=input
+      if not it then
+        it=P.iter_object(cache)
+        it.setstate(i)
+      end
+      return {it},P.tuple({cache,replay})
+    end,function(state)
+      if P.kind(state)~="tuple" or state.n~=2 or P.kind(state.data[1])~="list" then fail("TypeError") end
+      replay=P.index(state.data[2])~=0
+      cache,i=state.data[1],0
     end)
   end)
   local function chain(outer)
-    local inner
-    return lazy(function()
+    local inner,next_inner
+    local next_outer=P.consume(outer)
+    local obj=P.iterator(function()
       while true do
-        if inner then
-          local x=inner()
+        if next_inner then
+          local x=next_inner()
           if x~=nil then return x end
+          inner,next_inner=nil,nil
         end
-        local seq=outer()
+        local seq=next_outer()
         if seq==nil then return end
-        inner=source_of(seq)
+        inner=P.iter_object(seq)
+        next_inner=P.consume(inner)
       end
     end)
+    obj.cls=G.chain
+    return reducible(obj,function()
+      return {},P.tuple({outer,inner})
+    end,function(state)
+      if P.kind(state)~="tuple" or state.n<1 or state.n>2 then fail("TypeError") end
+      for _,it in ipairs(state.data) do
+        if not P.has_next(it) then fail("TypeError","Arguments must be iterators.") end
+      end
+      outer,inner=table.unpack(state.data)
+      next_outer=P.consume(outer)
+      next_inner=inner and P.consume(inner)
+    end)
   end
-  local from=P.native(function(a) return chain(P.iter(a[1])) end)
   iterator_class("chain",P.native(function(a,k)
     if #k>0 then fail("TypeError") end
-    return chain(P.iter(P.tuple(a)))
+    return chain(P.iter_object(P.tuple(a)))
   end),false)
-  G.chain.namespace.from_iterable=from
+  G.chain.namespace.from_iterable=P.native(function(a,k)
+    if #a~=1 or #k>0 then fail("TypeError") end
+    return chain(P.iter_object(a[1]))
+  end)
   def("compress",2,2,{data=1,selectors=2},function(data,sel)
-    local src,flags=P.iter(data),P.iter(sel)
-    return lazy(function()
+    local inputs={P.iter_object(data),P.iter_object(sel)}
+    local src,flags=P.consume(inputs[1]),P.consume(inputs[2])
+    local obj=lazy(function()
       for x in src do
         local flag=flags()
         if flag==nil then return end
         if P.truth(flag) then return x end
       end
     end)
+    return reducible(obj,function() return inputs end)
   end)
   for _,name in ipairs({"dropwhile","takewhile","filterfalse"}) do
     def(name,2,2,{},function(f,seq)
-      local src,drop=source_of(seq),name=="dropwhile"
-      return lazy(function()
+      local input=P.iter_object(seq)
+      local src,switched=P.consume(input),false
+      local obj=lazy(function()
+        if switched then
+          if name=="dropwhile" then return src() end
+          return
+        end
         for x in src do
-          if name=="dropwhile" and not drop then return x end
           local yes=P.truth(apply(f,x))
           if name=="takewhile" then
             if yes then return x end
+            switched=true
             return
           end
           if not yes then
-            drop=false
+            switched=name=="dropwhile"
             return x
           end
         end
       end)
+      local function save()
+        if name=="filterfalse" then return {f,input} end
+        return {f,input},switched and 1 or 0
+      end
+      local function restore(state) switched=P.truth(state) end
+      return reducible(obj,save,name~="filterfalse" and restore)
     end)
   end
   def("starmap",2,2,{},function(f,seq)
-    local src=source_of(seq)
-    return lazy(function()
+    local input=P.iter_object(seq)
+    local src=P.consume(input)
+    local obj=lazy(function()
       local x=src()
       if x==nil then return end
       return P.call(f,H.array(x),{})
     end)
+    return reducible(obj,function() return {f,input} end)
   end)
   def("accumulate",1,3,{iterable=1,func=2,initial=3},function(seq,f,total)
-    local src=source_of(seq)
+    local input=P.iter_object(seq)
+    local src=source_of(input)
+    if f==nil then f=N end
     if total==N then total=nil end
     local initial=total~=nil
-    return lazy(function()
+    local obj=lazy(function()
       if initial then
         initial=false
         return total
@@ -208,9 +274,20 @@ function M.init(P, G)
       local v=src()
       if v==nil then return end
       if total==nil then total=v
-      elseif f==nil or f==N then total=P.bin("Add",total,v)
+      elseif f==N then total=P.bin("Add",total,v)
       else total=P.call(f,{total,v},{}) end
       return total
+    end)
+    return reducible(obj,function()
+      if initial or total==N then
+        local items=H.call(G.chain,P.tuple({total}),input)
+        if initial then return {items,f},N end
+        -- None as a running total cannot be a pickle BUILD state.
+        return {H.call(G.accumulate,items,f),1,N},N,G.islice
+      end
+      return {input,f},H.optional(total,N)
+    end,function(value)
+      initial,total=false,value
     end)
   end,{maxPositional=2})
   def("pairwise",1,1,{},function(seq)
@@ -240,40 +317,58 @@ function M.init(P, G)
       return P.tuple(a)
     end)
   end,{maxPositional=2})
+  local function slice_index(x,default,min,message)
+    if x==nil or x==N then return default end
+    local ok,value=pcall(P.index,x)
+    if not ok and not (P.matches(value,P.builtins.TypeError) or P.matches(value,P.builtins.OverflowError)) then
+      error(value,0)
+    end
+    if not ok or value<min then fail("ValueError",message) end
+    return value
+  end
   def("islice",2,4,{},function(seq,start,stop,step)
     if stop==nil then start,stop=0,start end
-    start=start==N and 0 or P.index(start)
-    stop=stop==N and math.maxinteger or P.index(stop)
-    step=(step==nil or step==N) and 1 or P.index(step)
-    if step<1 then fail("ValueError","Step for islice() must be a positive integer or None.") end
-    if stop<0 then fail("ValueError","Stop argument for islice() must be None or an integer: 0 <= x <= sys.maxsize.") end
-    if start<0 then fail("ValueError","Indices for islice() must be None or an integer: 0 <= x <= sys.maxsize.") end
-    local src,i=source_of(seq),0
-    return lazy(function()
+    start=slice_index(start,0,0,"Indices for islice() must be None or an integer: 0 <= x <= sys.maxsize.")
+    local bound=slice_index(stop,math.maxinteger,0,"Stop argument for islice() must be None or an integer: 0 <= x <= sys.maxsize.")
+    step=slice_index(step,1,1,"Step for islice() must be a positive integer or None.")
+    local input,i=P.iter_object(seq),0
+    local src=source_of(input)
+    local function finish() input,src=nil,nil end
+    local obj=lazy(function()
       while i<start do
-        if src()==nil then return end
+        if src()==nil then return finish() end
         i=i+1
       end
-      if i>=stop then return end
-      start=i+math.min(step,stop-i)
+      if i>=bound then return finish() end
+      local item=src()
+      if item==nil then return finish() end
+      start=i+math.min(step,bound-i)
       i=i+1
-      return src()
+      return item
     end)
+    return reducible(obj,function()
+      if not input then return {P.iter_object(P.list({})),0},0 end
+      return {input,start,stop==N and N or bound,step},i
+    end,function(value) i=P.index(value) end)
   end)
-  G.zip_longest=P.native(function(a,k)
+  iterator_class("zip_longest",P.native(function(a,k)
     local fill=N
     for _,p in ipairs(k) do
       if p[1]~="fillvalue" then fail("TypeError") end
       fill=p[2]
     end
-    local src={}
-    for i,x in ipairs(a) do src[i]=P.iter(x) end
-    return lazy(function()
+    local src,inputs={},{}
+    for i,x in ipairs(a) do
+      inputs[i]=P.iter_object(x)
+      src[i]=P.consume(inputs[i])
+    end
+    local obj=lazy(function()
       local row,any={},false
       for i,f in ipairs(src) do
         local x
         if f then x=f() end
         if x==nil then
+          if src[i] then inputs[i]=P.tuple({}) end
           src[i]=false
           row[i]=fill
         else
@@ -283,133 +378,62 @@ function M.init(P, G)
       end
       if any then return P.tuple(row) end
     end)
+    return reducible(obj,function() return {table.unpack(inputs)},fill end,function(value) fill=value end)
+  end),true)
+  R.need("python/iterator_tee")(P,G,H,def,lazy,reducible,source_of,deprecated)
+  -- Advancing the outer iterator invalidates older groups.
+  def("_grouper",2,2,{},function(parent,target)
+    if P.typeof(parent)~=G.groupby then fail("TypeError") end
+    return parent.group(target)
   end)
-  -- Each copy owns a node pointer. Only the leading copy fills a node.
-  def("tee",1,2,{},function(seq,n)
-    if n==nil then n=2 end
-    n=P.index(n)
-    if n<0 then fail("ValueError","n must be >= 0") end
-    local src,head,out=source_of(seq),{},{}
-    local running=false
-    for i=1,n do
-      local node=head
-      out[i]=lazy(function()
-        if not node.next then
-          if running then fail("RuntimeError","cannot re-enter the tee iterator") end
-          running=true
-          local ok,value=pcall(src)
-          running=false
-          if not ok then error(value,0) end
-          node.value=value
-          node.next={}
-        end
-        local v=node.value
-        node=node.next
-        return v
+  def("groupby",1,2,{iterable=1,key=2},function(seq,key)
+    if key==nil then key=N end
+    local input=P.iter_object(seq)
+    local src=source_of(input)
+    local value,current,previous,active
+    local function advance()
+      local item=src()
+      if item==nil then value,current=nil,nil return end
+      current,value=apply(key,item),item
+    end
+    local function same(target)
+      return rawequal(target,current) or P.truth(P.eq(target,current))
+    end
+    local parent
+    parent=lazy(function()
+      active=nil
+      if value==nil then advance() end
+      while previous~=nil and value~=nil and same(previous) do advance() end
+      if value==nil then return end
+      previous=current
+      return P.tuple({current,parent.group(current)})
+    end)
+    parent.group=function(target)
+      local child
+      child=lazy(function()
+        if active~=child then return end
+        if value==nil then advance() end
+        if value==nil or not same(target) or active~=child then return end
+        local item=value
+        value=nil
+        return item
+      end)
+      child.cls=G._grouper
+      active=child
+      return reducible(child,function()
+        if active~=child then return {P.tuple({})},nil,P.reduce_builtin("iter") end
+        return {parent,target}
       end)
     end
-    return P.tuple(out)
-  end,{asFunction=true})
-  -- Advancing the outer iterator invalidates older groups.
-  def("groupby",1,2,{iterable=1,key=2},function(seq,key)
-    local src,value,current,generation=source_of(seq),nil,nil,0
-    local function advance()
-      value=src()
-      if value~=nil then current=apply(key,value) end
-    end
-    local previous
-    return lazy(function()
-      if value==nil then advance() end
-      while previous~=nil and value~=nil and P.eq(current,previous) do advance() end
-      if value==nil then return end
-      generation=generation+1
-      local groupGeneration,target=generation,current
-      previous=current
-      return P.tuple({target,lazy(function()
-        if generation~=groupGeneration then return end
-        if value==nil then advance() end
-        if value~=nil and P.eq(target,current) then
-          local v=value
-          value=nil
-          return v
-        end
-      end)})
+    return reducible(parent,function()
+      local args={input,key}
+      if value==nil or previous==nil then return args end
+      return args,P.tuple({current,value,previous})
+    end,function(state)
+      if P.kind(state)~="tuple" or state.n~=3 then fail("TypeError") end
+      current,value,previous=table.unpack(state.data)
     end)
   end)
-  G.product=P.native(function(a,k)
-    local copies=1
-    for _,p in ipairs(k) do
-      if p[1]~="repeat" then fail("TypeError") end
-      copies=P.index(p[2])
-    end
-    if copies<0 then fail("ValueError","repeat argument cannot be negative") end
-    local sets,idx={},{}
-    if copies>0 then
-      for i,seq in ipairs(a) do sets[i]=H.array(seq) end
-    end
-    for i=1,#a*copies do idx[i]=1 end
-    local done=false
-    return lazy(function()
-      if done then return end
-      local row={}
-      for i,j in ipairs(idx) do
-        row[i]=sets[(i-1)%#a+1][j]
-        if row[i]==nil then return end
-      end
-      done=true
-      for i=#idx,1,-1 do
-        if idx[i]<#sets[(i-1)%#a+1] then
-          idx[i]=idx[i]+1
-          done=false
-          break
-        end
-        idx[i]=1
-      end
-      return P.tuple(row)
-    end)
-  end)
-  local function selectionIterator(pool,r,perm,replace)
-    local choiceAtDepth,usedIndices,depth={},{},1
-    if not replace and r>#pool then depth=0 end
-    return lazy(function()
-      while depth>0 do
-        if depth>r then
-          local row={}
-          for i=1,r do row[i]=pool[choiceAtDepth[i]] end
-          -- Keep the last choice so the next call releases it and advances.
-          depth=depth-1
-          return P.tuple(row)
-        end
-        local j=choiceAtDepth[depth]
-        if j then
-          usedIndices[j]=nil
-          j=j+1
-        elseif depth==1 or perm then j=1
-        else j=choiceAtDepth[depth-1]+(replace and 0 or 1) end
-        while perm and usedIndices[j] do j=j+1 end
-        local last=#pool
-        if not perm and not replace then last=last-(r-depth) end
-        if j>last then
-          choiceAtDepth[depth]=nil
-          depth=depth-1
-        else
-          choiceAtDepth[depth],usedIndices[j]=j,true
-          depth=depth+1
-        end
-      end
-    end)
-  end
-
-  for _,name in ipairs({"combinations","combinations_with_replacement","permutations"}) do
-    local perm=name=="permutations"
-    local replace=name=="combinations_with_replacement"
-    def(name,perm and 1 or 2,2,{iterable=1,r=2},function(seq,r)
-      local pool=H.array(seq)
-      if perm and (r==nil or r==N) then r=#pool end
-      r=P.index(r)
-      if r<0 then fail("ValueError","r must be non-negative") end
-      return selectionIterator(pool,r,perm,replace)
-    end)
-  end
+  R.need("python/iterator_pools")(P,H,def,iterator_class,lazy,reducible)
 end
 return M

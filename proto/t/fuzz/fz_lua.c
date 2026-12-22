@@ -39,12 +39,6 @@ Acct *vp_acct(void) {
 void vp_fdgone(int fd) {
   (void)fd;
 }
-int dfs_budget(long long n, long long lim, long long *used) {
-  (void)n;
-  (void)lim;
-  *used = 0;
-  return 1;
-}
 // mod_gz.c's file functions (open, create, rename) are not fuzzed: no files
 int vp_sopen(const char *p, int fl, int m) {
   (void)p;

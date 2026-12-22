@@ -160,6 +160,21 @@ int vp_l_xtype(lua_State *L) {
   }
   return 0;
 }
+// dsh's null is a table whose field t is "null". The key is kept in the registry of every state a value may be copied
+// from (vp_xtkey, protected: the runtime's states when they are made, the others as they get their value), so asking
+// allocates nothing in the source
+static char XKT;
+void vp_xtkey(lua_State *B) {
+  lua_pushliteral(B, "t");
+  lua_rawsetp(B, LUA_REGISTRYINDEX, &XKT);
+}
+int vp_xnull(lua_State *A, int i) {
+  i = lua_absindex(A, i);
+  int r = lua_rawgetp(A, LUA_REGISTRYINDEX, &XKT) == LUA_TSTRING && lua_rawget(A, i) == LUA_TSTRING &&
+          !strcmp(lua_tostring(A, -1), "null");
+  lua_pop(A, 1);
+  return r;
+}
 static void xcopyr(lua_State *A, int i, lua_State *B, int d) {
   i = lua_absindex(A, i);
   switch (lua_type(A, i)) {
@@ -185,15 +200,11 @@ static void xcopyr(lua_State *A, int i, lua_State *B, int d) {
     lua_pushlightuserdata(B, lua_touserdata(A, i));
     break;
   case LUA_TTABLE:
-    lua_pushliteral(A, "t");
-    lua_rawget(A, i);
-    if (lua_type(A, -1) == LUA_TSTRING && !strcmp(lua_tostring(A, -1), "null")) {
-      lua_pop(A, 1);
+    if (vp_xnull(A, i)) {
       if (lua_getglobal(B, "__NULL") != LUA_TNIL)
         break;
       lua_pop(B, 1);
-    } else
-      lua_pop(A, 1);
+    }
     lua_pushlightuserdata(B, (void *)lua_topointer(A, i));
     if (lua_rawget(B, xseen) != LUA_TNIL)
       break;
@@ -245,4 +256,56 @@ void vp_xcopy(lua_State *A, int i, lua_State *B, int d) {
   xcopyr(A, i, B, d);
   lua_remove(B, xseen);
   xseen = o;
+}
+// ---------- copies that cannot end the process: each runs protected in the state it fills, so a failed allocation
+// there is an error (0 back), as a value that cannot cross is (vp_xbad). The source is only read, and
+// nothing is allocated in it: no protected call of its own is there to take the error (a finished strand's result; a
+// launcher parked in another thread)
+typedef struct {
+  lua_State *A;
+  int i;
+  Rd *r;
+} Xs;
+static int xcopyp(lua_State *B) {
+  Xs *x = lua_touserdata(B, 1);
+  lua_pop(B, 1);
+  vp_xtkey(B);
+  if (x->r)
+    vp_rval(x->r, B);
+  else
+    vp_xcopy(x->A, x->i, B, 0);
+  return 1;
+}
+int vp_xsafe(lua_State *A, int i, Rd *r, lua_State *B) {
+  Xs x = {A, A ? lua_absindex(A, i) : 0, r};
+  if (!lua_checkstack(B, 4))
+    return 0;
+  lua_pushcfunction(B, xcopyp);
+  lua_pushlightuserdata(B, &x);
+  if (lua_pcall(B, 1, 1, 0)) {
+    lua_pop(B, 1);
+    return 0;
+  }
+  return 1;
+}
+// a fresh state holding {__xerr = msg}: what a waiter gets for a result that could not be passed (0 when even that
+// fails)
+static int xerrp(lua_State *B) {
+  const char *m = lua_touserdata(B, 1);
+  lua_newtable(B);
+  lua_pushstring(B, m);
+  lua_setfield(B, -2, "__xerr");
+  return 1;
+}
+lua_State *vp_xerrstate(const char *m) {
+  lua_State *B = luaL_newstate();
+  if (!B)
+    return 0;
+  lua_pushcfunction(B, xerrp);
+  lua_pushlightuserdata(B, (void *)m);
+  if (lua_pcall(B, 1, 1, 0)) {
+    lua_close(B);
+    return 0;
+  }
+  return B;
 }

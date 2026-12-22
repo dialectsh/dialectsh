@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: MIT
 -- async tasks of dialectsh script (spec/16 8): async, Deferred (await, cancel, isDone), awaitAll, scope, withTimeout,
--- mapAsync, over the scheduler of lib/pure/dsched.lua. Pure: it runs in the script's own state at level 3. The host
+-- mapAsync, over the scheduler of lib/pure/dsched.lua. Pure: the host
 -- gives M.hostschedio() (the wait, the clock, how to end jobs) and M.hostasyncok() (nil, or why async is refused here).
 -- MIT
 return function(M)
@@ -53,7 +53,7 @@ return function(M)
     local f = d.f
     if f.state ~= "done" then
       if S.current() and not coroutine.isyieldable() then
-        fail("await() cannot suspend here: this callback runs inside the runtime (a sort comparator, a task body, a callable of level 3); await before it, or outside")
+        fail("await() cannot suspend here: this callback runs inside the runtime (a sort comparator, a task body); await before it, or outside")
       end
       waitdone(f) end
     -- observed only when the answer is delivered: an await abandoned (its caller cancelled) leaves a failure to its scope

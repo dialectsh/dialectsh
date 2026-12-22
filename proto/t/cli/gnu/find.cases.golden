@@ -1,0 +1,1496 @@
+{
+"@find -H dirlink": {
+"err": "",
+"out": "ZGlybGluawpkaXJsaW5rLy5oaWRkZW4KZGlybGluay9jLnR4dApkaXJsaW5rL2RlZXAKZGlybGluay9kZWVwL2QudHh0CmRpcmxpbmsvZGVlcC9lLmMK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"@find -L . -samefile a.txt": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9hLnR4dAouL2hhcmQKLi9saW5rCg==",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find -L . -type l": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9kYW5nbGluZwo=",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find -L dirlink": {
+"err": "",
+"out": "ZGlybGluawpkaXJsaW5rLy5oaWRkZW4KZGlybGluay9jLnR4dApkaXJsaW5rL2RlZXAKZGlybGluay9kZWVwL2QudHh0CmRpcmxpbmsvZGVlcC9lLmMK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"@find .": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "LgouL1VwcGVyLlRYVAouL2EudHh0Ci4vYi50eHQKLi9iYWQuZ3oKLi9iaWcudHh0Ci4vYmluLmRhdAouL2NvbG9uLnR4dAouL2NybGYudHh0Ci4vY3N2LnR4dAouL2RhbmdsaW5nCi4vZGF0YS50eHQKLi9kaXJsaW5rCi4vZW1wdHkKLi9lbXB0eWRpcgouL2V2aWwudGFyCi4vZjEKLi9mMgouL2Z1dHVyZS50eHQKLi9nLnR4dC5negouL2dudS50YXIKLi9oYXJkCi4vazEwMjQKLi9rMTAyNQouL2xpbmsKLi9saXN0LlQKLi9tMQouL25sCi4vbm9yZWFkCi4vbm90dGFyLnRhcgouL251bDAKLi9udW1zCi4vcDI3MTEKLi9wNDc1NQouL3A2MDAKLi9wYXgudGFyCi4vcHJvZy5hd2sKLi9zcCBhY2UudHh0Ci4vc3ViCi4vc3ViLy5oaWRkZW4KLi9zdWIvYy50eHQKLi9zdWIvZGVlcAouL3N1Yi9kZWVwL2QudHh0Ci4vc3ViL2RlZXAvZS5jCi4vdHJ1bmMuZ3oKLi90d28uZ3oKLi91bmkudHh0Ci4vdXN0YXIudGFyCi4vdXN0YXIudGFyLmJ6MgouL3VzdGFyLnRhci5negouL3VzdGFyLnRhci54egouL3VzdGFyLnRnegouL3dvcmRzCi4vd3MudHh0Ci4veC5zaApuYW1lCg==",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . ! -name '*.txt' -type f -name 'p*'": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9wMjcxMQouL3A0NzU1Ci4vcDYwMAouL3BheC50YXIKLi9wcm9nLmF3awo=",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . ! -newer b.txt -type f": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9VcHBlci5UWFQKLi9hLnR4dAouL2IudHh0Ci4vYmFkLmd6Ci4vYmlnLnR4dAouL2Jpbi5kYXQKLi9jb2xvbi50eHQKLi9jcmxmLnR4dAouL2Nzdi50eHQKLi9kYXRhLnR4dAouL2VtcHR5Ci4vZXZpbC50YXIKLi9mMQouL2YyCi4vZy50eHQuZ3oKLi9nbnUudGFyCi4vaGFyZAouL2sxMDI0Ci4vazEwMjUKLi9saXN0LlQKLi9tMQouL25sCi4vbm90dGFyLnRhcgouL251bDAKLi9udW1zCi4vcDI3MTEKLi9wNDc1NQouL3A2MDAKLi9wYXgudGFyCi4vcHJvZy5hd2sKLi9zcCBhY2UudHh0Ci4vc3ViLy5oaWRkZW4KLi9zdWIvYy50eHQKLi9zdWIvZGVlcC9kLnR4dAouL3N1Yi9kZWVwL2UuYwouL3RydW5jLmd6Ci4vdHdvLmd6Ci4vdW5pLnR4dAouL3VzdGFyLnRhcgouL3VzdGFyLnRhci5iejIKLi91c3Rhci50YXIuZ3oKLi91c3Rhci50YXIueHoKLi91c3Rhci50Z3oKLi93b3JkcwouL3dzLnR4dAouL3guc2gKbmFtZQo=",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -anewer b.txt -name '*.txt'": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9mdXR1cmUudHh0Cg==",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -daystart -mtime +5000 -name '[ab]*'": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9hLnR4dAouL2IudHh0Ci4vYmFkLmd6Ci4vYmlnLnR4dAouL2Jpbi5kYXQK",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -depth -name 'sub*'": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9zdWIK",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -executable -type f": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9wMjcxMQouL3A0NzU1Ci4veC5zaAo=",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -false": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -fstype nosuchfs": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -group $(id -gn) -name b.txt": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9iLnR4dAo=",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -ilname 'A*'": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9saW5rCg==",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -iname '*.txt'": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9VcHBlci5UWFQKLi9hLnR4dAouL2IudHh0Ci4vYmlnLnR4dAouL2NvbG9uLnR4dAouL2NybGYudHh0Ci4vY3N2LnR4dAouL2RhdGEudHh0Ci4vZnV0dXJlLnR4dAouL3NwIGFjZS50eHQKLi9zdWIvYy50eHQKLi9zdWIvZGVlcC9kLnR4dAouL3VuaS50eHQKLi93cy50eHQK",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -inum $(ls -i a.txt | cut -d' ' -f1)": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9hLnR4dAouL2hhcmQK",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -ipath './SUB/*.TXT'": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9zdWIvYy50eHQKLi9zdWIvZGVlcC9kLnR4dAo=",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -iregex '.*UPPER.*'": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9VcHBlci5UWFQK",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -links +1 -type f": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9hLnR4dAouL2hhcmQK",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -links 2 -type f": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9hLnR4dAouL2hhcmQK",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -lname 'a*'": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9saW5rCg==",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -maxdepth 1 -name '*.txt' -fprintf ../out '%f\\n'; cat ../out": {
+"err": "",
+"out": "YS50eHQKYi50eHQKYmlnLnR4dApjb2xvbi50eHQKY3JsZi50eHQKY3N2LnR4dApkYXRhLnR4dApmdXR1cmUudHh0CnNwIGFjZS50eHQKdW5pLnR4dAp3cy50eHQK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"@find . -maxdepth 1 -type d": {
+"err": "",
+"out": "LgouL2VtcHR5ZGlyCi4vbm9yZWFkCi4vc3ViCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"@find . -mindepth 2": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9zdWIvLmhpZGRlbgouL3N1Yi9jLnR4dAouL3N1Yi9kZWVwCi4vc3ViL2RlZXAvZC50eHQKLi9zdWIvZGVlcC9lLmMK",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -mindepth 2 -maxdepth 2": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9zdWIvLmhpZGRlbgouL3N1Yi9jLnR4dAouL3N1Yi9kZWVwCg==",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -mmin -5": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9mdXR1cmUudHh0Cg==",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -mount -maxdepth 1 -name a.txt": {
+"err": "",
+"out": "Li9hLnR4dAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"@find . -mtime +1000 -type f -name '*.txt'": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9hLnR4dAouL2IudHh0Ci4vYmlnLnR4dAouL2NvbG9uLnR4dAouL2NybGYudHh0Ci4vY3N2LnR4dAouL2RhdGEudHh0Ci4vc3AgYWNlLnR4dAouL3N1Yi9jLnR4dAouL3N1Yi9kZWVwL2QudHh0Ci4vdW5pLnR4dAouL3dzLnR4dAo=",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -mtime -1": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9mdXR1cmUudHh0Cg==",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -mtime 0": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -name '*.c' -a -print -o -print -false": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "LgouL1VwcGVyLlRYVAouL2EudHh0Ci4vYi50eHQKLi9iYWQuZ3oKLi9iaWcudHh0Ci4vYmluLmRhdAouL2NvbG9uLnR4dAouL2NybGYudHh0Ci4vY3N2LnR4dAouL2RhbmdsaW5nCi4vZGF0YS50eHQKLi9kaXJsaW5rCi4vZW1wdHkKLi9lbXB0eWRpcgouL2V2aWwudGFyCi4vZjEKLi9mMgouL2Z1dHVyZS50eHQKLi9nLnR4dC5negouL2dudS50YXIKLi9oYXJkCi4vazEwMjQKLi9rMTAyNQouL2xpbmsKLi9saXN0LlQKLi9tMQouL25sCi4vbm9yZWFkCi4vbm90dGFyLnRhcgouL251bDAKLi9udW1zCi4vcDI3MTEKLi9wNDc1NQouL3A2MDAKLi9wYXgudGFyCi4vcHJvZy5hd2sKLi9zcCBhY2UudHh0Ci4vc3ViCi4vc3ViLy5oaWRkZW4KLi9zdWIvYy50eHQKLi9zdWIvZGVlcAouL3N1Yi9kZWVwL2QudHh0Ci4vc3ViL2RlZXAvZS5jCi4vdHJ1bmMuZ3oKLi90d28uZ3oKLi91bmkudHh0Ci4vdXN0YXIudGFyCi4vdXN0YXIudGFyLmJ6MgouL3VzdGFyLnRhci5negouL3VzdGFyLnRhci54egouL3VzdGFyLnRnegouL3dvcmRzCi4vd3MudHh0Ci4veC5zaApuYW1lCg==",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -name '*.txt'": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9hLnR4dAouL2IudHh0Ci4vYmlnLnR4dAouL2NvbG9uLnR4dAouL2NybGYudHh0Ci4vY3N2LnR4dAouL2RhdGEudHh0Ci4vZnV0dXJlLnR4dAouL3NwIGFjZS50eHQKLi9zdWIvYy50eHQKLi9zdWIvZGVlcC9kLnR4dAouL3VuaS50eHQKLi93cy50eHQK",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -name '*.txt' -exec echo {} + | tr ' ' '\\n'": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9hLnR4dAouL2IudHh0Ci4vYmlnLnR4dAouL2NvbG9uLnR4dAouL2NybGYudHh0Ci4vY3N2LnR4dAouL2RhdGEudHh0Ci4vZnV0dXJlLnR4dAouL3NwCi4vc3ViL2MudHh0Ci4vc3ViL2RlZXAvZC50eHQKLi91bmkudHh0Ci4vd3MudHh0CmFjZS50eHQK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"@find . -name '*.txt' -path './sub/*' -exec echo X {} \\;": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "WCAuL3N1Yi9jLnR4dApYIC4vc3ViL2RlZXAvZC50eHQK",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -name '*.txt' -print0 | tr '\\0' '\\n'": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9hLnR4dAouL2IudHh0Ci4vYmlnLnR4dAouL2NvbG9uLnR4dAouL2NybGYudHh0Ci4vY3N2LnR4dAouL2RhdGEudHh0Ci4vZnV0dXJlLnR4dAouL3NwIGFjZS50eHQKLi9zdWIvYy50eHQKLi9zdWIvZGVlcC9kLnR4dAouL3VuaS50eHQKLi93cy50eHQK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"@find . -name '*.txt' -printf '%p %s %m %y\\n'": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9hLnR4dCA3MiA2NDQgZgouL2IudHh0IDEyIDY0NCBmCi4vYmlnLnR4dCAzODg5MCA2NDQgZgouL2NvbG9uLnR4dCAxMDUgNjQ0IGYKLi9jcmxmLnR4dCAxMCA2NDQgZgouL2Nzdi50eHQgMzEgNjQ0IGYKLi9kYXRhLnR4dCA3NiA2NDQgZgouL2Z1dHVyZS50eHQgNiA2NDQgZgouL3NwIGFjZS50eHQgNiA2NDQgZgouL3N1Yi9jLnR4dCA3IDY0NCBmCi4vc3ViL2RlZXAvZC50eHQgMzAwMCA2NDQgZgouL3VuaS50eHQgMjQgNjQ0IGYKLi93cy50eHQgMjggNjQ0IGYK",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -name '.*'": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "LgouL3N1Yi8uaGlkZGVuCg==",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -name '[[:upper:]]*'": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9VcHBlci5UWFQK",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -name '\\*'": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -name 'a.txt' -exec cat {} \\;": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "aGVsbG8gaGVsbG8gaGVsbG8KaGVsbG8gaGVsbG8gaGVsbG8KaGVsbG8gaGVsbG8gaGVsbG8Kd29ybGQKd29ybGQKd29ybGQK",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -name 'k*' -printf '%k %b %s\\n'": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "NCA4IDEwMjQKNCA4IDEwMjUK",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -name 'nl*'": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9ubApuYW1lCg==",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -name 'nl*' -ls | sed 's/^ *[0-9]*  *[0-9]* //'": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "LXJ3LXItLXItLSAgIDEgVVNFUiAgICAgdXNlcnMgICAgICAgICAgIDggU2VwICA5ICAyMDAxIC4vbmxcbm5hbWUK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"@find . -name 'nl*' -print | od -c | head -2": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "MDAwMDAwMCAgIC4gICAvICAgbiAgIGwgIFxuICAgbiAgIGEgICBtICAgZSAgXG4KMDAwMDAxMgo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"@find . -name 'nl*' -print0 | od -c | head -2": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "MDAwMDAwMCAgIC4gICAvICAgbiAgIGwgIFxuICAgbiAgIGEgICBtICAgZSAgXDAKMDAwMDAxMgo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"@find . -name 'nl*' -printf '%p\\n'": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9ubApuYW1lCg==",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -name 'sp ace.txt' -print": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9zcCBhY2UudHh0Cg==",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -name 'sub' -delete; echo rc=$?": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQKZmluZDogY2Fubm90IGRlbGV0ZSAnLi9zdWInOiBEaXJlY3Rvcnkgbm90IGVtcHR5Cg==",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"@find . -name a.txt , -name b.txt": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9iLnR4dAo=",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -name a.txt -fprint ../out; cat ../out": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9hLnR4dAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"@find . -name a.txt -ls | sed 's/^ *[0-9]* *//'": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "NCAtcnctci0tci0tICAgMiBVU0VSICAgICB1c2VycyAgICAgICAgICA3MiBTZXAgIDkgIDIwMDEgLi9hLnR4dAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"@find . -name a.txt -maxdepth 1": {
+"err": "",
+"out": "Li9hLnR4dAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"@find . -name a.txt -ok echo {} \\; </dev/null": {
+"err": "PCBlY2hvIC4uLiAuL2EudHh0ID4gPyBmaW5kOiAnLi9ub3JlYWQnOiBQZXJtaXNzaW9uIGRlbmllZAo=",
+"out": "",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -name a.txt -printf '%M %#m %04m %-10s| %10p|\\n'": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "LXJ3LXItLXItLSAwNjQ0IDA2NDQgNzIgICAgICAgIHwgICAgLi9hLnR4dHwK",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -name a.txt -printf '%i\\n' | grep -c '^[0-9][0-9]*$'": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"@find . -name a.txt -printf '%t|%TY-%Tm-%Td %TH:%TM:%TS|%T@|%Tk|%u|%g|%U|%n\\n'": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "U3VuIFNlcCAgOSAwMTo0Njo0MC4wMDAwMDAwMDAwIDIwMDF8MjAwMS0wOS0wOSAwMTo0Njo0MC4wMDAwMDAwMDAwfDEwMDAwMDAwMDAuMDAwMDAwMDAwMHwgMXxVU0VSfHVzZXJzfDEwMDF8Mgo=",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -name a.txt -printf 'tab\\there\\\\nnew %% \\101 \\c ignored'": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "dGFiCWhlcmVcbm5ldyAlIEEg",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -name link -ls | sed 's/^ *[0-9]* *//'": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "MCBscnd4cnd4cnd4ICAgMSBVU0VSICAgICB1c2VycyAgICAgICAgICAgNSBTZXAgIDkgIDIwMDEgLi9saW5rIC0+IGEudHh0Cg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"@find . -name sub -prune -o -type f -name '*.txt' -print": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9hLnR4dAouL2IudHh0Ci4vYmlnLnR4dAouL2NvbG9uLnR4dAouL2NybGYudHh0Ci4vY3N2LnR4dAouL2RhdGEudHh0Ci4vZnV0dXJlLnR4dAouL3NwIGFjZS50eHQKLi91bmkudHh0Ci4vd3MudHh0Cg==",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -newer b.txt": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9mdXR1cmUudHh0Cg==",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -newer future.txt": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -newerBt 2000-01-01 -name 'a*'": {
+"err": "ZmluZDogVGhpcyBzeXN0ZW0gZG9lcyBub3QgcHJvdmlkZSBhIHdheSB0byBmaW5kIHRoZSBiaXJ0aCB0aW1lIG9mIGEgZmlsZS4KZmluZDogaW52YWxpZCBwcmVkaWNhdGUgYC1uZXdlckJ0Jwo=",
+"out": "",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -newerma b.txt -type f -name 'a*'": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -newermt '2005-01-01 00:00 UTC' ! -newermt 2050-01-01 -type f": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9iLnR4dAouL2JpZy50eHQKLi9nLnR4dC5negouL3N1Yi9kZWVwL2QudHh0Ci4vdHdvLmd6Cg==",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -newermt '2005-01-01' -type f": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9iLnR4dAouL2JpZy50eHQKLi9mdXR1cmUudHh0Ci4vZy50eHQuZ3oKLi9zdWIvZGVlcC9kLnR4dAouL3R3by5nego=",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -not -type d -name 'k*'": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9rMTAyNAouL2sxMDI1Cg==",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -nouser": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -path './sub/*'": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9zdWIvLmhpZGRlbgouL3N1Yi9jLnR4dAouL3N1Yi9kZWVwCi4vc3ViL2RlZXAvZC50eHQKLi9zdWIvZGVlcC9lLmMK",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -path ./sub -prune -o -print": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "LgouL1VwcGVyLlRYVAouL2EudHh0Ci4vYi50eHQKLi9iYWQuZ3oKLi9iaWcudHh0Ci4vYmluLmRhdAouL2NvbG9uLnR4dAouL2NybGYudHh0Ci4vY3N2LnR4dAouL2RhbmdsaW5nCi4vZGF0YS50eHQKLi9kaXJsaW5rCi4vZW1wdHkKLi9lbXB0eWRpcgouL2V2aWwudGFyCi4vZjEKLi9mMgouL2Z1dHVyZS50eHQKLi9nLnR4dC5negouL2dudS50YXIKLi9oYXJkCi4vazEwMjQKLi9rMTAyNQouL2xpbmsKLi9saXN0LlQKLi9tMQouL25sCi4vbm9yZWFkCi4vbm90dGFyLnRhcgouL251bDAKLi9udW1zCi4vcDI3MTEKLi9wNDc1NQouL3A2MDAKLi9wYXgudGFyCi4vcHJvZy5hd2sKLi9zcCBhY2UudHh0Ci4vdHJ1bmMuZ3oKLi90d28uZ3oKLi91bmkudHh0Ci4vdXN0YXIudGFyCi4vdXN0YXIudGFyLmJ6MgouL3VzdGFyLnRhci5negouL3VzdGFyLnRhci54egouL3VzdGFyLnRnegouL3dvcmRzCi4vd3MudHh0Ci4veC5zaApuYW1lCg==",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -perm -644 -type f": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9VcHBlci5UWFQKLi9hLnR4dAouL2IudHh0Ci4vYmFkLmd6Ci4vYmlnLnR4dAouL2Jpbi5kYXQKLi9jb2xvbi50eHQKLi9jcmxmLnR4dAouL2Nzdi50eHQKLi9kYXRhLnR4dAouL2VtcHR5Ci4vZXZpbC50YXIKLi9mMQouL2YyCi4vZnV0dXJlLnR4dAouL2cudHh0Lmd6Ci4vZ251LnRhcgouL2hhcmQKLi9rMTAyNAouL2sxMDI1Ci4vbGlzdC5UCi4vbTEKLi9ubAouL25vdHRhci50YXIKLi9udWwwCi4vbnVtcwouL3A0NzU1Ci4vcGF4LnRhcgouL3Byb2cuYXdrCi4vc3AgYWNlLnR4dAouL3N1Yi8uaGlkZGVuCi4vc3ViL2MudHh0Ci4vc3ViL2RlZXAvZC50eHQKLi9zdWIvZGVlcC9lLmMKLi90cnVuYy5negouL3R3by5negouL3VuaS50eHQKLi91c3Rhci50YXIKLi91c3Rhci50YXIuYnoyCi4vdXN0YXIudGFyLmd6Ci4vdXN0YXIudGFyLnh6Ci4vdXN0YXIudGd6Ci4vd29yZHMKLi93cy50eHQKLi94LnNoCm5hbWUK",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -perm -u+x -type f": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9wMjcxMQouL3A0NzU1Ci4veC5zaAo=",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -perm /4000": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9wNDc1NQo=",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -perm /g+s": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9wMjcxMQo=",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -perm /o+w": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9kYW5nbGluZwouL2RpcmxpbmsKLi9saW5rCg==",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -perm 644 -type f": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9VcHBlci5UWFQKLi9hLnR4dAouL2IudHh0Ci4vYmFkLmd6Ci4vYmlnLnR4dAouL2Jpbi5kYXQKLi9jb2xvbi50eHQKLi9jcmxmLnR4dAouL2Nzdi50eHQKLi9kYXRhLnR4dAouL2VtcHR5Ci4vZXZpbC50YXIKLi9mMQouL2YyCi4vZnV0dXJlLnR4dAouL2cudHh0Lmd6Ci4vZ251LnRhcgouL2hhcmQKLi9rMTAyNAouL2sxMDI1Ci4vbGlzdC5UCi4vbTEKLi9ubAouL25vdHRhci50YXIKLi9udWwwCi4vbnVtcwouL3BheC50YXIKLi9wcm9nLmF3awouL3NwIGFjZS50eHQKLi9zdWIvLmhpZGRlbgouL3N1Yi9jLnR4dAouL3N1Yi9kZWVwL2QudHh0Ci4vc3ViL2RlZXAvZS5jCi4vdHJ1bmMuZ3oKLi90d28uZ3oKLi91bmkudHh0Ci4vdXN0YXIudGFyCi4vdXN0YXIudGFyLmJ6MgouL3VzdGFyLnRhci5negouL3VzdGFyLnRhci54egouL3VzdGFyLnRnegouL3dvcmRzCi4vd3MudHh0Cm5hbWUK",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -perm 999": {
+"err": "ZmluZDogaW52YWxpZCBtb2RlICc5OTknCg==",
+"out": "",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -perm u=rw": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9wNjAwCg==",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -readable -name 'p*'": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9wMjcxMQouL3A0NzU1Ci4vcDYwMAouL3BheC50YXIKLi9wcm9nLmF3awo=",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -regex '.*/[ab]\\.txt'": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9hLnR4dAouL2IudHh0Cg==",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -regex '.*\\(c\\|d\\)\\.txt'": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9zdWIvYy50eHQKLi9zdWIvZGVlcC9kLnR4dAo=",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -regex '\\./sub/.*'": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9zdWIvLmhpZGRlbgouL3N1Yi9jLnR4dAouL3N1Yi9kZWVwCi4vc3ViL2RlZXAvZC50eHQKLi9zdWIvZGVlcC9lLmMK",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -regex 'a.txt'": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -regextype egrep -regex '.*[0-9]{4}'": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9rMTAyNAouL2sxMDI1Ci4vcDI3MTEKLi9wNDc1NQo=",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -regextype posix-extended -regex '.*/(c|d)\\.txt'": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9zdWIvYy50eHQKLi9zdWIvZGVlcC9kLnR4dAo=",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -samefile a.txt": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9hLnR4dAouL2hhcmQK",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -samefile link": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9saW5rCg==",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -size +1023c -size -1026c": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9rMTAyNAouL2sxMDI1Cg==",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -size +1M ! -type d": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -size +1k ! -type d": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9iaWcudHh0Ci4vYmluLmRhdAouL2V2aWwudGFyCi4vZ251LnRhcgouL2sxMDI1Ci4vbTEKLi9wYXgudGFyCi4vc3ViL2RlZXAvZC50eHQKLi91c3Rhci50YXIK",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -size -1M ! -type d": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9lbXB0eQo=",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -size -2 ! -type d": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9VcHBlci5UWFQKLi9hLnR4dAouL2IudHh0Ci4vYmFkLmd6Ci4vY29sb24udHh0Ci4vY3JsZi50eHQKLi9jc3YudHh0Ci4vZGFuZ2xpbmcKLi9kYXRhLnR4dAouL2RpcmxpbmsKLi9lbXB0eQouL2YxCi4vZjIKLi9mdXR1cmUudHh0Ci4vZy50eHQuZ3oKLi9oYXJkCi4vbGluawouL2xpc3QuVAouL25sCi4vbnVsMAouL251bXMKLi9wMjcxMQouL3A0NzU1Ci4vcDYwMAouL3Byb2cuYXdrCi4vc3AgYWNlLnR4dAouL3N1Yi8uaGlkZGVuCi4vc3ViL2MudHh0Ci4vc3ViL2RlZXAvZS5jCi4vdHJ1bmMuZ3oKLi90d28uZ3oKLi91bmkudHh0Ci4vdXN0YXIudGFyLmJ6MgouL3VzdGFyLnRhci5negouL3VzdGFyLnRhci54egouL3VzdGFyLnRnegouL3dvcmRzCi4vd3MudHh0Ci4veC5zaApuYW1lCg==",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -size 0 ! -type d": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9lbXB0eQo=",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -size 1025c ! -type d": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9rMTAyNQo=",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -size 10x ! -type d": {
+"err": "ZmluZDogaW52YWxpZCAtc2l6ZSB0eXBlIGB4Jwo=",
+"out": "",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -size 1G ! -type d": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9VcHBlci5UWFQKLi9hLnR4dAouL2IudHh0Ci4vYmFkLmd6Ci4vYmlnLnR4dAouL2Jpbi5kYXQKLi9jb2xvbi50eHQKLi9jcmxmLnR4dAouL2Nzdi50eHQKLi9kYW5nbGluZwouL2RhdGEudHh0Ci4vZGlybGluawouL2V2aWwudGFyCi4vZjEKLi9mMgouL2Z1dHVyZS50eHQKLi9nLnR4dC5negouL2dudS50YXIKLi9oYXJkCi4vazEwMjQKLi9rMTAyNQouL2xpbmsKLi9saXN0LlQKLi9tMQouL25sCi4vbm90dGFyLnRhcgouL251bDAKLi9udW1zCi4vcDI3MTEKLi9wNDc1NQouL3A2MDAKLi9wYXgudGFyCi4vcHJvZy5hd2sKLi9zcCBhY2UudHh0Ci4vc3ViLy5oaWRkZW4KLi9zdWIvYy50eHQKLi9zdWIvZGVlcC9kLnR4dAouL3N1Yi9kZWVwL2UuYwouL3RydW5jLmd6Ci4vdHdvLmd6Ci4vdW5pLnR4dAouL3VzdGFyLnRhcgouL3VzdGFyLnRhci5iejIKLi91c3Rhci50YXIuZ3oKLi91c3Rhci50YXIueHoKLi91c3Rhci50Z3oKLi93b3JkcwouL3dzLnR4dAouL3guc2gKbmFtZQo=",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -size 1M ! -type d": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9VcHBlci5UWFQKLi9hLnR4dAouL2IudHh0Ci4vYmFkLmd6Ci4vYmlnLnR4dAouL2Jpbi5kYXQKLi9jb2xvbi50eHQKLi9jcmxmLnR4dAouL2Nzdi50eHQKLi9kYW5nbGluZwouL2RhdGEudHh0Ci4vZGlybGluawouL2V2aWwudGFyCi4vZjEKLi9mMgouL2Z1dHVyZS50eHQKLi9nLnR4dC5negouL2dudS50YXIKLi9oYXJkCi4vazEwMjQKLi9rMTAyNQouL2xpbmsKLi9saXN0LlQKLi9tMQouL25sCi4vbm90dGFyLnRhcgouL251bDAKLi9udW1zCi4vcDI3MTEKLi9wNDc1NQouL3A2MDAKLi9wYXgudGFyCi4vcHJvZy5hd2sKLi9zcCBhY2UudHh0Ci4vc3ViLy5oaWRkZW4KLi9zdWIvYy50eHQKLi9zdWIvZGVlcC9kLnR4dAouL3N1Yi9kZWVwL2UuYwouL3RydW5jLmd6Ci4vdHdvLmd6Ci4vdW5pLnR4dAouL3VzdGFyLnRhcgouL3VzdGFyLnRhci5iejIKLi91c3Rhci50YXIuZ3oKLi91c3Rhci50YXIueHoKLi91c3Rhci50Z3oKLi93b3JkcwouL3dzLnR4dAouL3guc2gKbmFtZQo=",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -size 1k ! -type d": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9VcHBlci5UWFQKLi9hLnR4dAouL2IudHh0Ci4vYmFkLmd6Ci4vY29sb24udHh0Ci4vY3JsZi50eHQKLi9jc3YudHh0Ci4vZGFuZ2xpbmcKLi9kYXRhLnR4dAouL2RpcmxpbmsKLi9mMQouL2YyCi4vZnV0dXJlLnR4dAouL2cudHh0Lmd6Ci4vaGFyZAouL2sxMDI0Ci4vbGluawouL2xpc3QuVAouL25sCi4vbm90dGFyLnRhcgouL251bDAKLi9udW1zCi4vcDI3MTEKLi9wNDc1NQouL3A2MDAKLi9wcm9nLmF3awouL3NwIGFjZS50eHQKLi9zdWIvLmhpZGRlbgouL3N1Yi9jLnR4dAouL3N1Yi9kZWVwL2UuYwouL3RydW5jLmd6Ci4vdHdvLmd6Ci4vdW5pLnR4dAouL3VzdGFyLnRhci5iejIKLi91c3Rhci50YXIuZ3oKLi91c3Rhci50YXIueHoKLi91c3Rhci50Z3oKLi93b3JkcwouL3dzLnR4dAouL3guc2gKbmFtZQo=",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -size 1w ! -type d": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9wMjcxMQouL3A0NzU1Ci4vcDYwMAouL3N1Yi8uaGlkZGVuCg==",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -size 2k ! -type d": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9rMTAyNQo=",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -size 3b ! -type d": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9rMTAyNQo=",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -true -name 'x*'": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li94LnNoCg==",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -type d": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "LgouL2VtcHR5ZGlyCi4vbm9yZWFkCi4vc3ViCi4vc3ViL2RlZXAK",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -type f -maxdepth 1": {
+"err": "",
+"out": "Li9VcHBlci5UWFQKLi9hLnR4dAouL2IudHh0Ci4vYmFkLmd6Ci4vYmlnLnR4dAouL2Jpbi5kYXQKLi9jb2xvbi50eHQKLi9jcmxmLnR4dAouL2Nzdi50eHQKLi9kYXRhLnR4dAouL2VtcHR5Ci4vZXZpbC50YXIKLi9mMQouL2YyCi4vZnV0dXJlLnR4dAouL2cudHh0Lmd6Ci4vZ251LnRhcgouL2hhcmQKLi9rMTAyNAouL2sxMDI1Ci4vbGlzdC5UCi4vbTEKLi9ubAouL25vdHRhci50YXIKLi9udWwwCi4vbnVtcwouL3AyNzExCi4vcDQ3NTUKLi9wNjAwCi4vcGF4LnRhcgouL3Byb2cuYXdrCi4vc3AgYWNlLnR4dAouL3RydW5jLmd6Ci4vdHdvLmd6Ci4vdW5pLnR4dAouL3VzdGFyLnRhcgouL3VzdGFyLnRhci5iejIKLi91c3Rhci50YXIuZ3oKLi91c3Rhci50YXIueHoKLi91c3Rhci50Z3oKLi93b3JkcwouL3dzLnR4dAouL3guc2gKbmFtZQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"@find . -type f -name '*.c' -o -name '*.sh'": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9zdWIvZGVlcC9lLmMKLi94LnNoCg==",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -type f -name '*.txt' -printf '%f|%h|%P|%d|%D\\n' | sed 's/|[0-9]*$/|DEV/'": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "YS50eHR8LnxhLnR4dHwxfERFVgpiLnR4dHwufGIudHh0fDF8REVWCmJpZy50eHR8LnxiaWcudHh0fDF8REVWCmMudHh0fC4vc3VifHN1Yi9jLnR4dHwyfERFVgpjb2xvbi50eHR8Lnxjb2xvbi50eHR8MXxERVYKY3JsZi50eHR8LnxjcmxmLnR4dHwxfERFVgpjc3YudHh0fC58Y3N2LnR4dHwxfERFVgpkLnR4dHwuL3N1Yi9kZWVwfHN1Yi9kZWVwL2QudHh0fDN8REVWCmRhdGEudHh0fC58ZGF0YS50eHR8MXxERVYKZnV0dXJlLnR4dHwufGZ1dHVyZS50eHR8MXxERVYKc3AgYWNlLnR4dHwufHNwIGFjZS50eHR8MXxERVYKdW5pLnR4dHwufHVuaS50eHR8MXxERVYKd3MudHh0fC58d3MudHh0fDF8REVWCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"@find . -type f,l -name '*a*'": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9hLnR4dAouL2JhZC5negouL2Jpbi5kYXQKLi9kYW5nbGluZwouL2RhdGEudHh0Ci4vZXZpbC50YXIKLi9nbnUudGFyCi4vaGFyZAouL25sCi4vbm90dGFyLnRhcgouL3BheC50YXIKLi9wcm9nLmF3awouL3NwIGFjZS50eHQKLi91c3Rhci50YXIKLi91c3Rhci50YXIuYnoyCi4vdXN0YXIudGFyLmd6Ci4vdXN0YXIudGFyLnh6Ci4vdXN0YXIudGd6Cm5hbWUK",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -type l": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9kYW5nbGluZwouL2RpcmxpbmsKLi9saW5rCg==",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -type l -printf '%p -> %l %Y\\n'": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9kYW5nbGluZyAtPiBub3doZXJlIE4KLi9kaXJsaW5rIC0+IHN1YiBkCi4vbGluayAtPiBhLnR4dCBmCg==",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -type l -xtype f": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9saW5rCg==",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -uid $(id -u) -name a.txt": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9hLnR4dAo=",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -used -1": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9kYW5nbGluZwouL2RpcmxpbmsKLi9saW5rCg==",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -user $(id -un) -name a.txt": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9hLnR4dAo=",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -user nosuchuserxyz; echo rc=$?": {
+"err": "ZmluZDogaW52YWxpZCB1c2VyIG5hbWUgb3IgVUlEIGFyZ3VtZW50IHRvIC11c2VyOiAnbm9zdWNodXNlcnh5eicK",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"@find . -wholename './sub/deep'": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9zdWIvZGVlcAo=",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -writable -name 'p*'": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9wMjcxMQouL3A0NzU1Ci4vcDYwMAouL3BheC50YXIKLi9wcm9nLmF3awo=",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find . -xdev -maxdepth 1 -name a.txt": {
+"err": "",
+"out": "Li9hLnR4dAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"@find . \\( -name '*.c' -o -name '*.sh' \\) -print": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9zdWIvZGVlcC9lLmMKLi94LnNoCg==",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"@find dirlink": {
+"err": "",
+"out": "ZGlybGluawo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"@find dirlink/": {
+"err": "",
+"out": "ZGlybGluay8KZGlybGluay8uaGlkZGVuCmRpcmxpbmsvYy50eHQKZGlybGluay9kZWVwCmRpcmxpbmsvZGVlcC9kLnR4dApkaXJsaW5rL2RlZXAvZS5jCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"@find sub": {
+"err": "",
+"out": "c3ViCnN1Yi8uaGlkZGVuCnN1Yi9jLnR4dApzdWIvZGVlcApzdWIvZGVlcC9kLnR4dApzdWIvZGVlcC9lLmMK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"@find sub -type f -exec echo pre-{}-post \\;": {
+"err": "",
+"out": "cHJlLXN1Yi8uaGlkZGVuLXBvc3QKcHJlLXN1Yi9jLnR4dC1wb3N0CnByZS1zdWIvZGVlcC9kLnR4dC1wb3N0CnByZS1zdWIvZGVlcC9lLmMtcG9zdAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"@find sub -type f -execdir echo {} + | tr ' ' '\\n'": {
+"err": "",
+"out": "Li8uaGlkZGVuCi4vYy50eHQKLi9kLnR4dAouL2UuYwo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"@find sub -type f -execdir echo {} \\;": {
+"err": "",
+"out": "Li8uaGlkZGVuCi4vYy50eHQKLi9kLnR4dAouL2UuYwo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"@find sub -type f -execdir pwd \\; | sed 's|.*/w/||'": {
+"err": "",
+"out": "c3ViCnN1YgpzdWIvZGVlcApzdWIvZGVlcAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"@find sub emptydir -empty -type d": {
+"err": "",
+"out": "ZW1wdHlkaXIK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"@find sub emptydir empty -empty": {
+"err": "",
+"out": "ZW1wdHkKZW1wdHlkaXIK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"find --version | head -1": {
+"err": "",
+"out": "ZmluZCAoR05VIGZpbmR1dGlscykgNC4xMC4wCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"find -name a.txt": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "Li9hLnR4dAo=",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"find . -bogus; echo rc=$?": {
+"err": "ZmluZDogdW5rbm93biBwcmVkaWNhdGUgYC1ib2d1cycK",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"find . -group nosuchgroupxyz; echo rc=$?": {
+"err": "ZmluZDogaW52YWxpZCBncm91cCBuYW1lIG9yIEdJRCBhcmd1bWVudCB0byAtZ3JvdXA6ICdub3N1Y2hncm91cHh5eicK",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"find . -maxdepth 0 -printf '%p\\n'": {
+"err": "",
+"out": "Lgo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"find . -maxdepth x; echo rc=$?": {
+"err": "ZmluZDogRXhwZWN0ZWQgYSBwb3NpdGl2ZSBkZWNpbWFsIGludGVnZXIgYXJndW1lbnQgdG8gLW1heGRlcHRoLCBidXQgZ290ICd4Jwo=",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"find . -mtime abc; echo rc=$?": {
+"err": "ZmluZDogaW52YWxpZCBhcmd1bWVudCBgYWJjJyB0byBgLW10aW1lJwo=",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"find . -name '*.txt' -prune -delete; echo rc=$?": {
+"err": "ZmluZDogVGhlIC1kZWxldGUgYWN0aW9uIGF1dG9tYXRpY2FsbHkgdHVybnMgb24gLWRlcHRoLCBidXQgLXBydW5lIGRvZXMgbm90aGluZyB3aGVuIC1kZXB0aCBpcyBpbiBlZmZlY3QuICBJZiB5b3Ugd2FudCB0byBjYXJyeSBvbiBhbnl3YXksIGp1c3QgZXhwbGljaXRseSB1c2UgdGhlIC1kZXB0aCBvcHRpb24uCg==",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"find . -name a \\); echo rc=$?": {
+"err": "ZmluZDogeW91IGhhdmUgdG9vIG1hbnkgJyknCg==",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"find . -name a.txt -exec ; echo rc=$?": {
+"err": "ZmluZDogbWlzc2luZyBhcmd1bWVudCB0byBgLWV4ZWMnCg==",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"find . -name a.txt -exec echo {} x + ; echo rc=$?": {
+"err": "ZmluZDogbWlzc2luZyBhcmd1bWVudCB0byBgLWV4ZWMnCg==",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"find . -name a.txt -exec false \\; ; echo rc=$?": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"find . -name a.txt -exec false {} + ; echo rc=$?": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"find . -name a.txt -printf '%'": {
+"err": "ZmluZDogZXJyb3I6ICUgYXQgZW5kIG9mIGZvcm1hdCBzdHJpbmcK",
+"out": "",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"find . -name a.txt -printf '%Q\\n'": {
+"err": "ZmluZDogd2FybmluZzogdW5yZWNvZ25pemVkIGZvcm1hdCBkaXJlY3RpdmUgYCVRJwpmaW5kOiAnLi9ub3JlYWQnOiBQZXJtaXNzaW9uIGRlbmllZAo=",
+"out": "JVEK",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"find . -name a.txt -printf 'x\\q\\n'": {
+"err": "ZmluZDogd2FybmluZzogdW5yZWNvZ25pemVkIGVzY2FwZSBgXHEnCmZpbmQ6ICcuL25vcmVhZCc6IFBlcm1pc3Npb24gZGVuaWVkCg==",
+"out": "eFxxCg==",
+"rc": 1,
+"tree": [
+[],
+[]
+]
+},
+"find . -name emptydir -delete; test -e emptydir; echo rc=$?": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[
+"emptydir/"
+]
+]
+},
+"find . -name hidden.txt; echo rc=$?": {
+"err": "ZmluZDogJy4vbm9yZWFkJzogUGVybWlzc2lvbiBkZW5pZWQK",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"find . -name; echo rc=$?": {
+"err": "ZmluZDogbWlzc2luZyBhcmd1bWVudCB0byBgLW5hbWUnCg==",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"find . -newer nosuch; echo rc=$?": {
+"err": "ZmluZDogJ25vc3VjaCc6IE5vIHN1Y2ggZmlsZSBvciBkaXJlY3RvcnkK",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"find . -size 3q; echo rc=$?": {
+"err": "ZmluZDogaW52YWxpZCAtc2l6ZSB0eXBlIGBxJwo=",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"find . -type q; echo rc=$?": {
+"err": "ZmluZDogVW5rbm93biBhcmd1bWVudCB0byAtdHlwZTogcQo=",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"find . \\( -name a; echo rc=$?": {
+"err": "ZmluZDogaW52YWxpZCBleHByZXNzaW9uOyBJIHdhcyBleHBlY3RpbmcgdG8gZmluZCBhICcpJyBzb21ld2hlcmUgYnV0IGRpZCBub3Qgc2VlIG9uZS4K",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"find ./sub/../a.txt": {
+"err": "",
+"out": "Li9zdWIvLi4vYS50eHQK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"find a.txt b.txt": {
+"err": "",
+"out": "YS50eHQKYi50eHQK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"find a.txt/ ; echo rc=$?": {
+"err": "ZmluZDogJ2EudHh0Lyc6IE5vdCBhIGRpcmVjdG9yeQo=",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"find noread; echo rc=$?": {
+"err": "ZmluZDogJ25vcmVhZCc6IFBlcm1pc3Npb24gZGVuaWVkCg==",
+"out": "bm9yZWFkCnJjPTEK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"find nosuch . -maxdepth 0; echo rc=$?": {
+"err": "ZmluZDogJ25vc3VjaCc6IE5vIHN1Y2ggZmlsZSBvciBkaXJlY3RvcnkK",
+"out": "LgpyYz0xCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"find nosuch; echo rc=$?": {
+"err": "ZmluZDogJ25vc3VjaCc6IE5vIHN1Y2ggZmlsZSBvciBkaXJlY3RvcnkK",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"find sub -depth -delete; echo rc=$?; test -e sub; echo $?": {
+"err": "",
+"out": "cmM9MAoxCg==",
+"rc": 0,
+"tree": [
+[],
+[
+"sub/",
+"sub/.hidden",
+"sub/c.txt",
+"sub/deep/",
+"sub/deep/d.txt",
+"sub/deep/e.c"
+]
+]
+},
+"find sub -name c.txt -delete; ls sub": {
+"err": "",
+"out": "ZGVlcAo=",
+"rc": 0,
+"tree": [
+[
+[
+"sub/",
+"0o755",
+"new"
+]
+],
+[
+"sub/",
+"sub/c.txt"
+]
+]
+},
+"find sub -name c.txt -exec nosuchcmd {} + 2>/dev/null; echo rc=$?": {
+"err": "",
+"out": "cmM9MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"find sub -name c.txt -exec nosuchcmd {} \\; 2>/dev/null; echo rc=$?": {
+"err": "",
+"out": "cmM9MAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"find sub/ -name c.txt": {
+"err": "",
+"out": "c3ViL2MudHh0Cg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"find sub// -name c.txt": {
+"err": "",
+"out": "c3ViLy9jLnR4dAo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"find sub/deep -name '*.txt' -quit -print": {
+"err": "",
+"out": "",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"find sub/deep -name d.txt -print -quit": {
+"err": "",
+"out": "c3ViL2RlZXAvZC50eHQK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+}
+}

@@ -25,6 +25,13 @@ function M.init(P, G)
     if tag=="bound" and memo and P.kind(obj.fn)~="native" then
       return remember({tag="bound",fn=obj.fn,receiver=item(obj.receiver)})
     end
+    if tag=="iterator" and obj.reduce then
+      if obj.copy and not memo then return obj.copy() end
+      local fn,args,state=table.unpack(obj.reduce().data)
+      local result=remember(P.call(fn,H.array(item(args)),{}))
+      if state~=nil and state~=N then H.method(result,"__setstate__",item(state)) end
+      return result
+    end
     if tag == "instance" then
       if obj.cls==B.complex or obj.cls==B.property then return obj end
       local hook = H.get(obj,memo and "__deepcopy__" or "__copy__")
@@ -35,7 +42,9 @@ function M.init(P, G)
       local customnew=not (obj.storage or obj.slots) and not P.special_raw(obj,"__getnewargs_ex__")
           and P.special_raw(obj,"__new__")~=default.__new__
       if reducer or ex==N or P.special_raw(obj,"__reduce_ex__")~=default.__reduce_ex__
-          or P.special_raw(obj,"__reduce__")~=default.__reduce__ or P.special_raw(obj,"__getstate__")
+          or P.special_raw(obj,"__reduce__")~=default.__reduce__
+          or P.special_raw(obj,"__getstate__")~=default.__getstate__
+          or obj.slots and P.special_raw(obj,"__setattr__")~=default.__setattr__
           or customnew or P.special_raw(obj,"__getnewargs__") and not P.special_raw(obj,"__getnewargs_ex__") then
         local result
         if reducer then result=H.call(reducer,obj)

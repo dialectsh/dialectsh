@@ -16,7 +16,10 @@ local VERSION = "1.59.0"
 -- the sh environment and the shell state of this run
 local E, SS
 -- before the justfile runs (the command line, the search) there is no environment yet: straight to the descriptors
-local function out(s) if E then E.io.stdout:write(s) else vp.write(1, s) end end
+local function out(s)
+  local ok, msg = vp.write(1, s)
+  if not ok then error({ k = "just", msg = "failed to write to stdout: " .. tostring(msg), code = 1 }, 0) end
+end
 local function eout(s) if E then E.io.stderr:write(s) else vp.write(2, s) end end
 local function jerr(t) t.k = "just" error(t, 0) end
 local function unsupported(what, tok) jerr { msg = "unsupported: " .. what .. " (dialectsh-just implements a subset of just " .. VERSION .. ")", tok = tok, code = 1 } end
@@ -679,6 +682,7 @@ local function run_script(ctx, r, lines, positional, scope)
     o[#o + 1] = lines[k] .. "\n"; n = n + 1
   end
   local script = table.concat(o)
+  local env = exports(ctx, scope)
   local tioerr = "recipe `" .. r.name .. "` could not be run because of an IO error while trying to create a temporary directory or write a file to that directory: "
   local base = tempdir_base(ctx)
   -- a fresh private directory with an unpredictable name; the script inside it is created, never opened if it exists
@@ -692,7 +696,7 @@ local function run_script(ctx, r, lines, positional, scope)
   end
   if not dir then jerr { msg = tioerr .. "could not create a directory in `" .. base .. "`", code = 1 } end
   local path = dir .. "/" .. r.name
-  local function cleanup() if R.askreplace(R.cur, path) then os.remove(path) end os.remove(dir) end
+  local function cleanup() R.remove(path) os.remove(dir) end
   local fd, m = R.open(R.cur, path, "p")
   if not fd then os.remove(dir) jerr { msg = tioerr .. (m == true and "Permission denied" or tostring(m)), code = 1 } end
   local okw, we = vp.write(fd, script)
@@ -703,7 +707,6 @@ local function run_script(ctx, r, lines, positional, scope)
   if arg then argv[#argv + 1] = arg end
   argv[#argv + 1] = path
   if ctx.jf.settings["positional-arguments"] or fe().has(r.attrs, "positional-arguments") then for _, a in ipairs(positional) do argv[#argv + 1] = a end end
-  local env = exports(ctx, scope)
   local shebang_text = "#!" .. interp .. (arg and (" " .. arg) or "")
   if has_nul(argv, env) then
     cleanup()
@@ -930,11 +933,16 @@ Arguments:
 Options:
   -n, --dry-run                     Print what just would do without doing it
   -f, --justfile <JUSTFILE>         Use <JUSTFILE> as justfile
-  -d, --working-directory <DIR>     Use <DIR> as working directory (with --justfile)
+  -d, --working-directory <DIR>     Use <DIR> as working directory (requires --justfile)
       --set <VARIABLE> <VALUE>      Override <VARIABLE> with <VALUE>
   -u, --unsorted                    Return list and summary entries in source order
   -l, --list                        List available recipes
       --summary                     List names of available recipes
+      --groups                      List recipe groups
+      --no-deps                     Run recipes without their dependencies
+  -q, --quiet                       Suppress recipe commands
+  -v, --verbose                     Use verbose output
+      --yes                         Automatically confirm recipes
   -s, --show <RECIPE>               Show recipe at <RECIPE>
       --evaluate [VARIABLE]         Evaluate and print all variables, or one variable
   -h, --help                        Print help
@@ -965,7 +973,13 @@ local BOOL_LONG = { ["dry-run"] = "dry_run", unsorted = "unsorted", ["no-deps"] 
 
 -- environment defaults of the options (arguments.rs `env = "JUST_..."`); the command line wins
 local FALSEY = { [""] = true, ["0"] = true, ["false"] = true, ["no"] = true, ["off"] = true, ["n"] = true }
-local function env_bool(name) local v = os.getenv(name); return v ~= nil and not FALSEY[v:lower()] end
+local function env_bool(name)
+  local v = os.getenv(name)
+  if v == nil or FALSEY[v:lower()] then return false end
+  local value = v:lower()
+  if value == "1" or value == "true" or value == "yes" or value == "on" or value == "y" or value == "f" then return true end
+  jerr { msg = "invalid value '" .. v .. "' for environment variable " .. name .. ": expected a boolean", code = 2 }
+end
 -- JUST_* variables of options this subset does not implement and that would change what just does
 local ENV_UNSUPPORTED_BOOL = { "JUST_ALLOW_MISSING", "JUST_DEFAULT_LIST", "JUST_EXPLAIN", "JUST_ONE", "JUST_TIME", "JUST_TIMESTAMP" }
 local ENV_UNSUPPORTED_VALUE = { "JUST_CEILING", "JUST_DOTENV_COMMAND", "JUST_DOTENV_FILENAME", "JUST_DOTENV_PATH", "JUST_GROUP",
@@ -1164,8 +1178,8 @@ function M.cli(S, argv)
   local ok, r = pcall(function()
     local cfg = parse_cli(args)
     quiet_errors = cfg.quiet
-    if cfg.sub == "help" then vp.write(1, USAGE) return 0 end
-    if cfg.sub == "version" then vp.write(1, R.version("just") .. "\n") return 0 end
+    if cfg.sub == "help" then out(USAGE) return 0 end
+    if cfg.sub == "version" then out(R.version("just") .. "\n") return 0 end
     cfg.invocation_dir = vp.getcwd()
     local pos = split_positional(cfg.positional)
     -- config.rs: --set values first, positional NAME=VALUE after them (a later one wins)
@@ -1183,7 +1197,7 @@ function M.cli(S, argv)
       if cfg.justfile == "-" then search.stdin = true end
       if search.justfile:lower():match("%.md$") then unsupported("Markdown justfiles") end
     elseif cfg.wd then
-      search.justfile = find_justfile(clean(cfg.invocation_dir, cfg.wd))
+      clap_error("--working-directory requires --justfile")
     else
       search.justfile = find_justfile(cfg.invocation_dir)
     end

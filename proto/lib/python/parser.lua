@@ -10,8 +10,8 @@ local syntax_at = diagnostics.at
 local Parser = {}
 Parser.__index = Parser
 
-local function new(tokens)
-  return setmetatable({tokens=tokens, index=1, current=tokens[1]}, Parser)
+local function new(tokens, limit)
+  return setmetatable({tokens=tokens, index=1, current=tokens[1], digit_limit=limit or literals.max_decimal_digits}, Parser)
 end
 
 local node = ast.node
@@ -99,7 +99,7 @@ end
 -- Preserve oversized positive magnitudes for the runtime, including
 -- 2**63. A leading minus is a separate unary operator in Python.
 local bases = {x=16, b=2, o=8}
-local function number(token)
+local function number(token, limit)
   local text = token.value:lower():gsub("_", "")
   if text:sub(-1) == "j" then
     local imag = tonumber(text:sub(1, -2))
@@ -113,8 +113,8 @@ local function number(token)
     return node(token, "Constant", {value=value})
   end
   if base then text = text:sub(3)
-  elseif #text > literals.max_decimal_digits then
-    syntax_at(token, "exceeds the limit of " .. literals.max_decimal_digits .. " digits")
+  elseif limit > 0 and #text > limit then
+    syntax_at(token, "exceeds the limit of " .. limit .. " digits")
   end
   base = base or 10
   local value = 0
@@ -130,7 +130,7 @@ end
 
 -- A replacement field is parsed as an expression inside implicit parentheses.
 -- Locate its tokens in the original file, including for multiline fields.
-local function field_expression(field)
+local function field_expression(field, limit)
   local ok, tokens = pcall(lex.tokens, "(" .. field.expr .. ")")
   local function locate(token)
     if token.line == 1 then token.col = token.col + field.col - 2 end
@@ -141,7 +141,7 @@ local function field_expression(field)
     error(tokens, 0)
   end
   for _, token in ipairs(tokens) do locate(token) end
-  local parser = new(tokens)
+  local parser = new(tokens, limit)
   parser:expect("(")
   local value = parser:rhs()
   parser:expect(")")
@@ -150,10 +150,10 @@ local function field_expression(field)
   return value
 end
 
-local function format_parts(at, values, pieces)
+local function format_parts(at, values, pieces, limit)
   for _, part in ipairs(pieces) do
     if part.expr then
-      local field = node(part, "FormattedValue", {value=field_expression(part)})
+      local field = node(part, "FormattedValue", {value=field_expression(part, limit)})
       local conversion = part.conversion and part.conversion:byte()
       if part.debug then
         ast.append_text(values, part, part.debug)
@@ -162,7 +162,7 @@ local function format_parts(at, values, pieces)
       field.conversion = conversion or ast.no_conversion
       if part.format then
         field.format_spec = node(part, "JoinedStr", {values={}})
-        format_parts(part, field.format_spec.values, part.format)
+        format_parts(part, field.format_spec.values, part.format, limit)
       end
       values[#values + 1] = field
     else
@@ -181,7 +181,7 @@ function Parser:strings()
     end
     if token.fstring then
       formatted = true
-      format_parts(token, values, lex.fstring(token.value, token.line, token.col))
+      format_parts(token, values, lex.fstring(token.value, token.line, token.col), self.digit_limit)
     else
       ast.append_text(values, token, lex.decode(token.value, token.line, token.col))
     end
@@ -251,12 +251,19 @@ function Parser:parameters(stop)
   return args
 end
 
-function Parser:binary(minimum)
+function Parser:binary(minimum, nesting)
   local at = self.current
+  -- Prefix and right-associative operators recurse before check_depth
+  -- can see a tree. Bound that stack independently of left-folded chains.
+  nesting = nesting or 0
+  if nesting >= 8192 then
+    error({k="syntax", line=at.line, col=at.col, parser_stack=true,
+      m="Parser stack overflowed - Python source too complex to parse"}, 0)
+  end
   local left
   if at.value ~= "not" and operators.unary[at.value] then
     self:advance()
-    left = node(at, "UnaryOp", {op=operators.unary[at.value], operand=self:binary(operators.parse_unary)})
+    left = node(at, "UnaryOp", {op=operators.unary[at.value], operand=self:binary(operators.parse_unary, nesting+1)})
   elseif self:take("await") then
     left = node(at, "Await", {value=self:primary()})
   else
@@ -269,7 +276,7 @@ function Parser:binary(minimum)
     end
     local operator_token = self:advance()
     -- Power binds tighter than unary minus on its left, looser on its right.
-    local right = self:binary(op.kind == "Pow" and operators.parse_unary or op.parse_level + 1)
+    local right = self:binary(op.kind == "Pow" and operators.parse_unary or op.parse_level + 1, nesting+1)
     left = node(at, "BinOp", {left=left, op=op.kind, right=right,
       anchor=operator_token.col, anchor_end=operator_token.col + #operator_token.value})
     local last = self.tokens[self.index - 1]
@@ -494,7 +501,7 @@ function Parser:atom()
   if self:take("None") then return node(at, "Constant") end
   if self:take("...") then return node(at, "Ellipsis") end
   if at.kind == "STRING" then return self:strings() end
-  if at.kind == "NUMBER" then return number(self:advance()) end
+  if at.kind == "NUMBER" then return number(self:advance(), self.digit_limit) end
   if is_identifier(at) then
     return node(at, "Name", {id=self:name(), finish=at.col + #at.value})
   end
@@ -651,7 +658,7 @@ function Parser:import_statement()
     if from then name = self:name() else name, parts = dotted(self) end
     local alias = self:take("as") and self:name()
     local key = binding(start, alias or (parts and parts[1] or name))
-    result.names[#result.names + 1] = {name=name, target=node(start, "Name", {id=key}), path=alias and parts}
+    result.names[#result.names + 1] = {name=name, target=node(start, "Name", {id=key}), path=alias and parts, asname=alias}
     if not self:take(",") then break end
   until grouped and self.current.value == ")"
   if grouped then self:expect(")") end
@@ -1226,7 +1233,9 @@ local function check_depth(root)
     local node, depth, scope_depth = stack[top], depths[top], scope_depths[top]
     top = top - 1
     local at = node.line and node or root[1] or {}
-    if depth > max_depth then syntax_at(at, "too complex: nested too deeply") end
+    if depth > max_depth then
+      error({k="syntax", line=at.line, col=at.col, recursion=true, m="too complex: nested too deeply"}, 0)
+    end
     if counts_toward_scope_depth[node.kind] then scope_depth = scope_depth + 1 end
     if scope_depth > max_scope_depth then syntax_at(at, "too complex: functions nested too deeply") end
     for _, child in pairs(node) do
@@ -1245,8 +1254,8 @@ function Parser:skip_newlines()
   while self.current.kind == "NEWLINE" do self:advance() end
 end
 
-local function parse_body(source, mode, interactive)
-  local parser = new(lex.tokens(source))
+local function parse_body(source, mode, interactive, limit)
+  local parser = new(lex.tokens(source), limit)
   if mode == "eval" then
     parser:skip_newlines()
     local at = parser.current
@@ -1278,8 +1287,8 @@ local function parse_body(source, mode, interactive)
   return body
 end
 
-function M.parse(source, mode, interactive)
-  return check_depth(parse_body(source, mode, interactive))
+function M.parse(source, mode, interactive, limit)
+  return check_depth(parse_body(source, mode, interactive, limit))
 end
 
 return M

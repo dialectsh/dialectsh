@@ -14,9 +14,10 @@ probe() {
   got=$("$@" 2>&1) || status=$?
   label="$entry $lang ${flag:-trusted} $mode"
   # Compatibility CLIs parse their own options. Check refusals too, including
-  # jq (an applet) and Lua (explicit --dialect only). Unknown names run dsh.
+  # jq (an applet) and Lua (explicit --dialect only). Unknown names refuse all input.
   want=0
   case $lang/$entry/$flag/$mode in
+    lua/dialectsh-lua/*|dsh/dialectsh-dsh/*) want=127;;
     bash/dialectsh-bash/--untrusted/*|make/dialectsh-make/--untrusted/*|just/dialectsh-just/--untrusted/*) want=2;;
     zsh/dialectsh-zsh/--untrusted/*|ninja/dialectsh-ninja/--untrusted/*|task/dialectsh-task/--untrusted/*) want=1;;
     zsh/dsh/--untrusted/*|python/*/--untrusted/*|lua/dsh/--untrusted/*|lua/dialectsh/--untrusted/*) want=2;;

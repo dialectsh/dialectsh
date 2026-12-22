@@ -252,10 +252,10 @@ end
   if not items then return nil end
   local l, m2 = C.filter(items, want, 5000)
   local out = {}
-  for i, it in ipairs(l) do local text = it.text if text:find("^%-") and it.match then text = "./" .. text end
+  for i, it in ipairs(l) do local text = it.text if text:find("^%-") and it.match and not it.valueof then text = "./" .. text end
     local qt = text:find("^~/") and "~/" .. (text == "~/" and "" or T.quote(text:sub(3))) or T.quote(text)
     if it.nospace and qt:find("['\"]$") then qt = bslash(text) or qt:sub(1, -2) end
-    out[i] = {text = qt, show = it.show or it.text, desc = it.desc, space = not it.nospace and not it.text:find("=$"), kind = it.kind} end
+    out[i] = {text = qt, show = it.show or it.text, desc = it.desc, described = it.described, space = not it.nospace and not it.text:find("=$"), kind = it.kind} end
   return {items = out, first = ctx.first, last = ctx.last, more = more or m2} end
 
 -- Prompt cd reads one literal path with command quoting and home expansion.
@@ -297,6 +297,28 @@ local function own(S, line)
   if ok then S.st = 0 return true end
   local m = tostring(e) vp.write(2, (m:find("^cd: ") and m or "cd: " .. m) .. "\n") S.st = 1
   return true end
+
+-- Indentation belongs to the display, so strings and submitted source retain their bytes.
+function M.indent(buf)
+  -- Parse a paste once per redraw. Each newline gets the depth at its byte offset.
+  local padding, stack = {}, {}
+  local tokens = tfe.tool(buf)
+  local i = 1
+  for p in buf:gmatch("()\n") do
+    while tokens[i] and tokens[i][2] < p do
+      local t = tokens[i]
+      local op = t[1] == "op" and t[4]
+      if op == "{" or op == "(" then
+        stack[#stack + 1] = op
+      elseif (op == "}" or t[1] == "blockend") and stack[#stack] == "{" or op == ")" and stack[#stack] == "(" then
+        stack[#stack] = nil
+      end
+      i = i + 1
+    end
+    padding[p] = ("  "):rep(#stack)
+  end
+  return padding
+end
 
 function M.state(S, buf) local w, _, _, err = ownline(buf) if w then return "ok" end
   if type(err) == "table" and err.eof then return "more" end
@@ -391,7 +413,8 @@ function M.init(S, path)
 function M.run(S)
   if vp.untrusted() then vp.write(2, "dialectsh: the dialectsh prompt is trusted; not in an untrusted session\n") R.throw("exit", 2) end
   S.dialect = "dsh" M.start(S) M.init(S, initfile(S))
-  return SES.run(S, {name = "dsh", sign = " ▷ ", expand = expand, spans = M.spans, complete = M.complete, state = M.state, execute = entry,
+  return SES.run(S, {name = "dsh", sign = " ▷ ", expand = expand, indent = M.indent,
+      spans = M.spans, complete = M.complete, state = M.state, execute = entry,
       facts = function(f)
     F = f
   end, live = function()

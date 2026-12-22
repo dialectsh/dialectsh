@@ -20,12 +20,40 @@ local function parse(l) local t, dir, cmd = l:match('^{"v":1,"t":(%d+),"dir":"(.
 local SECRET = {"[Pp][Aa][Ss][Ss][Ww]?[Oo]?[Rr]?[Dd]?%w*[=:]", "[Tt][Oo][Kk][Ee][Nn]%w*[=:]", "[Ss][Ee][Cc][Rr][Ee][Tt]%w*[=:]", "[Aa]pi_?[Kk]ey[=:]",
     "API_?KEY[=:]", "Authorization:", "AKIA%w%w%w%w", "gh[pousr]_%w%w%w%w", "%-%-%-%-%-BEGIN", "://[^/%s:]+:[^/%s@]+@", "%-%-password[ =]"}
 function M.secret(cmd) if cmd:find("^%s") then return true end for _, p in ipairs(SECRET) do if cmd:find(p) then return true end end return false end
+local function readall(path)
+  local fd = path and vp.open(path, "r") if not fd then return nil end
+  local t = {} while true do local d = vp.read(fd, 1 << 20) if not d or d == "" then break end t[#t + 1] = d end vp.close(fd)
+  return table.concat(t) end
+local function parseall(self, text) for l in text:gmatch("[^\n]+") do local ok, h = pcall(parse, l) if ok and h then self.list[#self.list + 1] = h end end end
+local function record(h) return ('{"v":1,"t":%d,"dir":%s,"cmd":%s}\n'):format(h.t, enc(h.dir), enc(h.cmd)) end
 function M.open(path)
-  local self = setmetatable({path = path, list = {}}, M)
-  local fd = path and vp.open(path, "r")
-  if fd then local t = {} while true do local d = vp.read(fd, 1 << 20) if not d or d == "" then break end t[#t + 1] = d end vp.close(fd)
-    for l in table.concat(t):gmatch("[^\n]+") do local ok, h = pcall(parse, l) if ok and h then self.list[#self.list + 1] = h end end end
+  local self = setmetatable({path = path, list = {}, size = 0}, M)
+  local text = readall(path)
+  if text then self.size = #text parseall(self, text) end
   return self end
+-- The file keeps the newest DSH_HISTSIZE entries (default 20,000, the ones Up and the suggestion look at; 0 keeps all):
+-- read with a quarter more, it is written again with the newest entry of each command in each directory, the newest
+-- DSH_HISTSIZE of them, to a private file renamed over it. Lines another shell appended meanwhile go along; a link, a
+-- file that is not regular or any failure leaves it as it was. Loading 200,000 entries took 0.5 s and 100 MB.
+function M:compact(cap)
+  local fs = require("dfs")
+  local st = vp.stat(self.path, true)
+  if not st or st.type ~= "f" or #self.list <= cap + cap // 4 then return false end
+  local keep, seen = {}, {}
+  for i = #self.list, 1, -1 do local h = self.list[i] local k = h.dir .. "\0" .. h.cmd
+    if not seen[k] then seen[k] = true keep[#keep + 1] = h if #keep >= cap then break end end end
+  local list, out = {}, {}
+  for i = #keep, 1, -1 do list[#list + 1] = keep[i] out[#out + 1] = record(keep[i]) end
+  local tmp = self.path .. ".tmp-" .. math.random(1 << 30)
+  local fd = vp.open(tmp, "p") if not fd then return false end
+  local ok = vp.write(fd, table.concat(out)) ~= nil
+  local now = ok and readall(self.path)
+  local tail = now and #now >= self.size and now:sub(self.size + 1) -- (shorter: another shell compacted it)
+  ok = tail and (tail == "" or vp.write(fd, tail) ~= nil) and fs.fsync(fd)
+  vp.close(fd)
+  if not ok or not fs.rename(tmp, self.path) then os.remove(tmp) return false end
+  self.list, self.size = list, 0 parseall(self, tail)
+  return true end
 -- the history file: DSH_HISTORY, else $XDG_STATE_HOME/dialectsh; an empty or relative XDG_STATE_HOME counts as unset
 local function statefile(name)
   local fs = require("dfs")
@@ -46,6 +74,8 @@ function M.session(name, override)
   if path == "" then return M.open(nil) end
   local um = path and vp.umask(63)
   local hist = M.open(path)
+  local cap = tonumber(os.getenv("DSH_HISTSIZE") or "") or 20000
+  if path and cap >= 1 then hist:compact(math.floor(cap)) end
   if path then
     local fd = vp.open(path, "a")
     if fd then
@@ -61,7 +91,7 @@ function M:add(cmd, dir)
   local h = {t = os.time(), dir = dir, cmd = cmd} self.list[#self.list + 1] = h
   if M.secret(cmd) or not self.path or not utf8.len(cmd) then return end -- kept for this session only
   local fd = vp.open(self.path, "a") if not fd then return end
-  vp.write(fd, ('{"v":1,"t":%d,"dir":%s,"cmd":%s}\n'):format(h.t, enc(dir), enc(cmd))) vp.close(fd) end
+  vp.write(fd, record(h)) vp.close(fd) end
 function M:command(arg, fc)
   if arg == "-c" and not fc then
     self.list = {}
@@ -70,13 +100,43 @@ function M:command(arg, fc)
   end
   local last = #self.list
   local count = arg == "" and last or arg:match("^%d+$") and tonumber(arg)
-  if fc and arg == "-l" then
-    last, count = last - 1, 16
-  elseif fc or not count then
-    vp.write(2, fc and "usage: fc -l\n" or "usage: history [N | -c]\n")
+  if fc then
+    local words, nonum, list = {}, false, false
+    for w in arg:gmatch("%S+") do words[#words + 1] = w end
+    local k = 1
+    while words[k] and words[k]:match("^%-[ln]+$") do
+      if words[k]:find("l") then list = true end
+      if words[k]:find("n") then nonum = true end
+      k = k + 1
+    end
+    if words[k] == "--" then k = k + 1 end
+    local newest = math.max(1, last - 1)
+    local function offset(w, default, outside)
+      if not w then return default end
+      if not w:match("^%-?%d+$") then return nil end
+      local n = tonumber(w)
+      if n < 0 then return math.max(1, last + n) end
+      if n == 0 then return newest end
+      -- Bash expands a positive endpoint at or beyond the newest command to that end of the list.
+      if n >= last - 1 then return outside end
+      return n
+    end
+    local first = offset(words[k], math.max(1, last - 16), 1)
+    local finish = offset(words[k + 1], newest, newest)
+    if not list or not first or not finish or words[k + 2] then
+      vp.write(2, "usage: fc -l [-n] [first [last]]\n")
+      return 2
+    end
+    local step = first <= finish and 1 or -1
+    for i = first, finish, step do
+      if self.list[i] then vp.write(1, (nonum and "\t" or i .. "\t") .. " " .. self.list[i].cmd .. "\n") end
+    end
+    return 0
+  elseif not count then
+    vp.write(2, "usage: history [N | -c]\n")
     return 2
   end
-  local fmt = fc and "%d\t %s\n" or "%5d  %s\n"
+  local fmt = "%5d  %s\n"
   for i = math.max(1, last - count + 1), last do
     vp.write(1, fmt:format(i, self.list[i].cmd))
   end

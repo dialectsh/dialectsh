@@ -120,13 +120,45 @@ return function(M)
       end
     end
   end)
-  -- flatMap: f gives a list (or a range) for each element; its elements come out one by one
-  lazy("flatMap", function(f) fn(f, "flatMap") return function(pull) local cur, j = nil, 0
-    return function() while true do
-      if cur and j < cur.n then j = j + 1 return true, cur[j] end
-      local ok, v = pull() if not ok then return nil end
-      local x = f(v) if getmetatable(x) == M.RANGE then x = M.tolist(x) end
-      if not M.islist(x) then fail("flatMap needs lists, not " .. M.kind(x)) end cur, j = x, 0 end end end end)
+  -- xs.asSequence(): a list's elements; the list's elements when the first is read must stay (as a for loop over
+  -- it): no element added or removed, also one of each (M.moved)
+  local function listpull(l)
+    local i, n, removals = 0, nil, nil
+    return function()
+      if n == nil then
+        n, removals = l.n, l.removals
+      elseif M.moved(l, n, removals) then
+        fail("the list changed while a Sequence over it was read (an element added or removed), so an element would be skipped or seen twice; read a copy: l.toList().asSequence()")
+      end
+      if i >= n then return nil end i = i + 1 return true, l[i] end end
+  local function rangepull(r)
+    -- e: the last element, so x + st past it is never taken (it could wrap at the Int bounds)
+    local a, z, st = M.rb(r) local q = M.rsteps(a, z, st) local e, x = q and a + q * st, nil
+    return function() if not q or x == e then return nil end if x == nil then x = a else x = x + st end return true, x end end
+  -- Pull a list or range lazily even when it is nested inside a Sequence.
+  local function elements(x)
+    if getmetatable(x) == M.RANGE then return rangepull(x) end
+    if M.islist(x) then return listpull(x) end
+  end
+  lazy("flatMap", function(f)
+    fn(f, "flatMap")
+    return function(pull)
+      local inner
+      return function()
+        while true do
+          if inner then
+            local ok, v = inner()
+            if ok then return true, v end
+          end
+          local ok, v = pull()
+          if not ok then return nil end
+          local x = f(v)
+          inner = elements(x)
+          if not inner then fail("flatMap needs lists, not " .. M.kind(x)) end
+        end
+      end
+    end
+  end)
   -- distinct: the elements seen so far are kept (memory grows with the distinct ones, not with the Sequence)
   lazy("distinct", function() return function(pull) local seen = M.newset()
     return function() while true do local ok, v = pull() if not ok then return nil end
@@ -137,15 +169,10 @@ return function(M)
   function m.zip(s, o) local other, osrc
     if s.used then take(s, "zip") end
     if getmetatable(o) == SEQ then other = take(o, "zip") osrc = o.src
-  elseif M.islist(o) or getmetatable(o) == M.RANGE then
-    local l = M.tolist(o)
-    local k = 0 other = function()
-      if k >= l.n then
-        return nil
-      end k = k + 1
-      return true, l[k]
+    else
+      other = elements(o)
+      if not other then fail("zip needs a list or a Sequence, not " .. M.kind(o)) end
     end
-    else fail("zip needs a list or a Sequence, not " .. M.kind(o)) end
     local pull, src = take(s, "zip"), s.src
     if osrc and osrc.reg then local a = src
       src = source(nil, function() local ok, e = pcall(shut, a) local ok2, e2 = pcall(shut, osrc)
@@ -308,20 +335,7 @@ return function(M)
     end,
     noarg = "a Sequence is not a command argument; write s.toList()",
     json = "; write s.toList().toJson()"})
-  -- xs.asSequence(): a list's elements; the list's elements when the first is read must stay (as a for loop over
-  -- it): no element added or removed, also one of each (M.moved)
-  local function oflist(l)
-    local i, n, removals = 0, nil, nil
-    return seq(source(function()
-      if n == nil then
-        n, removals = l.n, l.removals
-      elseif M.moved(l, n, removals) then
-        fail("the list changed while a Sequence over it was read (an element added or removed), so an element would be skipped or seen twice; read a copy: l.toList().asSequence()")
-      end
-      if i >= n then return nil end i = i + 1 return true, l[i] end)) end
-  local function ofrange(r)
-    -- e: the last element, so x + st past it is never taken (it could wrap at the Int bounds)
-    local a, z, st = M.rb(r) local q = M.rsteps(a, z, st) local e, x = q and a + q * st, nil
-    return seq(source(function() if not q or x == e then return nil end if x == nil then x = a else x = x + st end return true, x end)) end
+  local function oflist(l) return seq(source(listpull(l))) end
+  local function ofrange(r) return seq(source(rangepull(r))) end
   return {SEQ = SEQ, oflist = oflist, ofrange = ofrange, source = source, seq = seq, each = each}
 end

@@ -22,7 +22,7 @@ return function(P)
     table.sort(names)
     return names
   end
-  function A.extract(entries,root)
+  function A.extract(entries,root,overwrite)
     root=H.method(os,"fspath",root)
     if type(root)~="string" then P.fail("TypeError") end
     local dirs,files={},{}
@@ -47,12 +47,24 @@ return function(P)
         if i<#parts or entry.dir then directory(path) end
       end
       if not entry.dir then
-        if dirs[path] or files[path] or dfs.stat(path,true) then P.fail("FileExistsError",path) end
+        local st=dfs.stat(path,true)
+        if dirs[path] or not overwrite and (files[path] or st) or st and st.type~="f" then
+          P.fail("FileExistsError",path)
+        end
         files[path]=entry.data
       end
     end
     for _,path in ipairs(dirs) do H.method(os,"makedirs",path,511,true) end
-    for path,data in pairs(files) do A.write(path,data,"xb") end
+    for path,data in pairs(files) do
+      if overwrite then
+        local st=dfs.stat(path,true)
+        if st then
+          if st.type~="f" then P.fail("FileExistsError",path) end
+          H.method(os,"unlink",path)
+        end
+      end
+      A.write(path,data,"xb")
+    end
     return P.none
   end
   return A

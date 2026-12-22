@@ -1,0 +1,7 @@
+1
+['1', '3']
+2 1
+3 True
+invalid /x
+invalid x[0]
+invalid x[last()+1]

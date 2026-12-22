@@ -1,0 +1,4 @@
+encode _codecs True False
+decode _codecs True False
+namereplace_errors None True False
+<class 'str'>

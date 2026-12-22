@@ -1,0 +1,21 @@
+str []
+dict []
+list []
+int []
+float []
+tuple []
+bytes []
+set []
+bool []
+builtin_function_or_method []
+module []
+object []
+5 [1] {1: 2} AB 1.5
+NotImplemented None None True
+(<class 'int'>, 5)
+(<class 'str'>, 's')
+(<class 'tuple'>, (1,))
+(<class 'bytes'>, b'x')
+[1, 2] [(1, 2)] (<class 'set'>, ([1],), None)
+read-only
+int | str int | str NotImplemented int | None int | list[int]

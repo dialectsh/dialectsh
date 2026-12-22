@@ -30,21 +30,29 @@ local function combine(a,b)
   return compose[a*0x110000+b]
 end
 
-local function normalize(text,nfc)
+local ucd = R.need("python/ucd")
+local compatibility = ucd.database(false).compatibility
+-- Pre-Unicode 4 normalization mappings from NormalizationCorrections.
+local original = {
+  [0x2f868]=0x2136a,[0x2f874]=0x5f33,[0x2f91f]=0x43ab,[0x2f95f]=0x7aae,[0x2f9bf]=0x4d57,
+}
+
+local function normalize(text,nfc,compat,old)
   if not text:find("[\128-\255]") then return text end
   local points,classes = {},{}
   local function emit(cp)
-    local pair = decomp[cp]
+    if old and original[cp] then cp = original[cp] end
+    local pair = decomp[cp] or compat and compatibility[cp]
+    if old and old(cp).category == "Cn" then pair = nil end
     if pair then
-      emit(pair[1])
-      if pair[2] then emit(pair[2]) end
+      for _,part in ipairs(pair) do emit(part) end
     elseif cp >= 0xac00 and cp <= 0xd7a3 then
       local s = cp-0xac00
       emit(0x1100+s//588)
       emit(0x1161+s//28%21)
       if s%28 ~= 0 then emit(0x11a7+s%28) end
     else
-      local cls = property(cp).combining
+      local cls = (old or property)(cp).combining
       local i = #points+1
       while cls ~= 0 and i > 1 and classes[i-1] > cls do i = i-1 end
       table.insert(points,i,cp)
@@ -69,45 +77,78 @@ end
 
 local M = {}
 function M.init(P, G)
-  G.unidata_version = "15.1.0"
   local function point(c)
     c = P.payload(c)
     if type(c) ~= "string" or utf8.len(c,1,-1,true) ~= 1 then P.fail("TypeError") end
     return utf8.codepoint(c,1,1,true)
   end
-  for _,key in ipairs({"category","bidirectional","combining"}) do
-    G[key] = P.native(function(a) return property(point(a[1]))[key] end)
-  end
-  local names
-  G.decomposition = P.native(function(a)
-    local pair = decomp[point(a[1])]
-    if not pair then return "" end
-    return string.format(pair[2] and "%04X %04X" or "%04X",table.unpack(pair))
-  end)
-  G.lookup = P.native(function(a,k)
-    if #a ~= 1 or #k > 0 or type(a[1]) ~= "string" then P.fail("TypeError") end
-    if not names then names = R.need("../python/unicode_escape")(R.need("../python/unicode_names")) end
-    local cp = names.lookup(a[1])
-    if not cp then P.fail("KeyError","undefined character name "..P.repr(a[1])) end
-    return utf8.char(cp)
-  end)
-  G.name = P.native(function(a)
-    local cp = point(a[1])
-    local name = property(cp).category ~= "Cc" and P.codec.unicode_name(cp)
-    if name then return name end
-    if a[2] ~= nil then return a[2] end
-    P.fail("ValueError","no such name")
-  end)
-  G.normalize = P.native(function(a)
-    local compat = a[1] == "NFKC" or a[1] == "NFKD"
-    if a[1] ~= "NFC" and a[1] ~= "NFD" and not compat then P.fail("ValueError","invalid normalization form") end
-    local text = P.payload(a[2])
-    if type(text) ~= "string" then P.fail("TypeError") end
-    if compat then
-      if text:find("[\128-\255]") then P.fail("NotImplementedError","non-ASCII compatibility normalization") end
-      return text
+  local function install(target,legacy)
+    local db = ucd.database(legacy)
+    local old = legacy and db.property
+    local basic = old or property
+    target.unidata_version = legacy and "3.2.0" or "15.1.0"
+    local function method(name,count,fn,optional)
+      target[name] = P.native(function(a,k)
+        if #k > 0 or #a < count or #a > count + (optional and 1 or 0) then P.fail("TypeError") end
+        return fn(a)
+      end)
+      target[name].name = name
     end
-    return normalize(text,a[1] == "NFC")
-  end)
+    for _,key in ipairs({"category","bidirectional","combining"}) do
+      method(key,1,function(a) return basic(point(a[1]))[key] end)
+    end
+    for _,key in ipairs({"east_asian_width","mirrored"}) do
+      method(key,1,function(a) return db.property(point(a[1]))[key] end)
+    end
+    for _,key in ipairs({"decimal","digit","numeric"}) do
+      method(key,1,function(a)
+        local record = db.numbers[point(a[1])]
+        if record and record[key] then return record[key] end
+        if a[2] ~= nil then return a[2] end
+        P.fail("ValueError","not a " .. key .. (key == "numeric" and " character" or ""))
+      end,true)
+    end
+    method("decomposition",1,function(a)
+      local cp = point(a[1])
+      if old and old(cp).category == "Cn" then return "" end
+      if compatibility[cp] then return compatibility[cp].text end
+      local pair = decomp[cp]
+      if not pair then return "" end
+      return string.format(pair[2] and "%04X %04X" or "%04X",table.unpack(pair))
+    end)
+    method("lookup",1,function(a)
+      local name = P.payload(a[1])
+      if type(name) ~= "string" then P.fail("TypeError") end
+      local result = ucd.lookup(name,legacy)
+      if not result then P.fail("KeyError","undefined character name "..P.repr(name)) end
+      return result
+    end)
+    method("name",1,function(a)
+      local cp = point(a[1])
+      local cat = basic(cp).category
+      local name = cat ~= "Cc" and cat ~= "Cn" and P.codec.unicode_name(cp)
+      if name then return name end
+      if a[2] ~= nil then return a[2] end
+      P.fail("ValueError","no such name")
+    end,true)
+    local function normalized(a)
+      local form,text = P.payload(a[1]),P.payload(a[2])
+      if type(text) ~= "string" or type(form) ~= "string" then P.fail("TypeError") end
+      if text == "" then return "" end
+      local compat = form == "NFKC" or form == "NFKD"
+      if form ~= "NFC" and form ~= "NFD" and not compat then P.fail("ValueError","invalid normalization form") end
+      return normalize(text,form == "NFC" or form == "NFKC",compat,old)
+    end
+    method("normalize",2,normalized)
+    method("is_normalized",2,function(a) return normalized(a) == P.payload(a[2]) end)
+  end
+  -- Native codecs check the provider token once in each interpreter.
+  P.unicode_provider = P.unicode_provider or P.instance(P.builtins.object)
+  G._ucnhash_CAPI = P.unicode_provider
+  install(G,false)
+  G.UCD = P.class("UCD",{},{__module__="unicodedata"})
+  G.ucd_3_2_0 = P.instance(G.UCD)
+  install(G.ucd_3_2_0.attrs,true)
 end
+M.normalize = normalize
 return M

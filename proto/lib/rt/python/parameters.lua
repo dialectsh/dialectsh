@@ -51,9 +51,21 @@ function M.install(P)
   local no_default = typ("NoDefaultType")
   no_default.namespace.__repr__ = unary(no_default, function() return "typing.NoDefault" end)
   local missing = P.instance(no_default)
+  no_default.namespace.__reduce__ = unary(no_default, function() return "NoDefault" end)
+  no_default.constructor = P.native(function(a,k)
+    if #a+#k>0 then fail("TypeError","NoDefaultType takes no arguments") end
+    return missing
+  end)
   local types = {TypeVar=typ("TypeVar"), ParamSpec=typ("ParamSpec"), TypeVarTuple=typ("TypeVarTuple")}
   local function named(obj) return obj.attrs.__name__ end
+  local function forbid_base(cls)
+    cls.namespace.__mro_entries__ = P.native_method(function(args,kw)
+      if #args ~= 2 or #kw ~= 0 then fail("TypeError") end
+      fail("TypeError", "Cannot subclass an instance of "..cls.name)
+    end)
+  end
   for _, cls in pairs(types) do
+    forbid_base(cls)
     cls.namespace.__repr__ = unary(cls, named)
     cls.namespace.has_default = unary(cls, function(obj) return obj.default ~= nil end)
     prop(cls, "__default__", function(obj) return compute(obj, "default", missing) end)
@@ -63,6 +75,11 @@ function M.install(P)
   end
   prop(types.TypeVar, "__constraints__", function(obj) return compute(obj, "constraints", empty) end)
   local unpack = typ("_UnpackGenericAlias")
+  unpack.typing_internal = true
+  unpack.namespace.__mro_entries__ = P.native_method(function(args,kw)
+    if #args ~= 2 or #kw ~= 0 then fail("TypeError") end
+    fail("TypeError","Cannot subclass "..P.repr(args[1]))
+  end)
   unpack.namespace.__repr__ = unary(unpack, function(obj) return "typing.Unpack[" .. named(obj.param) .. "]" end)
   unpack.namespace.__reduce__ = unary(unpack, function(obj)
     local getitem = P.attr(P.import_module("operator", 0), "getitem")
@@ -78,6 +95,7 @@ function M.install(P)
   ps_kwargs.namespace.__repr__ = unary(ps_kwargs, function(obj) return named(obj.origin) .. ".kwargs" end)
   for _, pair in ipairs({{ps_args, "args"}, {ps_kwargs, "kwargs"}}) do
     local pcls, suffix = pair[1], pair[2]
+    forbid_base(pcls)
     prop(pcls, "__origin__", function(obj) return obj.origin end)
     pcls.namespace.__reduce__ = unary(pcls, function(obj)
       return P.tuple({B.getattr, P.tuple({obj.origin, suffix})})
@@ -129,19 +147,36 @@ function M.install(P)
     return obj
   end
 
-  function P.type_parameters(args)
+  function P.type_parameters(args, protocol)
     local seen, found = {}, {}
+    local function add(item)
+      if item ~= item then
+        -- A NaN returned by a user descriptor is not a valid Lua table key.
+        found[#found+1] = item
+      elseif not seen[item] then
+        seen[item] = true
+        found[#found+1] = item
+      end
+    end
     local function collect(item)
       local t = kind(item)
       if t == "instance" and item.cls == unpack then item = item.param end
-      if t == "instance" and item.parameter and not seen[item] then
-        seen[item] = true
-        found[#found+1] = item
+      if t == "instance" and item.parameter then
+        add(item)
       elseif t == "instance" and item.type_alias then
         for _, v in ipairs(item.params.data) do collect(v) end
+      elseif t == "instance" then
+        if P.optional_attr(item,"__typing_subst__") ~= nil then
+          add(item)
+        else
+          local params = P.optional_attr(item,"__parameters__")
+          if kind(params) == "tuple" then
+            for _, v in ipairs(params.data) do add(v) end
+          end
+        end
       elseif t == "alias" or t == "union" then
-        for _, v in ipairs(item.args.data) do collect(v) end
-      elseif t == "tuple" or t == "list" then
+        for _, v in ipairs(P.alias_parameters(item).data) do add(v) end
+      elseif not protocol and (t == "tuple" or t == "list") then
         for _, v in ipairs(item.data) do collect(v) end
       end
     end
@@ -149,7 +184,29 @@ function M.install(P)
     return P.tuple(found)
   end
 
+  -- Parameter descriptors can re-enter lookup. Publish the outer result
+  -- even after an inner success, and discard that success if lookup fails.
+  local function generic_alias(expr)
+    return kind(expr)=="alias" and P.typeexpr_type(expr)==P.typeexpr_types.alias
+      and not (kind(expr.origin)=="class" and expr.origin.callable_alias)
+  end
+  function P.alias_parameters(expr)
+    if expr.parameter_cache then return expr.parameter_cache end
+    local depth = expr.parameter_depth or 0
+    if depth >= 64 then fail("RecursionError","maximum recursion depth exceeded") end
+    expr.parameter_depth = depth+1
+    local ok, params = pcall(P.type_parameters,expr.args,generic_alias(expr))
+    expr.parameter_depth = depth
+    if not ok then
+      expr.parameter_cache = nil
+      error(params,0)
+    end
+    expr.parameter_cache = params
+    return params
+  end
+
   local generic = P.class("Generic", {B.object}, {__module__="typing", __slots__=empty})
+  generic.generic_root=true
   function P.generic_base(bases, params)
     bases[#bases+1] = P.alias(generic, params)
     return bases
@@ -172,23 +229,44 @@ function M.install(P)
       end
     elseif kind(ns.__orig_bases__) == "tuple" then
       params = P.type_parameters(ns.__orig_bases__)
+      for _,base in ipairs(ns.__orig_bases__.data) do
+        if kind(base)=="alias" and base.origin==generic then
+          local declared=P.alias_parameters(base)
+          local seen={}
+          for _,item in ipairs(declared.data) do seen[item]=true end
+          for _,item in ipairs(params.data) do
+            if not seen[item] then fail("TypeError","Some type variables are not listed in Generic") end
+          end
+          params=declared
+          break
+        end
+      end
     else
       params = empty
     end
     cls.parameters, ns.__parameters__ = params, params
+    if params.n==0 then
+      for _,base in ipairs(cls.mro) do
+        if base.callable_alias then cls.callable_alias=true break end
+      end
+    end
   end
 
   -- Bound the cache per origin. Generic class aliases are normally shared,
   -- unlike the fresh objects returned by built-in list[int] and dict[K, V].
+  local specializations=setmetatable({}, {__mode="k"})
+  function P.clear_specializations()
+    specializations=setmetatable({}, {__mode="k"})
+  end
   local function cached(cls, items)
     local args = P.tuple(items)
-    local cache = cls.specializations or {}
+    local cache = specializations[cls] or {}
     for _, alias in ipairs(cache) do
       if P.eq(args, alias.args) then return alias end
     end
     local result = P.alias(cls, args)
     if #cache == 128 then table.remove(cache, 1) end
-    cache[#cache+1], cls.specializations = result, cache
+    cache[#cache+1], specializations[cls] = result, cache
     return result
   end
 
@@ -198,16 +276,28 @@ function M.install(P)
   local function concatenated(x)
     return kind(x)=="alias" and kind(x.origin)=="class" and x.origin.concatenate
   end
-  local function bind(params, key, expr)
+  local function unpacked_tuple(item)
+    if kind(item) ~= "alias" then return end
+    if kind(item.origin) == "class" and item.origin.unpack_form then
+      item = item.args.data[1]
+      if kind(item) ~= "alias" then return end
+    elseif not item.unpacked then
+      return
+    end
+    if item.origin == B.tuple or kind(item.origin) == "class" and item.origin.typing_origin == B.tuple then
+      return item.args
+    end
+    fail("TypeError", "Unpack[...] must be used with a tuple type")
+  end
+  local function bind(params, key, expr, cls)
     if params.n == 0 then fail("TypeError", "not a generic class") end
     local supplied, spread, repeat_type, pack = {}
     for i, param in ipairs(params.data) do
-      if param.unpack then pack = i end
+      if kind(param)=="instance" and param.unpack then pack = i end
     end
     for _, item in ipairs(kind(key) == "tuple" and key.data or {key}) do
-      if kind(item) == "alias" and item.unpacked and
-        (item.origin == B.tuple or item.origin.typing_origin == B.tuple) then
-        local args = item.args
+      local args = unpacked_tuple(item)
+      if args then
         if args.n == 2 and args.data[2] == B.Ellipsis then
           if spread and pack then fail("TypeError", "multiple unbounded tuples") end
           spread, repeat_type = #supplied+1, args.data[1]
@@ -219,10 +309,15 @@ function M.install(P)
         supplied[#supplied+1] = item
       end
     end
-    if expr and not pack and params.n>1 then
-      if #supplied>params.n then fail("TypeError","Too many arguments for "..P.repr(expr)) end
-      if #supplied<params.n and not params.data[#supplied+1].default then
-        fail("TypeError","Too few arguments for "..P.repr(expr))
+    if not pack and params.n>1 then
+      local min=params.n
+      while min>0 and kind(params.data[min])=="instance" and params.data[min].default do min=min-1 end
+      if #supplied>params.n or #supplied<min then
+        local many=#supplied>params.n
+        local count=many and "many" or "few"
+        local expected=(many or min==params.n) and params.n or "at least "..min
+        local message="Too "..count.." arguments for "..P.repr(expr or cls)
+        fail("TypeError",message.."; actual "..#supplied..", expected "..expected)
       end
     end
     if pack and spread then
@@ -232,7 +327,7 @@ function M.install(P)
     end
     local items, replacements, next_item, variadic = {}, {}, 1, false
     for i, param in ipairs(params.data) do
-      if param.unpack then
+      if kind(param)=="instance" and param.unpack then
         if variadic then fail("TypeError", "multiple variadic type parameters") end
         variadic = true
         local stop = #supplied - (params.n - i)
@@ -240,9 +335,9 @@ function M.install(P)
         local values = table.move(supplied, next_item, stop, 1, {})
         if #values == 0 and param.default then
           local default = compute(param, "default", missing)
-          if kind(default) == "alias" and default.origin == B.tuple and default.unpacked
-            and default.args.data[default.args.n] ~= B.Ellipsis then
-            values = default.args.data
+          local args = unpacked_tuple(default)
+          if args and args.data[args.n] ~= B.Ellipsis then
+            values = args.data
           elseif kind(default) == "tuple" or kind(default) == "list" then
             values = default.data
           else
@@ -254,12 +349,15 @@ function M.install(P)
         next_item = stop+1
       else
         local value = supplied[next_item]
-        if value == nil then value = compute(param, "default", missing) else next_item = next_item+1 end
+        if value == nil then
+          if kind(param)~="instance" then fail("TypeError","too few type arguments") end
+          value = compute(param, "default", missing)
+        else next_item = next_item+1 end
         if value == missing then fail("TypeError", "too few type arguments") end
-        if (kind(value) == "instance" and value.cls == unpack) or (kind(value) == "alias" and value.unpacked) then
+        if (kind(value) == "instance" and value.cls == unpack) or (expr and kind(value) == "alias" and value.unpacked) then
           fail("TypeError", "unpacked argument for a fixed parameter")
         end
-        if param.cls == types.ParamSpec then
+        if kind(param)=="instance" and param.cls == types.ParamSpec then
           if kind(value) == "list" then
             value = P.tuple(table.move(value.data, 1, value.n, 1, {}))
           elseif params.n == 1 and #supplied > 0 and value ~= B.Ellipsis and kind(value) ~= "tuple"
@@ -268,30 +366,56 @@ function M.install(P)
             next_item = #supplied+1
           end
         end
-        local subst=param.cls.namespace.__typing_subst__
+        local subst=kind(param)=="instance" and param.parameter and param.cls.namespace.__typing_subst__
         if subst and (param.cls==types.ParamSpec or kind(value)~="tuple") then
           value=P.call(subst,{param,value},{})
         end
+        if param ~= param then fail("TypeError","invalid type parameter") end
         replacements[param] = value
         items[#items+1] = value
       end
     end
-    if next_item ~= #supplied+1 then fail("TypeError", "too many type arguments") end
+    if next_item ~= #supplied+1 then
+      local message="Too many arguments for "..P.repr(expr or cls)
+      fail("TypeError",message.."; actual "..#supplied..", expected "..params.n)
+    end
     return items, replacements
   end
 
   function P.specialize_class(cls, params, args)
-    local items = bind(params, args)
+    local items = bind(params, args, nil, cls)
     return cached(cls, items)
   end
 
   function P.substitute(expr, key)
-    local params=P.type_parameters(expr.args)
+    if expr.origin==generic then fail("TypeError","Cannot subscript already-subscripted typing.Generic") end
+    local params=P.alias_parameters(expr)
     if params.n==0 then fail("TypeError",P.repr(expr).." is not a generic class") end
     local _, replacements = bind(params, key, expr)
+    local protocol = generic_alias(expr)
     local function apply(item)
+      if kind(item)=="instance" and item.unpack then fail("TypeError","Substitution of bare TypeVarTuple is not supported") end
       if kind(item)=="instance" and item.cls==unpack and replacements[item] then
         return P.tuple(replacements[item])
+      end
+      if kind(item)=="instance" and not item.parameter and not item.type_alias and protocol then
+        local subst = P.optional_attr(item,"__typing_subst__")
+        if subst ~= nil then
+          if replacements[item] == nil then
+            fail("TypeError","argument "..P.repr(item).." with __typing_subst__ was not found in __parameters__")
+          end
+          return P.call(subst,{replacements[item]},{})
+        end
+        local nested = P.optional_attr(item,"__parameters__")
+        if kind(nested)=="tuple" and nested.n>0 then
+          local args = {}
+          for i,param in ipairs(nested.data) do
+            args[i] = replacements[param]
+            if args[i] == nil then args[i] = param end
+          end
+          return P.get(item,P.tuple(args))
+        end
+        return item
       end
       if replacements[item] ~= nil then return replacements[item] end
       if kind(item) == "instance" and item.type_alias and item.params.n > 0 then
@@ -339,6 +463,7 @@ function M.install(P)
         for i = 2, #args do result = P.make_union(result, args[i], item.typing) end
         return result
       end
+      if kind(item.origin)=="class" and item.origin.annotated then return P.class_subscription(item.origin,P.tuple(args)) end
       if kind(item.origin) == "class" and item.origin.parameters then return cached(item.origin, args) end
       return P.alias(item.origin, P.tuple(args), item.unpacked)
     end

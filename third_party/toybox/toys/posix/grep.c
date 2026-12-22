@@ -389,7 +389,8 @@ static void do_grep(int fd, char *name)
     errno = 0;
     ulen = len = getdelim(&line, &ulen, TT.delim, file);
     // dialectsh: a read error (a directory) makes the status 2, as GNU grep
-    if (len == -1 && (errno || ferror(file))) {
+    // (errno alone says nothing: Bionic's stdio leaves ENOTTY at a clean end)
+    if (len == -1 && ferror(file)) {
       if (!errno) errno = EIO;
       perror_msg_raw(name);
       grep_rderr = 1;
@@ -665,6 +666,44 @@ static int lensort(struct arg_list **a, struct arg_list **b)
   return 0;
 }
 
+// dialectsh: GNU grep's checks of the backslashes in an expression. In a
+// basic regex a \) that closes no \( is an error (the regex engine would take
+// it as a plain parenthesis). Debian's grep warns about a backslash before a
+// character that has no meaning with one, only when the environment variable
+// DEB_GREP_ENABLE_STRAY_BACKSLASH_WARN is set.
+static void grep_escapes(char *s)
+{
+  char *warn = getenv("DEB_GREP_ENABLE_STRAY_BACKSLASH_WARN");
+  int depth = 0;
+
+  for (; *s; s++) {
+    if (*s == '[') {
+      s += 1+(s[1] == '^');
+      if (*s == ']') s++;
+      while (*s && *s != ']') {
+        if (*s == '[' && s[1] && strchr(":.=", s[1])) {
+          char *end = strchr(s+2, ']');
+
+          if (end) s = end;
+        }
+        s++;
+      }
+      if (!*s) return;
+    } else if (*s == '\\' && s[1]) {
+      unsigned char c = *++s;
+
+      if (!FLAG(E) && c == '(') depth++;
+      else if (!FLAG(E) && c == ')' && !depth--)
+        error_exit("Unmatched ) or \\)");
+      if (!warn || !*warn || strchr("123456789(){}|+?.*[]^$\\<>bBwWsS`'", c)) continue;
+      if (isspace(c)) fprintf(stderr, "grep: warning: stray \\ before white space\n");
+      else if (c < 32 || c > 126)
+        fprintf(stderr, "grep: warning: stray \\ before unprintable character\n");
+      else fprintf(stderr, "grep: warning: stray \\ before %c\n", c);
+    }
+  }
+}
+
 static void parse_regex(void)
 {
   struct arg_list *al, *new, *list = NULL, **last;
@@ -681,7 +720,8 @@ static void parse_regex(void)
       // -f -: the patterns come from stdin (GNU)
       if (!strcmp(al->arg, "-")) {
         if (!(s = readfd(0, 0, &flen))) perror_exit("(standard input)");
-      } else s = xreadfile(al->arg, 0, 0);
+      // dialectsh: a file of patterns that cannot be read is named as GNU's
+      } else if (!(s = readfile(al->arg, 0, 0))) perror_exit("%s", al->arg);
       if (!*s) {
         free(s);
         s = 0;
@@ -713,6 +753,7 @@ static void parse_regex(void)
   for (last = &TT.e; *last;) {
     // Can we use the fast path?
     s = (*last)->arg;
+    if (!FLAG(F)) grep_escapes(s);
     if ('.'!=s[*s=='^'] && !FLAG(F) && strcmp(s, "^$")) for (; *s; s++) {
       if (*s=='\\') {
         if (!s[1] || !strchr(special, *++s)) break;
@@ -730,8 +771,12 @@ static void parse_regex(void)
       struct reg *shoe;
 
       dlist_add_nomalloc(&TT.reg, (void *)(shoe = xmalloc(sizeof(struct reg))));
-      xregcomp(&shoe->r, (*last)->arg, REG_EXTENDED*FLAG(E)|REG_ICASE*FLAG(i)
-        |REG_NONUL*!FLAG(a));
+      // dialectsh: GNU grep reports a bad expression by the regerror text alone
+      if ((ii = regcomp(&shoe->r, (*last)->arg, REG_EXTENDED*FLAG(E)
+          |REG_ICASE*FLAG(i)|REG_NONUL*!FLAG(a)))) {
+        regerror(ii, &shoe->r, libbuf, sizeof(libbuf));
+        error_exit("%s", libbuf);
+      }
       al = *last;
       *last = (*last)->next;
       free(al);
@@ -848,6 +893,9 @@ static int do_grep_r(struct dirtree *new)
   if (new->parent && !FLAG(h)) toys.optflags |= FLAG_H;
 
   name = dirtree_path(new, 0);
+  // dialectsh: -r with no FILE searches "." and names the files without
+  // the "./" in front, as GNU grep (toys.optc counts the FILE operands)
+  if (!toys.optc && !strncmp(name, "./", 2)) memmove(name, name+2, strlen(name)-1);
   do_grep(openat(dirtree_parentfd(new), new->name, O_NONBLOCK|O_NOCTTY), name);
   free(name);
 

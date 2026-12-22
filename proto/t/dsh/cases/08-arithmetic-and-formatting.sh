@@ -98,8 +98,8 @@ m.forEach { }
 println(m)
 E
 # a stored one-parameter lambda gets the entry as one written at the call does (a hidden trace parameter is not counted);
-# a two-parameter one gets k, v; level 3 too
-for u in "" 3; do DSH_UNTRUSTED=$u t "map-stored-lambda${u:+-$u}" "[1, 2] [b: 2] 1 [a: a, b: b] [a1, b2] a/0" <<'E'
+# a two-parameter one gets k, v; untrusted too
+for u in "" 2; do DSH_UNTRUSTED=$u t "map-stored-lambda${u:+-$u}" "[1, 2] [b: 2] 1 [a: a, b: b] [a1, b2] a/0" <<'E'
 val m = [a: 1, b: 2]
 val f = { e -> e.value }
 val p = { e -> e.value > 1 }
@@ -110,8 +110,8 @@ E
 done
 # the same for a lambda that uses it, stored in a value or passed on by a function: forEach, map, filter, mapValues and
 # count give it the entry, inline or stored alike ({ it } used to give the key once stored); any and all are list
-# methods, on m.entries; level 3 too
-for u in "" 3; do DSH_UNTRUSTED=$u t "map-stored-it${u:+-$u}" "[[key: a, value: 1]] [[key: a, value: 1]] [a, b] [a, b] [b:"\
+# methods, on m.entries; untrusted too
+for u in "" 2; do DSH_UNTRUSTED=$u t "map-stored-it${u:+-$u}" "[[key: a, value: 1]] [[key: a, value: 1]] [a, b] [a, b] [b:"\
 " 2] [b: 2] 1 1 [a: 10, b: 20] [a: 10, b: 20] a a [a, b] true false true false/0" <<'E'
 val m = [a: 1, b: 2]
 val f = { it }

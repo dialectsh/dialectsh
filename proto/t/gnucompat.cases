@@ -1,0 +1,806 @@
+# SPDX-License-Identifier: MIT
+# t/gnucompat.sh: NAME COMMAND, one case a line, run by sh in a copy of the fixture (t/gnucompat.sh fixture()).
+# grep: matching basics
+g-basic grep foo a
+g-none grep zzz a
+g-multi grep foo a n
+g-i grep -i foo a
+g-v grep -v foo a
+g-c grep -c foo a n
+g-l grep -l foo a n bin
+g-L grep -L foo a n
+g-n grep -n o a
+g-h grep -h foo a re
+g-H grep -H foo a
+g-w grep -w foo a
+g-x grep -x foo a
+g-o grep -o 'o*' a
+g-ob grep -ob o a
+g-b grep -b foo a
+g-bn grep -bn foo a
+g-m grep -m1 foo a
+g-m0 grep -m 0 foo a
+g-mc grep -c -m2 o a
+g-q grep -q foo a
+g-qz grep -q zzz a
+g-s grep -s foo nofile
+g-qs grep -qs foo nofile a
+g-e grep -e foo -e xyz a
+g-f grep -f pats a
+g-f-missing grep -f nopats a
+g-f-empty grep -f /dev/null a
+g-E grep -E 'fo+|xy' a
+g-Elong grep --extended-regexp 'fo+|xy' a
+g-F grep -F 'a*b' re
+g-Flong grep --fixed-strings 'a.b' re
+g-Glong grep --basic-regexp 'a.b' re
+g-egrep egrep 'fo+|xy' a
+g-fgrep fgrep 'a.b' re
+g-Z grep -lZ foo a n | tr '\0' @
+g-z printf 'foo\0bar\0' | grep -z foo | tr '\0' @
+g-null-data printf 'foo\0bar\0' | grep --null-data bar | tr '\0' @
+g-T grep -T -n foo a
+g-label echo foo | grep -H --label=IN foo
+g-label2 echo foo | grep --label=IN -c foo - a
+g-stdin echo foo | grep foo - a
+g-ctx grep -C1 four n
+g-ctxA grep -A1 -e two -e six n
+g-ctxB grep -B 2 five n
+g-ctxN grep -1 five n
+g-ctxsep grep --group-separator=XX -A0 -e two -e six n
+g-ctxnosep grep --no-group-separator -A0 -e two -e six n
+g-ctxn grep -n -C1 -e two -e nine n
+g-ctxbad grep -A x foo a
+g-ctxneg grep -A -1 foo a
+g-ctxbig grep -C 99999999999999999999 foo a
+g-ctxbadC grep --context=1x foo a
+g-ctxbadB grep -B '' foo a
+g-mbad grep -m x foo a
+g-mneg grep -m -1 foo a
+# grep: binary files
+g-bin grep foo bin
+g-bin-c grep -c foo bin
+g-bin-a grep -a foo bin | tr '\0' @
+g-bin-I grep -I foo bin
+g-bin-text grep --binary-files=text foo bin | tr '\0' @
+g-bin-wm grep --binary-files=without-match foo bin a
+g-bin-bad grep --binary-files=bad foo bin
+g-bin-o grep -o foo bin
+g-bin-l grep -l foo bin
+g-bin-q grep -q foo bin
+g-bin-n grep -n again bin
+g-bin-multi grep foo bin a
+g-crlf grep -c bar crlf
+g-U grep -U bar crlf | tr '\r' R
+g-nonl grep foo nonl
+g-nonl-c grep -c foo nonl
+# grep: directories and recursion
+g-dir grep foo d
+g-dir-s grep -s foo d
+g-r grep -r foo d | sort
+g-rn grep -rn foo d | sort
+g-R grep -R foo d | sort
+g-rh grep -rh foo d | sort
+g-rl grep -rl foo d | sort
+g-rc grep -rc foo d | sort
+g-rL grep -rL foo d | sort
+g-include grep -r --include='*.c' foo d | sort
+g-include2 grep -r --include='*.c' --include='*.h' foo d | sort
+g-exclude grep -r --exclude='*.c' foo d | sort
+g-exclude-dir grep -r --exclude-dir=s foo d | sort
+g-exclude-from printf '*.txt\n' > ex; grep -r --exclude-from=ex foo d | sort
+g-exclude-from-missing grep -r --exclude-from=noex foo d
+g-include-file grep --include='*.c' foo d/z.txt d/x.c
+g-d-skip grep -d skip foo d a
+g-d-recurse grep -d recurse foo d | sort
+g-d-read grep -d read foo d
+g-d-bad grep -d bad foo d
+g-D-bad grep -D bad foo a
+g-D-skip grep -D skip foo a
+g-r-dot cd d && grep -r foo | sort
+g-r-stdin echo foo | grep -r foo -
+# grep: regex errors
+g-err-bracket grep '[a' a
+g-err-bracket-E grep -E '[a' a
+g-err-paren grep '\(a' a
+g-err-paren-E grep -E '(a' a
+g-err-rparen grep '\)' a
+g-err-rparen-E grep -E 'a)' a
+g-err-interval grep 'a\{1' a
+g-err-interval-E grep -E 'a{1' a
+g-err-interval-E2 grep -E 'a{1,2' a
+g-err-interval-bad grep 'a\{x\}' a
+g-err-interval-order grep -E 'a{3,1}' a
+g-err-interval-big grep -E 'a{99999}' a
+g-err-class grep '[[:foo:]]' a
+g-err-class-syntax grep '[:space:]' a
+g-err-backref grep '\(ab\)\2' a
+g-err-backref-E egrep '(ab)\2' a
+g-err-backref-ok grep '\(ab\)\1' a
+g-err-trailing grep 'a\' a
+g-err-trailing-E grep -E 'a\' a
+g-err-range grep '[z-a]' a
+g-err-equiv grep '[[=a' a
+g-err-collate grep '[[.foo.]]' a
+g-err-star grep -E '*a' re
+g-err-plus grep -E '+' a
+g-err-F grep -F '[a' re
+g-warn-stray grep '\d' a
+g-warn-stray2 grep 'a\-b' re
+g-warn-stray-E grep -E '\-' re
+g-warn-stray-env DEB_GREP_ENABLE_STRAY_BACKSLASH_WARN=1 grep 'a\-b' re
+g-warn-stray-q grep -q '\d' a
+g-warn-stray-s grep -s '\d' a
+g-err-P grep -P '(' a
+g-err-E-F grep -E -F foo a
+g-err-pat-multi grep -e '[a' -e foo a
+# grep: options and usage
+g-noargs grep
+g-noargs-egrep egrep
+g-bogus grep --bogus foo a
+g-bogus-short grep -y foo a
+g-bogus-short2 grep -j foo a
+g-missing-e grep -e
+g-missing-A grep foo a -A
+g-missing-f grep -f
+g-missing-m grep -m
+g-missing-long grep foo a --context
+g-ambig grep --no foo a
+g-abbrev grep --coun foo a
+g-abbrev2 grep --files-with foo a n
+g-long-eq grep --max-count=1 foo a
+g-long-sep grep --max-count 1 foo a
+g-nofile grep foo nofile
+g-nofile2 grep foo nofile a
+g-nofile-q grep -q foo nofile a
+g-nofile-dir grep foo nofile/x
+g-u grep -u foo a
+g-u-long grep --unix-byte-offsets foo a
+g-ub grep -ub foo a
+g-color grep --color=always foo a
+g-colour grep --colour=always -n foo a
+g-color-never grep --color=never foo a
+g-color-auto grep --color=auto foo a
+g-color-bare grep --color foo a
+g-color-bad grep --color=sometimes foo a | head -3
+g-color-bad-status grep --color=bad zzz a > /dev/null; echo $?
+g-color-yes grep --color=yes foo a
+g-color-force grep --color=force foo a
+g-color-tty grep --color=tty foo a
+g-color-none grep --color=none foo a
+g-color-o grep --color=always -o foo a
+g-color-c grep --color=always -c foo a n
+g-color-v grep --color=always -v foo a
+g-color-l grep --color=always -l foo a n
+g-color-ctx grep --color=always -n -A1 two n
+g-grep-color GREP_COLOR='1;32' grep --color=always foo a
+g-grep-colors GREP_COLORS='mt=01;32:fn=34' grep --color=always -H foo a
+g-grep-color-both GREP_COLOR='1;32' GREP_COLORS='mt=01;35' grep --color=always foo a
+g-grep-color-never GREP_COLOR='1;32' grep foo a
+g-line-buffered grep --line-buffered foo a
+g-null grep --null -l foo a n | tr '\0' @
+g-no-messages grep --no-messages foo nofile a
+g-help-status grep --help > /dev/null; echo $?
+g-help-head grep --help | head -2
+g-help-tail grep --help | grep -c '^Usage'
+g-V-status grep -V > /dev/null; echo $?
+g-V-head grep -V | head -1 | sed 's/ .*//'
+g-help-bad grep --help --bogus
+g-dash-dash grep -- -x re a
+g-pat-dash grep -e -b re
+g-bad-binary-mode grep --binary-files foo bin
+g-perl grep -P 'fo+' a
+g-word-dash printf 'a-foo\nfoox\n' | grep -w foo
+g-ix grep -ix FOO a
+g-wv grep -wv foo a
+g-empty grep '' a
+g-empty-v grep -v '' a
+g-empty-E grep -E '' a | head -1
+g-co grep -co o a
+g-L-status grep -L zzz a; echo $?
+g-l-status grep -l zzz a; echo $?
+g-err-and-match grep foo a nofile; echo $?
+g-inc-noR grep --include='*.c' -r foo d/x.c d/z.txt
+g-files-without grep --files-without-match foo a n
+g-initial-tab grep --initial-tab -H foo a
+g-only grep --only-matching 'f.o' a
+g-byte grep --byte-offset bar a
+g-count grep --count o a
+g-ignore grep --ignore-case FOO a
+g-no-ignore grep -i --no-ignore-case FOO a
+g-invert grep --invert-match o a
+g-wordre grep --word-regexp foo a
+g-linere grep --line-regexp foo a
+g-maxc grep --max-count 1 o a
+g-lnum grep --line-number xyz a
+g-wfn grep --with-filename xyz a
+g-nofn grep --no-filename xyz a n
+g-quiet grep --quiet foo a; echo $?
+g-silent grep --silent foo a; echo $?
+g-text grep --text foo bin | tr '\0' @
+g-ctx-long grep --after-context=1 --before-context=1 five n
+g-devices grep --devices=skip foo a
+g-dirs grep --directories=skip foo d a
+g-regexp grep --regexp=foo a
+g-file grep --file=pats a
+g-recursive grep --recursive foo d | sort
+g-deref grep --dereference-recursive foo d | sort
+# sed
+s-basic sed s/foo/FOO/ a
+s-g sed 's/o/0/g' a
+s-n sed -n '/foo/p' a
+s-quiet sed --quiet 2p a
+s-silent sed --silent 2p a
+s-e sed -e 1d -e 2d a
+s-expression sed --expression=1d a
+s-f sed -f script.sed a
+s-file sed --file=script.sed a
+s-f-missing sed -f noscript a
+s-E sed -E 's/(fo+)/[\1]/' a
+s-r sed -r 's/(fo+)/[\1]/' a
+s-regexp-extended sed --regexp-extended 's/(x)(y)/\2\1/' a
+s-s sed -s -n '$p' a n
+s-separate sed --separate 1d a n
+s-nos sed -n '$p' a n
+s-z printf 'a\0b\0' | sed -z 's/^/X/' | tr '\0' @
+s-null-data printf 'a\0b\0' | sed --null-data 's/b/B/' | tr '\0' @
+s-i sed -i s/foo/FOO/ a && cat a
+s-i-bak sed -i.bak s/foo/FOO/ a && cat a a.bak
+s-in-place sed --in-place=.orig 1d a && cat a.orig | head -1
+s-i-missing sed -i s/a/b/ nofile
+s-i-two sed -i 1d a n && cat a n
+s-l printf 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n' | sed -n -l 10 l
+s-line-length printf 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n' | sed -n --line-length=12 l
+s-l0 printf 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\tb\n' | sed -n 'l 0'
+s-u sed -u 1q a
+s-unbuffered sed --unbuffered 2q a
+s-posix sed --posix 1d a
+s-sandbox sed --sandbox 'w x' a
+s-sandbox-e sed --sandbox 'e echo' a
+s-sandbox-r sed --sandbox 'r n' a
+s-debug sed --debug 1d s1
+s-debug2 sed --debug -n 's/same/S/p' s1
+s-follow sed --follow-symlinks -n 1p a
+# sed: errors
+s-err-unterm sed 's/a/b' a
+s-err-unknown sed 'k' a
+s-err-brace sed '{p' a
+s-err-rbrace sed 'p}' a
+s-err-rbrace2 sed '}' a
+s-err-subidx sed 's/a/\1/' a
+s-err-subidx-E sed -E 's/(a)/\2/' a
+s-err-change sed 'c' a
+s-err-append sed 'a' a
+s-err-regex sed 's/[a/b/' a
+s-err-regex-E sed -E 's/(a/b/' a
+s-err-interval sed 's/a\{1/b/' a
+s-err-flag sed 's/a/b/q' a
+s-err-dupflag sed 's/a/b/gg' a
+s-err-addr sed '0p' a
+s-err-addr2 sed '1,0~0p' a
+s-err-label sed 'b foo' a
+s-err-y sed 'y/abc/de/' a
+s-err-y2 sed 'y/abc/def' a
+s-err-extra sed 'p x' a
+s-err-q sed 'q x' a
+s-err-colon sed ':' a
+s-err-shell sed '$(echo)' a
+s-err-e2 sed -e 'p' -e 's/x/' a
+s-err-missing-cmd sed '1' a
+s-err-comma sed '1,' a
+s-err-nofile sed p nofile
+s-err-nofile2 sed -n p nofile a
+s-err-dir sed p d
+s-noargs sed 2>e; echo $?; head -1 e
+s-bogus sed --bogus p a 2>e; echo $?; head -2 e
+s-bogus-short sed -k p a 2>e; echo $?; head -2 e
+s-missing-e sed -e 2>e; echo $?; head -2 e
+s-missing-f sed -f 2>e; echo $?; head -2 e
+s-missing-l sed -l 2>e; echo $?; head -2 e
+s-bad-l sed -l x p a
+s-err-script-empty sed '' a
+s-err-w-noname sed 'w' a
+s-err-r-noname sed 'r' a
+s-err-unknown-opt-s sed 's/a/b/k' a
+s-err-unmatched-brace-e sed -n -e '/x/{' -e p a
+s-err-pos sed -e 'p;p;k' a
+s-err-f-pos sed -f script.sed -e 'k' a
+s-help-status sed --help > /dev/null; echo $?
+s-help-head sed --help | head -1
+s-version-status sed --version > /dev/null; echo $?
+s-version-head sed --version | head -1 | grep -o 'GNU [a-z]*'
+s-help-bogus sed --help --bogus 2>e | head -1; echo $?; head -2 e
+# sed: behaviour
+s-q-status sed 'q5' a; echo $?
+s-Q sed 2Q a
+s-F sed -n '1F' a
+s-e-cmd sed '1!d;s/.*/echo hi/e' a
+s-w-dev sed -n '1w /dev/stdout' a
+s-M sed 'N;s/^foo/X/Mg' a
+s-I sed 's/FOO/X/I' a
+s-step sed -n '1~3p' n
+s-addr0 sed -n '0,/o/p' a
+s-plus sed -n '/two/,+2p' n
+s-tilde sed -n '/two/,~4p' n
+s-nul printf 'a\0b\n' | sed 's/b/c/' | tr '\0' @
+s-nonl sed 's/foo/X/' nonl
+s-nonl2 sed p nonl
+s-crlf sed 's/$/!/' crlf | tr '\r' R
+s-escapes printf 'a b\n' | sed 's/ /\t/;s/a/\x41/' | tr '\t' T
+s-case printf 'hello world\n' | sed -E 's/(\w+) (\w+)/\u\1 \U\2/'
+s-amp printf 'abc\n' | sed 's/b/[&]/'
+s-empty-re sed -n '/foo/{s//X/;p}' a
+s-T sed 's/zzz/X/;T;s/^/Y/' a
+s-v sed v a | head -1
+s-v-bad sed 'v 9.9' a
+s-z-$ printf 'a\nb\0c\0' | sed -z '$s/c/C/' | tr '\0' @
+# diff
+d-same diff s1 s2
+d-normal diff o1 o2
+d-u diff -u o1 o2
+d-c diff -c o1 o2
+d-U1 diff -U1 o1 o2
+d-C1 diff -C 1 o1 o2
+d-unified1 diff --unified=1 o1 o2
+d-e diff -e o1 o2
+d-n diff -n o1 o2
+d-q diff -q o1 o2
+d-brief diff --brief o1 s1
+d-s diff -s s1 s2
+d-y diff -y o1 o3
+d-y-W diff -y -W 40 o1 o3
+d-y-width diff --side-by-side --width=30 o1 o3
+d-y-supp diff -y --suppress-common-lines o1 o3
+d-y-left diff -y --left-column o1 o3
+d-y-tabs printf 'a\tb\n' > t1; printf 'a\tc\n' > t2; diff -y -W 30 t1 t2
+d-y-t printf 'a\tb\n' > t1; printf 'a\tc\n' > t2; diff -y -t -W 30 t1 t2
+d-i diff -i case1 case2
+d-w diff -w ws1 ws2
+d-b diff -b ws1 ws2
+d-B printf 'a\n\nb\n' > b1; printf 'a\nb\n' > b2; diff -B b1 b2
+d-label diff -u --label A --label B o1 o2
+d-label-c diff -c --label=A --label=B o1 o2
+d-r diff -r p1 p2
+d-rN diff -rN p1 p2
+d-ru diff -ru p1 p2
+d-rq diff -rq p1 p2
+d-dirfile diff p1 o1
+d-dirfile2 diff o1 p1
+d-nofile diff o1 nofile
+d-nofile2 diff nofile o1
+d-N diff -N nofile o1
+d-stdin cat o1 | diff - o2
+d-binary diff nul1 nul2
+d-binary-a diff -a nul1 nul2 | tr '\0' @
+d-binary-q diff -q nul1 nul2
+d-nonl printf 'x\n' > x1; printf 'x' > x2; diff x1 x2
+d-nonl-u printf 'x\n' > x1; printf 'x' > x2; diff -u --label a --label b x1 x2
+d-ignore-matching printf 'a\n#c1\n' > i1; printf 'a\n#c2\n' > i2; diff -I '^#' i1 i2
+d-p printf 'int f()\n{\n1\n2\n3\n4\n}\n' > c1; printf 'int f()\n{\n1\n2\n3\nX\n}\n' > c2; diff -p -U1 --label a --label b c1 c2
+d-strip-cr printf 'a\r\n' > r1; printf 'a\n' > r2; diff --strip-trailing-cr r1 r2
+d-color diff --color=always o1 o2
+d-color-u diff --color=always -u --label a --label b o1 o2
+d-color-never diff --color=never o1 o2
+d-color-auto diff --color=auto o1 o2
+d-color-bare diff --color o1 o2
+d-color-bad diff --color=bad o1 o2
+d-palette diff --color=always --palette='ad=1;32:de=1;31' -u --label a --label b o1 o2
+d-ifdef diff -D X o1 o2
+d-line-format diff --line-format='%L' o1 o2
+d-old-new-format diff --old-line-format='-%L' --new-line-format='+%L' --unchanged-line-format=' %L' o1 o2
+d-expand diff -t ws1 ws2
+d-T printf 'a\n' > t1; printf 'b\n' > t2; diff -T t1 t2
+d-from-file diff --from-file=o1 o2 o3
+d-to-file diff --to-file=o1 o2 o3
+d-x diff -r -x g p1 p2
+d-exclude diff -r --exclude=g p1 p2
+d-err-ctx diff -U x o1 o2
+d-err-ctx2 diff -C -1 o1 o2
+d-err-W diff -y -W x o1 o2
+d-err-W0 diff -y -W 0 o1 o2
+d-noargs diff
+d-onearg diff o1
+d-threeargs diff o1 o2 o3
+d-bogus diff --bogus o1 o2
+d-bogus-short diff -k o1 o2
+d-missing-label diff o1 o2 --label
+d-help-status diff --help > /dev/null; echo $?
+d-help-head diff --help | head -2
+d-version-head diff --version | head -1 | grep -o 'GNU [a-z]*'
+d-v-status diff -v > /dev/null; echo $?
+d-ambig diff --s o1 o2
+d-abbrev diff --uni o1 o2
+d-conflict diff -u -c o1 o2
+d-ed-conflict diff -e -u o1 o2
+d-c-time diff -c o1 o2 | head -2
+d-u-time diff -u o1 o2 | head -2
+d-recursive-only diff -r d p1
+d-Z printf 'a \n' > z1; printf 'a\n' > z2; diff -Z z1 z2
+d-E printf 'a\tb\n' > e1; printf 'a      b\n' > e2; diff -E e1 e2
+d-speed diff -d o1 o2
+d-minimal diff --minimal o1 o2
+d-horizon diff --horizon-lines=2 o1 o2
+d-new-file diff --new-file nofile o1
+d-unidir diff --unidirectional-new-file nofile o1
+d-unidir2 diff --unidirectional-new-file o1 nofile
+d-report diff --report-identical-files s1 s2
+d-suppress-blank printf 'a\n\nb\n' > b1; printf 'a\n\nc\n' > b2; diff -u --suppress-blank-empty --label a --label b b1 b2
+d-text diff --text nul1 nul2 | tr '\0' @
+d-rcs diff --rcs o1 o2
+d-ed diff --ed o1 o2
+d-context diff --context o1 o2
+d-context2 diff --context=2 o1 o2
+d-show-function printf 'f:\n1\n2\n3\n4\n5\n' > c1; printf 'f:\n1\n2\n3\n4\nX\n' > c2; diff -F '^f' -U1 --label a --label b c1 c2
+# cmp
+c-same cmp s1 s2
+c-diff cmp o1 o2
+c-l cmp -l o1 o2
+c-b cmp -b o1 o2
+c-s cmp -s o1 o2; echo $?
+c-silent cmp --silent o1 o2; echo $?
+c-quiet cmp --quiet s1 s2; echo $?
+c-i cmp -i 1 o1 o2
+c-i2 cmp -i 1:2 o1 o2
+c-bytes cmp --bytes=1 o1 o2; echo $?
+c-n cmp -n 5 o1 o2; echo $?
+c-eof printf 'l1\n' > x1; cmp o1 x1
+c-eof2 printf 'l1\n' > x1; cmp x1 o1
+c-empty : > e; cmp e o1
+c-skip cmp o1 o2 3 3
+c-nofile cmp o1 nofile
+c-noargs cmp
+c-bogus cmp --bogus o1 o2
+c-dir cmp o1 p1
+c-help-status cmp --help > /dev/null; echo $?
+c-help-head cmp --help | head -1
+c-version-head cmp --version | head -1 | grep -o 'GNU [a-z]*'
+c-print-bytes cmp --print-bytes o1 o2
+c-verbose cmp --verbose o1 o2
+c-bad-i cmp -i x o1 o2
+c-bad-n cmp -n x o1 o2
+c-stdin cat o1 | cmp - o2
+c-lb cmp -lb o1 o2
+c-sl cmp -s -l o1 o2
+c-i-bytes cmp --ignore-initial=1 o1 o2
+c-C LC_ALL=C cmp -i 1 o1 o2
+# diff3
+d3-basic diff3 o1 o2 o3
+d3-e diff3 -e o1 o2 o3
+d3-m diff3 -m o1 o2 o3
+d3-A diff3 -A o1 o2 o3
+d3-E diff3 -E o1 o2 o3
+d3-x diff3 -x o1 o2 o3
+d3-3 diff3 -3 o1 o2 o3
+d3-same diff3 s1 s1 s2
+d3-m-same diff3 -m s1 s1 s2
+d3-T diff3 -T o1 o2 o3
+d3-L diff3 -m -L A -L B -L C o1 o2 o3
+d3-i diff3 -i o1 o2 o3
+d3-noargs diff3
+d3-twoargs diff3 o1 o2
+d3-nofile diff3 o1 o2 nofile
+d3-bogus diff3 --bogus o1 o2 o3
+d3-help-status diff3 --help > /dev/null; echo $?
+d3-help-head diff3 --help | head -1
+d3-version-head diff3 --version | head -1 | grep -o 'GNU [a-z]*'
+d3-binary diff3 nul1 nul2 nul1
+d3-a diff3 -a nul1 nul2 nul1 | tr '\0' @
+# sdiff
+sd-basic sdiff o1 o3
+sd-w sdiff -w 40 o1 o3
+sd-s sdiff -s o1 o3
+sd-l sdiff -l o1 o3
+sd-same sdiff s1 s2; echo $?
+sd-i sdiff -i case1 case2
+sd-W sdiff -W ws1 ws2
+sd-t printf 'a\tb\n' > t1; printf 'a\tc\n' > t2; sdiff -t -w 30 t1 t2
+sd-noargs sdiff
+sd-onearg sdiff o1
+sd-nofile sdiff o1 nofile
+sd-bogus sdiff --bogus o1 o2
+sd-help-status sdiff --help > /dev/null; echo $?
+sd-help-head sdiff --help | head -1
+sd-version-head sdiff --version | head -1 | grep -o 'GNU [a-z]*'
+sd-err-w sdiff -w x o1 o2
+sd-o printf 'r\nr\n' | sdiff -o out o1 o3 > /dev/null; cat out
+# patch
+p-u patch < u.p; cat o1
+p-u-file patch o1 u.p; cat o1
+p-i patch -i u.p; cat o1
+p-input patch --input=u.p; cat o1
+p-c patch < c.p; cat o1
+p-n patch o1 n.p; cat o1
+p-e patch -e o1 e.p; cat o1
+p-p1 patch -p1 < m.p; cat o1 s1
+p-p0 patch -p0 < m.p
+p-strip patch --strip=1 < m.p
+p-R patch -R < u.p; echo $?; cat o1
+p-rev patch < rev.p; echo $?; cat o1
+p-rev-f patch -f < rev.p; echo $?; cat o1
+p-rev-N patch -N < rev.p; echo $?; cat o1
+p-t-rev patch -t < rev.p; echo $?; cat o1
+p-dry patch --dry-run < u.p; cat o1
+p-dry-C patch -C < u.p
+p-bad patch < bad.p; echo $?; cat o1.rej; ls o1*
+p-bad-r patch -r out.rej < bad.p; echo $?; cat out.rej
+p-bad-dry patch --dry-run < bad.p; echo $?; ls o1*
+p-off patch < off.p; cat o1
+p-b patch -b < u.p; cat o1.orig | head -1
+p-backup patch --backup --suffix=.bk < u.p; ls o1*
+p-B patch -B old/ -b < u.p; ls old
+p-V patch -V numbered -b < u.p; ls o1*
+p-o patch -o out o1 u.p; echo $?; cat out; cat o1
+p-o-long patch --output=out o1 < u.p; cat out o1
+p-o-dash patch -o - o1 u.p
+p-s patch -s < u.p; echo $?
+p-quiet patch --quiet < u.p
+p-silent patch --silent < u.p
+p-verbose patch --verbose < u.p
+p-new patch < new.p; cat new
+p-del patch < del.p; echo $?; test -e s1; echo $?
+p-del-E patch -E < del.p; test -e s1; echo $?
+p-junk patch < junk.p; echo $?
+p-empty patch < /dev/null; echo $?
+p-nofile patch nofile u.p; echo $?
+p-nopatch patch -i nopatch; echo $?
+p-d mkdir sub && cp o1 sub/ && patch -d sub < u.p && cat sub/o1
+p-d-missing patch -d nodir < u.p; echo $?
+p-help-status patch --help > /dev/null; echo $?
+p-help-head patch --help | head -1
+p-version-head patch --version | head -1 | grep -o 'GNU [a-z]*'
+p-v-status patch -v > /dev/null; echo $?
+p-bogus patch --frobnicate
+p-bogus-short patch -k < u.p
+p-missing-arg patch -p
+p-bad-p patch -px < u.p
+p-F patch -F 0 < off.p; echo $?
+p-fuzz patch --fuzz=3 < off.p; echo $?
+p-l printf -- '--- ws1\n+++ ws1\n@@ -1,2 +1,2 @@\n-a b\n+X\n   c d \n' > w.p; patch -l < w.p; cat ws1
+p-binary patch --binary < u.p; cat o1
+p-forward patch --forward < u.p; patch --forward < u.p; echo $?
+p-batch patch --batch < rev.p; echo $?
+p-Z patch -Z < u.p; cat o1
+p-T patch -T < u.p; cat o1
+p-u-explicit patch -u < u.p
+p-c-explicit patch -c < u.p; echo $?
+p-n-explicit patch -n o1 < n.p; cat o1
+p-merge patch --merge < bad.p; echo $?; cat o1
+p-reject-format patch --reject-format=unified < bad.p; cat o1.rej
+p-posix patch --posix < u.p
+p-ifdef patch -D X < u.p; cat o1
+p-two patch o1 u.p extra
+p-stdin-file cat u.p | patch o1; cat o1
+p-remove-empty patch --remove-empty-files < del.p; test -e s1; echo $?
+# sed, more
+s-addr-I sed -n '/FOO/Ip' a
+s-addr-M printf 'a\nb\n' | sed -n 'N;/^b/Mp'
+s-l-esc printf 'a\tb\001\302\251cccccccccccccccccc\n' | sed -n 'l 8'
+s-l-cols printf 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n' | COLS=30 sed -n l
+s-l-default printf 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n' | sed -n l
+s-l1 printf 'aaaaaaaaaaaaaaaaaaaa\n' | sed -n 'l 1'
+s-err-addr-unterm sed '/abc' a
+s-err-addr-regex sed '/\(/p' a
+s-err-num-zero sed 's/a/b/0' a
+s-err-dupnum sed 's/a/b/2g3' a
+s-err-dupp sed 's/a/b/pp' a
+s-err-brace-addr sed '1}' a
+s-err-label-addr sed '1:a' a
+s-err-oneaddr sed '1,2=' a
+s-err-bang sed '1!' a
+s-v-ok sed 'v 4.2' s1
+s-ambig sed --s p a 2>e; echo $?; head -1 e
+s-in-place-noarg sed -i'' 's/same/x/' s1 && cat s1
+s-E-dup sed -E -r 's/(s)/[\1]/' s1
+s-posix-v sed --posix 'v' s1
+s-z-l printf 'a\nb\0' | sed -z -n l | tr '\0' @
+s-separate-F sed -s -n '$F' a n
+s-quit-exit sed 'Q3' a; echo $?
+s-zero-term printf 'a\0' | sed --zero-terminated 's/a/b/' | tr '\0' @
+# diff, more
+d-color-c diff --color=always -c --label a --label b o1 o2
+d-color-nonl printf 'x' > n1; printf 'y' > n2; diff --color=always n1 n2
+d-palette-bad diff --palette=zz --color=always o1 o2
+d-palette-hd diff --color=always --palette='ln=35:hd=4' -u --label a --label b o1 o2
+d-ifdef-same diff -D X s1 s2
+d-ifdef-del printf 'a\nb\nc\n' > f1; printf 'a\nc\n' > f2; diff -DX f1 f2
+d-group-fmt nl=$(printf '\nx'); nl=${nl%x}; diff --old-group-format="OLD %df-%dl$nl" --new-group-format="NEW %dF-%dL$nl" --changed-group-format="CH %dn %dN$nl" --unchanged-group-format='' o1 o2
+d-line-num nl=$(printf '\nx'); nl=${nl%x}; diff --old-line-format="-%dn %l$nl" --new-line-format="+%dn %l$nl" --unchanged-line-format='' o1 o2
+d-ed-del printf 'a\nb\nc\nd\n' > f1; printf 'a\nd\n' > f2; diff -e f1 f2
+d-forward diff -f o1 o2
+d-forward-del printf 'a\nb\nc\nd\n' > f1; printf 'a\nd\n' > f2; diff -f f1 f2
+d-rcs-del printf 'a\nb\nc\nd\n' > f1; printf 'a\nd\n' > f2; diff -n f1 f2
+d-r-quote diff -r -U 1 --label=a --label b -x zz -I'a b' -w p1 p2
+d-ru-header diff -ru --exclude g p1 p2
+d-X printf 'g\n' > xl; diff -r -X xl p1 p2
+d-X-missing diff -r -X nofile p1 p2
+d-tabsize-bad diff --tabsize=x o1 o2
+d-horizon-bad diff --horizon-lines=x o1 o2
+d-labels3 diff -L a -L b -L c o1 o2
+d-from-to diff --from-file=o1 --to-file=o2
+d-from-only diff --from-file o1; echo $?
+d-from-multi diff --from-file=s1 s2 o1 nofile; echo $?
+d-p-c printf 'int f()\n{\n1\n2\n3\n4\n}\n' > c1; printf 'int f()\n{\n1\n2\n3\nX\n}\n' > c2; diff -p -C1 --label a --label b c1 c2
+d-I-paren printf 'a\nx(1)\n' > i1; printf 'a\nx(2)\n' > i2; diff -I 'x(' i1 i2; echo $?
+d-I-partial printf 'a\n#1\nb\n' > i1; printf 'a\n#2\nc\n' > i2; diff -I '^#' i1 i2
+d-B-only printf 'a\n\nb\n' > b1; printf 'a\nb\n' > b2; diff -B b1 b2; echo $?
+d-tT printf 'a\tb\n' > t1; printf 'a\tc\n' > t2; diff -T -t t1 t2
+d-u-t printf 'a\tb\n' > t1; printf 'a\tc\n' > t2; diff -t -u --label a --label b t1 t2
+d-unidir-both diff --unidirectional-new-file nofile nofile2
+d-N-both diff -N nofile nofile2; echo $?
+d-sdiff-i diff -y -i case1 case2
+d-w-y diff -y -w -W 40 ws1 ws2
+d-equal-y diff -y s1 s2
+d-q-dir diff -q p1 p2
+d-ignore-case-dir diff -r --ignore-case p1 p2
+d-normal-u diff --normal -u o1 o2
+d-num diff -5 o1 o2
+d-color-always-q diff --color=always -q o1 o2
+c-n-suffix cmp -n 1kB o1 o2
+c-n-kib cmp -n 1KiB o1 o2
+c-bad-suffix cmp -n 1x o1 o2
+c-i-colon-bad cmp -i 1:x o1 o2
+c-extra cmp o1 o2 1 2 3
+c-skip-bad cmp o1 o2 a b
+c-print-chars cmp --print-chars o1 o2
+c-same-file cmp o1 o1; echo $?
+c-s-nofile cmp -s nofile o1; echo $?
+c-s-dir mkdir dd; cmp -s o1 dd; echo $?
+c-s-dir-first mkdir dd; cmp -s dd o1; echo $?
+c-l-b cmp -l -b o1 o2
+c-utf8 LC_ALL=C.UTF-8 cmp -i 1 o1 o2
+c-eof-nonl printf 'l1' > x1; cmp x1 o1
+c-v-ambig cmp --v o1 o2
+# diff3, more
+d3-A-ins printf 'a\nb\n' > m1; printf 'a\nb\n' > m2; printf 'a\nX\nb\n' > m3; printf 'a\nY\nb\n' > m4; diff3 -A m3 m1 m4
+d3-E-ins printf 'a\nb\n' > m1; printf 'a\nX\nb\n' > m3; printf 'a\nY\nb\n' > m4; diff3 -E m3 m1 m4
+d3-m-ins printf 'a\nb\n' > m1; printf 'a\nX\nb\n' > m3; printf 'a\nY\nb\n' > m4; diff3 -m m3 m1 m4
+d3-ei diff3 -e -i o1 o2 o3
+d3-X diff3 -X o1 o2 o3
+d3-labels4 diff3 -L a -L b -L c -L d o1 o2 o3
+d3-extra diff3 o1 o2 o3 s1
+d3-ambig diff3 --s o1 o2 o3
+d3-merge-easy diff3 -m -3 o1 o2 o3
+# patch, more
+p-e-auto patch o1 e.p; cat o1
+p-e-o patch -e -o out o1 e.p; cat out; cat o1
+p-Y patch -b -Y bk. < u.p; ls bk.o1
+p-z patch -b -z .sv < u.p; ls o1*
+p-env-suffix SIMPLE_BACKUP_SUFFIX=.keep patch -b < u.p; ls o1*
+p-V-existing patch -V existing -b < u.p; ls o1*
+p-V-bad patch -V bogus < u.p
+p-p1-missing patch -p1 < u.p; echo $?
+p-verbose-c patch --verbose < c.p
+p-verbose-n patch --verbose o1 n.p
+p-F-bad patch -F x < u.p
+p-o-two patch -o out -p1 < m.p; echo $?; cat out
+p-quoting patch --quoting-style=literal < u.p
+p-read-only patch --read-only=ignore < u.p
+p-follow patch --follow-symlinks < u.p
+p-ambig patch --r < u.p
+p-i-extra patch -i u.p o1 extra
+p-d-file patch -d o1 < u.p; echo $?
+p-dry-bad patch --dry-run < bad.p; echo $?; ls o1*
+p-o-dry patch --dry-run -o out o1 u.p; echo $?; ls out
+# grep, more
+g-ob-multi printf 'aXbXc\n' | grep -ob X
+g-o-i printf 'FooFOO\n' | grep -oi foo
+g-c-z printf 'a\0b\0a\0' | grep -zc a
+g-w-multi printf 'foo bar\nfoobar\n' | grep -w -e foo -e bar
+g-x-multi grep -x -e abc -e xyz a
+g-v-c-multi grep -vc o a n
+g-L-z grep -LZ zzz a n | tr '\0' @
+g-r-symlink mkdir -p r/s && printf 'foo\n' > r/s/f && ln -s s r/l && grep -r foo r | sort
+g-R-symlink mkdir -p r/s && printf 'foo\n' > r/s/f && ln -s s r/l && grep -R foo r | sort
+g-exclude-dir-slash grep -r --exclude-dir=s/ foo d | sort
+g-include-dir grep -r --include=s foo d | sort
+g-H-c grep -Hc foo a
+g-h-l grep -hl foo a n
+g-n-b-o grep -nbo o a
+g-A-overlap grep -A2 -e one -e two n
+g-C-m grep -C1 -m1 o n
+g-color-ctx-sep grep --color=always -A0 -e two -e six n
+g-color-ob grep --color=always -ob o a
+g-color-fn-ln grep --color=always -Hn foo a
+g-T-c grep -T -c foo a n
+g-utf8-i LC_ALL=C.UTF-8 sh -c 'printf "ÉTÉ\n" | grep -i été'
+g-utf8-dot LC_ALL=C.UTF-8 sh -c 'printf "é\n" | grep -x .'
+g-c-dot printf '\303\251\n' | grep -cx ..
+g-f-dash printf 'foo\n' | grep -f - a
+g-e-empty grep -e '' -c a
+g-F-multi printf 'foo\nbar\n' | grep -F "$(printf 'x\nbar')"
+g-E-alt-empty grep -cE 'foo|' a
+g-backref-E grep -E '(o)\1' a
+g-bre-plus grep 'fo\+' a
+g-bre-qmark grep 'fx\?o' a
+g-bre-alt grep 'abc\|xyz' a
+g-q-err grep -q foo nofile a; echo $?
+g-s-dir grep -s foo d; echo $?
+g-only-empty grep -o 'x*' a; echo $?
+g-max-ctx grep -m1 -A1 foo a
+g-null-c grep -Zc foo a n | tr '\0' @
+g-label-c echo foo | grep -c --label=X -H foo
+g-colour-bad grep --colour=bad foo a > /dev/null; echo $?
+g-context-NUM grep -2 four n
+g-NUM-cluster grep -n1 four n
+g-y grep -y FOO a
+g-X-grep grep -X fgrep 'a.b' re
+g-X-bad grep -X foo x a
+# sed, still more
+s-s-I printf 'Foo\n' | sed 's/foo/x/I'
+s-s-w sed -n 's/foo/F/w out' a; cat out
+s-s-num-g printf 'aaaa\n' | sed 's/a/b/2g'
+s-case-conv printf 'foo bar\n' | sed 's/\(foo\) \(bar\)/\U\1\E \u\2/'
+s-newline-rhs printf 'a b\n' | sed 's/ /\n/'
+s-tab-esc printf 'a b\n' | sed 's/ /\t/'
+s-y-esc printf 'a\tb\n' | sed 'y/\t/X/'
+s-N-last printf '1\n2\n3\n' | sed 'N;s/\n/-/'
+s-D printf '1\n2\n3\n' | sed '$!N;P;D'
+s-G printf 'a\nb\n' | sed G
+s-x-h printf 'a\nb\n' | sed -n 'h;n;G;p'
+s-plus-addr printf '1\n2\n3\n4\n5\n' | sed -n '/2/,+2p'
+s-tilde-addr printf '1\n2\n3\n4\n5\n' | sed -n '2,~4p'
+s-zero-addr printf 'x\ny\nx\n' | sed -n '0,/x/p'
+s-c-range printf '1\n2\n3\n' | sed -e '1,2c\' -e X
+s-a-oneliner printf '1\n2\n' | sed '1a hello'
+s-i-oneliner printf '1\n2\n' | sed '2i hello'
+s-r-file printf '1\n2\n' | sed '1r s1'
+s-R-file printf '1\n2\n' | sed 'R s2'
+s-equals sed -n '$=' a
+s-l-dflt printf 'a\tb\001\n' | sed -n l
+s-z-s printf 'a\0b\0' | sed -z 's/^/>/' | tr '\0' @
+s-s-flag sed -s -n '$p' a n
+s-i-suffix cp a a2; sed -i.bak 's/foo/F/' a2; cat a2.bak | head -1; head -1 a2
+s-i-star mkdir -p bk; cp a a3; sed -i'bk/*.old' 's/foo/F/' a3; ls bk
+s-n-first printf '#n\np\n' > sc; sed -f sc a | head -2
+s-T-cmd printf 'a\nb\n' | sed 's/a/A/;T;s/$/!/'
+s-b-label printf 'a\nb\n' | sed ':x;/a/{s/a/A/;bx}'
+s-Q-exit printf '1\n2\n' | sed '2Q5'; echo $?
+s-q-exit printf '1\n2\n' | sed '1q3'; echo $?
+s-ere-group printf 'abab\n' | sed -E 's/(ab)+/X/'
+s-bre-interval printf 'aaa\n' | sed 's/a\{2\}/X/'
+s-class printf 'a1 b2\n' | sed 's/[[:digit:]]/#/g'
+s-posix-opt printf 'a\n' | sed --posix 's/a\+/X/'
+s-err-unknown-cmd sed 'k' a
+s-err-unterminated-s sed 's/a/b' a
+s-err-unknown-opt sed 's/a/b/k' a
+s-err-no-file sed p nofile; echo $?
+s-err-w-missing sed 'w' a
+# diff, still more
+d-N-dir diff -rN p1 p2
+d-brief-same diff --brief a a; echo $?
+d-s-same diff -s a a
+d-i-case diff -i case1 case2
+d-w-ws diff -w ws1 ws2
+d-b-ws diff -b ws1 ws2
+d-a-bin diff -a nul1 nul2
+d-bin diff nul1 nul2; echo $?
+d-u0 diff -U0 o1 o2
+d-c0 diff -C0 o1 o2
+d-y-W40 diff -y -W40 o1 o2
+d-y-suppress diff -y --suppress-common-lines o1 o2
+d-dash printf 'l1\n' | diff - o1
+d-dir-file diff d a; echo $?
+d-u-nonl diff -u a nonl
+d-x-excl diff -r -x '*.h' p1 p2
+d-unidirectional diff --unidirectional-new-file nofile a; echo $?
+d-err-U diff -U x o1 o2
+# symbolic links, FIFOs and other special files; --no-dereference
+d-nd-files mkdir -p A/sub B/sub; for d in A B; do echo $d > $d/f; echo s > $d/s; ln -s s $d/same; ln -s x$d $d/dang; ln -s no $d/dang2; mkfifo $d/p; ln -s p $d/lp; ln -s sub $d/ls; ln -s . $d/self; done; ln -s f A/l; ln -s ./f B/l; ln -s f A/lvf; echo A > B/lvf; mkfifo A/pvf; echo q > B/pvf; echo q > A/fvd; mkdir B/fvd; mkfifo A/onlyp; ln -s f A/onlyl; echo k > B/onlyf; : > A/evl; ln -s f B/evl; touch -d 2020-01-01 A/f B/f B/onlyf; for a in "A/l B/l" "A/l A/f" "A/f A/l" "A/evl B/evl" "A/dang B/dang" "A/dang2 B/dang2" "A/dang A/f" "A/lp A/p" "A/p A/l" "A/ls B/ls" "A/ls A/sub" "A/lp B/lp" "/dev/null A/l" "A/l no" "- A/l" "A/f B/f"; do for o in "" -q -s; do diff $o --no-dereference $a < /dev/null; echo $?; done; done
+d-nd-labels mkdir -p A/sub B/sub; for d in A B; do echo $d > $d/f; echo s > $d/s; ln -s s $d/same; ln -s x$d $d/dang; ln -s no $d/dang2; mkfifo $d/p; ln -s p $d/lp; ln -s sub $d/ls; ln -s . $d/self; done; ln -s f A/l; ln -s ./f B/l; ln -s f A/lvf; echo A > B/lvf; mkfifo A/pvf; echo q > B/pvf; echo q > A/fvd; mkdir B/fvd; mkfifo A/onlyp; ln -s f A/onlyl; echo k > B/onlyf; : > A/evl; ln -s f B/evl; touch -d 2020-01-01 A/f B/f B/onlyf; diff -L X -L Y --no-dereference A/l B/l; diff -L X -L Y --no-dereference A/l A/f; diff -u --no-dereference A/l B/l; diff --from-file=A/l --no-dereference B/l A/f; diff -N --no-dereference no A/l; echo $?
+d-nd-dir mkdir -p A/sub B/sub; for d in A B; do echo $d > $d/f; echo s > $d/s; ln -s s $d/same; ln -s x$d $d/dang; ln -s no $d/dang2; mkfifo $d/p; ln -s p $d/lp; ln -s sub $d/ls; ln -s . $d/self; done; ln -s f A/l; ln -s ./f B/l; ln -s f A/lvf; echo A > B/lvf; mkfifo A/pvf; echo q > B/pvf; echo q > A/fvd; mkdir B/fvd; mkfifo A/onlyp; ln -s f A/onlyl; echo k > B/onlyf; : > A/evl; ln -s f B/evl; touch -d 2020-01-01 A/f B/f B/onlyf; diff  --no-dereference A B; echo $?
+d-nd-r mkdir -p A/sub B/sub; for d in A B; do echo $d > $d/f; echo s > $d/s; ln -s s $d/same; ln -s x$d $d/dang; ln -s no $d/dang2; mkfifo $d/p; ln -s p $d/lp; ln -s sub $d/ls; ln -s . $d/self; done; ln -s f A/l; ln -s ./f B/l; ln -s f A/lvf; echo A > B/lvf; mkfifo A/pvf; echo q > B/pvf; echo q > A/fvd; mkdir B/fvd; mkfifo A/onlyp; ln -s f A/onlyl; echo k > B/onlyf; : > A/evl; ln -s f B/evl; touch -d 2020-01-01 A/f B/f B/onlyf; diff -r --no-dereference A B; echo $?
+d-nd-rq mkdir -p A/sub B/sub; for d in A B; do echo $d > $d/f; echo s > $d/s; ln -s s $d/same; ln -s x$d $d/dang; ln -s no $d/dang2; mkfifo $d/p; ln -s p $d/lp; ln -s sub $d/ls; ln -s . $d/self; done; ln -s f A/l; ln -s ./f B/l; ln -s f A/lvf; echo A > B/lvf; mkfifo A/pvf; echo q > B/pvf; echo q > A/fvd; mkdir B/fvd; mkfifo A/onlyp; ln -s f A/onlyl; echo k > B/onlyf; : > A/evl; ln -s f B/evl; touch -d 2020-01-01 A/f B/f B/onlyf; diff -rq --no-dereference A B; echo $?
+d-nd-rs mkdir -p A/sub B/sub; for d in A B; do echo $d > $d/f; echo s > $d/s; ln -s s $d/same; ln -s x$d $d/dang; ln -s no $d/dang2; mkfifo $d/p; ln -s p $d/lp; ln -s sub $d/ls; ln -s . $d/self; done; ln -s f A/l; ln -s ./f B/l; ln -s f A/lvf; echo A > B/lvf; mkfifo A/pvf; echo q > B/pvf; echo q > A/fvd; mkdir B/fvd; mkfifo A/onlyp; ln -s f A/onlyl; echo k > B/onlyf; : > A/evl; ln -s f B/evl; touch -d 2020-01-01 A/f B/f B/onlyf; diff -rs --no-dereference A B; echo $?
+d-nd-rN mkdir -p A/sub B/sub; for d in A B; do echo $d > $d/f; echo s > $d/s; ln -s s $d/same; ln -s x$d $d/dang; ln -s no $d/dang2; mkfifo $d/p; ln -s p $d/lp; ln -s sub $d/ls; ln -s . $d/self; done; ln -s f A/l; ln -s ./f B/l; ln -s f A/lvf; echo A > B/lvf; mkfifo A/pvf; echo q > B/pvf; echo q > A/fvd; mkdir B/fvd; mkfifo A/onlyp; ln -s f A/onlyl; echo k > B/onlyf; : > A/evl; ln -s f B/evl; touch -d 2020-01-01 A/f B/f B/onlyf; diff -rN --no-dereference A B; echo $?
+d-nd-ruN mkdir -p A/sub B/sub; for d in A B; do echo $d > $d/f; echo s > $d/s; ln -s s $d/same; ln -s x$d $d/dang; ln -s no $d/dang2; mkfifo $d/p; ln -s p $d/lp; ln -s sub $d/ls; ln -s . $d/self; done; ln -s f A/l; ln -s ./f B/l; ln -s f A/lvf; echo A > B/lvf; mkfifo A/pvf; echo q > B/pvf; echo q > A/fvd; mkdir B/fvd; mkfifo A/onlyp; ln -s f A/onlyl; echo k > B/onlyf; : > A/evl; ln -s f B/evl; touch -d 2020-01-01 A/f B/f B/onlyf; diff -ruN --no-dereference A B; echo $?
+d-nd-rP mkdir -p A/sub B/sub; for d in A B; do echo $d > $d/f; echo s > $d/s; ln -s s $d/same; ln -s x$d $d/dang; ln -s no $d/dang2; mkfifo $d/p; ln -s p $d/lp; ln -s sub $d/ls; ln -s . $d/self; done; ln -s f A/l; ln -s ./f B/l; ln -s f A/lvf; echo A > B/lvf; mkfifo A/pvf; echo q > B/pvf; echo q > A/fvd; mkdir B/fvd; mkfifo A/onlyp; ln -s f A/onlyl; echo k > B/onlyf; : > A/evl; ln -s f B/evl; touch -d 2020-01-01 A/f B/f B/onlyf; diff -r --unidirectional-new-file --no-dereference A B; echo $?
+d-nd-off-r mkdir -p A/sub B/sub; for d in A B; do echo $d > $d/f; echo s > $d/s; ln -s s $d/same; ln -s x$d $d/dang; ln -s no $d/dang2; mkfifo $d/p; ln -s p $d/lp; ln -s sub $d/ls; ln -s . $d/self; done; ln -s f A/l; ln -s ./f B/l; ln -s f A/lvf; echo A > B/lvf; mkfifo A/pvf; echo q > B/pvf; echo q > A/fvd; mkdir B/fvd; mkfifo A/onlyp; ln -s f A/onlyl; echo k > B/onlyf; : > A/evl; ln -s f B/evl; touch -d 2020-01-01 A/f B/f B/onlyf; rm A/self B/self; diff -r A B; echo $?
+d-nd-off-rN mkdir -p A/sub B/sub; for d in A B; do echo $d > $d/f; echo s > $d/s; ln -s s $d/same; ln -s x$d $d/dang; ln -s no $d/dang2; mkfifo $d/p; ln -s p $d/lp; ln -s sub $d/ls; ln -s . $d/self; done; ln -s f A/l; ln -s ./f B/l; ln -s f A/lvf; echo A > B/lvf; mkfifo A/pvf; echo q > B/pvf; echo q > A/fvd; mkdir B/fvd; mkfifo A/onlyp; ln -s f A/onlyl; echo k > B/onlyf; : > A/evl; ln -s f B/evl; touch -d 2020-01-01 A/f B/f B/onlyf; rm A/self B/self; diff -rN A B; echo $?
+d-nd-off mkdir -p A/sub B/sub; for d in A B; do echo $d > $d/f; echo s > $d/s; ln -s s $d/same; ln -s x$d $d/dang; ln -s no $d/dang2; mkfifo $d/p; ln -s p $d/lp; ln -s sub $d/ls; ln -s . $d/self; done; ln -s f A/l; ln -s ./f B/l; ln -s f A/lvf; echo A > B/lvf; mkfifo A/pvf; echo q > B/pvf; echo q > A/fvd; mkdir B/fvd; mkfifo A/onlyp; ln -s f A/onlyl; echo k > B/onlyf; : > A/evl; ln -s f B/evl; touch -d 2020-01-01 A/f B/f B/onlyf; rm A/self B/self; diff A B; echo $?; diff A/l B/l; diff A/dang A/f; echo $?
+# -B and -I: an ignored change inside a hunk is shown, a hunk of nothing else is not
+d-skip-inside printf 'y\nx\nx\nu3\n' > ba; printf 'y\nu3\n\n' > bb; { seq 12; echo; seq 13 20; } > bc; { echo 0; seq 9; echo; echo; seq 10 12; echo '#c'; seq 13 16; echo; seq 17 19; echo 21; echo; } > bd; { seq 3; echo; seq 4 30; } > be; { seq 30; echo; } > bf; for o in -u -c -U0 -U1 '' -n -q; do diff $o -B -L a -L b ba bb; echo $?; done
+d-skip-several printf 'y\nx\nx\nu3\n' > ba; printf 'y\nu3\n\n' > bb; { seq 12; echo; seq 13 20; } > bc; { echo 0; seq 9; echo; echo; seq 10 12; echo '#c'; seq 13 16; echo; seq 17 19; echo 21; echo; } > bd; { seq 3; echo; seq 4 30; } > be; { seq 30; echo; } > bf; for o in -u -c -U0 -U1 -U2 -C1 ''; do diff $o -B -L a -L b bc bd; echo $?; done
+d-skip-regex printf 'y\nx\nx\nu3\n' > ba; printf 'y\nu3\n\n' > bb; { seq 12; echo; seq 13 20; } > bc; { echo 0; seq 9; echo; echo; seq 10 12; echo '#c'; seq 13 16; echo; seq 17 19; echo 21; echo; } > bd; { seq 3; echo; seq 4 30; } > be; { seq 30; echo; } > bf; for o in -u -c -U0 -U1 ''; do diff $o -I '^#' -L a -L b bc bd; diff $o -B -I '^[#0]' -L a -L b bc bd; echo $?; done
+d-skip-only printf 'y\nx\nx\nu3\n' > ba; printf 'y\nu3\n\n' > bb; { seq 12; echo; seq 13 20; } > bc; { echo 0; seq 9; echo; echo; seq 10 12; echo '#c'; seq 13 16; echo; seq 17 19; echo 21; echo; } > bd; { seq 3; echo; seq 4 30; } > be; { seq 30; echo; } > bf; for o in -u -c '' -q -s; do diff $o -B -L a -L b be bf; echo $?; done
+d-skip-func printf 'y\nx\nx\nu3\n' > ba; printf 'y\nu3\n\n' > bb; { seq 12; echo; seq 13 20; } > bc; { echo 0; seq 9; echo; echo; seq 10 12; echo '#c'; seq 13 16; echo; seq 17 19; echo 21; echo; } > bd; { seq 3; echo; seq 4 30; } > be; { seq 30; echo; } > bf; diff -U1 -B -F '^[0-9]' -L a -L b bc bd
+d-skip-applies printf 'y\nx\nx\nu3\n' > ba; printf 'y\nu3\n\n' > bb; { seq 12; echo; seq 13 20; } > bc; { echo 0; seq 9; echo; echo; seq 10 12; echo '#c'; seq 13 16; echo; seq 17 19; echo 21; echo; } > bd; { seq 3; echo; seq 4 30; } > be; { seq 30; echo; } > bf; for o in -u -c ''; do diff $o -B ba bb > pp; patch -s -o pq ba pp; echo $?; cat pq; done

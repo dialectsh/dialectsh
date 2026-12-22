@@ -36,11 +36,12 @@ function M.attach(P,s,mode,plus,create)
     if type(msg) ~= "string" then msg = "Permission denied" end
     local cls = P.builtins[classes[num] or "OSError"]
     local e = P.make_exception(cls,{num,msg})
-    e.attrs.errno, e.attrs.filename, e.attrs.strerror = num,s.name,msg
+    e.attrs.errno, e.attrs.filename, e.attrs.strerror = num,s.filename or s.name,msg
     e.file_error = true
     P.raise(e)
   end
   local h = M.track(P)
+  local name = create and "" or R.need("python/fsname").encode(P,s.name)
   if create then
     local shared
     h.fd,s.name,h.cleanup,shared=create()
@@ -60,12 +61,12 @@ function M.attach(P,s,mode,plus,create)
   elseif plus then
     local flags = {r="rw",w="rwct",a="rac",x="rwx"}
     local plain = R.eventmode("open") == "allow"
-    local entry <close> = check(require("dfs").hold(s.name,mode~="x",plain))
-    local denied = R.fileask(R.cur,{kind="open",path=s.name,real=entry:info(),mode="<>",excl=mode=="x" or nil})
+    local entry <close> = check(require("dfs").hold(name,mode~="x",plain))
+    local denied = R.fileask(R.cur,{kind="open",path=name,real=entry:info(),mode="<>",excl=mode=="x" or nil})
     if denied then check(nil,denied,13) end
     h.fd = check(entry:open(flags[mode]))
   else
-    h.fd = check(R.open(R.cur,s.name,mode))
+    h.fd = check(R.open(R.cur,name,mode))
   end
   local st = vp.stat(path(h.fd))
   if st and st.type == "d" then
@@ -75,6 +76,7 @@ function M.attach(P,s,mode,plus,create)
   if mode == "a" then vp.seek(h.fd,0,"end") end
 
   s.fd = h.fd
+  h.python_file=true
   local function descriptor()
     if not h.fd then check(nil,vp.strerror(9),9) end
     return h.fd

@@ -32,6 +32,13 @@ function M.new(d, E, DM, S)
     -- line 1 sets the variables; the program starts on its own dsh line
     local prog = (#vars > 0 and "BEGIN { " .. table.concat(vars, "; ") .. " }" or "") .. string.rep("\n", line - 1) .. text
     local files = {} for _, it in ipairs(items) do if type(it) == "string" then files[#files + 1] = it end end
+    -- awk(text) { }: an argument is a file to read; text with a line end is meant as the input
+    for _, f in ipairs(files) do
+      if f:find("\n", 1, true) then
+        DM.failat(line, "awk: an argument of awk(…) is a file to read, and this one holds a line end; to give text as "
+          .. "the input write awk { … }.input(text)")
+      end
+    end
     local args = {}
     for _, it in ipairs(items) do if type(it) ~= "string" then args[#args + 1] = it end end
     args[#args + 1] = "awk" args[#args + 1] = "--" args[#args + 1] = prog

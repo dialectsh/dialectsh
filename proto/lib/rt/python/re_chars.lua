@@ -26,6 +26,13 @@ local function case_sets()
       if type(s)=="number" then join(code,s) end
     end
   end
+  local expansions={}
+  for code,fold in pairs(maps.fold) do
+    if type(fold)=="string" then
+      if expansions[fold] then join(code,expansions[fold]) end
+      expansions[fold]=code
+    end
+  end
   join(DOTTED_I, SMALL_I)
   return sets
 end
@@ -135,6 +142,17 @@ function M.escape(t, mode)
   local c = t:take()
   if not c then t.fail("bad escape (end of pattern)",i) end
   if mode ~= "template" then
+    if c=="N" and not t.bytes then
+      if not t:eat("{") then t.fail("missing {",t.i) end
+      local start=t.i
+      while t[t.i] and t[t.i]~="}" do t:take() end
+      if start==t.i then t.fail("missing character name",start) end
+      if not t:eat("}") then t.fail("missing }, unterminated name",start) end
+      local name=table.concat(t,"",start,t.i-2)
+      local value=R.need("python/ucd").lookup(name,false,true)
+      if not value then t.fail("undefined character name '"..name.."'",i) end
+      return {lo=utf8.codepoint(value)}
+    end
     if c:match("[dDsSwW]") then return {cat=c} end
     if mode == "atom" and c:match("[bBAZ]") then return {anchor=c} end
     local n = c == "x" and 2 or not t.bytes and (c == "u" and 4 or c == "U" and 8)

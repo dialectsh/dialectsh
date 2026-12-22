@@ -5,8 +5,8 @@
  * See https://tools.ietf.org/html/rfc4648
 
 // These optflags have to match. TODO: cleanup and collapse together?
-USE_BASE64(NEWTOY(base64, "diw#<0=76[!dw]", TOYFLAG_USR|TOYFLAG_BIN|TOYFLAG_LINEBUF))
-USE_BASE32(NEWTOY(base32, "diw#<0=76[!dw]", TOYFLAG_USR|TOYFLAG_BIN|TOYFLAG_LINEBUF))
+USE_BASE64(NEWTOY(base64, "d(decode)i(ignore-garbage)w(wrap)#<0=76[!dw]", TOYFLAG_USR|TOYFLAG_BIN|TOYFLAG_LINEBUF|TOYFLAG_GNUOPTS))
+USE_BASE32(NEWTOY(base32, "d(decode)i(ignore-garbage)w(wrap)#<0=76[!dw]", TOYFLAG_USR|TOYFLAG_BIN|TOYFLAG_LINEBUF|TOYFLAG_GNUOPTS))
 
 config BASE64
   bool "base64"

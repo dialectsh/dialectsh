@@ -1,0 +1,2 @@
+[('Content-Disposition', 'attachment; filename="a;b.txt"; x-mode="ro"'), ('Content-Type', 'text/plain; charset="ascii"'), ('Other', "item; title*=utf-8''caf%C3%A9")]
+a;b.txt

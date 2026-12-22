@@ -4,7 +4,7 @@
  *
  * See http://opengroup.org/onlinepubs/9699919799/utilities/tty.html
 
-USE_TTY(NEWTOY(tty, "s", TOYFLAG_USR|TOYFLAG_BIN))
+USE_TTY(NEWTOY(tty, ">0s(silent)(quiet)", TOYFLAG_USR|TOYFLAG_BIN|TOYFLAG_GNUOPTS|TOYFLAG_ARGFAIL(2)))
 
 config TTY
   bool "tty"

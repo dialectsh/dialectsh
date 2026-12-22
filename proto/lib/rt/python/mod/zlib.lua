@@ -49,7 +49,22 @@ function M.init(P, G)
     end
     return string.pack(">I2",header+31-header%31)..id..body..string.pack(">I4",adler(s))
   end
-  local function decode(s,w,partial,dict)
+  -- Find the compressed prefix that supplies the next output symbol.
+  -- dgzc accepts an incomplete gzip member, so a synthetic header lets
+  -- us query output lengths for raw DEFLATE without a checksum trailer.
+  local function consumed(s,start,last,history,limit)
+    local header="\31\139\8\0\0\0\0\0\0\3"..history
+    local low=start
+    while low<last do
+      local mid=(low+last)//2
+      local ctx=require("dgzc").new("d")
+      local data,why=ctx:feed(header..s:sub(start,mid),limit)
+      if not data and why=="tooLarge" then last=mid
+      else low=mid+1 end
+    end
+    return low
+  end
+  local function decode(s,w,partial,dict,limit)
     local gzip=w>15 and (w<32 or s:byte(1)==31)
     local start,tail=1,0
     if w>=0 then
@@ -123,6 +138,10 @@ function M.init(P, G)
       if inflate(s:sub(start,mid)) then last=mid else low=mid+1 end
     end
     if s:sub(last+1,last+tail)~=check then raiseZlibError("incorrect data check") end
+    if limit and #data>limit then
+      local offset=consumed(s,start,last,history,limit+skip)
+      if offset<#s then return data:sub(1,limit),nil,offset end
+    end
     return data,s:sub(last+tail+1)
   end
   G.compress=P.native(function(a,k)
@@ -216,7 +235,18 @@ function M.init(P, G)
     if obj.complete then
       obj.attrs.unused_data=P.bytes(P.buffer(obj.attrs.unused_data)..s)
     else
-      local data,extra=decode(obj.input..s,obj.w,true,obj.dict)
+      local input=obj.input..s
+      local emitted=obj.emitted or 0
+      local limit
+      if n>0 and not obj.incremental and n<math.maxinteger-emitted then limit=n+emitted end
+      local data,extra,offset=decode(input,obj.w,true,obj.dict,limit)
+      if offset then
+        offset=math.max(offset,#obj.input)
+        obj.attrs.unconsumed_tail=P.bytes(input:sub(offset+1))
+        input=input:sub(1,offset)
+      else
+        obj.attrs.unconsumed_tail=P.bytes("")
+      end
       if data then
         obj.pending=obj.pending..data:sub((obj.emitted or 0)+1)
         obj.emitted=#data
@@ -225,7 +255,7 @@ function M.init(P, G)
         obj.complete,obj.input=true,""
         obj.attrs.unused_data=P.bytes(extra)
       else
-        obj.input=obj.input..s
+        obj.input=input
       end
     end
     if n==0 then n=#obj.pending end
@@ -239,6 +269,8 @@ function M.init(P, G)
     if P.index(P.bind_slots(a,k,2,{length=2})[2] or 16384)<=0 then P.fail("ValueError") end
     if not obj.pending then P.fail("TypeError") end
     local result=obj.pending
+    local tail=obj.attrs.unconsumed_tail
+    if #P.buffer(tail)>0 then result=P.buffer(H.method(obj,"decompress",tail)) end
     obj.pending=""
     if obj.complete then obj.done,obj.attrs.eof=true,true end
     return P.bytes(result)
@@ -261,6 +293,7 @@ function M.init(P, G)
   G._ZlibDecompressor.constructor=P.native(function(a,k)
     local obj=P.instance(G._ZlibDecompressor)
     obj.inner=P.call(G.decompressobj,a,k)
+    obj.inner.incremental=true
     obj.attrs.eof,obj.attrs.needs_input,obj.attrs.unused_data=false,true,P.bytes("")
     return obj
   end)

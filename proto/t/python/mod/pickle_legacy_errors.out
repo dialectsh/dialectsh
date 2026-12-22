@@ -1,0 +1,9 @@
+('builtins', 'Exception')
+('builtins', 'OSError')
+('builtins', 'KeyError')
+('exceptions', 'OSError')
+OSError
+('exceptions', 'ImportError')
+ImportError
+('exceptions', 'ValueError')
+ValueError

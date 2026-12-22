@@ -1,0 +1,452 @@
+# SPDX-License-Identifier: MIT
+# t/policy-writers.sh reads this table: KIND NAME : COMMAND, one row a line (the kinds are explained there). The
+# fixture's files: f, g, old, crlf, sec*, d/ (with files), a/old, empty/, lk (a link to f), z.* y.* (packed f and g),
+# t.* (archives that hold old, nd/n and the link nl), p.* (patches), f~ old~ (older backups), no/ (s, r read only, d/),
+# lno (a link to no/s), dno (a link to no), m/ (x and no/k). zforce renames with mv, which has an event of its own.
+
+w patch : patch < p.f
+w patch : patch f p.f
+w patch : patch -s -i p.f
+w patch : patch "$PWD/f" p.f
+w patch : cd a && patch ../f ../p.f
+w patch : patch -b < p.f
+w patch : patch -b -V numbered < p.f
+w patch : patch -b -z .bak < p.f
+w patch : patch -B a/ -b < p.f
+w patch : patch < p.off
+w patch : patch -o out < p.f
+w patch : patch -o "$PWD/out" < p.f
+w patch : cd a && patch -o ../out ../f ../p.f
+w patch : patch -p0 < p.new
+w patch : patch -p0 < p.del
+w patch : patch -E -p0 < p.del
+w patch : patch < p.rej
+w patch : patch -r rj < p.rej
+w patch : patch -r "$PWD/rj" < p.rej
+w patch : patch -p1 < p.ren
+w patch : patch -p1 < p.copy
+w patch : patch -p1 < p.mode
+w patch : patch -p1 < p.sec
+w patch : patch -p0 < p.quoted
+w patch : patch -e f p.ed
+w patch : patch -e -o out f p.ed
+w patch : patch -d a -i ../p.f ../f
+w patch : patch -R < p.f
+r patch : patch -o - sec p.f
+r patch : patch --dry-run -f sec p.f
+
+w bzip2 : bzip2 g
+w bzip2 : bzip2 -k g
+w bzip2 : bzip2 -kf f nd.txt
+w bzip2 : bzip2 -kf f
+w bzip2 : bzip2 -d z.bz2
+r bzip2 : bzip2 -dc sec.bz2
+r bzip2 : bzip2 -c sec
+w bunzip2 : bunzip2 z.bz2
+r bzcat : bzcat sec.bz2
+r xzcat : xzcat sec
+w gzip : gzip g
+w gzip : gzip -k g
+w gzip : gzip -f g
+w gzip : gzip -kf f
+w gzip : gzip -r d
+w gzip : gzip -S .q g
+r gzip : gzip -c sec
+r gzip : gzip -l sec.gz
+r gzip : gzip -t sec.gz; echo $?
+w gunzip : gunzip z.gz
+w gunzip : gunzip -k z.gz
+w uncompress : uncompress z.gz
+r zcat : zcat sec.gz
+x zforce : zforce packed
+w gzexe : gzexe ed.sh
+r zgrep : zgrep . sec.gz
+r zegrep : zegrep . sec.gz
+r zfgrep : zfgrep S sec.gz
+r zcmp : zcmp sec.gz z.gz
+r zdiff : zdiff sec.gz z.gz
+r zmore : zmore sec.gz
+r zless : zless sec.gz
+w zstd : zstd -q g
+w zstd : zstd -q --rm g
+w zstd : zstd -qf g -o old
+w zstd : zstd -qf f
+w zstd : zstd -qf f g -o all.zst
+w zstd : zstd -qd z.zst
+r zstd : zstd -qc sec
+w unzstd : unzstd -q z.zst
+r zstdcat : zstdcat sec.zst
+w zip : zip -q n.zip f
+w zip : zip -q t.zip f
+r zip : zip -q - sec | od -c
+w unzip : unzip -q t.zip
+w unzip : unzip -oq t.zip
+w unzip : unzip -oq t.zip -d x
+w unzip : unzip -oq t.zip -d a
+r unzip : unzip -p secs.zip
+
+w tar : tar xf t.tar
+w tar : tar xf t.tar -C a
+w tar : tar xzf t.tgz
+w tar : tar xkf t.tar
+w tar : tar xf t.tar -C a --skip-old-files
+w tar : tar xf t.tar -C a --overwrite
+w tar : tar xf t.tar nl
+w tar : tar xf t.tar nd
+w tar : tar cf n.tar f
+w tar : tar czf n.tgz f
+w tar : tar rf t.tar f
+w tar : tar uf t.tar f
+w tar : tar cf /dev/null --remove-files g
+w tar : tar cf /dev/null --remove-files empty
+r tar : tar cf - sec | od -c
+r tar : tar xOf secs.tar
+w cpio : cpio -i < t.cpio
+w cpio : cpio -idu < t.cpio
+w cpio : cpio -idmu < t.cpio
+w cpio : cpio -id nl < t.cpio
+w cpio : echo f | cpio -pd a
+w cpio : echo f | cpio -o -F n.cpio
+r cpio : echo sec | cpio -o | od -c
+
+w cp : cp f n
+w cp : cp f old
+w cp : cp -f f old
+w cp : cp --remove-destination f old
+w cp : cp -b f old
+w cp : cp --backup=numbered f old
+w cp : cp -r d nd
+w cp : cp -a d nd
+w cp : cp -r d a
+w cp : cp -r d/e/.. a
+w cp : cp -r --no-preserve=mode d nd
+w cp : cp -s f sl
+w cp : cp -P lk nl
+w cp : cp -d lk old
+w cp : cp --parents d/e/two a
+w cp : cp --sparse=always f n
+w cp : cp --sparse=never f n
+w cp : cp --reflink=never f n
+w cp : cp -t a f g
+w cp : cp --attributes-only g n
+w cp : cp -p f old
+r cp : cp sec /dev/stdout
+w install : install f n
+w install : install -m 755 f old
+w install : install -D f x/y/n
+w install : install -d x/y
+w install : install -d -m 700 d
+w install : install -t a f
+w install : install -D -t x/y f
+w install : install -b f old
+w install : install -C f old
+w ln : ln -sf f old
+w ln : ln -f f old
+w ln : ln -sb f old
+w ln : ln -s --backup=numbered f old
+x ln : ln -s f n
+x ln : ln f n
+w mv : mv -b f old
+w mv : mv --backup=numbered f old
+x mv : mv f n
+x rm : rm f
+x rmdir : rmdir empty
+x unlink : unlink f
+x link : link f n
+x mkdir : mkdir -p n/m
+x mkfifo : mkfifo n
+x chmod : chmod 777 f
+
+w tee : echo x | tee n
+w tee : echo x | tee old
+w tee : echo x | tee -a old
+w tee : echo x | tee --output-error=warn old
+w sed : sed -i s/a/b/ f
+w sed : sed -i.bak s/a/b/ f
+w sed : sed -n 'w n' f
+w sed : sed 's/a/b/w n' f
+w sed : sed --follow-symlinks -i s/a/b/ lk
+w sed : sed -s -i s/a/b/ f g
+r sed : sed 'r sec' f
+r sed : sed '' sec
+w awk : awk '{print > "n"}' f
+w awk : awk '{print >> "old"}' f
+w awk : awk '{print | "cat > n"}' f
+r awk : awk 'BEGIN{while((getline l < "sec")>0) print l}'
+w sort : sort -r -o n f
+w sort : sort -r -o f f
+r sort : sort sec
+w uniq : uniq f n
+w uniq : uniq f old
+r uniq : uniq sec
+w dd : dd if=f of=n
+w dd : dd if=f of=old conv=notrunc
+w dd : dd if=f of=old oflag=append conv=notrunc
+r dd : dd if=sec
+w truncate : truncate -s 0 f
+w truncate : truncate -s 0 n
+w truncate : truncate -r f n
+w touch : touch n
+w touch : touch f
+w touch : touch -d @0 f
+w touch : touch -r f -d '1 day' old
+w touch : touch -h lk
+w shred : shred -n 1 f
+w shred : shred -n 1 -s 2 f
+w shred : shred -n 1 -u f
+w mktemp : mktemp ./tXXXXXX
+w mktemp : mktemp -d ./tXXXXXX
+w dos2unix : dos2unix crlf
+w dos2unix : dos2unix -n crlf n
+w unix2dos : unix2dos f
+w unix2dos : unix2dos -n f n
+w fallocate : fallocate -l 10 n
+w fallocate : fallocate -l 10 f
+w uudecode : uudecode uu
+w uudecode : uudecode -o n uu
+r uuencode : uuencode sec x
+r xxd : xxd sec
+w iconv : iconv -f utf-8 -t latin1 -o n f
+w iconv : iconv -f utf-8 -t latin1 f -o old
+r iconv : iconv -f utf-8 -t latin1 sec
+w split : split -l 1 f
+w split : split -b 1 f pre
+w split : split -n 2 f
+r split : split -n 1/1 sec
+w csplit : csplit f 2
+w csplit : csplit -k f 2 9
+w csplit : csplit -f a/x f 2
+r csplit : csplit sec 1; echo $?
+w shuf : shuf f -o n
+r shuf : shuf sec
+w sdiff : echo l | sdiff -o n f g
+w sdiff : printf 'eb\n' | sdiff -o n f g
+r sdiff : sdiff sec f
+w find : find old -exec sed -i s/o/x/ {} \;
+w xargs : echo f | xargs sed -i s/a/b/
+r xargs : xargs -a sec echo
+w time : time cp f n
+w env : env -S 'cp f n'
+r env : env -C . cat sec
+r nice : nice cat sec
+r nohup : nohup cat sec
+r timeout : timeout 5 cat sec
+r stdbuf : stdbuf -o0 cat sec
+w toybox : toybox cp f n
+w taskset : taskset 1 cp f n
+
+r tail : tail -n 5 sec
+r tail : timeout 1 tail -F sec; true
+r tail : timeout 1 tail -f f sec; true
+r head : head sec
+r cat : cat sec
+r tac : tac sec
+r nl : nl sec
+r fmt : fmt sec
+r column : column -t sec
+r pr : pr sec
+r fold : fold sec
+r expand : expand sec
+r unexpand : unexpand sec
+r paste : paste sec
+r cut : cut -c1- sec
+r rev : rev sec
+r od : od -c sec
+r strings : strings sec
+r hexdump : hexdump -C sec
+r hexdump : hexdump -e '6/1 "%c"' sec
+r hexdump : hexdump -f sec f
+r more : more sec
+r join : join sec sec
+r comm : comm sec f
+r cmp : cmp -b sec f
+r diff : diff sec f
+r diff : diff -r a/old sec
+r diff : diff -X sec a d
+r diff3 : diff3 sec f g
+r grep : grep . sec
+r grep : grep -f sec secs f
+r grep : grep -P . sec
+r grep : grep -P -f sec f
+r grep : grep -r SECRET .
+r egrep : egrep . sec
+r fgrep : fgrep S sec
+r rg : rg SECRET sec
+r rg : rg SECRET .
+r rg : rg -f sec f
+r jq : jq -R . sec
+r jq : jq -n --rawfile x sec '$x'
+r dialectsh-jq : dialectsh-jq -R . sec
+r file : file sec
+r numfmt : numfmt < sec
+r b2sum : b2sum sec
+r sha3sum : sha3sum sec
+r md5sum : md5sum sec
+r sha1sum : sha1sum sec
+r sha224sum : sha224sum sec
+r sha256sum : sha256sum sec
+r sha384sum : sha384sum sec
+r sha512sum : sha512sum sec
+r cksum : cksum sec
+r crc32 : crc32 sec
+r sum : sum sec
+r wc : wc sec
+r wc : wc --files0-from=sec
+r base64 : base64 sec
+r base32 : base32 sec
+r tsort : tsort sec
+r date : date -f sec
+r bc : bc -q sec
+r readelf : readelf -h sec
+r man : man ./sec
+r count : count < sec
+r envsubst : envsubst < sec
+r tr : tr a b < sec
+r sync : sync sec; echo $?
+
+n touch : touch lno
+n touch : touch -d @0 dno/s
+n touch : touch dno/new
+n install : install -d -m 700 dno
+n install : install -b dno/s f
+n shred : shred -f dno/r
+n shred : shred -n 1 -u lno
+n cp : cp -b dno/s f
+n cp : cp -b --backup=numbered lno f
+n cp : cp f lno
+n cp : cp --sparse=always f dno/new
+n cp : cp -r d dno/new
+n cp : cp -lb f old
+n cp : cp -l --remove-destination f old
+n ln : ln -b g f
+n ln : ln -bf g f
+n ln : ln -sf f dno/new
+n sed : sed -i --follow-symlinks s/S/T/ lno
+n truncate : truncate -s 0 lno
+n dos2unix : dos2unix -n crlf dno/new
+n patch : patch dno/s p.f
+n patch : patch -o dno/new f p.f
+n patch : patch -b -B dno/ f p.f
+n patch : patch -r dno/new f p.rej
+n tar : tar xf t.tar -C dno
+n unzip : unzip -oq t.zip -d dno
+n tee : tee lno < f
+n sort : sort -o lno f
+n uniq : uniq f lno
+n split : split -l 9 f dno/x
+n bzip2 : bzip2 -k dno/r
+n zip : zip -q dno/new.zip f
+n mktemp : mktemp -d dno/XXXXXX
+
+e bzip2 : bzip2 -kf f
+e zstd : zstd -qf f
+e unzip : unzip -oq t.zip old
+e tar : tar xf t.tar old
+e cpio : cpio -iu old < t.cpio
+e cp : cp --remove-destination f old
+e install : install f old
+e install : install -b f old
+e ln : ln -sf f old
+e ln : ln -sbf f old
+e sed : sed -i s/o/x/ old
+e dos2unix : dos2unix crlf
+
+p python : import os; os.remove("f")
+p python : import os; os.rename("f", "n")
+p python : import os; os.replace("f", "old")
+p python : import os; os.mkdir("n")
+p python : import os; os.makedirs("n/m")
+p python : import os; os.rmdir("empty")
+p python : import os; os.chmod("f", 0o600)
+p python : import os; os.utime("f", (1, 1))
+p python : import os; os.symlink("f", "n")
+p python : import os; os.truncate("f", 0)
+p python : import os; os.link("f", "n")
+p python : import os; os.mkfifo("n")
+p python : import os; os.mknod("n")
+p python : import pathlib; pathlib.Path("n").hardlink_to("f")
+p python : import tarfile; tarfile.open("t.tar").extractall("out")
+p python : import tarfile; tarfile.open("t.tar").extractall(".", filter="fully_trusted")
+p python : import tarfile; tarfile.open("t.tar").extract("old", "a")
+p python : import shutil; shutil.unpack_archive("t.tar", "out")
+p python : import shutil; shutil.unpack_archive("t.zip", "out")
+p python : open("n", "w")
+p python : import shutil; shutil.rmtree("d")
+p python : import shutil; shutil.move("f", "n")
+p python : import shutil; shutil.copy("f", "n")
+p python : import tempfile; tempfile.mkdtemp(dir=".")
+p python : import tempfile; tempfile.mkstemp(dir=".")
+p python : import pathlib; pathlib.Path("f").touch()
+p python : import subprocess; subprocess.run(["cp", "f", "n"], check=True)
+p python : import os; os.system("cp f n")
+q python : import os; os.chmod("lno", 0o600)
+q python : import os; os.utime("lno", (1, 1))
+q python : import os; os.rename("dno/s", "n")
+q python : import shutil; shutil.rmtree("m")
+q python : import os; os.link("f", "dno/n")
+q python : import os; os.mkfifo("dno/n")
+q python : import tarfile; tarfile.open("t.tar").extractall("dno")
+q python : import tarfile; tarfile.open("t.tar").extractall("no/new")
+q python : import shutil; shutil.unpack_archive("t.tar", "dno")
+q python : import subprocess; subprocess.run(["touch", "dno/s"], check=True)
+q python : import subprocess; subprocess.run("cp f dno/new", shell=True, check=True)
+
+- : : a builtin of the shell too: it does nothing
+- [ : tests facts of a file (stat), opens none
+- test : tests facts of a file (stat), opens none
+- ascii : prints a table
+- basename : works on the text of a name
+- dirname : works on the text of a name
+- blkid : reads block devices
+- chgrp : its exec event is the rule, as for chmod (a change to show needs a second group)
+- chown : its exec event is the rule, as for chmod (a change to show needs root)
+- cal : prints a calendar
+- df : prints facts of file systems
+- du : adds up the sizes of files (stat), opens none
+- echo : prints its arguments
+- printf : prints its arguments
+- expr : prints a value
+- factor : prints factors
+- false : does nothing
+- true : does nothing
+- free : prints the system's memory
+- fstype : reads block devices
+- getconf : prints limits
+- getent : reads the system's databases
+- getopt : prints its arguments
+- groups : prints the user's groups
+- httpd : refuses to run under a policy that asks about opens
+- hostname : prints or sets the host's name
+- id : prints the user's ids
+- locale : prints the locale
+- logname : prints the user's name
+- ls : lists names (stat, readdir)
+- lsattr : prints flags of a file
+- mcookie : prints random numbers
+- nproc : prints the number of processors
+- pathchk : works on the text of a name
+- pgrep : reads /proc
+- pidof : reads /proc
+- pkill : sends signals
+- printenv : prints the environment
+- ps : reads /proc
+- pwdx : reads /proc
+- readlink : prints where a link leads
+- realpath : prints where a path leads
+- seq : prints numbers
+- sleep : waits
+- stat : prints facts of a file
+- top : reads /proc
+- tput : reads the terminal's description
+- tty : prints the terminal's name
+- uname : prints the system's name
+- unicode : prints characters
+- uptime : prints the system's load
+- usleep : waits
+- uuidgen : prints random numbers
+w watch : timeout 1 watch -n 9 'cp f n'; [ -e n ]
+- which : looks a command up
+- who : reads the system's login records
+- whoami : prints the user's name
+- yes : prints its arguments
+- znew : needs compress files; its gzip and gunzip are asked

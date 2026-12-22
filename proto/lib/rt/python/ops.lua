@@ -41,6 +41,15 @@ function M.install(P)
   end
 
   local function invoke(obj, name, args, other)
+    -- Native concatenation follows reflected arithmetic unless the class
+    -- has installed a numeric addition slot.
+    if name == "__add__" and sequence(kind(P.payload(obj))) then
+      if kind(obj) ~= "instance" then return P.notimpl end
+      local slot = P.special_raw(obj,name)
+      if kind(slot) == "native" and slot.concat_base and slot.concat_base == obj.cls.layout then
+        if not obj.cls.numeric_add then return P.notimpl end
+      end
+    end
     -- Sequence repetition runs only after both numeric slots decline.
     if (name == "__mul__" or name == "__rmul__") and builtin_repeat(obj, name) then
       return P.notimpl
@@ -137,7 +146,7 @@ function M.install(P)
     end
     if op == "Pow" then
       if math.abs(b) == math.huge or math.abs(a) == math.huge then return a ^ b end
-      if a == 0 and b < 0 then fail("ZeroDivisionError") end
+      if a == 0 and b < 0 then fail("ZeroDivisionError", "0.0 cannot be raised to a negative power") end
       if a < 0 and b % 1 ~= 0 and b == b then
         return P.bin("Pow", P.complex(a, 0.0), b)
       end
@@ -220,6 +229,12 @@ function M.install(P)
       if combined ~= P.notimpl then return combined end
     end
     if op == "BitOr" and ak == "dict" and bk == "dict" then return P.dict_union(a, b) end
+    if op == "Add" and ak == "instance" then
+      local slot = P.special_raw(a,"__add__")
+      if kind(slot) == "native" and slot.concat_base and slot.concat_base == a.cls.layout then
+        return P.call(slot,{a,b},{})
+      end
+    end
     if op == "Add" and sequence(ak) then
       b = P.payload(b)
       bk = kind(b)
@@ -313,10 +328,15 @@ function M.install(P)
   local number_type = math.type
   local function specialize(fallback)
     local function add(a, b)
-      if type(a) == "number" and type(b) == "number" then
+      if number_type(a) and number_type(b) then
         -- A wrapped sum moves opposite to the sign of the addend.
         local result = a + b
-        if (b >= 0) == (result >= a) or number_type(result) ~= "integer" then return result end
+        if b >= 0 then
+          if result >= a then return result end
+        elseif result < a then
+          return result
+        end
+        if number_type(result) ~= "integer" then return result end
         return I.add(a, b)
       end
       -- Plain strings have no subclass hooks to override concatenation.
@@ -324,7 +344,7 @@ function M.install(P)
       return fallback("Add", a, b)
     end
     local function sub(a, b)
-      if type(a) == "number" and type(b) == "number" then
+      if number_type(a) and number_type(b) then
         -- Compare directly so the minimum integer never needs negating.
         local result = a - b
         if (b <= 0) == (result >= a) or number_type(result) ~= "integer" then return result end
@@ -393,7 +413,7 @@ function M.install(P)
     if type(a) == "number" and type(b) == "number" then
       if math.type(a) ~= math.type(b) then return false end
       if math.type(a) == "float" then
-        if a ~= a and b ~= b then return true end
+        if a ~= a and b ~= b then return string.pack("d", a) == string.pack("d", b) end
         if a == 0 and b == 0 then return (1 / a < 0) == (1 / b < 0) end
       end
       return a == b

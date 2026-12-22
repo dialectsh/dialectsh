@@ -4,7 +4,7 @@
  *
  * See http://opengroup.org/onlinepubs/9699919799/utilities/unlink.html
 
-USE_UNLINK(NEWTOY(unlink, "<1>1", TOYFLAG_USR|TOYFLAG_BIN))
+USE_UNLINK(NEWTOY(unlink, "<1>1", TOYFLAG_USR|TOYFLAG_BIN|TOYFLAG_GNUOPTS))
 
 config UNLINK
   bool "unlink"
@@ -20,5 +20,5 @@ config UNLINK
 void unlink_main(void)
 {
   if (unlink(*toys.optargs))
-    perror_exit("couldn't unlink '%s'", *toys.optargs);
+    perror_exit("cannot unlink '%s'", *toys.optargs);
 }

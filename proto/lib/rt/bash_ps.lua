@@ -9,8 +9,8 @@ local M = {}
 -- (a strand by its thread id, which is its $BASHPID; a process by its pid; each under its real parent) and the other
 -- processes from /proc. Any other call goes to the system's ps.
 local PSF = {pid = "PID", ppid = "PPID", pgid = "PGID", stat = "STAT", args = "COMMAND", cmd = "CMD",
-  command = "COMMAND", comm = "COMMAND"}
-local NUMCOL = {pid = true, ppid = true, pgid = true}
+  command = "COMMAND", comm = "COMMAND", sid = "SID", tty = "TT"}
+local NUMCOL = {pid = true, ppid = true, pgid = true, sid = true}
 -- a list of process ids, as procps reads one: numbers separated by commas or blanks; nil for anything else
 local function idlist(set, x)
   if not x or not x:match("%d") then return nil end
@@ -24,12 +24,14 @@ end
 -- two empty headers; a header line of empty headers is left out. `-p LIST` (`--pid`) and `--ppid LIST` select
 -- processes by id or by parent (either one matches); otherwise `-A`/`-e` selects all.
 local function psparse(a)
+  local noheaders
   local all, cols, heads, pids, ppids = false, nil, {}, nil, nil
   local i = 2
   while a[i] do
     local x = a[i]
     local long, eq, v = x:match("^%-%-(p?pid)(=?)(.*)$")
     if x == "-A" or x == "-e" then all = true
+    elseif x == "--no-headers" or x == "--no-heading" then noheaders = true
     elseif x == "-p" or long and eq == "" and v == "" then
       i = i + 1
       if long == "ppid" then ppids = idlist(ppids or {}, a[i]) if not ppids then return nil end
@@ -53,8 +55,10 @@ local function psparse(a)
   end
   -- the default columns (TTY, TIME) are the system's ps's
   if not (all or pids or ppids) or not cols then return nil end
+  if noheaders then for k in ipairs(cols) do heads[k] = "" end end
   return cols, heads, not all and {pids = pids or {}, ppids = ppids or {}} or nil
 end
+M.parse = psparse
 local function slurp(p) local f = io.open(p, "rb") if not f then return nil end local t = f:read("a") f:close() return t end
 local function pslist()
   local rows, seen = {}, {}
@@ -100,6 +104,16 @@ local function procstat(id, c)
   for w in (st and st:match("%) (.*)$") or ""):gmatch("%S+") do f[#f + 1] = w end
   if not f[18] then return "-" end
   if c == "pgid" then return f[3] end
+  if c == "sid" then return f[4] end
+  if c == "tty" then
+    local dev=tonumber(f[5])
+    if dev==0 then return "?" end
+    local major=(dev >> 8) & 4095
+    local minor=(dev & 255) | ((dev >> 12) & 1048320)
+    if major>=136 and major<=143 then return "pts/"..((major-136)*256+minor) end
+    if major==4 then return minor<64 and "tty"..minor or "ttyS"..(minor-64) end
+    return "?"
+  end
   local s, nice = f[1], tonumber(f[17])
   if nice < 0 then s = s .. "<" elseif nice > 0 then s = s .. "N" end
   local lck = (slurp("/proc/" .. id .. "/status") or ""):match("\nVmLck:%s*(%d+)")
@@ -126,7 +140,7 @@ function M.pscmd(S, a, ext)
   local function clean(x) return (x:gsub("[%c\127]", "?")) end
   local function cell(c, r)
     if c == "pid" then return r[1] elseif c == "ppid" then return r[2]
-    elseif c == "pgid" or c == "stat" then return procstat(r[1], c)
+    elseif c == "pgid" or c == "stat" or c == "sid" or c == "tty" then return procstat(r[1], c)
     elseif c == "comm" then return clean(r[4] or (r[3]:match("^(%S+)") or ""):match("([^/]*)$")) end
     return clean(r[3])
   end
@@ -136,7 +150,12 @@ function M.pscmd(S, a, ext)
     local f = {}
     for k, c in ipairs(cols) do
       local v = tostring(get(c, k))
-      if NUMCOL[c] then v = string.format("%7s", v) elseif c == "stat" and k < #cols then v = string.format("%-4s", v) end
+      if NUMCOL[c] then v = string.format("%7s", v)
+      elseif k < #cols then
+        if c == "stat" then v = string.format("%-4s", v)
+        elseif c == "tty" then v = string.format("%-8s", v)
+        elseif c == "comm" then v = string.format("%-15s", v) end
+      end
       f[k] = v
     end
     o[#o + 1] = table.concat(f, " ") .. "\n"

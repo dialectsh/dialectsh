@@ -1,0 +1,38 @@
+xz w: r:xz payload b'hello'
+xz w: r:* payload b'hello'
+xz w: r|xz payload b'hello'
+xz w: r|* payload b'hello'
+xz w| r:xz payload b'hello'
+xz w| r:* payload b'hello'
+xz w| r|xz payload b'hello'
+xz w| r|* payload b'hello'
+xz x: r:xz payload b'hello'
+xz x: r:* payload b'hello'
+xz x: r|xz payload b'hello'
+xz x: r|* payload b'hello'
+a:xz ValueError
+a|xz ValueError
+xz invalid level LZMAError
+bz2 w: r:bz2 payload b'hello'
+bz2 w: r:* payload b'hello'
+bz2 w: r|bz2 payload b'hello'
+bz2 w: r|* payload b'hello'
+bz2 w| r:bz2 payload b'hello'
+bz2 w| r:* payload b'hello'
+bz2 w| r|bz2 payload b'hello'
+bz2 w| r|* payload b'hello'
+bz2 x: r:bz2 payload b'hello'
+bz2 x: r:* payload b'hello'
+bz2 x: r|bz2 payload b'hello'
+bz2 x: r|* payload b'hello'
+a:bz2 ValueError
+a|bz2 ValueError
+bz2 invalid level ValueError
+bz2 r:bz2 payload b'hello'
+bz2 r:* payload b'hello'
+bz2 r|bz2 payload b'hello'
+bz2 r|* payload b'hello'
+r:xz malformed ReadError
+r:bz2 malformed ReadError
+r|xz malformed ReadError
+r|bz2 malformed ReadError

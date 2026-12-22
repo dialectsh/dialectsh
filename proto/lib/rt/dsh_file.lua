@@ -1,9 +1,8 @@
 -- SPDX-License-Identifier: MIT
 -- the effects of the File API and the codecs of dialectsh scripts (spec/16 §3, §4): trusted Lua over core/mod_fs.c
 -- (dfs), mod_zstd.c (dzs) and mod_gzc.c (dgzc). MIT
--- lib/pure/dfile.lua (the File kind, in the script's own state at level 3) calls fs(op, …) here; level 3 through the
--- bridge (lib/rt/dsh3.lua, O.fs). Arguments and results are plain: text, numbers, Booleans, dsh lists and maps.
--- A failure comes back as nil, why, message, errno (dfile raises the IOFailure in the script's state); why is one of
+-- lib/pure/dfile.lua (the File kind) calls fs(op, …) here. Arguments and results are plain: text, numbers, Booleans, dsh lists and maps.
+-- A failure comes back as nil, why, message, errno (dfile raises the IOFailure); why is one of
 -- missing exists denied policy notDirectory notEmpty tooLarge crossDevice notAtomic other (spec/16 §14).
 -- Every path is resolved once (dfs.hold: a held directory and a final name); the policy is asked about what it
 -- resolved to (open, look, fs events, spec/16 §9) and the work is done on the held descriptor.
@@ -11,8 +10,8 @@ local R, vp = R, vp
 local type, tostring, pcall, setmetatable, concat = type, tostring, pcall, setmetatable, table.concat
 local byte = string.byte
 local dfs = require("dfs")
-local ENOENT, EEXIST, EACCES, EPERM, ENOTDIR, EISDIR, ENOTEMPTY, EXDEV, ETXTBSY, ENXIO, EINVAL, EBUSY, ELOOP, ENOSPC = 2, 17, 13, 1, 20, 21, 39, 18, 26,
-    6, 22, 16, 40, 28
+local ENOENT, EEXIST, EACCES, EPERM, ENOTDIR, EISDIR, ENOTEMPTY, EXDEV, ETXTBSY, ENXIO, EINVAL, EBUSY, ELOOP = 2, 17, 13, 1, 20, 21, 39, 18, 26,
+    6, 22, 16, 40
 local ENAMETOOLONG = 36
 local WHY = {[ENOENT] = "missing", [EEXIST] = "exists", [EACCES] = "denied", [EPERM] = "denied", [ENOTDIR] = "notDirectory", [ENOTEMPTY] = "notEmpty",
     [EXDEV] = "crossDevice"}
@@ -67,14 +66,6 @@ return function(M)
     local w, m, n = lexask(path, no, ev) if w then return nil, w, m, n end
     return bad(path, msg, no) end
   local function real(h) return (h:info()) end
-  -- the library write budget (spec/16 §1): untrusted, every byte the library writes counts, in every strand
-  local function budget(n, path)
-    if not vp.untrusted() then return true end
-    local ok, used = dfs.budget(n, R.writelimit())
-    if ok then return true end
-    return why("tooLarge", path, "the library write budget of " .. R.writelimit() .. " bytes is used up (" .. used
-        .. " written so far; R.limits.write in the policy)", ENOSPC)
-  end
   local function cap(max) local m = max or MAXSTR if vp.untrusted() and m > MAXSTR then m = MAXSTR end return m end
   local function codec(name, mode, arg)
     local mod = CODECS[name] if not mod then return nil, "the codec is \"zstd\" or \"gzip\", not " .. tostring(name) end
@@ -227,12 +218,10 @@ return function(M)
     local n = path:match("^/dev/fd/(%d+)$") or path:match("^/proc/self/fd/(%d+)$") return n and math.tointeger(tonumber(n)) end
   -- a writer: begin, then put, then commit or abort. mode "w" (atomic unless atomic = false) or "a" (append).
   -- Every writer is an owned object from its first descriptor on, so an error anywhere leaves nothing open.
-  -- o.prepaid: bytes of the write budget already taken for the text (a known size, taken before the target is touched)
   local W = {} W.__index = W
   local function notatomic(path, what) return why("notAtomic", path, what .. "; to write in place anyway: atomic = false", nil) end
-  local function refund(n) if n > 0 and vp.untrusted() then dfs.budget(-n, -1) end end
   local function begin(path, mode, o)
-    local w0 = setmetatable({path = path, n = 0, mode = o.mode, prepaid = o.prepaid or 0}, W)
+    local w0 = setmetatable({path = path, n = 0, mode = o.mode}, W)
     local function own() w0.reg = M.own(w0, function() w0:abort() end) end
     local function fail(a, b, c, d) w0:abort() return a, b, c, d end
     local excl = o.overwrite == false
@@ -285,14 +274,10 @@ return function(M)
     return w0 end
   function W:put(s)
     if #s == 0 then return true end
-    local pre = self.prepaid if pre > #s then pre = #s end self.prepaid = self.prepaid - pre
-    if #s > pre then local ok, w, m, no = budget(#s - pre, self.path) if not ok then refund(pre) return nil, w, m, no end end
-    -- what was not written goes back to the budget
-    local r, msg, en, done = dfs.write(self.fd, s) if not r then refund(#s - (done or 0)) return bad(self.path, msg, en) end
+    local r, msg, en = dfs.write(self.fd, s) if not r then return bad(self.path, msg, en) end
     self.n = self.n + #s return true end
   function W:abort()
     if self.reg then M.disown(self.reg, self) self.reg = nil end
-    refund(self.prepaid) self.prepaid = 0
     if self.fd then dfs.closefd(self.fd) end self.fd = nil
     if self.old then dfs.closefd(self.old) self.old = nil end
     if self.th then self.th:unlink() self.th:close() self.th = nil end
@@ -300,7 +285,6 @@ return function(M)
     if self.h then self.h:close() self.h = nil end end
   function W:commit()
     local path = self.path
-    refund(self.prepaid) self.prepaid = 0
     if self.inplace then
       if self.reg then M.disown(self.reg, self) self.reg = nil end
       local fd = self.fd self.fd = nil
@@ -351,16 +335,11 @@ return function(M)
     end
     self.h:close() self.h = nil
     return self.n end
-  -- write(path, text, mode, atomic, durable, overwrite) -> bytes written. The budget for the text is taken first,
-  -- before the target is opened (a truncating open included)
+  -- write(path, text, mode, atomic, durable, overwrite) -> bytes written
   function fs.write(path, s, mode, atomic, durable, overwrite)
     if type(s) ~= "string" then return nil, "other", path .. ": the text to write is " .. type(s) .. ", not text", nil end
-    local ok0, a0, b0, c0 = budget(#s, path) if not ok0 then return nil, a0, b0, c0 end
-    local w, a, b, c = begin(path, mode, {atomic = atomic, durable = durable, overwrite = overwrite, prepaid = #s})
-    if not w then
-      refund(#s)
-      return nil, a, b, c
-    end
+    local w, a, b, c = begin(path, mode, {atomic = atomic, durable = durable, overwrite = overwrite})
+    if not w then return nil, a, b, c end
     local ok, e1, e2, e3 = w:put(s) if not ok then w:abort() return nil, e1, e2, e3 end
     return w:commit() end
   -- useWriter: an open writer by number, through a codec or not
@@ -409,7 +388,7 @@ return function(M)
     local sst, w, m, no = statof(src, true) if not sst then return nil, w, m, no end
     if sst.type == "d" then return why("other", src, "is a directory; copyRecursively(dst) copies a tree", EISDIR) end
     return stream(src, dst, {overwrite = overwrite, mode = sst.mode, held = held}, function(fd, wr)
-      if wr.inplace or vp.untrusted() then
+      if wr.inplace then
         while true do local s, msg, en = dfs.read(fd, 1 << 17) if not s then return bad(src, msg, en) end if s == "" then return true end
           local ok, a, b, c = wr:put(s) if not ok then return nil, a, b, c end end end
       local n, msg, en = dfs.copy(fd, wr.fd) if not n then return bad(dst, msg, en) end wr.n = n
@@ -579,7 +558,7 @@ return function(M)
     local ok, msg, en
     if replace then
       local fd, th, td = h:temp(384) if not fd then return bad(dst, th, td) end
-      local tmp = setmetatable({th = th, td = td, prepaid = 0}, W)
+      local tmp = setmetatable({th = th, td = td}, W)
       tmp.reg = M.own(tmp, function() tmp:abort() end)
       ok, msg, en = dfs.closefd(fd)
       if ok then ok, msg, en = th:unlink() end
@@ -656,7 +635,7 @@ return function(M)
     local ok, msg, en = h:same()
     if not ok then h:close() if en == ESTALE or en == ENOENT then return true end return bad(p, msg, en) end
     return owndelete(h, p) end
-  -- Keep the held directory on this side of the bridge until the block ends.
+  -- Keep the held directory here until the block ends.
   local temps, nt = {}, 0
   function fs.tempclose(id)
     local t = temps[id] if not t then return true end

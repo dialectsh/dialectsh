@@ -69,6 +69,15 @@ X.fatal = fatal
 local function isname(n) return match(n, "^[%a_][%w_]*$") ~= nil end
 X.isname = isname
 
+function X.declname(S, arg)
+  if S.zsh and not X.Z.opt(S, "posixidentifiers") then
+    local n = X.Z.name(arg)
+    if n then return n, sub(arg, #n + 1) end
+    return
+  end
+  return match(arg, "^([%a_][%w_]*)(.*)$")
+end
+
 local function akeys(a) local k = {} for i in pairs(a) do k[#k + 1] = i end sort(k) return k end
 X.akeys = akeys
 -- the highest index of an indexed array (-1: none), remembered per table for a+=( ) in a loop. Checked on each use:
@@ -84,15 +93,6 @@ local function amax(a)
   return m
 end
 X.amax = amax
--- (zsh typeset -U: an array keeps the first of equal elements, after every change to it; the mark is the variable's
--- own, so it goes with a local's scope and with unset)
-function X.zuniq(r)
-  if not (r and r.U and r.a) then return end
-  local seen, l, dup = {}, {}, false
-  for _, k in ipairs(akeys(r.a)) do local v = r.a[k] if seen[v] then dup = true else seen[v] = true l[#l + 1] = v end end
-  if not dup then return end
-  local a = {} for k, v in ipairs(l) do a[k - 1] = v end r.a = a
-end
 -- the number of elements of an array's table (r.a or r.A), kept per table once it has been counted: every write of
 -- an element into a table that is there already goes through aput, which keeps the count; a table made afresh is
 -- counted on its first use (${#a[@]} in a loop that grows the array stays O(1))
@@ -137,6 +137,7 @@ DYNA.PIPESTATUS = function(S)
   if not p then if S.nost then return {} end return {tostring(S.st)} end -- (empty until a command has completed)
   local o = {} for i = 1, #p do o[i] = tostring(p[i]) end return o
 end
+X.VERSION = "5.3.0(1)-release"
 DYNA.BASH_VERSINFO = function() return {"5", "3", "0", "1", "release", "x86_64-pc-linux-gnu"} end
 -- as bash builds it: the supplementary groups in getgroups order; the real group is put first, swapped with
 -- the group there when it is in the list, else inserted in front
@@ -170,7 +171,12 @@ DYN.SRANDOM = function(S) return tostring(math.random(0, 4294967295)) end
 DYN.SECONDS = function(S) local v = tostring(math.floor(vp.now() - (S.t0 or 0)) + (S.secbase or 0)) S.seclast = v S.secref = true return v end
 DYN.EPOCHSECONDS = function() return tostring((vp.wall())) end
 DYN.EPOCHREALTIME = function(S) local s, _, us = vp.wall() return format("%d", s) .. (X.radix and X.radix(S) or ".") .. format("%06d", us) end -- (the locale's decimal point)
-DYN.LINENO = function(S) return tostring(S.line or 0) end
+DYN.LINENO = function(S)
+  local frame = S.zsh and S.fstack and S.fstack[#S.fstack]
+  if S.zdebugline and frame == S.zdebugframe then return S.zdebugline end
+  local base = frame and frame.fn and S.frameline or 0
+  return tostring((S.line or 0) - base)
+end
 -- a subshell is a strand: its thread id names its own descriptor table under /proc, and kill maps it back
 -- a subshell's pid is its strand's virtual one (above pid_max: no outside program can signal the whole process with
 -- it); /proc/$BASHPID is that thread's entry for the shell's own file access (vp_vproc in core/vp.c)
@@ -235,7 +241,9 @@ DYNAA.BASH_CMDS = function(S)
   return r
 end
 X.DYN, X.DYNA, X.DYNAA = DYN, DYNA, DYNAA
-function X.aliasdef(S, n, v)
+function X.aliasdef(S, n, v, global)
+  if global then S.zglobal = S.zglobal or {} end
+  if S.zglobal then S.zglobal[n] = global or nil end
   S.aliases = S.aliases or {}
   if S.aliases[n] == nil then S.aliasseq = S.aliasseq or {} S.aliasn = (S.aliasn or 0) + 1 S.aliasseq[n] = S.aliasn end
   S.aliases[n] = v S.aliasgen = (S.aliasgen or 0) + 1
@@ -247,13 +255,20 @@ function X.undyn(S, n) if n ~= "_" and (DYN[n] or DYNAA[n] or n == "LINENO") the
 local DYNATTR = {RANDOM = {i = true}, SRANDOM = {i = true}, SECONDS = {i = true}, BASHPID = {i = true}, HISTCMD = {i = true},
   SHELLOPTS = {ro = true}, BASHOPTS = {ro = true}}
 -- a dynamic variable's attributes, without reading it (RANDOM would move on)
-function X.dynattrs(S, n) if not dyn(S, n) or DYNA[n] then return nil end local r = {} for k, x in pairs(DYNATTR[n] or {}) do r[k] = x end if S.dynx and S.dynx[n] then r.x = true end return r end
+function X.dynattrs(S, n)
+  if not dyn(S, n) or DYNA[n] then return nil end
+  local r = {}
+  for k, x in pairs(DYNATTR[n] or {}) do r[k] = x end
+  if S.dynx and S.dynx[n] then r.x = true end
+  if S.rodyn and S.rodyn[n] then r.ro = true end
+  return r
+end
 function X.dynv(S, n) local f = dyn(S, n) if f and not DYNA[n] then return f(S) end end
 function X.dynrec(S, n)
   local f = dyn(S, n) if not f or DYNA[n] then return nil end
   local v = f(S) if v == nil then return nil end
-  local r = {v = v} for k, x in pairs(DYNATTR[n] or {}) do r[k] = x end
-  if S.dynx and S.dynx[n] then r.x = true end
+  local r = X.dynattrs(S, n)
+  r.v = v
   if n == "_" and S.inhunder then r.x = true end -- (exported while it is the one the shell inherited)
   return r
 end
@@ -270,7 +285,9 @@ function X.dynlisted(S)
   for n in pairs(DYN) do if not S.vars[n] and not (S.undyn and S.undyn[n]) then
     local a = DYNSHOW[n]
     -- (RANDOM and SECONDS once read or assigned: with that value, bash)
-    if n == "RANDOM" and S.rcur or n == "SECONDS" and S.seclast then o[n] = {i = true, v = tostring(n == "RANDOM" and S.rcur or S.seclast)}
+    if n == "RANDOM" and S.rcur or n == "SECONDS" and S.seclast then
+      o[n] = X.dynattrs(S, n)
+      o[n].v = tostring(n == "RANDOM" and S.rcur or S.seclast)
     elseif a then local r = {decl = true} for k, x in pairs(a) do r[k] = x end o[n] = r
     elseif not DYNA[n] then local r = X.dynrec(S, n) if r then o[n] = r end end end end
   for n in pairs(DYNA) do if not S.vars[n] and not (S.undyn and S.undyn[n]) and not (n == "PIPESTATUS" and S.nost) then
@@ -342,10 +359,14 @@ local function joinall(S, n, ix)
   return #vals > 0 and concat(vals, sep) or nil
 end
 function scalar(S, n)
-  local ix n, ix = deref(S, n)
+  local ix
+  local r = S.vars[n]
+  if r and r.n then
+    n, ix = deref(S, n)
+    r = S.vars[n]
+  end
   if ix == "@" or ix == "*" then return joinall(S, n, ix) end
   if ix then return X.elem(S, n, X.aindex(S, n, ix, true, true), true) end
-  local r = S.vars[n]
   if r then
     if r.a then return r.a[0] end
     if r.A then return r.A["0"] end
@@ -357,12 +378,18 @@ end
 X.scalar = scalar
 
 -- bare: written $1 or $! (not braced): an unset one is told so ($1: unbound variable)
-function X.sv(S, n, bare)
+function X.sv(S, n, bare, fields)
   -- (an unset variable a reference names is told by the reference's name, bash)
-  local ix local n0 = n n, ix = deref(S, n)
+  local n0 = n
+  local ix
+  local r = S.vars[n]
+  if r and r.n then
+    n, ix = deref(S, n)
+    if fields and ix == "@" then return (X.values(S, n)) end
+    r = S.vars[n]
+  end
   if ix == "@" or ix == "*" then local v = joinall(S, n, ix) if v ~= nil then return v end if S.opts.nounset then fatal(S, n .. "[" .. ix .. "]: unbound variable") end return "" end
   if ix then local v = X.elem(S, n, X.aindex(S, n, ix, true, true), true) if v ~= nil then return v end if S.opts.nounset then fatal(S, n0 .. ": unbound variable") end return "" end
-  local r = S.vars[n]
   if r then
     local v = r.v
     if v ~= nil then return v end
@@ -384,6 +411,10 @@ local function starsep(S)
   return R.ifs1(S, ifs)
 end
 function X.star(S) return concat(S.pos, starsep(S)) end
+function X.hdsyntax(S, line, msg)
+  vp.write(2, S.arg0 .. ": command substitution: line " .. line .. ": " .. msg .. "\n")
+  return nil, false
+end
 -- a here document's body, expanded. Its $* (any, and ${name[*]} with an operator) is joined as bash joins it
 -- when the document is done: where a list of $@ or ${name[@]} was expanded in it, before or after, by a space (by
 -- nothing when IFS is empty), else by IFS's first character. Each one stands as a mark till then (S.hdj: its two
@@ -414,7 +445,7 @@ end
 -- arithmetic ------------------------------------------------------------------------------
 local A = {}
 X.A = A
-local acache, zacache = {}, {}
+local bashcache, zacache = {}, {}
 -- (zsh: a floating point value as text: 17 digits, a point when there is none, Inf, NaN)
 local function zfloat(v)
   if math.type(v) ~= "float" then return tostring(v) end
@@ -430,202 +461,12 @@ local function aerr(S, expr, m, tokn)
   say(S, (gsub((gsub((S.errpfx or "") .. (gsub(expr, "^[ \t]+", "")) .. ": " .. m .. t, "\1", "'")), "\2", "")))
   error({k = "abort", n = 1, arith = true}, 0)
 end
--- tokens: numbers, names, operators
-local OPS = {"<<=", ">>=", "**", "++", "--", "<<", ">>", "<=", ">=", "==", "!=", "&&", "||", "+=", "-=", "*=", "/=", "%=", "&=", "^=", "|=",
-  "+", "-", "*", "/", "%", "<", ">", "&", "|", "^", "!", "~", "?", ":", "=", "(", ")", ",", "[", "]"}
--- (zf, zsh: a constant with a point or an exponent is floating point, 1.5 .5 1. 1e3)
-local function alex(s, zf)
-  local t, i, n = {}, 1, #s
-  while i <= n do
-    local c = sub(s, i, i)
-    local fm = zf and (match(s, "^%d*%.%d*[eE][-+]?%d+", i) or match(s, "^%d+[eE][-+]?%d+", i) or match(s, "^%d+%.%d*", i) or match(s, "^%.%d+", i))
-    if fm and not match(s, "^[%w_#@]", i + #fm) then t[#t + 1] = {k = "num", s = fm, at = i, f = true} i = i + #fm
-    elseif c == " " or c == "\t" or c == "\n" then i = i + 1 -- (a carriage return, vertical tab or form feed is none)
-    elseif c == "[" and t[#t] and t[#t].k == "name" and t[#t].at + #t[#t].s == i and (function()
-        -- a name's subscript: the text to the matching ], whatever it holds (an associative key: app.log)
-        local d, j = 0, i + 1
-        -- (an expansion's text, between \2 marks, is not looked into; nor single-quoted text in (( )), between \1 marks)
-        while j <= n do local cj = sub(s, j, j) if cj == "\2" or cj == "\1" then j = find(s, cj, j + 1, true) or n elseif cj == "[" then d = d + 1 elseif cj == "]" then if d == 0 then break end d = d - 1 end j = j + 1 end
-        if j > n then return false end
-        t[#t + 1] = {k = "op", s = "[", at = i} t[#t + 1] = {k = "ix", s = (gsub(sub(s, i + 1, j - 1), "^\2+$", "")), at = i + 1} t[#t + 1] = {k = "op", s = "]", at = j}
-        i = j + 1 return true end)() then
-    elseif match(c, "%d") then
-      local m = match(s, "^[%w@_#]+", i)
-      t[#t + 1] = {k = "num", s = m, at = i} i = i + #m
-    elseif match(c, "[%a_]") then
-      local m = match(s, "^[%w_]+", i)
-      t[#t + 1] = {k = "name", s = m, at = i} i = i + #m
-    else
-      local op
-      for _, o in ipairs(OPS) do if sub(s, i, i + #o - 1) == o then op = o break end end
-      if op == "++" or op == "--" then
-        local prev = t[#t]
-        if not ((prev and (prev.k == "name" or prev.s == "]")) or match(s, "^%s*[%a_]", i + 2)) then op = sub(op, 1, 1) end -- a[i]++
-      end
-      if not op then
-        -- where an operand belongs the character cannot start one; after an operand it is no operator
-        local prev = t[#t]
-        local after = prev and (prev.k ~= "op" or prev.s == "]" or ((prev.s == "++" or prev.s == "--") and t[#t - 1] and t[#t - 1].k == "name"))
-        return nil, sub(s, i), not after
-      end
-      t[#t + 1] = {k = "op", s = op, at = i} i = i + #op
-    end
-  end
-  return t
+local function zchar(s)
+  if s == "" then return 0 end
+  if X.mbcur() and utf8.len(s, 1, 1) then return utf8.codepoint(s) end
+  return byte(s)
 end
-local function number(S, expr, s, at)
-  -- (a constant's error names the expression up to that constant)
-  local ex = expr and (at and sub(expr, 1, at + #s - 1) or gsub(expr, "%s+$", "")) or s
-  local v
-  local b, d = match(s, "^(%d+)#(.+)$")
-  -- (a base is decimal: one with a leading 0 is read as octal, an 8 or 9 in it too great)
-  local ob = match(s, "^(0%d*)#")
-  if ob then aerr(S, ex, match(ob, "[89]") and "value too great for base" or "invalid number", s) end
-  if match(s, "^0[xX]%x*#") then aerr(S, ex, "invalid number", s) end
-  if b then
-    -- (the base as a 64-bit integer, wrapping as bash's does)
-    local bb = 0 for c in b:gmatch(".") do bb = bb * 10 + (byte(c) - 48) end b = bb
-    if b < 2 or b > 64 then aerr(S, ex, "invalid arithmetic base", s) end
-    v = 0
-    for i, c in d:gmatch("()(.)") do
-      local x
-      if c == "#" then aerr(S, ex, i == 1 and "invalid integer constant" or "invalid number", s) end
-      if match(c, "%d") then x = byte(c) - 48
-      elseif match(c, "%l") then x = byte(c) - 87
-      elseif match(c, "%u") then x = b <= 36 and byte(c) - 55 or byte(c) - 29
-      elseif c == "@" then x = 62 elseif c == "_" then x = 63 end
-      if not x or x >= b then aerr(S, ex, "value too great for base", s) end
-      v = v * b + x
-    end
-    return v
-  end
-  if match(s, "^0[xX]%x*$") then
-    v = 0 for c in sub(s, 3):gmatch(".") do v = v * 16 + tonumber(c, 16) end return v end
-  -- (zsh: a leading 0 is decimal, OCTAL_ZEROES being off)
-  if S and S.zsh and match(s, "^%d+$") then v = 0 for c in s:gmatch(".") do v = v * 10 + (byte(c) - 48) end return v end
-  if match(s, "^0[0-7]*$") then v = 0 for c in s:gmatch(".") do v = v * 8 + (byte(c) - 48) end return v end
-  if match(s, "^%d+#$") then local bb = 0 for c in sub(s, 1, -2):gmatch(".") do bb = bb * 10 + (byte(c) - 48) end
-    aerr(S, ex, (bb < 2 or bb > 64) and "invalid arithmetic base" or "invalid integer constant", s) end
-  if match(s, "^0") then aerr(S, ex, "value too great for base", s) end -- 08: octal
-  if match(s, "^%d+$") then v = 0 for c in s:gmatch(".") do v = v * 10 + (byte(c) - 48) end return v end
-  aerr(S, ex, match(s, "^%d") and "value too great for base" or "invalid number", s)
-end
--- parse to a tree: precedence climbing (brush arithmetic.rs order)
-local BIN = {
-  ["||"] = 1, ["&&"] = 2, ["|"] = 3, ["^"] = 4, ["&"] = 5, ["=="] = 6, ["!="] = 6,
-  ["<"] = 7, [">"] = 7, ["<="] = 7, [">="] = 7, ["<<"] = 8, [">>"] = 8, ["+"] = 9, ["-"] = 9,
-  ["*"] = 10, ["/"] = 10, ["%"] = 10, ["**"] = 11}
-local ASG = {["="] = true, ["+="] = "+", ["-="] = "-", ["*="] = "*", ["/="] = "/", ["%="] = "%", ["<<="] = "<<", [">>="] = ">>",
-  ["&="] = "&", ["^="] = "^", ["|="] = "|"}
-local function aparse(S, expr)
-  local t, bad, opnd = alex(expr, S.zsh)
-  if not t then aerr(S, expr, "arithmetic syntax error: " .. (opnd and "operand expected" or "invalid arithmetic operator"), bad) end
-  local p = 1
-  local function peek() return t[p] end
-  local function rest() local x = t[p] or t[p - 1] return x and sub(expr, x.at) or "" end
-  -- (a name with its subscript is one token, bash)
-  local function last() local k = p - 1 if t[k] and t[k].s == "]" and t[k - 1] and t[k - 1].k == "ix" and t[k - 3] and t[k - 3].k == "name" then k = k - 3 end
-    local x = t[k] return x and sub(expr, x.at) or "" end
-  local function want(o) local x = t[p] if not x or x.s ~= o then
-      if o == ":" then aerr(S, expr, "`:' expected for conditional expression", rest()) end
-      if o == ")" and (not x or x.s ~= "]") then aerr(S, expr, "missing `)'", rest()) end
-      if not x then aerr(S, expr, "arithmetic syntax error in expression", rest()) end
-      aerr(S, expr, "arithmetic syntax error in expression", rest()) end p = p + 1 end
-  local comma, assign, cond, unary
-  local function lvalue()
-    local x = t[p]
-    if x and x.k == "name" then
-      p = p + 1
-      if t[p] and t[p].s == "[" then
-        -- the index text as written (the lexer took it whole; blanks count, a[ ] is no empty subscript)
-        if not (t[p + 1] and t[p + 1].k == "ix") then
-          -- (a [ apart from the name is no subscript)
-          if t[p].at > x.at + #x.s then aerr(S, expr, "arithmetic syntax error: invalid arithmetic operator", sub(expr, t[p].at)) end
-          aerr(S, expr, "bad array subscript", sub(expr, x.at)) end
-        local ix = t[p + 1].s p = p + 3
-        return {k = "var", n = x.s, ix = ix}
-      end
-      return {k = "var", n = x.s}
-    end
-  end
-  function unary()
-    local x = t[p]
-    if not x then aerr(S, expr, "arithmetic syntax error: operand expected", rest()) end
-    if x.k == "op" then
-      if x.s == "++" or x.s == "--" then
-        p = p + 1
-        local l = lvalue()
-        if not l then aerr(S, expr, "arithmetic syntax error: operand expected", rest()) end
-        -- (++x++: what the second one would change is no variable)
-        if t[p] and (t[p].s == "++" or t[p].s == "--") then aerr(S, expr, t[p].s .. ": assignment requires lvalue", rest()) end
-        return {k = "pre", op = x.s, l = l}
-      end
-      if x.s == "+" or x.s == "-" or x.s == "!" or x.s == "~" then p = p + 1 return {k = "un", op = x.s, e = unary()} end
-      if x.s == "(" then p = p + 1 local e = comma() want(")") return e end
-      aerr(S, expr, "arithmetic syntax error: operand expected", rest())
-    end
-    if x.k == "num" then p = p + 1 return {k = "num", v = x.f and tonumber(x.s) + 0.0 or number(S, expr, x.s, x.at)} end
-    local l = lvalue()
-    local y = t[p]
-    if y and (y.s == "++" or y.s == "--") then p = p + 1 return {k = "post", op = y.s, l = l} end
-    return l
-  end
-  local function binary(minp)
-    local l = unary()
-    while true do
-      local x = t[p]
-      if not x or x.k ~= "op" then break end
-      local pr = BIN[x.s]
-      if not pr or pr < minp then break end
-      p = p + 1
-      local r
-      local r0 = t[p] and sub(expr, t[p].at) or ""
-      if x.s == "**" then r = binary(pr) else r = binary(pr + 1) end
-      local et = (x.s == "/" or x.s == "%") and r0 or x.s == "**" and (t[p] and sub(expr, t[p].at) or last()) or last()
-      if x.s == "&&" or x.s == "||" then l = {k = x.s, l = l, r = r} else l = {k = "bin", op = x.s, l = l, r = r, et = et} end
-    end
-    return l
-  end
-  function cond()
-    local c = binary(1)
-    local x = t[p]
-    if x and x.s == "?" then
-      p = p + 1
-      if t[p] and t[p].s == ":" then aerr(S, expr, "expression expected", rest()) end -- (a branch left empty)
-      local a = comma()
-      want(":")
-      if not t[p] then aerr(S, expr, "expression expected", rest()) end
-      local b = cond()
-      return {k = "?", c = c, a = a, b = b}
-    end
-    return c
-  end
-  function assign()
-    local save = p
-    local l = lvalue()
-    if l then
-      local x = t[p]
-      -- (a compound assignment's error names what follows the value, or else its last token)
-      if x and ASG[x.s] then p = p + 1 local r = assign() return {k = "asg", op = ASG[x.s], l = l, r = r, et = t[p] and sub(expr, t[p].at) or last()} end
-    end
-    p = save
-    local c = cond()
-    local x = t[p]
-    if x and ASG[x.s] then aerr(S, expr, "attempted assignment to non-variable", rest()) end
-    do return c end
-    return cond()
-  end
-  function comma()
-    local e = assign()
-    while t[p] and t[p].s == "," do p = p + 1 e = {k = ",", l = e, r = assign()} end
-    return e
-  end
-  if #t == 0 then return {k = "num", v = 0} end
-  local e = comma()
-  if t[p] and t[p].s == "[" then aerr(S, expr, "arithmetic syntax error: invalid arithmetic operator", rest()) end -- (h[a][b])
-  if t[p] then aerr(S, expr, "arithmetic syntax error in expression", rest()) end
-  return e
-end
+local aparse = R.need("bash_arith")(aerr, zchar, X)
 local function tdiv(S, expr, a, b, op, et)
   if b == 0 then aerr(S, expr, "division by 0", et) end
   if b == -1 then if op == "/" then return -a end return 0 end
@@ -651,8 +492,7 @@ local function binop(S, expr, op, a, b, et)
   elseif op == "/" or op == "%" then return tdiv(S, expr, a, b, op, et)
   elseif op == "**" then
     if b < 0 then aerr(S, expr, "exponent less than 0", et) end
-    -- (by squaring: the same wrapped product, in log b steps)
-    local r = 1 while b > 0 do if b & 1 == 1 then r = r * a end a = a * a b = b >> 1 end return r
+    return R.intpow(a, b)
   elseif op == "<<" then return a << (b & 63) elseif op == ">>" then local c = b & 63 local r = a >> c if a < 0 and c > 0 then r = r | ~(-1 >> c) end return r
   elseif op == "&" then return a & b elseif op == "|" then return a | b elseif op == "^" then return a ~ b
   elseif op == "==" then return a == b and 1 or 0 elseif op == "!=" then return a ~= b and 1 or 0
@@ -665,8 +505,13 @@ local aeval
 local BADK = {}
 local function lkey(S, l)
   if l.ix == "@" or l.ix == "*" then local r = S.vars[deref(S, l.n)] if not (r and r.A) then return BADK end end
-  return l.ix and X.aindex(S, l.n, l.ix, nil, (S.adepth or 0) > 0 or S.inlet) or nil end
-local function avar(S, l, expr, key)
+  if not l.ix then return end
+  if S.inlet and S.shopt.array_expand_once and (S.vars[deref(S, l.n)] or {}).A then
+    return l.ix
+  end
+  return X.aindex(S, l.n, l.ix, nil, (S.adepth or 0) > 0 or S.inlet)
+end
+local function avalue(S, l, expr, key)
   local v
   -- (a[]: bash says it is a bad subscript, twice, and goes on with 0)
   if l.ix == "" then for _ = 1, 2 do say(S, l.n .. "[]: bad array subscript") end return 0 end
@@ -684,8 +529,15 @@ local function avar(S, l, expr, key)
     local dn = deref(S, l.n) local dy = not rr and l.ix and DYNA[dn] and DYNA[dn](S)
     -- (FUNCNAME outside a function is not there)
     if dy and dn == "FUNCNAME" and type(dy) == "table" and next(dy) == nil then dy = nil end
-    if S.opts.nounset and not dy and not (rr and ((rr.a or rr.A) and not rr.decl or l.ix and rr.v ~= nil or rr == S.iself and not l.ix and not rr.a and not rr.A)) then fatal(S, tn .. ": unbound variable") end return 0 end
+    if S.opts.nounset and not dy and not (rr and ((rr.a or rr.A) and not rr.decl or l.ix and rr.v ~= nil or rr == S.iself and not l.ix and not rr.a and not rr.A)) then
+      if S.zsh and S.errpfx then aerr(S, tn, "parameter not set") end
+      fatal(S, tn .. ": unbound variable")
+    end
+    return 0
+  end
   if v == "" then return 0 end
+  -- (a plain decimal of up to 18 characters, the usual value: no other form to look for)
+  if #v <= 18 and find(v, "^%-?[1-9]%d*$") then return tointeger(tonumber(v)) end
   local i = tointeger(tonumber(v))
   if i and (match(v, "^[ \t\n]*%-?[1-9]%d?%d?%d?%d?%d?%d?%d?%d?%d?%d?%d?%d?%d?%d?%d?%d?%d?[ \t\n]*$") or match(v, "^[ \t\n]*%-?0[ \t\n]*$")) then return i end -- (18 digits at most: a longer one wraps as bash's) -- 010 is octal, 09 an error: through X.arith
   S.adepth = (S.adepth or 0) + 1
@@ -694,6 +546,11 @@ local function avar(S, l, expr, key)
   S.adepth = S.adepth - 1
   if not ok then error(r, 0) end
   return r
+end
+local function avar(S, l, expr, key)
+  local v = avalue(S, l, expr, key)
+  if S.zsh and X.Z.opt(S, "forcefloat") then return v + 0.0 end
+  return v
 end
 -- an error of the arithmetic in a subscript or in an integer variable's assignment ends more than the command line
 -- (bash): it is not caught by eval, source or a trap, but by the reader of the script (whose next line runs), and
@@ -743,6 +600,7 @@ function X.aindex(S, n, ix, raw, text, lit)
   -- (zsh: indexed arrays count from 1, unless KSH_ARRAYS)
   if S.zsh and not X.Z.opt(S, "ksharrays") then
     local i = toparith(S, ixtext(S, ix))
+    if i == 0 and S.errpfx then aerr(S, n, "assignment to invalid subscript range") end
     if i == 0 then say(S, n .. ": assignment to invalid subscript range") error({k = "exit", n = 1, err = true, zerr = true}, 0) end
     return tostring(i > 0 and i - 1 or i)
   end
@@ -759,7 +617,7 @@ function X.assignel(S, n, spell, key, append, v)
     if type(e) == "table" and e.badix and not had and tn and S.vars[tn] and S.vars[tn].v == nil and not S.vars[tn].a and not S.vars[tn].A then S.vars[tn] = nil end
     error(e, 0) end
 end
-local function aset(S, l, v, key)
+local function aset(S, l, v, key, plain)
   -- (an associative array's key that let expands to nothing: told, nothing assigned, the value goes on, bash)
   if l.ix and S.inlet then key = key or lkey(S, l) local r = S.vars[deref(S, l.n)]
     if key == "" and r and r.A then say(S, l.n .. "[" .. l.ix .. "]: bad array subscript") return end end
@@ -776,20 +634,24 @@ local function aset(S, l, v, key)
     -- (a reference whose target is no name: told, nothing assigned, the value goes on, bash)
     local ok, e = pcall(X.assign, S, l.n, nil, false, tostring(v))
     if not ok and not (type(e) == "table" and e.badnm) then error(e, 0) end
+  elseif S.zsh then
+    return X.zassignnumber(S, l.n, v, plain)
   else
-    -- (zsh: a variable first set here is typed by its value, an integer or a floating point one, typeset -F)
-    local new = S.zsh and S.vars[l.n] == nil and scalar(S, l.n) == nil
     X.assign(S, l.n, nil, false, zfloat(v))
-    local r = new and S.vars[l.n]
-    if r and r.v ~= nil then if math.type(v) == "float" then r.F = 10 r.v = X.attrval(S, r, r.v) else r.i = true end end
   end
   return v
 end
 function aeval(S, e, expr)
   local k = e.k
-  if k == "num" then return e.v end
   if k == "var" then return avar(S, e, expr) end
+  if k == "num" then
+    if S.zsh and X.Z.opt(S, "forcefloat") then return e.v + 0.0 end
+    return e.v
+  end
   if k == "bin" then return binop(S, expr, e.op, aeval(S, e.l, expr), aeval(S, e.r, expr), e.et) end
+  if k == "status" then return S.st or 0 end
+  if k == "zcall" then return X.zmathcall(S, e, aerr) end
+  if k == "char" then return zchar(scalar(S, e.s) or "") end
   if k == "un" then
     local v = aeval(S, e.e, expr)
     if e.op == "-" then return -v elseif e.op == "+" then return v elseif e.op == "!" then return v == 0 and 1 or 0 else return ~aint(v) end
@@ -802,7 +664,7 @@ function aeval(S, e, expr)
   if k == "asg" then
     if e.l.ix == "" then local v = aeval(S, e.r, expr) say(S, (S.errpfx or "") .. "`" .. e.l.n .. "[]': not a valid identifier") return v end -- (bash: told, not assigned; the value stays)
     -- (a plain = evaluates its right side before the subscript: a[i]=++i, bash)
-    if e.op == true then local v = aeval(S, e.r, expr) return aset(S, e.l, v, lkey(S, e.l)) end
+    if e.op == true then local v = aeval(S, e.r, expr) return aset(S, e.l, v, lkey(S, e.l), true) end
     local key = lkey(S, e.l)
     local old = avar(S, e.l, expr, key)
     local v = binop(S, expr, e.op, old, aeval(S, e.r, expr), e.et)
@@ -812,26 +674,36 @@ function aeval(S, e, expr)
   if k == "post" then local key = e.l.ix ~= "" and lkey(S, e.l) local v = avar(S, e.l, expr, key) aset(S, e.l, v + (e.op == "++" and 1 or -1), key) return v end
   error("internal: arith node " .. tostring(k), 0)
 end
--- where expr's top-level commas are (not inside parentheses, brackets or ? :)
-local function acommas(expr)
-  local o, d, q = {}, 0, 0
-  for i = 1, #expr do local c = sub(expr, i, i)
-    if c == "(" or c == "[" then d = d + 1 elseif c == ")" or c == "]" then d = d - 1
-    elseif c == "?" and d == 0 then q = q + 1 elseif c == ":" and d == 0 and q > 0 then q = q - 1
-    elseif c == "," and d == 0 and q == 0 then o[#o + 1] = i end
-  end
-  return o
+-- (bash: each tree's closure, rt/bash_acomp.lua)
+local acompile = R.need("bash_acomp")({aeval = aeval, avalue = avalue, binop = binop, aset = aset, aint = aint})
+local acomp = setmetatable({}, {__mode = "k"})
+-- (a tree kept for an expression under 200 bytes; bash's at most 4096 of them, then they start over)
+local nbash = 0
+local function keep(acache, expr, tree)
+  if #expr >= 200 then return end
+  if acache == bashcache then
+    if nbash >= 4096 then bashcache, nbash = {}, 0 end
+    nbash = nbash + 1
+    bashcache[expr] = tree
+  else acache[expr] = tree end
 end
 function X.arith(S, expr)
+  -- (bash: a plain decimal of up to 18 characters is its value)
+  if not S.zsh and #expr <= 18 and find(expr, "^%-?[1-9]%d*$") then return tointeger(tonumber(expr)) end
   -- (zsh's trees apart: its constants may be floating point)
-  local acache = S.zsh and zacache or acache
+  local acache = bashcache
+  if S.zsh then
+    local mode = (X.Z.opt(S, "cprecedences") and 1 or 0) + (X.Z.opt(S, "octalzeroes") and 2 or 0)
+    zacache[mode] = zacache[mode] or {}
+    acache = zacache[mode]
+  end
   local tree = acache[expr]
   if not tree and find(expr, ",", 1, true) then
     -- (bash evaluates while it parses: the comma operands before one that does not parse take effect first)
     local q = S.aquiet S.aquiet = true local ok, t = pcall(aparse, S, expr) S.aquiet = q
-    if ok then tree = t if #expr < 200 then acache[expr] = tree end
+    if ok then tree = t keep(acache, expr, tree)
     elseif type(t) == "table" and t.arith then
-      local cs = acommas(expr)
+      local cs = X.acommas(expr)
       for k = #cs, 1, -1 do local p = sub(expr, 1, cs[k] - 1)
         S.aquiet = true local ok2, t2 = pcall(aparse, S, p) S.aquiet = q
         if ok2 then aeval(S, t2, expr) break end
@@ -840,19 +712,26 @@ function X.arith(S, expr)
   end
   if not tree then
     tree = aparse(S, expr)
-    if #expr < 200 then acache[expr] = tree end
+    keep(acache, expr, tree)
   end
-  return aeval(S, tree, expr)
+  if S.zsh then return aeval(S, tree, expr) end
+  local f = acomp[tree]
+  if not f then f = acompile(tree) acomp[tree] = f end
+  return f(S, expr)
 end
 function X.arithx(S, fr)
-  local s = R.str(S, fr)
+  local s = type(fr) == "string" and fr or R.str(S, fr)
   -- (zsh: [#16] and [##16] before the expression give the output base)
   if S.zsh and X.zabase and find(s, "^%s*%[#") then return X.zabase(S, s) end
   return zfloat(X.arith(S, s))
 end
 -- (an expansion in a subscript shown with its brackets escaped, bash; a for clause without its leading blanks)
+local function arithdisp(t)
+  if find(t, "\2", 1, true) then t = gsub(t, "\2([^\2]*)\2", function(x) return (gsub(x, "[%[%]]", "\\%0")) end) end
+  return t
+end
 local function xa(S, s, clause) if S.opts.xtrace then local t = clause and gsub(s, "^%s+", "") or s
-    if find(t, "\2", 1, true) then t = gsub(t, "\2([^\2]*)\2", function(x) return (gsub(x, "[%[%]]", "\\%0")) end) end
+    t = arithdisp(t)
     X.xt(S, "(( " .. t .. " ))") end return s end
 -- arithmetic as a command ((( )), let, for (( ))): an error is reported under its name and the command fails (status 1)
 local AFAIL = {} X.AFAIL = AFAIL
@@ -860,15 +739,34 @@ function X.asoft(S, pfx, s)
   local p = S.errpfx S.errpfx = pfx
   local ok, v = pcall(X.arith, S, s)
   S.errpfx = p
+  if ok and S.zsh and S.zmath then S.zresult = v end
   if ok then return v end
   if type(v) == "table" and v.k == "abort" and (v.arith or v.ro) and not v.top then error(AFAIL, 0) end
   error(v, 0)
 end
-local function afail(S, ok, e) if ok then return e end if e == AFAIL then return X.kstatus(S, 1) end error(e, 0) end
-function X.arithcmd(S, f)
+local function afail(S, ok, e) if ok then return e end if e == AFAIL then return X.kstatus(S, S.zsh and 2 or 1) end error(e, 0) end
+function X.arithcmd(S, f, line, text)
+  S.line = line
+  if text and not S.trapping then S.bashcmd = text end
+  if text ~= false and S.dbg and X.debug(S) then return end
   -- (PIPESTATUS as the last pipeline left it while the expression is read, bash)
   return afail(S, pcall(function() local v = X.asoft(S, "((: ", xa(S, X.strict(S, function() return f(S) end))) return X.kstatus(S, v ~= 0 and 0 or 1) end))
 end
+-- (( s )) whose expression s is written without expansions (bash, not zsh): what arithcmd does, without its closures
+function X.arithlit(S, s, line, text)
+  S.line = line
+  if text and not S.trapping then S.bashcmd = text end
+  if text ~= false and S.dbg and X.debug(S) then return end
+  s = xa(S, s)
+  local p = S.errpfx S.errpfx = "((: "
+  local ok, v = pcall(X.arith, S, s)
+  S.errpfx = p
+  if ok then return X.kstatus(S, v ~= 0 and 0 or 1) end
+  if type(v) == "table" and v.k == "abort" and (v.arith or v.ro) and not v.top then return X.kstatus(S, 1) end
+  error(v, 0)
+end
+-- a part of a for (( )) header: its text as written, or a function that expands it
+local function apart(S, f) if type(f) == "string" then return f end return X.strict(S, function() return f(S) end) end
 -- (an error in the header's arithmetic: status 1, without the ERR trap or set -e, bash)
 local function aforfail(S, ok, e) if ok then return e end if e == AFAIL then S.pipestatus = nil S.st = 1 S.nost = nil return 1 end error(e, 0) end
 function X.afor(S, init, cond, step, body, dt)
@@ -876,18 +774,18 @@ function X.afor(S, init, cond, step, body, dt)
   return aforfail(S, pcall(function()
     if S.dbg and dt then X.debug(S, dt[1]) end
     -- (xtrace: a clause left out is traced as (( 1 )), bash)
-    if init then X.asoft(S, "((: ", xa(S, X.strict(S, function() return init(S) end), true)) elseif S.opts.xtrace then xa(S, "1", true) end
+    if init then X.asoft(S, "((: ", xa(S, apart(S, init), true)) elseif S.opts.xtrace then xa(S, "1", true) end
     local ran = false -- the body sees $? as it was before the loop; no pass at all leaves 0
     local bst -- (the loop's status: its body's last, not what a $( ) in the header left)
     while true do
       if S.dbg and dt then X.debug(S, dt[2]) end
-      if cond then local c = xa(S, X.strict(S, function() return cond(S) end), true) if X.asoft(S, "((: ", c) == 0 then break end elseif S.opts.xtrace then xa(S, "1", true) end
+      if cond then local c = xa(S, apart(S, cond), true) if X.asoft(S, "((: ", c) == 0 then break end elseif S.opts.xtrace then xa(S, "1", true) end
       ran = true
       if R.loop(S, body) then bst = nil break end
       bst = S.st
       S.line = line -- (the header's line again, after the body)
       if S.dbg and dt then X.debug(S, dt[3]) end
-      if step then X.asoft(S, "((: ", xa(S, X.strict(S, function() return step(S) end), true)) elseif S.opts.xtrace then xa(S, "1", true) end
+      if step then X.asoft(S, "((: ", xa(S, apart(S, step), true)) elseif S.opts.xtrace then xa(S, "1", true) end
     end
     if not ran then X.keepps0(S) S.st = 0 elseif bst then S.st = bst end
   end))
@@ -960,10 +858,11 @@ attrval = function(S, r, v, old)
     local sl = S.inlet S.inlet = true
     local ok, e = pcall(function() local x = X.arith(S, v ~= "" and v or "0") if old then x = X.arith(S, old ~= "" and old or "0") + x end return x + 0.0 end)
     S.inlet = sl if not ok then error(e, 0) end
+    if e ~= e or math.abs(e) == math.huge then return zfloat(e) end
     local d = r.F or r.E
     return format(r.F and "%." .. d .. "f" or "%." .. math.max(d - 1, 0) .. "e", e) end
   if old then v = old .. v end
-  return casefold(S, r, v)
+  return S.zsh and v or casefold(S, r, v)
 end
 -- a command's n+=v: the value as the variable's attributes make it (an integer's sum)
 function X.pfxapp(S, n, v) local r = S.vars[deref(S, n)] -- (set -u: an unset one appends to nothing, as x+=v does)
@@ -973,9 +872,14 @@ function X.pfxapp(S, n, v) local r = S.vars[deref(S, n)] -- (set -u: an unset on
 function X.rosay(S, n) say(S, n .. ": readonly variable") if S.opts.errexit then X.exitnow(S, 1, {err = true}) end end
 local function ronly(S, n) X.rosay(S, n) error({k = "abort", n = 1, ro = true}, 0) end
 -- readonly: set so, or one of bash's own readonly dynamic ones (SHELLOPTS) while not unset
-function X.isro(S, n) local r = S.vars[n] if r then return r.ro and true or false end return X.RODYN[n] and not (S.undyn and S.undyn[n]) and true or false end
+function X.isro(S, n)
+  local r = S.vars[n]
+  if r then return r.ro and true or false end
+  return (S.rodyn or X.RODYN)[n] and not (S.undyn and S.undyn[n]) and true or false
+end
 -- n=v, n[ix]=v, n+=v; ix: nil, text, or a function returning text
 function X.forset(S, n, v)
+  if S.zsh then X.Z.warnvar(S, n, "scalar") end
   local r = S.vars[n]
   -- (a reference takes each word as its target: a word that is no name, or a readonly reference, ends the loop with
   -- status 1, told, bash)
@@ -1040,8 +944,59 @@ local function reflevel(S, n)
   local tr = S.vars[t] if tr and tr.n then return end
   return t, k
 end
-local ZTIEDUP = {PATH = "path", CDPATH = "cdpath", MANPATH = "manpath"}
+-- the names X.assign does more for than set the value, which its fast path leaves to the rest of it
+local ASGSLOW = {RANDOM = true, SECONDS = true, BASH_SUBSHELL = true, BASH_ARGV0 = true, PATH = true, CDPATH = true,
+  MANPATH = true, BASH_XTRACEFD = true, OPTIND = true, POSIXLY_CORRECT = true, BASH_ALIASES = true, BASH_CMDS = true,
+  DIRSTACK = true, _ = true, LINENO = true, GLOBIGNORE = true, HISTTIMEFORMAT = true, argv = true, ["0"] = true}
+for k in pairs(IGNASG) do ASGSLOW[k] = true end
+local locales = R.need("bash_locale")
+for k in pairs(locales.categories) do ASGSLOW[k] = true end
+-- names already checked (isname), kept while there are not too many
+local NAMEOK, nnameok = {}, 0
+local function nameok(n)
+  local k = NAMEOK[n]
+  if k == nil then
+    k = isname(n)
+    if nnameok < 4096 then NAMEOK[n] = k nnameok = nnameok + 1 end
+  end
+  return k
+end
+-- a variable with at most a value, the export mark and the declared mark (which the value ends): no attribute,
+-- reference, array, pieces or temporary layer
+local function setplain(S, n, v)
+  local r = S.vars[n]
+  if not r or ASGSLOW[n] or not nameok(n) then return false end
+  for k in pairs(r) do
+    if k ~= "v" and k ~= "x" and k ~= "decl" then return false end
+  end
+  r.v = v
+  r.decl = nil
+  if S.opts.allexport then r.x = true end
+  return true
+end
+X.setplain = setplain
+-- n[ix]=v for an indexed array without attributes (keys a and x only): the steps X.assign takes for it below
+local function setelem(S, n, ix, v)
+  local r = S.vars[n]
+  if not r or not r.a or ASGSLOW[n] or not nameok(n) then return false end
+  for k in pairs(r) do
+    if k ~= "a" and k ~= "x" then return false end
+  end
+  local i = X.subint(S, ix)
+  local a = r.a
+  if i < 0 then
+    local k = akeys(a) local m = k[#k]
+    if not m or m + 1 + i < 0 then
+      say(S, (S.ixspell or n .. "[" .. ix .. "]") .. ": bad array subscript") error({k = "abort", n = 1, badix = true}, 0)
+    end
+    i = m + 1 + i
+  end
+  aput(a, i, attrval(S, r, v, nil)) local m = AMAX[a] if m and i > m then AMAX[a] = i end
+  return true
+end
 function X.assign(S, n, ix, append, v)
+  if ix == nil and not append and not S.zsh and setplain(S, n, v) then return end
+  if type(ix) == "string" and not append and not S.zsh and setelem(S, n, ix, v) then return end
   -- (zsh: 0=value, for the function or file running)
   -- (zsh: for 2 in ...; a positional parameter by its number)
   -- (2+=x appends to $2)
@@ -1056,7 +1011,10 @@ function X.assign(S, n, ix, append, v)
   if n == "argv" and S.zsh and not ix and not S.vars.argv then local o = append and table.move(S.pos, 1, #S.pos, 1, {}) or {} o[#o + 1] = type(v) == "table" and table.concat(v, " ") or v S.pos = o return end
   if n == "0" and S.zsh then S.zarg0 = {S.fstack and S.fstack[#S.fstack] or S, type(v) == "table" and table.concat(v, " ") or v} return end
   if type(ix) == "function" then ix = X.ixkey(S, n, ix(S)) end
-  if not isname(n) then say(S, "`" .. n .. "': not a valid identifier") return end
+  if not isname(n) and not (S.zsh and X.Z.name(n) == n) then
+    say(S, "`" .. n .. "': not a valid identifier")
+    return
+  end
   -- (an element through it: the target as the running function sees it, bash)
   local t, k if ix == nil then t, k = reflevel(S, n) end
   if t and not S.inref then S.inref = true local ok, e = pcall(X.atlevel, S, t, k, X.assign, S, n, ix, append, v) S.inref = nil if not ok then error(e, 0) end return e end
@@ -1078,7 +1036,7 @@ function X.assign(S, n, ix, append, v)
     if rix then ix = X.aindex(S, n, rix, true, true) end
   end
   local r = S.vars[n]
-  if r and r.ro or not r and X.RODYN[n] then ronly(S, n) end
+  if r and r.ro or not r and (S.rodyn or X.RODYN)[n] then ronly(S, n) end
   -- (one given for a command only: marked as assigned, R.exec)
   if r and r.tmp then r.tw = true end
   -- (bash: the shell keeps these; an assignment, to an element too, is lost)
@@ -1130,19 +1088,23 @@ function X.assign(S, n, ix, append, v)
   if not r then r = {} S.vars[n] = r if S.opts.allexport and ix == nil then r.x = true end end
   local d0 = r.decl r.decl = nil
   if ix == nil then
+    if r.zpeer and r.a and not append then
+      return X.setarr(S, n, false, function() return {v} end)
+    end
+    -- Native zsh also replaces an association on scalar +=.
+    if S.zsh and (r.A or r.a and not append) and not r.tied and not X.Z.opt(S, "ksharrays") then
+      r.a, r.A, r.K, append = nil, nil, nil, false
+    end
     if (r.a or r.A) and S.opts.allexport then r.x = true end
     if r.a then aput(r.a, 0, attrval(S, r, v, append and r.a[0] or nil)) return end
     if r.A then aput(r.A, "0", attrval(S, r, v, append and r.A["0"] or nil)) X.akey(r, "0") return end
     -- (+= on a plain scalar: its pieces kept and joined when it is read, lib/pure/vbuf.lua)
-    if not (append and not (r.i or r.F or r.E or r.lc or r.uc or r.cap or r.n) and VB.append(r, tostring(v))) then
+    if not (append and not (r.i or r.F or r.E or r.lc or r.uc or r.cap or r.n or r.zpeer) and VB.append(r, tostring(v))) then
       r.v = attrval(S, r, v, append and (r.v or "") or nil) end
     if S.opts.allexport then r.x = true end
     if n == "HISTTIMEFORMAT" then r.histassigned = true end
-    -- (zsh: PATH and the others tied to an array made unique lose their repeated entries)
-    if S.zsh and S.zuniq and ZTIEDUP[n] and S.zuniq[ZTIEDUP[n]] then
-      local seen, o = {}, {} for d in (r.v .. ":"):gmatch("([^:]*):") do if not seen[d] then seen[d] = true o[#o + 1] = d end end
-      if r.v ~= "" then r.v = concat(o, ":") end
-    end
+    if locales.categories[n] then locales.changed(S, n) end
+    if S.zsh and (r.zpeer or S.zuniq) then X.Z.syncscalar(S, n, r) end
     return
   end
   if r.A then
@@ -1163,6 +1125,7 @@ function X.assign(S, n, ix, append, v)
   r.decl = d0 local w = attrval(S, r, v, append and r.a[i] or nil) r.decl = nil
   aput(r.a, i, w) local m = AMAX[r.a] if m and i > m then AMAX[r.a] = i end
   if r.U then X.zuniq(r) end
+  if r.zpeer then X.Z.syncarray(S, n, r) end
 end
 -- the order bash lists an associative array in: its hash table's. 32-bit FNV-1 of the key over buckets that
 -- start at 1024 and grow fourfold before an insert finds twice as many entries as buckets (the lists reversed by
@@ -1290,12 +1253,19 @@ function X.setarr(S, n, append, f, kind)
         say(S, "['']=" .. X.quote(x[2]) .. ": bad array subscript") error({k = "abort", n = 1}, 0) end
       if type(x) == "table" then local old = x[3] and oldA[x[1]] or nil aput(r.A, x[1], attrval(S, r, x[2], old)) X.akey(r, x[1]) i = i + 1
       elseif type(e[1]) == "table" then
-        say(S, n .. ": " .. X.quote(x) .. ": must use subscript when assigning associative array")
+        say(S, n .. ": " .. (e.raw and e.raw[i] or X.quote(x)) .. ": must use subscript when assigning associative array")
         if S.script then error({k = "exit", n = 1, err = true}, 0) end error({k = "abort", n = 1, soft = true}, 0)
       else
         -- key value pairs (bash 5.1); an empty key is told and its pair left out, the rest assigned (bash)
         local v = e[i + 1]
-        if x == "" then say(S, "'': bad array subscript") if S.opts.errexit then X.exitnow(S, 1, {err = true, ee = true}) end else aput(r.A, x, attrval(S, r, v or "")) X.akey(r, x) end i = i + 2
+        if x == "" then
+          say(S, (e.raw and e.raw[i] or "''") .. ": bad array subscript")
+          if S.opts.errexit then X.exitnow(S, 1, {err = true, ee = true}) end
+        else
+          aput(r.A, x, attrval(S, r, v or ""))
+          X.akey(r, x)
+        end
+        i = i + 2
       end
     end
     return
@@ -1307,8 +1277,8 @@ function X.setarr(S, n, append, f, kind)
     if r.a then a = r.a else a = {} if r.v ~= nil then a[0] = r.v end end
   else a = {} end
   local nx = amax(a) + 1
-  -- (-i: each element's arithmetic sees the ones before it, in the array as it is being made, bash)
-  if r.i then r.a, r.v = a, nil end
+  -- Bash evaluates arithmetic subscripts against the elements already assigned, even without declare -i.
+  if not S.zsh or r.i then r.a, r.v = a, nil end
   for _, x in ipairs(e) do
     if type(x) == "table" then
       if x[1] == "" then say(S, "[]" .. (x[3] and "+=" or "=") .. x[2] .. ": bad array subscript") error({k = "abort", n = 1}, 0) end
@@ -1322,8 +1292,8 @@ function X.setarr(S, n, append, f, kind)
   end
   r.a, r.v = a, nil
   if r.U then X.zuniq(r) end
+  if r.zpeer then X.Z.syncarray(S, n, r) end
 end
--- a declaration builtin's name=( ): kept aside for the builtin, which sees a marker word
 -- xtrace -----------------------------------------------------------------------------------------
 local function pwname(uid)
   local f = uid and io.open("/etc/passwd") if not f then return nil end
@@ -1400,6 +1370,7 @@ end
 function X.ps4(S)
   local r = S.vars.PS4
   local ps = r and r.v or ""
+  if S.zsh then return R.need("zsh_prompt").expand(S, ps, false) end
   if find(ps, "[$`\\]") then -- (a prompt: its escapes decoded, then expanded; $? stays as it was)
     local ok, f = pcall(X.prompt, S, ps)
     S.opts.xtrace = true
@@ -1449,6 +1420,12 @@ function X.ixkey(S, n, ix)
   return ix
 end
 function X.tassign(S, n, ix, append, v, raw)
+  if S.zsh then X.Z.warnvar(S, n, "scalar", ix) end
+  -- A plain scalar write cannot raise a subscript error or need protected cleanup.
+  if ix == nil and not raw and not append and not S.zsh and not S.opts.xtrace and setplain(S, n, v) then
+    S.ixraw = nil
+    return
+  end
   -- Bash rejects literal @ or * here. In zsh an append can address the entire array.
   local w = raw or type(ix) == "string" and ix
   if (w == "@" or w == "*") and not (S.vars[deref(S, n)] or {}).A and not (S.zsh and append and not X.Z.opt(S, "ksharrays")) then
@@ -1492,6 +1469,7 @@ local function arrtext(e)
 end
 function X.listmember(S, t) say(S, t .. ": cannot assign list to array member") error({k = "abort", n = 1}, 0) end
 function X.tsetarr(S, n, append, f, raw)
+  if S.zsh then X.Z.warnvar(S, n, "array") end
   if S.opts.xtrace then
     -- (its text as written is traced before its words are expanded, bash)
     if raw then X.xt(S, raw) return X.setarr(S, n, append, f) end
@@ -1504,8 +1482,13 @@ end
 -- [[ ]] primaries: traced with their expanded operands
 local function cdisp(w) if w == "" then return "''" end return w end
 function X.ct1(S, ng, op, w) S.clast = nil if S.opts.xtrace then X.xt(S, "[[ " .. ng .. op .. " " .. cdisp(w) .. " ]]") end return w end
-function X.ct2(S, ng, op, l, r) S.clast = nil
-  if S.opts.xtrace then X.xt(S, "[[ " .. ng .. cdisp(l) .. " " .. op .. " " .. cdisp(r) .. " ]]") end
+function X.ct2(S, ng, op, l, r, marked)
+  S.clast = nil
+  if S.opts.xtrace then
+    local x, y = l, r
+    if marked then x, y = arithdisp(l), arithdisp(r) end
+    X.xt(S, "[[ " .. ng .. cdisp(x) .. " " .. op .. " " .. cdisp(y) .. " ]]")
+  end
   -- an arithmetic error in an operand makes this primary false; the rest of the expression goes on
   local ok, v = pcall(X.test2, S, op, l, r)
   if ok then return v end
@@ -1559,6 +1542,12 @@ function X.darr(S, n, append, f, args)
   if (bn == "declare" or bn == "typeset" or bn == "local" or bn == "readonly" or bn == "export") and not S.funcs[bn] and X.BB and X.BB[bn] then
     local a1 = {bn}
     for i = 2, #args do if match(args[i], "^[-+]") and args[i] ~= "-" and args[i] ~= "+" then a1[#a1 + 1] = args[i] end if args[i] == "--" then break end end
+    -- A tied declaration needs both names and the separator before assigning.
+    if S.zsh then
+      for i = 2, #a1 do
+        if match(a1[i], "^%-%a*T") then return mark end
+      end
+    end
     a1[#a1 + 1] = mark
     -- (one that makes a local, declare in a function without -g, sees no variable of a caller's or global)
     local glob = false for i = 2, #a1 - 1 do if match(a1[i], "^%-%a*g") then glob = true end end
@@ -1614,40 +1603,24 @@ local function mbmap(p, s)
   end
   return p, (gsub(s, CHP, m))
 end
-local egesc = R.need("bash_extglob")
--- [:word:] and [:ascii:] (bash's) as the library's; a class of no known name is an empty set (bash: [[:foo:]x] is
--- x), written as the reversed range ~-!, which matches nothing
-local CLASSES = {alnum = 1, alpha = 1, blank = 1, cntrl = 1, digit = 1, graph = 1, lower = 1, print = 1, punct = 1, space = 1, upper = 1, xdigit = 1}
-local function bashclass(p)
-  if not find(p, "[:", 1, true) then return p end
-  local o, i, n, inb = {}, 1, #p, false
-  while i <= n do local c = sub(p, i, i)
-    if c == "\\" then o[#o + 1] = sub(p, i, i + 1) i = i + 2
-    elseif not inb and c == "[" then inb = true o[#o + 1] = c i = i + 1
-      local d = sub(p, i, i) if d == "!" or d == "^" then o[#o + 1] = d i = i + 1 end
-      if sub(p, i, i) == "]" then o[#o + 1] = "]" i = i + 1 end
-    elseif inb and c == "[" and match(p, "^%[[:=.]", i) then
-      local k = sub(p, i + 1, i + 1) local e = find(p, k .. "]", i + 2, true)
-      if not e then o[#o + 1] = c i = i + 1 else
-        local t = sub(p, i, e + 1)
-        o[#o + 1] = t == "[:word:]" and "_[:alnum:]" or t == "[:ascii:]" and "\1-\127" or k == ":" and not CLASSES[sub(t, 3, -3)] and "~-!" or t i = e + 2 end
-    elseif inb and c == "]" then inb = false o[#o + 1] = c i = i + 1
-    else o[#o + 1] = c i = i + 1 end
-  end
-  return concat(o)
-end
+local ext = R.need("bash_extglob")
+local egesc, bashclass = ext.egesc, ext.bashclass
+-- (fnmatch's flags: 1 extended, 2 no case, 4 bytes; E last)
+local FNFLAGS = {} for k = 0, 7 do FNFLAGS[k] = (k & 1 ~= 0 and "e" or "") .. (k & 2 ~= 0 and "i" or "") .. (k & 4 ~= 0 and "c" or "") .. "E" end
 local function patmatch(S, p, s, always, cs, xf)
   if X.zrx and S.zsh and find(p, "[\1-\5]") then return X.zrx(S, p, s) end
   local sh = S.shopt or {}
   p = bashclass(p)
-  if always or sh.extglob then p = egesc(p) end
+  if S.dialect == "sh" then always = always or R.shext(S, p) end
+  if always or sh.extglob then p = egesc(p, S.dialect == "sh") end
   local mbon = X.ismb(S)
   -- (nocasematch beyond ASCII: both sides in the locale's lower case first; not with a [:class:], which takes the
   -- characters as they are, bash)
   if mbon and sh.nocasematch and not cs and (find(p, "[\128-\255]") or find(s, "[\128-\255]")) and X.casemod and not find(p, "[:", 1, true) then
     p, s = X.casemod(S, p, ",,", "?"), X.casemod(S, s, ",,", "?") end
   if mbon then p, s = mbmap(p, s) end
-  local r, e = vp.fnmatch(p, s, ((always or sh.extglob) and "e" or "") .. (sh.nocasematch and not cs and "i" or "") .. (mbon and "" or "c") .. (xf or "") .. "E")
+  local fl = FNFLAGS[((always or sh.extglob) and 1 or 0) + ((sh.nocasematch and not cs) and 2 or 0) + (mbon and 0 or 4)]
+  local r, e = vp.fnmatch(p, s, xf and sub(fl, 1, -2) .. xf .. "E" or fl)
   -- (a pattern nested too deeply or too costly for the matcher: an error of the command, never a quiet no match)
   if r == nil then abort(S, e, 2) end
   return r
@@ -1665,7 +1638,16 @@ local function mbclass(n) local c = MBC[n] if c == nil then
     if vp.codeset then local cs = vp.codeset(n) if cs == nil then c = "none" else c = cs:upper() == "UTF-8" end else c = find(n:lower(), "utf%-?8") ~= nil end
     MBC[n] = c end
   return c end
-local function mb(S) local n = X.ctypename(S) if n == nil then return MB0 end
+local function mb(S, localeonly)
+  if S.dialect == "sh" and S.opts.utf8 ~= nil then return S.opts.utf8 end
+  local n = X.ctypename(S, localeonly)
+  -- sh honors an explicit codeset even when the host does not install that locale.
+  if S.dialect == "sh" then
+    if not n then return false end
+    local encoding = n:match("%.([^@]+)")
+    if encoding then return encoding:lower():match("^utf%-?8$") ~= nil end
+  end
+  if n == nil then return MB0 end
   local c = mbclass(n)
   if c == "none" then if S.lastmb == nil then return MB0 end return S.lastmb end
   S.lastmb = c
@@ -1719,113 +1701,7 @@ function X.slice(S, s, off, getlen)
 end
 local function chars(S, s) if mb(S) then return mbchars(s) end local o = {} for c in s:gmatch(".") do o[#o + 1] = c end return o end
 X.chars = chars
--- the places a value may be cut: between characters (in a multibyte locale a character is a UTF-8 sequence; a byte
--- that starts none is one by itself)
-local function cuts(S, v)
-  local o = {0}
-  if not (mb(S) and find(v, "[\128-\255]")) then for i = 1, #v do o[#o + 1] = i end return o end
-  local i = 1
-  while i <= #v do
-    local m = match(v, "^[\194-\244][\128-\191]*", i)
-    local n = m and #m or 1
-    if m and (n < 2 or not utf8.len(sub(v, i, i + n - 1))) then n = 1 end
-    i = i + n o[#o + 1] = i - 1
-  end
-  return o
-end
--- a pattern that is plain text: the text (its \ escapes undone), else nil. Not with a byte beyond ASCII, nocasematch,
--- an extglob group, or a locale other than UTF-8 or C (the second byte of a character can be ASCII there)
-local function litpat(S, p)
-  local bare = find(p, "\\", 1, true) and gsub(p, "\\.", "") or p
-  if find(bare, "[%*%?%[]") or find(p, "[\128-\255]") then return nil end
-  local sh = S.shopt
-  if sh and (sh.nocasematch or sh.extglob and find(bare, "[@!+]%(")) then return nil end
-  local l = X.ctypename(S)
-  if l and l ~= "C" and l ~= "POSIX" and not find(string.upper(l), "UTF%-?8") then return nil end
-  if bare == p then return p end
-  return (gsub(p, "\\(.)", "%1"))
-end
-local function trim(S, v, op, p)
-  local lit = litpat(S, p)
-  if lit then
-    if op == "#" or op == "##" then if sub(v, 1, #lit) == lit then return sub(v, #lit + 1) end return v end
-    if lit ~= "" and sub(v, -#lit) == lit then return sub(v, 1, #v - #lit) end return v
-  end
-  local c = cuts(S, v)
-  if op == "#" then for k = 1, #c do local i = c[k] if patmatch(S, p, sub(v, 1, i), nil, true) then return sub(v, i + 1) end end
-  elseif op == "##" then for k = #c, 1, -1 do local i = c[k] if patmatch(S, p, sub(v, 1, i), nil, true) then return sub(v, i + 1) end end
-  elseif op == "%" then for k = #c, 1, -1 do local i = c[k] if patmatch(S, p, sub(v, i + 1), nil, true) then return sub(v, 1, i) end end
-  elseif op == "%%" then for k = 1, #c do local i = c[k] if patmatch(S, p, sub(v, i + 1), nil, true) then return sub(v, 1, i) end end end
-  return v
-end
-X.trim = trim
-local function replace(S, v, op, p, rep)
-  rep = rep or ""
-  -- & in the replacement stands for the match (patsub_replacement); \& and \\ (quoted text, R.rep) for themselves
-  local on = not (S.shopt and S.shopt.patsub_replacement == false)
-  local plain = not on or not find(rep, "[\\&]") -- (off: R.rep left it as it is)
-  local function r1(m)
-    if plain then return rep end
-    local o, i = {}, 1
-    while i <= #rep do local c = sub(rep, i, i)
-      local d = sub(rep, i + 1, i + 1)
-      if c == "\\" and (d == "&" or d == "\\") then o[#o + 1] = d i = i + 2
-      elseif c == "&" and on then o[#o + 1] = m i = i + 1
-      else o[#o + 1] = c i = i + 1 end end
-    return concat(o)
-  end
-  if p == "" then
-    if op == "/#" then return r1("") .. v elseif op == "/%" then return v .. r1("") end
-    return v
-  end
-  -- A single ASCII digit range has the same spelling in Lua and Bash.
-  -- Pass a function so that replacement text keeps Bash's quoting rules.
-  if (op == "/" or op == "//") and match(p, "^%[[0-9]%-[0-9]%]$") then
-    return (gsub(v, p, r1, op == "/" and 1 or nil))
-  end
-  -- (in a multibyte locale a match starts and ends between characters)
-  local cut
-  if X.ismb(S) and find(v, "[\128-\255]") then cut = {[0] = true} local e = 0 for _, pc in ipairs(X.mbpieces(v)) do e = e + #pc[1] cut[e] = true end end
-  local function at(j) return not cut or cut[j] end
-  if op == "/#" then for j = #v, 0, -1 do if at(j) and patmatch(S, p, sub(v, 1, j)) then return r1(sub(v, 1, j)) .. sub(v, j + 1) end end return v end
-  if op == "/%" then for j = 1, #v + 1 do if at(j - 1) and patmatch(S, p, sub(v, j)) then return sub(v, 1, j - 1) .. r1(sub(v, j)) end end return v end
-  local lit = (op == "/" or op == "//") and litpat(S, p)
-  if lit and lit ~= "" then local o, i = {}, 1
-    while true do local a, b = find(v, lit, i, true)
-      if not a then break end
-      o[#o + 1] = sub(v, i, a - 1) o[#o + 1] = r1(lit) i = b + 1
-      if op == "/" then break end end
-    if i == 1 then return v end
-    o[#o + 1] = sub(v, i) return concat(o) end
-  local o, i = {}, 1
-  local n = #v
-  local empty = patmatch(S, p, "") -- (a pattern that matches nothing (?(z)): replaced before each character with no longer match)
-  -- (an empty value: bash replaces it only for a pattern of stars or one *(...) group)
-  if n == 0 then return empty and (match(p, "^%*+$") or match(p, "^%*%b()$")) and r1("") or v end
-  local mbon = X.ismb(S)
-  -- Without a star or extended group, each pattern byte consumes at most
-  -- one byte of single-byte input. Avoid trying every remaining suffix.
-  local bounded = not cut and not S.zsh and not find(p, "[*(]")
-  while i <= n do
-    local hit
-    local last = bounded and math.min(n, i + #p - 1) or n
-    for j = last, i, -1 do
-      if at(j) and patmatch(S, p, sub(v, i, j)) then
-        hit = j
-        break
-      end
-    end
-    if hit then
-      o[#o + 1] = r1(sub(v, i, hit))
-      i = hit + 1
-      if op ~= "//" then o[#o + 1] = sub(v, i) return concat(o) end
-    else
-      if empty then o[#o + 1] = r1("") if op ~= "//" then o[#o + 1] = sub(v, i) return concat(o) end end
-      local c = mbon and R.chat(true, v, i) or sub(v, i, i) o[#o + 1] = c i = i + #c end
-  end
-  return concat(o)
-end
-X.replace = replace
+local trim, replace = R.need("bash_trim")(X, mb, patmatch)
 -- the locale for collation (ranges, [[ < ]]): LC_ALL, LC_COLLATE, LANG as the script has them now
 function X.collname(S)
   local V = S.vars
@@ -1834,8 +1710,8 @@ function X.collname(S)
   r = V.LANG if r and r.v and r.v ~= "" then return r.v end
   return nil
 end
--- the locale for character classes and case: LC_ALL, LC_CTYPE, LANG as the script has them now
-function X.ctypename(S)
+function X.ctypename(S, localeonly)
+  if not localeonly and S.zsh and S.zo and S.zo.multibyte == false then return "C" end
   local V = S.vars
   local r = V.LC_ALL if r and r.v and r.v ~= "" then return r.v end
   r = V.LC_CTYPE if r and r.v and r.v ~= "" then return r.v end
@@ -1856,6 +1732,7 @@ casemod = function(S, v, op, p)
   end
   return concat(cs)
 end
+R.need("bash_pestr")(X, {scalar = scalar, trim = trim, replace = replace, casemod = casemod, usub = usub, utf8len = utf8len})
 -- does s need $'...': a control character, or bytes that are no UTF-8 character
 local function mbcur() local S = R.cur return not S or not S.bash or X.ismb(S) end
 X.mbcur = mbcur
@@ -1911,37 +1788,19 @@ function X.quote(s)
   end
   return "'" .. gsub(s, "'", "'\\''") .. "'"
 end
+local lvalue = R.need("bash_lvname")
+X.lvname = lvalue.valid
+X.keyfields = lvalue.fields
 -- printf %q: backslashes before what the shell would read specially
-function X.lvname(s)
-  local n = match(s, "^[%a_][%w_]*")
-  if not n then return false end
-  if #n == #s then return true end
-  if sub(s, #n + 1, #n + 1) ~= "[" then return false end
-  local i, d = #n + 2, 1
-  while i <= #s do
-    local c = sub(s, i, i)
-    if c == "\\" then i = i + 1
-    elseif c == "'" then local e = find(s, "'", i + 1, true) if not e then return false end i = e
-    elseif c == '"' then local j = i + 1 while j <= #s and sub(s, j, j) ~= '"' do if sub(s, j, j) == "\\" then j = j + 1 end j = j + 1 end if j > #s then return false end i = j
-    elseif c == "$" and sub(s, i + 1, i + 1) == "(" then local pd, j = 0, i + 1
-      while j <= #s do local cj = sub(s, j, j) if cj == "(" then pd = pd + 1 elseif cj == ")" then pd = pd - 1 if pd == 0 then break end end j = j + 1 end
-      if j > #s then return false end i = j
-    elseif c == "[" then d = d + 1
-    elseif c == "]" then d = d - 1 if d == 0 then return i == #s and i > #n + 2 end end
-    i = i + 1
-  end
-  return false
-end
 function X.bquote(s)
   if s == "" then return "''" end
   if X.needc(s) then return X.quote(s) end
-  local o = {}
-  for i = 1, #s do
-    local c = sub(s, i, i)
-    if find(c, "[ \t\"'\\|&;()<>!{}*%[%]?%^$`,]") or (c == "~" and (i == 1 or find(sub(s, i - 1, i - 1), "[=:]"))) or (c == "#" and i == 1) or (c == "=" and false) then o[#o + 1] = "\\" .. c
-    else o[#o + 1] = c end
-  end
-  return concat(o)
+  -- Escape shell punctuation in one pass. A leading # and the positions
+  -- where Bash expands a tilde depend on context, so quote those separately.
+  s = gsub(s, "[ \t\"'\\|&;()<>!{}*%[%]?%^$`,]", "\\%0")
+  if find(s, "~", 1, true) then s = gsub(s, "([=:])~", "%1\\~") end
+  if find(s, "^[#~]") then return "\\" .. s end
+  return s
 end
 -- the echo -e / printf %b escapes; returns text and whether \c was met
 function X.escapes(t, isb)
@@ -2144,6 +2003,26 @@ pe0 = function(S, n, op, flags, idx, w, w2)
     if k == "" and (S.vars[deref(S, n)] or {}).A then say(S, n .. ": bad array subscript") end -- (an empty key: told, and empty)
   elseif refname then v = refname
   else v = scalar(S, n) end
+  -- A set scalar needs no list handling or unset checks. Read it before
+  -- expanding the pattern, even if the pattern changes the same variable.
+  if not isarr and v ~= nil then
+    if op == "sub" and type(w) == "number" and type(w2) == "number" then
+      return {{tag, usub(S, v, w + 1, w + w2)}}
+    end
+    if op == "len" then return {{tag, tostring(utf8len(S, v))}} end
+    if op == "#" or op == "##" or op == "%" or op == "%%" then
+      if v == "" then return {{tag, ""}} end
+      return {{tag, trim(S, v, op, w(S))}}
+    end
+    if (op == "^^" or op == ",,") and not w then
+      return {{tag, casemod(S, v, op)}}
+    end
+    if op == "//" then
+      local p = w(S)
+      local rep = w2 and w2(S) or ""
+      return {{tag, replace(S, v, op, p, rep)}}
+    end
+  end
   local function unset() if isarr then return #vals == 0 end return v == nil end
   local function null()
     if isarr then
@@ -2164,7 +2043,15 @@ pe0 = function(S, n, op, flags, idx, w, w2)
     fatal(S, (indname or idx and n .. "[" .. ix .. "]" or n) .. ": unbound variable") end end
   if op == nil then nounset() return value() end
   -- a quoted ${x-word} is one field even when word expands to nothing
-  local function alt() local r = w(S) if q then table.insert(r, 1, {3, ""}) end return r end
+  local function alt()
+    local r = w(S)
+    if q then
+      table.insert(r, 1, {3, ""})
+    elseif not S.zsh and scalar(S, "IFS") ~= "" then
+      R.join_alt_lists(r)
+    end
+    return r
+  end
   if op == "-" then if null() then return alt() end return value() end
   -- (name[@] with no elements, quoted: no word, as "$@" with none, whatever is next to it, bash)
   -- (one with elements, all null: an empty word that stays next to a "$@" with none, bash)
@@ -2304,13 +2191,18 @@ pe0 = function(S, n, op, flags, idx, w, w2)
     S.errpfx = (ep or "") .. ((isarr and n ~= "@" and n ~= "*") and n .. (star and "[*]" or "[@]")
       or idx and n .. "[" .. tostring(idx) .. "]" or n) .. ": "
     local pfx = S.errpfx
-    local ok, off = pcall(function() return X.arith(S, w(S)) end)
+    local ok, off = true, w
+    if type(w) ~= "number" then
+      ok, off = pcall(function() return X.arith(S, w(S)) end)
+    end
     S.errpfx = ep
     if not ok then if type(off) == "table" and off.k == "abort" then off.soft = true end error(off, 0) end -- (posix mode too: the command fails, the shell goes on)
     -- the length: evaluated only once the offset is found in range (bash)
     -- (a length below 0 is told by its text, bash)
     local len, lentext
-    local function getlen() if not w2 then return nil end S.errpfx = pfx
+    local function getlen()
+      if not w2 or type(w2) == "number" then return w2 end
+      S.errpfx = pfx
       local ok2, l = pcall(function()
         local expr, raw = w2(S)
         lentext = raw or expr
@@ -2407,7 +2299,8 @@ function X.test1(S, op, a, textix)
   if op == "-k" then local s = st(a) return s ~= nil and s.mode & 512 ~= 0 end
   if op == "-O" then local s = st(a) return s ~= nil and s.own end -- owned by the effective user
   if op == "-G" then local s = st(a) return s ~= nil and s.grp end -- and group
-  if op == "-N" then local s = st(a) return s ~= nil and s.atime < s.mtime end -- modified since last read
+  -- modified since last read; zsh: read no later than modified
+  if op == "-N" then local s = st(a) return s ~= nil and (s.atime < s.mtime or S.zsh and s.atime == s.mtime) end
   error({k = "cond2", m = op .. ": unary operator expected"}, 0)
 end
 -- an operand of [[ -eq ]]: arithmetic; an error is reported under [[ and the test is false
@@ -2436,6 +2329,7 @@ function X.test2(S, op, a, b)
   elseif op == "-gt" then return anum(S, a) > anum(S, b) elseif op == "-ge" then return anum(S, a) >= anum(S, b) end
   if op == "-nt" or op == "-ot" then
     local x, y = st(a), st(b)
+    if S.zsh and (not x or not y) then return false end
     if op == "-nt" then return x ~= nil and (y == nil or x.mtime > y.mtime) end
     return y ~= nil and (x == nil or x.mtime < y.mtime)
   end
@@ -2445,12 +2339,14 @@ end
 function X.match(S, s, p) return patmatch(S, p, s) end
 function X.regex(S, s, re)
   -- (bytes unless the script's locale is a multibyte one, as its LC_ALL / LC_CTYPE / LANG are now)
-  local m, e = vp.regex(re, s, S.shopt and S.shopt.nocasematch, X.ismb(S) and "" or "c", X.ctypename(S), X.collname(S))
+  local m, e = R.need("bash_regex")(S, s, re)
   if m == nil then local msg = "invalid regular expression `" .. re .. "': " .. tostring(e)
     if S.incond then say(S, "[[: " .. msg) S.clast = 2 return false end
     error({k = "cond2", m = msg, cmd = true}, 0) end
   -- (zsh: $MATCH, and $match with the groups; $MBEGIN, $MEND, $mbegin, $mend where they are, in characters)
-  if S.zsh then
+  if S.zsh and X.Z.opt(S, "bashrematch") then
+    if not m then return false end
+  elseif S.zsh then
     if m then S.vars.MATCH = {v = m[0] or ""} local a = {} for i = 1, #m do a[i - 1] = m[i] or "" end S.vars.match = {a = a}
       local mb = X.ismb(S)
       local function ch(k) if k < 0 or not mb then return tostring(k) end local _, c = gsub(sub(s, 1, k), "[^\128-\191]", "") return tostring(c) end
@@ -2479,102 +2375,8 @@ function X.kstatus(S, n)
   S.pipestatus = nil
   return r
 end
-local kstatus = X.kstatus
-function X.condcmd(S, f, sl)
-  local ic = S.incond S.incond = true
-  local ok, r = pcall(f, S)
-  -- (its operands read at the line it ends on; what it then says, and its ERR trap, at the line it starts on)
-  if sl then S.line = sl end
-  -- (PIPESTATUS as the last pipeline left it while the operands are read, bash)
-  if ok then X.jumpnow(S) else S.pendjump = nil end
-  S.incond = ic
-  if ok and not r and S.clast == 2 then S.clast = nil return kstatus(S, 2) end
-  S.clast = nil
-  if not ok then
-    if type(r) == "table" and r.k == "cond2" then if r.m then say(S, (r.cmd and "[[: " or "") .. r.m) end return kstatus(S, 2) end
-    if type(r) == "table" and r.k == "cond1" then return kstatus(S, 1) end
-    S.pipestatus = nil
-    error(r, 0)
-  end
-  return kstatus(S, r and 0 or 1)
-end
-
 -- commands ---------------------------------------------------------------------------------------
--- {name}> redirections: a free descriptor from 10, its number assigned to name
--- the value of {var} or {arr[sub]}
-function X.fdvar(S, n)
-  local b, sb = match(n, "^([%a_][%w_]*)%[(.*)%]$")
-  if b then return X.elem(S, b, X.aindex(S, b, sb, nil, true)) end
-  return scalar(S, n)
-end
-local function fdvars0(S, rd)
-  local any
-  for i = 1, #rd do local f = rd[i][1] if type(f) == "string" or rd[i][2] == ">&>" or rd[i][2] == ">&?" then any = true break end end
-  if not any then return rd end
-  local o, taken = {}, nil
-  for i = 1, #rd do
-    local r = rd[i]
-    if r[2] == ">&?" then
-      local t, e = r[3] if type(t) == "function" then o[#o + 1] = {1, ">&?", t, r[4]} goto nx end -- (expanded in turn, see redir1)
-      if t == nil then o[#o + 1] = {1, ">", function() return nil, e end} -- refused: redir1 reports it
-      elseif match(t, "^%s*%d+%s*$") or match(t, "^%d+%-$") or t == "-" or t == "" then o[#o + 1] = {1, ">&", t, r[4]} -- (a number, blanks around it allowed; none: a bad descriptor)
-      else o[#o + 1] = {1, ">", t} o[#o + 1] = {2, ">&", "1"} end
-    elseif r[2] == ">&>" then
-      o[#o + 1] = {1, ">", r[3]} o[#o + 1] = {2, ">&", "1"}
-    elseif type(r[1]) == "string" then
-      local n = match(r[1], "^{(.*)}$")
-      -- (its word is expanded in its turn, after the redirections before it: a {var} one of them set too, bash; an
-      -- ambiguous one is told by the variable's name)
-      local t = r[3] if type(t) == "function" then
-        local f = t t = function(S1) local v, m = f(S1) if v == nil then m = (m and match(m, ": ambiguous redirect$")) and n .. ": ambiguous redirect" or m end return v, m end end
-      -- its descriptor in its turn too (redir1 asks once the word is expanded): a close takes the one the variable holds
-      -- then; else one free then, not given to an earlier {var} or named by a redirection of this command (bash)
-      local alloc
-      local function fdof(S1, tv, r1)
-        if (r[2] == ">&" or r[2] == "<&") and tv == "-" then
-          local fd = tointeger(tonumber(match(X.fdvar(S1, n) or "", "^%s*%+?(%d+)%s*$") or ""))
-          if not fd then return nil, n .. ": ambiguous redirect" end
-          return fd
-        end
-        if not taken then taken = {} for _, x in ipairs(rd) do if type(x[1]) == "number" then taken[x[1]] = true end end end
-        local fd
-        for k = 10, 500 do if not taken[k] and not vp.dup2(k, k) then fd = k break end end
-        if not fd then abort(S1, "cannot allocate a descriptor", 1) end
-        taken[fd] = true alloc = fd r1.keep = true
-        return fd
-      end
-      do
-        local function after()
-          if not alloc then return end
-          local fd = alloc
-          local b, sb = match(n, "^([%a_][%w_]*)%[(.*)%]$")
-          local l = S.fdvtmp
-          if l then local c = S.vars[b or n] local cp if c then cp = X.reccopy(c) end
-            l[#l + 1] = {fd = fd, n = b or n, c = c, cp = cp} end
-          -- (a variable it cannot be assigned to: the descriptor is closed again and the redirection fails, bash)
-          -- (an associative array's key that expands to nothing is a bad subscript, bash)
-          local ok, e = pcall(function() if b then local ix = X.aindex(S, b, sb, nil, true)
-            if ix == "" and sb ~= "" and S.vars[deref(S, b)] and S.vars[deref(S, b)].A then say(S, n .. ": bad array subscript") error({k = "abort", n = 1}, 0) end
-            X.assign(S, b, ix, false, tostring(fd)) else X.assign(S, n, nil, false, tostring(fd)) end end)
-          if not ok then
-            if type(e) == "table" and e.k == "abort" then vp.close(fd) if l then l[#l] = nil end return false, n .. ": cannot assign fd to variable" end
-            error(e, 0)
-          end
-          S.keepfd = S.keepfd or {} S.keepfd[fd] = true
-        end
-        o[#o + 1] = {fdof, r[2], t, r[4], after = after, vn = n}
-      end
-    else o[#o + 1] = r end
-    ::nx::
-  end
-  return o
-end
-local function fdvars(S, rd)
-  local ok, r = pcall(fdvars0, S, rd)
-  if not ok then if type(r) == "table" then r.inrd = true end error(r, 0) end -- (expanding a redirection's word: see R.redirs)
-  return r
-end
-X.fdvars = fdvars
+local fdvars = R.need("bash_fdvars")(X)
 -- a command's {var} descriptors that are its own alone: closed once it is done; unless keepvar their variables are as
 -- before too. (bash makes them in the child it forks for the command: a subshell, an external command, none at all;
 -- varredir_close closes any but exec's)
@@ -2641,60 +2443,7 @@ local function psubclose(S, L)
   while ps[i] do if ps[i].lev >= L then vp.close(ps[i].fd) table.remove(ps, i) else i = i + 1 end end
 end
 X.psubclose = psubclose
-function X.simple(S, argv, assigns, rd, line, neg)
-  local L = S.clev or 0
-  S.clev = L + 1
-  local bang0 = S.bang
-  local ok, e = pcall(X.simple1, S, argv, assigns, rd, line, neg)
-  S.clev = L
-  -- (a command bash forks for makes its redirections in that child: a process substitution there is no $!)
-  if rd and S.bang ~= bang0 and (#argv == 0 or forks(S, argv, true)) then S.bang = bang0 end
-  if S.psubs then psubclose(S, L) end
-  if not ok and rdcontained(e) and (#argv == 0 or forks(S, argv, true)) then S.xtdone = nil return R.status(S, #argv > 0 and e.fatal and e.n or 1) end
-  if not ok then error(e, 0) end
-  return e
-end
-function X.simple1(S, argv, assigns, rd, line, neg)
-  local one = S.oneshot S.oneshot = nil -- for R.exec only: not for what expanding this command runs
-  S.darr = S.darr
-  local fvtemp
-  if rd then
-    -- (with no words, a {var} redirection leaves status 0, not a substitution's: fdv, bash)
-    local fv if #argv == 0 then for i = 1, #rd do if type(rd[i][1]) == "string" then fv = true end end end
-    if hasfv(rd) then
-      if #argv == 0 or forks(S, argv, true) then fvtemp = 1 elseif S.shopt.varredir_close and argv[1] ~= "exec" then fvtemp = 2 end end
-    rd = fdvars(S, rd) -- ({var} descriptors in their turn: see X.with1)
-    if fv then rd = table.move(rd, 1, #rd, 1, {}) rd.fdv = true end
-  end
-  local last = argv[#argv]
-  -- (a declaration's array value: its name, bash)
-  if last and find(last, "\0", 1, true) then last = match(last, "^([%a_][%w_]*)%+?=%zarr%d+$") or last end
-  if X.tracef then X.tracef:write(format("%s %d %d %s %s\n", tostring(S.pid), S.line or 0, S.depth, (S.srcfile or S.mainsrc or "?"):match("[^/]*$"), concat(argv, " "):sub(1, 200))) X.tracef:flush() end
-  -- _ takes the last argument once the command has completed: R.status sets it before an ERR trap runs (whose
-  -- commands then leave theirs), a function's at its return; else here after the command
-  S.cmdn = (S.cmdn or 0) + 1 local my = S.cmdn
-  if S.funcs[argv[1]] then S.callid = my else S.pendlast = {my, last} end
-  if assigns then
-    local bad for i = 1, #assigns do if assigns[i][3] then bad = true break end end
-    if bad then local o = {} for i = 1, #assigns do local a = assigns[i] if a[3] then say(S, "`" .. a[3] .. "': not a valid identifier") else o[#o + 1] = a end end assigns = #o > 0 and o or nil end
-  end
-  S.oneshot = one
-  if S.darr and S.funcs[argv[1]] then -- (a function of a declaration builtin's name: an array value's operand is its name)
-    argv = table.move(argv, 1, #argv, 1, {}) for i = 2, #argv do argv[i] = match(argv[i], "^([%a_][%w_]*)%+?=%zarr%d+$") or argv[i] end end
-  local ok, e
-  if fvtemp then ok, e = pcall(X.fdvtemp, S, fvtemp == 2, R.simple, S, argv, assigns, rd, line, neg) else ok, e = pcall(R.simple, S, argv, assigns, rd, line, neg) end
-  -- (a substitution's status is the command's only when nothing ran: not the next empty command's)
-  S.oneshot = nil S.csubst = nil
-  S.darr = nil
-  if ok then X.jumpnow(S) else S.pendjump = nil end
-  -- (its status, even when it ran pipelines of its own: eval, a function; set -e ending the shell on it too)
-  if ok or not (type(e) == "table" and e.k == "exit") or e.ee and S.st == e.n then S.pipestatus = nil end
-  -- (break and continue have completed too: their last word is _, bash)
-  if not ok and type(e) == "table" and (e.k == "break" or e.k == "cont") and S.errfor ~= my then S.lastarg = last S.pendlast = nil end
-  if not ok then error(e, 0) end
-  if S.errfor ~= my then S.lastarg = last end S.pendlast = nil S.inhunder = nil S.vars._ = nil -- (_ given attributes or made local: the next command's last word replaces it, as $_) -- (a command has completed: exec passes no inherited _ from now on)
-  return e
-end
+R.need("bash_simple")(X, {forks = forks, rdcontained = rdcontained, fdvars = fdvars, psubclose = psubclose})
 function X.pipeline(S, stages, neg, ctext, texts, simple, lastsub, lines)
   if ctext and not S.trapping then S.bashcmd = ctext end
   -- (a pipeline that is a job itself: its stages are the job's children, one level down as the job is, bash)
@@ -2874,262 +2623,7 @@ function X.colonsplit(s)
   o[#o + 1] = concat(cur)
   return o
 end
--- pathname expansion that glibc's glob cannot do: extglob operators, ** under globstar, nocaseglob.
--- pat: the pattern with quoted characters escaped; dot: leading dots match wildcards (dotglob)
-local function hasglob(c, ext)
-  local i, n = 1, #c
-  while i <= n do
-    local ch = sub(c, i, i)
-    if ch == "\\" then i = i + 2
-    else
-      if ch == "*" or ch == "?" or ch == "[" then return true end
-      if ext and (ch == "+" or ch == "@" or ch == "!") and sub(c, i + 1, i + 1) == "(" then return true end
-      i = i + 1
-    end
-  end
-  return false
-end
-function X.needwalk(S, pat)
-  local sh = S.shopt
-  if sh.nocaseglob then return true end
-  if sh.extglob and find(pat, "[%?%*%+@!]%(") then return true end
-  if sh.globstar and find(pat, "**", 1, true) then return true end
-  -- (glob(3) with leading dots matching finds nothing for a pattern with a slash: */ under dotglob; Bionic's glob
-  -- cannot match leading dots at all: vp.GLOBDOT)
-  if sh.dotglob and (find(pat, "/", 1, true) or not vp.GLOBDOT) then return true end
-  if find(pat, "[%?%[]") and X.ismb(S) then return true end -- (? and [...] take characters: glob(3) is not to be trusted with them)
-  -- (bash's own classes, and a quoted dot (dir/"."), glob(3) does not take as bash does)
-  if find(pat, "[:word:]", 1, true) or find(pat, "[:ascii:]", 1, true) or find(pat, "\\.") then return true end
-  return false
-end
--- an extglob group's pattern with only its alternatives that start with a dot (nil: none), the rest after it kept
-local function dotalts(c)
-  local op, d, i, n, st, alts = sub(c, 1, 1), 0, 3, #c, 3, {}
-  while i <= n do
-    local ch = sub(c, i, i)
-    if ch == "\\" then i = i + 1
-    elseif ch == "(" then d = d + 1
-    elseif ch == ")" then
-      if d == 0 then
-        alts[#alts + 1] = sub(c, st, i - 1)
-        local keep = {} for _, a in ipairs(alts) do if sub(a, 1, 1) == "." or sub(a, 1, 2) == "\\." then keep[#keep + 1] = a end end
-        local suffix = sub(c, i + 1)
-        if #keep == 0 then
-          if (op == "*" or op == "?") and (sub(suffix, 1, 1) == "." or sub(suffix, 1, 2) == "\\.") then
-            return suffix
-          end
-          return nil
-        end
-        return op .. "(" .. concat(keep, "|") .. ")" .. sub(c, i + 1)
-      end
-      d = d - 1
-    elseif ch == "|" and d == 0 then alts[#alts + 1] = sub(c, st, i - 1) st = i + 1 end
-    i = i + 1
-  end
-end
-function X.walkglob(S, pat, dot)
-  local mbon = X.ismb(S)
-  local sh = S.shopt
-  local fl = (sh.extglob and "e" or "") .. (sh.nocaseglob and "i" or "")
-  -- components, split at slashes outside ( )
-  local comps, cur, depth, i, n = {}, {}, 0, 1, #pat
-  while i <= n do
-    local ch = sub(pat, i, i)
-    if ch == "\\" then cur[#cur + 1] = sub(pat, i, i + 1) i = i + 2
-    else
-      if ch == "(" then depth = depth + 1 elseif ch == ")" and depth > 0 then depth = depth - 1 end
-      if ch == "/" and depth == 0 then comps[#comps + 1] = concat(cur) cur = {} else cur[#cur + 1] = ch end
-      i = i + 1
-    end
-  end
-  comps[#comps + 1] = concat(cur)
-  local out = {}
-  -- (zsh, S.shopt.zglob: **/ never goes through a symbolic link, ***/ does; ** or *** not before a slash is *)
-  local zs = sh.zglob
-  local function isstar(k) local c = comps[k] if zs then return k < #comps and (c == "**" or c == "***") end return c == "**" and sh.globstar end
-  -- (a ** at the end lists the directory before it as dir/ when all before it is plain text, src/**, else bare, bash)
-  local globbed, any = {}, false
-  for k = 1, #comps do globbed[k] = any if isstar(k) or hasglob(comps[k], sh.extglob) then any = true end end
-  -- (a directory before a ** that another ** found does not count: **/**/x does not go through links, bash)
-  local starb, sb = {}, false for k = 1, #comps do starb[k] = sb if isstar(k) then sb = true end end
-  -- (a doubled slash in the pattern stays in the result: src//**, bash)
-  local function join(p, name) if p == "" then return name elseif p == "/" then return p .. name end return p .. "/" .. name end
-  -- (withdots: . and .. too, for a component with a leading dot when globskipdots is off)
-  local function entries(p, withdots)
-    local l = vp.readdir(p == "" and "." or p) or {}
-    local o = {}
-    for _, e in ipairs(l) do if withdots or e ~= "." and e ~= ".." then o[#o + 1] = e end end
-    table.sort(o)
-    return o
-  end
-  local function isdir(p, nolink)
-    local st = vp.stat(p, nolink) return st and st.type == "d"
-  end
-  local function unesc(c) return (gsub(c, "\\(.)", "%1")) end
-  local walk
-  -- ** : zero or more directories. A symbolic link to a directory is not walked through; what follows the ** is
-  -- matched in it when a directory came before the ** (src/**/*.txt, not **/*.txt), and **/ lists it (bash)
-  -- (zsh's ***: through links too, never into a directory the walk is already in)
-  local follow = zs and {}
-  local function descend(p, i, last, based)
-    local thru = zs and comps[i] == "***"
-    for _, e in ipairs(entries(p)) do
-      if dot or sub(e, 1, 1) ~= "." then
-        local q = join(p, e)
-        local real = isdir(q, true)
-        local key
-        if thru and not real then local st = vp.stat(q) if st and st.type == "d" then key = st.dev .. ":" .. st.ino real = not follow[key] end end
-        if last then out[#out + 1] = q elseif real then walk(q, i + 1, true)
-        elseif not zs and (based or i + 1 == #comps and comps[i + 1] == "") and isdir(q) then walk(q, i + 1, true, true) end
-        if real then
-          if key then follow[key] = true end
-          descend(q, i, last, based)
-          if key then follow[key] = nil end
-        end
-      end
-    end
-  end
-  -- (linked: p is a symbolic link the walk went into; a ** there matches no directory below it, bash)
-  function walk(p, i, gl, linked)
-    if i > #comps then out[#out + 1] = p return end
-    local c, last = comps[i], i == #comps
-    if isstar(i) then
-      -- (the directory itself only when it can be read, bash)
-      if last then if p ~= "" and vp.readdir(p) then out[#out + 1] = (globbed[i] or sub(p, -1) == "/") and p or p .. "/" end if not linked then descend(p, i, true, p ~= "" and not starb[i]) end
-      else if p == "" or vp.readdir(p) then walk(p, i + 1, gl, linked) end if not linked then descend(p, i, false, p ~= "" and not starb[i]) end end
-    elseif not hasglob(c, sh.extglob) then
-      local q = c == "" and (p == "" and "" or p .. "/") or join(p, unesc(c))
-      if c == "" and p == "" and i == 1 then walk("/", i + 1) return end
-      if c == "" and p == "" then return end
-      if last then if vp.stat(q, true) then out[#out + 1] = q end
-      elseif isdir(q) then walk(q, i + 1) end
-    else
-      local explicitdot = sub(unesc(c), 1, 1) == "."
-      -- (a group first: a name with a leading dot matches only by the alternatives that start with one, bash)
-      local grp = not explicitdot and sh.extglob and match(c, "^[@?*+!]%(")
-      local dotc = grp and sub(c, 1, 1) ~= "!" and dotalts(c)
-      local cc = bashclass(c) if sh.extglob then cc = egesc(cc) end
-      local dc = dotc and (sh.extglob and egesc(bashclass(dotc)) or bashclass(dotc))
-      for _, e in ipairs(entries(p, (explicitdot or dotc) and sh.globskipdots == false)) do
-        local isdot = sub(e, 1, 1) == "."
-        local pc = cc
-        -- (a group's leading-dot names: by its dot alternatives only, none for !( ); none at all: no match)
-        if isdot and (not dot or e == "." or e == "..") and not explicitdot and grp then pc = dc or nil end
-        -- (any other pattern: a leading dot only when the component starts with one itself, bash)
-        if isdot and not dot and not explicitdot and not grp then pc = nil end
-        local mc, me = pc, e if mbon and pc then mc, me = mbmap(pc, e) end
-        if pc and vp.fnmatch(mc, me, mbon and fl or fl .. "c") then
-          local q = join(p, e)
-          if last then out[#out + 1] = q elseif isdir(q) then walk(q, i + 1, true) end
-        end
-      end
-    end
-  end
-  walk("", 1)
-  table.sort(out)
-  local u = {} for _, x in ipairs(out) do if x ~= u[#u] then u[#u + 1] = x end end
-  return u
-end
--- pathname expansion results, bash rules: . and .. skipped (globskipdots, dotglob), GLOBIGNORE, locale order
--- pat: what was expanded; a last component that is . or .. itself is no match to skip (/et[c]/.)
-function X.globpost(S, g, pat)
-  local sh = S.shopt
-  local component = pat and match(pat, "([^/]*)/*$")
-  local name = component and gsub(component, "\\(.)", "%1")
-  local lit = name == "." or name == ".."
-  local pdot = name and sub(name, 1, 1) == "."
-  if sh.extglob and component and match(component, "^[@?*+]%(") then
-    pdot = dotalts(component) ~= nil
-  end
-  -- (glob(3) lets ? and [...] match a leading dot: a name starting with one is kept only where the pattern's
-  -- component starts with one too, as bash matches; ** and extglob groups are walked, right already)
-  local pcs
-  if pat and not sh.dotglob and not find(pat, "**", 1, true) then
-    pcs = {} for c in (pat .. "/"):gmatch("([^/]*)/") do pcs[#pcs + 1] = c end
-  end
-  -- (. or .. that a pattern matched before the last component: skipped as at the end, .*/x, bash)
-  local mid
-  -- (not past a **, which can stand for no directory: a/**/../x)
-  if pat and sh.globskipdots ~= false and not (sh.globstar and find(pat, "**", 1, true)) then
-    mid = {} for c in (pat .. "/"):gmatch("([^/]*)/") do mid[#mid + 1] = c end
-  end
-  local function middots(p)
-    if not mid then return false end
-    local i = 0
-    for c in string.gmatch(p, "([^/]*)/") do i = i + 1
-      local pc = mid[i] if not pc then return false end
-      if (c == "." or c == "..") and find(pc, "[%*%?%[]") then return true end
-    end
-    return false
-  end
-  local function dotbad(p)
-    if middots(p) then return true end
-    if not pcs then return false end
-    local i = 0
-    for c in (p .. "/"):gmatch("([^/]*)/") do i = i + 1
-      local pc = pcs[i] if not pc then return false end
-      if sub(c, 1, 1) == "." and c ~= "." and c ~= ".." and sub(pc, 1, 1) ~= "." and sub(pc, 1, 2) ~= "\\." and not match(pc, "^[@?*+!]%(") and find(pc, "[%*%?%[]") then return true end
-    end
-    return false
-  end
-  local gi = S.vars.GLOBIGNORE and S.vars.GLOBIGNORE.v
-  if gi == "" then gi = nil end
-  -- A globstar walks through directories without selecting each as a result.
-  local recursive = gi and sh.globstar and pat and find("/" .. pat .. "/", "/**/", 1, true)
-  local gcs
-  if gi and pat and not recursive then gcs = {} for c in (pat .. "/"):gmatch("([^/]*)/") do gcs[#gcs + 1] = c end end
-  local o = {}
-  for i = 1, #g do
-    local p = g[i]
-    local b = match(p, "([^/]*)/*$")
-    local keep = not dotbad(p)
-    -- (globskipdots off: . and .. stay when the pattern's own component starts with a dot; dotglob's * never gives them, bash)
-    if (b == "." or b == "..") and (gi or not lit and (sh.globskipdots ~= false or sh.dotglob and not pdot)) then keep = false end
-    -- (GLOBIGNORE: a pattern that matches the result or a directory leading to it that a glob found, build/* for
-    -- build/a/b; not a directory named as it is, d for d/x, bash)
-    if keep and gi then for _, gp in ipairs(X.colonsplit(gi)) do if gp ~= "" then
-      local hit, at, k = false, 0, 0
-      repeat local q = find(p, "/", at + 1, true) local part = q and sub(p, 1, q - 1) or p k = k + 1
-        -- An ignore pattern ending in * can also exclude a whole subtree.
-        local globbed = not q or recursive and sub(gp, -1) == "*" or
-          gcs and gcs[k] and find(gcs[k], "[%*%?%[]")
-        if part ~= "" and globbed and patmatch(S, gp, part, nil, true, "/" .. (sh.nocaseglob and "i" or "")) then hit = true end at = q
-      until hit or not q
-      if hit then keep = false break end end end end
-    if keep then o[#o + 1] = p end
-  end
-  local l = S.vars.LC_ALL and S.vars.LC_ALL.v ~= "" and S.vars.LC_ALL.v or S.vars.LC_COLLATE and S.vars.LC_COLLATE.v ~= "" and S.vars.LC_COLLATE.v or S.vars.LANG and S.vars.LANG.v
-  if l and l ~= "" and l ~= "C" and l ~= "POSIX" and #l <= 60 then
-    table.sort(o, function(a, b) local c = vp.coll(a, b, l) if c == 0 then return a < b end return c < 0 end)
-  end
-  local gs = S.vars.GLOBSORT and S.vars.GLOBSORT.v
-  if gs and gs ~= "" and #o > 1 then o = X.globsort(o, gs) end
-  return o
-end
--- GLOBSORT (bash 5.3): the order of pathname expansion's results by a key, name order among equals; a leading -
--- reverses the whole order, + is the default; blanks before it are skipped. Any other key is name order.
--- numeric: the names that are all digits first, by value, the others after them by name.
--- (nosort, the directory's own order, is not done: name order)
-local GSTAT = {size = true, mtime = true, atime = true, ctime = true, blocks = true}
-function X.globsort(o, gs)
-  local sign, key = match(gs, "^%s*([-+]?)(.*)$")
-  if key ~= "name" and key ~= "numeric" and not GSTAT[key] then return o end
-  local rank = {} for i, p in ipairs(o) do rank[p] = i end
-  local kv = {}
-  for _, p in ipairs(o) do
-    if key == "numeric" then kv[p] = match(p, "^%d+$") and tonumber(p) or false
-    elseif key ~= "name" then local st = vp.stat(p) or vp.stat(p, true) kv[p] = st and st[key] or 0 end
-  end
-  local function less(a, b)
-    local x, y = kv[a], kv[b]
-    if key == "numeric" then if x and y then if x ~= y then return x < y end elseif x or y then return x and true or false end
-    elseif key ~= "name" and x ~= y then return x < y end
-    return rank[a] < rank[b]
-  end
-  local r = table.move(o, 1, #o, 1, {})
-  table.sort(r, sign == "-" and function(a, b) return less(b, a) end or less)
-  return r
-end
+R.need("bash_glob")(X, {mbmap = mbmap, bashclass = bashclass, patmatch = patmatch, egesc = egesc})
 -- $(...): errexit is not inherited unless inherit_errexit (or posix) is set
 -- string contexts (-c, eval, source, $( ), subshells): an exit there undoes the redirections of the commands it is
 -- in before the EXIT trap runs; at a script's top level or in a function body they stay (S.sctx: function depth)
@@ -3233,6 +2727,7 @@ function X.psub(S, dir, f)
   if not ok then error(p, 0) end
   S.psubs = S.psubs or {}
   S.psubs[#S.psubs + 1] = {fd = fd, id = id, lev = S.clev or 0}
+  if dir == "=" then return p end
   S.bang = id -- bash: $! is the last process substitution (wait $! waits for it)
   -- waitable by its pid, its status kept; one that has ended is dropped when the next starts (not the last)
   local pj = S.psubj or {} S.psubj = pj
@@ -3282,7 +2777,7 @@ function X.slurp(S, path)
   -- (a directory opens; reading it fails, and that is not told: nothing, bash)
   if not t then local st = vp.stat(path) if st and st.type == "d" then return "" end end
   if not t then say(S, path .. ": " .. (type(e) == "string" and e ~= "" and e or "No such file or directory")) S.csubst = 1 if not keep then S.st = 1 end return "" end
-  if find(t, "\0", 1, true) then say(S, "warning: command substitution: ignored null byte in input") t = gsub(t, "%z", "") end
+  if not S.zsh and find(t, "\0", 1, true) then say(S, "warning: command substitution: ignored null byte in input") t = gsub(t, "%z", "") end
   return (gsub(t, "\n+$", ""))
 end
 -- PIPESTATUS as it was before a command that leaves it (a function definition, coproc): ps0 from DYNA.PIPESTATUS
@@ -3331,9 +2826,20 @@ function X.coproc(S, name, f, text, deep)
   S.subdepth = S.subdepth - (deep and 2 or 1)
   vp.close(r2) vp.close(w1)
   if not ok then vp.close(r1) vp.close(w2) error(id, 0) end
-  local job = {id = id, pg = S.opts.monitor or nil, text = text}
+  local job = {id = id, pg = S.opts.monitor or nil, text = text, coproc = true}
   R.addjob(S, job) S.bang = id
   local c = {name = name, r = r1, w = w2, job = job}
+  if S.zsh then
+    -- zsh keeps one anonymous pair, including unread data after the job exits.
+    if S.zcoproc then
+      vp.close(S.zcoproc.r)
+      vp.close(S.zcoproc.w)
+    end
+    S.zcoproc = {r = r1, w = w2}
+    local st = R.status(S, 0)
+    X.keepps(S, ps0)
+    return st
+  end
   local r0 = S.vars[name]
   if r0 and r0.a and not r0.A and not r0.ro and not r0.n then
     X.assign(S, name, X.aindex(S, name, "0", nil, true), false, tostring(r1)) X.assign(S, name, X.aindex(S, name, "1", nil, true), false, tostring(w2))
@@ -3458,6 +2964,7 @@ function X.selmenu(S, list)
   return concat(o)
 end
 function X.select(S, name, list)
+  if S.zsh and list.menu then list.menuStatus = S.st end
   -- (no words, or the end of input: PIPESTATUS stays as the last pipeline left it, bash)
   if #list == 0 then X.keepps0(S) S.st = 0 return false end
   -- the menu shows before the first prompt and again after an empty line (which runs nothing); a line not ended by
@@ -3474,6 +2981,10 @@ function X.select(S, name, list)
     local okr, st = pcall(X.BB.read, S, {"read"})
     S.selread = sr
     if not okr then error(st, 0) end
+    if S.zsh and st ~= 0 then
+      S.st = list.menuStatus or 0
+      return false
+    end
     if st ~= 0 then vp.write(1, "\n") X.keepps0(S) S.st = 1 return false end -- (that newline goes to standard output)
     l = scalar(S, "REPLY") or ""
   until l ~= ""
@@ -3487,8 +2998,12 @@ function X.select(S, name, list)
 end
 
 -- functions and the call stack -------------------------------------------------------------------
--- the file of a redirection: its word must expand to one field
-function X.rdword(S, a, raw) if #a ~= 1 then return nil, raw .. ": ambiguous redirect" end return a[1] end
+-- Only zsh multios accepts more than one field for a file redirection.
+function X.rdword(S, a, raw)
+  if #a == 1 then return a[1] end
+  if #a > 1 and S.zsh and X.Z.opt(S, "multios") then return a end
+  return nil, raw .. ": ambiguous redirect"
+end
 function X.rdwordp(S, a, raw) if #a == 0 then return nil, raw .. ": ambiguous redirect" end return concat(a, " ") end
 function X.rdword1(S, s, raw, quoted) if s == "" and not quoted then return nil, raw .. ": ambiguous redirect" end return s end
 -- a warning the parser gave for line `line`
@@ -3500,14 +3015,19 @@ X.PSPECIAL = PSPECIAL
 function X.badfn(S, name, line) S.line = line say(S, "`" .. name .. "': not a valid identifier")
   if S.opts.posix and not S.inter then R.throw("exit", 2) end -- (posix mode: fatal)
   R.status(S, 1) end
-function X.defun(S, name, f, line, text, etext, eline, bline)
+function X.defun(S, name, f, line, text, etext, eline, bline, ztrace)
+  if S.zsh and S.dbg and text and not S.indebug then
+    S.line = line
+    local body = X.Z.formatbody(text, "\t")
+    if X.debug(S, name .. " () {\n" .. body .. "\n}") then return end
+  end
   -- (zsh: TRAPINT, TRAPZERR, TRAPEXIT... are traps as functions)
   if S.zsh and match(name, "^TRAP%u[%u%d]*$") then X.Z.trapfn(S, name, true) end
   if S.opts.posix and PSPECIAL[name] then S.line = eline or line or S.line say(S, "`" .. name .. "': is a special builtin")
     if not S.inter then R.throw("exit", 2) end return R.status(S, 2) end
   if S.funcs[name] and S.fro and S.fro[name] then S.line = eline or line or S.line say(S, name .. ": readonly function") return R.status(S, 1) end -- before any change
   S.ftext = S.ftext or {} S.ftext[name] = text
-  if S.zsh then X.Z.fdef(S, name) end
+  if S.zsh then X.Z.fdef(S, name, ztrace) end
   S.fetext = S.fetext or {} S.fetext[name] = etext
   local ps0 = DYNA.PIPESTATUS(S)
   R.defun(S, name, f) X.keepps(S, ps0)
@@ -3522,11 +3042,11 @@ end
 -- eval, source, its EXIT trap); still a child for one simple command, as bash -c's statuses go)
 function X.stagebump(S) if S.stagefn then S.stagefn = nil S.subdepth = (S.subdepth or 0) + 1 if S.simpledepth then S.simpledepth = S.simpledepth + 1 end end end
 function X.callfn(S, f, argv)
-  X.stagebump(S)
+  if S.stagefn then X.stagebump(S) end
   S.depth = S.depth + 1
   -- (FUNCNEST: a decimal integer, blanks around it allowed; anything else is no limit. Going over it is taken back
   -- to the top: a script goes on with its next line, bash -c ends)
-  local nest = tointeger(tonumber(match(scalar(S, "FUNCNEST") or "", "^%s*([-+]?%d+)%s*$") or ""))
+  local nest = S.vars.FUNCNEST ~= nil and tointeger(tonumber(match(scalar(S, "FUNCNEST") or "", "^%s*([-+]?%d+)%s*$") or "")) or nil
   if nest and (nest < 0 or (nest == 0 and not S.zsh)) then nest = nil end
   if nest and S.depth > nest and not S.inter then S.depth = S.depth - 1 say(S, argv[1] .. ": maximum function nesting level exceeded (" .. nest .. ")") error({k = "abort", n = 1, top = true}, 0) end
   -- (no FUNCNEST, or one above what fits: the call ends the same way where the nested C calls of the Lua state run
@@ -3536,10 +3056,14 @@ function X.callfn(S, f, argv)
   local fn = R.fnload(f)
   local sp = S.pos S.pos = table.move(argv, 2, #argv, 1, {})
   S.frames[#S.frames + 1] = {}
-  local l = S.loops S.loops = 0
+  local l = S.loops
+  if not S.zsh or X.Z.opt(S, "localloops") then S.loops = 0 end
   local s = stack(S)
   local name = argv[1]
-  s[#s + 1] = {name = name, src = S.fsrc and S.fsrc[name] or S.srcfile, line = S.line, fn = true,
+  local fsrc = S.fsrc and S.fsrc[name]
+  local fl = S.fline and S.fline[name]
+  s[#s + 1] = {name = name, src = fsrc or S.srcfile, line = S.line, fn = true,
+    definition = S.zsh and S.fline and S.fline[name] or nil,
     av = S.shopt.extdebug and S.pos or nil} -- (BASH_ARGV: its arguments, kept under extdebug)
   local line = S.line
   -- ERR trap without set -E: the function has none of its own until it sets one, which it keeps; else the caller's
@@ -3548,20 +3072,19 @@ function X.callfn(S, f, argv)
   local oerr, eclr = S.traps.ERR, not S.opts.errtrace and not S.zsh
   if eclr then S.traps.ERR = nil end
   local osrc = S.srcfile
-  local fsrc = S.fsrc and S.fsrc[name]
   if fsrc then S.srcfile = fsrc end
   -- the DEBUG trap reaches a function's commands only with set -T or declare -t
   local ctx, odbg = S.dbgoff, S.traps.DEBUG
-  S.dbgoff = not (S.opts.functrace or (S.ftrace and S.ftrace[name]))
+  local traced = S.opts.functrace or (S.ftrace and S.ftrace[name])
+  S.dbgoff = not (S.zsh or traced)
   local untr = S.dbgoff
   X.dbgsync(S)
   local ok, e = true, nil
-  local traced = S.opts.functrace or (S.ftrace and S.ftrace[name])
   local rg = S.retgen
   -- (what . inside it sees: a RETURN trap of the caller only when the function is traced)
   local ort, org, ore = S.curtraced, S.retgen0, S.retent S.curtraced, S.retgen0, S.retent = traced or false, rg, S.traps.RETURN
   local callid = S.callid S.callid = nil
-  if S.dbg and S.traps.DEBUG then S.line = S.fbline and S.fbline[name] or S.fline and S.fline[name] or S.line ok, e = pcall(X.debug, S) end
+  if not S.zsh and S.dbg and S.traps.DEBUG then S.line = S.fbline and S.fbline[name] or fl or S.line ok, e = pcall(X.debug, S) end
   local ofl = S.frameline S.frameline = S.fline and S.fline[name] or S.frameline
   -- (zsh: options a function set with LOCAL_OPTIONS come back when it returns)
   local zd = S.zsh and X.Z.fenter(S, name)
@@ -3603,11 +3126,13 @@ function X.callfn(S, f, argv)
     X.localrestore(S, so)
     S.optoff = so.off X.dbgsync(S)
   end
-  for k, v in pairs(fr) do S.vars[k] = v or nil end
-  if fr.PATH ~= nil then S.hashed = nil end
-  if fr.GLOBIGNORE ~= nil then local g = S.vars.GLOBIGNORE S.shopt.dotglob = (g and g.v ~= nil and g.v ~= "") or false end
-  -- (posix mode follows POSIXLY_CORRECT as a local of it goes, bash)
-  if fr.POSIXLY_CORRECT ~= nil then X.posixsync(S) end
+  if next(fr) ~= nil then
+    for k, v in pairs(fr) do S.vars[k] = v or nil end
+    if fr.PATH ~= nil then S.hashed = nil end
+    if fr.GLOBIGNORE ~= nil then local g = S.vars.GLOBIGNORE S.shopt.dotglob = (g and g.v ~= nil and g.v ~= "") or false end
+    -- (posix mode follows POSIXLY_CORRECT as a local of it goes, bash)
+    if fr.POSIXLY_CORRECT ~= nil then X.posixsync(S) end
+  end
   S.pos = sp S.depth = S.depth - 1 S.loops = l S.line = line S.srcfile = osrc
   -- (one not traced that set its own and then removed it: the caller's comes back, bash)
   if untr and S.traps.DEBUG == nil and odbg ~= nil then S.traps.DEBUG = odbg end
@@ -3615,12 +3140,15 @@ function X.callfn(S, f, argv)
   if eclr then if S.traps.ERR == nil then S.traps.ERR = oerr end end
   -- (an ERR trap there was none of as it was called is not run for its status, set -E too: one runs for a command only
   -- when it was there as the command began, bash)
-  if oerr == nil then S.noerrst = true end
-  -- (zsh: a failure that ended the function ran ZERR there already; an explicit return runs it for the call)
-  if S.zsh and not viaret then S.noerrst = true end
+  if not S.zsh and oerr == nil then S.noerrst = true end
+  -- ZERR belongs to the failing command, including an explicit return before locals disappear.
+  if S.zsh then S.noerrst = true end
+  if S.zsh and name == "TRAPZERR" and S.inerr and viaret and st ~= 0 then
+    error({k = "exit", n = st}, 0)
+  end
   if zexit then st = X.Z.fexit(S, zexit, ok and st) or st end
   if not ok then error(e, 0) end
-  if callid then S.pendlast = {callid, argv[#argv]} end
+  if callid then S.pendlast, S.pendarg = callid, argv[#argv] end
   S.st = st
   return st
 end
@@ -3647,11 +3175,13 @@ function X.localrestore(S, so)
 end
 -- (set -n in a shell not interactive: the commands after it are read, not run; every command passes through here)
 function X.dbgsync(S) local t = S.traps.DEBUG S.dbg = (t ~= nil and t ~= "" and not S.dbgoff) or (S.opts.noexec and not S.inter) or false end
-function X.debug(S, text)
+function X.debug(S, text, after)
   if S.opts.noexec and not S.inter then return true end
   local t = S.traps.DEBUG
   if not t or t == "" or S.indebug then return end
+  if S.zsh and X.Z.opt(S, "debugbeforecmd") == (after ~= nil) then return end
   if S.skipdbg then S.skipdbg = nil return end
+  if after then S.line = after end
   S.indebug = true
   local sv, la, tp, ps = S.st, S.lastarg, S.trapping, S.pipestatus
   if text then S.bashcmd = text end
@@ -3661,12 +3191,23 @@ function X.debug(S, text)
   local one = S.noerr S.noerr = 0
   -- The pending input change belongs to the command being traced.
   local bgnull = S.bgnull S.bgnull = nil
+  local errexit, skip
+  if S.zsh then
+    errexit, S.opts.errexit = S.opts.errexit, nil
+    S.zdebugline = DYN.LINENO(S)
+    S.zdebugframe = S.fstack and S.fstack[#S.fstack]
+  end
   local ok, e = pcall(R.eval, S, t, nil, "trap", S.line)
+  if S.zsh then
+    skip, S.opts.errexit = S.opts.errexit, errexit
+    S.zdebugline, S.zdebugframe = nil, nil
+  end
   S.bgnull = bgnull
   S.noerr = one S.xlev = S.xlev - 1
   local tst = S.st
   S.indebug = nil S.st = sv S.trapping = tp S.pipestatus = ps -- (_ keeps what the trap's commands left, as in bash)
   if not ok then error(e, 0) end
+  if skip then return true end
   if S.shopt and S.shopt.extdebug and tst ~= 0 then
     if tst == 2 and (S.depth > 0 or (S.sourcing or 0) > 0) then error({k = "ret", n = 2}, 0) end
     return true
@@ -3680,6 +3221,17 @@ local ecache, ecount = {}, 0
 local function zsynerr(S, pfx, e)
   local n = S.cname and "zsh" or S.srcfile and S.srcfile ~= "main" and S.srcfile or S.file or "zsh"
   local l = match(pfx, "line (%d+): $") or e.line or S.line or 0
+  -- A synthetic function wrapper surrounds an autoload body. Report the source's last token at its end.
+  if S.zloading then
+    local src = S.zloading.src
+    n = S.zloading.name
+    local _, lines = gsub(src, "\n", "")
+    if tonumber(l) > lines + 1 and not find(e.m, "looking for matching", 1, true) then
+      local last = sub(src, -1) == "\n" and "\\n" or match(src, "(%S+)%s*$") or ""
+      vp.write(2, n .. ":" .. (lines + 1) .. ": parse error near `" .. last .. "'\n")
+      return
+    end
+  end
   local function zm(m)
     m = tostring(m)
     local t = match(m, "^syntax error near unexpected token (.*)$")
@@ -3693,8 +3245,11 @@ local function zsynerr(S, pfx, e)
   if not e.pre then o = n .. ":" .. l .. ": " .. zm(e.m) .. "\n" end
   vp.write(2, o)
 end
-local function synerr(pfx, e, src, first, S)
+local function synerr(pfx, e, src, first, S, continued)
   if S and S.zsh then return zsynerr(S, pfx, e) end
+  if continued and match(e.m, "^syntax error: unexpected end of file") then
+    pfx = gsub(pfx, "line %d+: $", "line " .. (e.line + 1) .. ": ")
+  end
   local ppfx = e.preline and (gsub(pfx, "line %d+: $", "line " .. e.preline .. ": ")) or pfx
   local o = (e.pre and ppfx .. e.pre .. "\n" or "") .. pfx .. tostring(e.m) .. "\n"
   if e.qline then o = o .. pfx .. e.qline .. "\n"
@@ -3728,18 +3283,43 @@ function X.hdstar(S) if not S.inhd then return hdstar(S) end return hdmark(S, hd
 function X.extglobfn(S) return function() return S.shopt and S.shopt.extglob end end
 function X.posixfn(S) return function() return S.opts.posix end end
 function X.extquotefn(S) return function() return not (S.shopt and S.shopt.extquote == false) and not S.opts.posix end end
-function X.aliasfn(S) local views = {} return function() if aliason(S) and S.aliases then return R.roview(S.aliases, views) end end end
+function X.hasaliases(S)
+  return aliason(S) and S.aliases and (next(S.aliases) or S.zsuffix and next(S.zsuffix))
+end
+function X.aliasfn(S)
+  local views = {}
+  return function()
+    if aliason(S) and S.aliases then
+      return R.roview(S.aliases, views), S.zglobal and R.roview(S.zglobal, views), S.zsuffix and R.roview(S.zsuffix, views)
+    end
+  end
+end
 -- the options a unit was parsed under: a cached unit is reused only under the same ones
-local function pstamp(S) return (S.shopt.extglob and "g" or "-") .. (aliason(S) and "a" or "-") .. (X.extquotefn(S)() and "q" or "-") .. (S.opts.posix and "p" or "-") .. (S.aliasgen or 0) end
+local zparseopts = {rcquotes = 6, aliasfuncdef = 7, posixaliases = 8, shglob = 9, kshglob = 10,
+  shortloops = 11, shortrepeat = 12, ignoreclosebraces = 13, typesetbuiltin = 14, ignorebraces = 15, posixidentifiers = 16, preexechook = 17}
+local function zstamp(S)
+  if not S.zsh then return "" end
+  local flags = {}
+  for name, pos in pairs(zparseopts) do
+    flags[pos - 5] = X.Z.opt(S, name) and "1" or "0"
+  end
+  return concat(flags)
+end
+local function pstamp(S)
+  return zstamp(S) ..
+    (S.shopt.extglob and "g" or "-") .. (aliason(S) and "a" or "-") .. (X.extquotefn(S)() and "q" or "-") .. (S.opts.posix and "p" or "-") .. (S.aliasgen or 0)
+end
 -- one unit at a time, each parsed after the one before has run (an alias or extglob set on one line applies to the
 -- next, as in bash). The compiled units are cached with the options each was parsed under; from the first that
 -- does not match, the text is parsed again
 function X.eval1(S, src, name, line)
   local ofl = S.frameline
+  local input, continued = X.endline(src)
   local key = (S.zsh and "z" or "") .. X.lockey(S, src) .. (line or 1) .. "\0" .. src
   local fe = R.frontend("bash")
   local al = X.aliasfn(S)
-  if aliason(S) and S.aliases and next(S.aliases) then key = nil end -- alias texts are not part of the stamp
+  -- Alias texts are not part of the eval cache stamp.
+  if X.hasaliases(S) then key = nil end
   local list = key and ecache[key]
   local lazy, build
   local function compile()
@@ -3761,7 +3341,8 @@ function X.eval1(S, src, name, line)
   -- parse from the start, skipping the first n units (they have run; done holds them)
   local function start(n, done)
     -- the text ends as if it had a newline (a token cut off by its end is cut off by that newline)
-    local ok, nx = pcall(fe.units, X.endline(src), {line = line, aliases = al, extglob = X.extglobfn(S), extquote = X.extquotefn(S), posix = X.posixfn(S), zsh = S.zsh})
+    local ok, nx = pcall(fe.units, input, {line = line, aliases = al, extglob = X.extglobfn(S), extquote = X.extquotefn(S), posix = X.posixfn(S),
+      zsh = S.zsh, zname = S.zsh and X.Z.name, zoption = function(name) return X.Z.opt(S, name) end})
     if not ok then error(nx, 0) end
     lazy = nx
     build = key and #src < 65536 and {} or nil
@@ -3783,10 +3364,14 @@ function X.eval1(S, src, name, line)
       local el = e.line or S.line or 0
       if e.warn then for _, x in ipairs(e.warn) do X.pwarn(S, x.line or 0, x.m) end end
       synerr(name == "eval" and ((DYNA.BASH_SOURCE(S)[1] or S.arg0) .. ": eval: line " .. el .. ": ") or name == "command substitution" and (S.arg0 .. ": command substitution: line " .. (e.line or 0) .. ": ") or name == "compgen" and (S.arg0 .. ": line " .. (S.line or 0) .. ": ")
-        or (S.arg0 .. ": line " .. (e.line or 0) .. ": "), e, e.src or "", e.first, S)
+        or (S.arg0 .. ": line " .. (e.line or 0) .. ": "), e, e.src or "", e.first, S, continued)
       if name == "eval" and S.opts.posix and not S.inter and not find(tostring(e.m), "while looking for matching", 1, true) and (S.incmd or 0) == 0 then S.pfatal = 2 end -- (even when tested; not through command)
       if name == "eval" and e.csx and not S.inter then R.throw("exit", S.cname and 127 or 1) end
       if name == "eval" and e.arreof then if S.opts.posix and not S.inter and (S.incmd or 0) == 0 then R.throw("exit", S.cname and 127 or 1) end S.st = 1 return 1 end
+      if S.zsh and name == "eval" then
+        S.st = 1
+        return 1
+      end
       if name == "eval" or name == "trap" or name == "command substitution" then S.st = 2 return 2 end
       -- (compgen -W: a word list that does not parse abandons the rest of the line, as an expansion error does)
       if name == "compgen" then S.st = 1 error({k = "abort", n = 1}, 0) end
@@ -3799,6 +3384,8 @@ function X.eval1(S, src, name, line)
     do local ok, e = pcall(u.f, S)
     if not ok then
       if type(e) == "table" and e.k == "abort" then
+        -- (zsh: an expansion error, a bad math expression too, ends the script; a sourced file ends with 126)
+        if S.zsh and not S.inter and name ~= "eval" then error({k = "exit", n = e.n or 1, err = true, zerr = true}, 0) end
         if e.top and not S.inter then error(e, 0) end
         S.st = e.n or 1
         if S.opts.posix and not S.inter and not e.soft then R.throw("exit", S.cname and 127 or S.st) end
@@ -3831,11 +3418,11 @@ function X.badloop(S, w)
   S.st = 1
 end
 -- a text read without its final newline ends as if it had one; a backslash at its very end escapes nothing (it
--- stays a backslash, as bash keeps it)
+-- stays a backslash, as bash keeps it). Bash counts the continued line at EOF too.
 function X.endline(src)
   if src == "" or sub(src, -1) == "\n" then return src end
   local b = #match(src, "\\*$")
-  return src .. (b % 2 == 1 and "\\\n" or "\n")
+  return src .. (b % 2 == 1 and "\\\n" or "\n"), b % 2 == 1
 end
 -- the compile cache (rt/ccache) keeps a file's units with the options each was parsed under, as a stamp: a kept
 -- unit is used where the stamp is the same as now. Aliases count by their text, with a copy of them to parse a
@@ -3846,19 +3433,39 @@ local function asig(S)
   if m and m.t == A and m.g == S.aliasgen then return m.s, m.c end
   local ks, c = {}, {} for k, v in pairs(A) do ks[#ks + 1] = k c[k] = v end
   sort(ks)
-  local o = {} for i, k in ipairs(ks) do local v = tostring(A[k]) o[i] = #k .. ":" .. k .. #v .. ":" .. v end
+  local o, globals = {}, {}
+  for i, k in ipairs(ks) do
+    local v = tostring(A[k])
+    if S.zglobal and S.zglobal[k] then globals[k] = true end
+    o[i] = (globals[k] and "g" or "") .. #k .. ":" .. k .. #v .. ":" .. v
+  end
+  if next(globals) or S.zsuffix and next(S.zsuffix) then
+    local suffix, keys = {}, {}
+    for k, v in pairs(S.zsuffix or {}) do
+      keys[#keys + 1] = k
+      suffix[k] = v
+    end
+    sort(keys)
+    for _, k in ipairs(keys) do
+      local v = suffix[k]
+      o[#o + 1] = "s" .. #k .. ":" .. k .. #v .. ":" .. v
+    end
+    c = {regular = c, global = globals, suffix = suffix}
+  end
   m = {t = A, g = S.aliasgen, s = concat(o), c = c} asigm[S] = m
   return m.s, m.c
 end
 -- extglob, extquote, posix, a locale that is not UTF-8 ($'\u..'), then the aliases when they are expanded
 local function ccstamp(S)
   local s = (X.extglobfn(S)() and "g" or "-") .. (X.extquotefn(S)() and "q" or "-") .. (X.posixfn(S)() and "p" or "-") .. (X.nombnow() and "n" or "-") .. (S.zsh and "z" or "")
-  if aliason(S) and S.aliases and next(S.aliases) then local a, c = asig(S) return s .. "a" .. a, c end
+  s = s .. zstamp(S)
+  if X.hasaliases(S) then local a, c = asig(S) return s .. "a" .. a, c end
   return s
 end
 function X.script1(S, src, name, sourced, line0, more)
   -- a file read without its final newline ends as if it had one (line numbers of an unexpected end count it)
-  src = X.endline(src)
+  local continued
+  src, continued = X.endline(src)
   local ofl = S.frameline
   local fe = R.frontend("bash")
   local ran = false
@@ -3876,7 +3483,19 @@ function X.script1(S, src, name, sourced, line0, more)
   local rp
   local al, xg, xq, xp = X.aliasfn(S), X.extglobfn(S), X.extquotefn(S), X.posixfn(S)
   local opts = {line = line0 or 1, more = more, notify = notify, tailend = S.cname and not sourced and name ~= "eval" or nil, zsh = S.zsh,
-    aliases = function() if rp then return rp.a and R.roview(rp.a, {}) end return al() end,
+    zname = S.zsh and X.Z.name,
+    zoption = function(name)
+      local pos = zparseopts[name]
+      if rp then return sub(rp.s, pos, pos) == "1" end
+      return X.Z.opt(S, name)
+    end,
+    aliases = function()
+      if not rp then return al() end
+      if rp.a and type(rp.a.global) == "table" then
+        return R.roview(rp.a.regular, {}), R.roview(rp.a.global, {}), rp.a.suffix and R.roview(rp.a.suffix, {})
+      end
+      return rp.a and R.roview(rp.a, {})
+    end,
     extglob = function() if rp then return sub(rp.s, 1, 1) == "g" end return xg() end,
     extquote = function() if rp then return sub(rp.s, 2, 2) == "q" end return xq() end,
     posix = function() if rp then return sub(rp.s, 3, 3) == "p" end return xp() end}
@@ -3949,16 +3568,16 @@ function X.script1(S, src, name, sourced, line0, more)
       end
       if type(code) == "table" and code.k == "syntax" then
         if code.warn then for _, x in ipairs(code.warn) do X.pwarn(S, x.line or 0, x.m) end end
-        synerr((S.inter and sourced and X.prefix(S) or "") .. (name or S.arg0) .. ((S.cname and not sourced) and ": -c" or "") .. ": line " .. (code.line or 0) .. ": ", code, code.src or src, 1, S)
+        synerr((S.inter and sourced and X.prefix(S) or "") .. (name or S.arg0) .. ((S.cname and not sourced) and ": -c" or "") .. ": line " .. (code.line or 0) .. ": ", code, code.src or src, 1, S, continued)
         if code.csx and S.cname and not S.inter then R.throw("exit", 127) end
         -- (not through command; an unended quoted text, `` or $(( ) is no reason, an unended $( ), ${ } or name=( ) is)
         local qe = code.qeof or match(tostring(code.m), "while looking for matching `[\"'`]'$")
         if sourced and S.opts.posix and not S.inter and not qe and (S.incmd or 0) == 0 then R.throw("exit", code.arreof and (S.cname and 127 or 1) or 2) end
         -- the source command fails; the shell goes on (an unended name=( list: 1, bash)
-        if sourced then error({k = "ret", n = code.arreof and 1 or 2}, 0) end
+        if sourced then error({k = "ret", n = S.zsh and 126 or code.arreof and 1 or 2}, 0) end
         -- (an unended quoted text at the end: the last command's failure stands, bash)
         if qe and not code.arreof and (S.st or 0) ~= 0 then R.throw("exit", S.st) end
-        R.throw("exit", code.arreof and 1 or 2)
+        R.throw("exit", (S.zsh or code.arreof) and 1 or 2)
       end
       error(code, 0)
     end
@@ -3975,10 +3594,15 @@ function X.script1(S, src, name, sourced, line0, more)
     if S.opts.verbose and text then vp.write(2, (sub(text, -1) == "\n" or text == "") and text or text .. "\n") end -- set -v: the text as it is read
     -- -n: parse to the end, run nothing (warnings said)
     if S.opts.noexec then if wf then wf(S) end goto nextunit end
+    if inter and not S.zsh then
+      local ps = R.get(S, "PS0")
+      if ps and ps ~= "" then vp.write(2, X.prompt(S, ps)) end
+    end
     ran = true
     do local okr, er = pcall(fn, S)
     if not okr then
       if type(er) == "table" and er.k == "abort" then
+        if S.zsh and not S.inter and name ~= "eval" then error({k = "exit", n = er.n or 1, err = true, zerr = true}, 0) end
         if er.top and not S.inter and (sourced or name == "eval") then error(er, 0) end
         if er.top and not S.inter and S.cname then R.throw("exit", 1) end
         S.st = er.n or 1
@@ -4054,13 +3678,13 @@ function X.init(S)
   S.t0 = vp.now()
   local function setv(n, v, ro) if not S.vars[n] then S.vars[n] = {v = v, ro = ro} end end
   -- (exported still when they came so, bash)
-  S.vars.BASH_VERSION = {v = "5.3.0(1)-release", x = S.vars.BASH_VERSION and S.vars.BASH_VERSION.x or nil}
+  S.vars.BASH_VERSION = {v = X.VERSION, x = S.vars.BASH_VERSION and S.vars.BASH_VERSION.x or nil}
   S.vars.BASH = {v = R.which(S, "bash") or "/bin/bash", x = S.vars.BASH and S.vars.BASH.x or nil}
   setv("OSTYPE", "linux-gnu") setv("HOSTTYPE", "x86_64") setv("MACHTYPE", "x86_64-pc-linux-gnu")
   setv("PS4", "+ ")
   -- (OPTIND and OPTERR start at 1 whatever the environment gave, an export kept, bash)
   for _, n in ipairs({"OPTIND", "OPTERR"}) do local r = S.vars[n] if r then r.v = "1" else S.vars[n] = {v = "1"} end end
-  setv("PATH", "/usr/local/bin:/usr/bin:/bin:.")
+  setv("PATH", R.initialpath() or "/usr/local/bin:/usr/bin:/bin:.")
   setv("IFS", " \t\n")
   setv("COMP_WORDBREAKS", X.WORDBREAKS)
   setv("TERM", "dumb")

@@ -91,7 +91,7 @@ local KINDM = {
     substringAfterLast toRegex compareTo matches toLong toDoubleOrNull isNotBlank isNullOrEmpty isNullOrBlank ifEmpty \z
     ifBlank toList first last trimStart trimEnd removePrefix removeSuffix removeSurrounding take drop takeLast dropLast \z
     toDouble toInt toIntOrNull trim uppercase toAscii toBase64 toBase64Url fromBase64 fromBase64Url toHex crc32 parseJsonLines md5 sha1 sha256 sha512"),
-  list = set(ANY .. " toCsv isEmpty isNotEmpty first last firstOrNull get add addAll removeAt removeLast clear contains \z
+  list = set(ANY .. " toCsv isEmpty isNotEmpty first last firstOrNull lastOrNull get add addAll removeAt removeLast clear contains \z
     indexOf map mapIndexed filter forEach forEachIndexed any all count find sum sumOf max min maxBy minBy joinToString \z
     sortedDescending sortedByDescending groupBy associateBy associateWith fold reduce flatMap flatten zip none partition \z
     chunked mapNotNull filterNotNull filterNot associate remove removeAll removeIf retainAll slice plus minus \z
@@ -122,6 +122,8 @@ KINDOPTS.list.toYaml, KINDOPTS.list.toYamlAll, KINDOPTS.map.toYaml, KINDOPTS.map
 KINDOPTS.string.yamlSet, KINDOPTS.string.parseYaml, KINDOPTS.string.parseYamlAll = {"document"}, {"leadingZero"}, {"leadingZero"}
 KINDOPTS.string.parseCsv, KINDOPTS.string.parseCsvRows, KINDOPTS.list.toCsv = {"sep"}, {"sep"}, {"sep"}
 OPTNAMES.parseCsv, OPTNAMES.parseCsvRows, OPTNAMES.toCsv = true, true, true
+KINDOPTS.string.split, OPTNAMES.split = {"limit"}, true
+KINDOPTS.string.prependIndent, OPTNAMES.prependIndent = {"indent"}, true
 KINDOPTS.query = {set = {"create"}, toJson = {"indent"}}
 -- the options of File (lib/pure/dfile.lua), its class and of Bytes' codecs (lib/pure/dbytes.lua)
 for n in ("readText readJson readJsonLines readYaml readYamlAll readToml readIni readXml readBytes readLines lines \z
@@ -187,9 +189,27 @@ local CTXWORD = {tryexpr = "a try used as a value", ifexpr = "an if used as a va
 local KW = set"val var fun if else while for in return break continue true false null try catch finally throw do when \z
   class object is this super typealias interface"
 local LUAKW = set"_ENV and break do else elseif end false for function goto if in local nil not or repeat return then true until while"
-local BLOCKS = {}  -- block languages: name -> {args, methods, parse(C, b), lower(C, b, node, chain)}
-for _, n in ipairs(require("blocks")) do
-  BLOCKS[n] = assert(require(n).block, n .. ": not a block language")
+-- block languages: name -> {args, methods, parse(C, b), lower(C, b, node, chain)}. Each one's module is loaded the
+-- first time its name is looked up (a script without blocks loads none); a walk over the table loads them all
+local BLOCKS = {}
+do
+  local names = {}
+  for _, n in ipairs(require("blocks")) do names[n] = true end
+  local function block(n) return assert(require(n).block, n .. ": not a block language") end
+  setmetatable(BLOCKS, {
+    __index = function(t, n)
+      if not names[n] then return nil end
+      local b = block(n)
+      rawset(t, n, b)
+      return b
+    end,
+    __pairs = function(t)
+      for n in pairs(names) do
+        if rawget(t, n) == nil then rawset(t, n, block(n)) end
+      end
+      return next, t, nil
+    end
+  })
 end
 -- the prelude functions that take options: positional arguments, option names (checked, D8)
 local PRELUDEOPTS = {task = {pos = 1, opts = {"deps", "inputs", "outputs", "desc"}, form = 'task("name", deps = ["a"]) { … }'},
@@ -233,12 +253,14 @@ do
 end
 -- every option name a method takes on some receiver: on a receiver the compiler cannot know, a name outside this
 -- union is D8 at compile time (e.g. File("x").copyTo("y", overwrit = true)); the runtime checks the rest
+-- (made the first time a name is looked up in it: only a call with named options asks)
 local ANYOPTS = {}
-do
+local function anyopts()
+  local all = {}
   local function add(t)
     for m, l in pairs(t) do
-      local u = ANYOPTS[m] or {}
-      ANYOPTS[m] = u
+      local u = all[m] or {}
+      all[m] = u
       for _, n in ipairs(l) do
         if not u[n] then
           u[n] = true
@@ -259,7 +281,16 @@ do
     add(t)
   end
   add(HTTPOPTS)
+  -- filled last, and lazy until it is whole: a failure on the way (no memory) leaves the next lookup to try again
+  for m, u in pairs(all) do ANYOPTS[m] = u end
+  setmetatable(ANYOPTS, nil)
 end
+setmetatable(ANYOPTS, {
+  __index = function(t, m)
+    anyopts()
+    return t[m]
+  end
+})
 local PRELUDE = set"println print eprintln eprint urlEncode urlDecode isTty readSecret onExit env args exit sqlite glob \z
   sleep task watch test assert abs min max pow ln now repeat waitAny stdin"
 -- the prelude objects and functions of spec/16 (L5); most are stubs until their package. A command line at the prompt
@@ -565,7 +596,7 @@ local function compile(src, opts)
     return tree or {value}
   end
 
-  local CK, TY, STMTWORD, failline, top, tops, spilled, hoist, marks, onexitat = resolve({
+  local CK, TY, STMTWORD, failline, top, tops, spilled, hoist, marks = resolve({
     ANSWER = ANSWER, BLOCKS = BLOCKS, C = C, CTXWORD = CTXWORD, ENVLIKE = ENVLIKE, HTTPOPTS = HTTPOPTS,
     ISKINDS = ISKINDS, ISLIST = ISLIST, KOTLINNAME = KOTLINNAME, KTORHINT = KTORHINT, KTORNAME = KTORNAME,
     PRELUDE = PRELUDE, PRELUDE16 = PRELUDE16, SHLINE = SHLINE, TYALIAS = TYALIAS, TYHINT = TYHINT,
@@ -584,7 +615,7 @@ local function compile(src, opts)
     PREARITY = PREARITY, PRELUDEOPTS = PRELUDEOPTS, STMTWORD = STMTWORD, TY = TY, cb = cb, concat = concat,
     exactnum = exactnum, fail = fail, failline = failline, hoist = hoist, intry = intry, joinargs = joinargs,
     lead = lead, lenient = lenient, lineof = lineof, literal = literal, litmax = litmax, luaint = luaint,
-    luaname = luaname, marks = marks, nearhint = nearhint, onexitat = onexitat, otherhint = otherhint,
+    luaname = luaname, marks = marks, nearhint = nearhint, otherhint = otherhint,
     probe = probe, prologue = prologue, q = q, ses = ses, set = set, spilled = spilled, src = src, sub = sub,
     text = text, top = top, tops = tops, tree = tree, value = value, write = write
   })
@@ -707,7 +738,7 @@ local function check(src, opts)
     end
     return a.i < b.i
   end)
-  return out, #out == 0 and code or nil, o.check.onexit
+  return out, #out == 0 and code or nil
 end
 local function tool(src, opts)
   local t = {}

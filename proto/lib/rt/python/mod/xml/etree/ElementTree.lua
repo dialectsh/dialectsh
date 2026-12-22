@@ -7,20 +7,48 @@ function M.init(P, G)
   local _,bindArgs = R.need("python/nativeargs")(P)
   local H = R.need("python/stdlib")(P)
   local N,B,nativeMethod = P.none,P.builtins,P.native_method
-  local ns,tree={},{}
+  local ns,tree={__module__="xml.etree.ElementTree"},{__module__="xml.etree.ElementTree"}
   G.Element=H.class("Element",ns)
+  G._Element_Py=G.Element
   G.ElementTree=H.class("ElementTree",tree)
-  G.ParseError=P.class("ParseError",{B.SyntaxError or B.Exception},{})
+  G.ParseError=P.class("ParseError",{B.SyntaxError},{__module__="xml.etree.ElementTree"})
+  local qname={__module__="xml.etree.ElementTree"}
+  G.QName=H.class("QName",qname)
+  local function expanded(value)
+    if P.isinstance(value,G.QName) then return P.attr(value,"text") end
+    return value
+  end
+  qname.__init__=nativeMethod(function(a,k)
+    bindArgs(a,k,{false,"text_or_uri","tag"},2)
+    local text=a[2]
+    if a[3]~=nil and a[3]~=N then text="{"..P.show(text).."}"..P.show(a[3]) end
+    P.setattr(a[1],"text",text)
+    return N
+  end)
+  qname.__str__=nativeMethod(function(a) return expanded(a[1]) end)
+  qname.__repr__=nativeMethod(function(a) return "<QName "..P.repr(expanded(a[1]))..">" end)
+  qname.__hash__=nativeMethod(function(a) return H.call(B.hash,expanded(a[1])) end)
+  for key,op in pairs({eq="Eq",lt="Lt",le="LtE",gt="Gt",ge="GtE"}) do
+    qname["__"..key.."__"]=nativeMethod(function(a)
+      return P.compare(op,expanded(a[1]),expanded(a[2]))
+    end)
+  end
   local function raiseParseError(msg) raiseConstructed(P,H,G.ParseError,msg) end
   local function element(tag,d,k)
     local obj=P.instance(G.Element)
     obj.children=P.list({})
     local attrs=P.dict()
-    if d then P.update(attrs,d) end
+    local function attributes(value)
+      if P.kind(P.payload(value))~="dict" then
+        P.fail("TypeError","attrib must be dict, not "..P.typeof(value).name)
+      end
+      P.update(attrs,value)
+    end
+    if d~=nil then attributes(d) end
     for _,pair in ipairs(k or {}) do
       if pair[1]=="attrib" then
         if d~=nil then P.fail("TypeError") end
-        P.update(attrs,pair[2])
+        attributes(pair[2])
       end
     end
     for _,pair in ipairs(k or {}) do
@@ -42,137 +70,43 @@ function M.init(P, G)
     H.method(a[1].children,"append",obj)
     return obj
   end)
-  ns.__len__=nativeMethod(function(a) return P.length(a[1].children) end)
-  ns.__iter__=nativeMethod(function(a) return H.call(B.iter,a[1].children) end)
-  ns.__getitem__=nativeMethod(function(a) return P.get(a[1].children,a[2]) end)
-  ns.__delitem__=nativeMethod(function(a)
-    P.delete(a[1].children,a[2])
-    return N
-  end)
-  ns.__setitem__=nativeMethod(function(a)
-    P.set(a[1].children,a[2],a[3])
-    return N
-  end)
-  for _,key in ipairs({"append","extend","insert","remove"}) do
-    ns[key]=nativeMethod(function(a) return H.method(a[1].children,key,table.unpack(a,2)) end)
-  end
-  for _,key in ipairs({"get","keys","items"}) do
-    ns[key]=nativeMethod(function(a)
-      local v=H.method(P.attr(a[1],"attrib"),key,table.unpack(a,2))
-      if key=="get" then return v end
-      return H.call(B.list,v)
-    end)
-  end
-  ns.set=nativeMethod(function(a)
-    P.set(P.attr(a[1],"attrib"),a[2],a[3])
-    return N
-  end)
-  ns.clear=nativeMethod(function(a)
-    H.method(P.attr(a[1],"attrib"),"clear")
-    H.method(a[1].children,"clear")
-    P.setattr(a[1],"text",N)
-    P.setattr(a[1],"tail",N)
-    return N
-  end)
-  local function walk(e,visit,after)
-    visit(e)
-    for child in P.iter(e.children) do
-      walk(child,visit,after)
-      if after then after(child) end
-    end
-  end
-  local function matches(e,name)
-    return name=="*" or name==N or name==nil or name==P.attr(e,"tag")
-  end
-  ns.iter=nativeMethod(function(a)
-    local out={}
-    walk(a[1],function(e)
-      if matches(e,a[2]) then out[#out+1]=e end
-    end)
-    return H.call(B.iter,P.list(out))
-  end)
-  ns.itertext=nativeMethod(function(a)
-    local out={}
-    local function push(v)
-      if P.truth(v) then out[#out+1]=v end
-    end
-    walk(a[1],function(e) push(P.attr(e,"text")) end,function(e) push(P.attr(e,"tail")) end)
-    return H.call(B.iter,P.list(out))
-  end)
+  R.need("python/xml_element")(P,G,H,ns)
   local paths=P.import_module("xml.etree.ElementPath",0)
-  local function find(e,path)
-    path=P.payload(path)
-    if type(path)~="string" then P.fail("TypeError") end
-    local cache=P.attr(paths,"_cache")
-    local normalized=P.lookup(cache,path)
-    if not normalized then
-      normalized=path:gsub("^%./","")
-      if P.length(cache)>100 then H.method(cache,"clear") end
-      P.set(cache,path,normalized)
-    end
-    local current={e}
-    path=normalized
-    while path~="" do
-      local desc=path:sub(1,1)=="/"
-      local step,rest=path:match("^/?(%b{}[^/]+)/?(.*)$")
-      if not step then step,rest=path:match("^/?([^/]+)/?(.*)$") end
-      if not step then break end
-      path=rest
-      local name,pred=step:match("^([^[]+)%[(.*)%]$")
-      name=name or step
-      local result={}
-      for _,parent in ipairs(current) do
-        local function visit(child,n)
-          if child==parent or not matches(child,name) then return end
-          if pred then
-            local key,v=pred:match("^@([^=]+)=['\"](.-)['\"]$")
-            if key then
-              if H.method(child,"get",key)~=v then return end
-            elseif pred:sub(1,1)=="@" then
-              if H.method(child,"get",pred:sub(2))==N then return end
-            elseif tonumber(pred) then
-              if n~=tonumber(pred) then return end
-            elseif #find(child,pred)==0 then return end
-          end
-          result[#result+1]=child
-        end
-        local function children(node)
-          local counts={}
-          for child in P.iter(node.children) do
-            local tag=P.attr(child,"tag")
-            counts[tag]=(counts[tag] or 0)+1
-            visit(child,counts[tag])
-            if desc then children(child) end
-          end
-        end
-        if step=="." then result[#result+1]=parent
-        else children(parent) end
-      end
-      current=result
-    end
-    return current
+  local find=R.need("python/xml_path").search(P,H,paths)
+  for _,key in ipairs({"findall","iterfind","find"}) do
+    ns[key]=nativeMethod(function(a,k)
+      bindArgs(a,k,{false,"path","namespaces"},2)
+      local items=find(a[1],a[2],a[3])
+      if key=="find" then return items[1] or N end
+      if key=="iterfind" then return H.call(B.iter,P.list(items)) end
+      return P.list(items)
+    end)
   end
-  ns.findall=nativeMethod(function(a) return P.list(find(a[1],a[2])) end)
-  ns.iterfind=nativeMethod(function(a) return H.call(B.iter,P.list(find(a[1],a[2]))) end)
-  ns.find=nativeMethod(function(a) return find(a[1],a[2])[1] or N end)
   ns.findtext=nativeMethod(function(a,k)
-    local e=find(a[1],a[2])[1]
-    if not e then return H.optional(a[3],H.optional(H.options(k).default,N)) end
+    bindArgs(a,k,{false,"path","default","namespaces"},2)
+    local e=find(a[1],a[2],a[4])[1]
+    if not e then return H.optional(a[3],N) end
     local text=P.attr(e,"text")
     return text==N and "" or text
   end)
   local entities={amp="&",lt="<",gt=">",apos="'",quot='"'}
-  local function decode(s,dtd)
-    return (s:gsub("&([^;]+);",function(key)
+  local function decode(s,dtd,position)
+    return (s:gsub("()&([^;]+);",function(index,key)
       if entities[key] then return entities[key] end
-      if dtd and dtd.entities[key] then
-        local text=dtd.entities[key]
+      local text=dtd and dtd.entities[key]
+      if not text and dtd and dtd.external and dtd.custom then text=P.lookup(dtd.custom,key) end
+      if text~=nil then
+        if type(text)~="string" then P.fail("TypeError","entity replacement must be text") end
         dtd.remaining=dtd.remaining-#text
         if dtd.remaining<0 then raiseParseError("entity expansion limit exceeded") end
         return text
       end
       local n=key:match("^#%d+$") and tonumber(key:sub(2)) or key:match("^#x%x+$") and tonumber(key:sub(3),16)
-      if not n or n<=0 or n>0x10ffff then raiseParseError("undefined entity") end
+      if not n or n<=0 or n>0x10ffff then
+        if position then position(index) end
+        if dtd and dtd.external then dtd.undefined=key end
+        raiseParseError("undefined entity")
+      end
       return utf8.char(n)
     end))
   end
@@ -194,6 +128,7 @@ function M.init(P, G)
       pos=pos+6
       system=literal()
     end
+    dtd.external=system~=N
     if s:sub(pos,pos)=="[" then
       pos=pos+1
       while pos<=#s and s:sub(pos,pos)~="]" do
@@ -218,7 +153,9 @@ function M.init(P, G)
           pos=pos+9
         elseif dtd and s:sub(pos,pos+7)=="<!ENTITY" then
           local key,_,text=s:match([[^<!ENTITY%s+([%w_.:-]+)%s+(['"])(.-)%2]],pos)
-          if text and not text:find("[<&%%]") then dtd.entities[key]=dtd.entities[key] or text end
+          if text and not text:find("[<%%]") and not text:find("&[^#]") then
+            dtd.entities[key]=dtd.entities[key] or decode(text)
+          elseif not text and s:match("^<!ENTITY[^>]-SYSTEM%s",pos) then dtd.external=true end
           pos=pos+8
         else pos=pos+1 end
       end
@@ -274,9 +211,21 @@ function M.init(P, G)
     s=decodeSource(s)
     local declared=state and state.declared
     local stack,root,last,i=state and state.stack or {},state and state.root,state and state.last,1
+    local function mark(pos)
+      if state and state.position then state.position(pos) end
+    end
     local function text(t)
       if not stack[1] then
-        if t:find("%S") then raiseParseError("syntax error") end
+        local start=t:find("%S")
+        if start then
+          mark(i+start-1)
+          if root then raiseParseError("junk after document element") end
+          if s:sub(i+#t,i+#t)=="<" then
+            mark(i+#t)
+            raiseParseError("invalid token")
+          end
+          raiseParseError("syntax error")
+        end
         return
       end
       if emit then emit("data",t) end
@@ -292,8 +241,11 @@ function M.init(P, G)
       if emit then emit("end",e) end
     end
     local function openElement(tagStart)
-      local name,stop=s:match("^<([%w_:%-%.]+)%s*()",tagStart)
-      if not stop then raiseParseError("invalid token") end
+      local name,stop=s:match("^<([%w_:%-%.\128-\255]+)%s*()",tagStart)
+      if not stop then
+        mark(tagStart+1)
+        raiseParseError("invalid token")
+      end
       local e=element(name)
       local i=readAttributes(s,e,stop,dtd)
       if #stack>0 then H.method(stack[#stack].children,"append",e)
@@ -303,6 +255,7 @@ function M.init(P, G)
       if #stack>MAX_TREE_DEPTH then P.fail("RecursionError") end
       if emit then emit("start",e) end
       if s:sub(i,i)=="/" then
+        mark(i+2)
         close(name)
         i=i+1
       end
@@ -310,15 +263,17 @@ function M.init(P, G)
     end
     while i<=#s do
       local j=s:find("<",i,true) or #s+1
-      if j>i then text(decode(s:sub(i,j-1),dtd)) end
+      mark(i)
+      if j>i then text(decode(s:sub(i,j-1),dtd,function(index) mark(i+index-1) end)) end
       if j>#s then break end
+      mark(j)
       local comment=s:sub(j,j+3)=="<!--"
       local cdata=s:sub(j,j+8)=="<![CDATA["
       local pi=s:sub(j,j+1)=="<?"
       if s:sub(j,j+8)=="<!DOCTYPE" then
         if root or declared then raiseParseError("misplaced doctype") end
         declared=true
-        dtd={defaults={},tokens={},entities={},remaining=8388608}
+        dtd={defaults={},tokens={},entities={},remaining=8388608,custom=state and state.custom}
         if state then state.dtd=dtd end
         i=doctype(s,j,emit,dtd)
       elseif comment or cdata or pi then
@@ -326,11 +281,19 @@ function M.init(P, G)
         if not stop then raiseParseError("unclosed token") end
         if emit and comment then emit("comment",s:sub(j+4,first-1)) end
         if emit and pi then emit("pi",s:sub(j+2,first-1)) end
-        if cdata then text(s:sub(j+9,first-1)) end
+        if cdata then
+          if emit and state and state.cdata then emit("start-cdata",N) end
+          mark(j+9)
+          text(s:sub(j+9,first-1))
+          mark(first)
+          if emit and state and state.cdata then emit("end-cdata",N) end
+        end
         i=stop+1
       elseif s:sub(j,j+1)=="</" then
         local name,stop=s:match("^</([^%s>]+)%s*>()",j)
         if not stop then raiseParseError("invalid token") end
+        local current=stack[#stack]
+        if current and (current.source_name or P.attr(current,"tag"))~=name then mark(j+2) end
         close(name)
         i=stop
       else
@@ -338,6 +301,7 @@ function M.init(P, G)
       end
     end
     if state then
+      mark(#s+1)
       state.root,state.last,state.declared=root,last,declared
       if not final then return end
     end
@@ -348,13 +312,40 @@ function M.init(P, G)
     return parse(a[1],function(key,value) H.call(a[2],key,value) end)
   end)
   R.need("python/xml_builder")(P,G,H)
-  local namespaceEvents=R.need("python/xml_pull")(P,G,H,parse,raiseParseError)
+  local namespaceEvents,boundary=R.need("python/xml_pull")(P,G,H,parse,raiseParseError)
+  P.xml_events,P.xml_boundary,P.xml_parse=namespaceEvents,boundary,parse
   R.need("python/xml_parser")(P,G,H)
   local function document(data)
-    return parse(data,namespaceEvents(function() end))
+    return R.need("python/xml_errors").document(P,G,H,parse,namespaceEvents(function() end),decodeSource(data))
   end
-  G.fromstring=P.native(function(a) return document(a[1]) end)
+  G.fromstring=P.native(function(a,k)
+    bindArgs(a,k,{"text","parser"},1)
+    if a[2]==nil or a[2]==N then return document(a[1]) end
+    H.method(a[2],"feed",a[1])
+    return H.method(a[2],"close")
+  end)
+  G.fromstringlist=P.native(function(a,k)
+    bindArgs(a,k,{"sequence","parser"},1)
+    local parser=a[2]
+    if parser==nil or parser==N then parser=H.call(G.XMLParser) end
+    for part in P.iter(a[1]) do H.method(parser,"feed",part) end
+    return H.method(parser,"close")
+  end)
+  G.XMLID=P.native(function(a,k)
+    local root=P.call(G.fromstring,a,k)
+    local ids=P.dict()
+    for node in P.iter(H.method(root,"iter")) do
+      local id=H.method(node,"get","id")
+      if id~=N then P.set(ids,id,node) end
+    end
+    return P.tuple({root,ids})
+  end)
   G.XML=G.fromstring
+  G.VERSION="1.3.0"
+  G.__all__=P.list({"Comment","dump","Element","ElementTree","fromstring","fromstringlist",
+    "indent","iselement","iterparse","parse","ParseError","PI","ProcessingInstruction","QName",
+    "SubElement","tostring","tostringlist","TreeBuilder","VERSION","XML","XMLID","XMLParser",
+    "XMLPullParser","register_namespace","canonicalize"})
   G.indent=P.native(function(a,k)
     local opts=H.bind(a,k,{"tree","space","level"})
     local root=opts.tree
@@ -392,59 +383,58 @@ function M.init(P, G)
     return data
   end
   R.need("python/xml_canonical")(P,G,H,parse,readData,raiseParseError)
-  local function read(source,emit,parser)
-    local function load(data)
-      if not parser and not emit then return document(data) end
-      if not parser or parser==N then parser=H.call(G.XMLParser) end
-      if emit then parser.parser.emit=namespaceEvents(emit) end
-      H.method(parser,"feed",data)
-      return H.method(parser,"close")
-    end
-    return load(readData(source))
-  end
+  local read=R.need("python/xml_stream")(P,G,H)
   tree.__init__=nativeMethod(function(a,k)
-    local o=H.options(k)
-    a[1].root=a[2] or o.element or N
-    local source=a[3] or o.file
+    bindArgs(a,k,{false,"element","file"},1)
+    local root=H.optional(a[2],N)
+    if root~=N and not P.isinstance(root,G.Element) then P.fail("TypeError","expected an Element") end
+    a[1].root=root
+    local source=a[3]
     if source and source~=N then a[1].root=read(source) end
     return N
   end)
+  tree._setroot=nativeMethod(function(a,k)
+    bindArgs(a,k,{false,"element"},2)
+    if not P.isinstance(a[2],G.Element) then P.fail("TypeError","expected an Element") end
+    a[1].root=a[2]
+    return N
+  end)
+  G.iselement=P.native(function(a,k)
+    bindArgs(a,k,{"element"},1)
+    return H.call(B.hasattr,a[1],"tag")
+  end)
+  G.dump=P.native(function(a,k)
+    bindArgs(a,k,{"elem"},1)
+    local root=a[1]
+    if P.isinstance(root,G.ElementTree) then root=H.method(root,"getroot") end
+    local text=H.call(G.tostring,root,"unicode")
+    local stream=P.attr(P.import_module("sys",0),"stdout")
+    H.method(stream,"write",text)
+    if text:sub(-1)~="\n" then H.method(stream,"write","\n") end
+    return N
+  end)
   tree.getroot=nativeMethod(function(a) return a[1].root end)
-  tree.parse=nativeMethod(function(a)
-    a[1].root=read(a[2])
+  tree.parse=nativeMethod(function(a,k)
+    bindArgs(a,k,{false,"source","parser"},2)
+    a[1].root=read(a[2],a[3])
     return a[1].root
   end)
   for _,key in ipairs({"find","findall","findtext","iter","iterfind"}) do
-    tree[key]=nativeMethod(function(a,k) return P.call(P.attr(a[1].root,key),{table.unpack(a,2)},k) end)
-  end
-  G.parse=P.native(function(a) return H.call(G.ElementTree,read(a[1])) end)
-  local events=H.class("IterParseIterator",{
-    __iter__=nativeMethod(function(a) return a[1] end),
-    __next__=nativeMethod(function(a)
-      local it=a[1]
-      it.n=it.n+1
-      if it.rows[it.n] then return it.rows[it.n] end
-      it.attrs.root=it.root
-      P.fail("StopIteration")
-    end),
-    close=nativeMethod(function() return N end)
-  })
-  G.iterparse=P.native(function(a,k)
-    local requested=a[2] or H.options(k).events or N
-    local wanted={}
-    if requested==N then wanted["end"]=true
-    else
-      for key in P.iter(requested) do
-        if key~="start" and key~="end" and key~="start-ns" and key~="end-ns" and key~="comment" and key~="pi" then P.fail("ValueError","unknown event "..P.repr(key)) end
-        wanted[key]=true
+    tree[key]=nativeMethod(function(a,k)
+      if key~="iter" and type(a[2])=="string" and a[2]:sub(1,1)=="/" then
+        a[2]="."..a[2]
+        local message="This search is broken in 1.3 and earlier, and will be fixed in a future version.  "
+          .."If you rely on the current behaviour, change it to '"..a[2].."'"
+        H.method(P.import_module("warnings",0),"warn",message,B.FutureWarning)
       end
-    end
-    local it=H.call(events)
-    it.rows,it.n,it.attrs.root={},0,N
-    it.root=read(a[1],function(key,e)
-      if wanted[key] then it.rows[#it.rows+1]=P.tuple({key,e}) end
-    end,a[3] or H.options(k).parser)
-    return it
+      return P.call(P.attr(a[1].root,key),{table.unpack(a,2)},k)
+    end)
+  end
+  G.parse=P.native(function(a,k)
+    bindArgs(a,k,{"source","parser"},1)
+    local tree=H.call(G.ElementTree)
+    tree.root=read(a[1],a[2])
+    return tree
   end)
   local namespaces=P.dict()
   P.set(namespaces,"http://www.w3.org/XML/1998/namespace","xml")
@@ -468,8 +458,13 @@ function M.init(P, G)
       return N
     end)
   }))
+  local function check_text(t)
+    if type(t)~="string" then
+      P.fail("TypeError","cannot serialize "..P.repr(t).." (type "..P.typeof(t).name..")")
+    end
+  end
   local function escape(t)
-    if type(t)~="string" then P.fail("TypeError") end
+    check_text(t)
     return (t:gsub("&","&amp;"):gsub("<","&lt;"):gsub(">","&gt;"))
   end
   local void,raw={},{}
@@ -495,7 +490,8 @@ function M.init(P, G)
       register(default,"")
     else default=nil end
     local function qualify(key)
-      if type(key)~="string" then P.fail("TypeError") end
+      key=expanded(key)
+      check_text(key)
       local uri,name=key:match("^{(.*)}(.+)$")
       if not uri then
         if default then P.fail("ValueError","cannot use non-qualified names with default_namespace option") end
@@ -510,6 +506,13 @@ function M.init(P, G)
     local function render(el,depth)
       if depth>MAX_TREE_DEPTH then P.fail("RecursionError") end
       local tag,d,t=P.attr(el,"tag"),P.attr(el,"attrib"),P.attr(el,"text")
+      if tag==N then
+        if t~=N then put(escape(t)) end
+        for child in P.iter(el.children) do render(child,depth+1) end
+        local tail=P.attr(el,"tail")
+        if tail~=N then put(escape(tail)) end
+        return
+      end
       if tag==G.Comment or tag==G.PI then
         put(tag==G.Comment and "<!--" or "<?")
         put(P.show(t))
@@ -525,8 +528,11 @@ function M.init(P, G)
         declaration=#out
       end
       for key in P.iter(d) do
-        local v=escape(P.get(d,key)):gsub('"',"&quot;"):gsub("\n","&#10;"):gsub("\r","&#13;"):gsub("\t","&#09;")
-        put(" "..qualify(key)..'="'..v..'"')
+        local name=qualify(key)
+        local value=P.get(d,key)
+        if P.isinstance(value,G.QName) then value=qualify(value) end
+        local v=escape(value):gsub('"',"&quot;"):gsub("\n","&#10;"):gsub("\r","&#13;"):gsub("\t","&#09;")
+        put(" "..name..'="'..v..'"')
       end
       if not html and short and not P.truth(t) and P.length(el.children)==0 then put(" />")
       else

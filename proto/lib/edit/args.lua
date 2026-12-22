@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: MIT
 -- arguments of a known command, shared by the input modes: which options, subcommands, kinds of value. Knows words, no syntax. MIT
--- h = {facts, where(path), home(), commands() -> items, variables() -> items}
+-- h = {facts, where(path), home(), commands() -> items, variables() -> items, jobs() -> items (optional)}
 local C, fs = R.need("../edit/complete"), require("dfs")
 local A = {}
 local WRAP = {sudo = true, env = true, nohup = true, time = true, nice = true, command = true, exec = true, xargs = true, doas = true, builtin = true}
@@ -29,16 +29,21 @@ local function options(cmd, spec, sub) local o, seen = {}, {}
     end
   end
   if sub then add(sub.opts) end if spec then add(spec.opts) end
-  if #o == 0 then
-    local tb = vp.tbopts(cmd)
-    if tb then
-      for l in tb:gmatch("%(([%w-]+)%)") do
-        o[#o + 1] = {text = "--" .. l}
+  -- the long options of our utility of that name (toybox's option string) are added to a table's own (ls --color);
+  -- one that needs a value is offered with its = (a ; after it: the value may be left out). Its short options only
+  -- when the table has none: the table's are the useful ones, with their texts
+  local tb = not sub and vp.tbopts(cmd)
+  if tb then
+    local short = #o == 0
+    for l, k, opt in tb:gmatch("%(([%w-]+)%)([:#*]?)(;?)") do
+      local t = "--" .. l .. ((k ~= "" and opt == "") and "=" or "")
+      if not seen["--" .. l] and not seen[t] then
+        seen[t] = true o[#o + 1] = {text = t}
       end
-      for c in tb:gsub("%b()", ""):gsub("%b[]", ""):gmatch("%a") do
-        if not seen[c] then
-          seen[c] = true o[#o + 1] = {text = "-" .. c}
-        end
+    end
+    for c in short and tb:gsub("%b()", ""):gsub("%b[]", ""):gmatch("%a") or function() end do
+      if not seen[c] then
+        seen[c] = true o[#o + 1] = {text = "-" .. c}
       end
     end
   end
@@ -61,6 +66,18 @@ function A.arguments(h, words, prefix)
   local F = h.facts
   local function files(kind) local p = F:need("paths", h.where(prefix), prefix, kind, h.home()) items = p.list want = p.base more = p.more end
   local function ofkind(k, pre) return F:need("kind", h.where(pre), k, pre, h.home(), vp.getcwd() or "/") or nil end
+  -- the value after NAME= (dd if=, --output=): of the option's kind, else a file (as bash and fish); the items keep
+  -- the NAME= in front (valueof marks them: no ./ is put before them)
+  local function valueof(lead, kind, v)
+    local got
+    if not kind or kind == "dir" or kind:find("^file") then
+      local p = F:need("paths", h.where(v), v, kind or "file", h.home()) got, want, more = p.list, p.base, p.more
+    else got, want = ofkind(kind, v) or {}, v end
+    items = {}
+    for i, it in ipairs(got) do
+      local c = {} for k, x in pairs(it) do c[k] = x end c.text, c.valueof = lead .. it.text, true items[i] = c
+    end
+  end
     local i = 1
     while WRAP[words[i]] and (words[i + 1] ~= nil or true) do
       local j = i + 1
@@ -89,25 +106,16 @@ function A.arguments(h, words, prefix)
     if skip then items = ofkind(skip, prefix) if skip == "command" then items = h.commands() end
     elseif not nooptions and prefix:find("^%-") then
       local o, v = prefix:match("^(%-%-[%w-]+)=(.*)$")
-      if o then
-        local a = optarg(spec, sub, o)
-        if a then
-          local got = ofkind(a, v) items = {}
-          for i, it in ipairs(got or {}) do
-            local c = {}
-            for k, x in pairs(it) do
-              c[k] = x
-            end items[i] = c
-          end want = v:match("[^/]*$") prefix = v
-          for _, it in ipairs(items or {}) do
-            it.text = o .. "=" .. it.text
-          end
-        end
-      else items = options(cmd, spec, sub) end
+      if o then valueof(o .. "=", optarg(spec, sub, o), v) else items = options(cmd, spec, sub) end
     elseif spec and spec.sub and not sub then items = {} for k, x in ipairs(spec.sub) do items[k] = {text = x[1], desc = x[2]} end
     else local a = (sub and sub.args) or (spec and not spec.sub and spec.args)
       local k = a and (a[pos + 1] or a[#a])
-      if k == "command" then
+      -- jobs: %N with the job's text, from the shell (a fact cannot see them); %… also where a pid goes (kill %1)
+      if k == "job" or k == "pid" and prefix:find("^%%") then
+        return h.jobs and h.jobs() or {}, prefix
+      elseif k == "pid" then
+        return ofkind(k, prefix) or {}, prefix
+      elseif k == "command" then
         items = h.commands()
       elseif k == "variable" then
         items = h.variables()
@@ -120,8 +128,9 @@ function A.arguments(h, words, prefix)
           end
         end
       end
-      if a and a[1] == "pid" and cmd == "kill" then want = prefix end
-      if not items or (#items == 0 and not (k == "dir")) then files("file") end
-      if k == "pid" then for _, it in ipairs(items) do it.keep = true end end end
+      local lead, v = prefix:match("^([%a_][%w_.-]*=)(.*)$")
+      if lead and (not items or #items == 0) then valueof(lead, nil, v)
+      elseif not items or (#items == 0 and k ~= "dir") then files("file") end
+    end
   return items, want, more end
 return A

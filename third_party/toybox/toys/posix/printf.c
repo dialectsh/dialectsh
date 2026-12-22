@@ -76,6 +76,42 @@ done:
   return result;
 }
 
+// a word quoted for the shell: as is when it needs nothing, in '...' or
+// "...", what is not printable in $'...'
+static char *printf_quote(char *s)
+{
+  char *out = xmalloc(4*strlen(s)+8), *to = out, *p;
+  int need = !*s || *s == '~' || *s == '#', ctl = 0, inq;
+
+  for (p = s; *p; p++) {
+    if (strchr(" \t\n!\"$&'()*;<=>?[\\]^`|", *p)) need = 1;
+    if ((unsigned char)*p < 32 || *p == 127) ctl = need = 1;
+  }
+  if (!need) strcpy(out, s);
+  else if (!ctl && strchr(s, '\'') && !strpbrk(s, "\"$`\\!")) sprintf(out, "\"%s\"", s);
+  else {
+    *to++ = '\'';
+    for (inq = 1, p = s; *p; p++) {
+      if ((unsigned char)*p >= 32 && *p != 127) {
+        if (inq != 1) to = stpcpy(to, "''");
+        inq = 1;
+        if (*p == '\'') to = stpcpy(to, "'\\''");
+        else *to++ = *p;
+      } else {
+        int j = stridx("\a\b\f\n\r\t\v", *p);
+
+        if (inq == 1) to = stpcpy(to, "'$'");
+        inq = 2;
+        if (j >= 0) to += sprintf(to, "\\%c", "abfnrtv"[j]);
+        else to += sprintf(to, "\\%03o", (unsigned char)*p);
+      }
+    }
+    strcpy(to, "'");
+  }
+
+  return out;
+}
+
 void printf_main(void)
 {
   char **arg = toys.optargs+1;
@@ -111,7 +147,16 @@ void printf_main(void)
         aa = *arg ? *arg++ : "";
 
         // Output %esc using parsed format string
-        if (!c) error_exit("bad %s", *toys.optargs);
+        if (!c) error_exit("%%: invalid conversion specification");
+        // (dialectsh: %q quotes for the shell, as GNU's printf)
+        if (c == 'q') {
+          char *q = printf_quote(aa);
+
+          sprintf(to, "*.*s");
+          printf(toybuf, wp[0], wp[1], q);
+          free(q);
+          continue;
+        }
         if (c == 'b') {
           while (*aa)
             putchar(chrstart(&aa, '\\') ? handle_slash(&aa, 1) : *aa++);
@@ -132,9 +177,12 @@ void printf_main(void)
 
           sprintf(to, "*.*L%c", c);
           printf(toybuf, wp[0], wp[1], ld);
-        } else error_exit("bad %%%c@%ld", c, (long)(f-*toys.optargs));
+        } else error_exit("%%%c: invalid conversion specification", c);
 
-        if (end && (*end || errno==ERANGE)) perror_msg("bad %%%c %s", c, aa);
+        // (dialectsh: GNU's words for a bad number; the status is 1)
+        if (end && end == aa && *aa) error_msg("'%s': expected a numeric value", aa);
+        else if (end && *end) error_msg("'%s': value not completely converted", aa);
+        else if (end && errno==ERANGE) perror_msg("'%s'", aa);
       }
     }
 

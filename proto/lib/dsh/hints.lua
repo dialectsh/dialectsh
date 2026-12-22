@@ -10,6 +10,15 @@ return function(I)
     end
     return want
   end
+  -- Kotlin's infix words (a and b, 1 shl 3): the same hint after a value in any place, a val's initializer too
+  local function infixword(T)
+    if T.t == "name" and (T.v == "and" or T.v == "or") then
+      fail(T.a, "D2", "write && and || (and ! for not) for Booleans; dialectsh script has no bitwise operators")
+    end
+    if T.t == "name" and (T.v == "shl" or T.v == "shr" or T.v == "ushr" or T.v == "xor") then
+      fail(T.a, "D2", "dialectsh script has no bitwise operators (" .. T.v .. "); for powers of two write x * pow(2, n)")
+    end
+  end
   local function unexpected(T, want)
     if T.t == "eof" then
       local z = #src
@@ -50,12 +59,7 @@ return function(I)
     if is"*" and sub(src, T.a - 1, T.a - 1) == "*" then
       fail(T.a - 1, "D2", "dialectsh script has no '**': write pow(a, b)")
     end
-    if T.t == "name" and (T.v == "and" or T.v == "or") then
-      fail(T.a, "D2", "write && and || (and ! for not) for Booleans; dialectsh script has no bitwise operators")
-    end
-    if T.t == "name" and (T.v == "shl" or T.v == "shr" or T.v == "ushr" or T.v == "xor") then
-      fail(T.a, "D2", "dialectsh script has no bitwise operators (" .. T.v .. "); for powers of two write x * pow(2, n)")
-    end
+    infixword(T)
     if T.t == "name" and T.v == "by" then
       fail(T.a, "D2", "dialectsh script has no delegated properties (by lazy): a val is computed once where it stands; a \z
         value made on first use is a fun, or a var that starts null")
@@ -123,7 +127,14 @@ return function(I)
   -- Kotlin words dsh does not have, at a statement's start (they would read as a name followed by another statement)
   local KOTLINMOD = set"const private public protected internal lateinit override open abstract final inline suspend \z
     sealed annotation companion tailrec operator infix"
+  -- sh statements that are no command and no dialectsh script function (read line, source lib.sh, shift)
+  local SHSTMT = {read = "read standard input with stdin.readLine() (null at its end), or for (line in stdin)",
+    source = "a script is one file in this version; for sh code write a sh { } block",
+    shift = "the arguments are the list args: args.drop(1) is the rest"}
   local function kotlinstart(T, s, stmtat)
+    if not T.nl then
+      infixword(T)
+    end
     local w, after = match(src, "^([%a_][%w_]*)()", stmtat)
     if not w or not (s.k == "expr" and s.e.k == "name" and s.e.n == w) and not KOTLINNAME[w] then
       return
@@ -174,6 +185,9 @@ return function(I)
     end
     if s.k == "expr" and s.e.k == "name" and T.t == "name" and T.v == "to" and not T.nl then
       fail(T.a, "D12", "dialectsh script has no pairs (a to b): a map is written [a: b], two values as a list [a, b] (associate { [it, f(it)] })")
+    end
+    if s.k == "expr" and s.e.k == "name" and (T.t == "str" or T.t == "num" or T.t == "name") and SHSTMT[w] then
+      fail(stmtat, "D12", "dialectsh script has no '" .. w .. "': " .. SHSTMT[w])
     end
     if s.k == "expr" and s.e.k == "name" and (T.t == "str" or T.t == "num" or T.t == "name") then
       fail(T.a, "D12", "a call needs parentheses: " .. w .. "(…)")

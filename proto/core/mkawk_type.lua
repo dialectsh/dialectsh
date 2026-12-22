@@ -43,3 +43,18 @@ edit('run.c', 'for (i = 0; i < ndef; i++) {\n\t\tCell *t = frp->args[i];', [[
                 oargs[i]->tval |= AWK_UNASSIGNED;
             x = x->nnext;
         }]], 1)
+
+-- A number may already have a formatted string cache (e.g. after use
+-- as an array key). Copy the number, not that cache as input text.
+edit('run.c', 'else if ((y->tval & (STR|NUM)) == (STR|NUM)) {', [[else if (y->tval & (CONVC|CONVO))
+            setfval(x, getfval(y));
+        else if ((y->tval & (STR|NUM)) == (STR|NUM)) {]], 1)
+edit('run.c', 'if ((y->tval & (STR|NUM)) == (STR|NUM)) {\n\t\t\t\tsetsval(frp->retval', [[if (y->tval & (CONVC|CONVO))
+                setfval(frp->retval, getfval(y));
+            else if ((y->tval & (STR|NUM)) == (STR|NUM)) {
+                setsval(frp->retval]], 1)
+
+-- The parser pre-creates 0 for implicit $0 expressions. Numeric literals
+-- must not acquire the STR flag of numeric input just because they are shared.
+edit('tran.c', 'setsymtab("0", "0", 0.0, NUM|STR|CON|DONTFREE, symtab)',
+    'setsymtab("0", "0", 0.0, NUM|CON|DONTFREE, symtab)', 1)

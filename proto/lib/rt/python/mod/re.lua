@@ -77,16 +77,21 @@ function M.init(P, G)
   local patternMethods,matchMethods={__module__="re"},{__module__="re"}
   local Pattern=P.class("Pattern",{},patternMethods)
   local Match=P.class("Match",{},matchMethods)
+  Pattern.final,Match.final=true,true
   local Error=P.class("PatternError",{B.Exception},{__module__="re"})
   G.Pattern,G.Match,G.PatternError,G.error=Pattern,Match,Error,Error
   local function forbidden() fail("TypeError") end
   Pattern.constructor,Match.constructor=P.native(forbidden),P.native(forbidden)
+  patternMethods.__new__,matchMethods.__new__=Pattern.constructor,Match.constructor
   local _,bindArgs = R.need("python/nativeargs")(P)
   local function raw(v,bytes)
     local s=P.payload(v)
     if type(s)=="string" then
       if bytes then fail("TypeError","cannot use a bytes pattern on a string-like object") end
       return s,false
+    end
+    if not P.byte_kind(P.kind(s)) and not P.is_memoryview(v) and not (P.pickle_buffer and P.typeof(v)==P.pickle_buffer) then
+      fail("TypeError","expected string or bytes-like object, got '"..P.typeof(v).name.."'")
     end
     local b=P.buffer(v)
     if bytes==false then fail("TypeError","cannot use a string pattern on a bytes-like object") end
@@ -170,6 +175,9 @@ function M.init(P, G)
     end
     local p=compiler.compile(s,bytes,f,errors(pattern,s,bytes),function()
       fail("OverflowError","the repetition number is too large")
+    end,function(kind,pos)
+      local warn=P.attr(P.import_module("warnings",0),"warn")
+      P.call(warn,{"Possible "..kind.." at position "..pos,B.FutureWarning},{})
     end)
     f=p.flags
     if bytes then
@@ -196,6 +204,13 @@ function M.init(P, G)
   G.compile=P.native(function(a,kw)
     bindArgs(a,kw,{"pattern","flags"},1)
     return compile(a[1],a[2])
+  end)
+  G._compile=P.native(function(a,k)
+    bindArgs(a,k,{"pattern","flags"},2)
+    return compile(a[1],a[2])
+  end)
+  patternMethods.__reduce__=P.checked_method(1,function(obj)
+    return P.tuple({G._compile,P.tuple({obj.attrs.pattern,obj.attrs.flags})})
   end)
   for _,ns in ipairs({patternMethods,matchMethods}) do
     ns.__copy__=P.native_method(function(a) return a[1] end)
@@ -264,12 +279,14 @@ function M.init(P, G)
     k=P.payload(k)
     if k==nil then k=0 end
     if type(k)=="string" then k=m.p.index[k] end
+    if k~=nil and P.special_raw(k,"__index__") then k=P.wide_index(k) end
     if type(k)=="boolean" then k=k and 1 or 0 end
     if math.type(k)~="integer" or k<0 or k>m.p.groups then fail("IndexError","no such group") end
     return m.cap[k]
   end
   local function group(m,k,default)
     local b=pair(m,k)
+    if b and m.p.bytes then return P.bytes(P.buffer(m.attrs.string):sub(b[1]+1,b[2])) end
     if b then return result(m.p.bytes,m.x.slice(b[1],b[2])) end
     if default~=nil then return default end
     return N
@@ -373,10 +390,22 @@ function M.init(P, G)
     pos=math.min(subject.n,math.max(0,P.index(pos or 0)))
     endpos=math.min(subject.n,math.max(0,P.index(endpos or subject.n)))
     local start,advance=pos,nil
+    local view
+    if name=="finditer" and program.bytes and P.kind(P.payload(v))~="bytes" then
+      view=P.call(B.memoryview,{v},{})
+    end
     local function step()
       if not start then return end
+      if view then
+        local data=P.buffer(view)
+        if data~=subject.s then subject=vm.subject(data,true) end
+      end
       local cap,last=vm.match(program,subject,start,endpos,name~="match" and name~="fullmatch",name=="fullmatch",advance)
       if not cap then
+        if view then
+          P.call(P.attr(view,"release"),{},{})
+          view=nil
+        end
         start=nil
         return
       end

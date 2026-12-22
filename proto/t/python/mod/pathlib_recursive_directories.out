@@ -1,0 +1,7 @@
+['folder/sub']
+['folder/..', 'folder/sub/..']
+['folder/sub/..']
+** ['tree/'] ['tree/']
+**/ ['tree/'] ['tree/']
+**/** ['tree/'] ['tree/']
+ ['tree'] ['tree/']

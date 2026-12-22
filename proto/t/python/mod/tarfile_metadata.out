@@ -1,0 +1,9 @@
+node/ b'5' 0 0 True
+node b'\x00' 0 0 True
+node b'4' 7 9 True
+node b'3' 7 9 True
+EmptyHeaderError
+TruncatedHeaderError
+EOFHeaderError
+InvalidHeaderError
+1024 12

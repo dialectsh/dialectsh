@@ -4,6 +4,21 @@ local helpers = R.need("python/mod/native-helpers")
 local checkPositional = helpers.checkPositional
 local raiseConstructed = helpers.raiseConstructed
 local M = {}
+local function integer_field(P,H,key)
+  local function get(a) return a[1][key] or 0 end
+  local function set(a)
+    local n=P.index(a[2])
+    if n < -2147483648 or n > 2147483647 then
+      H.method(P.import_module("warnings",0),"warn","Truncation of value to int",P.builtins.RuntimeWarning)
+      n=(n+2147483648)%4294967296-2147483648
+    end
+    a[1][key]=n
+    return P.none
+  end
+  local function remove() P.fail("TypeError","can't delete numeric/char attribute") end
+  return H.call(P.builtins.property,P.native(get),P.native(set),P.native(remove))
+end
+
 function M.init(P, G)
   local H = R.need("python/stdlib")(P)
   local B,N = P.builtins,P.none
@@ -60,10 +75,9 @@ function M.init(P, G)
       proto = P.index(proto)
       if P.ints.negative(proto) then proto = G.HIGHEST_PROTOCOL end
       if P.ints.cmp(proto,5) > 0 then P.fail("ValueError","pickle protocol must be <= 5") end
-      local data = P.bytes(encode(obj,proto,{callback=callback(proto,opts.buffer_callback),fix_imports=opts.fix_imports}))
-      if not stream then return data end
-      H.method(file,"write",data)
-      return N
+      local session={callback=callback(proto,opts.buffer_callback),fix_imports=opts.fix_imports}
+      if stream then return encode(obj,proto,session,nil,file) end
+      return P.bytes(encode(obj,proto,session))
     end)
     G[stream and "load" or "loads"] = P.native(function(a,k)
       local key=stream and "file" or "data"
@@ -86,12 +100,24 @@ function M.init(P, G)
       G._Unpickler=P.class("_Unpickler",{cls},{__module__="pickle"})
       G._Unpickler.has_dict=true
     end
+    local function enter(x)
+      if not P.isinstance(x,cls) then P.fail("TypeError") end
+      if x.busy then P.fail("RuntimeError",name.." is already in use") end
+      x.busy=true
+      return setmetatable({}, {__close=function() x.busy=nil end})
+    end
+    ns.memo=R.need("python/pickle_memo")(P,H,writing)
     ns.__init__=P.native_method(function(a,k)
       local opts=H.bind(a,k,writing and {"self","file","protocol"} or {"self","file"},
         writing and {fix_imports=true,buffer_callback=true} or {fix_imports=true,encoding=true,errors=true,buffers=true})
       local x,file=a[1],opts.file
-      if file==nil or H.get(file,writing and "write" or "read")==N or not writing and H.get(file,"readline")==N then
-        P.fail("TypeError","invalid pickle stream")
+      local guard <close> = enter(x)
+      if file==nil then P.fail("TypeError","invalid pickle stream") end
+      if writing then
+        if H.get(file,"write")==N then P.fail("TypeError","file must have a write attribute") end
+      else
+        local read,line=H.get(file,"read"),H.get(file,"readline")
+        if read==N or line==N then P.fail("TypeError","file must have 'read' and 'readline' attributes") end
       end
       if writing then
         local p=H.optional(opts.protocol,N)
@@ -101,6 +127,7 @@ function M.init(P, G)
         if p>5 then P.fail("ValueError","pickle protocol must be <= 5") end
         x.callback=callback(p,opts.buffer_callback)
         x.protocol=p
+        x.bin,x.fast=p>0 and 1 or 0,0
       end
       x.stream,x.memo=file,{callback=x.callback,fix_imports=opts.fix_imports,next_buffer=buffers(opts.buffers)}
       x.memo.encoding,x.memo.errors=opts.encoding,opts.errors
@@ -108,6 +135,8 @@ function M.init(P, G)
       return N
     end)
     if writing then
+      ns.bin=integer_field(P,H,"bin")
+      ns.fast=integer_field(P,H,"fast")
       ns.persistent_id=P.native_method(function(a,k)
         checkPositional(P, a, k, 2)
         return N
@@ -121,9 +150,9 @@ function M.init(P, G)
       ns.dump=P.native_method(function(a,k)
         checkPositional(P, a, k, 2)
         local x=a[1]
+        local guard <close> = enter(x)
         if not x.stream then raiseConstructed(P,H,G.PicklingError,"Pickler.__init__() was not called") end
-        H.method(x.stream,"write",P.bytes(encode(a[2],x.protocol,x.memo,x)))
-        return N
+        return encode(a[2],x.protocol,x.memo,x,x.stream)
       end)
     else
       ns.persistent_load=P.native_method(function(a,k)
@@ -133,10 +162,12 @@ function M.init(P, G)
       ns.find_class=P.native_method(function(a,k)
         if #a~=3 or #k>0 or type(a[2])~="string" or type(a[3])~="string" then P.fail("TypeError") end
         local state=a[1].memo or {}
-        return find(a[2],a[3],(state.protocol or 0)<3 and H.enabled(state.fix_imports))
+        local protocol=state.protocol or 0
+        return find(a[2],a[3],protocol<3 and H.enabled(state.fix_imports),protocol)
       end)
       ns.load=P.native_method(function(a,k)
         checkPositional(P, a, k, 1)
+        local guard <close> = enter(a[1])
         if not a[1].stream then raiseConstructed(P,H,G.UnpicklingError,"Unpickler.__init__() was not called") end
         return decode(a[1].stream,a[1].memo,a[1])
       end)

@@ -260,4 +260,176 @@ check '4:tail' '
     queue[4]+=tail
     print $#queue:$queue[4]'
 
+
+check 'row
+column
+A:B
+\cafter
+one
+item' '
+    text="row\\ncolumn"
+    print -r -- "${(g::)text}"
+    codes="\\101:\\102"
+    print -r -- "${(g:o:)codes}"
+    text="\\cafter"
+    print -r -- "${(g::)text}"
+    parts=("one" "\\u69tem")
+    print -rl -- "${(@g::)parts}"'
+
+check "$(printf '\002\n\002')" '
+    key="^B"
+    control="\\C-b"
+    print -rl -- "${(g:c:)key}" "${(g:e:)control}"'
+
+check '/opt/apps/bin
+/opt/apps/lib
+hash -d app-root=/opt/apps
+data=/srv' '
+    hash -d data=/srv app-root=/opt/apps
+    print ~app-root/bin
+    root="~app-root"
+    print ${~root}/lib
+    hash -dmL "app*"
+    unhash -d app-root
+    hash -d
+    hash -rd
+    hash -d'
+
+check 'real
+local' '
+    setopt cdablevars
+    dest=$PWD/real
+    cd dest
+    print $PWD:t
+    mkdir local
+    local=$dest
+    cd local
+    print $PWD:t'
+
+check 'real
+back' '
+    HOME=$PWD/real
+    start=$PWD
+    setopt pushdtohome
+    pushd -q
+    print $PWD:t
+    popd
+    [[ $PWD = $start ]] && print back'
+
+check 'entry-dir/ entry-file
+entry-dir entry-dir/ entry-file
+entry-dir' '
+    mkdir entry-dir
+    touch entry-file
+    print entry-*(M)
+    setopt markdirs
+    print entry-dir entry-*
+    print entry-*(/^M)'
+
+check 'keep done pretag
+keep done pretag
+keep xtag pretag' '
+    tags=(keep tag pretag)
+    print ${tags:/tag/done}
+    print ${tags//#%tag/done}
+    print ${tags//#tag/xtag}'
+
+check '2
+blue:4
+3' '
+    typeset -a rows
+    printf -v rows "%s:%d" red 2 blue 4
+    print $#rows
+    print $rows[2]
+    printf -v raw "a\0b"
+    print ${#raw}'
+check 'missing:1
+loaded:0' '
+    fpath=(.)
+    autoload -Uz is-at-least
+    autoload +X is-at-least 2>/dev/null
+    print missing:$?
+    print "return 0" > is-at-least
+    autoload +X is-at-least
+    print loaded:$?'
+
+check "$(printf '   a\tb\nx  y\n   z')" '
+    print -x3 "\ta\tb"
+    print -X3 "x\ty\n\tz"'
+
+check 'log.a log.b
+empty' '
+    print stale > log.b
+    : > log.{a,b}
+    print log.*
+    [[ ! -s log.b ]] && print empty'
+
+check 'src/red.c src/blue.c
+3' '
+    set -- red blue
+    print src/$^@.c
+    set -- "one two" three
+    words=($=@)
+    print $#words'
+
+mkdir -p real/sub
+ln -s real/sub nested
+check 'real/out' '
+    dest=nested/../out
+    print ${dest:P:t2}'
+
+check '1:two:%
+~/real
+$tag:one
+ok:one' '
+    psvar=(one two)
+    false
+    print -P "%?:%2v:%%"
+    HOME=$PWD
+    cd real
+    print -P "%~"
+    setopt promptsubst
+    tag=ok
+    fmt="\$tag:%v"
+    print ${(%)fmt}
+    print ${(%%)fmt}'
+
+check 'log.a
+log.a log.b' '
+    print log.*(Y1)
+    print log.*(Y1^Y)'
+
+check 'log.b log.z
+name_a name_b' '
+    print log.*(:s/a/z/)
+    print log.*(:s/log/name/:s/./_/)'
+
+check '65 90 2 32
+98 16' '
+    letter=Alpha
+    print $(( #letter )) $(( ##Z )) $(( ##\C-b )) $((## ))
+    letter=beta
+    print $(( #letter )) $(( 16#10 ))'
+
+check 'ok
+failed:1
+%(?.yes.no)' '
+    true
+    print -P "%(?.ok.bad)"
+    false
+    print -P "%(?.ok.%(1?|failed:%?|other))"
+    print -P "%%(?.yes.no)"'
+
+check '4 0
+1' '
+    print -n "x\0y\0" | read -r data
+    ch=$data[2]
+    print ${#data} $(( #ch ))
+    print "a\0b" | read -d "" data
+    print ${#data}'
+
+check '12 1024 125. 7' '
+    size_limit=7
+    print $(( 0b10_10 + 2 )) $(( 1_024 )) $(( 1_2.5e1 )) $(( size_limit ))'
+
 echo "ok zsh script compatibility"

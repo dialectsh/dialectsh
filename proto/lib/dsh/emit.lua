@@ -9,7 +9,7 @@ return function(I)
   local TY, cb, concat, exactnum, fail, failline = I.TY, I.cb, I.concat, I.exactnum, I.fail, I.failline
   local hoist, intry, joinargs, lead, lenient, lineof = I.hoist, I.intry, I.joinargs, I.lead, I.lenient, I.lineof
   local literal, litmax, luaint, luaname, marks, nearhint = I.literal, I.litmax, I.luaint, I.luaname, I.marks, I.nearhint
-  local onexitat, otherhint, probe, prologue, q, ses = I.onexitat, I.otherhint, I.probe, I.prologue, I.q, I.ses
+  local otherhint, probe, prologue, q, ses = I.otherhint, I.probe, I.prologue, I.q, I.ses
   local set, spilled, src, sub, text, top = I.set, I.spilled, I.src, I.sub, I.text, I.top
   local tops, tree, value, write = I.tops, I.tree, I.value, I.write
   local resetprologue = I.resetprologue
@@ -289,6 +289,9 @@ return function(I)
       -- one that ends in x.let(g) with g a name: marked when made if g is (val g = { run { … } }; val h = { it.let(g) })
     elseif e.cmdfrom and not e.uses and not e.drops then
       f = J(F(e.l, "__d.cmdfrom("), f, F(e.cl, ", "), E(e.cmdfrom), ")")
+      f.fn = true
+    elseif e.mixtry and not e.uses and not e.drops then
+      f = J(F(e.l, "__d.mixtry("), f, F(e.cl, ", " .. q(e.mixtry[1]) .. ", " .. q(e.mixtry[2]) .. ")"))
       f.fn = true
     end
     return f
@@ -987,7 +990,9 @@ return function(I)
     end
     return true
   end
-  function mixedtry(s)
+  -- lam: the lambda the try ends; one whose value is used inline is D28, one stored or passed on is marked when it is
+  -- made (EX.lambda, __d.mixtry), and a library method that uses its value refuses it, as for a command alone (D29)
+  function mixedtry(s, lam)
     local bodies = {{b = s.body, w = "the try"}}
     for _, c in ipairs(s.catches or {}) do
       bodies[#bodies + 1] = {b = c.b, w = "the catch", l = c.l}
@@ -1001,7 +1006,9 @@ return function(I)
         no = no or x
       end
     end
-    if yes and no then
+    if yes and no and not lam.uses then
+      lam.mixtry = lam.mixtry or {yes.w, no.w}
+    elseif yes and no then
       local last = no.b.stmts[#no.b.stmts]
       failline(last and last.l or no.l or s.l, "D28", "this lambda ends in a try where " .. yes.w .. " gives a value and " .. no.w ..
         " gives none, so the lambda's value would be a quiet null " .. (no.w == "the catch" and "when it fails" or "when it works") ..
@@ -1054,8 +1061,8 @@ return function(I)
       o[#o + 1] = {0, {f = valuestmt(s.e, bv)}}
       o[#o + 1] = {0, " "}  -- its branches give the value
     elseif (bv == true or (type(bv) == "table" and bv.lam)) and s.k == "try" then  -- a lambda's last try gives its value, as a lambda's last line would
-      if bv == true and curlambda and curlambda.uses and not curlambda.unused then
-        mixedtry(s)
+      if bv == true and curlambda and not curlambda.unused and not curlambda.drops then
+        mixedtry(s, curlambda)
       end
       local x = EX.tryx({s = s, l = s.l, lam = true})
       o[#o + 1] = {0, {f = bv == true and J(F(s.l, "do return ("), x, ") end ") or J(F(s.l, bv.to .. " = ("), x, ") ")}}
@@ -1172,7 +1179,7 @@ return function(I)
     if sub(src, z, z) == "\n" then
       z = z - 1
     end
-    out = J(out, F(lineof(z > 0 and z or 1), "; __d.finish()" .. fnmark() .. (onexitat and " --dsh:onExit:" .. onexitat or "")))
+    out = J(out, F(lineof(z > 0 and z or 1), "; __d.finish()" .. fnmark()))
   end
   C.ratflush()
   if #prologue > 0 then

@@ -32,12 +32,18 @@ return function(P,G,H,invalid)
   end)
   G.geometric_mean=P.native(function(a,k)
     local o=bind_named(a,k,"data",1)
-    local logs={}
+    local logs,zero,infinite,nan={},false,false,false
     for x in P.iter(o.data) do
       x=number(x)
-      if x<=0 then invalid("geometric mean requires a non-empty dataset containing positive numbers") end
-      table.insert(logs,math.log(x))
+      if x<0 then invalid("geometric mean requires a non-empty dataset containing positive numbers") end
+      if x==0 then zero=true
+      elseif x~=x then nan=true
+      elseif x==math.huge then infinite=true
+      else table.insert(logs,math.log(x)) end
     end
+    if nan or zero and infinite then return 0/0 end
+    if zero then return 0.0 end
+    if infinite then return math.huge end
     if #logs==0 then invalid("geometric mean requires a non-empty dataset containing positive numbers") end
     return math.exp(H.method(P.import_module("math",0),"fsum",P.list(logs))/#logs)
   end)
@@ -53,24 +59,24 @@ return function(P,G,H,invalid)
         if number(v)<0 then invalid("negative weights") end
       end
     end
-    local terms,total,exact={},0,0
-    local floating=false
+    local terms,weights={},{}
     for i,x in ipairs(d) do
-      local weight=w and w[i] or 1
-      local v=number(x)
-      if v<0 then invalid("harmonic mean does not support negative values") end
-      if #d==1 and not w then return x end
-      total=P.bin("Add",total,weight)
+      local weight=1
+      if w then weight=w[i] end
+      if P.truth(P.compare("Lt",x,0)) then invalid("harmonic mean does not support negative values") end
+      if #d==1 and not w then
+        number(x)
+        return x
+      end
       if P.truth(weight) then
-        if v==0 then return 0 end
-        local term=P.bin("Div",weight,x)
-        if math.type(term)=="float" then floating=true end
-        exact=P.bin("Add",exact,term)
-        table.insert(terms,number(term))
+        if P.eq(x,0) then return 0 end
+        terms[#terms+1]=P.bin("Div",weight,x)
+        weights[#weights+1]=weight
       end
     end
-    if floating then exact=H.method(P.import_module("math",0),"fsum",P.list(terms)) end
-    if number(exact)<=0 then invalid("Weighted sum must be positive") end
-    return P.bin("Div",total,exact)
+    local cls,reciprocals=table.unpack(H.call(G._sum,P.list(terms)).data)
+    local total=P.get(H.call(G._sum,P.list(weights)),1)
+    if P.truth(P.compare("LtE",reciprocals,0)) then invalid("Weighted sum must be positive") end
+    return H.call(G._convert,P.bin("Div",total,reciprocals),cls)
   end)
 end

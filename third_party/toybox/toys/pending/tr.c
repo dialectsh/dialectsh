@@ -5,7 +5,7 @@
  * See http://pubs.opengroup.org/onlinepubs/9699919799/utilities/tr.html
  * TODO: -a (ascii)
 
-USE_TR(NEWTOY(tr, "^<1>2Ccstd[+cC]", TOYFLAG_USR|TOYFLAG_BIN))
+USE_TR(NEWTOY(tr, "^<1>2Cc(complement)s(squeeze-repeats)t(truncate-set1)d(delete)[+cC]", TOYFLAG_USR|TOYFLAG_BIN|TOYFLAG_GNUOPTS))
 
 config TR
   bool "tr"
@@ -155,7 +155,13 @@ static char *expand_set(char *arg, int *len, size_t until, int fill)
     }
     if (*arg == '[' && arg[1] == ':') {
 
-      if ((j = find_class(arg)) == class_invalid) goto save;
+      if ((j = find_class(arg)) == class_invalid) {
+        char *e = strstr(arg+2, ":]");
+
+        // (dialectsh: a [:name:] that is no class is GNU's error)
+        if (e) error_exit("invalid character class '%.*s'", (int)(e-arg-2), arg+2);
+        goto save;
+      }
       TT.endclass = 1;
 
       if ((j == class_alpha) || (j == class_upper) || (j == class_alnum))
@@ -217,7 +223,7 @@ static char *expand_set(char *arg, int *len, size_t until, int fill)
         k = (unsigned char)handle_escape_char(&arg);
         arg++;
       } else k = (unsigned char)*arg++;
-      if (j > k) perror_exit("reverse colating order");
+      if (j > k) error_exit("range-endpoints of '%c-%c' are in reverse collating sequence order", j, k);
       while (j <= k) set[i++] = j++;
     } else set[i++] = j;
     continue;
@@ -275,7 +281,7 @@ void tr_main(void)
   // (dialectsh: as GNU tr, translating needs both sets; -d or -s alone take one)
   if (!toys.optargs[1] && !FLAG(d) && !FLAG(s))
     error_exit("missing operand after '%s'\nTwo strings must be given when"
-      " translating.", *toys.optargs);
+      " translating.\nTry 'tr --help' for more information.", *toys.optargs);
   TT.map = xmalloc(256*sizeof(*TT.map));
   for (; i < 256; i++) TT.map[i] = i; //init map
 

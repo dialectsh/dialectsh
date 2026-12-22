@@ -68,7 +68,13 @@ function M.new()
     error(x, 0)
   end
 
-  function P.local_read(value, free)
+  function P.local_read(value, free, name)
+    if value == nil and free and name then
+      local message = "cannot access free variable '" .. name .. "' where it is not associated with a value in enclosing scope"
+      local err = P.make_exception(B.NameError, {message})
+      err.attrs.name = name
+      P.raise(err)
+    end
     if value == nil then fail(free and "NameError" or "UnboundLocalError") end
     return value
   end
@@ -113,7 +119,8 @@ function M.new()
   function P.fn(names, positional_count, posonly_count, defaults, body, code, vararg, kwarg, generator)
     local byname = {}
     for i, name in ipairs(names) do byname[name] = i end
-    local module = P.lookup(P.payload(P.current_context().globals), "__name__")
+    local frame = P.current_frame()
+    local module = frame and P.lookup(P.payload(frame.context.globals), "__name__")
     if module == nil then module = N end
     local fn = {
       tag = "function", name = code.name, module = module,
@@ -125,53 +132,9 @@ function M.new()
     return fn
   end
 
-  local function bindargs(fn, args, kw)
-    local env = {}
-    if #kw == 0 and #args == fn.positional_count and #fn.names == fn.positional_count and not fn.vararg and not fn.kwarg then
-      for i = 1, fn.positional_count do env[fn.names[i]] = args[i] end
-      return env
-    end
-    if #args > fn.positional_count and not fn.vararg then fail("TypeError") end
-    for i = 1, math.min(#args, fn.positional_count) do env[fn.names[i]] = args[i] end
-    if fn.vararg then
-      local rest = {}
-      for i = fn.positional_count + 1, #args do rest[#rest + 1] = args[i] end
-      env[fn.vararg] = P.tuple(rest)
-    end
-    if fn.kwarg then env[fn.kwarg] = P.dict() end
-    for _, entry in ipairs(kw) do
-      local text, value, original_key = entry[1], entry[2], entry[3]
-      local key = original_key or text
-      local slot = fn.byname[key]
-      -- A str subclass can override equality and must survive **kwargs forwarding.
-      if original_key then
-        for i = fn.posonly_count + 1, #fn.names do
-          if P.truth(P.eq(fn.names[i], key)) then
-            slot = i
-            break
-          end
-        end
-      end
-      if slot and slot > fn.posonly_count then
-        local name = fn.names[slot]
-        if env[name] ~= nil then fail("TypeError") end
-        env[name] = value
-      elseif fn.kwarg then
-        P.set(env[fn.kwarg], key, value)
-      else
-        fail("TypeError")
-      end
-    end
-    for i, name in ipairs(fn.names) do
-      if env[name] == nil then env[name] = P.default(fn, i, name) end
-      if env[name] == nil then fail("TypeError") end
-    end
-    return env
-  end
+  local bindargs = R.need("python/bindargs")(P)
+  P.bindargs = bindargs
 
-  -- Do not put a C protected call on every Python frame. Lua 5.4 closes this
-  -- guard on return or unwind. Suspended generators own separate counters.
-  local depths = setmetatable({}, {__mode = "k"})
   local DEPTH_OFFSET = 2
   local MAX_RECURSION_LIMIT = 10000
   P.recursion_limit = 1000
@@ -180,44 +143,37 @@ function M.new()
     if limit > MAX_RECURSION_LIMIT then
       fail("OverflowError", "dialectsh recursion limit exceeds " .. MAX_RECURSION_LIMIT)
     end
-    local state = depths[coroutine.running()]
-    if limit <= (state and state.depth or 0) + DEPTH_OFFSET then fail("RecursionError") end
+    local frame = P.current_frame()
+    if limit <= (frame and frame.depth or 0) + DEPTH_OFFSET then fail("RecursionError") end
     P.recursion_limit = limit
     return N
   end
-  local frame_mt = {__close = function(frame) frame.depth = frame.depth - 1 end}
   local function invoke(fn, env)
-    local thread = coroutine.running()
-    local state = depths[thread]
-    if not state then
-      state = setmetatable({depth = 0}, frame_mt)
-      depths[thread] = state
-    end
-    -- Only the module frame precedes the first ordinary Python call.
-    if state.depth >= P.recursion_limit - 1 then fail("RecursionError", "maximum recursion depth exceeded") end
-    state.depth = state.depth + 1
-    local guard <close> = state
-    local flow = fn.body(env, fn, thread)
+    local flow = fn.body(env, fn)
     if flow then return flow.value end
     return N
   end
 
-  -- Keep the common short calls fixed-arity. Longer calls bind straight
-  -- into the frame when the complete signature matches.
-  function P.many_positional(fn, receiver, ...)
-    if type(fn) == "function" then return (fn(receiver, {...}, {})) end
-    if receiver ~= nil then return P.many_positional(fn, nil, receiver, ...) end
-    if type(fn) == "table" and fn.tag == "function" and fn.arity == select("#", ...) then
-      local names = fn.names
-      if #names == 4 then
-        local a, b, c, d = ...
-        return invoke(fn, {[names[1]]=a, [names[2]]=b, [names[3]]=c, [names[4]]=d})
+  -- Callers supply at least four values, including any bound receiver.
+  -- Bind that prefix in one constructor and unpack the tail once.
+  -- Lua nil cannot be a Python argument, even when the value is None.
+  function P.many_positional(fn, receiver, a, b, c, d, ...)
+    local t = type(fn)
+    if t == "function" then return (fn(receiver, {a, b, c, d, ...}, {})) end
+    if receiver ~= nil then return P.many_positional(fn, nil, receiver, a, b, c, d, ...) end
+    if t == "table" and fn.tag == "function" then
+      local count = (...) == nil and 4 or 4 + select("#", ...)
+      if fn.arity == count then
+        local names = fn.names
+        local env = {[names[1]]=a, [names[2]]=b, [names[3]]=c, [names[4]]=d}
+        if count > 4 then
+          local rest = {...}
+          for i = 5, count do env[names[i]] = rest[i-4] end
+        end
+        return invoke(fn, env)
       end
-      local env = {}
-      for i = 1, #names do env[names[i]] = select(i, ...) end
-      return invoke(fn, env)
     end
-    return P.call(fn, {...}, {})
+    return P.call(fn, {a, b, c, d, ...}, {})
   end
 
   -- Python values never use Lua nil. A missing receiver means the
@@ -315,7 +271,7 @@ function M.new()
       -- A later assignment to fn.__code__ cannot replace an existing frame,
       -- even when the caller has yet to send the initial value.
       local active = {
-        body = fn.body, global_env = fn.global_env,
+        body = fn.body, global_env = fn.global_env, code = fn.code,
         context = fn.context, owners = fn.owners,
       }
       local function run() return invoke(active, env) end

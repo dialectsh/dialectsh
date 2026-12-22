@@ -37,12 +37,16 @@ local function writer(P,H,reg,fail)
     if p >= 4 and #s < 256 then return op.SHORT_BINUNICODE..char(#s)..s end
     return op.BINUNICODE..pack("<I4",#s)..s
   end
-  return function(obj,p,session,owner)
-    local persistent,override,dispatch = N,N,P.attr(reg,"dispatch_table")
+  return function(obj,p,session,owner,stream)
+    local persistent,override,dispatch = N,nil,P.attr(reg,"dispatch_table")
     if owner then
-      persistent,override = H.get(owner,"persistent_id"),H.get(owner,"reducer_override")
+      persistent,override = H.get(owner,"persistent_id"),P.optional_attr(owner,"reducer_override")
       dispatch = H.call(B.getattr,owner,"dispatch_table",dispatch)
     end
+    local binary=p>0
+    if owner then binary=owner.bin~=0 end
+    local format=binary and math.max(1,p) or 0
+    local active=owner and owner.fast~=0 and {} or nil
     session=session or {}
     local compat=p<3 and H.enabled(session.fix_imports)
     local chunks,memo,count={},session.memo or {},session.count or 0
@@ -63,11 +67,12 @@ local function writer(P,H,reg,fail)
       end
     end
     local function reference(i,get)
-      if p == 0 then return (get and op.GET or op.PUT)..i.."\n" end
+      if not binary then return (get and op.GET or op.PUT)..i.."\n" end
       if i < 256 then return (get and op.BINGET or op.BINPUT)..char(i) end
       return (get and op.LONG_BINGET or op.LONG_BINPUT)..pack("<I4",i)
     end
     local function remember(x)
+      if active then return end
       memo[x] = count
       emit(p >= 4 and op.MEMOIZE or reference(count,false))
       count = count+1
@@ -85,16 +90,12 @@ local function writer(P,H,reg,fail)
         save(name)
         emit(op.STACK_GLOBAL)
       else
-        if compat and module == "builtins" then
-          local cls=B[name]
-          if kind(cls)=="class" and P.issubclass(cls,B.BaseException) then
-            module="exceptions"
-            if cls~=B.BlockingIOError and P.issubclass(cls,B.OSError) then name="OSError"
-            elseif P.issubclass(cls,B.ImportError) then name="ImportError" end
-          end
-        end
         if compat then module,name=R.need("python/mod/_compat_pickle").translate(P,module,name,true) end
         if p<3 and (module..name):find("[\128-\255]") then fail("non-ASCII global name") end
+        if p==3 then
+          P.codec.encode(module,"utf-8","strict")
+          P.codec.encode(name,"utf-8","strict")
+        end
         emit(op.GLOBAL..module.."\n"..name.."\n")
       end
     end
@@ -156,7 +157,7 @@ local function writer(P,H,reg,fail)
     end
     local function collection(x,dict,existing)
       if not existing then
-        emit(p == 0 and (dict and op.MARK .. op.DICT or op.MARK .. op.LIST) or (dict and op.EMPTY_DICT or op.EMPTY_LIST))
+        emit(not binary and (dict and op.MARK .. op.DICT or op.MARK .. op.LIST) or (dict and op.EMPTY_DICT or op.EMPTY_LIST))
         remember(x)
       end
       local remaining=H.call(B.len,x)
@@ -167,8 +168,10 @@ local function writer(P,H,reg,fail)
           single=pending==1
           if not single then emit(op.MARK) end
         end
+        local item
+        if dict then item = P.stored(x,v) end
         save(v)
-        if dict then save(P.get(x,v)) end
+        if dict then save(item) end
         if pending==1 then
           if single then
             emit(dict and op.SETITEM or op.APPEND)
@@ -201,40 +204,42 @@ local function writer(P,H,reg,fail)
       end
     end
     local function write_default_instance(x)
-      if p < 2 and P.truth(H.get(x.cls,"__slots__")) and H.get(x.cls,"__getstate__") == N then
+      local value = P.weak_proxy_target and P.weak_proxy_target(x) or x
+      if p < 2 and P.truth(H.get(value,"__slots__")) and P.special_raw(x,"__getstate__") == B.object.namespace.__getstate__ then
         P.fail("TypeError","a class that defines __slots__ without defining __getstate__ cannot be pickled")
       end
-      local base,payload = x.cls.layout,x.storage
+      local base,payload = value.cls.layout,value.storage
       local mutable = base == B.list or base == B.dict
-      if base == B.complex then payload = H.call(B.complex,x.real,x.imag) end
+      if base == B.complex then payload = H.call(B.complex,value.real,value.imag) end
       if base == B.set or base == B.frozenset or base == B.bytearray then
-        save(x.cls)
+        if base ~= B.bytearray then payload = H.call(B.list,payload) end
+        save(value.cls)
         tuple({payload})
         emit(op.REDUCE)
       elseif p < 2 then
         save(P.attr(reg,"_reconstructor"))
-        save(P.tuple({x.cls,base or B.object,mutable and N or payload or N}))
+        save(P.tuple({value.cls,base or B.object,mutable and N or payload or N}))
         emit(op.REDUCE)
       else
         local args,kwargs = P.tuple({})
-        local hook = H.get(x,"__getnewargs_ex__")
-        if hook ~= N then
+        local hook = P.special(x,"__getnewargs_ex__")
+        if hook ~= nil then
           local pair = H.call(hook)
           if kind(pair) ~= "tuple" or pair.n ~= 2 then P.fail("TypeError") end
           args,kwargs = table.unpack(pair.data)
           if kind(kwargs) ~= "dict" then P.fail("TypeError") end
         else
-          hook = H.get(x,"__getnewargs__")
-          if hook ~= N then args = H.call(hook)
+          hook = P.special(x,"__getnewargs__")
+          if hook ~= nil then args = H.call(hook)
           elseif payload ~= nil and not mutable then args = P.tuple({payload}) end
         end
         if kind(args) ~= "tuple" then P.fail("TypeError") end
         if kwargs and P.truth(kwargs) and p < 4 then
           save(P.attr(reg,"__newobj_ex__"))
-          tuple({x.cls,args,kwargs})
+          tuple({value.cls,args,kwargs})
           emit(op.REDUCE)
         else
-          save(x.cls)
+          save(value.cls)
           save(args)
           if kwargs and P.truth(kwargs) then
             save(kwargs)
@@ -245,7 +250,7 @@ local function writer(P,H,reg,fail)
       if reuse(x) then return end
       remember(x)
       if mutable then collection(payload,base == B.dict,true) end
-      local data = H.instance_state(x)
+      local data = H.instance_state(value)
       if data ~= N then
         save(data)
         emit(op.BUILD)
@@ -269,7 +274,7 @@ local function writer(P,H,reg,fail)
       local ctor,args=parts[1],parts[2]
       if p>=2 and (ctor==P.attr(reg,"__newobj__") or ctor==P.attr(reg,"__newobj_ex__")) then
         local cls=args.data[1]
-        if cls~=P.typeof(x) then fail("invalid class in reduction") end
+        if cls~=P.attr(x,"__class__") then fail("invalid class in reduction") end
         if ctor==P.attr(reg,"__newobj__") then
           save(cls)
           save(P.tuple({table.unpack(args.data,2)}))
@@ -414,7 +419,7 @@ local function writer(P,H,reg,fail)
         if id ~= N then
           if p == 0 then
             local text = H.call(B.str,id)
-            if text:find("[^%z\1-\127]") then fail("persistent IDs must be ASCII strings") end
+            if text:find("[^%z\1-\127]") then fail("persistent IDs in protocol 0 must be ASCII strings") end
             emit(op.PERSID..text.."\n")
           else
             save(id,true)
@@ -429,15 +434,15 @@ local function writer(P,H,reg,fail)
         if p < 2 then return emit(x and op.INT .. "01\n" or op.INT .. "00\n") end
         return emit(x and op.NEWTRUE or op.NEWFALSE)
       end
-      if P.ints.isint(x) then return emit(integer(x,p)) end
-      if t == "number" then return emit(p == 0 and op.FLOAT..P.repr(x).."\n" or op.BINFLOAT..pack(">d",x)) end
+      if P.ints.isint(x) then return emit(integer(x,format)) end
+      if t == "number" then return emit(not binary and op.FLOAT..P.repr(x).."\n" or op.BINFLOAT..pack(">d",P.write_float(x))) end
       if memo[x] then return emit(reference(memo[x],true)) end
       if t == "iterator" and x.reduce then return instance(x,x.reduce()) end
       if t == "instance" and x.cls == P.pickle_buffer then
         return write_pickle_buffer(x)
       end
       if t == "instance" or t == "class" or t == "function" or t == "native" or t == "bound" then
-        if override ~= N then
+        if override ~= nil then
           local result = H.call(override,x)
           if result ~= P.notimpl then return instance(x,result) end
         end
@@ -448,14 +453,14 @@ local function writer(P,H,reg,fail)
           return instance(x,H.call(reducer,x))
         end
       end
-      if t == "string" then emit(unicode(x,p))
+      if t == "string" then emit(unicode(x,format))
       elseif t == "bytes" and p >= 3 then
         local s = x.raw
         emit((#s < 256 and op.SHORT_BINBYTES..char(#s) or op.BINBYTES..pack("<I4",#s))..s)
       elseif t == "bytearray" and p >= 5 then emit(op.BYTEARRAY8..pack("<I8",#x.raw)..x.raw)
       elseif t == "list" or t == "dict" then return collection(x,t == "dict")
       elseif t == "tuple" then
-        if x.n == 0 then return emit(p == 0 and op.MARK .. op.TUPLE or op.EMPTY_TUPLE) end
+        if x.n == 0 then return emit(not binary and op.MARK .. op.TUPLE or op.EMPTY_TUPLE) end
         return tuple(x.data,x)
       elseif (t == "set" or t == "frozenset") and p >= 4 then
         return write_set(x, t)
@@ -464,8 +469,8 @@ local function writer(P,H,reg,fail)
         tuple({(x.raw:gsub(".",function(c) return utf8.char(c:byte()) end)),"latin1"})
         emit(op.REDUCE)
       elseif t == "set" or t == "frozenset" or t == "bytearray" then
-        global("builtins",t)
-        tuple({t == "bytearray" and P.bytes(x.raw) or H.call(B.list,x)})
+        save(B[t])
+        save(P.tuple({t == "bytearray" and P.bytes(x.raw) or H.call(B.list,x)}))
         emit(op.REDUCE)
       elseif P.is_complex(x) and x.cls == B.complex then
         global("builtins","complex")
@@ -480,8 +485,8 @@ local function writer(P,H,reg,fail)
         tuple({x.origin,x.args})
         emit(op.REDUCE)
       elseif t == "range" or t == "slice" then
-        global("builtins",t)
-        tuple({P.attr(x,"start"),P.attr(x,"stop"),P.attr(x,"step")})
+        save(B[t])
+        save(P.tuple({P.attr(x,"start"),P.attr(x,"stop"),P.attr(x,"step")}))
         emit(op.REDUCE)
       elseif x == B.Ellipsis or x == B.NotImplemented then
         global("builtins",x == B.Ellipsis and "Ellipsis" or "NotImplemented")
@@ -526,15 +531,27 @@ local function writer(P,H,reg,fail)
     local depth=0
     function save(x,skip_id)
       if depth>=P.recursion_limit then P.fail("RecursionError","maximum recursion depth exceeded while pickling") end
+      if active and type(x)=="table" and not skip_id then
+        if active[x] then P.fail("ValueError","fast mode: can't pickle cyclic objects") end
+        active[x]=true
+      end
       depth=depth+1
       write(x,skip_id)
+      if active and type(x)=="table" and not skip_id then active[x]=nil end
       depth=depth-1
     end
     save(obj)
     emit(op.STOP)
     session.memo,session.count=memo,count
     flush()
-    return (p >= 2 and op.PROTO..char(p) or "")..table.concat(frames)
+    local prefix=p>=2 and op.PROTO..char(p) or ""
+    if not stream then return prefix..table.concat(frames) end
+    local output=P.attr(stream,"write")
+    for _,chunk in ipairs(frames) do
+      H.call(output,P.bytes(prefix..chunk))
+      prefix=""
+    end
+    return N
   end
 end
 return writer
