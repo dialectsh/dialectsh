@@ -351,16 +351,19 @@ def check(cases, dsh):
         reword(g, pairs)
     bind = scratch("bin.")
     ok = bad = known = 0
+    caselines = os.environ.get("CASE_LINES")  # set by t/check.sh --full: a line for each case that passes too
     for isknown, line in cases_of(cases):
         g = golden.get(line)
         if g is None:
-            print("NO GOLDEN (record again):", line)
+            print("FAIL NO GOLDEN (record again):", line)
             bad += 1
             continue
         s = run([dsh, "-c"], line, {"PATH": bind})
         same = (g["out"], g["err"], g["rc"], g["tree"]) == (s["out"], s["err"], s["rc"], s["tree"])
         if same:
             ok += 1
+            if caselines:
+                print("ok", line)
             continue
         if isknown:
             known += 1

@@ -309,3 +309,47 @@ lua_State *vp_xerrstate(const char *m) {
   }
   return B;
 }
+// a result of a few short fields: a table of at most 8 texts, numbers and booleans, SMALL bytes of text in all
+enum { SMALL = 1024 };
+static int smallflat(lua_State *A, int i) {
+  i = lua_absindex(A, i);
+  if (!lua_istable(A, i) || !lua_checkstack(A, 3))
+    return 0;
+  if (lua_getmetatable(A, i)) {
+    lua_pop(A, 1);
+    return 0;
+  }
+  size_t n = 0;
+  int k = 0;
+  lua_pushnil(A);
+  while (lua_next(A, i)) {
+    int bad = ++k > 8;
+    for (int j = -2; j < 0; j++) {
+      int t = lua_type(A, j);
+      if (t == LUA_TSTRING)
+        n += lua_rawlen(A, j);
+      else if (t != LUA_TNUMBER && t != LUA_TBOOLEAN)
+        bad = 1;
+    }
+    if (bad || n > SMALL) {
+      lua_pop(A, 2);
+      return 0;
+    }
+    lua_pop(A, 1);
+  }
+  return 1;
+}
+// a result the account has no room for. A small one is passed all the same, outside the account as the error text is:
+// it says why a command was not started, and the refusal that caused it is what left no room. r: of n bytes, else A's
+// value i
+lua_State *vp_xlast(lua_State *A, int i, Rd *r, size_t n) {
+  if (r ? n <= SMALL : smallflat(A, i)) {
+    lua_State *B = luaL_newstate();
+    vp_xbad = 0;
+    if (B && vp_xsafe(A, i, r, B) && !vp_xbad)
+      return B;
+    if (B)
+      lua_close(B);
+  }
+  return vp_xerrstate("not enough memory to pass the strand's result");
+}

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // compat.c - behaviour dsh and its utilities would otherwise take from the C library: with every C library, awk's
-// random numbers, printf's %a and strerror's texts; with another C library than glibc (musl), glibc's strftime. MIT
+// random numbers, printf's %a, strverscmp and strerror's texts; with another C library than glibc (musl), glibc's
+// strftime. MIT
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
@@ -51,6 +52,39 @@ long dsh_random(void) {
   rnd.x[i] = v;
   rnd.i = (i + 1) % 31;
   return (long)(v >> 1);
+}
+
+// strverscmp, written from its manual page: names compared as strcmp does, but runs of digits by their value. The runs
+// are those around the first byte that differs, the equal digits before it included. A run with a leading zero reads as
+// if a decimal point stood before it, and one with more leading zeros comes first: 000 00 01 010 09 0 1 9 10
+static int isdig(char c) {
+  return c >= '0' && c <= '9';
+}
+int dsh_strverscmp(const char *a, const char *b) {
+  size_t i = 0;
+  while (a[i] && a[i] == b[i])
+    i++;
+  int byte = (unsigned char)a[i] - (unsigned char)b[i], da = isdig(a[i]), db = isdig(b[i]);
+  size_t start = i;
+  while (start > 0 && isdig(a[start - 1]))
+    start--;
+  // no run on one side, or the runs are equal
+  if ((!da && !db) || (start == i && !(da && db)))
+    return byte;
+  if (a[start] == '0' || b[start] == '0') {
+    // one run is the beginning of the other: after nothing but zeros the longer one is first; else, and when both go
+    // on, the byte decides (glibc, by observation)
+    size_t k = start;
+    while (k < i && a[k] == '0')
+      k++;
+    return (da && db) || k < i ? byte : da ? -1 : 1;
+  }
+  size_t ea = i, eb = i;
+  while (isdig(a[ea]))
+    ea++;
+  while (isdig(b[eb]))
+    eb++;
+  return ea == eb ? byte : ea < eb ? -1 : 1;
 }
 
 // %a and %A, the printf conversion whose form C leaves to the library, written as glibc writes it on x86-64, on every C

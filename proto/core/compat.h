@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // compat.h - what dialectsh would otherwise take from the C library (compat.c): awk's random numbers and printf's %a
-// with every C library; glibc's strftime with another one. MIT
+// and strverscmp with every C library; glibc's strftime with another one. MIT
 #ifndef DSH_COMPAT_H
 #define DSH_COMPAT_H
 // DSH_LOCALE=0: a build without locale support; date, ls and awk print the C locale's names (core/tz.c)
@@ -13,6 +13,9 @@ void dsh_srandom(unsigned seed);
 int dsh_fmt_a(char *b, size_t n, const char *spec, double x);
 int dsh_fmt_La(char *b, size_t n, const char *spec, long double x);
 char *dsh_strftime_epoch(const char *f, long long t, int gnu);
+// strverscmp, which Bionic lacks: `ls -v` sorts the same with every C library
+int dsh_strverscmp(const char *a, const char *b);
+#define strverscmp dsh_strverscmp
 #if !defined(__GLIBC__)
 #include <time.h>
 #include <locale.h>

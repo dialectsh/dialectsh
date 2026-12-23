@@ -189,7 +189,7 @@ fun add(a, b = 1) = a + b
 fun greet(): String { return "hi" }
 println(fact(5), add(5), greet())
 E
-t hoist "7/0" <<'E'
+t hoist-order "7/0" <<'E'
 fun a() = b() + 1
 fun b() = 6
 println(a())

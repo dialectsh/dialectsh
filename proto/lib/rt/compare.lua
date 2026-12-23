@@ -52,9 +52,43 @@ function M.number(s)
   return math.tointeger(n)
 end
 
-function M.out(s)
+-- the output of a running M.gathered, not written yet, and its length
+local pending,size
+local function write(s)
   local ok,err = vp.write(1,s)
   if not ok then error("standard output: "..err,0) end
+end
+function M.flush()
+  if not pending or size == 0 then return end
+  local s = table.concat(pending)
+  pending,size = {},0
+  write(s)
+end
+function M.out(s)
+  if not pending then return write(s) end
+  pending[#pending+1],size = s,size+#s
+  if size >= 65536 then M.flush() end
+end
+-- a message on standard error, after the output that came before it
+function M.tell(s)
+  M.flush()
+  vp.write(2,s)
+end
+-- f(...) with its output written in large pieces, as GNU's stdio does where it is no terminal: a line at a time costs
+-- a system call each, and `diff a b | head -2` would now and then write to a pipe that head has closed already.
+-- An error, or an exit, comes after the output before it; a signal ends the command without the rest
+function M.gathered(f,...)
+  if pending or vp.isatty(1) then return f(...) end
+  pending,size = {},0
+  local result = table.pack(pcall(f,...))
+  local e = result[2]
+  local ended = result[1] or type(e) ~= "table" or e.k == "exit"
+  local ok,werr = true,nil
+  if ended then ok,werr = pcall(M.flush) end
+  pending = nil
+  if not result[1] then error(e,0) end
+  if not ok then error(werr,0) end
+  return table.unpack(result,2,result.n)
 end
 
 function M.read(path,open)

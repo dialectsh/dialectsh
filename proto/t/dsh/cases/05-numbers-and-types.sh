@@ -340,7 +340,7 @@ println(f())
 val x = 2
 fun f() = x
 E
-t hoist-through "5/0" <<'E'
+t hoist-through-ready "5/0" <<'E'
 fun g() { val q = h(); return q }
 fun h() = w
 val w = 5

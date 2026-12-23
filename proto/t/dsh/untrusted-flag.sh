@@ -7,7 +7,7 @@ export DSH_TEST_LUA=1 # the runtime's own dialect, which a release build refuses
 # u NAME WANT [ARGS]: the script on stdin runs with $DF; WANT is a case pattern of the output (both streams, file name cut, lines joined)/status
 DF=--untrusted
 # call traces are left out (DSH_NOTRACE); uu NAME WANT keeps them
-NT=1 VL=
+NT=1 VL= LIMIT=20
 uu() { NT=; u "$@"; NT=1; }
 # a release build has no lua dialect to refuse as trusted code: the name is unknown there (the session's own env is scrubbed, so DSH_TEST_LUA does not reach it)
 LW='*trusted code*'; [ "$(env -u DSH_LIB "$D" --dialect lua -c 'io.write(tostring(vp.libembedded()))' 2>/dev/null)" = true ] && LW="*unknown dialect 'lua'*"
@@ -15,7 +15,7 @@ u() {
   n=$1 want=$2
   shift 2
   cat > s.dsh
-  got=$([ -z "$VL" ] || ulimit -v $VL; DSH_NOTRACE=$NT timeout 20 "$D" $DF s.dsh "$@" 2>&1 </dev/null); st=$?
+  got=$([ -z "$VL" ] || ulimit -v $VL; DSH_NOTRACE=$NT timeout $LIMIT "$D" $DF s.dsh "$@" 2>&1 </dev/null); st=$?
   got=$(printf %s "$got" | sed '/^  [ 0-9]* | /d')
   got=$(printf %s "$got" | sed 's,[^ ]*s\.dsh:,s:,g' | tr '\n\t' '  ')/$st
   case $got in
@@ -41,8 +41,14 @@ k() {
     have_signals "$n" || return 0
     prefix=$test_signals
   fi
+  : > o
   $prefix "$D" $DF s.dsh </dev/null >o 2>&1 & p=$!
   sleep 0.6
+  # (a script that says when it is ready may take longer to start on a busy machine: at most 10 s more)
+  if grep -q 'println("ready")' s.dsh; then
+    i=0
+    until grep -q ready o || [ $i = 100 ]; do sleep 0.1; i=$((i + 1)); done
+  fi
   t0=$(date +%s%N)
   kill -$sig $p
   ( sleep 6; kill -KILL $p 2>/dev/null ) & w=$!
@@ -176,7 +182,8 @@ for n in sh bash; do
 done
 printf '. ./probe.sh\n' > by-text; chmod +x by-text
 # ne NAME VALUE COMMAND...: every line of the output is "untrusted" for 1 and 2, "trusted" for an empty one, else the
-# binary's refusal, and the probe has not run
+# binary's refusal, and the probe has not run. (A refused reader never reads: with SIGPIPE ignored, as a CI runner may
+# start us, the echo that feeds it says so, which is no line of the probe's: 2>/dev/null on it)
 ne() {
   row=nested-$1=$2 v=$2; shift 2; rm -f hl; case $v in 1|2) want=untrusted;; '') want=trusted;; *) want=refused;; esac
   got=$(V=$v timeout 20 "$@" 2>&1 </dev/null | sed "s/^dialectsh: DSH_UNTRUSTED=3 (a separate, memory-capped state) was removed.*/refused/
@@ -190,11 +197,11 @@ env:env DSH_UNTRUSTED=$V @ -c "$P"
 exec:export DSH_UNTRUSTED=$V; exec @ -c "$P"
 exec-subshell:export DSH_UNTRUSTED=$V; (exec @ -c "$P")
 pipe-first:DSH_UNTRUSTED=$V @ -c "$P" | cat
-pipe-stdin:echo "$P" | DSH_UNTRUSTED=$V @
+pipe-stdin:echo "$P" 2>/dev/null | DSH_UNTRUSTED=$V @
 job:DSH_UNTRUSTED=$V @ -c "$P" & wait
 substitution:x=$(DSH_UNTRUSTED=$V @ -c "$P" 2>&1); echo "$x"
 timeout:DSH_UNTRUSTED=$V timeout 9 @ -c "$P"; :
-xargs:export DSH_UNTRUSTED=$V; echo probe.sh | xargs @
+xargs:export DSH_UNTRUSTED=$V; echo probe.sh 2>/dev/null | xargs @
 find:export DSH_UNTRUSTED=$V; find probe.sh -exec @ {} \;
 nested:export DSH_UNTRUSTED=$V; (@ -c '@ probe.sh')
 E
@@ -242,10 +249,11 @@ run { ${args[0]} --dialect lua -c "print(vp)" }
 E
 
 # memory: the script's own values are limited from outside (ulimit -v); running out is an error of the script, and the
-# shell goes on
+# shell goes on. Filling 1.2 GB takes a while: 3 to 7 s with glibc, up to 18 s with musl on an idle machine (string.rep
+# of one byte is a memcpy call for each, 8 times slower there), so these have a minute
 v() {
   if [ "$NOV" ]; then cat > /dev/null; echo "skip $1 (no start under ulimit -v: ASan)"; return; fi
-  VL=1200000; u "$@"; VL=
+  VL=1200000 LIMIT=60; u "$@"; VL= LIMIT=20
 }
 NOV=; (ulimit -v 1200000; "$D" --untrusted --dialect dsh -c 'println(1)') > /dev/null 2>&1 || NOV=1
 NOMEM='not enough memory: a value grew past what the process may allocate (its address space limit, ulimit -v)'

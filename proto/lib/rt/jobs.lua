@@ -428,7 +428,8 @@ B.wait = function(S, a)
   local fstop
   -- wait for job j; a trapped signal that came meanwhile ends the wait with 128+n, even when the job ended at the same
   -- time (bash takes the signal first): its status stays with the job for the next wait
-  -- (bash: a CHLD trap runs and the wait goes on)
+  -- (bash: a CHLD trap runs and the wait goes on). True and the signal's number when the wait ends: the last one queued
+  -- that is not CHLD (S.lasttrap can be CHLD, and so can what vp.pending() gave)
   local function traps()
     if not S.trapq then return false end
     local c, sg = true
@@ -465,44 +466,42 @@ B.wait = function(S, a)
       S.frameline = fl
     end
   end
-  local function completed(j, st, sg, co, blocked)
+  -- a job has just been seen to end. A signal sent before that (by the job itself, say) goes first, as in bash and by
+  -- POSIX: it may still be in the wakeup thread, or a Lua hook between vp.wait and here has already queued its trap,
+  -- so that nothing is pending any more. True and the signal's number when it ends the wait
+  local function overtaken()
+    vp.settle()
+    local n = vp.pending()
+    while n ~= 0 do
+      __onsignal(n)
+      n = vp.pending()
+    end
+    return traps()
+  end
+  local function completed(j, st, sg, co)
     j.st, j.sig = st, sg
     bgrep(j, sg, co)
-    if S.dialect == "sh" then
-      -- A signal sent just before completion may still be in the wakeup
-      -- thread, or a Lua hook may already have queued its trap.
-      vp.settle()
-      local n = vp.pending()
-      while n ~= 0 do
-        __onsignal(n)
-        n = vp.pending()
-      end
-      local caught, sig = traps()
-      if caught then return nil, 128 + sig end
-    elseif blocked then
-      local n = vp.pending()
-      if n ~= 0 then
-        __onsignal(n)
-        if traps() then return nil, 128 + n end
-      end
-    end
+    local caught, sig = overtaken()
+    if caught then return nil, 128 + sig end
     return st, nil, sg
   end
   local function w(j)
     do
       local st, _, sg, co = vp.wait(j.id, true)
-      if st then return completed(j, st, sg, co, false) end
+      if st then return completed(j, st, sg, co) end
     end
     while true do
-      if traps() then return nil, 128 + (S.lasttrap or 0) end
+      local caught, sig = traps()
+      if caught then return nil, 128 + sig end
       local st, e, sg, co = vp.wait(j.id)
-      if st then return completed(j, st, sg, co, true) end
+      if st then return completed(j, st, sg, co) end
       if e == -1 then return 127 end
       if e == -4 and not fstop then return 128 + (vp.stopped(j.id) or 20) end
       local n = vp.pending()
       if n ~= 0 then
         __onsignal(n)
-        if traps() then return nil, 128 + n end
+        caught, sig = traps()
+        if caught then return nil, 128 + sig end
       end
     end
   end
@@ -664,6 +663,8 @@ B.wait = function(S, a)
           end
         end
         if j.st then
+          local caught, sig = overtaken()
+          if caught then return 128 + sig end
           R.dropjob(S, j)
           if S.bash and S.opts.posix and S.bgst then S.bgst[j.id] = nil end
           setp(j.id)
@@ -682,7 +683,8 @@ B.wait = function(S, a)
       if not k then
         local n = vp.pending()
         if n ~= 0 then __onsignal(n) end
-        if traps() then return 128 + (S.lasttrap or n) end
+        local caught, sig = traps()
+        if caught then return 128 + sig end
       end
       if #oth > 0 then
         live = {}

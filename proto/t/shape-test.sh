@@ -42,7 +42,8 @@ done
 [ $n_awk -gt 0 ] || { echo "shape-test: no awk found" >&2; exit 2; }
 
 # lines N TEXT: N lines of TEXT
-lines() { yes "$2" | head -n "$1"; }
+# (not yes | head: with SIGPIPE ignored, BusyBox's yes never ends)
+lines() { awk 'BEGIN { for (i = ARGV[1]; i > 0; i--) print ARGV[2] }' "$1" "$2"; }
 # put PATH N [TEXT]: a file with an SPDX line and N lines in all
 put() {
   mkdir -p "$(dirname "$T/$1")"

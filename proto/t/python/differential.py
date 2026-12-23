@@ -228,6 +228,8 @@ def report(options, results, unique):
         }, indent=2))
     else:
         for result in results:
+            if os.environ.get("CASE_LINES"):  # set by t/check.sh --full: a line for every case
+                print("ok" if result["status"] == "pass" else "bad", result["case"])
             if not (options.quiet and result["status"] == "pass"):
                 print(f"{result['status'].upper()} {result['case']} [{result['backend']}]")
                 if result["message"]:

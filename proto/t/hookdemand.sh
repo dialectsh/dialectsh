@@ -49,7 +49,7 @@ judge() { n=$1 hk=$2 hung=$3 rc=$4 wrc=$5 out=$6 wout=$7 el=$8
   if [ "$hung" = 1 ]; then fail "$n: hung (killed after ${LIM} ms)"; return; fi
   [ "$rc" = "$wrc" ] || { fail "$n: status $rc, want $wrc (output: $out)"; return; }
   [ "$out" = "$wout" ] || { fail "$n: output '$out', want '$wout'"; return; }
-  say "ok $n ${el}ms"
+  say "ok $n (${el}ms)"
 }
 # sig NAME HOOKCASE SIG WANTRC WANTOUT CMD...: CMD runs in the background and touches ./ready from inside its loop;
 # then SIG goes to it, timed from the send

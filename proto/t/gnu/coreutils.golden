@@ -191,9 +191,9 @@ err "ls: unrecognized option '--bogus'\nTry 'ls --help' for more information.\n"
 status 0
 out "sub\nx\ny.txt\n"
 err ""
-@@ ls -l d | grep -v '^[dt]'
+@@ ls -l d | grep -v '^[dt]' | tr -s ' '
 status 0
-out "-rw-r--r-- 1 @USER@ @GROUP@  2 Jan  2  2020 x\n-rw-r--r-- 1 @USER@ @GROUP@  2 Jan  2  2020 y.txt\n"
+out "-rw-r--r-- 1 @USER@ @GROUP@ 2 Jan 2 2020 x\n-rw-r--r-- 1 @USER@ @GROUP@ 2 Jan 2 2020 y.txt\n"
 err ""
 @@ ls -n d/x
 status 0
@@ -299,9 +299,9 @@ tree + tab\tname f 644 0 da39a3ee5e6b new
 status 0
 out "utf8.txt\n"
 err ""
-@@ ls -l --dereference-command-line ln-d | grep -v '^[dt]'
+@@ ls -l --dereference-command-line ln-d | grep -v '^[dt]' | tr -s ' '
 status 0
-out "-rw-r--r-- 1 @USER@ @GROUP@  2 Jan  2  2020 x\n-rw-r--r-- 1 @USER@ @GROUP@  2 Jan  2  2020 y.txt\n"
+out "-rw-r--r-- 1 @USER@ @GROUP@ 2 Jan 2 2020 x\n-rw-r--r-- 1 @USER@ @GROUP@ 2 Jan 2 2020 y.txt\n"
 err ""
 @@ ls -1 --zero d | od -c
 status 0

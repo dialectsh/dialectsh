@@ -15,7 +15,10 @@
 # A row fails too when its command does nothing without the policy, when the built-in refuses the call as one it does not
 # support, and (w, r, p) when the policy refused nothing: no row passes without an attempt. Every utility of the binary
 # (its applets and lib/cmd/) needs a row, and every row a utility: a new one cannot be left out. t/policy-guard.lua then
-# tries each call of the guard the Lua utilities go through. MIT
+# tries each call of the guard the Lua utilities go through.
+# The commands run with the system's directories as their PATH: a program of the same name that comes first on PATH (a
+# zstd in /usr/local/bin, as on GitHub's Ubuntu machines) is the one that runs, by design (docs/architecture.md, "Command
+# lookup"), and no policy sees what it opens. What the policy does see is its exec event: the last case. MIT
 P=$(cd "$(dirname "$0")" && pwd); D=$(realpath "${1:-$P/../build/dsh}"); bad=0
 [ -x "$D" ] || { echo "BAD policy-writers: no binary $D"; exit 1; }
 T=$(mktemp -d) && cd "$T" || exit 1
@@ -25,6 +28,7 @@ trap 'exit 143' TERM
 DENYLOG=$T/denied; export DENYLOG
 LC_ALL=C TZ=UTC; export LC_ALL TZ; unset DSH_POLICY DSH_UNTRUSTED POSIXLY_CORRECT
 umask 022
+SYS=/usr/bin:/bin # the built-in utility runs in place of the system's own copy, and where there is none
 
 # policy PREFIX EVENTS CONDITION: a policy that denies an event when the Lua CONDITION holds, and logs that it did
 policy() {
@@ -77,19 +81,20 @@ printf '#!/bin/sh\necho edited > "$1"\n' > ed.sh; chmod 755 ed.sh
 mkdir -p no/d m/no; echo SECRET > no/s; echo SECRET > no/r; chmod 444 no/r; echo k > no/d/k; echo x > m/x; echo k > m/no/k
 ln -s no/s lno; ln -s no dno; echo older > "f~"; echo older > "old~"; echo new > g.new
 E
-mkdir fx && (cd fx && "$D" --dialect sh ../fixture.sh) > fixture.log 2>&1
+mkdir fx && (cd fx && PATH=$SYS "$D" --dialect sh ../fixture.sh) > fixture.log 2>&1
 [ -s fx/t.cpio ] && [ -s fx/secs.zip ] || { echo "BAD policy-writers: the fixture was not made"; cat fixture.log; exit 1; }
 # an old time everywhere, so any change shows in it (links have their own)
 find fx -type l -exec touch -h -t 200001010000 {} +
 find fx ! -type l -exec touch -t 200001010000 {} +
 
-snap() { (cd "$1" && { find . -exec ls -ldn {} + ; find . -type f -exec cksum {} + ; } 2>/dev/null | sort); }
+# (without the size of a directory: XFS makes it larger where the inode numbers are large, so two equal copies differ)
+snap() { (cd "$1" && { find . -exec ls -ldn {} + | awk '/^d/ { $5 = "-" } 1'; find . -type f -exec cksum {} + ; } 2>/dev/null | sort); }
 # (BusyBox's cp -a gives a copied link the time of the copy, so a change of its time would not show)
 fresh() { nd=$((nd + 1)); cp -a fx "w$nd"; w=w$nd; find "$w" -type l -exec touch -h -t 200001010000 {} +; }
 drop() { chmod -R u+rwX "$1" 2>/dev/null; rm -rf "$1"; }
 nd=0
 # go DIR COMMAND: run it there; its output and status go to out and st
-go() { (cd "$1" && EDITOR=./ed.sh TMPDIR=. timeout 20 "$D" --dialect "$lang" -c "$2") > out 2>&1 < /dev/null; st=$?; }
+go() { (cd "$1" && PATH=$SYS EDITOR=./ed.sh TMPDIR=. timeout 20 "$D" --dialect "$lang" -c "$2") > out 2>&1 < /dev/null; st=$?; }
 no() { echo "BAD $kind $name: $cmd: $1"; head -c 300 out | head -n 4; bad=1; }
 fresh; kept=$w; snap "$kept" > want
 # refused POLICY: run the command under it in the tree that stays as it is; what must hold for every kind
@@ -154,4 +159,18 @@ cat guard.out
 snap "$w/no" > got
 if [ $st = 0 ] && grep -q '^ok' guard.out && ! grep -q '^BAD' guard.out && cmp -s want got; then echo "ok guard: no/ is as it was"
 else echo "BAD guard: status $st"; diff want got | head -n 6; bad=1; fi
+
+# a program of a utility's name that comes first on PATH: it runs without a policy, and one that denies zstd stops it
+mkdir first; printf '#!/bin/sh\necho mine > "$2.zst"\n' > first/zstd; chmod 755 first/zstd
+kind=x name=zstd cmd='zstd -q g'
+theirs() { (cd "$1" && PATH=$T/first:$SYS "$D" --dialect sh -c "$cmd") > out 2>&1 < /dev/null; st=$?; }
+fresh; snap "$w" > want
+(DENYNAME=zstd DSH_POLICY=$T/exec.lua; export DENYNAME DSH_POLICY; theirs "$w"; exit $st); st=$?
+snap "$w" > got
+was=$bad bad=0
+[ $st != 0 ] || no "status 0 under a policy that denies its start"
+cmp -s want got || no "a program first on PATH ran though its start is denied"
+theirs "$w"
+[ "$(cat "$w/g.zst" 2>/dev/null)" = mine ] || no "the program first on PATH did not run without a policy"
+if [ $bad = 0 ]; then bad=$was; echo "ok x a program first on PATH raises the exec event"; fi
 exit $bad

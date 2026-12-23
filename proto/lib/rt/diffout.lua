@@ -2,7 +2,8 @@
 -- diff's normal, context (-c), unified (-u) and side-by-side (-y) outputs, with GNU's colours (--color,
 -- --palette), -t, -T, --suppress-blank-empty and the function lines of -p and -F; the other outputs are in
 -- lib/rt/difffmt.lua. MIT
-local out = R.need("compare").out
+local C = R.need("compare")
+local out = C.out
 
 local function range(i,u)
   if u == i then return tostring(i-1) end
@@ -24,7 +25,7 @@ local function palette(o)
       local k,v = item:match("^(%a%a)=([%d;]*)$")
       if k and p[k] then p[k] = v
       else
-        vp.write(2,"diff: unparsable value for --palette\n")
+        C.tell("diff: unparsable value for --palette\n")
         return nil
       end
     end

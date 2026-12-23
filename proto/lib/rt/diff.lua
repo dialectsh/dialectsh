@@ -106,7 +106,7 @@ local function unlike(names,stat)
 end
 -- an error in a comparison that goes on: 2
 local function trouble(path,e)
-  vp.write(2,"diff: "..path..": "..tostring(e).."\n")
+  C.tell("diff: "..path..": "..tostring(e).."\n")
   return 2
 end
 -- a comparison inside a directory: a file or directory that cannot be read is told, and the others are still compared
@@ -114,7 +114,7 @@ local function attempt(f,...)
   local ok,r = pcall(f,...)
   if ok then return r end
   if type(r) ~= "string" or r:find("^standard output: ") then error(r,0) end
-  vp.write(2,"diff: "..r.."\n")
+  C.tell("diff: "..r.."\n")
   return 2
 end
 -- --no-dereference, one of the two a symbolic link: alike when both are, with the same target
@@ -199,7 +199,7 @@ local function pair(o,p)
     if not st and not ((o.N or o.P and i == 1) and no == 2) then
       -- (sdiff: GNU's runs diff, which names the file)
       if o.side then
-        vp.write(2,"diff: "..p[i]..": "..tostring(e).."\n")
+        C.tell("diff: "..p[i]..": "..tostring(e).."\n")
         error({k = "exit", n = 2},0)
       end
       error(p[i]..": "..e,0)
@@ -212,7 +212,7 @@ local function pair(o,p)
       and not vp.stat(p[2],o.noderef) then
     for i=1,2 do
       local _,e = vp.stat(p[i],o.noderef)
-      vp.write(2,"diff: "..p[i]..": "..tostring(e).."\n")
+      C.tell("diff: "..p[i]..": "..tostring(e).."\n")
     end
     return 2
   end
@@ -262,10 +262,14 @@ return function(S,a)
   local from,to = o["from-file"],o["to-file"]
   if from or to then
     local status = 0
-    for _,name in ipairs(p) do
-      status = math.max(status,pair(o,from and {from,name} or {name,to}))
-    end
-    return status
+    return C.gathered(function()
+      for _,name in ipairs(p) do
+        status = math.max(status,pair(o,from and {from,name} or {name,to}))
+      end
+      return status
+    end)
   end
-  return pair(o,p)
+  -- (sdiff -o asks: what it shows is there before it reads the answer)
+  if o.o then return pair(o,p) end
+  return C.gathered(pair,o,p)
 end

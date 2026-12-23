@@ -371,3 +371,7 @@ echo 'ok ps procps columns'
 timeout 5 sh -c 'yes x | tr -d "\n" | "$1" --applet envsubst | head -c 3' sh "$D" >stream-output
 test "$(cat stream-output)" = xxx
 echo 'ok envsubst streaming'
+mkdir versions
+(cd versions; for f in a1 a01 a001 a10 a9 file1.2 file1.10 file1.02; do : >"$f"; done)
+test "$("$D" --applet ls -v versions | tr '\n' ' ')" = 'a001 a01 a1 a9 a10 file1.02 file1.2 file1.10 '
+echo 'ok ls -v version order'

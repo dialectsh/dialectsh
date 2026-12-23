@@ -12,6 +12,7 @@
 # run under Docker's default seccomp profile, which refuses unshare to a container without CAP_SYS_ADMIN: there the
 # strands are processes. A container job runs as root; the build and the checks run as the unprivileged user ci, as on
 # the hosted runners (they pass as root too). They do not gate the compatibility suites, which need only "check".
+# A container job installs its packages with up to four tries: one mirror that does not answer is no result of ours.
 # The actions are pinned by full commit SHA (the comment names the release); both run on Node 24.
 name: ci
 
@@ -159,7 +160,8 @@ jobs:
       - name: Toolchain
         # before the checkout: actions/checkout needs git for this repository's SHA-256 objects
         run: |
-          apk add --no-cache build-base linux-headers tzdata git
+          try() { n=1; until "$@"; do [ "$n" -lt 4 ] || return 1; echo "try $n failed: $*"; sleep $((n * 20)); n=$((n + 1)); done; }
+          try apk add --no-cache build-base linux-headers tzdata git
           cat /etc/alpine-release
           gcc --version | head -n 1
           ldd 2>&1 | sed -n 2p
@@ -207,8 +209,9 @@ jobs:
         env:
           DEBIAN_FRONTEND: noninteractive
         run: |
-          apt-get update -q
-          apt-get install -y -q --no-install-recommends gcc clang libc6-dev git ca-certificates tzdata procps
+          try() { n=1; until "$@"; do [ "$n" -lt 4 ] || return 1; echo "try $n failed: $*"; sleep $((n * 20)); n=$((n + 1)); done; }
+          try apt-get update -q
+          try apt-get install -y -q --no-install-recommends gcc clang libc6-dev git ca-certificates tzdata procps
           grep -E '^PRETTY_NAME=' /etc/os-release
           ${{ matrix.cc }} --version | head -n 1
           ldd --version | head -n 1
@@ -249,8 +252,9 @@ jobs:
     steps:
       - name: Toolchain
         run: |
-          zypper -n --gpg-auto-import-keys ref
-          zypper -n in -y git-core gcc clang make tar gzip findutils which util-linux procps coreutils diffutils glibc-locale shadow
+          try() { n=1; until "$@"; do [ "$n" -lt 4 ] || return 1; echo "try $n failed: $*"; sleep $((n * 20)); n=$((n + 1)); done; }
+          try zypper -n --gpg-auto-import-keys ref
+          try zypper -n in -y git-core gcc clang make tar gzip findutils which util-linux procps coreutils diffutils glibc-locale shadow
           grep -E '^(VERSION_ID|PRETTY_NAME)=' /etc/os-release
           ${{ matrix.cc }} --version | head -n 1
           ldd --version | head -n 1

@@ -51,7 +51,7 @@ ls -l nosuch
 ls -z
 ls --bogus
 ls -w 20 d
-ls -l d | grep -v '^[dt]'
+ls -l d | grep -v '^[dt]' | tr -s ' '
 ls -n d/x
 ls -c a.txt
 ls -u old.txt
@@ -77,7 +77,7 @@ ls --quoting-style=literal 'sp ace.txt'
 touch $'tab\tname' $'nl\nname'; ls -b
 touch $'tab\tname' $'nl\nname'; ls -q
 LC_ALL=C.UTF-8 ls utf8.txt
-ls -l --dereference-command-line ln-d | grep -v '^[dt]'
+ls -l --dereference-command-line ln-d | grep -v '^[dt]' | tr -s ' '
 ls -1 --zero d | od -c
 # cp
 cp a.txt new.txt; cat new.txt

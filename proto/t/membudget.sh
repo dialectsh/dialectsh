@@ -193,14 +193,40 @@ c proc-process "$want" $U env DSH_NOUNSHARE=1 "$D" --dialect lua proc.lua
 # stays where it is
 E="env -i PATH=/usr/bin:/bin LC_ALL=C DSH_TEST_LUA=1 DSH_POLICY=$T/e.lua"
 lim() { echo "R.cooperative=true R.limits={memory=$1} R.hooks[1]=function(S,ev) end" > e.lua; }
-# no run crashes: each pipeline gives its result or is refused
+# no run crashes: each pipeline gives its result or is refused. Where strands are threads the refusal is the launch's
+# (126). Where unshare is refused every stage is a process, which starts and then finds no memory for its state: it says
+# so itself and ends with 125. Such an exit counts as a refusal only there, and only when a stage of the same pipeline
+# has said so: its message comes before the pipeline's line, which is written when all stages have ended
+cat > mode.lua <<'L'
+R.waitfor(R.cur, R.strand(R.cur, R.worker("local S, a = ...")))
+vp.write(1, vp.nounshare() and "process" or "thread")
+L
+MODE=$($U "$D" --dialect lua mode.lua)
 cat > pipe.dsh <<'E'
-for (i in 1..6) { try { println("ok " + run { echo hi | cat | tr a-z A-Z }.text().trim()) } catch (e) { println("refused " + e.why) } }
+for (i in 1..6) {
+  try { println("ok " + run { echo hi | cat | tr a-z A-Z }.text().trim()) }
+  catch (e) { println("refused " + e.why + " " + e.status) }
+}
+E
+cat > edge.awk <<'E'
+/^strand: cannot create strand: out of memory: untrusted code or code under a policy has [0-9]+ bytes in all / {
+  said = 1
+  next
+}
+/^ok HI$/ || /^refused launch 126$/ { n++; said = 0; next }
+/^refused exit 125$/ && mode == "process" {
+  n++
+  if (!said) print $0, "without the message of a refused stage"
+  said = 0
+  next
+}
+{ print }
+END { if (n != 6) print n + 0, "of 6 pipelines told" }
 E
 m=850000 n=0 odd=
 while [ $m -le 1150000 ]; do lim $m; got=$($E timeout 20 "$D" --dialect dsh pipe.dsh 2>&1 </dev/null)
-  odd=$odd$(printf '%s\n' "$got" | grep -v '^ok HI$\|^refused launch$\|out of memory: untrusted' | head -2); n=$((n+1)); m=$((m+2000)); done
-if [ -z "$odd" ]; then echo "ok edge-no-crash"; else echo "BAD edge-no-crash: in $n runs: $odd"; bad=1; fi
+  odd=$odd$(printf '%s\n' "$got" | awk -v mode="$MODE" -f edge.awk | head -2); n=$((n+1)); m=$((m+2000)); done
+if [ -z "$odd" ]; then echo "ok edge-no-crash"; else echo "BAD edge-no-crash: in $n runs ($MODE): $odd"; bad=1; fi
 # a pipeline that runs under one limit runs under the larger ones too. Below the room of all its stages at once it runs
 # only when one ends before the next starts, which on a busy machine it now and then does not: a limit counts as
 # refused when three tries in a row are, and at most 4 of some 100 may be. The ok line says how many limits were refused

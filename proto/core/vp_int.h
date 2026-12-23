@@ -177,6 +177,7 @@ typedef struct {
 // a copy of A's value i, or of what r holds, pushed on B in a protected call: 0 when there is no memory for it
 int vp_xsafe(lua_State *A, int i, Rd *r, lua_State *B);
 lua_State *vp_xerrstate(const char *m);
+lua_State *vp_xlast(lua_State *A, int i, Rd *r, size_t n);
 void vp_bput(Buf *b, const void *s, size_t n), vp_bstr(Buf *b, const char *s, size_t n);
 void vp_bval(Buf *b, lua_State *L, int i, int d);
 const void *vp_rget(Rd *r, size_t n);

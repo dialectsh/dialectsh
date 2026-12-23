@@ -3,11 +3,35 @@
 ## Versions and tags
 
 Releases are tagged `vMAJOR.MINOR.PATCH`; the first one is `v0.1.0`. `dialectsh --version` prints the whole version
-(`dialectsh 0.1.2`; 0.1.0 itself printed the short form, `dialectsh 0.1`).
+(`dialectsh 0.1.3`; 0.1.0 itself printed the short form, `dialectsh 0.1`).
 
 Before 1.0 there is no compatibility promise between minor versions: 0.2 will change names, interfaces and the
 script language. In this repository 0.2 will land as a new commit on top of 0.1. History is never rewritten and
 never force-pushed, so the `v0.1.0` tag and every commit under it stay as they are, and existing clones can pull.
+
+## 0.1.3 - 2026-12-23
+
+A small release of fixes. dialectsh builds for Android again, and `wait` returns the right status in containers.
+
+- dialectsh builds with the Android NDK again: `ls -v` used a function that Android's C library lacks.
+- **`wait` and trapped signals in `dialectsh-bash`.** `wait`, `wait PID` and `wait -n` return 128 plus the signal's
+  number when the job that sends the shell a trapped signal ends at once (a [known issue](#new-known-issues) of 0.1.2).
+  The job's own status stays for the next `wait`. With a trap on CHLD as well they return the number of the signal that
+  ended the wait, no longer CHLD's (145); so does `wait` in `dialectsh-sh`. Still open: the notice about another job
+  that a signal killed can be missing after `wait -n PID`, and after `wait PID` with a trap on CHLD. The statuses are
+  right.
+- **`diff` and `sdiff`** write their output in large pieces, like GNU's, not a line at a time, with far fewer system
+  calls. Where SIGPIPE is ignored (some CI runners and service managers), `diff a b | head -2` no longer prints
+  `diff: standard output: Broken pipe` now and then for an output that fits into the pipe (64 KB by default). For a
+  larger one the message comes, as from GNU diff.
+- `dialectsh --applet awk`, and awk started by its own name, reports the real process in `PROCINFO["pid"]` and
+  `PROCINFO["ppid"]` also where the system refuses `unshare` (Docker's default filter).
+- Under a memory limit (untrusted code, or a policy's), a command that could not be started for want of memory no longer
+  ends with a bare `exit status 126`: the error says why, with `why` `launch`. Where the system refuses `unshare`, a
+  command or a stage of a pipeline that finds no memory to start itself still has `why` `exit` and status 125, with the
+  reason on its standard error.
+- Tests: `t/check.sh` no longer fails over a `zstd` in `/usr/local/bin`, the size of a directory on ext4, an ignored
+  SIGPIPE or a refused `unshare`.
 
 ## 0.1.2 - 2026-12-22
 
@@ -206,9 +230,11 @@ faults, which are fixed:
 
 The [known issues](#known-issues) of 0.1.0 that are not named above still hold. Two are new:
 
-- In `dialectsh-bash`, now and then and mostly on a busy machine, `wait PID` can return 0 instead of 128 plus the signal's number when the job
-  itself sends the shell a trapped signal and ends at once, and the notice about another killed job can be missing. The
-  trap still runs.
+- In `dialectsh-bash`, `wait PID` can return 0 instead of 128 plus the signal's number when the job itself sends the
+  shell a trapped signal and ends at once, and the notice about another killed job can be missing. `wait` and `wait -n`
+  can do the same. The trap still runs. It is rare on an idle machine, but where the system refuses `unshare`, as in a
+  container under Docker's default filter, it can be most runs (20 of 25 in one with 2 CPUs). The
+  status is fixed in 0.1.3; the notice only in part.
 - dialectsh script on musl (Alpine): `glob("dir/\\.x*")`, with the leading dot escaped, finds nothing. Write
   `glob("dir/.x*")`.
 

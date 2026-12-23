@@ -14,7 +14,7 @@ c() {
 }
 c sh trim-ops 'def/ghi ghi abc/def abc/0' 'x=abc/def/ghi; echo ${x#*/} ${x##*/} ${x%/*} ${x%%/*}'
 # (random-once: bash reads RANDOM twice for ${RANDOM#p} and ${RANDOM//p/r}, dialectsh once: only the operators where they agree)
-c sh trim-ops 'def/ghi ghi abc/def abc/0' 'x=abc/def/ghi; echo ${x#*/} ${x##*/} ${x%/*} ${x%%/*}'
+c sh trim-ops-again 'def/ghi ghi abc/def abc/0' 'x=abc/def/ghi; echo ${x#*/} ${x##*/} ${x%/*} ${x%%/*}'
 c sh trim-nomatch 'abc abc abc abc/0' 'x=abc; echo ${x#*/} ${x%/*} ${x#z} ${x%z}'
 c sh trim-empty '[][][]/0' 'x=; echo "[${x#*/}][${u%/*}][${x##a}]"'
 c sh trim-quoted-star 'a* a* *a *a*  []/0' 'x='\''*a*'\''; echo "${x#"*"}" ${x#\*} "${x%'\''*'\''}" "${x#*}" "${x##*}" "[${x%%*}]"'

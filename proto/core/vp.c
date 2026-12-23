@@ -2294,7 +2294,7 @@ static int strand_main(Vp *v) {
         rs = 0;
       }
       if (!rs)
-        v->rs = vp_xerrstate("not enough memory to pass the strand's result");
+        v->rs = vp_xlast(L, -1, 0, 0);
       else if (vp_xbad) {
         lua_close(rs);
         v->rs = vp_xerrstate(vp_xmsg[0] ? vp_xmsg : "value cannot cross strands");
@@ -2747,8 +2747,12 @@ static lua_State *result(int fd) {
   }
   Rd r = {p, p + n, 0};
   lua_State *L = rvalstate(&r);
+  if (!L) {
+    r = (Rd){p, p + n, 0};
+    L = vp_xlast(0, 0, &r, n);
+  }
   free(p);
-  return L ? L : vp_xerrstate("not enough memory to pass the strand's result");
+  return L;
 }
 // compiled library chunks of this process, by path (vp.chunk): a child strand gets them with its state, with the
 // runtime's own (boot), and so does not compile what its parent compiled. Only the runtime fills it, from files it
@@ -3437,10 +3441,21 @@ static void endkids(Vp *m, int sd) { // mu held
     step++;
   }
 }
+// a strand that is a process and did not start. One write: the stages of a pipeline say it at the same time, and musl's
+// dprintf writes a line in pieces
+static int strandrefused(const char *why) {
+  char b[512];
+  int n = snprintf(b, sizeof b - 1, "strand: cannot create strand: %s", why);
+  if (n > (int)sizeof b - 2)
+    n = sizeof b - 2;
+  b[n++] = '\n';
+  ssize_t w = write(2, b, n);
+  (void)w;
+  return 125;
+}
 // a strand that cannot rebuild its parent's state for want of memory says so, as its other start-up failures do
 static int strandnomem(void) {
-  dprintf(2, "strand: cannot create strand: %s\n", strerror(ENOMEM));
-  return 125;
+  return strandrefused(strerror(ENOMEM));
 }
 static int strandmain(int in, int out, Vp *m) {
   size_t n;
@@ -3579,10 +3594,8 @@ static int strandmain(int in, int out, Vp *m) {
     m->aidx = 2;
   }
   free(p);
-  if (mem) {
-    dprintf(2, "strand: cannot create strand: %s\n", strerror(ENOMEM));
-    return 125;
-  }
+  if (mem)
+    return strandnomem();
   if (r.bad) {
     dprintf(2, "strand: bad state\n");
     return 125;
@@ -3598,11 +3611,9 @@ static int strandmain(int in, int out, Vp *m) {
   startsigwake();
   if (strand_main(m)) {
     char b[320];
-    dprintf(2, "strand: cannot create strand: %s\n",
-            m->err == ENOMEM && m->memhit ? acct_msg(b, sizeof b, &acct_run)
-            : m->emsg[0]                  ? m->emsg
-                                          : strerror(m->err));
-    return 125;
+    return strandrefused(m->err == ENOMEM && m->memhit ? acct_msg(b, sizeof b, &acct_run)
+                         : m->emsg[0]                  ? m->emsg
+                                                       : strerror(m->err));
   }
   fflush(stdout);
   if (m->rs && out >= 0) {
@@ -5538,7 +5549,8 @@ int vp_identity(int *parent) {
   pthread_mutex_lock(&mu);
   Vp *v = vp_cur;
   Vp *p = v->parent ? find(v->parent) : NULL;
-  if (v->kind == K_APPLET && p && !p->done && (p->image == v->id || v->again == 2)) {
+  // (again 2, 3: the utility this process runs, in a thread or, where unshare is refused, on the first one)
+  if (v->kind == K_APPLET && p && !p->done && (p->image == v->id || v->again >= 2)) {
     v = p;
     p = v->parent ? find(v->parent) : NULL;
   }

@@ -132,7 +132,7 @@ $ echo '{"a":[1,2,3]}' | dialectsh-jq '.a | add'
 $ dialectsh-nu -c '[3 1 2] | sort | each {|x| $x * 10 } | to json -r'
 [10,20,30]
 $ dialectsh-make --version | head -n 1
-dialectsh 0.1.2 (GNU make 4.4.1 compatible)
+dialectsh 0.1.3 (GNU make 4.4.1 compatible)
 ```
 
 Next: [a tour of dialectsh script](docs/tour.md), or [how it works](docs/architecture.md).
@@ -186,7 +186,7 @@ mkdir -p ~/dialectsh-bin && build/dialectsh --install-links ~/dialectsh-bin bash
 
 With no names it makes every compatibility name except `zsh`, which is early and made only when named
 (`--install-links ~/dialectsh-bin zsh`). This never replaces a file that is not already a link to dialectsh. Under most of these names `--version` still
-names dialectsh first (`dialectsh 0.1.2 (GNU bash 5.3 compatible)`); as `jq`, `nu` and `ninja` it prints the reference
+names dialectsh first (`dialectsh 0.1.3 (GNU bash 5.3 compatible)`); as `jq`, `nu` and `ninja` it prints the reference
 tool's version string, which tools that call them parse. `DIALECTSH_VERSION` is set at startup as a shell variable (not exported) in sh, bash, zsh and make, so that a script can
 tell where it runs.
 
