@@ -44,8 +44,9 @@ B.trap = function(S, a)
     end
     return 0
   end
-  S.ptraps = nil
   local act = a[i]
+  if act ~= "" and act ~= "-" and i < #a then R.trapparser(S) end
+  S.ptraps = nil
   if act == "-" or act:match("^%d+$") and (i == #a or not S.bash) or i == #a and not S.bash then
     for j = (act == "-" and i + 1 or i), #a do
       local n = signum(a[j])
@@ -61,6 +62,7 @@ B.trap = function(S, a)
         end
         goto next
       end
+      if n == 0 then R.exitroom(false) end
       S.traps[n] = nil
       if tonumber(n) then vp.trapmask(n, false) end
       if n ~= "ERR" and n > 0 and R.needsrealtrap(S, n) then
@@ -90,6 +92,8 @@ B.trap = function(S, a)
       if S.bash then S.traps[n] = act end
       goto skip
     end
+    -- (one set while the EXIT trap runs is not run: it takes no room)
+    if n == 0 then R.exitroom(act ~= "" and not S.intrap) end
     S.traps[n] = act
     if n ~= "ERR" and n > 0 and R.needsrealtrap(S, n) then vp.realtrap(n, act == "" and "i" or "h") end
     ::skip::
@@ -505,7 +509,7 @@ B.wait = function(S, a)
       end
     end
   end
-  local i, anyn, pv = 2
+  local i, anyn, pv, pi = 2
   -- (bash: options as getopt reads them: -npid, -fp var)
   if S.bash then
     local opts, j = R.bx.getopt(S, a, 2, "fnp:", "wait [-fn] [-p var] [id ...]")
@@ -516,7 +520,7 @@ B.wait = function(S, a)
       elseif p[1] == "f" then
         fstop = true
       else
-        pv = p[2]
+        pv, pi = p[2], p[3]
       end
     end
     i = j
@@ -524,7 +528,7 @@ B.wait = function(S, a)
     i = i + 1
   end
   -- -p: the variable is unset first; it is set only to the id of a job whose end wait takes
-  if pv and S.bash and not R.bx.lvname(S, pv) then
+  if pv and S.bash and not R.bx.lvname(S, pv, a, pi) then
     say(S, "wait: `" .. pv .. "': not a valid identifier")
     return 1
   end
@@ -534,15 +538,13 @@ B.wait = function(S, a)
       say(S, "wait: " .. pv .. ": cannot unset: readonly variable")
       return 1
     end
-    if not pv:find("[", 1, true) then R.bx.BB.unset(S, {"unset", "-v", pv}) end
+    if not pv:find("[", 1, true) then R.bx.waitname(S, pv) end
   end
   local function setp(id)
     local en, ex
     if pv then en, ex = pv:match("^([%a_][%w_]*)%[(.*)%]$") end
     if en and id then
-      local literal = S.shopt.array_expand_once and (S.vars[R.bx.deref(S, en)] or {}).A
-      local key = literal and ex or R.bx.aindex(S, en, ex, nil, true)
-      R.bx.assign(S, en, key, false, tostring(id))
+      R.bx.waitset(S, en, ex, tostring(id))
     elseif pv and id then
       R.bx.assign(S, pv, nil, false, tostring(id))
     elseif pv and not en then

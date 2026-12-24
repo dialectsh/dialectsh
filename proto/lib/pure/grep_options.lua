@@ -220,6 +220,7 @@ function M.colors(spec,legacy,invert)
     local parts,from,init={},1,1
     while init<=#line do
       local first,last=re:find(line,init)
+      if last and not first then error(last,0) end
       if not first then break end
       if first<=last then
         parts[#parts+1]=base..line:sub(from,first-1)..match..line:sub(first,last)..reset

@@ -3462,7 +3462,7 @@ l5
 l6
 l7
 -- stderr
-patch: --merge is not supported by the built-in patch
+patch: --merge: GNU patch has this option, the built-in patch does not; there is no replacement here
 /0
 == p-reject-format
 patching file o1
@@ -3508,7 +3508,7 @@ l5
 l6
 l7
 -- stderr
-patch: --ifdef is not supported by the built-in patch
+patch: --ifdef: GNU patch has this option, the built-in patch does not; there is no replacement here
 /0
 == p-two
 -- stderr

@@ -7,7 +7,7 @@ $ dialectsh-bash script.sh args
 $ dialectsh-bash -c 'declare -A m=([x]=1 [y]=2); echo "${#m[@]} keys, BASH_VERSION=$BASH_VERSION"'
 2 keys, BASH_VERSION=5.3.0(1)-release
 $ dialectsh-bash --version | head -n 1
-dialectsh 0.1.4 (GNU bash 5.3 compatible)
+dialectsh 0.1.5 (GNU bash 5.3 compatible)
 ```
 
 A link named `bash` runs the same mode, and so does `dialectsh --dialect bash`. `BASH_VERSION` and `BASH_VERSINFO`
@@ -199,6 +199,11 @@ bash: line 1: cd: restricted
 - `$$` is the single dialectsh process and `$PPID` its parent, because subshells are threads, not forks.
 - In Bats, interrupting a background test suite with Ctrl-C can leave the test running until its timeout
   and prevent file teardown. Large suites that repeatedly launch Bash can also exceed an outer time limit.
+- With `shopt -s assoc_expand_once`, `command declare m[$k]=v`, with `$k` not in quotes, takes the key as it stands; so do
+  `builtin declare`, `"declare"` and `$c m[$k]=v` with `c=declare`. Bash expands the key a second time there and runs a
+  `$(command)` in it. For the same reason `command declare a[b[$i]]=v` is refused: write `declare "a[b[$i]]=v"`.
+- Without that option, `\unset m[$k]`, `"unset" m[$k]` and `$c m[$k]` with `c=unset`, also behind `command`, take the key
+  as it stands, as a plain `unset m[$k]` does. Bash expands the key a second time when `unset` is not written plainly.
 - `OSTYPE` is `linux-gnu`. Some Bash builds report `linux`, which also affects skip messages in test logs.
 
 ### Restricted invocation

@@ -1,0 +1,28 @@
+'\xa0' ['[]', '[]']
+'a \xa0 b' ["['a \\xa0', 'b']", "['a \\xa0 b']"]
+'word\n\xa0\n\xa0' ["['word', '\\xa0 ']", "['word \\xa0 ']"]
+'one\u3000two three' ["['one\\u3000', 'two', 'thre', 'e']", "['one\\u3000two', 'three']"]
+'a--\xa0b c--d' ["['a--', '\\xa0b c', '--d']", "['a--\\xa0b c--', 'd']"]
+'x \u2009' ["['x ']", "['x ']"]
+'\xe9-long' ["['\\xe9-', 'long']", "['\\xe9-long']"]
+'\xe9\xe9-long-word' ["['\\xe9\\xe9-l', 'ong-', 'word']", "['\\xe9\\xe9-long-', 'word']"]
+'a-b-c-d' ["['a-b-', 'c-d']", "['a-b-c-d']"]
+'# a\n\xa0\n\n#  b\n\u3000'
+{'width': 4, 'max_lines': 1} placeholder too large for max width
+{'width': 4, 'max_lines': 1} placeholder too large for max width
+{'width': 4, 'max_lines': 1} placeholder too large for max width
+{'width': 5, 'max_lines': 1} ['[...]']
+{'width': 5, 'max_lines': 1} ['[...]']
+{'width': 5, 'max_lines': 1} ['short']
+{'width': 5, 'max_lines': 1, 'break_long_words': False} ['[...]']
+{'width': 5, 'max_lines': 1, 'break_long_words': False} ['[...]']
+{'width': 5, 'max_lines': 1, 'break_long_words': False} ['short']
+{'width': 9, 'max_lines': 2, 'placeholder': '...'} ['verylongw', 'ord']
+{'width': 9, 'max_lines': 2, 'placeholder': '...'} ['one two', 'three...']
+{'width': 9, 'max_lines': 2, 'placeholder': '...'} ['short']
+{'width': 6, 'max_lines': 2, 'subsequent_indent': '  '} placeholder too large for max width
+{'width': 6, 'max_lines': 2, 'subsequent_indent': '  '} placeholder too large for max width
+{'width': 6, 'max_lines': 2, 'subsequent_indent': '  '} placeholder too large for max width
+{'width': 9, 'max_lines': 1, 'drop_whitespace': False} ['[...]']
+{'width': 9, 'max_lines': 1, 'drop_whitespace': False} ['one [...]']
+{'width': 9, 'max_lines': 1, 'drop_whitespace': False} ['short  ']

@@ -11,12 +11,12 @@ local parts = {
   "methods", "display", "mappings", "sets", "layouts",
   "bytes", "byteconv", "bytefmt", "bytemethods", "builtins", "memoryview", "patterns",
   "metaclasses", "attributes", "exceptions", "functions", "inspection", "rebind",
-  "complex", "typeexpr", "parameters", "dynamic", "async",
+  "complex", "whole_writes", "typeexpr", "parameters", "dynamic", "async",
 }
 
 -- Let a closed stdout pipe reach Python as EPIPE. Restore the strand's
 -- signal disposition even when the script exits by raising an exception.
-local SIGPIPE = 13
+local SIGINT, SIGPIPE = 2, 13
 local function ignore_pipe(S)
   for _, signal in ipairs(vp.ignored()) do
     if signal == SIGPIPE then return end
@@ -31,8 +31,11 @@ function M.new_state(S, args, parent)
   P.shell = S
   P.identity = parent and parent.identity or {counter=0}
   P.ints.digit_limit = S.python_digit_limit or P.ints.digit_limit
+  local restart = R.need("python/restart")(P)
+  P.stdout_queue, P.stderr_queue = {}, {}
+  P.finish_writes = restart.finish
   function P.sink(bytes)
-    local ok, message, errno = vp.write(1, bytes)
+    local ok, message, errno = restart.write(1, bytes, P.stdout_queue)
     if not ok then R.need("python/oshost").new(P).check(nil, nil, ok, message, errno) end
   end
   P.argv = table.move(S.pos, 1, #S.pos, 2, {S.file or (S.script and "-c" or "")})
@@ -64,13 +67,23 @@ end
 function M.environment(S, args)
   local P, globals = M.new_state(S, args)
 
+  local function interrupted(err)
+    return P.is_exception(err) and P.matches(err, P.builtins.KeyboardInterrupt)
+  end
+  -- A signal that ends the program ends it also in its last messages (KeyboardInterrupt is SIGINT's)
+  local function ended_by_signal(err)
+    if not P.is_exception(err) then error(err, 0) end
+    if interrupted(err) then R.throw("sig", SIGINT) end
+  end
+
   local function report(text)
     local stream = P.sys and P.lookup(P.sys, "stderr")
     if stream and stream ~= P.none then
-      local ok = pcall(function()
+      local ok, err = P.pcall(function()
         P.call(P.attr(stream, "write"), {text}, {})
       end)
       if ok then return end
+      ended_by_signal(err)
     end
     vp.write(2, text)
   end
@@ -94,12 +107,39 @@ function M.environment(S, args)
     return 1
   end
 
+  -- conclude(err): the message of the exception that ended the program. -> the exit status
+  local function conclude(err)
+    if not P.is_exception(err) then error(err, 0) end
+    if P.matches(err, P.builtins.SystemExit) then return exit_status(err) end
+    report(R.need("hints_python").add(P.diagnostic(err), S) .. "\n")
+    return 1
+  end
+
+  -- SIGINT is KeyboardInterrupt also in a program that does not import signal: the first one loads the module.
+  local function watch_interrupt()
+    for _, signal in ipairs(vp.ignored()) do
+      if signal == SIGINT then return end
+    end
+    -- (kept beside the state, not in it: a function there could not cross to a strand)
+    R.oninterrupt = R.oninterrupt or setmetatable({}, {__mode="k"})
+    R.oninterrupt[S] = function()
+      function P.check_signals(frame)
+        P.check_signals = nil
+        P.import_module("signal", 0)
+        __onsignal(SIGINT)
+        P.check_signals(frame)
+      end
+    end
+  end
+
   -- Compiled Lua sees only main. Host signals must escape Python handling.
   local function main(init)
     local pipe <close> = ignore_pipe(S)
+    watch_interrupt()
     local cleanup <close> = setmetatable({}, {__close=function()
       if P.close_interpreters then P.close_interpreters() end
       P.detach_generators()
+      if R.oninterrupt then R.oninterrupt[S] = nil end
       if P.restore_signals then P.restore_signals() end
       if P.close_files then P.close_files() end
     end})
@@ -114,13 +154,19 @@ function M.environment(S, args)
       if P.run_exit then P.run_exit() end
       P.finish_generators()
     end
-    if ok then return end
-    if P.is_exception(err) then
-      if P.matches(err, P.builtins.SystemExit) then R.throw("exit", exit_status(err)) end
-      report(P.diagnostic(err) .. "\n")
-      R.throw("exit", P.matches(err, P.builtins.KeyboardInterrupt) and 130 or 1)
+    local status = not ok and conclude(err) or nil
+    -- A daemon thread may have ended with the program while its write to a pipe waited for room: the rest is written.
+    -- But an exception of a signal's handler ends the program at once, also when nobody reads the pipe
+    if ok or not rawequal(err, P.signal_error) then
+      local written, raised = P.pcall(P.finish_writes, {P.stdout_queue, P.stderr_queue})
+      if not written then
+        ended_by_signal(raised)
+        status = conclude(raised)
+      end
     end
-    error(err, 0)
+    -- (the program ends of the signal, so that a shell's loop around it ends too)
+    if not ok and interrupted(err) then R.throw("sig", SIGINT) end
+    if status then R.throw("exit", status) end
   end
   return {main = main}
 end

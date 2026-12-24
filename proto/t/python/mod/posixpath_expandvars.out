@@ -1,0 +1,57 @@
+'plain' 'plain' True
+'$FOO' 'bar' True
+'$FOO/x' 'bar/x' True
+'${FOO}/x' 'bar/x' True
+'a$FOO' 'abar' True
+'a/$FOO/b/${FOO}c' 'a/bar/b/barc' True
+'$FOO-$FOO-z' 'bar-bar-z' True
+'$FOO$FOO' 'barbar' True
+'$EMPTY' '' True
+'$EMPTY/x' '/x' True
+'a${EMPTY}b' 'ab' True
+'$NOPE_Q' '$NOPE_Q' True
+'$NOPE_Q/x' '$NOPE_Q/x' True
+'${NOPE_Q}/x' '${NOPE_Q}/x' True
+'a/${NOPE_Q}-$FOO-z' 'a/${NOPE_Q}-bar-z' True
+'$' '$' True
+'$/x' '$/x' True
+'a$' 'a$' True
+'$$' '$$' True
+'$$FOO' '$bar' True
+'$$$FOO$' '$$bar$' True
+'$-x' '$-x' True
+'$ FOO' '$ FOO' True
+'cost: 5$ or $FOO.' 'cost: 5$ or bar.' True
+'${' '${' True
+'a${b' 'a${b' True
+'${FOO' '${FOO' True
+'$FOO/${FOO' 'bar/${FOO' True
+'${FOO$FOO' '${FOO$FOO' True
+'${}' '${}' True
+'a${}b' 'a${}b' True
+'$FOO}' 'bar}' True
+'{$FOO}' '{bar}' True
+'${$FOO}' '${$FOO}' True
+'${a b}!' 'space!' True
+'${ FOO}' '${ FOO}' True
+'$FOO_x' '$FOO_x' True
+'$1$FOO' '$1bar' True
+'$LOOP' 'x$FOO/${FOO}' True
+'<$LOOP>' '<x$FOO/${FOO}>' True
+'$UTF' '\xe9t\xe9' True
+'$UTF/x' '\xe9t\xe9/x' True
+'\xe9$FOO\xe9' '\xe9bar\xe9' True
+'$\xe9' '$\xe9' True
+'$FOO\u6f22' 'bar\u6f22' True
+'${\xe9}x' '${\xe9}x' True
+'\u6f22$NOPE_Q\u6f22' '\u6f22$NOPE_Q\u6f22' True
+'~/$FOO' '~/bar' True
+'$FOO\\$FOO' 'bar\\bar' True
+'\\$FOO/x' '\\bar/x' True
+'' '' True
+'a\nb$FOO\nc\n' 'a\nbbar\nc\n' True
+'$FOO\x00x' 'bar\x00x' True
+'<r\udcff>' b'<r\xff>\xffbar\xfe' 'r\udcff'
+bar/x
+bar/x
+True []

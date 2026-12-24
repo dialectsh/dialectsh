@@ -77,6 +77,9 @@
 #define MBEDTLS_PSA_CRYPTO_C
 #define MBEDTLS_PSA_CRYPTO_CONFIG_FILE_NONE
 #define MBEDTLS_USE_PSA_CRYPTO
+/* every handshake holds several keys at once and many run side by side (Python's threads, parallel requests): the table
+ * of keys grows as they need it. The fixed one has 32 places, and a handshake that finds none fails */
+#define MBEDTLS_PSA_KEY_STORE_DYNAMIC
 
 #define MBEDTLS_SSL_TLS_C
 #define MBEDTLS_SSL_CLI_C

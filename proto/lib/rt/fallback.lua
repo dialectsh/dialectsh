@@ -11,16 +11,19 @@ local M = {}
 local function env(n) local v = os.getenv(n) return v ~= nil and v ~= "" and v ~= "0" and v or nil end
 
 -- the word a call is refused for: the one the command's own check names (grep -P), else the first argument after
--- which the words so far are no longer accepted; "(call)" when the name alone is (fold, diff, awk under another
--- TZ), or when no prefix shows it
+-- which the words so far are no longer accepted, also not with the next word, which may be its value; "(call)" when the
+-- name alone is not (fold, diff, awk under another TZ), or when no prefix shows it
 function M.why(name, a, assigns)
   local f = a and R.accepts[name]
   if not f then return "(call)" end
   local ok, r, w = pcall(f, a, assigns)
   if ok and not r and type(w) == "string" then return w end
-  for i = 1, #a do
+  local function refused(i)
     local ok, r = pcall(f, table.move(a, 1, i, 1, {}), assigns)
-    if ok and not r then return i == 1 and "(call)" or a[i] end
+    return ok and not r
+  end
+  for i = 1, #a do
+    if refused(i) and (i == 1 or i == #a or refused(i + 1)) then return i == 1 and "(call)" or a[i] end
   end
   return "(call)"
 end
@@ -71,8 +74,7 @@ function M.gate(S, name, a, why, assigns)
   local ok = not env("DSH_NOFALLBACK") or allowed(name, why)
   logline(ok, name, why, a)
   if ok then return false end
-  vp.write(2, name .. ": " .. (why == "(call)" and "this call" or why) .. " not supported by the built-in " .. name
-    .. " (DSH_NOFALLBACK: the host's " .. name .. " is not run in its place)\n")
+  vp.write(2, R.need("hints_util").call(S, name, a, why, "no"))
   return true
 end
 

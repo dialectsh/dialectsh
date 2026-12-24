@@ -132,7 +132,7 @@ $ echo '{"a":[1,2,3]}' | dialectsh-jq '.a | add'
 $ dialectsh-nu -c '[3 1 2] | sort | each {|x| $x * 10 } | to json -r'
 [10,20,30]
 $ dialectsh-make --version | head -n 1
-dialectsh 0.1.4 (GNU make 4.4.1 compatible)
+dialectsh 0.1.5 (GNU make 4.4.1 compatible)
 ```
 
 Next: [a tour of dialectsh script](docs/tour.md), or [how it works](docs/architecture.md).
@@ -145,8 +145,8 @@ The bundled tests run from `proto/`, the directory you built in, against a devel
 t/check.sh                       # tests build/dialectsh; or t/check.sh path/to/dialectsh
 ```
 
-It runs 50 suites and prints one line for each, then `check: 50 suites, ok=50 bad=0 skip=0`. It takes a few
-minutes, and a failed suite's log is in `check-logs/` beside the tested binary (`build/check-logs/` for the default `build/dialectsh`), or in the directory named by `CHECK_LOGS`. Besides the build packages, the tests need the usual
+It prints one line for each suite and at the end a line with their numbers (`ok=`, `bad=`, `skip=`): `bad=0` means that
+all passed. It takes a few minutes, and a failed suite's log is in `check-logs/` beside the tested binary (`build/check-logs/` for the default `build/dialectsh`), or in the directory named by `CHECK_LOGS`. Besides the build packages, the tests need the usual
 base utilities of a distribution (`timeout`, `mktemp`, `awk`, `sed`, `diff`, `cmp`), `git` for the interactive-prompt suite,
 and `tzdata` for the time zone cases (the table's last column). One suite, the comparison with recorded GNU output, needs
 Python 3 and is skipped without it.
@@ -186,7 +186,7 @@ mkdir -p ~/dialectsh-bin && build/dialectsh --install-links ~/dialectsh-bin bash
 
 With no names it makes every compatibility name except `zsh`, which is early and made only when named
 (`--install-links ~/dialectsh-bin zsh`). This never replaces a file that is not already a link to dialectsh. Under most of these names `--version` still
-names dialectsh first (`dialectsh 0.1.4 (GNU bash 5.3 compatible)`); as `jq`, `nu` and `ninja` it prints the reference
+names dialectsh first (`dialectsh 0.1.5 (GNU bash 5.3 compatible)`); as `jq`, `nu` and `ninja` it prints the reference
 tool's version string, which tools that call them parse. `DIALECTSH_VERSION` is set at startup as a shell variable (not exported) in sh, bash, zsh and make, so that a script can
 tell where it runs.
 

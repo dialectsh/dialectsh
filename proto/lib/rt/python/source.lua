@@ -41,7 +41,7 @@ local function read_pth(file, dir, add)
   vp.close(fd)
   local text = table.concat(chunks):gsub("^\239\187\191", "")
   for line in text:gmatch("[^\r\n]+") do
-    line = line:gsub("%s+$", "")
+    line = line:match("^(.*%S)") or ""
     if line ~= "" and not line:find("%z") and not line:match("^#") and not line:match("^import[ \t]") then
       add(line:sub(1,1) == "/" and line or join(dir, line), true)
     end

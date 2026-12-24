@@ -107,6 +107,7 @@ typedef struct {
 #define	REG_TRACE	00400	/* tracing of execution */
 #define	REG_LARGE	01000	/* force large representation */
 #define	REG_BACKR	02000	/* force use of backref code */
+#define	REG_ATSTART	04000	/* dialectsh: a match begins at the start or there is none */
 
 #ifdef __cplusplus
 extern "C" {

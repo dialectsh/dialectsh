@@ -737,7 +737,7 @@ BB.history = function(S, a)
   end
   if has.p then
     dropline()
-    say(S, "history: -p: history expansion is not supported by dialectsh")
+    say(S, R.need("hints").text("bash", "history: -p", nil, S))
     return 1
   end
   if file == "w" or file == "a" then
@@ -784,7 +784,7 @@ BB.history = function(S, a)
     if not f then
       return 1
     end
-    say(S, "history: -n: reading new lines of the history file is not supported by dialectsh")
+    say(S, R.need("hints").text("bash", "history: -n", nil, S))
     return 1
   elseif has.c then
     return 0
@@ -824,8 +824,19 @@ BB.history = function(S, a)
     end
     loc = lv("LC_ALL") or lv("LC_TIME") or lv("LANG")
   end
+  local function stamp(t)
+    if not t then
+      return "??"
+    end
+    local s = vp.strftime(tostring(tf), t, zone, loc)
+    -- (a time in the history file whose year does not fit the C library's)
+    if s == "" and vp.strftime("%Y", t, zone) == "" then
+      s = t .. ": invalid timestamp"
+    end
+    return s
+  end
   for k = math.max(1, #H - n + 1), #H do
-    local ts = tf and tf ~= "" and (S.histt[k] and vp.strftime(tostring(tf), S.histt[k], zone, loc) or "??") or ""
+    local ts = tf and tf ~= "" and stamp(S.histt[k]) or ""
     out(string.format("%5d  %s%s\n", k + (S.histbase or 0), ts, H[k]))
   end
   return 0

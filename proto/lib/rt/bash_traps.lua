@@ -256,6 +256,7 @@ trapb = function(S, a)
     S.ptraps = nil
     return st
   end
+  if act ~= "" and i < #a then R.trapparser(S) end
   local st = 0
   for j = i + 1, #a do
     local k = sigkey(a[j])

@@ -104,10 +104,13 @@ return {run=function(S,a)
     end
     return 0
   end
-  if a[2] and a[2]:match("^%-[^-amckv]") then
+  if a[2] and a[2]:match("^%-[^-amckvV]") then
     H.fail("locale: invalid option -- '"..a[2]:sub(2,2).."'\nTry `locale --help' or `locale --usage' for more information.",64)
   end
-  if a[2] and a[2]:match("^%-") then H.fail("locale: unknown option or keyword") end
+  if a[2] and a[2]:match("^%-") then
+    R.need("hints_util").refuse("locale",a[2],a[2]=="-V" and 64 or nil)
+    H.fail("locale: unknown option or keyword")
+  end
   if a[2] then H.fail("locale: unknown name \""..a[2].."\"") end
   vp.write(1,"LANG="..lang.."\n")
   local language=R.get(S,"LANGUAGE")

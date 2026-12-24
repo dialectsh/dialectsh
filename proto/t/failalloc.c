@@ -11,9 +11,14 @@
 // half of it is written and all of it reported, result-damage: another first byte, result-none: the process exits
 // with 0 instead), the read of a strand's state (state-read: EIO, state-short: it ends at the half), a stream for standard
 // output (stream: ENOMEM, twice), the clone for a large file of the runtime's (clone-refused: EPERM, clone-full: EAGAIN),
-// the seal that says a result is whole (seal: EACCES).
+// the seal that says a result is whole (seal: EACCES), the look at a process that waitid(2) has just told stopped
+// (stop-end: not yet, and it returns when the process has ended, as when a KILL comes between the two).
 // FAULT=limit breaks nothing: FAILALLOC_HIT gets an x when a process sets its own file size limit, a c when a child that
 // is not a program yet raises its own to the hard one; limit-signal: that child also gets a USR1 then
+// A program compiled with _FORTIFY_SOURCE (the default of some distributions' gcc, and of DSH_HARDEN=1) calls the checked
+// variant of a function that has one, __NAME_chk: each is replaced beside the plain name, and t/failalloc.sh compares the
+// names with the C library's. This file is compiled without the checks
+#undef _FORTIFY_SOURCE
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <errno.h>
@@ -28,6 +33,7 @@
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/syscall.h>
+#include <sys/wait.h>
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
@@ -257,6 +263,31 @@ ssize_t pread(int fd, void *p, size_t n, off_t o) {
     return -1;
   }
   return syscall(SYS_pread64, fd, p, n, o);
+}
+ssize_t __pread_chk(int fd, void *p, size_t n, off_t o, size_t room) {
+  if (n > room)
+    abort(); // as the C library does
+  return pread(fd, p, n, o);
+}
+// (the names for files compiled with _FILE_OFFSET_BITS=64)
+ssize_t pwrite64(int fd, const void *p, size_t n, off64_t o) __attribute__((alias("pwrite")));
+ssize_t pread64(int fd, void *p, size_t n, off64_t o) __attribute__((alias("pread")));
+ssize_t __pread64_chk(int fd, void *p, size_t n, off64_t o, size_t room) __attribute__((alias("__pread_chk")));
+static __thread pid_t stopped;
+int waitid(idtype_t t, id_t id, siginfo_t *i, int o) {
+  int r = (int)syscall(SYS_waitid, t, id, i, o, 0);
+  stopped = !r && is("stop-end") && i->si_code == CLD_STOPPED ? i->si_pid : 0;
+  return r;
+}
+pid_t wait4(pid_t p, int *st, int o, struct rusage *u) {
+  if (stopped && p == stopped) {
+    siginfo_t i = {0};
+    stopped = 0;
+    if (!syscall(SYS_waitid, P_PID, p, &i, WEXITED | WNOWAIT, 0) && i.si_pid == p)
+      hit();
+    return 0;
+  }
+  return (pid_t)syscall(SYS_wait4, p, st, o, u);
 }
 static __thread int nostream;
 FILE *fdopen(int fd, const char *m) {

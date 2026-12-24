@@ -376,7 +376,7 @@ function M.install(P)
     end
     if actual == "e" or exp10 < -4 or exp10 >= sig then
       local frac = digits:sub(2)
-      if actual == "g" and alternate ~= "#" then frac = frac:gsub("0+$", "") end
+      if actual == "g" and alternate ~= "#" then frac = frac:match("^(.*[^0])") or "" end
       local dot = (frac ~= "" or alternate == "#") and ("." .. frac) or ""
       return digits:sub(1, 1) .. dot .. string.format("e%+03d", exp10)
     end
@@ -389,7 +389,7 @@ function M.install(P)
     else
       text = digits:sub(1, point) .. "." .. digits:sub(point + 1)
     end
-    if alternate ~= "#" and text:find("%.") then text = text:gsub("0+$", ""):gsub("%.$", "") end
+    if alternate ~= "#" and text:find("%.") then text = text:match("^(.*[^0])"):gsub("%.$", "") end
     return text
   end
 
@@ -678,15 +678,7 @@ function M.install(P)
     end
     file = file or (P.sys and P.lookup(P.sys, "stdout"))
     if file == N then return N end
-    local function write(s)
-      if file == nil then return P.write(s) end
-      P.call(P.attr(file, "write"), {s}, {})
-    end
-    for i, value in ipairs(args) do
-      if i > 1 then write(sep) end
-      write(P.show(value))
-    end
-    write(ending)
+    P.print_line(file, args, sep, ending)
     if flush and file then P.call(P.attr(file, "flush"), {}, {}) end
     return N
   end)

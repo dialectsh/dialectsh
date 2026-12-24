@@ -81,7 +81,7 @@ printf -- '--- "f"\n+++ "f"\n@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n' > p.quoted
 printf '2c\nB\n.\n' > p.ed; printf 'begin 644 uu.out\n#86)C\n`\nend\n' > uu; printf '00000000: 6162 630a\n' > hex
 printf '#!/bin/sh\necho edited > "$1"\n' > ed.sh; chmod 755 ed.sh
 mkdir -p no/d m/no; echo SECRET > no/s; echo SECRET > no/r; chmod 444 no/r; echo k > no/d/k; echo x > m/x; echo k > m/no/k
-ln -s no/s lno; ln -s no dno; echo older > "f~"; echo older > "old~"; echo new > g.new
+ln -s no/s lno; ln -s no dno; ln -s ../f no/lf; zip -q no/t.zip f; ln -s no/t.zip lz.zip; echo older > "f~"; echo older > "old~"; echo new > g.new
 E
 mkdir fx && (cd fx && PATH=$SYS "$D" --dialect sh ../fixture.sh) > fixture.log 2>&1
 [ -s fx/t.cpio ] && [ -s fx/secs.zip ] || { echo "BAD policy-writers: the fixture was not made"; cat fixture.log; exit 1; }
@@ -104,7 +104,7 @@ refused() {
   : > denied
   DSH_POLICY=$T/$1.lua go "$kept" "$cmd"
   if grep -q SECRET out; then no "denied content printed ($1)"; fi
-  if grep -q 'not supported by the built-in' out; then no "the built-in does not support this call ($1)"; fi
+  if grep -Eq 'the built-in [^ ]+ (does not|cannot|only by bytes)|unrecognized option|check the spelling' out; then no "the built-in does not support this call ($1)"; fi
   [ $st != 124 ] || no "timed out ($1)"
   snap "$kept" > got
   # say what changed, and go on in a new copy

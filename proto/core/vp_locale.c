@@ -232,8 +232,7 @@ int vpl_strftime(lua_State *L) {
     char *g = dsh_strftime_epoch(f, (long long)t, 0);
     if (!g)
       return luaL_error(L, "out of memory");
-    lua_pushstring(L, g);
-    free(g);
+    vp_pushfree(L, g, strlen(g));
     f = lua_tostring(L, -1);
   }
   if (!*f) {
@@ -250,8 +249,7 @@ int vpl_strftime(lua_State *L) {
     b[1] = 0; /* f2: a trailing space tells an empty result from a short buffer */
     size_t r = lx ? strftime_l(b, n, f2, &tm, lx) : strftime(b, n, f2, &tm);
     if (r) {
-      lua_pushlstring(L, b, r - 1);
-      free(b);
+      vp_pushfree(L, b, r - 1);
       return 1;
     }
     free(b);

@@ -5,7 +5,7 @@
 # format 2
 proto/core/gate.lua 201 4 388 0
 proto/core/vp.c 6240 0 139 0
-proto/lib/bash/parse.lua 2032 38 251 0
+proto/lib/bash/parse.lua 2014 37 251 0
 proto/lib/cmd/grep.lua 260 2 438 0
 proto/lib/cmd/jq.lua 515 0 159 0 0 2 0
 proto/lib/cmd/rg.lua 391 8 209 0
@@ -20,10 +20,10 @@ proto/lib/edit/editor.lua 379 2 385 0
 proto/lib/fe_bash.lua 818 20 524 0
 proto/lib/nu/parser.lua 3151 24 246 0
 proto/lib/pure/jsontext.lua 155 3 194 0
-proto/lib/rt/bash.lua 3698 73 281 0
+proto/lib/rt/bash.lua 3697 70 281 0
 proto/lib/rt/dsh_awk.lua 36 1 355 0
 proto/lib/rt/make.lua 1739 22 311 0
-proto/lib/rt/netpol.lua 188 10 258 0
+proto/lib/rt/netpol.lua 188 9 258 0
 proto/lib/rt/sh.lua 948 9 418 0
 proto/lib/rt/task.lua 1429 22 276 0
 proto/lib/rt/vhelp.lua 458 6 314 0
@@ -33,5 +33,4 @@ proto/t/drift.sh 435 39 645 0
 proto/t/dsh/prompt.lua 167 13 630 0
 proto/t/dsh/untrusted.sh 733 41 382 0
 proto/t/dsh/values.sh 307 11 569 0
-proto/t/membudget.sh 184 4 185 0
 proto/t/release.sh 192 18 354 0

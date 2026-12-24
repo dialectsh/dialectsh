@@ -34,7 +34,7 @@ return function(P,G,H,matcher,groups)
     end
     local function cell(line,n,style)
       if not line then return "<td></td><td></td>" end
-      line=H.method(line:gsub("[\r\n]+$",""),"expandtabs",obj.tabs)
+      line=H.method(line:match("^(.*[^\r\n])") or "","expandtabs",obj.tabs)
       local pieces={}
       local width=obj.width or math.maxinteger
       for i=0,P.length(line),width do

@@ -6,7 +6,7 @@ local ALL, arith, B, BB, concat, escapes = J.ALL, J.arith, J.B, J.BB, J.concat, 
 local find, format, gsub, match, opt, optname = J.find, J.format, J.gsub, J.match, J.opt, J.optname
 local pmatch, pos1, quote, refuse, restore, say = J.pmatch, J.pos1, J.quote, J.refuse, J.restore, J.say
 local setopt, snapshot, sort, splitix, stickyset, sub = J.setopt, J.snapshot, J.sort, J.splitix, J.stickyset, J.sub
-local unpack, wayout, X, Z, ZDEF, zp = J.unpack, J.wayout, J.X, J.Z, J.ZDEF, J.zp
+local unpack, X, Z, ZDEF, zp = J.unpack, J.X, J.Z, J.ZDEF, J.zp
 R.need("zsh_tie")
 -- builtins ------------------------------------------------------------------------------------------------------
 local function out(S, s, fd) vp.write(fd or 1, s) end
@@ -140,7 +140,12 @@ B.printf = function(S, a)
       local q = S.aquiet S.aquiet = true
       local ok, v = pcall(X.arith, S, x ~= "" and x or "0")
       S.aquiet = q
-      if not ok then say(S, "bad math expression: " .. x) st = 1 v = 0 end
+      if not ok then
+        R.nomem(v)
+        say(S, "bad math expression: " .. x)
+        st = 1
+        v = 0
+      end
       x = kd == "n" and tostring(X.aint(v)) or format("%.17g", v + 0.0)
     end
     b[#b + 1] = x
@@ -638,6 +643,12 @@ local function typeset(S, a, cmd)
   local frame = S.frames[#S.frames]
   for k = i, #a do
     local x = a[k]
+    -- (the first = ends the name of an operand that is no assignment as written: typeset "m[$k]=1", with k='a=b')
+    local head = match(x, "^[%a_][%w_]*%[[^=]*")
+    if head and #head < #x and not match(head, "%]$") and not (a.written and a.written[k]) then
+      say(S, cmd .. ": not an identifier: " .. head)
+      error({k = "abort", n = 1}, 0)
+    end
     local n = X.declname(S, x)
     -- A hidden local can shadow a readonly parameter without changing its attributes.
     if hide and frame and o[1] == "local" and n and frame[n] == nil and S.vars[n] and S.vars[n].ro then
@@ -646,11 +657,18 @@ local function typeset(S, a, cmd)
     end
     local index, id = match(x, "^[%a_][%w_]*%[(.*)%]%+?=%zarr(%d+)$")
     local slice = id and S.darr and S.darr[tonumber(id)]
+    -- (typeset -i, -F, -E or -r of an element: refused, its key not looked at)
+    local shaped = head and #head < #x and not id and (fd and "i" or match(concat(o, " ", 2), "%-%a*([ir])"))
+    if shaped then
+      say(S, cmd .. ": " .. head .. ": " ..
+        (shaped == "r" and "can't create readonly array elements" or "inconsistent array element or slice assignment"))
+      error({k = "abort", n = 1}, 0)
+    end
+    if (slice and not slice.done or head and #head < #x) and frame and o[1] == "local" and frame[n] == nil then
+      say(S, cmd .. ": " .. (slice and n .. "[" .. index .. "]" or gsub(head, "%+$", "")) .. ": can't create local array elements")
+      error({k = "abort", n = 1}, 0)
+    end
     if slice and not slice.done then
-      if frame and o[1] == "local" and frame[n] == nil then
-        say(S, cmd .. ": " .. n .. "[" .. index .. "]: can't create local array elements")
-        error({k = "abort", n = 1}, 0)
-      end
       slice.st = Z.slicearr(S, n, index, slice.append, slice.f)
       slice.done = true
     end
@@ -875,7 +893,10 @@ B.zmodload = function(S, a)
       S.zmods = S.zmods or {} S.zmods[m] = true
     elseif flags.e then st = 1
     -- (a module this shell lacks fails to load, as a missing one does in zsh; scripts test for that)
-    else vp.write(2, X.prefix(S) .. "zmodload " .. m .. ": module not supported in zsh script mode (" .. wayout(m) .. ")\n") st = 1 end
+    else
+      vp.write(2, X.prefix(S) .. R.need("hints").text("zsh", "zmodload " .. m, nil, S) .. "\n")
+      st = 1
+    end
   end
   return st
 end
@@ -960,7 +981,7 @@ local function dirhash(S, a)
   local dirs = S.zdirs
   local function show(name)
     local prefix = find(flags, "L") and "hash -d " or ""
-    out(S, prefix .. quote(name, "-") .. "=" .. quote(dirs[name], "-") .. "\n")
+    out(S, prefix .. quote(name, "+", S) .. "=" .. quote(dirs[name], "+", S) .. "\n")
   end
   local patterns = find(flags, "m")
   if not a[i] and remove then return 1 end
@@ -1026,8 +1047,8 @@ B.alias = function(S, a)
     end
     local prefix = L and (suffix and "alias -s " or S.zglobal and S.zglobal[n] and "alias -g " or "alias ") or ""
     if L and match(n, "^[-+]") then prefix = prefix .. "-- " end
-    local key = find(n, "=", 1, true) and quote(n, 2, S) or quote(n, "-")
-    vp.write(1, prefix .. key .. "=" .. quote(al[n], "-") .. "\n")
+    local key = find(n, "=", 1, true) and quote(n, 2, S) or quote(n, "+", S)
+    vp.write(1, prefix .. key .. "=" .. quote(al[n], "+", S) .. "\n")
   end
   -- (alias -m pattern...: the matches of each pattern in turn, each sorted)
   if not a[i] or patterns then

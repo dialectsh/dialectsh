@@ -6900,3 +6900,130 @@ tree + l l -> r
 tree + r d 755 new
 tree + r/f f 644 2 a9fcd54b25e7 new
 tree + r/s d 755 new
+@@ ls -L dangling; echo $?; ls -H dangling a.txt; echo $?; ls -lL dangling; echo $?; ls -LH dangling ln-a; echo $?; ls -d dangling; ls -dL dangling; echo $?
+status 0
+out "2\na.txt\n2\n2\nln-a\n2\ndangling\n2\n"
+err "ls: cannot access 'dangling': No such file or directory\nls: cannot access 'dangling': No such file or directory\nls: cannot access 'dangling': No such file or directory\nls: cannot access 'dangling': No such file or directory\nls: cannot access 'dangling': No such file or directory\n"
+@@ mkdir q; ln -s nowhere q/dang; ln -s loop q/loop; ln -s ../d q/dir; echo x > q/f; for o in -L -aL -1L -H; do ls $o q; echo $?; done
+status 0
+out "dang\ndir\nf\nloop\n0\n.\n..\ndang\ndir\nf\nloop\n0\ndang\ndir\nf\nloop\n0\ndang\ndir\nf\nloop\n0\n"
+err ""
+tree + q d 755 new
+tree + q/dang l -> nowhere
+tree + q/dir l -> ../d
+tree + q/f f 644 2 6fcf9dfbd479 new
+tree + q/loop l -> loop
+@@ mkdir q; ln -s nowhere q/dang; ln -s loop q/loop; ln -s ../d q/dir; echo x > q/f; for o in -FL -pL -tL -SL; do ls $o q 2>&1 | sort; ls $o q > /dev/null 2>&1; echo $?; done
+status 0
+out "dang@\ndir/\nf\nloop@\nls: cannot access 'q/dang': No such file or directory\nls: cannot access 'q/loop': Too many levels of symbolic links\n1\ndang\ndir/\nf\nloop\nls: cannot access 'q/dang': No such file or directory\nls: cannot access 'q/loop': Too many levels of symbolic links\n1\ndang\ndir\nf\nloop\nls: cannot access 'q/dang': No such file or directory\nls: cannot access 'q/loop': Too many levels of symbolic links\n1\ndang\ndir\nf\nloop\nls: cannot access 'q/dang': No such file or directory\nls: cannot access 'q/loop': Too many levels of symbolic links\n1\n"
+err ""
+tree + q d 755 new
+tree + q/dang l -> nowhere
+tree + q/dir l -> ../d
+tree + q/f f 644 2 6fcf9dfbd479 new
+tree + q/loop l -> loop
+@@ mkdir q; ln -s nowhere q/dang; ls -lL q; echo $?; ls -iL q; echo $?; ls -sL q; echo $?; cd q; ls -lL; echo $?
+status 0
+out "total 0\nl????????? ? ? ? ?            ? dang\n1\n? dang\n1\ntotal 0\n? dang\n1\ntotal 0\nl????????? ? ? ? ?            ? dang\n1\n"
+err "ls: cannot access 'q/dang': No such file or directory\nls: cannot access 'q/dang': No such file or directory\nls: cannot access 'q/dang': No such file or directory\nls: cannot access 'dang': No such file or directory\n"
+tree + q d 755 new
+tree + q/dang l -> nowhere
+@@ mkdir -p q/sub; echo x > q/sub/f; ln -s .. q/sub/up; ln -s sub q/link; ls -RL q; echo $?; ls -R q; echo $?; ls -R q/; echo $?
+status 0
+out "q:\nlink\nsub\n\nq/link:\nf\nup\n\nq/sub:\nf\nup\n2\nq:\nlink\nsub\n\nq/sub:\nf\nup\n0\nq/:\nlink\nsub\n\nq/sub:\nf\nup\n0\n"
+err "ls: q/link/up: not listing already-listed directory\nls: q/sub/up: not listing already-listed directory\n"
+tree + q d 755 new
+tree + q/link l -> sub
+tree + q/sub d 755 new
+tree + q/sub/f f 644 2 6fcf9dfbd479 new
+tree + q/sub/up l -> ..
+@@ mkdir -p q/b q/z; ln -s b q/c; ln -s z q/a; echo x > q/f; for o in '' -r -L -S; do ls $o --group-directories-first q; done
+status 0
+out "a\nb\nc\nz\nf\nz\nc\nb\na\nf\na\nb\nc\nz\nf\nb\nz\na\nc\nf\n"
+err ""
+tree + q d 755 new
+tree + q/a l -> z
+tree + q/b d 755 new
+tree + q/c l -> b
+tree + q/f f 644 2 6fcf9dfbd479 new
+tree + q/z d 755 new
+@@ ls -i a.txt ln-a dangling | awk '{print $1}' | uniq | wc -l; ls -s ln-a; ls -F ln-a ln-d dangling
+status 0
+out "3\n0 ln-a\ndangling@\nln-a@\nln-d@\n"
+err ""
+@@ for m in 01 03 04 06 07 09 10 12; do date -d 2025-$m-15 '+%q %-q %5q %_3q %Y-Q%q'; done
+status 0
+out "1 1 00001   1 2025-Q1\n1 1 00001   1 2025-Q1\n2 2 00002   2 2025-Q2\n2 2 00002   2 2025-Q2\n3 3 00003   3 2025-Q3\n3 3 00003   3 2025-Q3\n4 4 00004   4 2025-Q4\n4 4 00004   4 2025-Q4\n"
+err ""
+@@ date -d @1234567890.0504 '+%Q %v %i %f %J %K %L %E %O %! %5Q %_8v %-7i %012f %5% %+ %'
+status 0
+out "%Q %v %i %f %J %K %L %E %O %!   %5Q     %_8v %-7i 0000000%012f    %5% %+ %\n"
+err ""
+@@ date -d @1234567890.0504 '+%3N|%-3N|%_3N|%12N|%-N|%_N|%05N|%N%%%3N|%1N%2N'
+status 0
+out "050|05|05 |050400000000|050400000|0504     |05040|050400000%050|005\n"
+err ""
+@@ for z in UTC Asia/Kolkata America/St_Johns XYZ-3:07:09; do TZ=$z date -d @0 '+%z|%-z|%_z|%8z|%_8z|%:z|%-:z|%_:z|%10:z|%::z|%_12::z|%:::z|%-:::z|%9:::z|%:Y|%::::z'; done
+status 0
+out "+0000|+0|   +0|+0000000|      +0|+00:00|+0:00| +0:00|+000000:00|+00:00:00|    +0:00:00|+00|+0|+00000000|%:Y|%::::z\n+0530|+530| +530|+0000530|    +530|+05:30|+5:30| +5:30|+000005:30|+05:30:00|    +5:30:00|+05:30|+5:30|+00005:30|%:Y|%::::z\n-0330|-330| -330|-0000330|    -330|-03:30|-3:30| -3:30|-000003:30|-03:30:00|    -3:30:00|-03:30|-3:30|-00003:30|%:Y|%::::z\n+0307|+307| +307|+0000307|    +307|+03:07|+3:07| +3:07|+000003:07|+03:07:09|    +3:07:09|+03:07:09|+3:07:09|+03:07:09|%:Y|%::::z\n"
+err ""
+@@ date -d @1234567890 '+%-5d|%-5a|%5d|%_5d|%05e|%5a|%05a|%^5a|%#a|%#p|%#Z|%^b|%5F|%12F|%_12F|%12T|%012T|%10D|%5n|%10s|%15s|%_15s|%-j|%_j|%k|%-k|%0k|%l|%05l'
+status 0
+out "13|Fri|00013|   13|00013|  Fri|00Fri|  FRI|FRI|pm|utc|FEB|2009-02-13|002009-02-13|  2009-02-13|    23:31:30|000023:31:30|  02/13/09|    \n|1234567890|000001234567890|     1234567890|44| 44|23|23|23|11|00011\n"
+err ""
+@@ for t in @-62135596800 @-30641760001 @253402300800; do TZ=UTC date -d $t '+%Y|%C|%y|%G|%g|%F|%-Y|%_Y|%6Y|%_6Y|%+Y|%+4Y|%+6Y|%+C|%+3C|%+3y|%-F|%_F|%+F|%5C|%D|%s'; done
+status 0
+out "0001|00|01|0001|01|0001-01-01|1|   1|000001|     1|0001|0001|+00001|00|+00|+01|1-01-01|1-01-01|1-01-01|00000|01/01/01|-62135596800\n0998|09|98|0999|99|0998-12-31|998| 998|000998|   998|0998|0998|+00998|09|+09|+98|998-12-31|998-12-31|998-12-31|00009|12/31/98|-30641760001\n10000|100|00|9999|99|+10000-01-01|10000|10000|010000| 10000|+10000|+10000|+10000|+100|+100|+00|10000-01-01|10000-01-01|+10000-01-01|00100|01/01/00|253402300800\n"
+err ""
+@@ date -d @1234567890 '+%Ey %EY %EC %Ec %Ex %EX %Od %Oe %OH %Om %Oy %Eq %Ed %Oa %EN %5EY %E5Y'; date -d @0 +%300d | wc -c; date -d @0 '+%y%%%m%%d%%%%'
+status 0
+out "09 2009 20 Fri Feb 13 23:31:30 2009 02/13/09 23:31:30 13 13 23 02 09 1 %Ed %Oa %EN  2009 %E5Y\n301\n70%01%d%%\n"
+err ""
+@@ mkdir hid; echo x > hid/f; ln -s hid/f q; ln -s hid/none q2; ln -s a.txt/x q3; chmod 0 hid; for o in -1 -R -s -i -t -p -m -d; do ls $o q; echo $?; done; ls q q2 q3 a.txt; echo $?; chmod 755 hid
+status 0
+out "2\n2\n2\n2\n2\n2\n2\nq\n0\na.txt\n2\n"
+err "ls: cannot access 'q': Permission denied\nls: cannot access 'q': Permission denied\nls: cannot access 'q': Permission denied\nls: cannot access 'q': Permission denied\nls: cannot access 'q': Permission denied\nls: cannot access 'q': Permission denied\nls: cannot access 'q': Permission denied\nls: cannot access 'q': Permission denied\nls: cannot access 'q2': Permission denied\nls: cannot access 'q3': Not a directory\n"
+tree + hid d 755 new
+tree + hid/f f 644 2 6fcf9dfbd479 new
+tree + q l -> hid/f
+tree + q2 l -> hid/none
+tree + q3 l -> a.txt/x
+@@ mkdir q; echo x > q/f; ln -s f q/l; mkdir q/d; mkfifo q/p; chmod 444 q; for o in -1 -l -i -s -t -S -u -X -F -p -R -m -a --group-directories-first; do ls $o q > /dev/null 2> msgs; echo \x22$o $? $(sort msgs | tr '\\n' ' ')\x22; done; rm msgs; ls -p q; ls -1l q 2>/dev/null; chmod 755 q
+status 0
+out "-1 0 \n-l 1 ls: cannot access 'q/d': Permission denied ls: cannot access 'q/f': Permission denied ls: cannot access 'q/l': Permission denied ls: cannot access 'q/p': Permission denied \n-i 1 ls: cannot access 'q/d': Permission denied ls: cannot access 'q/f': Permission denied ls: cannot access 'q/l': Permission denied ls: cannot access 'q/p': Permission denied \n-s 1 ls: cannot access 'q/d': Permission denied ls: cannot access 'q/f': Permission denied ls: cannot access 'q/l': Permission denied ls: cannot access 'q/p': Permission denied \n-t 1 ls: cannot access 'q/d': Permission denied ls: cannot access 'q/f': Permission denied ls: cannot access 'q/l': Permission denied ls: cannot access 'q/p': Permission denied \n-S 1 ls: cannot access 'q/d': Permission denied ls: cannot access 'q/f': Permission denied ls: cannot access 'q/l': Permission denied ls: cannot access 'q/p': Permission denied \n-u 1 ls: cannot access 'q/d': Permission denied ls: cannot access 'q/f': Permission denied ls: cannot access 'q/l': Permission denied ls: cannot access 'q/p': Permission denied \n-X 0 \n-F 1 ls: cannot access 'q/f': Permission denied \n-p 0 \n-R 1 ls: cannot open directory 'q/d': Permission denied \n-m 0 \n-a 0 \n--group-directories-first 1 ls: cannot access 'q/l': Permission denied \nd/\nf\nl\np\ntotal 0\nd????????? ? ? ? ?            ? d\n-????????? ? ? ? ?            ? f\nl????????? ? ? ? ?            ? l\np????????? ? ? ? ?            ? p\n"
+err ""
+tree + q d 755 new
+tree + q/d d 755 new
+tree + q/f f 644 2 6fcf9dfbd479 new
+tree + q/l l -> f
+tree + q/p 10000
+@@ mkdir q; ln -s nowhere q/dang; for o in --sort=size --sort=time --sort=none --sort=extension -p\\ -v -u\\ -X -v\\ -c -S\\ -v -v\\ -S -t\\ -U -U\\ -t; do ls -L $o q; echo \x22$o $?\x22; done; for t in dumb xterm; do TERM=$t LS_COLORS= COLORTERM= ls -L --color=always q > /dev/null; echo $?; done
+status 0
+out "dang\n--sort=size 1\ndang\n--sort=time 1\ndang\n--sort=none 0\ndang\n--sort=extension 0\ndang\n-p -v 1\ndang\n-u -X 0\ndang\n-v -c 0\ndang\n-S -v 0\ndang\n-v -S 1\ndang\n-t -U 0\ndang\n-U -t 1\n0\n1\n"
+err "ls: cannot access 'q/dang': No such file or directory\nls: cannot access 'q/dang': No such file or directory\nls: cannot access 'q/dang': No such file or directory\nls: cannot access 'q/dang': No such file or directory\nls: cannot access 'q/dang': No such file or directory\nls: cannot access 'q/dang': No such file or directory\n"
+tree + q d 755 new
+tree + q/dang l -> nowhere
+@@ mkdir -p q/d/lock; chmod 0 q/d/lock; ls -R q; echo $?; cd q; ls -R; echo $?; ls d/lock; echo $?; chmod 755 d/lock
+status 0
+out "q:\nd\n\nq/d:\nlock\n1\n.:\nd\n\n./d:\nlock\n1\n2\n"
+err "ls: cannot open directory 'q/d/lock': Permission denied\nls: cannot open directory './d/lock': Permission denied\nls: cannot open directory 'd/lock': Permission denied\n"
+tree + q d 755 new
+tree + q/d d 755 new
+tree + q/d/lock d 755 new
+@@ echo 1 > v10; echo 22 > v9; echo 333 > v1.b; touch v3.a; for o in '-S -v' '-v -S' '-X -S' '-S -X' '-u -X' '-X -v' '-U -S'; do ls $o v* | tr '\\n' ' '; done; ln -s d q; ls -g q | cut -c1-10; ls --indicator-style=file-type q
+status 0
+out "v1.b v3.a v9 v10 ver.txt ver.txt v1.b v9 v10 v3.a ver.txt v1.b v9 v10 v3.a v10 v9 v3.a v1.b ver.txt v10 v9 v3.a v1.b ver.txt v1.b v3.a v9 v10 ver.txt ver.txt v1.b v9 v10 v3.a lrwxrwxrwx\nsub/\nx\ny.txt\n"
+err ""
+tree + q l -> d
+tree + v1.b f 644 4 94d4926663b0 new
+tree + v10 f 644 2 e5fa44f2b31c new
+tree + v3.a f 644 0 da39a3ee5e6b new
+tree + v9 f 644 3 a66ca4290eba new
+@@ mkdir q; echo aaaa > q/a; echo b > q/b; echo cc > q/c; touch -d 2001-01-01 q/b; touch -d 2002-01-01 q/c; for o in '--sort=none -t' '--sort none -S' '--sort=size -t' '-t --sort=size' '--sort=time -S' '--sort=extension -tr' '--sort=none -w 80 -S' '--sort=none -X' '--sort=size -v'; do ls $o q | tr '\\n' ' '; done; chmod 444 q; for o in '--sort=none -t' '-t --sort=none' '--sort=none -X'; do ls $o q > /dev/null 2>&1; echo $?; done; chmod 755 q
+status 0
+out "a c b a c b a c b a c b a c b b c a a c b a b c a b c 1\n0\n0\n"
+err ""
+tree + q d 755 new
+tree + q/a f 644 5 7bae8076a577 new
+tree + q/b f 644 2 89e6c98d9288 978307200
+tree + q/c f 644 3 2bd2965b6208 1009843200

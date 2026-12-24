@@ -300,8 +300,10 @@ return function(M)
   function m.stat(f, ...)
     local o = args("stat", 0, ...) local st = stat(f, bool(o.follow, "stat: follow") ~= false)
     local r = newmap() for _, k in ipairs{"type", "size", "mode"} do put(r, k, st.v[k]) end put(r, "mtime", mtime(st))
-    -- mtimeNs: the nanoseconds since the epoch, exactly (DateTime's ns, setLastModified(ns = …))
-    put(r, "mtimeNs", st.v.mtime * 1000000000 + st.v.mtimeNs)
+    -- mtimeNs: the nanoseconds since the epoch, exactly (DateTime's ns, setLastModified(ns = …)); null for a time more
+    -- than 292 years away, which does not fit an Int
+    local fits = st.v.mtime >= -9223372036 and st.v.mtime <= 9223372035
+    put(r, "mtimeNs", fits and st.v.mtime * 1000000000 + st.v.mtimeNs or nil)
     for _, k in ipairs{"uid", "gid", "ino", "dev", "nlink"} do put(r, k, st.v[k]) end
     r.cls = "Stat" return r end
   -- changes ---------------------------------------------------------------------------------------

@@ -729,6 +729,7 @@ local function shprofiles(S)
     local st = S.st
     local ok, f = pcall(R.word, S, e)
     S.st = st
+    if not ok then R.nomem(f) end
     if ok and f ~= "" and vp.stat(f) and vp.access(f, "r") then B["."](S, {".", f}) end
   end
 end

@@ -11,7 +11,7 @@ local function nuerr(code, msg, help)
   return 1
 end
 local function unsupported(what)
-  vp.write(2, "Error: nu::shell::error\n\n  x unsupported: " .. what .. " (this nu implements a subset of nu " .. M.VERSION .. ")\n\n")
+  vp.write(2, "Error: nu::shell::error\n\n  x unsupported: " .. R.need("hints").text("nu", what) .. "\n\n")
   return 1
 end
 

@@ -12,7 +12,7 @@ function M.init(P, G)
     end
     local clean=data:gsub("[^%w+/=]","")
     if clean~=data then defect("Characters") end
-    local body=clean:gsub("=+$","")
+    local body=clean:match("^(.*[^=])") or ""
     if #body%4==1 then
       defect("Length")
       return data

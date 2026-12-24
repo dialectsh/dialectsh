@@ -174,6 +174,12 @@ end
 function Parser:strings()
   local first, values, formatted = self.current, {}, false
   local bytes = first.bytes
+  -- Plain literals side by side, joined once.
+  local run, start = {}, nil
+  local function join()
+    if #run > 0 then ast.append_text(values, start, table.concat(run)) end
+    run = {}
+  end
   while self.current.kind == "STRING" do
     local token = self:advance()
     if bytes ~= token.bytes then
@@ -181,11 +187,15 @@ function Parser:strings()
     end
     if token.fstring then
       formatted = true
+      join()
       format_parts(token, values, lex.fstring(token.value, token.line, token.col), self.digit_limit)
     else
-      ast.append_text(values, token, lex.decode(token.value, token.line, token.col))
+      local text = lex.decode(token.value, token.line, token.col)
+      if #run == 0 then start = token end
+      if text ~= "" then run[#run + 1] = text end
     end
   end
+  join()
   if formatted then return node(first, "JoinedStr", {values=values}) end
   if bytes then return node(first, "Bytes", {value=values[1] and values[1].value or ""}) end
   return values[1] or node(first, "Constant", {value=""})
@@ -824,16 +834,19 @@ function Parser:definition()
   return result
 end
 
+-- Each elif is an If alone in the else suite of the one before it. A loop
+-- builds the chain, so that its length does not cost parser stack.
 function Parser:conditional()
-  local at = self:advance()
-  local result = node(at, "If", {test=self:named()})
-  result.body = self:suite()
-  if self.current.value == "elif" then
-    result.orelse = {self:conditional()}
-  else
-    result.orelse = self:take("else") and self:suite() or {}
-  end
-  return result
+  local first, last
+  repeat
+    local at = self:advance()
+    local branch = node(at, "If", {test=self:named(), orelse={}})
+    branch.body = self:suite()
+    if last then last.orelse[1] = branch end
+    first, last = first or branch, branch
+  until self.current.value ~= "elif"
+  if self:take("else") then last.orelse = self:suite() end
+  return first
 end
 
 function Parser:loop()
@@ -1223,7 +1236,9 @@ local M = {}
 -- operator chain or deep unary nesting is a syntax error, not a Lua stack
 -- overflow or a generated chunk too large to load. Only nodes count, not
 -- the lists between them, so an elif chain costs one level per branch.
-local max_depth, max_scope_depth = 3000, 1000
+-- CPython 3.13 takes sums and call chains of about 9990 levels and elif
+-- chains of about 5950. The passes need well under a million Lua stack slots.
+local max_depth, max_scope_depth = 10000, 1000
 -- Charge these nodes against the compiler's nesting budget. Classes
 -- contribute nested Lua blocks even though they emit no function here.
 local counts_toward_scope_depth = {Lambda=true, FunctionDef=true, ClassDef=true, GeneratorExp=true}

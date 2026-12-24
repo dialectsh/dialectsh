@@ -68,11 +68,9 @@ local function parse(a)
       if o.P==0 then
         o.P=64
       end
-    elseif x=="-s" or x:match("^%-s%d") or x:match("^%-%-max%-chars") then
-      local v=x=="-s" and val() or x:match("^%-s(%d+)$") or x:match("=(.*)$") or (x=="--max-chars" and val()) o.limit=tonumber(v)
-      if not o.limit then
-        return nil
-      end
+    elseif x=="-s" or x:match("^%-s.") or x:match("^%-%-max%-chars") then
+      local v=x=="-s" and val() or x:match("^%-s(.+)$") or x:match("=(.*)$") or (x=="--max-chars" and val()) o.limit=count(o,v,"s")
+      if not o.limit then return o end
     elseif x=="-I" or x:match("^%-I.") or x:match("^%-%-replace") then
       o.I=(x=="-I" and val()) or x:match("^%-I(.+)$") or x:match("^%-%-replace=(.*)$") or (x=="--replace" and "{}") if not o.I or o.I=="" then return nil end
       if o.n then o.n=nil o.warnn=true end

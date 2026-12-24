@@ -9,7 +9,7 @@ local function archive(a)
   while i <= #a do
     local x = a[i]
     if x == "--" then break end
-    if x == "--extract" or x == "--list" then
+    if x == "--extract" or x == "--get" or x == "--list" then
       read = true
       listing = x == "--list"
     elseif x == "--strip-components" or x == "--directory" then i = i+1

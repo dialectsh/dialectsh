@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: MIT
 local R = R
+local trim = R.need("trim").both
 local M = {}
 local acache, acount = {}, 0
 local evaluate
@@ -19,7 +20,7 @@ local function acompile(src)
     -- sign and radix handling only when there cannot be a leading zero.
     if v == "0" then return 0 end
     if v:match("^[1-9]%d*$") then return tonumber(v, 10) end
-    local x = tostring(v):match("^%s*(.-)%s*$")
+    local x = trim(tostring(v))
     local sg = 1
     local y = x:match("^%-(.*)")
     if y then
@@ -295,7 +296,10 @@ function evaluate(S, src, d)
   if not f then
     local ok
     ok, f = pcall(acompile, src)
-    if not ok then error({k = "arith", syntax = src}, 0) end
+    if not ok then
+      R.nomem(f)
+      error({k = "arith", syntax = src}, 0)
+    end
     if acount >= 4096 then acache, acount = {}, 0 end
     acount = acount + 1
     acache[src] = f
@@ -306,6 +310,7 @@ function M.arith(S, src, d, soft)
   local ok, r = pcall(evaluate, S, src, d or 0)
   if ok then return r end
   if type(r) == "table" and r.k ~= "arith" then error(r, 0) end
+  R.nomem(r)
   local msg = type(r) == "table" and r.m or "invalid expression: " .. src
   if type(r) == "table" and r.syntax then
     msg = "arithmetic syntax error: " .. r.syntax

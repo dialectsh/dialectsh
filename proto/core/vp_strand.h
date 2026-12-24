@@ -52,6 +52,7 @@ struct Vp {
   int untrusted;           /* runs untrusted code (--untrusted, or a policy); inherited, never taken back */
   int jctl;                /* a strand: its terminal, +1. A process: in a group of its own */
   int again;               /* keep what was passed: it is tried another way */
+  int kept[2];             /* the runtime's own two, KEPT_*: their numbers in this strand's table (-1: none; vp_keptmove) */
   int rfd;                 /* a strand as a process: the file of its result, on both sides (core/vp_result.c) */
   char isstrand;           /* a process: a strand of ours, which ends what it started when a signal ends it */
   int stopped, stopsig;

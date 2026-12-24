@@ -52,7 +52,7 @@ return function(P,G,H,info,POSIX_MAGIC,GNU_MAGIC,BLOCK_SIZE,CHECKSUM_SPACES)
     return H.call(B.int,digits,8)
   end)
   local function header(name,st,size,dir,format)
-    if dir then name = name:gsub("/+$","").."/" end
+    if dir then name = (name:match("^(.*[^/])") or "").."/" end
     if type(st.mtime)~="number" or math.type(st.mode)~="integer" then P.fail("ValueError","invalid tar metadata") end
     local prefix=""
     if format==USTAR_FORMAT and #name>100 then

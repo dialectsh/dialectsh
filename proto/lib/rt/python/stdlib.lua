@@ -40,6 +40,17 @@ local function helpers(P)
     end
     return opts
   end
+  -- the whole seconds of a timestamp, rounded down, as CPython reads one for the C library's time_t
+  function H.timestamp(t)
+    if type(t) ~= "number" and not P.ints.isint(t) then
+      P.fail("TypeError","'"..P.type_name(t).."' object cannot be interpreted as an integer")
+    end
+    if t ~= t then P.fail("ValueError","Invalid value NaN (not a number)") end
+    -- (math.floor leaves a float that no 64-bit integer holds)
+    local seconds = type(t) == "number" and math.floor(t)
+    if math.type(seconds) ~= "integer" then P.fail("OverflowError","timestamp out of range for platform time_t") end
+    return seconds
+  end
   function H.get(obj,key)
     return H.call(P.builtins.getattr,obj,key,P.none)
   end

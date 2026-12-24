@@ -1,0 +1,12 @@
+sleep None in time
+join None in time
+event False in time
+lock False in time
+condition False in time
+semaphore False in time
+recv TimeoutError in time
+select ([], [], []) in time
+accept TimeoutError in time
+recvfrom TimeoutError in time
+they ran True
+1

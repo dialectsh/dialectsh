@@ -191,9 +191,9 @@ static void numdash]]},
               xputsl(start+mm->rm_so, mm->rm_eo-mm->rm_so);
               xputsn(reset_color(color));
             }]]},
-  {[[      if (FLAG(color) && !FLAG(o)) {
+  {[[      if (FLAG(color) && !FLAG(o) && !left) {
         xputsn(TT.grey);
-        if (ulen > start-line) xputsl(start, ulen-(start-line));]], [[      if (FLAG(color) && !FLAG(o) && !FLAG(c)) {
+        if (ulen > start-line) xputsl(start, ulen-(start-line));]], [[      if (FLAG(color) && !FLAG(o) && !FLAG(c) && !left) {
         if (ulen > start-line) {
           xputsn(TT.selected);
           xputsl(start, ulen-(start-line));
@@ -215,23 +215,26 @@ static char *grep_expression(char *s)
       *q++ = *p++;
       start = 0;
     } else if (*p == '[') {
-      char *end = p+1;
+      char *end = p+1, *first;
+      int plain = 1, named = 0;
 
-      if (*end == ':' && end[1] && end[1] != ']') {
-        char *close = strchr(end, ']');
-        if (close && close[-1] == ':')
-          error_exit("character class syntax is [[:space:]], not [:space:]");
-      }
       if (*end == '^') end++;
+      first = end;
       if (*end == ']') end++;
       while (*end && *end != ']') {
         if (*end == '[' && end[1] && strchr(":.=", end[1])) {
           char marker[] = {end[1], ']', 0};
           char *last = strstr(end+2, marker);
           if (last) end = last+1;
-        }
+          plain = 0;
+        } else if (*end == '-') plain = 0;
+        else if (*end != ':') named = 1;
         end++;
       }
+      // GNU's rule: a set of single characters between two colons is taken
+      // for a class; one with a range or a class in it ([:0-9:]) is a set
+      if (*end && plain && named && *first == ':' && end[-1] == ':')
+        error_exit("character class syntax is [[:space:]], not [:space:]");
       while (p < end) *q++ = *p++;
       if (!*p) break;
       start = 0;

@@ -188,11 +188,12 @@ local scripts = {   -- interpreter basename pattern -> description, mime ; "perl
 local function script_type(first)
   local line = first:match("^#!%s*([^\r\n]*)")
   if not line then return nil end
-  line = line:gsub("%s+$", "")
+  -- (not gsub("%s+$", ""), which is quadratic in a run of blanks inside the line)
+  line = line:match("^.*%S") or ""
   if line:match("^/bin/sh") then return "POSIX shell script", "text/x-shellscript" end
   local interp, rest = line:match("^(%S+)%s*(.*)$")
   if not interp then return "a  script", "text/plain" end
-  local base = interp:match("([^/]+)$") or interp
+  local base = interp:match("^.*/([^/]+)$") or interp
   local name, generic = base, line
   if base == "env" then
     local prog = rest:match("^(%S+)")

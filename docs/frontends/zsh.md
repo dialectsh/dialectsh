@@ -10,7 +10,7 @@ $ dialectsh-zsh -c 'files=(a.txt b.log c.txt); print -l ${(o)files:#*.log}'
 a.txt
 c.txt
 $ dialectsh-zsh --version | head -n 1
-dialectsh 0.1.4 (zsh 5.9 compatible script mode, non-interactive)
+dialectsh 0.1.5 (zsh 5.9 compatible script mode, non-interactive)
 ```
 
 A link named `zsh` runs the same mode.
@@ -57,11 +57,11 @@ message because they need interactive zsh, and 5 differ.
 ## Refused
 
 Direct use of these features stops the script with status 1. The message has the form
-`NAME:LINE: WHAT: not supported in zsh script mode (WAY OUT)`.
+`NAME:LINE: WHAT: zsh has it, dialectsh-zsh (scripts only) does not; WAY OUT`.
 
 ```console
 $ dialectsh-zsh -c 'bindkey -e'
-zsh:1: bindkey: not supported in zsh script mode (dialectsh runs zsh scripts, not interactive zsh: put interactive setup under if [[ -o interactive ]]; then ... fi)
+zsh:1: bindkey: zsh has it, dialectsh-zsh (scripts only) does not; in a start-up file, use: if [[ -o interactive ]]; then CMD; fi
 ```
 
 - Interactive mode, job control, ZLE, `bindkey`, `vared`, completion, history and `sched`.

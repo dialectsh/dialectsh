@@ -122,8 +122,10 @@ static int crunch_qb(FILE *out, int cols, int wc)
   int len = 1;
   char buf[32];
 
-  // (dialectsh: a newline is always a ?, so a name stays on one line, as GNU ls)
-  if (FLAG(q) || (wc=='\n' && !FLAG(b))) *buf = '?';
+  // (dialectsh: a newline that could be read as the end of the name is a ?, as
+  // GNU ls since 9.12, on a terminal or not)
+  if (FLAG(q) || (wc=='\n'
+      && !(FLAG(b) || FLAG(X23) || FLAG(show_control_chars)))) *buf = '?';
   else {
     if (wc<256) *buf = wc;
     // scrute the inscrutable, eff the ineffable, print the unprintable
@@ -355,6 +357,8 @@ static void entrylen(struct dirtree *dt, unsigned *len)
     len[2] = numlen(st->st_nlink);
     len[3] = FLAG(n) ? numlen(st->st_uid) : strwidth(getusername(st->st_uid));
     len[4] = FLAG(n) ? numlen(st->st_gid) : strwidth(getgroupname(st->st_gid));
+    // (dialectsh: a ? each for what is not known)
+    if (dt->again&DIRTREE_STATLESS) len[3] = len[4] = 1;
     if (S_ISBLK(st->st_mode) || S_ISCHR(st->st_mode)) {
       // cheating slightly here: assuming minor is always 3 digits to avoid
       // tracking another column
@@ -491,6 +495,9 @@ static int compare(void *a, void *b)
   // Alpha fallback sort, and handle short opts
   if (!ret) {
     ll = toys.optflags|FLAG_a;
+    // (dialectsh: an order asked for by name goes before the one -c or -u
+    // brings along, as GNU: ls -uX)
+    if (FLAG(X)|FLAG(v)) ll &= ~(FLAG_c|FLAG_u);
     // historical nonsense: -lc displays -c but doesn't sort, -ltc sorts.
     if (FLAG(o)|FLAG(l)) {
       if (!FLAG(t)) ll &= ~(FLAG_c|FLAG_u);
@@ -504,12 +511,78 @@ skip:
   return ret;
 }
 
+// dialectsh: --color=always in a listing that goes to no terminal: ours prints
+// no colours there, but GNU looks at the files for them, where a terminal or
+// $LS_COLORS gives it colours at all
+static int ls_colored(void)
+{
+  char *term = getenv("TERM"), *cc = getenv("LS_COLORS"), *ct = getenv("COLORTERM");
+
+  if (FLAG(color)) return 1;
+  if (!TT.color || (strcmp(TT.color, "always") && strcmp(TT.color, "yes")
+      && strcmp(TT.color, "force"))) return 0;
+
+  return (cc && *cc) || (ct && *ct) || (term && *term && strcmp(term, "dumb"));
+}
+
+// dialectsh: does the listing need more of an entry than its name and type (of
+// mode, 0 when that is not known either)? As GNU: a column or an order by size
+// or time does of all, a mark or a colour of some types
+static int ls_needs(mode_t mode)
+{
+  if (FLAG(l)||FLAG(o)||FLAG(n)||FLAG(g)||FLAG(i)||FLAG(s)||FLAG(Z)) return 1;
+  if (TT.sort) {
+    if (strstr(TT.sort, "size") || strstr(TT.sort, "time")) return 1;
+  } else if (FLAG(S)||FLAG(t)) return 1;
+  else if ((FLAG(u)||FLAG(c)) && !(FLAG(v)||FLAG(X)||FLAG(U)||FLAG(f))) return 1;
+
+  if (!mode || (FLAG(L) && S_ISLNK(mode)))
+    if (FLAG(F)||FLAG(p)||FLAG(R)||FLAG(X21)||ls_colored()) return 1;
+  if (S_ISLNK(mode)) return FLAG(X21);
+  if (S_ISREG(mode) && FLAG(F) && !TT.noexe) return 1;
+
+  return (S_ISREG(mode)||S_ISDIR(mode)) && ls_colored();
+}
+
+// dialectsh: an entry of a directory that cannot be looked at (with -L also a
+// link that leads nowhere): named, status 1, when the listing needs more than
+// is known of it, and listed with ? for that, as GNU
+static void ls_lost(struct dirtree *new)
+{
+  struct stat st;
+  int status = toys.exitval, fd;
+  mode_t mode = new->st.st_mode&S_IFMT;
+  char *path;
+
+  if (!new->parent || !new->parent->parent) return;
+  if (!(new->again&DIRTREE_STATLESS) && !(FLAG(L) && S_ISLNK(mode))) return;
+  fd = new->parent->dirfd;
+  if (!fstatat(fd, new->name, &st, AT_SYMLINK_NOFOLLOW)) mode = st.st_mode&S_IFMT;
+  if (ls_needs(mode)
+      && fstatat(fd, new->name, &st, FLAG(L) ? 0 : AT_SYMLINK_NOFOLLOW))
+  {
+    int e = errno;
+
+    path = dirtree_path(new, 0);
+    errno = e;
+    // (an entry of the directory "." is named without it)
+    perror_msg("cannot access '%s'", (new->parent->parent->parent
+      || strcmp(new->parent->name, ".")) ? path : new->name);
+    toys.exitval = status ? : 1;
+    free(path);
+  }
+  memset(&new->st, 0, sizeof(new->st));
+  new->st.st_mode = mode;
+  new->again |= DIRTREE_STATLESS;
+}
+
 // callback from dirtree_recurse() determining how to handle this entry.
 
 static int filter(struct dirtree *new)
 {
   // Special case to handle enormous dirs without running out of memory.
-  if (toys.optflags == (FLAG_1|FLAG_f)) {
+  // (dialectsh: --color=always looks at each entry)
+  if (toys.optflags == (FLAG_1|FLAG_f) && !TT.color) {
     xprintf("%s\n", new->name);
     return 0;
   }
@@ -519,6 +592,7 @@ static int filter(struct dirtree *new)
   if (new->parent && new->parent->parent && !FLAG(a) && !FLAG(f)
       && ((!FLAG(A) && *new->name=='.') || !dirtree_notdotdot(new))) return 0;
   if (new->parent && new->parent->parent && ls_hidden(new->name)) return 0;
+  ls_lost(new);
 
   if (FLAG(Z)||FLAG(l)||FLAG(o)||FLAG(n)||FLAG(g)) {
     char *path = dirtree_path(new, 0), *meta;
@@ -529,7 +603,7 @@ static int filter(struct dirtree *new)
 
     // First byte is the long-listing marker, the rest the -Z context.
     meta = xzalloc((n>0 ? n : 1)+2);
-    meta[0] = acl>28 || def>0 ? '+' : n>0 ? '.' : ' ';
+    meta[0] = (new->again&DIRTREE_STATLESS) ? '?' : acl>28 || def>0 ? '+' : n>0 ? '.' : ' ';
     meta[1] = '?';
     if (FLAG(Z) && n>0 && (follow ? getxattr : lgetxattr)(path, "security.selinux", meta+1, n)<0)
       strcpy(meta+1, "?");
@@ -603,6 +677,60 @@ static void zprint(int zap, char *pat, int len, unsigned long arg)
 #define LS_FDKEEP 16
 static int ls_depth;
 
+// (dialectsh: strftime for the date column, with %N, which strftime lacks, and
+// the padded month names of ls_time)
+static void ls_strftime(char *buf, size_t len, char *f, struct tm *tm, long ns)
+{
+  char expanded[1024], *to;
+
+  // Expand only unescaped %N and %b.
+  for (to = expanded; *f && to-expanded<sizeof(expanded)-64; f++) {
+    if (*f=='%' && f[1]=='N') {
+      to += sprintf(to, "%09ld", ns);
+      f++;
+    } else if (*f=='%' && f[1]=='b' && *ls_abmon[0]) {
+      to += sprintf(to, "%s", ls_abmon[tm->tm_mon]);
+      f++;
+    } else {
+      *to++ = *f;
+      if (*f=='%' && f[1]=='%') *to++ = *++f;
+    }
+  }
+  *to = 0;
+  if (!vp_tbstrftime_l(buf, len, expanded, tm, ls_time)) *buf = 0;
+}
+
+// (dialectsh: the date column of -l for the time ts)
+static void ls_date(char *buf, size_t len, struct timespec *ts)
+{
+  char fmt[512], *style = TT.time_style, *f, *nl;
+  time_t now = time(0), zero = 0;
+  // GNU's default distinguishes recent dates from old or future ones.
+  int recent = ts->tv_sec<=now && difftime(now, ts->tv_sec)<31556952/2;
+  struct tm *tm = localtime(&ts->tv_sec);
+
+  if (!strcmp(style, "full-iso")) f = "%F %T.%N %z";
+  else if (!strcmp(style, "long-iso")) f = "%F %H:%M";
+  else if (!strcmp(style, "iso")) f = recent ? "%m-%d %H:%M" : "%F ";
+  else if (*style=='+') {
+    snprintf(fmt, sizeof(fmt), "%s", style+1);
+    f = fmt;
+    if ((nl = strchr(fmt, '\n'))) {
+      *nl++ = 0;
+      if (recent) f = nl;
+    }
+  } else f = recent ? "%b %e %H:%M" : "%b %e  %Y";
+
+  if (tm) ls_strftime(buf, len, f, tm, ts->tv_nsec);
+  else {
+    // a year that does not fit an int: the number of seconds, to the right in
+    // a field as wide as the date of 1970, as GNU ls
+    *buf = 0;
+    if ((tm = localtime(&zero))) ls_strftime(buf, len, f, tm, 0);
+    snprintf(buf, len, "%*lld", (int)strlen(buf), (long long)ts->tv_sec);
+  }
+}
+
 static int listfiles(int dirfd, struct dirtree *indir, int keep);
 
 static int ls_subdir(int dirfd, struct dirtree *indir, struct dirtree *dt)
@@ -640,6 +768,24 @@ static int ls_subdir(int dirfd, struct dirtree *indir, struct dirtree *dt)
   return up;
 }
 
+// dialectsh: ls -R does not enter a directory it is in (a followed link, or a
+// mount, that leads back up), as GNU
+static int ls_cycle(struct dirtree *dt)
+{
+  struct dirtree *up;
+  char *path;
+
+  for (up = dt->parent; up && up->parent; up = up->parent)
+    if (up->st.st_ino==dt->st.st_ino && up->st.st_dev==dt->st.st_dev) break;
+  if (!up || !up->parent) return 0;
+  path = dirtree_path(dt, 0);
+  error_msg("%s: not listing already-listed directory", path);
+  toys.exitval = 2;
+  free(path);
+
+  return 1;
+}
+
 static int listfiles(int dirfd, struct dirtree *indir, int keep)
 {
   struct dirtree *dt, **sort;
@@ -675,7 +821,7 @@ static int listfiles(int dirfd, struct dirtree *indir, int keep)
 
     // Do preprocessing (Dirtree didn't populate, so callback wasn't called.)
     for (;dt; dt = dt->next) filter(dt);
-    if (toys.optflags == (FLAG_1|FLAG_f)) return -1;
+    if (toys.optflags == (FLAG_1|FLAG_f) && !TT.color) return -1;
   // Read directory contents. We dup() the fd because this will close it.
   // This reads/saves contents to display later, except for in "ls -1f" mode.
   } else dirtree_recurse(indir, filter, dirfd,
@@ -692,7 +838,9 @@ static int listfiles(int dirfd, struct dirtree *indir, int keep)
 
   // Label directory if not top of tree, or if -R
   if (indir->parent && (TT.singledir!=indir || FLAG(R))) {
-    char *path = dirtree_path(indir, 0);
+    // (dialectsh: an operand as it was given, with its slashes)
+    char *path = indir->parent->parent ? dirtree_path(indir, 0)
+      : xstrdup(indir->name);
 
     if (TT.nl_title++) xputc('\n');
     xprintf("%s:\n", path);
@@ -717,7 +865,7 @@ static int listfiles(int dirfd, struct dirtree *indir, int keep)
     }
     for (ul = 0; ul<dtlen; ul++) {
       entrylen(sort[ul], len);
-      if (sort[ul]->extra && *(char *)sort[ul]->extra!=' ') anymarker = 1;
+      if (sort[ul]->extra && !strchr(" ?", *(char *)sort[ul]->extra)) anymarker = 1;
       for (width = 0; width<8; width++)
         if (len[width]>totals[width]) totals[width] = len[width];
       blocks += sort[ul]->st.st_blocks;
@@ -772,6 +920,7 @@ static int listfiles(int dirfd, struct dirtree *indir, int keep)
 
     // If we couldn't stat, output ? for most fields
     zap = !st->st_blksize && !st->st_dev && !st->st_ino;
+    if (zap && (FLAG(l)||FLAG(o)||FLAG(n)||FLAG(g))) et = 0;
 
     // Skip directories at the top of the tree when -d isn't set
     if (S_ISDIR(mode) && !indir->parent && !FLAG(d)) continue;
@@ -839,8 +988,6 @@ static int listfiles(int dirfd, struct dirtree *indir, int keep)
     if (FLAG(Z)) printf(" %-*s "+!FLAG(l), -(int)totals[7], (char *)dt->extra+1);
 
     if (FLAG(l)||FLAG(o)||FLAG(n)||FLAG(g)) {
-      struct tm *tm;
-
       // print major/minor, or size
       if (!zap && (S_ISCHR(st->st_mode) || S_ISBLK(st->st_mode)))
         printf("% *d,% 4d", totals[5]-4, dev_major(st->st_rdev),
@@ -850,41 +997,9 @@ static int listfiles(int dirfd, struct dirtree *indir, int keep)
         zprint(zap, "s", totals[5]+1, (unsigned long)tmp);
       }
 
-      // GNU's default distinguishes recent dates from old or future ones.
-      tm = localtime(&(st->st_mtime));
-      {
-        char fmt[512], expanded[1024], *style = TT.time_style, *f, *to;
-        time_t now = time(0);
-        int recent = st->st_mtime<=now && difftime(now, st->st_mtime)<31556952/2;
-
-        if (!strcmp(style, "full-iso")) f = "%F %T.%N %z";
-        else if (!strcmp(style, "long-iso")) f = "%F %H:%M";
-        else if (!strcmp(style, "iso")) f = recent ? "%m-%d %H:%M" : "%F ";
-        else if (*style=='+') {
-          char *nl;
-          snprintf(fmt, sizeof(fmt), "%s", style+1);
-          if ((nl = strchr(fmt, '\n'))) { *nl++ = 0; f = recent ? nl : fmt; }
-          else f = fmt;
-        } else f = recent ? "%b %e %H:%M" : "%b %e  %Y";
-        // strftime has no nanosecond conversion. Expand only unescaped %N.
-        for (to = expanded; *f && to-expanded<sizeof(expanded)-64; f++) {
-          if (*f=='%' && f[1]=='N') {
-            to += sprintf(to, "%09ld", st->st_mtim.tv_nsec);
-            f++;
-          } else if (*f=='%' && f[1]=='b' && *ls_abmon[0]) {
-            to += sprintf(to, "%s", ls_abmon[tm->tm_mon]);
-            f++;
-          } else {
-            *to++ = *f;
-            if (*f=='%' && f[1]=='%') *to++ = *++f;
-          }
-        }
-        *to = 0;
-        if (!vp_tbstrftime_l(tmp, sizeof(tmp), expanded, tm, ls_time))
-          *tmp = 0;
-      }
+      ls_date(tmp, sizeof(tmp), &st->st_mtim);
       putchar(' ');
-      zprint(zap, "s ", 0, (unsigned long)tmp);
+      zprint(zap, "s ", zap ? strlen(tmp) : 0, (unsigned long)tmp);
     }
 
     if (FLAG(color)) {
@@ -897,7 +1012,7 @@ static int listfiles(int dirfd, struct dirtree *indir, int keep)
     else crunch_str(&ss, INT_MAX, stdout, TT.escmore, crunch_qb);
     if (color) printf("\e[0m");
 
-    if ((FLAG(l)||FLAG(o)||FLAG(n)||FLAG(g)) && S_ISLNK(mode)) {
+    if ((FLAG(l)||FLAG(o)||FLAG(n)||FLAG(g)) && S_ISLNK(mode) && !zap) {
       printf(" -> ");
       if (!zap && FLAG(color)) {
         struct stat st2;
@@ -930,7 +1045,8 @@ static int listfiles(int dirfd, struct dirtree *indir, int keep)
     if (!FLAG(d) && S_ISDIR(sort[ul]->st.st_mode) && dirfd != -1) {
 
     // Recurse into dirs if at top of the tree or given -R
-    if (!indir->parent || (FLAG(R) && dirtree_notdotdot(sort[ul])))
+    if (!indir->parent || (FLAG(R) && dirtree_notdotdot(sort[ul])
+        && !ls_cycle(sort[ul])))
       dirfd = ls_subdir(dirfd, indir, sort[ul]);
     }
     free((void *)sort[ul]->extra);
@@ -943,12 +1059,35 @@ static int listfiles(int dirfd, struct dirtree *indir, int keep)
   return -1;
 }
 
+// dialectsh: of --sort and the letters for an order (-t -S -X -v -U -f) the last
+// one counts, as GNU: a letter behind --sort switches it off
+static void ls_lastsort(void)
+{
+  char **a = toys.argv, *c;
+
+  while (*a && (TT.sort<*a || TT.sort>*a+strlen(*a))) a++;
+  while (*a && *++a && strcmp(*a, "--")) if (**a == '-' && (*a)[1] != '-') {
+    for (c = *a+1; *c; c++) {
+      if (strchr("tSXvUf", *c)) {
+        TT.sort = 0;
+        return;
+      }
+      // (an option with an argument: the rest of the word, or the next one)
+      if (strchr("IwT", *c)) {
+        if (!c[1] && a[1]) a++;
+        break;
+      }
+    }
+  }
+}
+
 void ls_main(void)
 {
   char **s, *noargs[] = {".", 0};
   struct dirtree *dt;
   int userb = FLAG(b);
 
+  if (TT.sort) ls_lastsort();
   if (FLAG(full_time)) {
     toys.optflags |= FLAG_l;
     TT.l = 2;
@@ -1064,9 +1203,24 @@ void ls_main(void)
   TT.files = dirtree_add_node(0, 0, 0);
   TT.files->dirfd = AT_FDCWD;
   for (s = *toys.optargs ? toys.optargs : noargs; *s; s++) {
-    int sym = !(FLAG(l)||FLAG(d)||FLAG(F)) || FLAG(L) || FLAG(H);
+    // (dialectsh: also -g, -n and -o are the long format, file-type is not -F)
+    int sym = !(FLAG(l)||FLAG(o)||FLAG(n)||FLAG(g)||FLAG(d)
+      ||(FLAG(F) && !TT.noexe)) || FLAG(L) || FLAG(H);
 
     dt = dirtree_add_node(0, *s, DIRTREE_STATLESS|DIRTREE_SYMFOLLOW*sym);
+    // dialectsh: without -L and -H only a link to a directory is followed. One
+    // to something else, to nothing or in a circle is listed itself; one whose
+    // target cannot be reached is an error, and with -L or -H also one that
+    // leads nowhere, as GNU
+    if (dt && sym && !FLAG(L) && !FLAG(H) && !S_ISDIR(dt->st.st_mode)) {
+      if (!(dt->again&DIRTREE_STATLESS) || errno==ELOOP) {
+        free(dt);
+        dt = dirtree_add_node(0, *s, DIRTREE_STATLESS);
+      }
+    } else if (dt && sym && S_ISLNK(dt->st.st_mode)) {
+      dt->again |= DIRTREE_STATLESS;
+      errno = ENOENT;
+    }
 
     // note: double_list->prev temporarily goes in dirtree->parent
     if (dt) {

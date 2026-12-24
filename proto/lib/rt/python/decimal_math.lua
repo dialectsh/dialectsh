@@ -18,7 +18,7 @@ return function(P,G,D,unary,binary,divide)
     local d=str(q)
     local lost=I.cmp(I.mul(q,q),n)~=0
     if not lost then
-      local count=math.min(ideal-e,#d-#d:gsub("0+$",""))
+      local count=math.min(ideal-e,#d-#(d:match("^(.*[^0])") or ""))
       d,e=d:sub(1,#d-count),e+count
     end
     return finish(c,make(1,d,e),lost,even)
@@ -216,7 +216,7 @@ return function(P,G,D,unary,binary,divide)
           return finish(c,z)
         end
         if D.magnitude(z,make(1,"2",-cutoff))>=0 then return extreme(c,-1,s,even) end
-        local d=z.d:gsub("0+$","")
+        local d=z.d:match("^(.*[^0])") or ""
         z.e=math.max(z.e,math.min(0,z.e+#z.d-#d))
         z.d=d..zeros(math.max(0,x.e*n+#z.d-#d-z.e))
         return divide(c,one,z)

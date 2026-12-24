@@ -1,0 +1,190 @@
+l + [4] UserList [3, 1, 2, 4]
+l + (4, 5) UserList [3, 1, 2, 4, 5]
+l + L([6]) UserList [3, 1, 2, 6]
+l + "ab" UserList [3, 1, 2, 'a', 'b']
+[4] + l UserList [4, 3, 1, 2]
+(4,) + l UserList [4, 3, 1, 2]
+l + 3 TypeError
+l * 2 UserList [3, 1, 2, 3, 1, 2]
+2 * l UserList [3, 1, 2, 3, 1, 2]
+l * "a" TypeError
+l == [3, 1, 2] bool True
+l == L([3, 1, 2]) bool True
+l < [4] bool True
+l > L([1]) bool True
+l < 3 TypeError
+[4] > l bool True
+l != (3, 1, 2) bool True
+l == (3, 1, 2) bool False
+2 in l bool True
+9 in l bool False
+l[0] int 3
+l[0:2] UserList [3, 1]
+l[-9] IndexError
+l["a"] TypeError
+list(reversed(l)) list [2, 1, 3]
+sorted(l) list [1, 2, 3]
+max(l) int 3
+sum(l) int 6
+l.index(1) int 1
+l.index(1, 2) ValueError
+l.count(1) int 1
+L() UserList []
+L(None) UserList []
+L("abc") UserList ['a', 'b', 'c']
+L(x for x in (1, 2)) UserList [1, 2]
+L(initlist=[1]) UserList [1]
+L(1) TypeError
+L([1], 2) TypeError
+hash(l) TypeError
+repr(l) str [3, 1, 2]
+copy.copy(l) UserList [3, 1, 2]
+copy.deepcopy(l) UserList [3, 1, 2]
+pickle.loads(pickle.dumps(l)) UserList [3, 1, 2]
+list(LG([1, 2])) list [('got', 1), ('got', 2)]
+L[int] GenericAlias collections.UserList[int]
+bool(L()) bool False
+[*l] list [3, 1, 2]
+d | {"c": 3} UserDict {'a': 1, 'b': 2, 'c': 3}
+{"c": 3} | d UserDict {'c': 3, 'a': 1, 'b': 2}
+d | d UserDict {'a': 1, 'b': 2}
+d | D(z=1) UserDict {'a': 1, 'b': 2, 'z': 1}
+d | [("a", 1)] TypeError
+d == {"a": 1, "b": 2} bool True
+d == D(a=1, b=2) bool True
+d == [1] bool False
+d != {} bool True
+"a" in d bool True
+d["a"] int 1
+d["z"] KeyError
+d.get("a") int 1
+d.get("z") NoneType None
+d.get("z", 5) int 5
+d.get(key="z", default=5) int 5
+DM().get("x") NoneType None
+DM()["x"] str xx
+"x" in DM() bool False
+DM().pop("x") KeyError
+DM().setdefault("x", 1) str xx
+D([("a", 1)]) UserDict {'a': 1}
+D({"a": 1}, b=2) UserDict {'a': 1, 'b': 2}
+D(None) UserDict {}
+D(None, a=1) UserDict {'a': 1}
+D(dict=1) UserDict {'dict': 1}
+D(self=1) UserDict {'self': 1}
+D(1) TypeError
+D({}, {}) TypeError
+D.fromkeys("ab") UserDict {'a': None, 'b': None}
+D.fromkeys("ab", 1) UserDict {'a': 1, 'b': 1}
+DM.fromkeys([1]) DM {1: None}
+d.keys() KeysView KeysView({'a': 1, 'b': 2})
+d.values() ValuesView ValuesView({'a': 1, 'b': 2})
+d.items() ItemsView ItemsView({'a': 1, 'b': 2})
+d.keys() & {"a"} set {'a'}
+sorted(d.keys() | {"q"}) list ['a', 'b', 'q']
+d.keys() - {"a"} set {'b'}
+d.items() & {("a", 1)} set {('a', 1)}
+d.keys() == {"a", "b"} bool True
+("a", 1) in d.items() bool True
+1 in d.values() bool True
+len(d.keys()) int 2
+sorted(d.items()) list [('a', 1), ('b', 2)]
+reversed(d) TypeError
+hash(d) TypeError
+{**d} dict {'a': 1, 'b': 2}
+dict(d) dict {'a': 1, 'b': 2}
+set a DS(a=1) DS {'a': 1}
+set 1 DS({1: 2}) DS {'1': 2}
+set 1 set z DS([(1, 2)], z=3) DS {'1': 2, 'z': 3}
+set 1 set 1 DS({1: 1}).copy() DS {'1': 1}
+set 1 set 1 set 2 DS({1: 1}) | {2: 2} DS {'1': 1, '2': 2}
+set 1 DS.fromkeys([1]) DS {'1': None}
+DG(a=1).pop("a") tuple ('got', 1)
+DG(a=1).get("a") tuple ('got', 1)
+list(DG(a=1).items()) list [('a', ('got', 1))]
+DG(a=1) == {"a": 1} bool False
+set 1 copy.copy(DS({1: 1})) DS {'1': 1}
+copy.deepcopy(d) UserDict {'a': 1, 'b': 2}
+pickle.loads(pickle.dumps(d)) UserDict {'a': 1, 'b': 2}
+json.dumps(d) TypeError
+D[int, str] GenericAlias collections.UserDict[int, str]
+bool(D()) bool False
+{} == D() bool True
+{"a": 1} == D(a=1) bool True
+isinstance(d, MutableMapping) bool True
+isinstance(l, MutableSequence) bool True
+isinstance(S("a"), Sequence) bool True
+isinstance(S("a"), str) bool False
+isinstance(deque(), MutableSequence) bool True
+isinstance(C(), MutableMapping) bool True
+[c.__name__ for c in C.__mro__] list ['ChainMap', 'MutableMapping', 'Mapping', 'Collection', 'Sized', 'Iterable', 'Container', 'object']
+C({1: 1}).setdefault(2, 3) int 3
+C({1: 1}, {2: 2}) == {1: 1, 2: 2} bool True
+C({1: 1}).popitem() tuple (1, 1)
+C().popitem() KeyError
+C().pop("a") KeyError
+C({1: 1}).pop(1) int 1
+vars(d) dict {'data': {'a': 1, 'b': 2}}
+vars(S("a")) dict {'data': 'a'}
+C({1: 1}).items() ItemsView ItemsView(ChainMap({1: 1}))
+C({1: 1}).keys() KeysView KeysView(ChainMap({1: 1}))
+C({1:1}).copy() ChainMap ChainMap({1: 1})
+C({}, {1: 1}).values() ValuesView ValuesView(ChainMap({}, {1: 1}))
+bool(C()) bool False
+copy.copy(C({1: 1})) ChainMap ChainMap({1: 1})
+vars(C({1: 1})) dict {'maps': [{1: 1}]}
+append (1,) [] NoneType None [3, 1, 2, 1]
+append () [] TypeError [3, 1, 2, 1]
+insert (0, 9) [] NoneType None [9, 3, 1, 2, 1]
+extend ((7, 8),) [] NoneType None [9, 3, 1, 2, 1, 7, 8]
+extend ([6],) [] NoneType None [9, 3, 1, 2, 1, 7, 8, 6]
+extend (3,) [] TypeError [9, 3, 1, 2, 1, 7, 8, 6]
+pop () [] int 6 [9, 3, 1, 2, 1, 7, 8]
+pop (0,) [] int 9 [3, 1, 2, 1, 7, 8]
+pop (99,) [] IndexError [3, 1, 2, 1, 7, 8]
+remove (9,) [] ValueError [3, 1, 2, 1, 7, 8]
+remove (99,) [] ValueError [3, 1, 2, 1, 7, 8]
+reverse () [] NoneType None [8, 7, 1, 2, 1, 3]
+sort () [] NoneType None [1, 1, 2, 3, 7, 8]
+__iadd__ ((1, 2),) [] UserList [1, 1, 2, 3, 7, 8, 1, 2] [1, 1, 2, 3, 7, 8, 1, 2]
+__iadd__ ([1],) [] UserList [1, 1, 2, 3, 7, 8, 1, 2, 1] [1, 1, 2, 3, 7, 8, 1, 2, 1]
+__imul__ (2,) [] UserList [1, 1, 2, 3, 7, 8, 1, 2, 1, 1, 1, 2, 3, 7, 8, 1, 2, 1] [1, 1, 2, 3, 7, 8, 1, 2, 1, 1, 1, 2, 3, 7, 8, 1, 2, 1]
+__delitem__ (0,) [] NoneType None [1, 2, 3, 7, 8, 1, 2, 1, 1, 1, 2, 3, 7, 8, 1, 2, 1]
+__delitem__ (slice(0, 2, None),) [] NoneType None [3, 7, 8, 1, 2, 1, 1, 1, 2, 3, 7, 8, 1, 2, 1]
+__setitem__ (0, 5) [] NoneType None [5, 7, 8, 1, 2, 1, 1, 1, 2, 3, 7, 8, 1, 2, 1]
+__setitem__ (slice(0, 1, None), [7, 7]) [] NoneType None [7, 7, 7, 8, 1, 2, 1, 1, 1, 2, 3, 7, 8, 1, 2, 1]
+copy () [] UserList [7, 7, 7, 8, 1, 2, 1, 1, 1, 2, 3, 7, 8, 1, 2, 1] [7, 7, 7, 8, 1, 2, 1, 1, 1, 2, 3, 7, 8, 1, 2, 1]
+clear () [] NoneType None []
+pop () [] IndexError []
+clear (1,) [] TypeError []
+append () ['item'] NoneType None [2]
+insert () ['i', 'item'] NoneType None [2, 2]
+pop () ['i'] int 2 [2]
+sort () ['key'] NoneType None [3, 2, 2, 1]
+sort () ['reverse'] NoneType None [3, 2, 2, 1]
+pop ('a',) [] int 1 {'b': 2}
+pop ('a',) [] KeyError {'b': 2}
+pop ('a', None) [] NoneType None {'b': 2}
+pop () [] TypeError {'b': 2}
+setdefault ('q',) [] NoneType None {'b': 2, 'q': None}
+setdefault ('w', 1) [] int 1 {'b': 2, 'q': None, 'w': 1}
+update ({'a': 1},) [] NoneType None {'b': 2, 'q': None, 'w': 1, 'a': 1}
+update ([('r', 1)],) [] NoneType None {'b': 2, 'q': None, 'w': 1, 'a': 1, 'r': 1}
+update (1,) [] TypeError {'b': 2, 'q': None, 'w': 1, 'a': 1, 'r': 1}
+update () [] NoneType None {'b': 2, 'q': None, 'w': 1, 'a': 1, 'r': 1}
+__ior__ ({'k': 1},) [] UserDict {'b': 2, 'q': None, 'w': 1, 'a': 1, 'r': 1, 'k': 1} {'b': 2, 'q': None, 'w': 1, 'a': 1, 'r': 1, 'k': 1}
+__ior__ ({'j': 1},) [] UserDict {'b': 2, 'q': None, 'w': 1, 'a': 1, 'r': 1, 'k': 1, 'j': 1} {'b': 2, 'q': None, 'w': 1, 'a': 1, 'r': 1, 'k': 1, 'j': 1}
+__ior__ ([('v', 1)],) [] UserDict {'b': 2, 'q': None, 'w': 1, 'a': 1, 'r': 1, 'k': 1, 'j': 1, 'v': 1} {'b': 2, 'q': None, 'w': 1, 'a': 1, 'r': 1, 'k': 1, 'j': 1, 'v': 1}
+popitem () [] tuple ('b', 2) {'q': None, 'w': 1, 'a': 1, 'r': 1, 'k': 1, 'j': 1, 'v': 1}
+copy () [] UserDict {'q': None, 'w': 1, 'a': 1, 'r': 1, 'k': 1, 'j': 1, 'v': 1} {'q': None, 'w': 1, 'a': 1, 'r': 1, 'k': 1, 'j': 1, 'v': 1}
+clear () [] NoneType None {}
+popitem () [] KeyError {}
+clear (1,) [] TypeError {}
+__delitem__ ('zz',) [] KeyError {}
+update ({'x': 1},) ['y'] NoneType None {'x': 1, 'y': 2}
+update () ['self', 'other'] NoneType None {'x': 1, 'y': 2, 'self': 3, 'other': 4}
+True
+True [3, 2, 2, 1, 1, 3, 2, 2, 1, 1]
+set 1 set 1 t {'1': 1} DS False
+[1] [1, 3] 2
+{'data': [1]}

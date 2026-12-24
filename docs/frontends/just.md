@@ -55,7 +55,7 @@ repository; it is in the compatibility repository, [dialectsh/dialectsh-tests](h
 
 ```console
 $ dialectsh-just -f imp.just
-error: unsupported: import (dialectsh-just implements a subset of just 1.59.0)
+error: unsupported: import: just 1.59.0 has it, dialectsh-just does not; for a recipe of another file, use: dialectsh-just -f FILE -d . RECIPE
  ——▶ imp.just:1:1
   │
 1 │ import "x.just"

@@ -82,7 +82,7 @@ return function(P,G,D)
   end
   local function strip(x,limit)
     if zero(x) then return make(x.s,"0") end
-    local n=math.min(#x.d-#x.d:gsub("0+$",""),limit-x.e)
+    local n=math.min(#x.d-#(x.d:match("^(.*[^0])") or ""),limit-x.e)
     return make(x.s,x.d:sub(1,#x.d-n),x.e+n)
   end
   unary("normalize",function(c,x)

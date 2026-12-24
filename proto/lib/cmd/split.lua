@@ -72,7 +72,10 @@ local function parse(a)
           k = s
         end
       end
-      if not k then usage("unrecognized option '" .. x .. "'") end
+      if not k then
+        R.need("hints_util").refuse("split", x, nil, a)
+        usage("unrecognized option '" .. x .. "'")
+      end
       if TAKES[k] and eq == "" then
         i = i + 1
         v = a[i]
@@ -162,15 +165,50 @@ local function writer(o, nextname)
     if not ok then H.fail("split: " .. w.name .. ": " .. tostring(e), 1) end
   end
   function w.close()
-    if w.fd then vp.close(w.fd) end
+    local fd = w.fd
     w.fd = nil
+    -- (some file systems tell a failed write only when the file is closed)
+    local ok, e = true, nil
+    if fd then ok, e = vp.close(fd) end
+    if not ok then H.fail("split: " .. w.name .. ": " .. tostring(e), 1) end
   end
   return w
 end
 
+-- -C: whole lines while they fit, a longer line in pieces of SIZE. A line is held only until it ends or is longer than
+-- SIZE: -> add(text, ended, last), last: the input ends (GNU gives a last line without its end a new file already when
+-- it would fill the one before)
+local function lines(o, w)
+  local used = 0
+  local held, len, long = {}, 0, false
+  local function put(s)
+    local p = 1
+    while p <= #s do
+      if used == 0 then w.open() end
+      local take = math.min(#s - p + 1, o.size - used)
+      w.write(s:sub(p, p + take - 1))
+      p, used = p + take, (used + take) % o.size
+    end
+  end
+  return function(s, ended, last)
+    if long then put(s)
+    else
+      held[#held + 1], len = s, len + #s
+      long = len > o.size
+      if long or ended then
+        if used + len > o.size or last and used + len == o.size then used = 0 end
+        for _, piece in ipairs(held) do put(piece) end
+        held, len = {}, 0
+      end
+    end
+    if ended then long = false end
+  end
+end
+
 -- -b, -l and -C, streamed
 local function stream(o, fd, w)
-  local left, used, pend = o.size, 0, ""
+  local left = o.size
+  local line = o.mode == "C" and lines(o, w)
   -- -b and -l: whether the current part has begun (its first line may still lack its end)
   local begun = false
   local function begin()
@@ -204,34 +242,13 @@ local function stream(o, fd, w)
         p = q + 1
         count(1)
       else
-        -- -C: whole lines while they fit, a longer line in pieces of SIZE
         local q = s:find(o.sep, p, true)
-        local line = s:sub(p, q or #s)
+        line(s:sub(p, q or #s), q ~= nil)
         p = (q or #s) + 1
-        pend = pend .. line
-        if q then
-          while #pend > 0 do
-            if used > 0 and used + #pend > o.size then used = 0 end
-            if used == 0 then w.open() end
-            local take = math.min(#pend, o.size - used)
-            w.write(pend:sub(1, take))
-            used, pend = used + take, pend:sub(take + 1)
-            if used == o.size then used = 0 end
-          end
-        end
       end
     end
   end
-  if #pend > 0 then
-    if used > 0 and used + #pend > o.size then used = 0 end
-    while #pend > 0 do
-      if used == 0 then w.open() end
-      local take = math.min(#pend, o.size - used)
-      w.write(pend:sub(1, take))
-      used, pend = used + take, pend:sub(take + 1)
-      if used == o.size then used = 0 end
-    end
-  end
+  if line then line("", true, true) end
   w.close()
 end
 
@@ -247,12 +264,11 @@ local function chunks(o, data, nextname)
   local size, parts = #data, {}
   if kind == "r" then
     for i = 1, n do parts[i] = {} end
-    local i = 0
-    for line in data:gmatch("[^" .. o.sep .. "]*" .. o.sep .. "?") do
-      if line ~= "" then
-        parts[i % n + 1][#parts[i % n + 1] + 1] = line
-        i = i + 1
-      end
+    local i, p = 0, 1
+    while p <= #data do
+      local q, part = data:find(o.sep, p, true) or #data, parts[i % n + 1]
+      part[#part + 1] = data:sub(p, q)
+      i, p = i + 1, q + 1
     end
     for i2 = 1, n do parts[i2] = table.concat(parts[i2]) end
   else

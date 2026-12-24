@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: MIT
--- rt/bash_declare.lua: variable declarations and unset.
+-- rt/bash_declare.lua: variable declarations.
 local R, vp = R, vp
 local X = R.need("bash")
 local BB = X.BB
@@ -8,10 +8,10 @@ local sub, find, match = string.sub, string.find, string.match
 local say, isname = X.say, X.isname
 local Options = R.need("bash_options")
 local pf = Options.pf
+local subscriptend = R.need("bash_lvname").close
 local toomany = Options.toomany
 local out = Options.out
 local opton = Options.opton
-local setopt = Options.setopt
 
 -- Compound assignments are checked while expanding words. A readonly global
 -- that a local would shadow is diagnosed again by the declaration builtin.
@@ -425,16 +425,17 @@ local function declare(S, a, kind)
     end
     local n, rest = X.declname(S, arg)
     local ix, append, value, arr
-    local literal = a.literalKeys and a.literalKeys[i + pos - 1] and n and (on.A or (S.vars[X.deref(S, n)] or {}).A)
+    local expanded = a.literalKeys and a.literalKeys[i + pos - 1] and n
+    local literal = expanded and (on.A or (S.vars[X.deref(S, n)] or {}).A)
     if n then
       if sub(rest, 1, 1) == "[" then
-        -- For a parsed associative assignment the key has already been expanded.
+        -- For a parsed assignment under array_expand_once the subscript has already been expanded. Its first ] ends it,
+        -- so that one with a key of its own, v[m[$k]]=1, is no identifier.
         local close
-        if literal then
+        if expanded then
           close = find(rest, "]", 1, true)
         else
-          local _, last = find(rest, "^%b[]")
-          close = last
+          close = subscriptend(rest, 1, S.zsh)
         end
         if close then
           ix = sub(rest, 2, close - 1)
@@ -756,8 +757,8 @@ local function declare(S, a, kind)
         or (kind == "export" or kind == "readonly") and (on.a or on.A))
         and (r.a or r.A) and match(value, "^%(.*%)$")
         and (not ix or on.a or on.A) then
-        local ok, code = pcall(X.compoundfn, S, value)
-        if ok and code then
+        local code = X.compoundfn(S, value)
+        if code then
           arr = {f = code, append = append}
           value = nil
           ix = nil
@@ -880,7 +881,8 @@ local function declare(S, a, kind)
               say(S, n .. "[" .. ix .. "]: bad array subscript")
               error({k = "abort", n = 1, badix = true}, 0)
             end
-            local key = literal and ix or X.aindex(S, n, ix, false, true)
+            -- (an indexed one's under array_expand_once: evaluated, not expanded again, or code in it would run)
+            local key = literal and ix or expanded and X.aindex(S, n, ix) or X.elemkey(S, n, ix)
             X.assignel(S, n, n .. "[" .. ix .. "]", key, append, value)
           end)
           -- (a global one made here is then an empty array; a local one stays as declared, bash)
@@ -1219,234 +1221,6 @@ BB.readonly = function(S, a)
   end
   return st
 end
--- the call stack's own arrays: bash refuses to unset them
-local NOUNSET = {BASH_SOURCE = true, BASH_LINENO = true, BASH_ARGV = true, BASH_ARGC = true}
-BB.unset = function(S, a)
-  local i, mode = 2, nil
-  local seen = {}
-  while a[i] and match(a[i], "^%-.") and a[i] ~= "--" do
-    for c in sub(a[i], 2):gmatch(".") do
-      if c == "f" then
-        mode = "f"
-      elseif c == "v" then
-        mode = "v"
-      elseif c == "n" then
-        mode = "n"
-      else
-        say(S, "unset: -" .. c .. ": invalid option")
-        vp.write(2, "unset: usage: unset [-f] [-v] [-n] [name ...]\n")
-        return pf(S, 2)
-      end
-      seen[c] = true
-    end
-    i = i + 1
-  end
-  if seen.f and seen.v then
-    say(S, "unset: cannot simultaneously unset a function and a variable")
-    return 1
-  end
-  -- (-f with -n, in either order: the function; -n with -v: the reference itself)
-  if seen.f then
-    mode = "f"
-  elseif seen.n and mode == "v" then
-    mode = "n"
-  end
-  if a[i] == "--" then
-    i = i + 1
-  end
-  local st = 0
-  -- (unsetting POSIXLY_CORRECT ends posix mode)
-  if mode ~= "f" and S.opts.posix then
-    for j = i, #a do
-      if a[j] == "POSIXLY_CORRECT" then
-        local r = S.vars.POSIXLY_CORRECT
-        if not (r and r.ro) then
-          setopt(S, "posix", false)
-          S.opts.posix = nil
-        end
-      end
-    end
-  end
-  for j = i, #a do
-    local n = a[j]
-    if mode == "f" then
-      if S.funcs[n] and S.fro and S.fro[n] then
-        say(S, "unset: " .. n .. ": cannot unset: readonly function")
-        st = 1
-      else
-        S.funcs[n] = nil
-        if S.ftrace then
-          S.ftrace[n] = nil
-        end
-        if S.fexp then
-          S.fexp[n] = nil
-        end
-      end
-    else
-      -- (this name's: see below)
-      local mode = mode
-      local viaElement
-      if mode ~= "n" and isname(n) then
-        local d, dix = X.deref(S, n)
-        -- (through a reference: a variable only, not a function of its target's name, bash)
-        if d ~= n and mode == nil then
-          mode = "v"
-        end
-        if dix then
-          viaElement = true
-          n = d .. "[" .. dix .. "]"
-        elseif d ~= "\0" then
-          n = d
-        end
-      end
-      local nn, ix = match(n, "^([%a_][%w_]*)%[(.*)%]$")
-      local _, rix
-      if nn then
-        _, rix = X.deref(S, nn)
-      end
-      if nn and rix then
-        -- (a reference to an element, subscripted: bash unsets nothing)
-      elseif nn then
-        nn = X.deref(S, nn)
-        local r = S.vars[nn]
-        local ix0 = ix
-        local literal = r and r.A and (S.shopt.array_expand_once or a.literalKeys and a.literalKeys[j] == n)
-        if r and not literal and ix ~= "@" and ix ~= "*" and (find(ix, "[$`'\"\\]") or r.A and sub(ix, 1, 1) == "~") then
-          ix = X.aindex(S, nn, ix, true, true)
-        end
-        if X.isro(S, nn) then
-          say(S, "unset: " .. nn .. ": cannot unset: readonly variable")
-          st = pf(S, 1)
-        elseif NOUNSET[nn] and not r then
-          say(S, "unset: " .. nn .. ": cannot unset")
-          st = pf(S, 1)
-        elseif r then
-          if (ix == "@" or ix == "*") and not r.A then
-            -- an indexed array is emptied (an associative one has such keys)
-            if r.a then
-              r.a = {}
-            elseif not viaElement then
-              say(S, "unset: " .. nn .. ": not an array variable")
-              st = 1
-            end
-            -- (an associative array's key that expands to nothing is a bad subscript; one written empty is no key)
-          elseif r.A and ix == "" and ix0 ~= "" then
-            say(S, "unset: [" .. ix0 .. "]: bad array subscript")
-            st = 1
-          elseif r.A then
-            X.aput(r.A, ix, nil)
-            X.adel(r, ix)
-            -- (an indexed array's empty subscript names no element: nothing goes, bash)
-          elseif r.a and ix == "" then
-          elseif r.a then
-            local x = X.subint(S, ix)
-            if x < 0 then
-              local k = X.akeys(r.a)
-              x = (k[#k] or -1) + 1 + x
-            end
-            if x < 0 then
-              say(S, "unset: [" .. ix .. "]: bad array subscript")
-              st = 1
-            else
-              X.aput(r.a, x, nil)
-            end
-          elseif (X.subint(S, ix)) == 0 then
-            BB.unset(S, {"unset", "-v", nn})
-          elseif not viaElement then
-            -- Only a direct subscript diagnoses a missing scalar element.
-            say(S, "unset: " .. nn .. ": not an array variable")
-            st = 1
-          end
-        end
-      elseif not isname(n) and mode == nil then
-        if S.funcs[n] and S.fro and S.fro[n] then
-          say(S, "unset: " .. n .. ": cannot unset: readonly function")
-          st = 1
-        else
-          S.funcs[n] = nil
-          if S.fexp then
-            S.fexp[n] = nil
-          end
-        end
-      elseif not isname(n) then
-        say(S, "unset: `" .. n .. "': not a valid identifier")
-        st = pf(S, 1)
-      elseif mode ~= "f" and not S.vars[n] and (S.rodyn or X.RODYN)[n] then
-        say(S, "unset: " .. n .. ": cannot unset: readonly variable")
-        st = pf(S, 1)
-      elseif mode ~= "f" and NOUNSET[n] and not S.vars[n] then
-        say(S, "unset: " .. n .. ": cannot unset")
-        st = pf(S, 1)
-      else
-        local r = S.vars[n]
-        -- (PIPESTATUS stays what it is, bash)
-        if mode ~= "n" and not (r and r.ro) and n ~= "PIPESTATUS" then
-          X.undyn(S, n)
-        end
-        -- (GLOBIGNORE unset, also one never set: dotglob is off, bash)
-        if n == "GLOBIGNORE" and mode ~= "n" and not (r and r.ro) then
-          S.shopt.dotglob = false
-        end
-        -- unset -n: only a name reference (a readonly variable is still refused, bash)
-        if mode == "n" and r and not r.n and not r.ro then
-          r = nil
-        end
-        if r and r.ro then
-          say(S, "unset: " .. n .. ": cannot unset: readonly variable")
-          st = pf(S, 1)
-        elseif r then
-          -- a local of the current function stays local (and unset)
-          -- a local of a calling function is removed: the variable it shadowed shows again
-          local fr = curframe(S)
-          -- (as an assignment to it: the table is emptied)
-          if n == "PATH" then
-            S.hashed = nil
-          end
-          if n == "GLOBIGNORE" then
-            S.shopt.dotglob = false
-          end
-          if n == "BASH_XTRACEFD" then
-            X.xtfd(S, nil)
-          end
-          if r.tmp then
-            local sv = r.tmp.sv
-            S.vars[n] = sv[n] or nil
-            sv[n] = nil
-          elseif fr and fr[n] ~= nil then
-            S.vars[n] = {decl = true, x = r.fromtemp and r.x}
-          else
-            local up
-            for k = #S.frames - 1, 1, -1 do
-              if S.frames[k][n] ~= nil then
-                up = S.frames[k]
-                break
-              end
-            end
-            if up and S.shopt.localvar_unset then
-              S.vars[n] = {decl = true}
-            elseif up then
-              S.vars[n] = up[n] or nil
-              up[n] = nil
-            else
-              S.vars[n] = nil
-            end
-          end
-        elseif mode == nil and S.funcs[n] then
-          if S.fro and S.fro[n] then
-            say(S, "unset: " .. n .. ": cannot unset: readonly function")
-            st = 1
-          else
-            S.funcs[n] = nil
-            if S.fexp then
-              S.fexp[n] = nil
-            end
-          end
-        end
-      end
-    end
-  end
-  return st
-end
 BB.shift = function(S, a)
   local n = 1
   local i = a[2] == "--" and 3 or 2
@@ -1485,7 +1259,7 @@ BB.let = function(S, a)
   local v = 0
   for i = 2, #a do
     local sl = S.inlet
-    S.inlet = true
+    S.inlet = S.zsh or "let"
     local ok, r = pcall(X.asoft, S, "let: ", a[i])
     S.inlet = sl
     if not ok then

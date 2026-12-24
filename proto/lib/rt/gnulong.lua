@@ -205,7 +205,7 @@ return {
     help number number-nonblank show-all show-ends show-nonprinting show-tabs squeeze-blank version
   ]],
   wc = [[
-    bytes chars files0-from help lines max-line-length total version words
+    bytes chars debug files0-from help lines max-line-length total version words
   ]],
   sort = [[
     batch-size buffer-size check compress-program debug dictionary-order field-separator files0-from

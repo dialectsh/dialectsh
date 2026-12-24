@@ -53,6 +53,9 @@ local LONG = {["check-symlink-times"] = "L",
   ["no-keep-going"] = "S", stop = "S", ["print-directory"] = "w", question = "q", touch = "t"}
 local UNSUP = {p = "--print-data-base", o = "--old-file"}
 local UNSUPLONG = {["print-data-base"] = 1, ["old-file"] = 1, ["assume-old"] = 1}
+-- a refusal in the words of lib/rt/hints/make.lua
+local function unsupported(what, key) return "unsupported: " .. R.need("hints").text("make", what, key) end
+M.unsupported = unsupported
 local function newopt() return {db = {}, f = {}, C = {}, I = {}, W = {}, goals = {}, vars = {}, eval = {}} end
 -- GNU make's arguments -> opt (letters as keys); nil and a message for an unknown or unsupported one
 -- the argument of -j as GNU make reads it: blanks, a sign and digits, nothing after; the number is taken as an unsigned 32 bit
@@ -108,7 +111,7 @@ function M.options(args, opt)
   local function var(a) local k, op, v = match(a, "^([^%s=:+?!]+)%s*([:+?!]*=)(.*)$")
     if not k then return false end
     if op ~= "=" and op ~= ":=" and op ~= "::=" and op ~= ":::=" and op ~= "!=" and op ~= "+=" and op ~= "?=" then
-      return nil, "unsupported: the command-line assignment " .. a end
+      return nil, unsupported("the command-line assignment " .. a, "assignment") end
     opt.vars[#opt.vars + 1] = {k, op, (gsub(v, "^%s+", ""))} return true end
   while i <= n do
     local a = args[i]
@@ -164,7 +167,7 @@ function M.options(args, opt)
       elseif name == "temp-stdin" then opt.resumeStdin = val or ""
       elseif name == "version" then opt.version = true
       elseif name == "help" then opt.help = true
-      elseif UNSUPLONG[name] then return nil, "unsupported: the option --" .. name .. " is not in dialectsh-make"
+      elseif UNSUPLONG[name] then return nil, unsupported("the option --" .. name)
       else return nil, "unrecognized option '" .. a .. "'" end
     elseif sub(a, 1, 1) == "-" and #a > 1 then
       local k = 2
@@ -189,7 +192,7 @@ function M.options(args, opt)
             if not opt.j then return nil, "the -j option requires a positive integer argument" end end
           else opt.l = v ~= "" and v end
           break
-        elseif UNSUP[c] then return nil, "unsupported: the option -" .. c .. " (" .. UNSUP[c] .. ") is not in dialectsh-make"
+        elseif UNSUP[c] then return nil, unsupported("the option -" .. c, "the option " .. UNSUP[c])
         else return nil, "invalid option -- '" .. c .. "'" end
       end
     else local ok, e = var(a) if ok == nil then return nil, e end if not ok then opt.goals[#opt.goals + 1] = filename(a) end end

@@ -5,6 +5,7 @@ local N, throw, fail, list, rec, rset = H.N, H.throw, H.fail, H.list, H.rec, H.r
 local mtype, concat, def, noconv, badinput, isrec = H.mtype, H.concat, H.def, H.noconv, H.badinput, H.isrec
 local isstream, islist, val, mapover, maprows = H.isstream, H.islist, H.val, H.mapover, H.maprows
 local lower = R.need("vstrings").lower
+local trim = R.need("trim").both
 
 -- conversions -----------------------------------------------------------------------------------------------------------
 -- Rust's str::parse::<f64>: an optional sign, then inf, infinity or nan in any case, or decimal digits with an optional
@@ -17,7 +18,8 @@ local function rustf64(s)
     v = math.huge
   elseif l == "nan" then
     v = 0 / 0
-  elseif (body:match("^%d+%.?%d*$") or body:match("^%.%d+$") or body:match("^%d+%.?%d*[eE][+-]?%d+$") or body:match("^%.%d+[eE][+-]?%d+$")) then
+  -- (%f[%D]: the digits before the point are taken whole, or a long line of them is cut into two at every place)
+  elseif (body:match("^%d+%f[%D]%.?%d*$") or body:match("^%.%d+$") or body:match("^%d+%f[%D]%.?%d*[eE][+-]?%d+$") or body:match("^%.%d+[eE][+-]?%d+$")) then
     v = tonumber(body) + 0.0
   else
     return nil
@@ -78,7 +80,7 @@ local function toint(x)
   if type(x) == "string" then
     -- nu: drop the locale's thousands separator, then a 0b/0x/0o prefix, an i64, or a float cut toward zero
     local raw = x:gsub(",", "")
-    local s = raw:match("^%s*(.-)%s*$")
+    local s = trim(raw)
     local pre = s:sub(1, 2)
     local base = pre == "0b" and 2 or pre == "0x" and 16 or pre == "0o" and 8
     if base then
@@ -151,7 +153,7 @@ def("into int", {ins="stream", flags={radix={short="r", val="any"}, endian={shor
       return binint(x.s, endian, f.signed)
     end
     -- nu: radix 10 and a 0x/0b/0o text read as without --radix; else i64::from_str_radix with its messages
-    local s = type(x) == "string" and x:match("^%s*(.-)%s*$")
+    local s = type(x) == "string" and trim(x)
     if f.radix and f.radix ~= 10 and s and not s:find("^0[xbo]") then
       local n, why = radixint(s, f.radix)
       if not n then
@@ -171,7 +173,7 @@ def("into float", {ins="stream", out="value"}, function(S, inp)
       return x and 1.0 or 0.0
     end
     if type(x) == "string" then
-      local s = x:match("^%s*(.-)%s*$")
+      local s = trim(x)
       if s:find(",", 1, true) and s:find(".", 1, true) then
         throw("Ambiguity in conversion", {{"help", "input contains both `,` and `.`"}})
       end
@@ -464,7 +466,7 @@ def("into bool", {ins="stream", out="value"}, function(S, inp)
       return x ~= 0
     end
     if type(x) == "string" then
-      local l = x:match("^%s*(.-)%s*$"):lower()
+      local l = trim(x):lower()
       if l == "true" then
         return true
       elseif l == "false" then
@@ -536,7 +538,7 @@ local function durtext(x)
       return N.dur(trunc(n + 0.0))
     end
   end
-  local t = x:match("^%s*(.-)%s*$")
+  local t = trim(x)
   if t == "" then
     return nil
   end
@@ -634,7 +636,7 @@ def("into duration", {ins="stream", flags={unit={short="u", val="any"}}, out="va
       return recdur(x)
     end
     if type(x) == "string" then
-      local t = x:match("^%s*(.-)%s*$")
+      local t = trim(x)
       if f.unit ~= nil and t:match("^[+-]?[%d.]+$") and tonumber(t) then
         return N.dur(scaled(t, k) or durlarge())
       end

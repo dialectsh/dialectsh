@@ -120,26 +120,51 @@ local function memory(P,binary,args,kw)
     if binary then return #raw end
     return utf8.len(raw,1,-1,true)
   end
-  local function byte(n)
-    if binary then return n+1 end
-    return utf8.offset(s.storage.raw,n+1) or #s.storage.raw+1
+  -- Writes one after the other are collected, so that each costs only its own length: with parts, the text is these
+  -- strings, up to the character at partsEnd, then the old text (storage.raw) from its byte rest on. size: the
+  -- characters of the whole text.
+  local size,parts,partsEnd,rest = 0,nil,nil,nil
+  local function text()
+    if parts then
+      s.storage.raw = table.concat(parts)..s.storage.raw:sub(rest)
+      parts = nil
+    end
+    return s.storage.raw
   end
-  function s.value() return s.storage.raw end
+  -- the byte n characters after the one at byte from
+  local function byte(n,from)
+    local raw = s.storage.raw
+    if binary then return math.min(from+n,#raw+1) end
+    return n == 0 and from or utf8.offset(raw,n+1,from) or #raw+1
+  end
+  s.value = text
+  function s.set(raw)
+    parts,s.storage.raw,size = nil,raw,length(raw)
+  end
   function s.seek(n,where)
-    if where == "end" then n = length(s.storage.raw)+n end
+    if where == "end" then n = size+n end
     if n < 0 then n = 0 end
     pos = n
     s.buf,s.at = "",1
     return pos
   end
   function s.pull()
-    if pos >= length(s.storage.raw) then return "" end
-    local raw = s.storage.raw:sub(byte(pos))
-    pos = length(s.storage.raw)
+    if pos >= size then return "" end
+    local raw = text()
+    if pos > 0 then raw = raw:sub(byte(pos,1)) end
+    pos = size
     return raw
   end
+  -- (known: the last buffer, a byte in it and the position there; reading only goes on from it)
+  local known = {}
   function s.tell()
-    return pos-length(s.buf:sub(s.at))
+    if s.buf == "" then return pos end
+    if known.buf ~= s.buf or known.stop ~= pos or known.at > s.at then
+      known.buf,known.stop,known.at,known.pos = s.buf,pos,1,pos-length(s.buf)
+    end
+    known.pos = known.pos+(binary and s.at-known.at or utf8.len(s.buf,known.at,s.at-1,true))
+    known.at = s.at
+    return known.pos
   end
   function s.push(raw)
     P.require_resizable(s.storage)
@@ -156,16 +181,26 @@ local function memory(P,binary,args,kw)
       if not s.newline then raw = raw:gsub("\r\n","\n"):gsub("\r","\n") end
     end
     pos = s.tell()
-    local gap = math.max(0,pos-length(s.storage.raw))
+    local gap = math.max(0,pos-size)
     if gap > 67108864 then P.fail("MemoryError") end
-    local stop = pos+length(raw)
-    s.storage.raw = s.storage.raw:sub(1,byte(pos)-1)..string.rep("\0",gap)..raw..s.storage.raw:sub(byte(stop))
-    s.seek(stop)
+    if not parts or partsEnd ~= pos then
+      local old = text()
+      rest = pos >= size and #old+1 or byte(pos,1)
+      parts = {rest > #old and old or old:sub(1,rest-1),string.rep("\0",gap)}
+    end
+    local n = length(raw)
+    parts[#parts+1] = raw
+    rest,partsEnd = byte(n,rest),pos+n
+    size = math.max(size,partsEnd)
+    s.seek(partsEnd)
   end
   function s.truncate(n)
     P.require_resizable(s.storage)
     pos = s.tell()
-    if n < length(s.storage.raw) then s.storage.raw = s.storage.raw:sub(1,byte(n)-1) end
+    if n < size then
+      s.storage.raw = text():sub(1,byte(n,1)-1)
+      size = n
+    end
     s.seek(pos)
     return n
   end
@@ -222,7 +257,7 @@ local function stringMethods(P)
     pos = P.index(pos)
     if pos < 0 then P.fail("ValueError", "position value cannot be negative") end
     init({obj,text,nl},{})
-    obj.stream.storage.raw = text
+    obj.stream.set(text)
     obj.stream.seek(pos)
     if attrs ~= N then P.call(P.attr(P.attr(obj,"__dict__"),"update"),{attrs},{}) end
     return N
@@ -293,7 +328,7 @@ local function extras(P)
       if type(x)=="table" then P.fail("OverflowError","Python int too large to convert to C ssize_t") end
       limit=x
     end
-    local raw,pos=s.storage.raw,s.tell()
+    local raw,pos=s.value(),s.tell()
     local lines,start={},pos
     while pos<#raw do
       local stop=raw:find("\n",pos+1,true) or #raw
@@ -307,6 +342,7 @@ local function extras(P)
   ns.getbuffer = nativeMethod(function(a)
     local s = state(a[1])
     s.seek(s.tell())
+    s.value()
     return H.call(P.builtins.memoryview,s.storage)
   end)
   ns.read1 = nativeMethod(function(a) return H.method(a[1],"read",a[2] or -1) end)
@@ -340,6 +376,7 @@ local function extras(P)
     local base = state(buffer)
     local s = {readable=base.readable,writable=base.writable,errors=errors,newline=newline(P,a[4])}
     s.decoded=true
+    s.whole=base.queue~=nil or base.whole
     s.fd=base.fd
     function s.pull()
       while true do
@@ -441,7 +478,7 @@ function M.init(P, G)
     end
     if a[2]~=nil and P.integer(a[2])<=0 then P.fail("ValueError", "buffer size must be strictly positive") end
     if not raw.stream.writable then raiseConstructed(P, H, P.UnsupportedOperation) end
-    local s={binary=true,writable=true}
+    local s={binary=true,writable=true,whole=raw.stream.queue~=nil or raw.stream.whole}
     function s.push(bytes) H.method(raw,"write",P.bytes(bytes)) end
     function s.tell() return H.method(raw,"tell") end
     function s.close() H.method(raw,"close") end

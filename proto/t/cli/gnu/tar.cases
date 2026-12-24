@@ -186,3 +186,8 @@ mkdir -p cc/x && printf 'Signature: 8a477f597d28d172789f06886806bc55' > cc/CACHE
 ~tar xf ustar.tar -k 2>/dev/null; touch -d 2000-01-01 top/x.sh; tar xf ustar.tar --keep-newer-files; echo rc=$?
 tar tf ustar.tar 'top/*.txt' --no-wildcards; echo rc=$?
 tar tf ustar.tar --wildcards 'top/*.txt'; echo rc=$?
+mkdir out; tar xfC ustar.tar out; tar xCf out ustar.tar.gz top/f1.txt; tar Cxf sub gnu.tar top/sub; echo rc=$?
+tar cbf 1 o.tar a.txt; tar bcf 20 p.tar a.txt; stat -c '%n %s' o.tar p.tar; tar rf o.tar b.txt; tar fu o.tar empty; tar ft o.tar; echo rc=$?
+printf 'a.txt\nb.txt\n' > l; tar cfT o.tar l; tar cTf l p.tar; printf 'b.txt\n' > x; tar cXf x q.tar a.txt b.txt; for i in o p q; do tar ft $i.tar; done; tar cHf ustar r.tar a.txt; tar tf r.tar
+tar xfO ustar.tar top/f1.txt; echo rc=$?; tar Ivtf gzip ustar.tar.gz top/f1.txt; echo rc=$?; tar ftz ustar.tar.gz top/f1.txt; echo rc=$?
+tar cf o.tar a.txt b.txt; tar f o.tar 2>/dev/null; echo rc=$?; tar xfv 2>/dev/null; echo rc=$?; tar tCf nodir o.tar 2>/dev/null; echo rc=$?

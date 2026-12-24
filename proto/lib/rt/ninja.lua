@@ -12,9 +12,12 @@ local VERSION = "1.13.2"
 local find, match, sub, gsub, concat = string.find, string.match, string.sub, string.gsub, table.concat
 
 local function eout(s) vp.write(2, s) end
-local function unsupported(what)
-  eout("ninja: error: unsupported: " .. what .. " (dialectsh-ninja implements a subset of ninja " .. VERSION
-      .. "; see docs/frontends/ninja.md)\n") error({k = "exit", n = 1, err = true}, 0)
+-- what: a feature. unknown: ninja's own message, for a name that ninja does not know either
+local function hint(what) return "unsupported: " .. R.need("hints").text("ninja", what) end
+local function unsupported(what, unknown)
+  if unknown and R.need("hints").find("ninja", what) == nil then eout("ninja: " .. R.need("hints").vis(unknown) .. "\n")
+  else eout("ninja: error: " .. hint(what) .. "\n") end
+  error({k = "exit", n = 1, err = true}, 0)
 end
 
 -- the command line ---------------------------------------------------------------------------------------------
@@ -90,10 +93,10 @@ local function cli(args)
 Repeat -d MODE to select more than one debugging mode.
 ]]) error({k = "exit", n = 1, err = true}, 0)
           elseif v == "explain" or v == "keepdepfile" or v == "keeprsp" or v == "stats" then o.d[v] = true
-          else unsupported("-d " .. v) end break
+          else unsupported("-d " .. v, "error: unknown debug setting '" .. v .. "'") end break
         elseif c == "w" then local v = val(c, rest)
           if v == "dupbuild=err" or v == "phonycycle=err" then
-          else unsupported("-w " .. v) end break
+          else unsupported("-w " .. v, "error: unknown warning flag '" .. v .. "'") end break
         elseif c == "t" then o.tool = val(c, rest)
           o.toolargs = {} for m = i + 1, #args do o.toolargs[#o.toolargs + 1] = args[m] end i = #args break
         else eout("ninja: invalid option -- '" .. c .. "'\n" .. USAGE) error({k = "exit", n = 1, err = true}, 0) end end
@@ -109,7 +112,7 @@ function M.cli(S, argv)
   local ok, o = pcall(cli, args)
   if not ok then if type(o) == "table" and o.k == "exit" then return o.n end error(o, 0) end
   if o.help then vp.write(2, USAGE) return 1 end
-  -- the bare number, as ninja prints it: cmake reads the whole line as a version ("dialectsh 0.1.4 (ninja 1.13.2 compatible)" fails its check; spec/13-ninja.md)
+  -- the bare number, as ninja prints it: cmake reads the whole line as a version ("dialectsh 0.1.5 (ninja 1.13.2 compatible)" fails its check; spec/13-ninja.md)
   if o.version then vp.write(1, VERSION .. "\n") return 0 end
   for _, d in ipairs(o.C) do
     if not vp.chdir(d) then eout("ninja: fatal: chdir to '" .. d .. "' - No such file or directory\n") return 1 end end
@@ -438,10 +441,10 @@ function M.bind(S, d, E, args)
         end
         local pn = binding(e, "pool")
         if pn ~= "" then e.pool = pools[pn] if not e.pool then perr(file, s[11], "unknown pool name '" .. pn .. "'") end end
-        if unescaped(e, "dyndep") ~= "" then perr(file, s[11], "unsupported: dyndep (dialectsh-ninja implements a subset of ninja " .. VERSION .. ")") end
+        if unescaped(e, "dyndep") ~= "" then perr(file, s[11], hint("dyndep")) end
         local dt = binding(e, "deps")
         if dt ~= "" and dt ~= "gcc" then
-          perr(file, s[11], "unsupported: deps = " .. dt .. " (only gcc; dialectsh-ninja implements a subset of ninja " .. VERSION .. ")")
+          perr(file, s[11], dt == "msvc" and hint("deps = msvc") or "unknown deps type '" .. R.need("hints").vis(dt) .. "'")
         end
       elseif kind == "d" then
         for k, ev in ipairs(s[3]) do local p = canon(evaluate(ev, inscope(scope)))
@@ -1178,7 +1181,7 @@ function M.bind(S, d, E, args)
     logpath, depspath, lockpath = inbuild(".ninja_log"), inbuild(".ninja_deps"), inbuild(".ninja_lock")
     if opt.tool then
       local tool = TOOLS[opt.tool]
-      if not tool then unsupported("the tool '" .. opt.tool .. "'") end
+      if not tool then unsupported("the tool '" .. opt.tool .. "'", "fatal: unknown tool '" .. opt.tool .. "'") end
       loadlog() loaddeps()
       error({k = "exit", n = tool(opt.toolargs)}, 0) end
     if builddir and builddir ~= "" and not vp.stat(builddir) and not opt.n then E.sh.cmd("mkdir", "-p", "--", builddir):run() end

@@ -97,7 +97,7 @@ function M.unquote(S, s, strict)
 end
 -- (q-) escapes single quotes individually and quotes only the pieces that need it.
 -- (q+) also protects nonprinting characters, using ANSI-C quoting for the whole word.
-function M.minimal(s, plus, rc, bytes)
+function M.minimal(s, plus, rc, bytes, extended, magic)
   if s == "" then return "''" end
   local meta = bytes and find(s, "[\128-\255]")
   if plus and (meta or find(s, "[%z\1-\31\127]")) then
@@ -117,14 +117,18 @@ function M.minimal(s, plus, rc, bytes)
   end
   local all = plus and find(s, "['=~]")
   local specials = "[ \t\n\\`$\"#%^&*(){}%[%]|;<>?]"
-  if rc and (all or find(s, specials) or find(s, "^[~=]")) then
+  -- (~ anywhere with extendedglob, and ~ and = after = or : with magicequalsubst, as at the start)
+  local function expands(part)
+    return find(part, specials) or extended and find(part, "~", 1, true) or magic and find(part, "[=:][=~]")
+  end
+  if rc and (all or expands(s) or find(s, "^[~=]")) then
     return "'" .. s:gsub("'", "''") .. "'"
   end
   local out = {}
   for i, part in s:gmatch("()([^']*)") do
     if i > 1 then out[#out + 1] = "\\'" end
     if part ~= "" then
-      if all or find(part, specials) or i == 1 and find(part, "^[~=]") then
+      if all or expands(part) or i == 1 and find(part, "^[~=]") then
         part = "'" .. part .. "'"
       end
       out[#out + 1] = part

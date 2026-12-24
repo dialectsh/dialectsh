@@ -291,7 +291,7 @@ static void do_grep(int fd, char *name)
   struct dlb *dlb = 0;
   char *bars = 0;
   FILE *file;
-  int bin = 0, badenc = 0, sfd, found = TT.found;
+  int bin = 0, badenc = 0, left = 0, sfd, found = TT.found;
   off_t pos, stop = -1;
   struct grep_peek *pk = 0;
 
@@ -417,6 +417,7 @@ static void do_grep(int fd, char *name)
     for (shoe = (void *)TT.reg; shoe; shoe = shoe->next) shoe->rc = 0;
 
     // Loop to handle multiple matches in same line
+    left = 0;
     if (new) do {
       regmatch_t *mm = (void *)toybuf;
       struct arg_list *seek;
@@ -543,8 +544,11 @@ got:
           fclose(file);
           llist_traverse(dlb, llist_free_double);
           return;
-        } else if (matched==1 && grep_badenc(line, ulen)) {
-          badenc = 1;
+        // (with -o only what is shown counts: the match, not its line)
+        } else if (FLAG(o) ? !FLAG(v)
+            && grep_badenc(start+mm->rm_so, mm->rm_eo-mm->rm_so)
+            : matched==1 && grep_badenc(line, ulen)) {
+          badenc = left = 1;
           break;
         } else if (FLAG(o)) {
           if (!FLAG(v)) outline(start+mm->rm_so, ':', name, lcount, bcount,
@@ -594,7 +598,7 @@ got:
 
     if (matched) {
       // Finish off pending line color fragment.
-      if (FLAG(color) && !FLAG(o)) {
+      if (FLAG(color) && !FLAG(o) && !left) {
         xputsn(TT.grey);
         if (ulen > start-line) xputsl(start, ulen-(start-line));
         xputc(TT.delim);

@@ -1,0 +1,16 @@
+stdout end True False 0
+stdout exit True False 3
+stdout raise True False 1
+stdout reader gone True 0
+stdout nobody reads True True -15
+stdout nobody reads True True -2
+stderr end True False 0
+stderr exit True False 3
+stderr raise True True 1
+stderr reader gone True 0
+stderr nobody reads True True -15
+stderr nobody reads True True -2
+a handler's exit True 5
+parent killed -9 True
+socket 300001 0
+socket DSH_POLICY 300001 0

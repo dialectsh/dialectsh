@@ -4,6 +4,7 @@ local helpers = R.need("python/mod/native-helpers")
 local checkPositional = helpers.checkPositional
 local raiseConstructed = helpers.raiseConstructed
 local defineDictClass = helpers.defineDictClass
+local trim = R.need("trim")
 local M = {}
 function M.init(P, G)
   local H=R.need("python/stdlib")(P)
@@ -40,19 +41,19 @@ function M.init(P, G)
   end)
   G.proxy_bypass_environment=G.proxy_bypass
   G.parse_http_list=P.native(function(a)
-    local out,part,quoted,escape={},"",false,false
+    local out,part,quoted,escape={},{},false,false
     for ch in a[1]:gmatch(".") do
       if ch=="," and not quoted then
-        out[#out+1]=part:match("^%s*(.-)%s*$")
-        part=""
+        out[#out+1]=trim.both(table.concat(part))
+        part={}
       else
         if escape then escape=false
         elseif ch=='"' then quoted=not quoted
         elseif quoted and ch=="\\" then escape=true end
-        if not escape then part=part..ch end
+        if not escape then part[#part+1]=ch end
       end
     end
-    if part~="" then out[#out+1]=part:match("^%s*(.-)%s*$") end
+    if #part>0 then out[#out+1]=trim.both(table.concat(part)) end
     return P.list(out)
   end)
   local ns={}

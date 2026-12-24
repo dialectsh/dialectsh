@@ -212,8 +212,10 @@ static int h_chown(lua_State *L) {
 static int h_utime(lua_State *L) {
   Held *h = dfs_ckheld(L, 1);
   struct timespec ts[2];
-  ts[0].tv_sec = 0;
-  ts[0].tv_nsec = UTIME_OMIT;
+  // (the time of the last access stays, or is what the 4th and 5th argument say; true: now)
+  int now = lua_isboolean(L, 4);
+  ts[0].tv_sec = now ? 0 : (time_t)luaL_optinteger(L, 4, 0);
+  ts[0].tv_nsec = now ? UTIME_NOW : lua_isnoneornil(L, 4) ? UTIME_OMIT : (long)luaL_optinteger(L, 5, 0);
   if (lua_isnoneornil(L, 2)) {
     ts[1].tv_sec = 0;
     ts[1].tv_nsec = UTIME_NOW;
@@ -223,12 +225,17 @@ static int h_utime(lua_State *L) {
   }
   if (h->ref >= 0) {
     char p[64];
+    // (a held link itself, when the 6th argument says so: by its name, as a descriptor of a link has no times to set)
+    if (S_ISLNK(h->mode) && lua_toboolean(L, 6))
+      return dfs_hok(L, dfs_same(h) ? -1 : utimensat(h->fd, h->name, ts, AT_SYMLINK_NOFOLLOW));
     if (S_ISLNK(h->mode))
       return dfs_fderr(L, ELOOP);
     refpath(h, p);
     return dfs_hok(L, utimensat(AT_FDCWD, p, ts, 0));
   }
-  return dfs_hok(L, utimensat(h->fd, h->name, ts, h->fd == AT_FDCWD ? 0 : AT_SYMLINK_NOFOLLOW));
+  // (a path that was not resolved follows a link, unless the 6th argument says no)
+  int follow = h->fd == AT_FDCWD && !lua_toboolean(L, 6);
+  return dfs_hok(L, utimensat(h->fd, h->name, ts, follow ? 0 : AT_SYMLINK_NOFOLLOW));
 }
 static int h_symlink(lua_State *L) {
   Held *h = dfs_ckheld(L, 1);

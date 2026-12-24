@@ -85,10 +85,11 @@ struct dirtree {
   // fino 0: not opened by the walk itself
   dev_t fdev;
   ino_t fino;
-  // dialectsh: beside extra, for the user (cp: the destination directory)
+  // dialectsh: beside extra, for the user (cp: the destination directory, and
+  // whether it was made for this copy)
   dev_t xdev;
   ino_t xino;
-  char again, name[];
+  char again, xmade, name[];
 };
 // dialectsh: dirfd of a directory the walk closed to stay within its budget
 #define DIRTREE_CLOSED (-2)
@@ -219,6 +220,20 @@ off_t lskip(int fd, off_t offset);
 #define MKPATHAT_MODE    8
 int mkpathat(int atfd, char *dir, mode_t lastmode, int flags);
 int mkpath(char *dir);
+// dialectsh: the directories of an archive, their modes and times set at the end
+struct dirlater {
+  struct dirlater *next;
+  struct dev_ino id;
+  struct timespec mtime;
+  mode_t mode;
+  char *label; // a security.selinux to set too, or 0 (freed when set)
+  int dirfd, timed, depth, order;
+  char name[];
+};
+int chmod_nofollow(char *name, mode_t mode);
+int dirlater_add(struct dirlater **list, int dirfd, char *name, mode_t mode,
+  struct timespec *mtime);
+void dirlater_set(struct dirlater **list);
 struct string_list **splitpath(char *path, struct string_list **list);
 char *readfd(int fd, char *ibuf, off_t *plen);
 char *readfileat(int dirfd, char *name, char *buf, off_t *len);
@@ -282,6 +297,8 @@ char *getusername(uid_t uid);
 char *getgroupname(gid_t gid);
 void do_lines(int fd, char delim, void (*call)(char **pline, long len));
 long long millitime(void);
+struct tm *xlocaltime(time_t *t);
+size_t strftime_secs(char *buf, size_t len, char *fmt, time_t t);
 char *format_iso_time(char *buf, size_t len, struct timespec *ts);
 void loggit(int priority, char *format, ...);
 unsigned tar_cksum(void *data);

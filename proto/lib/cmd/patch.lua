@@ -9,15 +9,23 @@ local quote = R.need("../clitools/clilib.quote")
 
 local NULLDEV = "/dev/null"
 
+-- the last component of NAME | nil: it ends in "/". (Not name:match("[^/]+$"), which reads a long name once for each of
+-- its letters)
+local function last(name)
+  if not name:find("/",1,true) then return name end
+  return name:match("^.*/([^/]+)$")
+end
+
 -- NAME without its first N directories (nil: the last component alone); nil when nothing is left or it holds a NUL
 local function strip(name,n)
   if not name or name == "" or name:find("%z") then return end
-  if not n then return name:match("[^/]+$") end
+  if not n then return last(name) end
   for _=1,n do
     name = name:match("^[^/]*/+(.+)$")
     if not name then return end
   end
-  return name
+  -- (one that ends in "/" names no file)
+  return last(name) and name
 end
 
 -- a name relative to the -d directory; an absolute one as it is
@@ -40,6 +48,7 @@ end
 local entry
 function entry(dir,name,create,trusted)
   if not name then return end
+  if #name >= 4096 then return nil,"File name too long",36 end
   local outside = name:match("^/") or ("/"..name.."/"):find("/../",1,true)
   if trusted and name:find("/",1,true) then
     local file,why,no = dfs.hold(join(dir,name),false)
@@ -134,37 +143,6 @@ local function store(name,dst,e,data,mode,exclusive,link)
   return ok
 end
 
--- an ed script (-e, or found as one): applied to the file NAME (TRUSTED: given on the command line), without a message,
--- as GNU's patch has ed do it
-local function edscript(o,name,dir,data,trusted)
-  if not name then
-    vp.write(2,"patch: **** ed scripts need a file name to patch\n")
-    return 2
-  end
-  local file <close> = entry(dir,name,false,trusted)
-  local st = file and file:stat(true)
-  if not st then
-    vp.write(2,"patch: **** Can't open file "..name.." : No such file or directory\n")
-    return 2
-  end
-  local fd,e = file:open("rN")
-  if not fd then return cannot("open",name,e) end
-  local input = dfs.readall(fd,math.maxinteger)
-  dfs.closefd(fd)
-  local result = P.ed(data,input or "")
-  if not result then
-    vp.write(2,"patch: **** malformed ed script\n")
-    return 2
-  end
-  if o.D then return 0 end
-  if o.out == "-" then
-    vp.write(1,result)
-    return 0
-  end
-  local dst <close>,why = entry(dir,o.out or name,true,trusted or o.out ~= nil)
-  return store(o.out or name,dst,why,result,st.mode & 511) and 0 or 2
-end
-
 -- the identity of a file, for the ones already patched in this run
 local function identity(st)
   if st and st.dev then return st.dev..":"..st.ino end
@@ -216,7 +194,7 @@ local function choose(dir,old,new)
   local b <close> = entry(dir,new)
   local function rank(name)
     local _,depth = name:gsub("/","")
-    return ("%09d%09d%09d"):format(depth,#name:match("[^/]+$"),#name)
+    return ("%09d%09d%09d"):format(depth,#last(name),#name)
   end
   local first,second = a and a:stat(true),b and b:stat(true)
   if not first == not second then return rank(new) < rank(old) and new or old end
@@ -427,6 +405,61 @@ local function backups(o,p,dir,s,made)
     there and there.type == "l")
 end
 
+-- The result of an ed script for the file NAME, held as FILE (ST: its stat, nil: it is new), which had the text INPUT
+-- -> status
+local function edited(o,dir,name,trusted,file,st,input,result)
+  if o.b and not o.out and not (st and o.seen[identity(st)]) then
+    if not backup(o,dir,trusted,name,input,st and st.mode or 420) then return 2 end
+  end
+  if result == "" and st and o.E and not o.out then
+    local ok,why = file:claim()
+    if ok then ok,why = file:unlink() end
+    if not ok then return cannot("remove",name,why) end
+    prune(dir,name)
+    return 0
+  end
+  -- (the file that was read is the one replaced; a new one does not replace what appeared meanwhile)
+  local output = o.out or not st and name
+  local made <close>,why = entry(dir,output,true,trusted or o.out ~= nil)
+  return store(o.out or name,not output and file or made,why,result,(st and st.mode or newmode()) & 511,
+    not st and not o.out) and 0 or 2
+end
+
+-- an ed script (-e, or found as one): applied to the file NAME (TRUSTED: given on the command line), without a message,
+-- as GNU's patch has ed do it. A file given that is not there is an empty one -> status | nil: it was not given
+local function edscript(o,name,dir,data,trusted)
+  if not name then
+    vp.write(2,"patch: **** ed scripts need a file name to patch\n")
+    return 2
+  end
+  local file <close> = entry(dir,name,false,trusted)
+  local st = file and file:stat(true)
+  if st and st.type ~= "f" then
+    C.out("File "..shown(name).." is not a regular file -- refusing to patch\n")
+    return 1
+  end
+  if not st and not trusted then return end
+  local input = ""
+  if st then
+    local fd,e = file:open("rN")
+    if not fd then return cannot("open",name,e) end
+    input,e = dfs.readall(fd,math.maxinteger)
+    dfs.closefd(fd)
+    if not input then return cannot("open",name,e) end
+  end
+  local result = P.ed(data,input)
+  if not result then
+    vp.write(2,"patch: **** malformed ed script\n")
+    return 2
+  end
+  if o.D then return 0 end
+  if o.out == "-" then
+    vp.write(1,result)
+    return 0
+  end
+  return edited(o,dir,name,trusted,file,st,input,result)
+end
+
 -- The files of P get the result R of its hunks: {result, rejects = their number, backup = one is due}.
 -- S: {source, target = the held files, st = the stat of the first (nil: it is new), input = its text, link = they are
 -- symbolic links, mode} -> true | nil once the reason is told
@@ -551,7 +584,9 @@ local function section(o,named,dir,lines,part)
     return 1
   end
   if head.ed then
-    return edscript(o,named or harmless(strip(head.old,o.p and C.number(o.p))),dir,table.concat(lines,"",head.ed),named)
+    local name = named or harmless(strip(head.old,o.p and C.number(o.p)))
+    return edscript(o,name,dir,table.concat(lines,"",head.ed),named)
+      or notfound(o,table.move(lines,part.from,head.ed-1,1,{}),head.ed,0)
   end
   local lead = table.move(lines,part.from,head.first and head.first-1 or part.at,1,{})
   if o.verbose and head.first then verbose(lead,head.format) end
@@ -576,6 +611,20 @@ local function section(o,named,dir,lines,part)
   return patch(o,p,dir,lead,part.at)
 end
 
+local function middle() C.out("patch unexpectedly ends in middle of line\n") end
+
+-- the lines of the patch file DATA. A last one without a newline is told and is not there, as in GNU (a context line lost
+-- that way is a blank one then); but one like "\ No newline at end of file" may count (H.ended): it stays as it is
+local function whole(data)
+  local lines = C.lines(data)
+  local final = lines[#lines]
+  if final and final:sub(-1) ~= "\n" and final:sub(1,1) ~= "\\" then
+    lines[#lines] = nil
+    middle()
+  end
+  return lines
+end
+
 local function run(S,a)
   local o,f = P.parse(S,a)
   if not o then return f end
@@ -597,14 +646,17 @@ local function run(S,a)
     vp.write(2,"patch: **** Can't open patch file "..name.." : "..tostring(data):gsub("^.-: ","").."\n")
     return 2
   end
-  if o.e then return edscript(o,f[1],dir,data,true) end
   -- with -o -, what patch says goes to stderr: the patched text has stdout
   local out = C.out
   local restore <close> = setmetatable({},{__close = function() C.out = out end})
   if o.out == "-" then C.out = function(text) vp.write(2,text) end end
-  local lines = C.lines(data)
+  local lines = whole(data)
+  if o.e and #lines > 0 then return edscript(o,f[1],dir,table.concat(lines),true) end
   o.old,o.made,o.rejects = {},{},{}
-  local list = parts.read(o,lines,f[1] ~= nil)
+  local list,after = {},1
+  if not o.e then list,after = parts.read(o,lines,f[1] ~= nil) end
+  -- (no hunk took it)
+  if after == #lines and H.ended(lines[after]) then middle() end
   o.leaving = parts.renamed(list,o.R)
   local status
   for _,part in ipairs(list) do
@@ -612,7 +664,7 @@ local function run(S,a)
     -- (an error ends the program, as GNU's: what follows is not applied)
     if status == 2 then return 2 end
   end
-  if #lines > 0 and not status then
+  if data ~= "" and not status then
     vp.write(2,"patch: **** Only garbage was found in the patch input.\n")
     return 2
   end

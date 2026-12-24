@@ -66,80 +66,108 @@ local function parse(a)
   return o, files
 end
 
--- GNU tac's regular expression syntax as an extended one (the engine reads extended syntax): + and ? repeat, \( \)
--- and \| group and alternate; \+ \? and plain ( ) | { } and \{ \} are the characters themselves
+-- the end of the bracket expression that starts at I of S, or nil
+local function bracketend(s, i)
+  local p = i + 1
+  if s:sub(p, p) == "^" then p = p + 1 end
+  if s:sub(p, p) == "]" then p = p + 1 end
+  while p <= #s do
+    local kind = s:match("^%[([:.=])", p)
+    local close = kind and s:find(kind .. "]", p + 2, true)
+    if close then p = close + 2
+    elseif s:sub(p, p) == "]" then return p
+    else p = p + 1 end
+  end
+end
+
+-- GNU tac's regular expression syntax as an extended one (vp.regback reads extended syntax): + and ? repeat, \( \)
+-- and \| group and alternate; \+ \? and plain ( ) | { } and \{ \} are the characters themselves, and so are * + ?
+-- with nothing before them, ^ that is not at the start and $ that is not at the end (of the expression, a group or an
+-- alternative). [^x] matches a newline, which . does not (nor does [^x] of an engine that knows lines)
 local function basic(s)
-  local out, escaped, bracket = {}, false, false
-  for c in s:gmatch(".") do
-    if escaped then
+  local out, i, start, group, groups = {}, 1, true, 0, {}
+  while i <= #s do
+    local c, now = s:sub(i, i), false
+    if c == "\\" and i < #s then
+      i = i + 1
+      c = s:sub(i, i)
+      if c == "(" then
+        -- (the groups made here for [^x] shift the numbers of the expression's own)
+        group = group + 1
+        groups[#groups + 1] = group
+      elseif c:match("[1-9]") then c = tostring(groups[tonumber(c)] or c) end
+      now = c == "(" or c == "|"
       out[#out + 1] = c:match("[()|]") and c or "\\" .. c
-      escaped = false
-    elseif c == "\\" and not bracket then escaped = true
-    else
-      if c == "[" then bracket = true elseif c == "]" then bracket = false end
-      out[#out + 1] = not bracket and c:match("[(){}|]") and "\\" .. c or c
-    end
+    elseif c == "[" then
+      local last = bracketend(s, i) or #s
+      local set = s:sub(i, last)
+      if set:sub(2, 2) == "^" and not set:find("\n", 1, true) then
+        group = group + 1
+        set = "(" .. set .. "|\n)"
+      end
+      out[#out + 1] = set
+      i = last
+    elseif c == "^" and start then
+      out[#out + 1] = c
+      now = true
+    elseif c == "$" and (i == #s or s:match("^\\[)|]", i + 1)) then out[#out + 1] = c
+    else out[#out + 1] = (c:match("[(){}|^$]") or start and c:match("[*+?]")) and "\\" .. c or c end
+    start = now
+    i = i + 1
   end
   return table.concat(out)
 end
 
--- the next separator at or after p: its first and last byte
-local function nextsep(o, re, data, p)
-  if not re then
-    local q = data:find(o.s, p, true)
-    return q, q and q + #o.s - 1
-  end
-  local m, at = vp.regex(re, data:sub(p))
-  if m == nil then H.fail("tac: " .. tostring(at), 1) end
-  if not m or m[0] == "" then return nil end
-  return p + at[1] - 1, p + at[2] - 1
-end
-
--- -r: GNU tac searches from the end backwards, so a separator is the longest match at the last place one starts
--- before the previous separator (a1b22c with [0-9]+ has the separators 1, 2 and 2): every place a match starts,
--- then from the last one back, the match there that ends before the separator after it
-local function regexseps(o, re, data)
-  local starts, p = {}, 1
-  while p <= #data do
-    local q = nextsep(o, re, data, p)
-    if not q then break end
-    starts[#starts + 1] = q
-    p = q + 1
-  end
-  local seps, limit, anchored = {}, #data + 1, "^(" .. re .. ")"
-  for k = #starts, 1, -1 do
-    local q = starts[k]
-    if q < limit then
-      local m = vp.regex(anchored, data:sub(q, limit - 1))
-      if m and m[0] ~= "" then
-        table.insert(seps, 1, {q, q + #m[0] - 1})
-        limit = q
-      end
-    end
+-- the separators of DATA in order, {first, last byte, first, last, ...}, from BACK, which has them from the end back
+local function inorder(back)
+  local seps = {}
+  for k = #back - 1, 1, -2 do
+    seps[#seps + 1] = back[k]
+    seps[#seps + 1] = back[k + 1]
   end
   return seps
 end
 
-local function tac(o, re, data)
-  -- the separators, in order
-  local seps, p = {}, 1
-  while not re and p <= #data do
-    local q, e = nextsep(o, re, data, p)
-    if not q then break end
-    seps[#seps + 1] = {q, e}
-    p = e + 1
+-- GNU tac searches from the end backwards: of xaaay the separator aa is the later one
+local function plainseps(sep, data)
+  local starts, q = {}, data:find(sep, 1, true)
+  while q do
+    starts[#starts + 1] = q
+    q = data:find(sep, q + 1, true)
   end
-  if re then seps = regexseps(o, re, data) end
+  local back, limit = {}, #data + 1
+  for k = #starts, 1, -1 do
+    local first, last = starts[k], starts[k] + #sep - 1
+    if last < limit then
+      back[#back + 1] = first
+      back[#back + 1] = last
+      limit = first
+    end
+  end
+  return inorder(back)
+end
+
+-- -r: likewise, so a separator is the longest match at the last place one starts before the previous separator
+-- (a1b22c with [0-9]+ has the separators 1, 2 and 2)
+local function regexseps(re, data, ctype)
+  local back, from, limit = {}, #data, #data + 1
+  while from > 0 do
+    local found, nxt = vp.regback(re, data, from, limit, ctype)
+    if not found then H.fail("tac: " .. tostring(nxt), 1) end
+    table.move(found, 1, #found, #back + 1, back)
+    limit, from = back[#back - 1] or limit, nxt
+  end
+  return inorder(back)
+end
+
+local function tac(o, re, data, ctype)
+  local seps = re and regexseps(re, data, ctype) or plainseps(o.s, data)
   -- the records: each ends with its separator, or with -b starts with it
   local recs, start = {}, 1
-  for _, sp in ipairs(seps) do
-    if o.b then
-      recs[#recs + 1] = data:sub(start, sp[1] - 1)
-      start = sp[1]
-    else
-      recs[#recs + 1] = data:sub(start, sp[2])
-      start = sp[2] + 1
-    end
+  for k = 1, #seps, 2 do
+    local stop = o.b and seps[k] - 1 or seps[k + 1]
+    recs[#recs + 1] = data:sub(start, stop)
+    start = stop + 1
   end
   recs[#recs + 1] = data:sub(start)
   local out = {}
@@ -150,13 +178,14 @@ end
 local function run(S, a)
   local o, files = parse(a)
   local re = o.r and basic(o.s) or nil
+  local ctype = re and H.locale(S)
   local status = 0
   for _, f in ipairs(files) do
     local data, e = H.read(f)
     if not data then
       vp.write(2, "tac: failed to open '" .. f .. "' for reading: " .. tostring(e) .. "\n")
       status = 1
-    elseif not vp.write(1, tac(o, re, data)) then
+    elseif not vp.write(1, tac(o, re, data, ctype)) then
       return 1
     end
   end

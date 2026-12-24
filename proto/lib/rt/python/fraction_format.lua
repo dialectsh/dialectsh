@@ -41,7 +41,7 @@ return function(P)
       digits=("0"):rep(places+1-#digits)..digits
       tail=digits:sub(-places)
       digits=digits:sub(1,-places-1)
-      if kind=="g" and not alt then tail=tail:gsub("0+$","") end
+      if kind=="g" and not alt then tail=tail:match("^(.*[^0])") or "" end
     end
     if tail~="" or alt then tail="."..tail end
     return digits,tail..suffix,zero

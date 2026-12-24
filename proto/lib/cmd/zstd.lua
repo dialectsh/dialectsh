@@ -107,7 +107,8 @@ local function mk(name) return {accepts=function(a) return parse(a,name)~=nil en
           say_err(name..": Refusing to open an output file which will overwrite the input file \n") status=1
           goto continue
         end
-        local e infd,e=vp.open(f,"r") if not infd then say_err(name..": "..f..": "..tostring(e).."\n") status=1 goto continue end end
+        local e infd,e=vp.open(f,"r") if not infd then say_err(name..": "..f..": "..tostring(e).."\n") status=1 goto continue end
+        st=dfs.fstat2(infd) or st end
       if outname then
         if mfd then outfd=mfd else
         if dfs.stat(outname,true) and not o.f then
@@ -182,7 +183,9 @@ local function mk(name) return {accepts=function(a) return parse(a,name)~=nil en
           if o.rm and outname and f~="-" and not o.t then
             local h <close>,ae=dfs.hold(f,false)
             local ok
-            if h then ok,ae=h:unlink() end
+            local other=h and R.need("usedinput")(h,st)
+            if other then ae="file "..other.." meanwhile -- not removed"
+            elseif h then ok,ae=h:unlink() end
             if not ok then say_err(name..": "..f..": "..tostring(ae).."\n") status=1 end
           end
         end

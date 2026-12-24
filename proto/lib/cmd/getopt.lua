@@ -45,7 +45,8 @@ local function parse(a)
     o.spec=a[i]
     i=i+1
   end
-  if not o.spec or o.spec:sub(1,1)=="-" then return nil end
+  if not o.spec then return {bad="missing optstring argument"} end
+  if o.spec:sub(1,1)=="-" then return nil end
   o.first=i
   return o
 end
@@ -53,6 +54,10 @@ end
 local function run(S,a)
   local o=parse(a)
   if o.test then return 4 end
+  if o.bad then
+    vp.write(2,"getopt: "..o.bad.."\nTry 'getopt --help' for more information.\n")
+    return 2
+  end
   local short,opts,rest={},{},{}
   local strict=o.spec:sub(1,1)=="+" or S.vars.POSIXLY_CORRECT
   for c,colons in o.spec:gsub("^%+",""):gmatch("([^:])(:?:?)") do short[c]=#colons end
@@ -131,6 +136,6 @@ local function run(S,a)
 end
 local function accepts(a)
   local o=parse(a)
-  return o and (o.test or o.spec:match("^[%w_+:?%-]*$")~=nil)
+  return o and (o.test or o.bad or o.spec:match("^[%w_+:?%-]*$")~=nil)
 end
 return {accepts=accepts,run=run}

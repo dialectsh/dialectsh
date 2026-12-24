@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
-// vp_dgram.c - the datagram half of core/vp_sock.c's sockets: vp.sendto, vp.recvfrom, vp.send and vp.recv, and the
-// inet branch of vp.connect (core/vp_sock.c calls vp_sockconnect_inet for an inet or inet6 socket). A datagram socket
-// is made by vp.socket(family, true): UDP over IPv4 and IPv6, or a Unix-domain datagram socket; vp.bind and
-// vp.sockopt (broadcast, rcvbuf, sndbuf) are core/vp_sock.c's. send and recv work on any connected socket, stream
-// ones too. Descriptors are the calling strand's runtime ones (vp_hi), as in core/vp_sock.c.
+// vp_dgram.c - the datagram half of core/vp_sock.c's sockets: vp.sendto, vp.recvfrom, vp.send and vp.recv, the
+// inet branch of vp.connect (core/vp_sock.c calls vp_sockconnect_inet for an inet or inet6 socket), and vp.resolve,
+// the addresses of a name. A datagram socket is made by vp.socket(family, true): UDP over IPv4 and IPv6, or a
+// Unix-domain datagram socket; vp.bind and vp.sockopt (broadcast, rcvbuf, sndbuf) are core/vp_sock.c's. send and recv
+// work on any connected socket, stream ones too. Descriptors are the calling strand's runtime ones (vp_hi), as in
+// core/vp_sock.c.
 // Restricted (untrusted, or under a policy): every call here is refused with EACCES, as the stream calls are (spec/16
 // §11): a script never sends to or receives from an address, also on a descriptor it got some other way.
 // Waiting: the four calls never block. They pass MSG_DONTWAIT, so with nothing queued (recv, recvfrom) or no room
@@ -122,6 +123,41 @@ int vp_sockconnect_inet(lua_State *L, int fd, int d) {
   lua_pushboolean(L, 1);
   return 1;
 }
+// resolve(host, port) -> {{family, address}...}: the addresses a stream client may try for the name (at most 64), in the
+// resolver's order; family is "inet" or "inet6", address numeric. Else nil, message, errno [, the name that did not
+// resolve]. Refused when restricted, before any question goes to a name server
+static int vpl_resolve(lua_State *L) {
+  const char *h = ckstr(L, 1), *p = ckstr(L, 2);
+  struct {
+    int family;
+    char text[INET6_ADDRSTRLEN + 32]; // (with %scope)
+  } at[64];
+  if (refused())
+    return err(L);
+  struct addrinfo hint = {0}, *ai = 0;
+  hint.ai_family = AF_UNSPEC;
+  hint.ai_socktype = SOCK_STREAM;
+  int g = getaddrinfo(h, p, &hint, &ai), n = 0;
+  if (g)
+    return unresolved(L, g, g == EAI_SERVICE ? p : h);
+  for (struct addrinfo *a = ai; a && n < 64; a = a->ai_next) {
+    at[n].family = a->ai_family;
+    if ((a->ai_family == AF_INET || a->ai_family == AF_INET6) &&
+        !getnameinfo(a->ai_addr, a->ai_addrlen, at[n].text, sizeof at[n].text, 0, 0, NI_NUMERICHOST))
+      n++;
+  }
+  freeaddrinfo(ai); // (before Lua, which may raise an error for want of memory)
+  lua_createtable(L, n, 0);
+  for (int i = 0; i < n; i++) {
+    lua_createtable(L, 2, 0);
+    lua_pushstring(L, at[i].family == AF_INET6 ? "inet6" : "inet");
+    lua_rawseti(L, -2, 1);
+    lua_pushstring(L, at[i].text);
+    lua_rawseti(L, -2, 2);
+    lua_rawseti(L, -2, i + 1);
+  }
+  return 1;
+}
 // sendto(fd, data, host, port) for an inet or inet6 socket, sendto(fd, data, path) for a unix one -> the bytes sent |
 // nil, message, errno [, the name that did not resolve]. EAGAIN: no room now (wait for w with vp.waitset)
 static int vpl_sendto(lua_State *L) {
@@ -215,4 +251,4 @@ static int vpl_recvfrom(lua_State *L) {
   return 1 + vp_sockpushaddr(L, &s, n);
 }
 const luaL_Reg vp_dgramfns[] = {{"sendto", vpl_sendto}, {"recvfrom", vpl_recvfrom}, {"send", vpl_send},
-                                 {"recv", vpl_recv},     {0, 0}};
+                                 {"recv", vpl_recv},     {"resolve", vpl_resolve},   {0, 0}};

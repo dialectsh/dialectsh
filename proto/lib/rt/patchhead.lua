@@ -68,6 +68,33 @@ end
 
 local function below(name) return name:match("^[^/]*/+(.+)$") end
 
+-- Where A ends in TEXT, "A B", when neither is quoted and both have the same name below their first directory: the
+-- position of the blank between them | nil. The name below A's gets longer from one blank to the next and that below
+-- B's no longer, so only one blank gives both the same length, and only there the names are compared: a line is a
+-- megabyte when somebody wants it to be
+local function twins(text)
+  local left = text:match("^[^/]*/+()")
+  local blank, slash = left and text:find(" ", left, true), left
+  while blank do
+    slash = slash > blank and slash or text:find("/", blank + 1, true)
+    if not slash then return end
+    local right = text:match("^/+()", slash)
+    local rest = #text + 1 - right
+    if blank - left > rest then return end
+    if blank - left == rest and rest > 0 and text:sub(left, blank - 1) == text:sub(right) then return blank end
+    blank = text:find(" ", blank + 1, true)
+  end
+end
+
+-- Where A ends in TEXT, "A B", for the names of a rename or copy, OLD and NEW, below the first directories of A and B:
+-- the position of the blank between them | nil
+local function renames(text, old, new)
+  local left = text:match("^[^/]*/+()")
+  local blank = left and left + #old
+  if not left or text:sub(left, blank) ~= old .. " " then return end
+  return below(whole(text:sub(blank + 1))) == new and blank or nil
+end
+
 -- the two names of "diff --git A B". One with a space is not quoted: A ends where both have the same name below their
 -- first directory, or the names of a rename or copy, OLD and NEW
 local function gitnames(text, old, new)
@@ -77,17 +104,13 @@ local function gitnames(text, old, new)
     if not rest then return end
     return from, whole(rest)
   end
-  local i = text:find(" ", 1, true)
-  local first, second
-  while i do
-    local a, b = text:sub(1, i - 1), whole(text:sub(i + 1))
-    if not first then first, second = a, b end
-    local x, y = below(a), below(b)
-    if x and (old and x == old and y == new or not old and x == y) then return a, b end
-    i = text:find(" ", i + 1, true)
-  end
-  if text:find(" .* ") and old then return "a/" .. old, "b/" .. new end
-  return first, second
+  local first = text:find(" ", 1, true)
+  if not first then return end
+  local blank
+  if old then blank = renames(text, old, new) else blank = twins(text) end
+  if not blank and old and text:find(" ", first + 1, true) then return "a/" .. old, "b/" .. new end
+  blank = blank or first
+  return text:sub(1, blank - 1), whole(text:sub(blank + 1))
 end
 
 -- one of git's extended header lines, LINE, into HEAD -> true: it is one
@@ -136,7 +159,7 @@ local function nameline(s, line, i, cr)
     return true
   end
   if line:match("^Index: %S") then
-    s.index = whole(line:match("^Index: (.-)%s*$"))
+    s.index = whole(line:match("^Index: (.*%S)"))
     return true
   end
 end
@@ -220,13 +243,13 @@ local function step(s, lines, i, named)
       local before = another(s)
       return before and alone(s, before) or complete(s, i, format, cr, old, new, creating, deleting)
     end
-    if line:match("^@@ %-%d+,?%d* %+%d+,?%d* @@") then
+    if line:match("^@@ %-%d+%f[%D],?%d* %+%d+%f[%D],?%d* @@") then
       s.lost = s.lost or i
       s.torn = s.torn or not s.text
     end
   end
   if nameline(s, line, i, cr) or s.gitline and extended(s.head, line) then return end
-  if not cr and line:match("^%d+,?%d*[acd]\n$") then s.ed = s.ed or i end
+  if not cr and line:match("^%d+%f[%D],?%d*[acd]\n$") then s.ed = s.ed or i end
   s.text = s.text or line:find("%S") ~= nil
 end
 

@@ -19,7 +19,7 @@ local function globmods(S, text, i)
       end
       i = i + (c == "\\" and 2 or 1)
     end
-    refuse(S, "unterminated glob substitution")
+    refuse(S, "glob modifier :s without its last " .. delim)
   end
   while i <= #text do
     local global, code, nextpos = match(text, "^:(g?)([%a&])()", i)

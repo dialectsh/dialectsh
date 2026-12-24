@@ -9,6 +9,349 @@ Before 1.0 there is no compatibility promise between minor versions: 0.2 will ch
 script language. In this repository 0.2 will land as a new commit on top of 0.1. History is never rewritten and
 never force-pushed, so the `v0.1.0` tag and every commit under it stay as they are, and existing clones can pull.
 
+## 0.1.5 - 2026-12-24
+
+Fixes from several reviews of the published 0.1.4. The ones that matter most:
+
+- **Lost files:** `tar --remove-files` could delete a file it had stored under another file's name, when a file with a
+  long name could not be read. `rm --one-file-system` deleted files on other file systems as well. `mv` to
+  another file system, `mv -uf`, `zip`, `bunzip2`, `bzip2` and `zstd --rm` could also lose data.
+- **Wrong data with status 0:** `xzcat` and `tar -xJ` on programs packed with `xz --x86`, `shuf -r -o`, Python's `bz2`,
+  `lzma` and `gzip` on damaged files.
+- **Security:** some rules of a policy and of `--untrusted` let through what they should refuse, a script could read and
+  close the session's policy, and in `dialectsh-bash` with `assoc_expand_once` a command inside an array key was run.
+- **Time and memory:** many inputs that took minutes now take time in proportion to their length, and running out of memory
+  is an error instead of a wrong result in more places.
+
+All changes:
+
+- **Security: rules that failed open.** Four rules of a policy or of `--untrusted` let through what they should refuse:
+  - **Hard links, FIFOs and device files**, which the bundled utilities refuse to make under a policy and `--untrusted`, were
+    made by the host's program when the call had an option that ours lacks: `ln -d a b`, `cp --debug -l a b`, `mkfifo -Z p`,
+    `tar --totals -xf a.tar`. This held for `--untrusted` and for a policy with `R.hostfallback = true`. Such a call of `ln`
+    without `-s`, `cp` with `-l`, `-r`, `-a` or `-d`, `mv`, `mkfifo`, `tar -x` and `cpio -i` or `-p` now fails with status 2 and
+    a message. If you need it, run the program by its path (`/usr/bin/tar`), where the policy allows that.
+  - **Address rules of `R.net` behind a proxy.** Under `R.cooperative = true`, `allow = {"10.0.0.0/8"}` and
+    `deny = {"0.0.0.0/0"}` had no effect on a request for a name through `http_proxy`. As the address is not known there,
+    such a request is refused now; an `allow` entry for the name admits it. A policy with only an address in `deny`
+    refuses every name through a proxy: write an `allow` list, or judge the request in a `net` hook.
+  - **Path rules of `R.net`.** A denied `/adm` was reached as `//adm` or `/x//adm`, and as `/adm;x` on servers that cut
+    what follows a `;`. No path rule judges such a path any more, nor one with a `%` that encodes nothing or a control
+    character: the request is refused, by `allow` entries with a path too.
+  - **Rules for this machine.** `deny = {"127.0.0.0/8", "::1"}` did not stop `http://0.0.0.0/` and `http://[::]/`, which lead
+    there. They are now judged as `127.0.0.1` and `::1` too. An entry written as `::ffff:10.0.0.1` never matched and does now;
+    one in `64:ff9b::/96` or for a range around it never matched either, nor did an address in another form (`127.1`,
+    `2130706433`, `0x7f000001`): these are errors when the policy is loaded, and the message says what to write.
+- **Security: the runtime's own descriptors.** A script could read the session's policy as `cat <&512` or
+  `/proc/self/fd/512`, and under a low `ulimit -n` at a small number (32 for 64), where it could also close it: every
+  shell it started then failed. Where the host refuses `unshare`, the page that counts the strands was there too, and
+  writing to it got round `R.limits.strands`. Both are now closed to a script, by number and by path, also in `awk`
+  (`getline < "/dev/fd/512"`) and in a `File` of dialectsh script, and move out of the way when a script opens their number.
+  An external program that a script starts can still read the policy through `/proc/PID/fd`, and change the count
+  where `unshare` is refused.
+- **Security: options read as another option's value.** Before a call that our utility lacks goes to the host's program,
+  its options are checked for those that start a command or reach another machine. The check could be misled by a word
+  that is not an option to the program: `tar --exclude --force-local -cf HOST:FILE .`, `zip -n -- --test
+  --unzip-command=X a.zip f`, `tar cfV a.tar -- --to-command=X`. It now reads the words as `tar`, `cpio` and `zip` do,
+  and refuses where it cannot tell.
+- **Lost files: `bunzip2` and a damaged second part.** A `.bz2` file can hold several streams, one after another. When a
+  later one was damaged or cut short, `bunzip2` took it for garbage, wrote what came before it, removed the archive and
+  gave status 0. It is now an error, status 2, and the archive stays. `bzip2 -t` reports it too.
+- **Lost files: `os.path.expandvars` in Python dropped the text after the last variable.** `$HOME/cache` became the
+  value of `$HOME`, and a text without a variable became empty, without an error. A script that removes or writes to
+  the result worked on the wrong directory. The text now stays. `os.environ` also shows values that are not valid
+  UTF-8 as CPython does; printing one was an internal error.
+- **Lost files: `mv` of a directory to another file system.** When a part could not be copied, the parts that could were
+  removed from the source, so the tree was split between two places. The source is now removed only after all of it is
+  copied, so an error or an interruption during the copy leaves it whole; what was changed or added meanwhile stays.
+  `mv .` to another file system emptied the directory; it is refused now, before anything is removed.
+- **Lost files: `mv -uf`** overwrote a newer file: `-f` switched `-u` off. `mv` now has the long name `--update` too.
+- **Lost files: `zip` and an archive that holds more than it says.** When the end record of an archive counted fewer
+  entries than there are, `zip` wrote the archive anew without the others, and `unzip` showed only the counted ones,
+  both with status 0. `unzip` now deals with all of them and gives status 3, and `zip` leaves such an archive alone.
+- **Lost data: `zip` and a self-extractor.** When `zip` changed an archive with a program in front of it, it wrote the
+  archive without the program, with status 0. The program stays now, and so does the file's mode.
+  When the archive's name was a symbolic link, the link was replaced and the archive behind it stayed as it was. The
+  archive is changed now, as with Info-ZIP. Unlike Info-ZIP, which replaces a link that leads to nothing, `zip` still
+  refuses it with status 11. An archive that another program changed or made while `zip` ran is not overwritten any
+  more: status 15. The same holds when the archive was deleted meanwhile, or lies behind a link in a directory without
+  write permission. When its directory is renamed meanwhile, the archive goes into the renamed one.
+- **Lost files: `bzip2` and `zstd --rm`** removed the input by its name when they were done, also when another file had
+  taken that name meanwhile. That file stays now, with a message and status 1, as with `gzip`. An input that was written
+  to meanwhile stays as well, also with `gzip` (status 2): what was added is not in the compressed file.
+- **Lost files: `tar --remove-files` and an unreadable file.** When a file or directory with a name of more than 100
+  characters could not be read, `tar` stored the next file under that name, and `--remove-files` then deleted the next
+  file. Its content was left only in the archive, under the wrong name; without `--remove-files` the archive was just as
+  wrong. The status was 2, but the message named only the unreadable file. This held for `-c`, `-r` and `-u`, also with a
+  name that `--transform` made that long. Nothing of an unreadable file goes into the archive now.
+- **Wrong data: `xzcat` and `tar -xJ` with the filter for x86 programs** (`xz --x86`) gave back some programs with wrong
+  bytes and status 0 when the file held no CRC64 or CRC32, and called an intact file corrupt when it did.
+- **Wrong result: a glob that ran out of memory** was a glob without a match, with status 0: `many/*/*` stayed as it is
+  or was empty, and `**` could give only a part of the names. It is an error now in every shell (`not enough memory`),
+  and the command does not run.
+- **`tar -r` and `-u` to an archive that is cut off after a long name** gave that name to the first file they added. Such
+  an archive is refused now, with status 2, and stays as it is. GNU tar takes it.
+- **`cpio -o` and a file that gets shorter while it is read** filled the rest with parts of what it had read before. It
+  writes zeros now and says so. `cpio -i` as root waited forever where a FIFO stood in the place of a directory.
+- **Wrong data: Python's `bz2`, `lzma` and `gzip`.** A damaged bzip2 or XZ stream after a good one is an error now. It was
+  ignored, as CPython does, and its data was lost without a word. After an XZ stream, any other bytes but zero bytes as
+  padding are an error too. A `GzipFile` that had read something and then went to a place counted from the end
+  (`seek(-12, 2)`) read other bytes than those there.
+- **Lost lines: `patch -e`** joined a line it added to the file's last line when that had no newline. With `-b` it kept no
+  copy of the old file; `-b`, `-E` and a file that is not there yet work as in GNU patch now.
+- **A file time without a year crashed the session.** A file can have a time so far away that its year is no number
+  the C library knows; an archive can set it. `ls -l`, `stat`, `find -ls` and `tar -tv` crashed on it, and the shell
+  with them. They show the bare number of seconds now, as GNU's do. `diff`, `pr`, `zip`, bash's `printf '%(...)T'` and
+  `history`, nu's `ls` and Python's `time` and `datetime` answer as their references do instead of with a Lua error,
+  and `find -mtime`, `-mmin` and `-newer` compare such times without an overflow, and `-mmin` takes any number.
+  `stat -c %X %Y %Z` showed times before 1970 as huge numbers.
+- **Relative times in `date -d` and `touch -d`**: digits after the ninth of a number were dropped, so
+  `date -d "1970-01-01 UTC 1735000000 seconds"` gave a day in 1975. A result that does not fit is an error now.
+- **Python**: `os.stat().st_mtime_ns` and `shutil.copystat` keep a time to the nanosecond, `os.utime` that of the last
+  access too, also of a link itself (`follow_symlinks=False`), which failed under a policy;
+  `email.utils.formatdate` refuses a year after 9999, as CPython does.
+- **Python: more text that got lost or changed.** `http.cookies` cut a quoted value at an escaped quote, took a part of
+  a malformed header for a cookie, and let a line break into an attribute, which could add a header line of its own;
+  it now reads and refuses what CPython does. `email.header.decode_header` unfolds lines. `urljoin` and `urldefrag`
+  follow CPython for parameters (`;p`) and bases without a path. `html.parser` no longer lets a quote in `<?...>` or
+  `<!...>` swallow the text after it, and ends tags and attributes where CPython does. `textwrap` treats no-break and
+  other Unicode blanks as blanks and shortens a last line that is too long. `logging.Formatter` accepts `style="$"`.
+- **Python: signals.** `signal.signal` knew only INT, ALRM and TERM; it now takes HUP, USR1, USR2, PIPE, CHLD, QUIT and
+  all others a program can handle. Ctrl-C raises `KeyboardInterrupt` also when the program does not import `signal`:
+  before, it ended without its `except`, `finally` and `atexit` code. A signal whose handler returns no longer makes a
+  waiting read, write or `select` fail with `InterruptedError`. Programs started by `subprocess` have SIGPIPE's
+  default again, so that `yes | head -1` ends quietly there.
+- **Python: threads that wait for each other.** `socket.sendall`, `os.write`, `os.read`, writing to a child's `stdin`,
+  `Popen.wait`, `select` and HTTPS requests stopped every thread of the program: sending more than a socket holds to
+  another thread hung for ever. The other threads now run meanwhile, and `sendall` keeps to the socket's timeout.
+  `socket.connect` was such a call too; it now also obeys `settimeout`, `create_connection` its `timeout`, and a signal
+  ends the wait. `connect_ex` and `create_connection(all_errors=True)` are new. What one call writes to a file, a pipe
+  or a child stays in one piece when several threads write to it, a `print` with its line end and `writelines` too, and
+  so does a line that is read. A write to standard output or error that a daemon thread has begun is finished when the
+  program ends.
+- **Python: the descriptor of a child's pipe** (`p.stdout.fileno()`) can be given to `os.read`, `os.write` and `select`.
+- **Many HTTPS requests at the same time failed** with "SSL - Memory allocation failed" or "The handshake negotiation
+  failed", from about 8 on, in a dialectsh script (`mapAsync`) and in Python's threads. There is no limit now.
+- **Python: `signal.setitimer` without a handler** ends the program by SIGALRM, no longer with status 0, and
+  `signal.signal` in a thread other than the main one is a `ValueError`.
+- **Python: `UserString`, `UserList` and `UserDict` are complete.** They have every operator and method of CPython's, and
+  one that a subclass overrides, such as `__setitem__`, is used by the others (`update`, `setdefault`, the constructor).
+  They, `ChainMap` and `deque` belong to the classes of `collections.abc`, whose `MutableMapping` now also gives
+  `popitem`, `clear` and comparison to a class of your own.
+- **Lost files: `rm --one-file-system` did nothing.** The option was accepted and ignored: `rm -rf --one-file-system DIR`
+  deleted what lies in file systems mounted below `DIR` as well. Such a directory is left alone now, with GNU's message
+  and status 1. `rm --preserve-root=all` was ignored in the same way; it now refuses an operand that is a mount point.
+- **Lost data: `shuf -r -o FILE`** wrote only the last lines to the file, and all before them to standard output:
+  4096 of 5000. All go to the file now, and a file that cannot be written is an error. `shuf -e -n 2 a b c` gave more than
+  two lines, `--random-source=/dev/urandom` and a large range with `-n` ran out of memory.
+- **Failed writes that are told only when the file is closed**, by a quota or a network file system, went unnoticed in
+  `split` and `unzip`, with status 0.
+- **`diff3 -E` and `-A`** doubled a line of the first file that begins with `|` or `=` in the result. Lines that consist
+  of one dot no longer end the text in an ed script (`-e`, `-E`, `-A`).
+- **`tac -r`** needs time in proportion to the input, no longer to its square, and finds the separators GNU's finds:
+  with `^` and `$`, back-references, and those that overlap. In a UTF-8 locale it no longer cuts characters.
+- **`split -n r/N -t %`** and `-t [` were Lua errors, as was `%` in a `[class]` of a name for `unzip` and `zip`; such a class
+  is now read as Info-ZIP reads it.
+- **`cpio -pd DIR`** also makes the directories above `DIR`, and gives them the mode of a new directory, not 700.
+- **`iconv -c -o FILE`** wrote no file, and said nothing, when it had left out a character. It writes the rest, with
+  status 1. In the C locale, `-c` to `ASCII//TRANSLIT` no longer stops at invalid input. `-c` leaves out whole
+  characters: from `WCHAR_T` it failed, from UTF-16, ISO-2022-JP, UTF-7 and other encodings it could leave parts of
+  them behind. (Where the C library is not glibc, that can still happen in encodings with shift sequences.) It is also
+  much faster when much is left out.
+- **`grep '[:0-9:]'`** and `[::]` are sets of characters, as in GNU grep, and `[^:a:]` is refused like `[:a:]`.
+- **`find -mount`** leaves the mount point itself out, as GNU find's does; `-xdev` with `-depth` names it.
+- **`bzip2`** decompresses a file of many small streams in linear time, says when memory is missing instead of failing with a
+  Lua error, and `-t` reads through a symbolic link.
+- **Long lines.** A line with a hundred thousand blanks or digits took minutes in `patch`, `column -t`, `diff -b`,
+  `shuf`, `file`, in an ignore file of `rg`, in `rg -o`, in nu's `into` conversions and in Python's `configparser`,
+  `email`, `urllib.parse`, `os.path`, `Decimal`, `Fraction` and `complex`. The time grows with the length alone now.
+- **`patch`**: a patch whose last line has no newline is read as GNU patch reads it: a context diff is applied instead
+  of refused, and `patch unexpectedly ends in middle of line` is said. So is one that lost the blanks of an empty line or
+  its last `\ No newline at end of file`. A line marked `!` in only one half is refused. A file name that ends in `/` is
+  `can't find file to patch`, no Lua error. An ed script that ends in the middle of its text is refused.
+  `\ No newline at end of file` in the middle of a hunk is an error, as in GNU.
+- **`unzip`**: one damaged extra field made the whole archive unreadable; it is ignored now. A damaged entry in the
+  archive's directory is told with Info-ZIP's words and status 3, and the entries before it are listed and extracted;
+  `zip` does not change such an archive. Control characters in the target of a link and in the archive's comment are
+  shown as `^X`, as those in names are, so they cannot drive the terminal.
+- **`tar`** takes linear time for an archive in which every member has another `../` prefix, and when it stores many
+  hard links.
+- **`tar --selinux` works.** Creating an archive read memory past the end of the label and usually crashed, and unpacking
+  set no label ("Permission denied"). It now writes the records GNU tar writes and sets the label of each file, that of a
+  directory at the end; one the system refuses is a warning. As with GNU, it means the format `posix`, and another
+  `--format` with it is an error.
+- **`tar` with options in the old form, without a dash**, takes those the bundled `tar` lacks as well: `tar df ARCHIVE`
+  goes to the system's `tar` as `tar -df ARCHIVE` did, and the values of the letters are the next words, in their order
+  (`tar xfC ARCHIVE DIRECTORY`). An error in tar's options is status 2, as with GNU.
+- **`ls` and links that lead nowhere.** `ls -L` and `ls -H` of such a link are an error and status 2, as with GNU. In a
+  listing with `-L`, a broken link is named and status 1 wherever more than its name is asked for, and so is every
+  entry of a directory that can be read but not searched (it was shown with `?` and status 0). `ls -RL` stops at a
+  link that leads back up ("not listing already-listed directory"); it went on until it crashed. An unreadable
+  directory met below the one asked for is status 1, no longer 2. `--group-directories-first` sorts links to
+  directories among the directories, and `ls` names an operand such as a link to itself instead of refusing it. Of the
+  options that sort (`-t -S -v -X -U --sort`) the last one counts, and `-g`, `-n` and `-o` show a link itself, as `-l` does.
+- **`date +FORMAT` has GNU's conversions**: `%q` (the quarter), and all flags, widths and colons with every letter
+  (`%5q`, `%-5d`, `%+6Y`, `%_3N`, `%12:z`). A conversion that GNU does not know is printed as it stands.
+- **`bzcat`** read four bytes past a buffer for a damaged block. The value was not used.
+- **Python, compressed files**: zero bytes after a gzip or XZ stream are padding; `gzip`, `lzma` and `tarfile` refused
+  such files. Damage inside gzip data raises `zlib.error`, as in CPython; `tarfile` still says `ReadError`. `bz2.open` reads
+  a file of thousands of streams. `shutil` knows `.tar.xz`. `gunzip()` in dialectsh script takes the zero bytes too.
+- **Python, `tarfile`** refuses a header with a field that is no number, an extended or global header with nothing
+  after it, and an archive cut in the last block of a member, as CPython does. They were accepted without a word.
+- **Python, XML**: documents that are not well-formed were accepted: a bare `&` or `<`, wrong names, `]]>` in text, control
+  characters, a misplaced or wrong declaration, reserved prefixes. They raise `ParseError` with expat's message and place.
+  All defaults of an `<!ATTLIST>` are applied, not only the first, and an entity may refer to other entities. Entities
+  and defaults may add more than 8 MB to a large document, and expat's `ExternalEntityRefHandler` is called for entities.
+- **Python, addresses**: `email.utils.parseaddr` and `getaddresses` are strict, as in CPython 3.13: an address that can be
+  read in two ways, or text that is not one address, gives an empty result instead of a wrong address. An address with
+  its name in parentheses after it is found.
+- **Python, URLs**: `port`, `hostname`, `username` and `password` of a malformed URL are what CPython says, and a wrong
+  port is a `ValueError`.
+- **Python, long source**: thousands of `elif`, `and`, `or`, `+` or decorators no longer fail to compile.
+- **Python, long texts**: `html.parser`, `xml`, `textwrap`, `email.header`, `json` and others took minutes for some
+  texts of a few hundred kilobytes. The time grows with the length alone now, also when `html.parser` and `xml` get the
+  text in pieces, and for a folded header line in `email`.
+- **`mv -u DIR DEST/`** did nothing, with status 0, when `DEST/DIR` was there and newer.
+- **`tar -x`: the contents of a file read as members.** When a file could not be written because a directory had its
+  name, `tar` went on inside the file's data and unpacked an archive it found there.
+- **`tar -x` and `cpio -i`, `-p`: directories without write permission** could not be filled by an ordinary user. They
+  get their mode, and their time, when everything is unpacked.
+- **`tar -x` changed the mode of a file outside the archive** through a hard link to a symbolic link.
+- `tar -x --recursive-unlink` was accepted and ignored. It works now, but keeps a directory that the same run has unpacked
+  files into, with status 2 when a file wants its name; GNU tar deletes those files. `--keep-newer-files` gave status 2 for a file it kept.
+- `tar -x --transform` crashed on a link without a target; it is an error for that link now, as without `--transform`.
+- `tar --format=v7` and `--format=ustar`: a name or link target that the format cannot hold gives status 2, also with
+  `--ignore-failed-read`, which hid it; v7 takes names of 100 characters, not just 99.
+- Under `R.limits.memory` or `--untrusted`, a glob over many files that failed for lack of memory left the list of names
+  in memory, outside the limit's count, each time.
+- `cpio -i` leaves no hidden `.cpio-` file after a failed write, and `cpio -o` says why it leaves out a file of 4 GiB or
+  more.
+- `cp -r d ./d DEST` skips a directory given twice, with a warning.
+- `cp -r` gave a copied directory write permission for its owner that the source did not have.
+- `grep -o` in a UTF-8 locale left out matches on lines with other bytes that are not UTF-8.
+- `csplit`, `nl -bp` and `tac -r` did not see a match after a NUL byte in a line.
+- `uniq -f` took a carriage return for a blank, and so kept lines it should take as repeated.
+- `ls --zero` and `ls --show-control-chars` wrote a newline in a name as `?`.
+- `rm -f --interactive=never` complained about a missing file.
+- The rules of `R.net` are described in docs/architecture.md.
+- `cp --update`, also with `=none`, `=older` and `=all`, `tar --get`, `--preserve-permissions`, `--gunzip` and `--ungzip`
+  are understood by the bundled utilities. They needed the host's.
+- **A repeated string is made much faster.** `"x".repeat(n)` in dialectsh script and every other place that repeats a
+  short text copied it piece by piece: up to 80 times slower than now on Alpine (musl), 20 times on glibc. A script that
+  ran into its memory limit that way could take a minute to say so.
+- **A killed job could hang its shell.** Where `unshare` is refused (Docker's default) and a part of a script runs as
+  a process, the end of one that got a `KILL` was now and then lost, and what waited for it waited forever.
+- **A command that did its work could be reported as failed** when other commands of the same script held all the memory
+  that `R.limits.memory` or `--untrusted` allows: a part of a `run { }` pipeline then ended with status 125, 126 or 2
+  instead of its command's, sometimes without a message. It keeps the memory it needs for its end now.
+- **A higher memory limit could refuse what a lower one ran.** Under `R.limits.memory` every `( )` and `$( )` of
+  `dialectsh-bash` loaded the whole parser, though most never use it. With 1.53 to 1.65 MB there was no room for it, which
+  nobody was told, and the subshell ran; with up to 1.92 MB it was refused. The parser is now loaded by what needs it.
+- **A clean-up could be lost without a word** under a memory limit: `trap 'rm -r "$tmp"' EXIT` in a `( )` or `$( )` of
+  `dialectsh-sh` or `dialectsh-bash` was dropped, with status 0, when there was no memory left to read it. Now `trap` itself
+  fails when it does not fit, and what the action needs to start is kept free until it runs. An action that still finds
+  no memory is reported and the shell fails. So are `PS4` and `ENV` of `dialectsh-sh`, which were shown as written or left
+  out, and its arithmetic, which called the expression invalid.
+- **"Out of memory" with garbage left to collect.** Under a memory limit a deep call could fail for a few KB while hundreds
+  of KB could be freed. Garbage is collected first now, as for every other allocation.
+- **`cat f | time -p CMD`** was a syntax error in `dialectsh-bash` and `dialectsh-zsh`. In bash `time` after a `|` is the
+  program of that name, in zsh it times the rest of the pipeline.
+- **`time ( CMD )`** told no times when the last command in the parentheses was a program or a utility.
+- **Dates in nu tables** (`5 minutes ago`) are rounded to the nearest second, as nu does; the fraction was cut off, so
+  a date 5 minutes ahead could show as `in 4 minutes`.
+- The tests of a launch without memory reach their faults in a build with `_FORTIFY_SOURCE` too (the default of
+  Ubuntu's gcc, and `DSH_HARDEN=1`), and two more tests no longer depend on the speed of the machine.
+- **bash, zsh: a key from data ended the script.** `unset "m[$k]"`, `test -v`, `read`, `printf -v`, `declare`, `let`,
+  namerefs and `${!r}` with a key of an associative array that holds a quote, a backquote, `$(`, `]` or a backslash
+  ended the whole script with a syntax error, and in some places ran the key's text where bash does not. They take the
+  key as bash does now, also under `assoc_expand_once` and in another array's subscript (`v[m[$k]]`), and as zsh does in
+  zsh. Where bash itself expands such an operand once more, a `$(command)` in the key runs as it does there: write
+  `unset 'm[$k]'`, in single quotes.
+- **bash:** `unset -n` of an element, or of what is no name, does nothing and gives 0. A word without `[key]=` in a list
+  of them for an associative array is refused before its expansions are done. **zsh:** `integer "m[$k]=1"`, `typeset`
+  of a key with a `=` in it and `typeset "m[$k]+=1"` as one quoted word are errors. `let` and `declare` refuse
+  `v[m[$k]]` under `assoc_expand_once`, as bash does.
+- **Security, bash: code in a key ran under `assoc_expand_once`.** `command declare m["$k"]=v` (also after `builtin`,
+  or with `declare` from a variable), and `declare a["$k"]=v` and `wait -p a["$k"]` of an indexed array, expanded the key a
+  second time, so `$(...)` in it was run. The key is taken as it is now, and an indexed array's is arithmetic.
+- **bash:** `wait -p r` with a reference `r` to an element (`declare -n r="a[$k]"`) makes `r` a variable with the job's id, as
+  in bash; it expanded the key twice. A subscript that is none (`wait -p "a[@]"`) no longer replaces the job's status.
+- **bash:** under `assoc_expand_once`, `test -v A[$k]` with a key such as `x[1]` is false, as in bash.
+- **bash:** `$(( ))` or `$( )` in a subscript inside a variable's text (`e='v[$((m[$k]))]'; $((e))`) expands the key once;
+  it was expanded twice, and a `$(command)` in it ran. `let 'v[e]=8'`, where `e` names an element that cannot be, is an
+  error and writes nothing. After "expression recursion level exceeded" the rest of the script evaluates variables as
+  before; it could take a wrong element or end with "function nesting too deep". `unset -v v[m[$k]]` with a quote or bracket too
+  many in the key tells that it is no name.
+- **zsh:** `${(q)x}`, `${(q-)x}`, `${x:q}` and `printf %q` quote `~` and `=` only where the shell would expand them, which
+  depends on `extendedglob` and `magicequalsubst`: `notes.txt~` stays as it is without them. `alias` and `hash -d` list
+  such values in quotes.
+- **sh, bash, zsh: long lists.** `a && b || c ...` with about 1500 commands ended in "C stack overflow", and long ones
+  took time that grew with the square of the length; so did long `elif` chains, `[[ a && b ... ]]` and the patterns of
+  one `case` arm. The time now grows with the length, and there is no limit but memory.
+- **sh, bash, zsh: nested `$((` that is no arithmetic**, as `$((echo $((echo a) ) ) )`, took twice as long with each
+  level: 20 of them 10 seconds. Fixed, as were many `(` in sh, many `$'...'` in one word and many glob groups in zsh.
+- **Quadratic time in parsers:** `{` without a partner in bash and zsh, blank lines in just, long runs of blanks or
+  backslashes in make and every other parser. Lua's pattern functions, which all of them use, no longer try a run of
+  characters again from each of its characters.
+- **bash, zsh:** a word with braces for 2^63 words or more was left as it is; it is refused like other ones too large.
+- **Regular expressions (PCRE2):** a pattern with `\K` in a lookaround can match with its start behind its end. jq's
+  `sub`, `gsub`, `scan`, `match` and `test` looped until no memory was left. This is an error now in jq, in dialectsh
+  script, and in `grep -P` and `rg -P`, which stopped without a word.
+- **TOML:** the reader accepted a table defined twice (`a.b = 1` and then `[a]`, `[[a]]` and then `[a]`), a dotted key
+  that adds to a table with its own header, raw control characters, a lone carriage return, text that is not UTF-8,
+  and more than two quotes at the end of `'''` text. These are errors now. Digits of a time after the nanosecond are
+  cut off, as TOML says, where they were an error. A dotted key counts for the limit of 512 levels.
+- **YAML:** in a quoted or plain text over several lines, a line that begins with `[`, `{` or a quote changed how
+  comments of later lines were read, and a `#` inside quotes was taken for a comment. Quoted text over several lines may
+  now have a comment after it, and the lines of a block scalar may begin with a tab. Two anchors on one node, or an
+  anchor on an alias, are an error; many of them took quadratic time.
+- **nu:** `to json`, `to nuon`, `==` and `sort` of a value nested tens of thousands of levels deep ended the script with
+  "stack overflow", past any `try`, and so did closures that call each other without end. It is an error that `catch`
+  sees.
+- **awk:** nested intervals like `((a{100}){100}){10}` took seconds or more. What intervals write out is limited to
+  65536 characters, with a message, where `[...]` and an escape count as one and operators do not count; patterns such
+  as `(a{0,255}){0,255}`, which ran out of memory after some seconds, are refused at once. A single count is limited to
+  255 as before.
+- **Messages for what is not supported say what to do instead.** They name what was refused, say that the original program
+  has it, and give a replacement with the files of your call: `use:` for what does the same, `nearest:` and `without it:`
+  with what is different, or the original program's path when it may run:
+  `mkfifo: --mode: GNU mkfifo has this option, the built-in mkfifo does not; use: -m 600`. This holds for the bundled
+  utilities and for bash, zsh, jq, make, just, ninja, task, nu and Python, there also for a module or a function that is
+  missing, for third-party packages and for `pip`. A script that compares the old texts ("not supported by the built-in")
+  must be changed. `docs/behaviour.md` says how to read the messages.
+- **A bash started by a script with a wrong option** (`bash -Z`, `bash --debugger -c CMD`) ended with status 0 though it ran
+  nothing; the status is 2 now. `dialectsh-python` refuses the options `-I`, `-S`, `-O`, `-B`, `-W` and others by name.
+- `ls -Q -G`, `ls --zero -G` and `ls --group-directories-first -G` called the second option a wrong one. `xargs -s x`,
+  `env -S 'echo $'`, `getopt` without its options and wrong values such as `ls --time=foo` get GNU's messages.
+- `history -a` in a script with `set -o history` writes the lines that the script read, not only its own.
+- `tar Af A B`, `tar df A` and `tar cMf A F`, with letters without a dash that the built-in tar lacks, failed with "Unknown
+  option". They go to the system's tar now, as `tar -Af A B` does, or get the same message. `locale -V` was called wrong too.
+- **jq, regular expressions:** `match` with the flag `l` could find a match that began in the middle of a character. A
+  class such as `[[:alpha:]\p{Digit}]` or `[]\p{Digit}]`, and `\Q` in a class, were read wrongly, without an error.
+  `[\w-.]`, `\p{^Digit}` and comments with a `[` in them, which jq takes, were errors.
+- **bash, zsh: brace ranges at the ends of 64 bits.** `for i in {0..9223372036854775807}` ran no time, with status 0; it
+  counts now. `for i in {-9223372036854775808..-9223372036854775790}` ran once, with a wrong number.
+- **make:** in the text of a `define`, a line such as `we define things` or `override define X` was taken for a nested
+  one ("missing 'endef'"). As in GNU make only a line that begins with `define` is, and no line that begins with a tab.
+- **nu, task: regular expressions.** `(?:a*)+` and `(?:a?){1}` did not match where they should. `(?i)` in the middle of a
+  pattern or a group applies from there to the end of the group, not to all of the pattern; in nu it runs on after a
+  group that captures, as in Nushell. Long texts no longer end in "nested too deep", and no pattern takes exponential time.
+- **nu, task: YAML** whose aliases stand for more than a million values is an error; a few lines could use up all memory.
+- **Python:** `io.StringIO` and `io.BytesIO` took time that grew with the square of the number of writes; 50,000 took half
+  a minute.
+- **Ctrl-C in `x=$(command)` at the prompt** left a pipe open in the shell when it came while the shell was reading.
+
+### Known issues when a signal ends a script
+
+These are in 0.1.4 too. The other [known issues](#known-issues) still hold unless an entry above names them.
+
+- When TERM or HUP ends the whole process group of a script, a `( )` or a stage of a pipeline can sometimes still start
+  its next command, mostly when the shell has a trap on EXIT.
+- When a program sends INT to the process group of a script (`kill -INT -- -PGID`), the running command ends, but a `( )`
+  or a stage of a pipeline goes on with its next command. This happens with Ctrl-C when the original `ninja` runs its
+  commands with dialectsh.
+- On a very busy machine, a Ctrl-C typed in the milliseconds in which a command starts can be lost. Type it again.
+
 ## 0.1.4 - 2026-12-24
 
 Fixes from two reviews of the published 0.1.3, one from outside and one of our own. The ones that matter most:
@@ -842,7 +1185,7 @@ and `while read` over a regular file was faster than bash in a later run on a ho
 - `R.limits.memory` does not limit a bundled utility written in Lua (jq, zip, unzip, rg and others) when it runs as its own process (after `ulimit`, as the last command of `bash -c`), nor a shell started as its own process (`sh -c … &`); the bundled C utilities (awk, sort, grep, tar, xzcat) are limited there. Inside the shell's process (a subshell or a pipeline) all of them are limited.
 - Under a policy without `R.hostfallback = true`, `tar -z` and `tar --zstd` fail with status 126 because they run the host `zcat` or `zstdcat`, and `zgrep` refuses its input. Decompress with the bundled `gzip -dc` or `zstd -dc` into the pipeline.
 - Even under an audit-only policy with `R.hostfallback = true`, bundled `ln`, `link` and `cp -l` (and `cp -al`) refuse
-  hard links and bundled `mkfifo` refuses FIFO creation.
+  hard links and bundled `mkfifo` refuses FIFO creation, and the host's programs are not run in their place.
 - Under a policy, bundled `zless` hands a named pipe, or a file name starting with `-` after `--`, to the host `less` without checking it against the policy, and `zmore` on a terminal reports success when gzip cannot read a named pipe.
 
 **jq**

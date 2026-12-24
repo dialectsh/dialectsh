@@ -223,12 +223,15 @@ function M.parse(S, a)
     return nil, 0
   end
   -- never accepted in silence: the output would be another one than was asked for
-  local no = o.paginate and "-l (--paginate): pipe the output through pr" or o.namecase and "--ignore-file-name-case"
+  local no = o.paginate and "--paginate" or o.namecase and "--ignore-file-name-case"
   -- (side by side, the lines after an ignored change would stand beside the wrong ones, and one could go missing)
   if (o.B or #o.I > 0) and (tool == "sdiff" or o.style == "side") then
-    return nil, M.fail(tool, "-B and -I are not supported by the built-in " .. tool .. " side by side")
+    no = "-B or -I with columns side by side"
   end
-  if no then return nil, M.fail(tool, "not supported by the built-in diff: " .. no) end
+  if no then
+    vp.write(2, R.need("hints_util").call(S, "diff", {}, no))
+    return nil, 2
+  end
   if o["from-file"] and o["to-file"] then return nil, M.fail(tool, "--from-file and --to-file both specified") end
   if not (o["from-file"] or o["to-file"]) then
     if #operands == 0 then return nil, M.usage(tool, nil, "missing operand after '" .. tool .. "'") end

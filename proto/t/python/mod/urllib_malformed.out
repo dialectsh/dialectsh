@@ -1,0 +1,67 @@
+u:.x:80 'u:.x:80' [None, None, 'u'] ValueError Port could not be cast to integer value as '.x:80'
+   [None, None, b'u'] ValueError Port could not be cast to integer value as b'.x:80'
+h:80:90 'h:80:90' [None, None, 'h'] ValueError Port could not be cast to integer value as '80:90'
+   [None, None, b'h'] ValueError Port could not be cast to integer value as b'80:90'
+h: 'h:' [None, None, 'h'] None
+   [None, None, b'h'] None
+h 'h' [None, None, 'h'] None
+   [None, None, b'h'] None
+:80 ':80' [None, None, None] 80
+   [None, None, None] 80
+h:0080 'h:0080' [None, None, 'h'] 80
+   [None, None, b'h'] 80
+h:65535 'h:65535' [None, None, 'h'] 65535
+   [None, None, b'h'] 65535
+h:65536 'h:65536' [None, None, 'h'] ValueError Port out of range 0-65535
+   [None, None, b'h'] ValueError Port out of range 0-65535
+h:99999999999999999999 'h:99999999999999999999' [None, None, 'h'] ValueError Port out of range 0-65535
+   [None, None, b'h'] ValueError Port out of range 0-65535
+h:+1 'h:+1' [None, None, 'h'] ValueError Port could not be cast to integer value as '+1'
+   [None, None, b'h'] ValueError Port could not be cast to integer value as b'+1'
+h:8 0 'h:8 0' [None, None, 'h'] ValueError Port could not be cast to integer value as '8 0'
+   [None, None, b'h'] ValueError Port could not be cast to integer value as b'8 0'
+h:٣ 'h:٣' [None, None, 'h'] ValueError Port could not be cast to integer value as '٣'
+a:b:c@d@e:f:80 'a:b:c@d@e:f:80' ['a', 'b:c@d', 'e'] ValueError Port could not be cast to integer value as 'f:80'
+   [b'a', b'b:c@d', b'e'] ValueError Port could not be cast to integer value as b'f:80'
+@h:1 '@h:1' ['', None, 'h'] 1
+   [b'', None, b'h'] 1
+:@h ':@h' ['', '', 'h'] None
+   [b'', b'', b'h'] None
+u@ 'u@' ['u', None, None] None
+   [b'u', None, None] None
+[::1]:443 '[::1]:443' [None, None, '::1'] 443
+   [None, None, b'::1'] 443
+[::1] '[::1]' [None, None, '::1'] None
+   [None, None, b'::1'] None
+[::1]x:1 ValueError Invalid IPv6 URL
+x[::1]:1 ValueError Invalid IPv6 URL
+[::1 ValueError Invalid IPv6 URL
+::1] ValueError Invalid IPv6 URL
+[1.2.3.4]:1 ValueError An IPv4 address cannot be in brackets
+[v1.a]:7 '[v1.a]:7' [None, None, 'v1.a'] 7
+   [None, None, b'v1.a'] 7
+[vx.a] ValueError IPvFuture address is invalid
+[fe80::1%EtH0]:5 '[fe80::1%EtH0]:5' [None, None, 'fe80::1%EtH0'] 5
+   [None, None, b'fe80::1%EtH0'] 5
+U@HoSt%Ab:5 'U@HoSt%Ab:5' ['U', None, 'host%Ab'] 5
+   [b'U', None, b'host%Ab'] 5
+h]:1[ ValueError Invalid IPv6 URL
+u]@h ValueError Invalid IPv6 URL
+ParseResult(scheme='javascript', netloc='', path='a;b', params='', query='', fragment='')
+ParseResult(scheme='http', netloc='h', path='/a;x/b', params='y;z', query='', fragment='')
+ParseResult(scheme='tel', netloc='', path='1', params='ext=2', query='', fragment='')
+ParseResult(scheme='', netloc='', path='x;/y', params='', query='', fragment='')
+x:y x:y x:y x:y
+g;x=1/../y http://a/b/y g;x=1/../y file:///y
+; http://a/b/c;d?q ; file:///;
+/a//b/../c http://a/a//c /a//b/../c file:///a//c
+p//q/./r http://a/b/p/q/r p//q/./r file:///p/q/r
+../../../g http://a/g ../../../g file:g
+? http://a/b/c;d?q ? file:///e
+#z http://a/b/c;d?q#z #z file:///e#z
+//h http://h //h file://h
+.. http://a/ .. file:///
+g; http://a/b/g g; file:///g;
+redis:/0
+redis:///0 redis://h/2
+DefragResult(url='http:///a', fragment='x') DefragResult(url='HTTP:/a;', fragment='')

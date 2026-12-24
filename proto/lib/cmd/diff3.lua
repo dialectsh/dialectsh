@@ -83,6 +83,41 @@ local function replacement(g,o,label)
   return "<<<<<<< "..label[first].."\n"..s[first]..middle.."=======\n"..s[3]..">>>>>>> "..label[3].."\n",true
 end
 
+local function whole(text)
+  if text == "" or text:sub(-1) == "\n" then return text end
+  vp.write(2,"diff3: No newline at end of file\n")
+  return text.."\n"
+end
+
+-- an ed command that adds TEXT, given ADDR ("3a", "2,4c") and AFTER, the number of the line it comes after. A line that
+-- begins with a dot (. alone would end the text) gets one more, which a second command takes from the lines FROM to TO
+-- of the text again (GNU's way; without them: all lines). An ed script has whole lines only: a last one without its
+-- newline gets it
+local function addition(addr,after,text,from,to)
+  text = whole(text)
+  local dotted,n = ("\n"..text):gsub("\n%.","\n..")
+  local s = addr.."\n"..dotted:sub(2)..".\n"
+  if n == 0 then return s end
+  from,to = from or 1,to or #C.lines(text)
+  return s..after+from..(to > from and ","..after+to or "").."s/^\\.//\n"
+end
+
+-- the ed commands for a conflict, the last lines' first. GNU's -A and -E leave MYFILE's lines where they are and put
+-- the marks and the other files' lines around them; when MYFILE has YOURFILE's change (-A), OLDFILE's come before
+local function bracketed(g,o,label)
+  local first,last = g.start[1]-1,g.stop[1]-1
+  local old,yours = whole(g.text[2]),whole(g.text[3])
+  local nold,nyours = g.stop[2]-g.start[2],g.stop[3]-g.start[3]
+  local ending = ">>>>>>> "..label[3].."\n"
+  if g.odd == 2 then
+    return addition(last.."a",last,ending)
+      ..addition(first.."a",first,"<<<<<<< "..label[2].."\n"..old.."=======\n",2,nold+1)
+  end
+  local text,to = "=======\n"..yours..ending,nyours+1
+  if not o.E then text,to = "||||||| "..label[2].."\n"..old..text,nold+nyours+2 end
+  return addition(last.."a",last,text,2,to)..addition(first.."a",first,"<<<<<<< "..label[1].."\n")
+end
+
 -- the options and the three files: -> o, f | nil, status
 local function parse(S,a)
   local argv = table.move(a,2,#a,1,{})
@@ -143,20 +178,11 @@ local function run(S,a)
         out(table.concat(t[1],"",pos,g.start[1]-1)..text)
         pos = g.stop[1]
       elseif conflict and (o.A or o.E) then
-        -- (GNU's -A and -E bracket MYFILE's lines where they are: an append after them, one before them)
-        local tail = text:match("^<<<<<<< [^\n]*\n.-(\n?[|=]......[^\n]*\n.*)$")
-        tail = tail:gsub("^\n","")
-        local head = text:match("^<<<<<<< [^\n]*\n")
-        if g.start[1] == g.stop[1] then
-          commands[#commands+1] = (g.start[1]-1).."a\n"..head..tail..".\n"
-        else
-          commands[#commands+1] = (g.start[1]-1).."a\n"..head..".\n"
-          commands[#commands+1] = (g.stop[1]-1).."a\n"..tail..".\n"
-        end
+        commands[#commands+1] = bracketed(g,o,label)
       elseif text ~= g.text[1] then
         local addr = address(g,1)
         if text == "" then commands[#commands+1] = addr:sub(1,-2).."d\n"
-        else commands[#commands+1] = addr.."\n"..text..".\n" end
+        else commands[#commands+1] = addition(addr,g.start[1]-1,text) end
       end
     end
   end

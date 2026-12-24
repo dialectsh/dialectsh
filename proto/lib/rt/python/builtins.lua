@@ -10,7 +10,7 @@ function M.install(P)
 
   -- At stdout, surrogateescape maps U+DC80 through U+DCFF back to bytes 0x80 through 0xFF.
   local sink = P.sink
-  function P.write(s)
+  local function escape(s)
     if s:find("\237[\160-\191]") then
       s=s:gsub("\237([\160-\191])([\128-\191])",function(a,b)
         local high=a:byte()
@@ -22,8 +22,11 @@ function M.install(P)
         return string.char((high-176)*64+b:byte()-128)
       end)
     end
-    sink(s)
+    return s
   end
+  function P.write(s) sink(escape(s)) end
+  -- (print uses it as it is when the program has not loaded sys)
+  P.stdout_stream = {fd=1,name="<stdout>",writable=true,queue=P.stdout_queue,escape=escape,push=sink}
 
   local fill_keywords = P.fill_keywords
   local function builtin(name,low,high,body,slots)

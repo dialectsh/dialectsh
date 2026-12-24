@@ -26,7 +26,9 @@ return function(X)
   -- the words of for i in {from..to..step} as a list that makes each one when it is asked for
   function X.bracecount(from, to, step, width, word)
     local distance = from <= to and to - from or from - to
-    local n = distance // (step < 0 and -step or step) + 1
+    -- (one more than the steps, but not more than an integer holds: no loop counts that far)
+    local n = distance // (step < 0 and -step or step)
+    if n < math.maxinteger then n = n + 1 end
     return setmetatable({}, {
       __len = function() return n end,
       __index = function(_, k)

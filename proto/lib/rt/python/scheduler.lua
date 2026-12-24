@@ -42,6 +42,15 @@ return function(P)
     return job
   end
 
+  -- shared(): whether other threads could run while the caller waits. A task of asyncio stops its loop, as in CPython
+  function S.shared()
+    if S.current then return not S.current.task end
+    for _,job in ipairs(jobs) do
+      if not job.task then return true end
+    end
+    return false
+  end
+
   -- fdready(fds): one of fds ({{fd =, r =, w =}...}) is ready now; vp.waitset with no wait
   local function fdready(fds)
     local ready = vp.waitset{fds=fds,ms=0}

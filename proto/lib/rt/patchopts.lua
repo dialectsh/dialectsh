@@ -55,7 +55,7 @@ function M.parse(S, a)
     elseif k == "reject-format" and v ~= "context" and v ~= "unified" then
       return nil, D.usage("patch", nil, "unrecognized reject format: " .. v)
     elseif k == "merge" or k == "ifdef" then
-      vp.write(2, "patch: --" .. k .. " is not supported by the built-in patch\n")
+      vp.write(2, R.need("hints_util").call(S, "patch", {}, "--" .. k))
       return nil, 2
     end
     if KEY[k] then o[KEY[k]] = k == "version-control" and CONTROL[v] or v or true end
@@ -88,31 +88,40 @@ function M.backupname(o, dir, name)
 end
 
 -- an ed script (N[,M]a, c, d and the text up to ".") applied to the lines of INPUT: -> text | nil
+-- The lines stand in two stacks, those before the place of the last command and those after it with the nearest on top:
+-- diff -e writes its commands from the end of the file to its start, so each line moves over only once. The last line of
+-- the file gets a newline when it has none, as from ed
 function M.ed(script, input)
   local lines = R.need("compare").lines
-  local t, cmds = lines(input), lines(script)
+  if input ~= "" and input:sub(-1) ~= "\n" then input = input .. "\n" end
+  local before, after, cmds = lines(input), {}, lines(script)
+  local function seek(n)
+    while #before > n do after[#after + 1] = table.remove(before) end
+    while #before < n do before[#before + 1] = table.remove(after) end
+  end
   local i = 1
   while cmds[i] do
-    local from, to, op = cmds[i]:match("^(%d+),?(%d*)([acd])\n?$")
+    local from, to, op = cmds[i]:match("^(%d+)%f[%D],?(%d*)([acd])\n$")
     if not from then return nil end
     from, to = tonumber(from), tonumber(to) or tonumber(from)
-    if to < from or to > #t or op ~= "a" and from < 1 then return nil end
+    if to < from or to > #before + #after or op ~= "a" and from < 1 then return nil end
     i = i + 1
-    local text = {}
+    seek(op == "a" and from or to)
+    if op ~= "a" then
+      for _ = from, to do table.remove(before) end
+    end
     if op ~= "d" then
-      while cmds[i] and cmds[i] ~= ".\n" and cmds[i] ~= "." do
-        text[#text + 1] = cmds[i]
+      while cmds[i] and cmds[i] ~= ".\n" do
+        before[#before + 1] = cmds[i]
         i = i + 1
       end
+      -- (the script ends in the middle of the text: ed fails)
+      if not cmds[i] then return nil end
       i = i + 1
     end
-    local at = op == "a" and from + 1 or from
-    if op ~= "a" then
-      for _ = from, to do table.remove(t, from) end
-    end
-    for k = #text, 1, -1 do table.insert(t, at, text[k]) end
   end
-  return table.concat(t)
+  seek(#before + #after)
+  return table.concat(before)
 end
 
 return M

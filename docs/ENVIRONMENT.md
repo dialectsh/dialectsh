@@ -61,7 +61,9 @@ boolean `JUST_ALLOW_MISSING`, `JUST_DEFAULT_LIST`, `JUST_EXPLAIN`, `JUST_ONE`,
 `JUST_TEMPDIR`. Generic `getenv`/`env_var` calls read arbitrary requested names.
 HTTP reads proxy, bypass and CA variables from the startup environment.
 Changing them in a script leaves HTTP settings unchanged. For untrusted scripts,
-a policy's `R.net.proxy` takes precedence over both proxy and bypass variables.
+a policy's `R.net.proxy` takes precedence over both proxy and bypass variables. Under a policy
+with `R.cooperative = true` it has no effect. What a policy's address rules do through a proxy is in
+[architecture.md](architecture.md#rules-for-http-rnet).
 
 `TZ` and local times need the system's time zone data (`/usr/share/zoneinfo`,
 the `tzdata` package). An unknown zone falls back to UTC without a message, as

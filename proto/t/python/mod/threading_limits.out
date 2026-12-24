@@ -1,0 +1,9 @@
+no thread (0.5, 'in time') (0.5, 'in time')
+a thread (0.5, 'in time') (0.5, 'in time') ended
+{(0.5, 'in time')}
+b'out\n'
+(b'out\n', None) -9
+[] True
+b'one\n' 4 b'two\n'
+[Errno 9] Bad file descriptor
+0

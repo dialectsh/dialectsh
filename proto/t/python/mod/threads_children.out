@@ -1,0 +1,11 @@
+(0, 'in0in0\n', 'e0\n')
+(1, 'in1in1\n', 'e1\n')
+(2, 'in2in2\n', 'e2\n')
+(3, 'in3in3\n', 'e3\n')
+(4, 'in4in4\n', 'e4\n')
+(5, 'in5in5\n', 'e5\n')
+side by side True
+[True, True, True]
+-15 True
+[1, 2, 3]
+4

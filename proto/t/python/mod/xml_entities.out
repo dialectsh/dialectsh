@@ -1,0 +1,224 @@
+''
+    (11, 'undefined entity: line 1, column 15') (11, 'undefined entity: line 1, column 15')
+    (11, 'undefined entity: line 1, column 19') (11, 'undefined entity: line 1, column 19')
+    ([('x', '12')], None, []) [('x', '12')]
+    (11, 'undefined entity &e;: line 1, column 30') []12
+    (11, 'undefined entity: line 1, column 53') (11, 'undefined entity: line 1, column 53')
+    (11, 'undefined entity: line 1, column 57') (11, 'undefined entity: line 1, column 57')
+    (11, 'undefined entity: line 1, column 64') (11, 'undefined entity: line 1, column 64')
+    (11, 'undefined entity: line 1, column 68') (11, 'undefined entity: line 1, column 68')
+    (11, 'undefined entity: line 1, column 52') (11, 'undefined entity: line 1, column 52')
+    (11, 'undefined entity: line 1, column 56') (11, 'undefined entity: line 1, column 56')
+    ([('x', '12')], None, []) [('x', '12')]
+    (11, 'undefined entity &e;: line 1, column 67') []12
+'<!ENTITY e SYSTEM "f">'
+    (16, 'reference to external entity in attribute: line 1, column 44') (16, 'reference to external entity in attribute: line 1, column 44')
+    (11, 'undefined entity &e;: line 1, column 41') []12
+    (16, 'reference to external entity in attribute: line 1, column 55') (16, 'reference to external entity in attribute: line 1, column 55')
+    (11, 'undefined entity &e;: line 1, column 52') []12
+    (16, 'reference to external entity in attribute: line 1, column 82') (16, 'reference to external entity in attribute: line 1, column 82')
+    (11, 'undefined entity &e;: line 1, column 79') []12
+    (16, 'reference to external entity in attribute: line 1, column 93') (16, 'reference to external entity in attribute: line 1, column 93')
+    (11, 'undefined entity &e;: line 1, column 90') []12
+    (16, 'reference to external entity in attribute: line 1, column 81') (16, 'reference to external entity in attribute: line 1, column 81')
+    (11, 'undefined entity &e;: line 1, column 78') []12
+    (16, 'reference to external entity in attribute: line 1, column 92') (16, 'reference to external entity in attribute: line 1, column 92')
+    (11, 'undefined entity &e;: line 1, column 89') []12
+'<!ENTITY e "v">'
+    ([('x', '1v2')], None, []) [('x', '1v2')]
+    ([], '1v2', []) []1v2
+    ([('x', '1v2')], None, []) [('x', '1v2')]
+    ([], '1v2', []) []1v2
+    ([('x', '1v2')], None, []) [('x', '1v2')]
+    ([], '1v2', []) []1v2
+    ([('x', '1v2')], None, []) [('x', '1v2')]
+    ([], '1v2', []) []1v2
+    ([('x', '1v2')], None, []) [('x', '1v2')]
+    ([], '1v2', []) []1v2
+    ([('x', '1v2')], None, []) [('x', '1v2')]
+    ([], '1v2', []) []1v2
+'<!ENTITY e "a&#38;lt;b">'
+    ([('x', '1a<b2')], None, []) [('x', '1a<b2')]
+    ([], '1a<b2', []) []1a<b2
+    ([('x', '1a<b2')], None, []) [('x', '1a<b2')]
+    ([], '1a<b2', []) []1a<b2
+    ([('x', '1a<b2')], None, []) [('x', '1a<b2')]
+    ([], '1a<b2', []) []1a<b2
+    ([('x', '1a<b2')], None, []) [('x', '1a<b2')]
+    ([], '1a<b2', []) []1a<b2
+    ([('x', '1a<b2')], None, []) [('x', '1a<b2')]
+    ([], '1a<b2', []) []1a<b2
+    ([('x', '1a<b2')], None, []) [('x', '1a<b2')]
+    ([], '1a<b2', []) []1a<b2
+'<!ENTITY e "a&lt;b&#38;#38;">'
+    ([('x', '1a<b&2')], None, []) [('x', '1a<b&2')]
+    ([], '1a<b&2', []) []1a<b&2
+    ([('x', '1a<b&2')], None, []) [('x', '1a<b&2')]
+    ([], '1a<b&2', []) []1a<b&2
+    ([('x', '1a<b&2')], None, []) [('x', '1a<b&2')]
+    ([], '1a<b&2', []) []1a<b&2
+    ([('x', '1a<b&2')], None, []) [('x', '1a<b&2')]
+    ([], '1a<b&2', []) []1a<b&2
+    ([('x', '1a<b&2')], None, []) [('x', '1a<b&2')]
+    ([], '1a<b&2', []) []1a<b&2
+    ([('x', '1a<b&2')], None, []) [('x', '1a<b&2')]
+    ([], '1a<b&2', []) []1a<b&2
+'<!ENTITY e "&f;x&f;"><!ENTITY f "y&g;"><!ENTITY g "&amp;">'
+    ([('x', '1y&xy&2')], None, []) [('x', '1y&xy&2')]
+    ([], '1y&xy&2', []) []1y&xy&2
+    ([('x', '1y&xy&2')], None, []) [('x', '1y&xy&2')]
+    ([], '1y&xy&2', []) []1y&xy&2
+    ([('x', '1y&xy&2')], None, []) [('x', '1y&xy&2')]
+    ([], '1y&xy&2', []) []1y&xy&2
+    ([('x', '1y&xy&2')], None, []) [('x', '1y&xy&2')]
+    ([], '1y&xy&2', []) []1y&xy&2
+    ([('x', '1y&xy&2')], None, []) [('x', '1y&xy&2')]
+    ([], '1y&xy&2', []) []1y&xy&2
+    ([('x', '1y&xy&2')], None, []) [('x', '1y&xy&2')]
+    ([], '1y&xy&2', []) []1y&xy&2
+'<!ENTITY e "&f;"><!ENTITY f "&e;">'
+    (12, 'recursive entity reference: line 1, column 49') (12, 'recursive entity reference: line 1, column 49')
+    (12, 'recursive entity reference: line 1, column 53') (12, 'recursive entity reference: line 1, column 53')
+    (12, 'recursive entity reference: line 1, column 60') (12, 'recursive entity reference: line 1, column 60')
+    (12, 'recursive entity reference: line 1, column 64') (12, 'recursive entity reference: line 1, column 64')
+    (12, 'recursive entity reference: line 1, column 87') (12, 'recursive entity reference: line 1, column 87')
+    (12, 'recursive entity reference: line 1, column 91') (12, 'recursive entity reference: line 1, column 91')
+    (12, 'recursive entity reference: line 1, column 98') (12, 'recursive entity reference: line 1, column 98')
+    (12, 'recursive entity reference: line 1, column 102') (12, 'recursive entity reference: line 1, column 102')
+    (12, 'recursive entity reference: line 1, column 86') (12, 'recursive entity reference: line 1, column 86')
+    (12, 'recursive entity reference: line 1, column 90') (12, 'recursive entity reference: line 1, column 90')
+    (12, 'recursive entity reference: line 1, column 97') (12, 'recursive entity reference: line 1, column 97')
+    (12, 'recursive entity reference: line 1, column 101') (12, 'recursive entity reference: line 1, column 101')
+'<!ENTITY e "&f;"><!ENTITY f SYSTEM "f">'
+    (16, 'reference to external entity in attribute: line 1, column 54') (16, 'reference to external entity in attribute: line 1, column 54')
+    (11, 'undefined entity &f;: line 1, column 58') []12
+    (16, 'reference to external entity in attribute: line 1, column 65') (16, 'reference to external entity in attribute: line 1, column 65')
+    (11, 'undefined entity &f;: line 1, column 69') []12
+    (16, 'reference to external entity in attribute: line 1, column 92') (16, 'reference to external entity in attribute: line 1, column 92')
+    (11, 'undefined entity &f;: line 1, column 96') []12
+    (16, 'reference to external entity in attribute: line 1, column 103') (16, 'reference to external entity in attribute: line 1, column 103')
+    (11, 'undefined entity &f;: line 1, column 107') []12
+    (16, 'reference to external entity in attribute: line 1, column 91') (16, 'reference to external entity in attribute: line 1, column 91')
+    (11, 'undefined entity &f;: line 1, column 95') []12
+    (16, 'reference to external entity in attribute: line 1, column 102') (16, 'reference to external entity in attribute: line 1, column 102')
+    (11, 'undefined entity &f;: line 1, column 106') []12
+'<!ENTITY e "&#38;">'
+    (4, 'not well-formed (invalid token): line 1, column 34') (4, 'not well-formed (invalid token): line 1, column 34')
+    (5, 'unclosed token: line 1, column 38') (5, 'unclosed token: line 1, column 38')
+    (4, 'not well-formed (invalid token): line 1, column 45') (4, 'not well-formed (invalid token): line 1, column 45')
+    (5, 'unclosed token: line 1, column 49') (5, 'unclosed token: line 1, column 49')
+    (4, 'not well-formed (invalid token): line 1, column 72') (4, 'not well-formed (invalid token): line 1, column 72')
+    (5, 'unclosed token: line 1, column 76') (5, 'unclosed token: line 1, column 76')
+    (4, 'not well-formed (invalid token): line 1, column 83') (4, 'not well-formed (invalid token): line 1, column 83')
+    (5, 'unclosed token: line 1, column 87') (5, 'unclosed token: line 1, column 87')
+    (4, 'not well-formed (invalid token): line 1, column 71') (4, 'not well-formed (invalid token): line 1, column 71')
+    (5, 'unclosed token: line 1, column 75') (5, 'unclosed token: line 1, column 75')
+    (4, 'not well-formed (invalid token): line 1, column 82') (4, 'not well-formed (invalid token): line 1, column 82')
+    (5, 'unclosed token: line 1, column 86') (5, 'unclosed token: line 1, column 86')
+'<!ENTITY e "&#38;bad">'
+    (4, 'not well-formed (invalid token): line 1, column 37') (4, 'not well-formed (invalid token): line 1, column 37')
+    (5, 'unclosed token: line 1, column 41') (5, 'unclosed token: line 1, column 41')
+    (4, 'not well-formed (invalid token): line 1, column 48') (4, 'not well-formed (invalid token): line 1, column 48')
+    (5, 'unclosed token: line 1, column 52') (5, 'unclosed token: line 1, column 52')
+    (4, 'not well-formed (invalid token): line 1, column 75') (4, 'not well-formed (invalid token): line 1, column 75')
+    (5, 'unclosed token: line 1, column 79') (5, 'unclosed token: line 1, column 79')
+    (4, 'not well-formed (invalid token): line 1, column 86') (4, 'not well-formed (invalid token): line 1, column 86')
+    (5, 'unclosed token: line 1, column 90') (5, 'unclosed token: line 1, column 90')
+    (4, 'not well-formed (invalid token): line 1, column 74') (4, 'not well-formed (invalid token): line 1, column 74')
+    (5, 'unclosed token: line 1, column 78') (5, 'unclosed token: line 1, column 78')
+    (4, 'not well-formed (invalid token): line 1, column 85') (4, 'not well-formed (invalid token): line 1, column 85')
+    (5, 'unclosed token: line 1, column 89') (5, 'unclosed token: line 1, column 89')
+'<!ENTITY e "a]]&#62;b">'
+    ([('x', '1a]]>b2')], None, []) [('x', '1a]]>b2')]
+    (4, 'not well-formed (invalid token): line 1, column 42') (4, 'not well-formed (invalid token): line 1, column 42')
+    ([('x', '1a]]>b2')], None, []) [('x', '1a]]>b2')]
+    (4, 'not well-formed (invalid token): line 1, column 53') (4, 'not well-formed (invalid token): line 1, column 53')
+    ([('x', '1a]]>b2')], None, []) [('x', '1a]]>b2')]
+    (4, 'not well-formed (invalid token): line 1, column 80') (4, 'not well-formed (invalid token): line 1, column 80')
+    ([('x', '1a]]>b2')], None, []) [('x', '1a]]>b2')]
+    (4, 'not well-formed (invalid token): line 1, column 91') (4, 'not well-formed (invalid token): line 1, column 91')
+    ([('x', '1a]]>b2')], None, []) [('x', '1a]]>b2')]
+    (4, 'not well-formed (invalid token): line 1, column 79') (4, 'not well-formed (invalid token): line 1, column 79')
+    ([('x', '1a]]>b2')], None, []) [('x', '1a]]>b2')]
+    (4, 'not well-formed (invalid token): line 1, column 90') (4, 'not well-formed (invalid token): line 1, column 90')
+'<!ENTITY e "">'
+    ([('x', '12')], None, []) [('x', '12')]
+    ([], '12', []) []12
+    ([('x', '12')], None, []) [('x', '12')]
+    ([], '12', []) []12
+    ([('x', '12')], None, []) [('x', '12')]
+    ([], '12', []) []12
+    ([('x', '12')], None, []) [('x', '12')]
+    ([], '12', []) []12
+    ([('x', '12')], None, []) [('x', '12')]
+    ([], '12', []) []12
+    ([('x', '12')], None, []) [('x', '12')]
+    ([], '12', []) []12
+'<!ENTITY e "x"><!ENTITY e "y">'
+    ([('x', '1x2')], None, []) [('x', '1x2')]
+    ([], '1x2', []) []1x2
+    ([('x', '1x2')], None, []) [('x', '1x2')]
+    ([], '1x2', []) []1x2
+    ([('x', '1x2')], None, []) [('x', '1x2')]
+    ([], '1x2', []) []1x2
+    ([('x', '1x2')], None, []) [('x', '1x2')]
+    ([], '1x2', []) []1x2
+    ([('x', '1x2')], None, []) [('x', '1x2')]
+    ([], '1x2', []) []1x2
+    ([('x', '1x2')], None, []) [('x', '1x2')]
+    ([], '1x2', []) []1x2
+'<!ENTITY e " a\n\tb&#10;c&#9;d&#38;#10;">'
+    ([('x', '1 a  b c d\n2')], None, []) [('x', '1 a  b c d\n2')]
+    ([], '1 a\n\tb\nc\td\n2', []) []1 a
+	b
+c	d
+2
+    ([('x', '1 a  b c d\n2')], None, []) [('x', '1 a  b c d\n2')]
+    ([], '1 a\n\tb\nc\td\n2', []) []1 a
+	b
+c	d
+2
+    ([('x', '1 a  b c d\n2')], None, []) [('x', '1 a  b c d\n2')]
+    ([], '1 a\n\tb\nc\td\n2', []) []1 a
+	b
+c	d
+2
+    ([('x', '1 a  b c d\n2')], None, []) [('x', '1 a  b c d\n2')]
+    ([], '1 a\n\tb\nc\td\n2', []) []1 a
+	b
+c	d
+2
+    ([('x', '1 a  b c d\n2')], None, []) [('x', '1 a  b c d\n2')]
+    ([], '1 a\n\tb\nc\td\n2', []) []1 a
+	b
+c	d
+2
+    ([('x', '1 a  b c d\n2')], None, []) [('x', '1 a  b c d\n2')]
+    ([], '1 a\n\tb\nc\td\n2', []) []1 a
+	b
+c	d
+2
+b CDATA "1" c CDATA "2" ([('b', '1'), ('c', '2')], None, [])
+b CDATA "1" c CDATA "2" ([('b', ' 5  6 '), ('c', '7')], None, [])
+b (x | y) "x" c (x|y) "y" ([('b', 'x'), ('c', 'y')], None, [])
+b (x | y) "x" c (x|y) "y" ([('b', '5 6'), ('c', '7')], None, [])
+b (x|y) #REQUIRED c NMTOKENS " p  q " d CDATA #IMPLIED e CDATA #FIXED "z" ([('c', 'p q'), ('e', 'z')], None, [])
+b (x|y) #REQUIRED c NMTOKENS " p  q " d CDATA #IMPLIED e CDATA #FIXED "z" ([('b', '5 6'), ('c', '7'), ('e', 'z')], None, [])
+b NOTATION (n|m) 'n' c ID #IMPLIED d CDATA "'" ([('b', 'n'), ('d', "'")], None, [])
+b NOTATION (n|m) 'n' c ID #IMPLIED d CDATA "'" ([('b', '5 6'), ('c', '7'), ('d', "'")], None, [])
+b CDATA "1" b CDATA "2" c CDATA "3" ([('b', '1'), ('c', '3')], None, [])
+b CDATA "1" b CDATA "2" c CDATA "3" ([('b', ' 5  6 '), ('c', '7')], None, [])
+b CDATA " s  t" c CDATA "&#10;&v;" d NMTOKENS "&v;" ([('b', ' s  t'), ('c', '\n v w '), ('d', 'v w')], None, [])
+b CDATA " s  t" c CDATA "&#10;&v;" d NMTOKENS "&v;" ([('b', ' 5  6 '), ('c', '7'), ('d', 'v w')], None, [])
+b CDATA "1" c CDATA "&w;" (11, 'undefined entity: line 2, column 36')
+b CDATA "1" c CDATA "&w;" (11, 'undefined entity: line 2, column 36')
+b CDATA "1" c CDATA "<" (4, 'not well-formed (invalid token): line 2, column 37')
+b CDATA "1" c CDATA "<" (4, 'not well-formed (invalid token): line 2, column 37')
+b CDATA #IMPLIED b CDATA "2" ([], None, [])
+b CDATA #IMPLIED b CDATA "2" ([('b', ' 5  6 '), ('c', '7')], None, [])
+<a><![CDATA[]]></a> ([], None, []) '[]'
+<a><![CDATA[]]>x</a> ([], 'x', []) '[]x'
+<a><b/><![CDATA[]]></a> ([], None, [None]) '[][]'
+<a><![CDATA[ ]]></a> ([], ' ', []) '[] '
+<a></a> ([], None, []) '[]'
+<a><!--x--></a> ([], None, []) '[]'

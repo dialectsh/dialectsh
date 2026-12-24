@@ -17,6 +17,7 @@ local mtype, concat, sort, floor = math.type, table.concat, table.sort, math.flo
 local dfs = require("dfs")
 local T = R.pure("tstore").all(R.pure)
 local S, P = T.store, T.stream
+S.hostwall = vp.wall
 local M = {}
 M.T = T
 local ENOENT, EACCES, ENOTDIR, ELOOP, ESRCH, ESTALE, ENAMETOOLONG = 2, 13, 20, 40, 3, 116, 36

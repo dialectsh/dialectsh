@@ -55,6 +55,8 @@ GLOBALS(
   struct arg_list *H;
   struct arg_list *R;
   struct link_group *groups;
+  struct dirlater *dirs;
+  char *temp;
 )
 
 // Read strings, tail padded to 4 byte alignment. Argument "align" is amount
@@ -129,12 +131,16 @@ static void finish_links(struct link_group *g, int commit)
   }
 }
 
-// A short read can exit from inside a header, name or payload.
-static void discard_links(int sig)
+// A short read can exit from inside a header, name or payload, and a full disk
+// from inside a payload: no temporary name stays, and the directories get
+// their modes and times.
+static void cpio_cleanup(int sig)
 {
   struct link_group *g;
 
+  if (TT.temp) unlink(TT.temp);
   for (g = TT.groups; g; g = g->next) finish_links(g, 0);
+  dirlater_set(&TT.dirs);
 }
 
 static void drop_group(struct link_group **p)
@@ -227,7 +233,7 @@ void cpio_main(void)
   }
 
   // read cpio archive
-  if (FLAG(i) && FLAG(u)) sigatexit(discard_links);
+  if (FLAG(i)) sigatexit(cpio_cleanup);
 
   if (FLAG(i) || FLAG(t)) for (;; empty = 0) {
     char *name, *data;
@@ -345,23 +351,42 @@ void cpio_main(void)
     // properly aligned with next file.
 
     if (S_ISDIR(mode)) {
+      struct timespec when = {timestamp, 0};
+      struct stat st, here;
+      int made, eno = 0;
+
       if (test) continue;
-      err = mkdir(name, mode) && (errno != EEXIST && !FLAG(u));
+      // (dialectsh: the directory we are in was not made by the archive, and
+      // keeps its owner, mode and time, as with GNU cpio)
+      if (!lstat(name, &st) && !stat(".", &here) && same_file(&st, &here))
+        continue;
+      made = !mkdir(name, 0700) || errno == EEXIST;
+      if (!made) eno = errno;
 
       // Creading dir/dev doesn't give us a filehandle, we have to refer to it
       // by name to chown/utime, but how do we know it's the same item?
       // Check that we at least have the right type of entity open, and do
       // NOT restore dropped suid bit in this case.
-      if (S_ISDIR(mode) && reown) {
-        int fd = open(name, O_RDONLY|O_NOFOLLOW);
-        struct stat st;
+      if (made && reown) {
+        int fd = open(name, O_RDONLY|O_NOFOLLOW|O_DIRECTORY);
 
-        if (fd != -1 && !fstat(fd, &st) && (st.st_mode&S_IFMT) == (mode&S_IFMT))
-          err = fchown(fd, uid, gid);
-        else err = 1;
-
-        close(fd);
+        // (dialectsh: O_DIRECTORY, or a FIFO there waits for a writer)
+        if (fd == -1 || fstat(fd, &st) || (st.st_mode&S_IFMT)!=(mode&S_IFMT)
+            || fchown(fd, uid, gid)) eno = errno;
+        if (fd != -1) close(fd);
       }
+      // (dialectsh: the mode and the time when it is filled, also those of one
+      // that was there, as cpio -d makes it for a file listed before it, and
+      // when its owner could not be set, but no set-id bits then. A link that
+      // leads to a directory stays as it is, and so does that directory)
+      if (made && dirlater_add(&TT.dirs, AT_FDCWD, name,
+            mode&(eno ? 01777 : 07777)&~toys.old_umask, &when)
+          && (stat(name, &st) || !S_ISDIR(st.st_mode))) eno = EEXIST;
+      if (eno) {
+        errno = eno;
+        err = 1;
+      }
+      test = 1;
     } else if (S_ISREG(mode)) {
       struct link_group **p = &TT.groups, *g = 0;
       unsigned maj = 0, min = 0, ino = 0;
@@ -383,7 +408,7 @@ void cpio_main(void)
         unsigned long long id;
 
         xgetrandom(&id, sizeof(id));
-        dest = temp = xmprintf("%.*s.cpio-%llx", (int)(getbasename(name)-name), name, id);
+        dest = TT.temp = temp = xmprintf("%.*s.cpio-%llx", (int)(getbasename(name)-name), name, id);
       }
       if (g) {
         char path[64];
@@ -422,7 +447,7 @@ void cpio_main(void)
         r->name = xstrdup(name);
         r->next = g->pending;
         g->pending = r;
-        temp = 0;
+        TT.temp = temp = 0;
       }
 
       // Some writers include the same payload for every name. Consume
@@ -432,7 +457,6 @@ void cpio_main(void)
         unsigned padded = (n+3)&~3;
 
         if (readall(afd, toybuf, padded)!=padded) {
-          if (temp && !test) unlink(temp);
           toys.exitval = 2;
           error_exit("incomplete archive");
         }
@@ -456,6 +480,7 @@ void cpio_main(void)
           test = 1;
         }
       }
+      TT.temp = 0;
       free(temp);
       if (fd>=0 && (!g || g->fd<0 || payload) && close(fd)) err = 1;
       if (g) {
@@ -522,7 +547,8 @@ void cpio_main(void)
       if (Rgid>=0) st.st_gid = Rgid;
       if (FLAG(no_preserve_owner)) st.st_uid = st.st_gid = 0;
       if (!S_ISREG(st.st_mode) && !S_ISLNK(st.st_mode)) st.st_size = 0;
-      if (st.st_size >> 32) perror_msg("skipping >2G file '%s'", name);
+      if (st.st_size >> 32)
+        error_msg("skipping '%s': the format has no files of 4 GiB or more", name);
       else {
         if (FLAG(renumber_inodes)) st.st_ino = ++inode;
         if (FLAG(ignore_devno)) st.st_rdev = 0;
@@ -544,8 +570,18 @@ void cpio_main(void)
         else for (llen = st.st_size; llen; llen -= nlen) {
           nlen = llen > sizeof(toybuf) ? sizeof(toybuf) : llen;
           // If read fails, write anyway (already wrote size in header)
-          if (nlen != readall(fd, toybuf, nlen))
-            if (!error++) perror_msg("bad read from file '%s'", name);
+          // (dialectsh: with zeros, not with what the buffer held before; a
+          // file that got shorter has no error of its own)
+          ssize_t got = readall(fd, toybuf, nlen);
+
+          if (nlen != got) {
+            if (!error++) {
+              if (got<0) perror_msg("bad read from file '%s'", name);
+              else error_msg("file '%s' shrank; padding with zeros", name);
+            }
+            if (got<0) got = 0;
+            memset(toybuf+got, 0, nlen-got);
+          }
           xwrite(afd, toybuf, nlen);
         }
         llen = st.st_size & 3;
@@ -562,6 +598,7 @@ void cpio_main(void)
     memset(toybuf+len, 0, 4);
     xwrite(afd, toybuf, len+4);
   }
+  dirlater_set(&TT.dirs);
   if (TT.F) xclose(afd);
 
   if (FLAG(p) && pid) toys.exitval |= xpclose(pid, pipe);

@@ -5,7 +5,6 @@ function M.init(P, G)
   local H = R.need("python/stdlib")(P)
   local B,N = P.builtins,P.none
   local meta = P.attr(H.call(B.__import__,"abc"),"ABCMeta")
-  local collections = H.call(B.__import__,"collections")
   local function defineClass(name,bases,methods)
     local cls = P.class(name,bases or {},{__module__="collections.abc"},nil,meta)
     G[name] = cls
@@ -73,18 +72,17 @@ function M.init(P, G)
   end
   local function register(base,names)
     for name in names:gmatch("%w+") do
-      local cls = B[name] or P.attr(collections,name)
-      if P.kind(cls) == "class" then H.method(base,"register",cls) end
+      H.method(base,"register",B[name])
     end
   end
   local view_type=P.typeof(H.method(P.dict(),"keys"))
   H.method(G.Collection,"register",view_type)
   H.method(G.Reversible,"register",view_type)
   H.method(G.MappingView,"register",view_type)
-  register(G.MutableSequence,"list bytearray deque UserList")
+  register(G.MutableSequence,"list bytearray")
   register(G.Sequence,"tuple str bytes range memoryview")
   register(G.ByteString,"bytes bytearray")
-  register(G.MutableMapping,"dict UserDict ChainMap")
+  register(G.MutableMapping,"dict")
   register(G.MutableSet,"set")
   register(G.Set,"frozenset")
   register(G.Buffer,"bytes bytearray memoryview")

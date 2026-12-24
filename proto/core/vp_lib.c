@@ -618,7 +618,7 @@ int vpl_libembedded(lua_State *L) {
 }
 // a whole regular file, or nothing (no memory for it: ENOMEM, not EIO)
 char *vp_slurp(const char *p, size_t *n) {
-  int fd = open(p, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+  int fd = vp_ownobj(open(p, O_RDONLY | O_CLOEXEC | O_NONBLOCK));
   struct stat s;
   if (fd < 0)
     return 0;

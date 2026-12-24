@@ -242,6 +242,168 @@ int mkpath(char *dir)
   return mkpathat(AT_FDCWD, dir, 0, MKPATHAT_MAKE);
 }
 
+// dialectsh: change the mode of what an O_PATH descriptor holds (fchmod()
+// refuses one), which is no link and was opened as name in dirfd: that is used
+// where there is no /proc. Nonzero with errno: not done
+static int chmod_held(int fd, int dirfd, char *name, mode_t mode)
+{
+  char self[64];
+
+  sprintf(self, "/proc/thread-self/fd/%d", fd);
+  if (!chmod(self, mode)) return 0;
+
+  return errno==ENOENT ? fchmodat(dirfd, name, mode, 0) : -1;
+}
+
+// dialectsh: change the mode of what name is, never of what a link there leads
+// to. Nonzero with errno: not done
+int chmod_nofollow(char *name, mode_t mode)
+{
+  int fd = open(name, O_PATH|O_NOFOLLOW|O_CLOEXEC), rc = -1, e;
+  struct stat st;
+
+  if (fd<0) return -1;
+  if (!fstat(fd, &st)) {
+    if (S_ISLNK(st.st_mode)) errno = ELOOP;
+    else rc = chmod_held(fd, AT_FDCWD, name, mode);
+  }
+  e = errno;
+  close(fd);
+  errno = e;
+
+  return rc;
+}
+
+// How many names lead to name, "." not counted
+static int dirlater_depth(char *name)
+{
+  int depth = 0, len;
+
+  for (; *name; name += len) {
+    name += strspn(name, "/");
+    len = strcspn(name, "/");
+    if (len && (len>1 || *name != '.')) depth++;
+  }
+
+  return depth;
+}
+
+// dialectsh: the directory name (in dirfd) was made or found for an archive's
+// member. What goes into it can come at any time, so its owner may write to it
+// until dirlater_set() gives it its mode and time (0: none). Nonzero with errno
+// when there is no directory, but a link to one, say: that is left alone.
+int dirlater_add(struct dirlater **list, int dirfd, char *name, mode_t mode,
+  struct timespec *mtime)
+{
+  struct dirlater *dl;
+  struct stat st;
+  int len = strlen(name), fd;
+
+  // (without the slashes at the end, with which a link is followed)
+  while (len>1 && name[len-1]=='/') len--;
+  dl = xzalloc(sizeof(*dl)+len+1);
+  memcpy(dl->name, name, len);
+  fd = openat(dirfd, dl->name, O_PATH|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+  if (fd<0 || fstat(fd, &st)) {
+    if (fd>=0) close(fd);
+    free(dl);
+    return -1;
+  }
+  // The final mode at once when it lets the owner in. Else only what is missing
+  // for that is lent, so a run that is interrupted opens it to nobody else.
+  // (One that is not ours stays as it is.)
+  if ((st.st_mode&07777) != (mode|0700))
+    chmod_held(fd, dirfd, dl->name, mode|0700);
+  close(fd);
+  dl->id.dev = st.st_dev;
+  dl->id.ino = st.st_ino;
+  dl->dirfd = dirfd;
+  dl->depth = dirlater_depth(dl->name);
+  dl->order = *list ? (*list)->order+1 : 0;
+  dl->mode = mode;
+  if ((dl->timed = !!mtime)) dl->mtime = *mtime;
+  dl->next = *list;
+  *list = dl;
+
+  return 0;
+}
+
+// Directories below others first, as the ones above can become closed to us,
+// and the entries for one directory together, the last of them last: it counts.
+static int dirlater_cmp(const void *a, const void *b)
+{
+  struct dirlater *aa = *(struct dirlater **)a, *bb = *(struct dirlater **)b;
+
+  if (aa->depth != bb->depth) return bb->depth-aa->depth;
+  if (aa->id.dev != bb->id.dev) return aa->id.dev<bb->id.dev ? -1 : 1;
+  if (aa->id.ino != bb->id.ino) return aa->id.ino<bb->id.ino ? -1 : 1;
+  return (aa->order>bb->order)-(aa->order<bb->order);
+}
+
+// The label, while the owner may still open the directory
+static void dirlater_label(struct dirlater *dl)
+{
+  int fd = openat(dl->dirfd, dl->name,
+    O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);
+  struct stat st;
+
+  if (fd<0 || fstat(fd, &st) || !same_dev_ino(&st, &dl->id)
+      || xattr_fset(fd, "security.selinux", dl->label, strlen(dl->label)+1, 0))
+    fprintf(stderr, "%s: Cannot set SELinux context for file '%s': %s\n",
+      toys.which->name, dl->name, strerror(errno));
+  if (fd>=0) close(fd);
+}
+
+// Set modes and times. A directory is known by its device and inode: when
+// something else has taken its place since, or a link the place of one above
+// it, that is left alone.
+void dirlater_set(struct dirlater **list)
+{
+  struct dirlater *dl, **all;
+  long count = 0, i;
+  struct stat st;
+  int fd;
+
+  if (!*list) return;
+  for (dl = *list; dl; dl = dl->next) count++;
+  all = xmalloc(count*sizeof(*all));
+  for (i = 0, dl = *list; dl; dl = dl->next) all[i++] = dl;
+  *list = 0;
+  qsort(all, count, sizeof(*all), dirlater_cmp);
+  for (i = 0; i<count; free(all[i]->label), free(all[i++])) {
+    dl = all[i];
+    if (i+1<count && dl->id.dev==all[i+1]->id.dev
+        && dl->id.ino==all[i+1]->id.ino) {
+      // dialectsh: a later record without a label leaves the earlier one's
+      if (!all[i+1]->label) {
+        all[i+1]->label = dl->label;
+        dl->label = 0;
+      }
+      continue;
+    }
+    fd = openat(dl->dirfd, dl->name, O_PATH|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    if (fd<0) {
+      if (errno != ENOENT && errno != ENOTDIR && errno != ELOOP)
+        perror_msg("%s: Cannot set mode and time", dl->name);
+      continue;
+    }
+    if (!fstat(fd, &st) && same_dev_ino(&st, &dl->id)) {
+      if (dl->label) dirlater_label(dl);
+      // (the time first: "." cannot be reached when its mode has no x)
+      if (dl->timed && utimensat(dl->dirfd, dl->name,
+          (struct timespec[]){dl->mtime, dl->mtime}, AT_SYMLINK_NOFOLLOW))
+        perror_msg("settime %lld %s", (long long)dl->mtime.tv_sec, dl->name);
+      // (a mode that lets the owner in was set, or refused, before)
+      if ((st.st_mode&07777) != dl->mode
+          && chmod_held(fd, dl->dirfd, dl->name, dl->mode)
+          && (dl->mode&0700) != 0700)
+        perror_msg("%s: Cannot change mode to %04o", dl->name, dl->mode);
+    }
+    close(fd);
+  }
+  free(all);
+}
+
 // Split a path into linked list of components, tracking head and tail of list.
 // Assigns head of list to *list, returns address of ->next entry to extend list
 // Filters out // entries with no contents.
@@ -1561,14 +1723,42 @@ long long millitime(void)
   return ts.tv_sec*1000+ts.tv_nsec/1000000;
 }
 
+// (dialectsh: localtime() for a caller that has no other answer: a time whose
+// year does not fit an int ends the command, never a null pointer)
+struct tm *xlocaltime(time_t *t)
+{
+  struct tm *tm = localtime(t);
+
+  if (!tm) error_exit("time %lld is out of range", (long long)*t);
+
+  return tm;
+}
+
+// (dialectsh: strftime of the local time t, or its bare number of seconds when
+// the year does not fit an int, as GNU ls, stat, find and tar show it. A file
+// can have any 64-bit time: tar stores what the archive says. Returns the
+// length, 0 when it does not fit in len)
+size_t strftime_secs(char *buf, size_t len, char *fmt, time_t t)
+{
+  struct tm *tm = localtime(&t);
+  int n;
+
+  if (tm) return strftime(buf, len, fmt, tm);
+  n = snprintf(buf, len, "%lld", (long long)t);
+
+  return n < len ? n : 0;
+}
+
 // Formats `ts` in ISO format ("2018-06-28 15:08:58.846386216 -0700").
+// (dialectsh: with a year of ten digits and a sign this is 43 characters; a
+// time without a year is "9000000000000000000.000000000", as GNU stat)
 char *format_iso_time(char *buf, size_t len, struct timespec *ts)
 {
-  char *s = buf;
+  size_t n = strftime_secs(buf, len, "%F %T", ts->tv_sec);
+  struct tm *tm = localtime(&(ts->tv_sec));
 
-  s += strftime(s, len, "%F %T", localtime(&(ts->tv_sec)));
-  s += sprintf(s, ".%09ld ", ts->tv_nsec);
-  s += strftime(s, len-strlen(buf), "%z", localtime(&(ts->tv_sec)));
+  n += snprintf(buf+n, len-n, ".%09ld", ts->tv_nsec);
+  if (tm && n < len && !strftime(buf+n, len-n, " %z", tm)) buf[n] = 0;
 
   return buf;
 }

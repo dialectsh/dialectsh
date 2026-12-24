@@ -1,10 +1,12 @@
 -- SPDX-License-Identifier: MIT
 -- The Python mapping is a snapshot. Direct putenv calls only change exports.
+-- Python sees names and values as os.fsdecode gives them, the exported variables hold the system's bytes.
+local fsname = R.need("python/fsname")
 local function install(P,G,H)
   local N, vars = P.none, R.cur.vars
   local data, ns = P.dict(), {}
   for key,entry in pairs(vars) do
-    if entry.x and type(entry.v) == "string" then P.set(data,key,entry.v) end
+    if entry.x and type(entry.v) == "string" then P.set(data,fsname.decode(P,key),fsname.decode(P,entry.v)) end
   end
   local function string_arg(x)
     x = P.payload(x)
@@ -17,6 +19,7 @@ local function install(P,G,H)
         (key:find("=") or key == "") and "illegal environment variable name" or "embedded null byte")
     end
     if key == "" then H.check(nil,nil,nil,vp.strerror(22),22) end
+    key,value = fsname.encode(P,key),value and fsname.encode(P,value)
     if value then vars[key] = {v=value,x=true} else vars[key] = nil end
     return N
   end

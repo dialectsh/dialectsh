@@ -55,6 +55,23 @@ local function window(prop)
   return (2 | (prop&1)) << (11+prop//2)
 end
 
+-- What follows a complete stream. DATA is its beginning and READ gives more, "" at the end. Zero bytes in a multiple of
+-- four are padding, and another stream may come after them; nothing else may. The result is what is to be read as that
+-- stream, or nil at the end, and then whether zero bytes in another number are there, which is damage. CPython ignores
+-- what is no stream, and with it a stream whose first bytes are damaged: its data is lost.
+function M.following(data,read)
+  local zeros = 0
+  while true do
+    local n = #data:match("^%z*")
+    zeros,data = zeros+n,data:sub(n+1)
+    if data ~= "" then break end
+    data = read()
+    if data == "" then break end
+  end
+  if zeros%4 ~= 0 then return nil,true end
+  return data ~= "" and data or nil
+end
+
 function M.encoder(dict,kind)
   local flags = string.char(0,kind)
   local header = magic .. flags .. crc(flags)

@@ -45,7 +45,7 @@ static void touch_t(char *arg, time_t *t, unsigned *nano)
   if ((n != 8 && n != 10 && n != 12) || (arg[n] && (arg[n] != '.'
       || strspn(arg+n+1, "0123456789") != 2 || arg[n+3])))
     error_exit("invalid date format '%s'", arg);
-  localtime_r(t, &tm);
+  tm = *xlocaltime(t);
   for (i = 0; i<n/2; i++, s += 2) v[i] = (s[0]-'0')*10+s[1]-'0';
   i = 0;
   if (n == 12) y = v[0]*100+v[1], i = 2;
@@ -99,14 +99,17 @@ void touch_main(void)
       int i;
 
       for (i = 0; i < 2; i++) {
-        time_t t = ts[i].tv_sec, t2 = t+1;
+        // (a step towards 1970: the last year that fits stays a year)
+        int step = ts[i].tv_sec < 0 ? 1 : -1;
+        time_t t = ts[i].tv_sec, t2 = t+step, moved;
         unsigned nano = ts[i].tv_nsec, n2;
 
         xparsedate(TT.d, &t, &nano, 0);
         xparsedate(TT.d, &t2, &n2, 0);
         // (only relative items, the result moving with the base: the
         // reference's nanoseconds stay)
-        if (t2 == t+1) nano = ts[i].tv_nsec;
+        if (!__builtin_add_overflow(t, step, &moved) && t2 == moved)
+          nano = ts[i].tv_nsec;
         ts[i].tv_sec = t;
         ts[i].tv_nsec = nano;
       }

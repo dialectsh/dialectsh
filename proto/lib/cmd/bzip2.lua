@@ -51,31 +51,62 @@ local function readall(fd)
   end
 end
 
+-- does s begin as a stream does, "BZh" and a digit from 1 to 9 (or as much of that as there is)?
+local function streamhead(s)
+  return (s:sub(1, 3) == ("BZh"):sub(1, #s)) and (#s < 4 or s:find("^[1-9]", 4) ~= nil)
+end
+
+-- one stream of DATA from POS on, its output appended to OUT -> the place after it | nil, reason, message. It is given
+-- to the decompressor in pieces that grow: an archive can hold many thousands of small streams (a parallel bzip2
+-- writes one for each block), and the whole rest was copied twice for each
+local PIECE, LARGEST = 4096, 1 << 20
+local function stream(data, pos, out)
+  local d, ex, em = dbz2.decompressor()
+  if not d then return nil, "error", em end
+  local size, eof = PIECE, false
+  while not eof do
+    if pos > #data then return nil, "eof" end
+    local r
+    r, ex, em = d:decompress(data:sub(pos, pos + size - 1), -1)
+    if not r and ex == "OSError" then return nil, "crc" end
+    if not r then return nil, "error", em end
+    if r ~= "" then out[#out + 1] = r end
+    pos, size = pos + size, math.min(2 * size, LARGEST)
+    local _, unused
+    eof, _, unused = d:state()
+    if eof then pos = math.min(pos, #data + 1) - #unused end
+  end
+  return pos
+end
+
 -- the decompressed data of one or more streams; nil, "data" for input that is not bzip2 at all,
--- nil, "eof" for a stream cut short; a trailing part that is no stream is reported as garbage
+-- nil, "eof" for a stream cut short, nil, "crc" for a damaged one, nil, "error", message for another failure. What
+-- follows a stream and does not begin as one is garbage, the third result: ignored, as bzip2 does. A later stream
+-- that begins and then fails is damage: its data was in the archive and would be lost with it
 local function decode(data)
   local out, pos, n = {}, 1, 0
   while pos <= #data do
-    local d = dbz2.decompressor()
-    local r, ex = d:decompress(data:sub(pos), -1)
-    if not r then
+    if not streamhead(data:sub(pos, pos + 3)) then
       if n == 0 then return nil, "data" end
       return table.concat(out), nil, true
     end
-    out[#out + 1] = r
-    n = n + 1
-    local eof, _, unused = d:state()
-    if not eof then return nil, "eof" end
-    pos = #data - #unused + 1
-    if #unused > 0 and unused:sub(1, 3) ~= "BZh" then return table.concat(out), nil, true end
+    local nxt, why, em = stream(data, pos, out)
+    if not nxt then return nil, why, em end
+    n, pos = n + 1, nxt
   end
   if n == 0 then return nil, "data" end
   return table.concat(out)
 end
 
+-- the compressed data | nil, "error", message (out of memory)
 local function encode(data, level)
-  local c = dbz2.compressor(level)
-  return c:compress(data) .. c:flush()
+  local c, _, e = dbz2.compressor(level)
+  if not c then return nil, "error", e end
+  local body, tail
+  body, _, e = c:compress(data)
+  if body then tail, _, e = c:flush() end
+  if not tail then return nil, "error", e end
+  return body .. tail
 end
 
 local function run(S, a)
@@ -93,7 +124,7 @@ local function run(S, a)
     return 1
   end
   for _, f in ipairs(files) do
-    local infd, outname, outfd, held
+    local infd, outname, outfd, held, was
     if f == "-" then infd = 0
     else
       local st = dfs.stat(f)
@@ -108,7 +139,7 @@ local function run(S, a)
         goto next
       end
       local lst = dfs.stat(f, true)
-      if lst and lst.type == "l" and not o.c and not o.f then
+      if lst and lst.type == "l" and not o.c and not o.f and not o.t then
         err("bzip2: Input file " .. f .. " is not a normal file.\n")
         bump(1)
         goto next
@@ -130,6 +161,7 @@ local function run(S, a)
         bump(1)
         goto next
       end
+      was = dfs.fstat2(infd)
     end
     do
       local data, e = readall(infd)
@@ -139,7 +171,7 @@ local function run(S, a)
         goto close
       end
       local out, why, garbage
-      if decoding then out, why, garbage = decode(data) else out = encode(data, o.level) end
+      if decoding then out, why, garbage = decode(data) else out, why, garbage = encode(data, o.level) end
       local shown = f == "-" and "(stdin)" or f
       if o.d and not o.t and not o.c and f ~= "-" and not f:match("^.+%.t?bz2?$") then
         err("bzip2: Can't guess original name for " .. f .. " -- using " .. f .. ".out\n")
@@ -151,6 +183,13 @@ local function run(S, a)
           bump(2)
         elseif why == "data" then
           err((o.t and o.v and head(shown) or "") .. "bzip2: " .. shown .. " is not a bzip2 file.\n")
+          bump(2)
+        elseif why == "error" then
+          err("bzip2: " .. shown .. ": " .. tostring(garbage) .. "\n")
+          bump(1)
+        elseif why == "crc" then
+          err("bzip2: " .. shown .. ": " .. (o.t and "data integrity (CRC) error in data\n"
+            or "Data integrity error when decompressing.\n"))
           bump(2)
         else
           err("bzip2: " .. shown .. ": Compressed file ends unexpectedly;\n\tperhaps it is corrupted?\n")
@@ -181,7 +220,7 @@ local function run(S, a)
         -- (held: a policy is asked about the name, and what is there is replaced through the hold)
         held, e = dfs.hold(outname, false)
         local ok = held
-        if ok and held:stat(true) then ok, e = held:renew() end
+        if ok and o.f and held:stat(true) then ok, e = held:renew() end
         if ok then outfd, e = held:open("wx", 384) end
         if not outfd then
           err("bzip2: Can't create output file " .. outname .. ": " .. tostring(e) .. ".\n")
@@ -213,6 +252,12 @@ local function run(S, a)
       if outname and not o.k then
         local input <close>, why = dfs.hold(f, false)
         local gone
+        local other = input and R.need("usedinput")(input, was)
+        if other then
+          err("bzip2: " .. f .. ": file " .. other .. " while " .. (o.d and "decompressing" or "compressing") .. " -- not removed.\n")
+          bump(1)
+          goto close
+        end
         if input then gone, why = input:unlink() end
         if not gone then
           err("bzip2: Can't remove input file " .. f .. ": " .. tostring(why) .. ".\n")

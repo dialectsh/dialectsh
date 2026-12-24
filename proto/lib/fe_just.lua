@@ -8,9 +8,10 @@
 local fe = {program = true, chunk = true, environment = "just"}
 local VERSION = "1.59.0"
 
--- errors are tables {k = "just", msg, tok, code}; tok = {line, col, len} (0-based), src and path when known
+-- errors are tables {k = "just", msg, tok, code}; tok = {line, col, len} (0-based), src and path when known. What to
+-- write instead of an unsupported thing is said when it is printed (lib/rt/just.lua, lib/rt/hints/just.lua)
 local function jerr(t) t.k = "just" error(t, 0) end
-local function unsupported(what, tok) jerr { msg = "unsupported: " .. what .. " (dialectsh-just implements a subset of just " .. VERSION .. ")", tok = tok, code = 1 } end
+local function unsupported(what, tok) jerr { msg = "unsupported: " .. what, tok = tok, code = 1 } end
 fe.jerr, fe.unsupported, fe.VERSION = jerr, unsupported, VERSION
 
 local function blt(a, b)
@@ -94,11 +95,16 @@ local function lex(src, path)
   local function ws_token() while nextc() == " " or nextc() == "\t" do advance() end token("Whitespace") end
   local function starts(s, p) return s:sub(1, #p) == p end
 
+  -- (the next byte that is no white space, kept: a run of blank lines asks for the same one at each)
+  local solid = 0
+  local function nextsolid()
+    if solid <= eoff then solid = src:find("[^ \t\r\n]", eoff + 1) or n + 1 end
+    return solid
+  end
+
   local function line_start()
-    local rest = src:sub(eoff + 1)
-    local nb = rest:find("[^ \t]")
-    local nbi = nb and nb - 1 or #rest
-    local ws, r2 = rest:sub(1, nbi), rest:sub(nbi + 1)
+    local nb = src:find("[^ \t]", eoff + 1) or n + 1
+    local ws, r2 = src:sub(eoff + 1, nb - 1), src:sub(nb, nb + 1)
     if #delims > 0 or #istack > 0 then
       if ws ~= "" then ws_token() end
       return
@@ -110,7 +116,7 @@ local function lex(src, path)
     local in_stack = false
     for _, x in ipairs(ind) do if x == ws then in_stack = true end end
     local kind, mws
-    if r2:sub(1, 1) == "\n" or r2:sub(1, 2) == "\r\n" or r2 == "" then kind = "blank"
+    if r2:sub(1, 1) == "\n" or r2 == "\r\n" or r2 == "" then kind = "blank"
     elseif ws == c then kind = "continue"
     elseif in_stack then kind = "decrease"
     elseif body and starts(ws, c) then kind = "continue"
@@ -121,7 +127,9 @@ local function lex(src, path)
     elseif #ws >= #c and not starts(ws, c) then kind = "inconsistent"
     else kind = "increase" end
     if kind == "blank" then
-      if rest:match("^[ \t\r\n]*\n[^ \t\r\n]") then while indented() do dedent() end end
+      -- (the next line with text starts at the margin: the indented lines end here)
+      local text = nextsolid()
+      if text <= n and text > eoff + 1 and src:sub(text - 1, text - 1) == "\n" then while indented() do dedent() end end
       if ws ~= "" then ws_token() end
     elseif kind == "continue" then
       if c ~= "" then for _ = 1, #c do advance() end token("Whitespace") end
@@ -145,12 +153,12 @@ local function lex(src, path)
 
   local function lex_string()
     if rest_starts("'''") or rest_starts('"""') or rest_starts("```") then
-      cerr("unsupported: indented strings and backticks (''' \"\"\" ```) (dialectsh-just implements a subset of just " .. VERSION .. ")", 3)
+      cerr("unsupported: indented strings and backticks (''' \"\"\" ```)", 3)
     end
     local d = nextc()
     local last = toks[#toks]
     if d ~= "`" and last and last.kind == "Identifier" and last.s == "f" then
-      cerr("unsupported: format strings (f\"...\") (dialectsh-just implements a subset of just " .. VERSION .. ")", 1)
+      cerr("unsupported: format strings (f\"...\")", 1)
     end
     advance()
     local esc = false
@@ -616,7 +624,7 @@ local function parse(toks)
     advance()
     local name = expect("Identifier")
     local k = name.s
-    if k == "lists" then unsupported("setting `lists` (unstable in just)", name) end
+    if k == "lists" then unsupported("setting `lists`", name) end
     if SET_BOOL[k] then
       local v = true
       if accepted("ColonEquals") then
@@ -657,6 +665,7 @@ local function parse(toks)
       repeat
         local name = expect("Identifier")
         local args = {}
+        if ATTRS_UNSUPPORTED[name.s] then unsupported("attribute `" .. name.s .. "`", name) end
         if accepted("ParenL") then
           while not next_is("ParenR") do
             local t = nexttok()
@@ -674,7 +683,6 @@ local function parse(toks)
         end
         local spec = ATTRS[name.s]
         if not spec then
-          if ATTRS_UNSUPPORTED[name.s] then unsupported("attribute `" .. name.s .. "`", name) end
           cerr("unknown attribute `" .. name.s .. "`", name)
         end
         local n, lo, hi = #args, spec[1], spec[2]

@@ -72,10 +72,9 @@ local function install(P,G,H)
       P.write_attribute(result,"st_"..key,s[key])
     end
     for _,key in ipairs({"atime","mtime","ctime"}) do
-      values[#values+1] = math.floor(t[key])
+      values[#values+1] = s[key.."_s"]
       P.write_attribute(result,"st_"..key,t[key])
-      local ns = key == "mtime" and t.mtns or math.floor(t[key]*1e9)
-      P.write_attribute(result,"st_"..key.."_ns",ns)
+      P.write_attribute(result,"st_"..key.."_ns",P.ints.add(P.ints.mul(s[key.."_s"],1000000000),s[key.."_n"]))
     end
     result.storage = P.tuple(values)
     return result
@@ -114,17 +113,22 @@ local function install(P,G,H)
     check(obj,nil,dfs.chmod(path,mode))
     return N
   end,{path=1,mode=2,follow_symlinks=3})
+  -- the time T as whole seconds and nanoseconds
+  local function split(t)
+    if t ~= t then P.fail("ValueError","Invalid value NaN (not a number)") end
+    local sec = math.tointeger(math.floor(t))
+    if not sec then P.fail("OverflowError","timestamp out of range for platform time_t") end
+    return sec,math.floor((t-sec)*1e9)
+  end
   define("utime",1,2,function(a)
     H.dirfd(a[5])
     local path,_,obj = H.path(a[1])
     local nf = a[4] ~= nil and not P.truth(a[4])
-    local sec,ns = vp.wall()
-    ns = 0
     if a[3] ~= nil and a[2] ~= nil and a[2] ~= N then
       P.fail("ValueError", "utime: you may specify either 'times' or 'ns' but not both")
     end
     local times = a[3] or a[2]
-    local first
+    local first,rest,sec,ns = true -- (now)
     if times ~= nil and times ~= N then
       local pair = P.payload(times)
       if P.kind(pair) ~= "tuple" or pair.n ~= 2 then
@@ -133,21 +137,19 @@ local function install(P,G,H)
       end
       first,sec = P.payload(pair.data[1]),P.payload(pair.data[2])
       if a[3] then
-        local n = P.index(sec)
-        first,sec,ns = P.index(first)//1000000000,n//1000000000,n%1000000000
+        local m,n = P.index(first),P.index(sec)
+        first,rest,sec,ns = m//1000000000,m%1000000000,n//1000000000,n%1000000000
       else
         if type(first) ~= "number" or type(sec) ~= "number" then
           P.fail("TypeError", "utime: 'times' must be either a tuple of two ints or None")
         end
-        ns = math.floor((sec-math.floor(sec))*1e9)
-        sec = math.floor(sec)
+        first,rest = split(first)
+        sec,ns = split(sec)
       end
     end
-    check(obj,nil,dfs.utime(path,nf and sec or first or sec,nf))
-    if not nf and (first ~= sec or ns ~= 0) then
-      local h <close> = held(path,obj)
-      check(obj,nil,h:utime(first and sec or nil,ns))
-    end
+    -- (with a policy the hold follows the link, else the call does)
+    local h <close> = check(obj,nil,dfs.hold(path,not nf,true))
+    check(obj,nil,h:utime(sec,ns,first,rest,nf))
     return N
   end,{path=1,times=2,ns=3,follow_symlinks=4,dir_fd=5})
   for name,fn in pairs({rename=dfs.rename,replace=dfs.rename,symlink=dfs.symlink}) do

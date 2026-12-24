@@ -119,17 +119,25 @@ local function fbenv(n)
   return v ~= nil and v ~= "" and v ~= "0" and v or nil
 end
 function R.nohost(S, name, a, why, assigns)
-  if #hooks > 0 and not hostfallback then
-    vp.write(2, name .. ": option or input not supported by the built-in " .. name .. " (under a policy the host's "
-      .. name .. " is not run in its place; run it by its path if the policy allows that)\n")
-    return true
-  end
+  local refused, host, reason = #hooks > 0 and not hostfallback, nil, nil
   -- untrusted without a policy: the host's nohup or find would start the host's bash and utilities for the command it is
   -- given, where the restricted mode does not reach (lib/rt/starts.lua). R.hostfallback does not change that
-  local starts = vp.untrusted() and R.need("starts")[name]
-  if starts and (starts == true or starts(S, a, assigns)) then
-    vp.write(2, name .. ": option or input not supported by the built-in " .. name .. " (untrusted: the host's "
-      .. name .. ", which starts commands itself, is not run in its place)\n")
+  if not refused and vp.untrusted() then
+    local starts = R.need("starts")[name]
+    refused = starts and (starts == true or starts(S, a, assigns))
+    if refused then host, reason = "no", "starts" end
+  end
+  -- under any policy and untrusted: what ours refuses to make, the host's program would make for an option ours lacks
+  if not host and (#hooks > 0 or vp.untrusted()) then
+    local makes = R.need("refused")[name]
+    if makes and (makes == true or makes(S, a, assigns)) then
+      refused, reason = true, "makes"
+      if #hooks == 0 then host = "no" end
+    end
+  end
+  if refused then
+    why = why or R.need("fallback").why(name, a, assigns)
+    vp.write(2, R.need("hints_util").call(S, name, a, why, host, reason))
     return true
   end
   return R.fbgate(S, name, a, why, assigns)

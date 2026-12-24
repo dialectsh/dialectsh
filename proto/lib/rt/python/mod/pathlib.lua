@@ -246,7 +246,7 @@ function M.init(P, G)
   bindMethod(pure,"is_reserved",0,0,function(x)
     warn("pathlib.PurePath.is_reserved() is deprecated and scheduled for removal in Python 3.15")
     if not x.drive or x.drive:sub(1,2)=="\\\\" then return false end
-    local name=x.name:match("^[^.:]*"):upper():gsub(" +$","")
+    local name=x.name:match("^[^.:]*"):upper():match("^.*[^ ]") or ""
     return name=="CON" or name=="PRN" or name=="AUX" or name=="NUL" or name=="CONIN$" or name=="CONOUT$"
       or name:match("^COM[1-9]$")~=nil or name:match("^LPT[1-9]$")~=nil
   end)

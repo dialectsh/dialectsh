@@ -109,7 +109,7 @@ function Held:sibling(name)
   local _, base = self.h:info()
   local path, real = self.path, self.real
   if base ~= "." then
-    path = path:find("/", 1, true) and path:gsub("[^/]*/*$", "") or "."
+    path = path:match("^(.*[^/])/+[^/]+/*$") or path:match("^/") or "."
     real = real:match("^(.+)/[^/]*$") or "/"
   end
   return wrap(h, below(path, name), below(real, name))

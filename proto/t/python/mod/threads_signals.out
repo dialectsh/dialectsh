@@ -1,0 +1,15 @@
+sleep 'handler 15\nTimeoutError stopped True\n' 0 True
+sleep 'KeyboardInterrupt  True\n' 0 True
+event 'handler 15\nTimeoutError stopped True\n' 0 True
+event 'KeyboardInterrupt  True\n' 0 True
+queue 'handler 15\nTimeoutError stopped True\n' 0 True
+queue 'KeyboardInterrupt  True\n' 0 True
+join 'handler 15\nTimeoutError stopped True\n' 0 True
+join 'KeyboardInterrupt  True\n' 0 True
+child 'handler 15\nTimeoutError stopped True\n' 0 True
+read 'handler 15\nTimeoutError stopped True\n' 0 True
+read 'KeyboardInterrupt  True\n' 0 True
+accept 'handler 15\nTimeoutError stopped True\n' 0 True
+accept 'KeyboardInterrupt  True\n' 0 True
+write 'handler 15\nTimeoutError stopped True\n' 0 True
+write 'KeyboardInterrupt  True\n' 0 True

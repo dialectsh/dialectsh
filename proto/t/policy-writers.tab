@@ -336,11 +336,14 @@ n uniq : uniq f lno
 n split : split -l 9 f dno/x
 n bzip2 : bzip2 -k dno/r
 n zip : zip -q dno/new.zip f
+n zip : zip -q lz.zip g
 n mktemp : mktemp -d dno/XXXXXX
 
 e bzip2 : bzip2 -kf f
 e zstd : zstd -qf f
 e unzip : unzip -oq t.zip old
+e zip : zip -q n.zip f
+e zip : zip -q t.zip f
 e tar : tar xf t.tar old
 e cpio : cpio -iu old < t.cpio
 e cp : cp --remove-destination f old
@@ -359,6 +362,7 @@ p python : import os; os.makedirs("n/m")
 p python : import os; os.rmdir("empty")
 p python : import os; os.chmod("f", 0o600)
 p python : import os; os.utime("f", (1, 1))
+p python : import os; os.utime("lk", (1, 1), follow_symlinks=False)
 p python : import os; os.symlink("f", "n")
 p python : import os; os.truncate("f", 0)
 p python : import os; os.link("f", "n")
@@ -381,6 +385,7 @@ p python : import subprocess; subprocess.run(["cp", "f", "n"], check=True)
 p python : import os; os.system("cp f n")
 q python : import os; os.chmod("lno", 0o600)
 q python : import os; os.utime("lno", (1, 1))
+q python : import os; os.utime("no/lf", (1, 1), follow_symlinks=False)
 q python : import os; os.rename("dno/s", "n")
 q python : import shutil; shutil.rmtree("m")
 q python : import os; os.link("f", "dno/n")

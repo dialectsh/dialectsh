@@ -1,15 +1,19 @@
 -- SPDX-License-Identifier: MIT
 -- Parse the complete unified change before allowing any writes.
 local C = R.need("compare")
+
+-- whether the patch ends before LINE: there is none, or it is the last one, begins like "\ No newline at end of file"
+-- and has no newline itself (lib/cmd/patch.lua leaves no other line without one). A hunk whose lines are complete takes
+-- that as the mark; in any other it is a line that was cut
+local function ended(line)
+  return not line or line:sub(1,1) == "\\" and line:sub(-1) ~= "\n"
+end
+
 -- line INDEX of a hunk's body as it was before mail stripped its blanks: LEFT context lines, no more than 3, may be
 -- missing at the end of the patch. -> line | nil: no line of a hunk
 local function bodyline(lines,index,left)
   local line = lines[index]
-  if not line then return left and left <= 3 and " \n" or nil end
-  if line:sub(-1) ~= "\n" then
-    if line:sub(1,1) ~= " " then return end
-    line = line.."\n"
-  end
+  if ended(line) then return left and left <= 3 and " \n" or nil end
   if line == "\n" or line:sub(1,1) == "\t" then return " "..line end
   return line:match("^[ +%-]") and line
 end
@@ -17,7 +21,7 @@ end
 -- the hunk at LINES[INDEX] -> hunk, the number of the line after it | nil, the number of the line that is wrong, why
 local function one(lines,index)
   local header = lines[index]
-  local start,n,new,m = header:match("^@@ %-(%d+),?(%d*) %+(%d+),?(%d*) @@")
+  local start,n,new,m = header:match("^@@ %-(%d+)%f[%D],?(%d*) %+(%d+)%f[%D],?(%d*) @@")
   if not start then return nil,index,"missing line number" end
   start,new = math.tointeger(tonumber(start)),math.tointeger(tonumber(new))
   n,m = math.tointeger(tonumber(n) or 1),math.tointeger(tonumber(m) or 1)
@@ -25,17 +29,20 @@ local function one(lines,index)
   local h = {start=start,new=new,old={},body={},head=0,tail=0}
   local first = index
   index = index+1
-  local count = 0
+  local count,lost = 0,0
   while #h.old < n or count < m do
     local missing = n-#h.old
     local line = bodyline(lines,index,missing == m-count and missing)
     if not line then return nil,index,"malformed patch" end
-    if lines[index] then index = index+1 end
-    if lines[index] and lines[index]:match("^\\") then
+    local cut = ended(lines[index])
+    if cut then lost = lost+1 else index = index+1 end
+    local op = line:sub(1,1)
+    -- (the mark for a line without a newline stands after the last line of a side)
+    local last = op ~= "+" and missing == 1 or op ~= "-" and count+1 == m
+    if last and not cut and lines[index] and lines[index]:match("^\\") then
       line = line:sub(1,-2)
       index = index+1
     end
-    local op = line:sub(1,1)
     if op == " " then
       if h.head == #h.body then h.head = h.head+1 end
       h.tail = h.tail+1
@@ -46,6 +53,8 @@ local function one(lines,index)
   end
   if count ~= m or #h.old ~= n or #h.body == h.head then return nil,index-1,"malformed patch" end
   h.raw = header:gsub(",1 "," "):gsub("\r\n$","\n")..table.concat(lines,"",first+1,index-1)
+  if h.raw:sub(-1) ~= "\n" then h.raw = h.raw.."\n" end
+  h.raw = h.raw..(" \n"):rep(lost)
   if m == 0 then h.new = h.new+1 end
   if n == 0 then h.start = h.start+1 end
   return h,index
@@ -220,4 +229,4 @@ local function apply(hunks,input,o,choice,deleting)
   table.move(t,cursor,#t,#result+1,result)
   return text(result),rejects,backup,false,turned
 end
-return {parse=parse,apply=apply,reverse=reverse,decision=decision}
+return {ended=ended,parse=parse,apply=apply,reverse=reverse,decision=decision}

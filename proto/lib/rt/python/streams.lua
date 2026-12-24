@@ -6,6 +6,8 @@ local M = {}
 function M.install(P)
   if P.stream then return end
   local N, fail = P.none, P.fail
+  local restart = R.need("python/restart")(P)
+  local lock = R.need("python/filelock")(P)
   local ns = {}
   P.IOBase = P.class("IOBase", {}, {})
   local base = P.class("_IOBase", {P.IOBase}, ns)
@@ -19,7 +21,7 @@ function M.install(P)
   P.BytesIO = P.class("BytesIO", {P.BufferedIOBase}, {})
   P.StringIO.has_dict,P.BytesIO.has_dict=true,true
   P.UnsupportedOperation = P.class("UnsupportedOperation",{P.builtins.OSError,P.builtins.ValueError},{})
-  local function closed_message(obj, name)
+  function P.closed_message(obj, name)
     if obj.cls == P.StringIO then return "I/O operation on closed file" end
     if P.isinstance(obj, P.Binary) and (name == "read" or name == "write") then
       return name .. (name == "read" and " of" or " to") .. " closed file"
@@ -36,7 +38,8 @@ function M.install(P)
         fail("ValueError", "I/O operation on uninitialized object")
       end
       if not s then fail("TypeError", P.wrong_receiver(name, "_io._IOBase", args[1])) end
-      if s.closed and name ~= "close" and name ~= "__exit__" then fail("ValueError", closed_message(obj, name)) end
+      if s.closed and name ~= "close" and name ~= "__exit__" then fail("ValueError", P.closed_message(obj, name)) end
+      if s.collecting then P.settle_writes(s) end
       return body(s, table.unpack(args, 2))
     end)
   end
@@ -119,8 +122,7 @@ function M.install(P)
     end
   end
 
-  local function read(s, size, line)
-    if not s.readable then unsupported("not readable") end
+  local function parse(s, size, line)
     local left = -1
     if size ~= nil and size ~= N then left = P.index(size) end
     local out = {}
@@ -205,6 +207,21 @@ function M.install(P)
     end
     return table.concat(out)
   end
+  -- hold(s): s is this thread's to read until the result is closed
+  local function hold(s)
+    s.reader = s.reader or {}
+    return lock.hold(s.reader,function()
+      return "<_io.Buffered" .. (s.writable and "Random" or "Reader") .. " name=" .. P.repr(s.name or N) .. ">"
+    end)
+  end
+  -- What one call reads stays together also when it waits for input several times
+  local function read(s, size, line)
+    if not s.readable then unsupported("not readable") end
+    if s.memory or not s.reader and not restart.threads() then return parse(s, size, line) end
+    local held <close> = hold(s)
+    if s.closed then fail("ValueError", P.closed_message(s.obj, "read")) end
+    return parse(s, size, line)
+  end
   method("read",0,1,function(s,n) return value(s,read(s,n)) end)
   method("readline",0,1,function(s,n) return value(s,read(s,n,true)) end)
   method("readlines",0,1,function(s,hint)
@@ -230,7 +247,7 @@ function M.install(P)
     return function()
       -- Reinitialization can replace the stream while the iterator is live.
       local s = obj.stream
-      if s and not s.closed and s.readable and not s.newline and not s.binary
+      if s and not s.closed and s.readable and not s.newline and not s.binary and not (s.reader and s.reader.owner)
         and P.has_next_slot(obj, stream_next) then
         local line = buffered_line(s)
         if line then return line end
@@ -240,28 +257,13 @@ function M.install(P)
   end
 
   local function write(s,item)
-    if not s.writable then unsupported("not writable") end
-    local raw = s.binary and P.buffer(item) or P.payload(item)
-    if type(raw) ~= "string" then
-      fail("TypeError",
-        s.name == nil and "string argument expected, got '" .. P.type_name(item) .. "'" or P.must_be("write() argument", "str", item))
-    end
-    local n = length(s,raw)
-    if not s.binary then
-      if s.newline and s.newline ~= "" and s.newline ~= "\n" then
-        raw = raw:gsub("\n",s.newline)
-      end
-      if s.encode then raw = s.encode(raw)
-      elseif s.errors then raw = P.codec.encode(raw,s.encoding or "utf-8",s.errors) end
-    end
+    local raw,text = P.encoded_write(s,item)
     s.push(raw)
-    return n
+    return length(s,text)
   end
   method("write",1,1,write)
-  method("writelines",1,1,function(s,lines)
-    for line in P.iter(lines) do write(s,line) end
-    return N
-  end)
+  P.stream_write = ns.write
+  method("writelines",1,1,P.write_lines)
   method("tell",0,0,function(s)
     if not s.tell then unsupported("not seekable") end
     return s.tell()
@@ -288,8 +290,16 @@ function M.install(P)
     if not s.fd then unsupported("fileno") end
     return s.fd
   end)
-  method("flush",0,0,function() return N end)
+  -- (nothing is kept back, but another thread's write may still wait for room)
+  local function flush(s)
+    if s.queue and s.queue[1] then restart.drain(s.fd,s.queue) end
+    return N
+  end
+  method("flush",0,0,flush)
+  -- Another thread that reads or writes finishes first, as in CPython: its descriptor must not become another file's
   local function close(s)
+    local held <close> = s.reader and s.reader.owner and hold(s) or nil
+    if not s.closed then flush(s) end
     if not s.closed and s.close then s.close() end
     s.closed, s.obj.attrs.closed = true, true
     return N
@@ -307,20 +317,25 @@ function M.install(P)
   P.BufferedReader = P.class("BufferedReader",{P.Binary},{__module__="_io"})
   P.BufferedWriter = P.class("BufferedWriter",{P.Binary},{__module__="_io"})
   local function standard(fd,name)
-    local s = {fd=fd,name="<"..name..">", mode=fd==0 and "r" or "w", readable=fd==0, writable=fd~=0}
+    local queue = fd == 1 and P.stdout_queue or fd == 2 and P.stderr_queue or {}
+    local s = fd == 1 and P.stdout_stream or {fd=fd,name="<"..name..">",writable=fd~=0,queue=queue}
+    s.mode,s.readable = fd==0 and "r" or "w",fd==0
     function s.pull()
-      local data, msg = vp.read(fd,8192)
-      if not data then fail("OSError",msg) end
+      local data, msg, num = restart.read(fd,8192)
+      if not data then fail("OSError",num,msg) end
       return data
     end
-    function s.push(text)
-      if fd == 1 then return P.write(text) end
-      if not vp.write(fd,text) then fail("OSError", 5, "Input/output error") end
+    s.push = s.push or function(text)
+      local done, msg, num = restart.write(fd,text,queue)
+      if not done then
+        if num == 32 and P.broken_pipe then P.broken_pipe() end
+        fail("OSError",num,msg)
+      end
     end
     local obj = P.stream(s)
-    local raw = {fd=fd,name=s.name,mode=s.mode.."b",binary=true,readable=s.readable,writable=s.writable}
+    local raw = {fd=fd,name=s.name,mode=s.mode.."b",binary=true,readable=s.readable,writable=s.writable,queue=queue}
     raw.pull = s.pull
-    raw.push = fd == 1 and P.sink or s.push
+    raw.push = s.push
     local buffer = P.stream(raw,fd == 0 and P.BufferedReader or P.BufferedWriter)
     obj.attrs.buffer = buffer
     function s.close() close(raw) end

@@ -80,8 +80,9 @@ end
 local fp
 local function fingerprint()
   if fp ~= nil then return fp end
+  -- (loaded here if nothing has needed it yet: its parts are only known then)
+  R.frontend("bash")
   local parts = R.feparts.bash
-  if not parts then fp = false return fp end
   local l = {} for _, p in ipairs(parts) do l[#l + 1] = p end
   l[#l + 1] = LIB .. "/rt/bash.lua" l[#l + 1] = LIB .. "/rt/ccache.lua"
   table.sort(l)

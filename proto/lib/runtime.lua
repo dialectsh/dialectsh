@@ -578,6 +578,31 @@ R.need("strands")
 
 -- eval / source in any dialect -------------------------------------------------
 R.frontends = {}
+-- by dialect: what its runtime does with the frontend as soon as that is loaded, before or after the runtime itself
+R.onfrontend = {}
+-- no memory for it: Lua's own error, which names no place. A pcall that goes on after an error (a prompt shown as
+-- written, a value taken as text) must not go on after this one: what did not run would be lost without a word
+function R.isnomem(e)
+  return type(e) == "string" and string.find(e, "^not enough memory$") ~= nil
+    or type(e) == "string" and string.find(e, "^[^\n]*:%d+: not enough memory$") ~= nil
+end
+function R.nomem(e)
+  if R.isnomem(e) then error(e, 0) end
+end
+-- a trap's action is read when it runs, a clean-up at the very end. What reads it is loaded when the trap is set: where
+-- it does not fit, `trap` says so, and nothing that counts on the trap has run
+function R.trapparser(S)
+  if S.bash or S.dialect == "sh" then R.frontend(S.bash and "bash" or "sh") end
+end
+-- room to read and start an EXIT trap, held from when it is set until it runs: what the shell did meanwhile may have
+-- taken the rest of its memory
+function R.exitroom(hold)
+  R.exitkeep = hold and (R.exitkeep or string.rep("\0", 65536)) or nil
+end
+function R.whenfrontend(d, f)
+  R.onfrontend[d] = f
+  if R.frontends[d] then f(R.frontends[d]) end
+end
 -- a frontend is a pure compiler: it is loaded in a sealed environment without R, vp, io, os or load
 --   units(src,opts) -> next() -> lua text | nil     raises {k="syntax",m=,line=,eof=}
 --   opts: aliases() -> table|nil, line, strict, commands (signatures only), const (operators for folding)
@@ -661,6 +686,7 @@ function R.frontend(d)
   f = R.loadmain(m)
   R.frontends[d] = f
   R.feparts[d] = parts
+  if R.onfrontend[d] then R.onfrontend[d](f) end
   return f
 end
 R.feparts = {}
@@ -765,6 +791,8 @@ end
 function R.report(S, e)
   local fe = R.frontends[S.dialect]
   if fe and fe.message then
+    -- (a refusal of ours, not a script's own error: what to write instead)
+    if fe.hints and (e.unsup or e.k == "syntax") then e = R.need("hints").refusal(fe.hints, e, S) end
     vp.write(2, fe.message(e))
   else
     local m = tostring(e.m or e.msg)
@@ -1011,6 +1039,7 @@ function R.shprompttext(S, n)
   local st, sub = S.st, S.csubst
   local ok, text = pcall(R.word, S, v)
   S.st, S.csubst = st, sub
+  if not ok then R.nomem(text) end
   return ok and type(text) == "string" and text or v
 end
 function R.stdin(S)
@@ -1205,7 +1234,7 @@ R.need("utilbuiltins")
 -- the version (spec/00-naming.md): dialectsh first, then what it is compatible with. DIALECTSH_VERSION holds it in
 -- every
 -- dialect; BASH_VERSION, BASH_VERSINFO and MAKE_VERSION keep the values scripts test
-R.VERSION="0.1.4"
+R.VERSION="0.1.5"
 local COMPAT = {
   sh = "POSIX sh", ["dsh-sh"] = "POSIX sh", nu = "nu 0.117 compatible subset", bash = "GNU bash 5.3 compatible",
   make = "GNU make 4.4.1 compatible", just = "just 1.59.0 compatible subset", task = "go-task 3.55.0 compatible subset",

@@ -1142,7 +1142,11 @@ static int parse_rel(char *p, struct relitems *r)
         continue;
       }
       if (!isdigit(*p) || hasord) return 0;
-      for (n = 0; isdigit(*p); p++) if (n < 100000000) n = n*10+*p-'0';
+      // (dialectsh: every digit counts, "1970-01-01 UTC 1735000000 seconds"
+      // is a common form; a number that does not fit is an invalid date)
+      for (n = 0; isdigit(*p); p++)
+        if (__builtin_mul_overflow(n, 10, &n)
+            || __builtin_add_overflow(n, *p-'0', &n)) return 0;
       if (*p == ':' && !sign) {
         unsigned hh = n, mm = 0, ss = 0, len = 0;
 
@@ -1150,7 +1154,7 @@ static int parse_rel(char *p, struct relitems *r)
         p += len, len = 0;
         if (*p == ':' && (1 > sscanf(p, ":%2u%n", &ss, &len) || !len)) return 0;
         p += len;
-        if (hh > 23 || mm > 59 || ss > 60 || r->hastime || r->fmttime) return 0;
+        if (n > 23 || mm > 59 || ss > 60 || r->hastime || r->fmttime) return 0;
         r->hastime = 1, r->h = hh, r->mi = mm, r->sec = ss, r->items++;
         last = 0;
         continue;
@@ -1166,7 +1170,8 @@ static int parse_rel(char *p, struct relitems *r)
     if (!hasnum && !hasord) {
       if (!strcmp(w, "ago")) {
         if (!last) return 0;
-        *last -= 2*lastv;
+        *last -= lastv;
+        if (__builtin_sub_overflow(*last, lastv, last)) return 0;
         last = 0;
         continue;
       }
@@ -1205,8 +1210,8 @@ static int parse_rel(char *p, struct relitems *r)
     }
     if (j<ARRAY_LEN(units)) {
       last = field[ufield[j]];
-      lastv = n*umul[j];
-      *last += lastv;
+      if (__builtin_mul_overflow(n, umul[j], &lastv)
+          || __builtin_add_overflow(*last, lastv, last)) return 0;
       r->items++, hasord = 0;
       continue;
     }
@@ -1453,6 +1458,37 @@ static char *date_prep(char *str)
   return s;
 }
 
+// (dialectsh: mktime for a date that relative items moved; -1 is a second
+// before 1970 when it set tm_wday, else str is an invalid date)
+static time_t rel_mktime(struct tm *tm, char *str)
+{
+  time_t t;
+
+  tm->tm_isdst = tm->tm_wday = -1;
+  if ((t = mktime(tm)) == -1 && tm->tm_wday == -1) xvali_date(0, str);
+
+  return t;
+}
+
+// (dialectsh: does the run of digits at s have the length of a format that
+// starts with one, "%m%d%H%M" or "%Y%m%d %H%M"? strptime takes one digit for a
+// field when two are too many, so "99999999999 days" was September 9 09:09 and
+// 9999999 days. The blank in a format matches none too: "202612241030". A
+// number before a unit is never a date)
+static int date_digits(char *format, char *s)
+{
+  int len = 0, n = strspn(s, "0123456789");
+
+  while (*format == '%') {
+    len += (format[1] == 'Y') ? 4 : 2;
+    format += 2;
+    if (*format == ' ' && n>len) format++;
+  }
+
+  return len<8 || (*format && *format != ' ')
+    || (n == len && !rel_unit(s+n+strspn(s+n, " ")));
+}
+
 // Parse date string (relative to current *t). Sets time_t and nanoseconds.
 void xparsedate(char *str, time_t *t, unsigned *nano, int endian)
 {
@@ -1491,11 +1527,16 @@ void xparsedate_tz(char *str, time_t *t, unsigned *nano, int endian,
     "%a %b %e %H:%M:%S %Y"}; // (dialectsh: asctime, local time)
 
   *nano = 0;
+  // (dialectsh: *t may be the time of a file, touch -r FILE -d DATE. GNU touch
+  // refuses every date then when its year does not fit an int)
+  if (!localtime_r(&now, &tm)) xvali_date(0, str);
   s = prep = date_prep(str);
 
   // Parse @UNIXTIME[.FRACTION] (dialectsh: blanks around it, as GNU)
   s += strspn(s, " \t");
+  errno = 0;
   if (1 == sscanf(s, "@%lld%n", &ll, &len)) {
+    if (errno == ERANGE) xvali_date(0, str);
     if (*(s+=len)=='.') for (len = 0, s++; len<9; len++) {
       *nano *= 10;
       if (isdigit(*s)) *nano += *s++-'0';
@@ -1504,7 +1545,7 @@ void xparsedate_tz(char *str, time_t *t, unsigned *nano, int endian,
     *t = ll;
     // (dialectsh: before 1970 the fraction counts back too: @-1.5 is -2 + .5)
     if (strchr(str, '-') && *nano) {
-      *t -= 1;
+      if (__builtin_sub_overflow(*t, 1, t)) xvali_date(0, str);
       *nano = 1000000000-*nano;
     }
     s += strspn(s, " \t");
@@ -1520,6 +1561,7 @@ void xparsedate_tz(char *str, time_t *t, unsigned *nano, int endian,
     // (dialectsh: for date -d, eight digits are YYYYMMDD as in GNU date, not
     // the MMDDhhmm of setting the clock)
     if (endian == 2 && i>=7 && i<=9 && strspn(s, "0123456789") == 8) continue;
+    if (!date_digits(formats[i], s)) continue;
     // (dialectsh: a zone read for a format that then failed is dropped again)
     if (tzchanged) {
       if (oldtz) setenv("TZ", oldtz, 1);
@@ -1635,19 +1677,18 @@ void xparsedate_tz(char *str, time_t *t, unsigned *nano, int endian,
   // (dialectsh: years, months and days move the calendar date, a weekday with
   // no calendar date selects the day, hours to seconds the time itself)
   if (rel.y || rel.mo || rel.d) {
-    tm.tm_year += rel.y;
-    tm.tm_mon += rel.mo;
-    tm.tm_mday += rel.d;
-    tm.tm_isdst = -1;
-    if ((*t = mktime(&tm)) == -1) error_exit(strcmp(toys.which->name, "touch") ? "invalid date '%s'" : "invalid date format '%s'", str);
+    if (__builtin_add_overflow(tm.tm_year, rel.y, &tm.tm_year)
+        || __builtin_add_overflow(tm.tm_mon, rel.mo, &tm.tm_mon)
+        || __builtin_add_overflow(tm.tm_mday, rel.d, &tm.tm_mday))
+      xvali_date(0, str);
+    *t = rel_mktime(&tm, str);
   }
   if (rel.haswd && !hasdate) {
     tm.tm_mday += (rel.wd-tm.tm_wday+7)%7
       + 7*(rel.wdord-(rel.wdord>0 && tm.tm_wday!=rel.wd));
-    tm.tm_isdst = -1;
-    if ((*t = mktime(&tm)) == -1) error_exit(strcmp(toys.which->name, "touch") ? "invalid date '%s'" : "invalid date format '%s'", str);
+    *t = rel_mktime(&tm, str);
   }
-  *t += rel.secs;
+  if (__builtin_add_overflow(*t, rel.secs, t)) xvali_date(0, str);
 
   // (dialectsh: an unset TZ is unset again, so that the date shows in local time)
   if (oldtz) setenv("TZ", oldtz, 1);

@@ -7,6 +7,9 @@
 #                      is not run in its place under a policy or untrusted
 #   k NAME : COMMAND   it does not support this call either, but the host's starts nothing there: untrusted it is run
 #   s NAME : COMMAND   as k, but the host's starts a program by its own choice of name: the system's, not the script's
+#   l NAME : COMMAND   it does not support this call, and the host's would make a hard link or a FIFO named hard, which
+#                      ours refuse: under a policy, with R.hostfallback too, and untrusted it is not run
+#   n NAME : COMMAND   as l, but the host's makes neither there: it is run
 #   + NAMES : WHY      it has no such call
 #   = NAMES : WHY      it starts something, but no command its arguments name: what
 #   - NAMES :          it starts nothing; the test looks for a start in its source
@@ -54,10 +57,20 @@ h tar : tar --totals --checkpoint=1 --checkpoint-act=exec=@ -cf list one
 h tar : TAR_OPTIONS=--use-compress-program=@ tar --totals -cf list one
 h tar : tar --totals -cf 'a=b:x' one
 h tar : tar --totals -c --file -h:x one
+h tar : tar cbf 20 -h:x --totals one
+h tar : tar --posix --exclude --force-local -cf 'a=b:x' one
+h tar : tar --posix --unknown --force-local -cf 'a=b:x' one
+h tar : tar cfV -w -- --use-compress-program=@ one
+h tar : tar cfV list -- --to-command=@ one
 s tar : PATH=$PWD/fake:$PATH tar --totals --posix -zcf list one
 s tar : PATH=fake:$PATH tar --totals --checkpoint=1 -czf list one
 k tar : tar --totals --posix --xattrs -cf list one
 k tar : tar --totals --checkpoint=1 -zcf list one
+k tar : tar --posix --exclude two --force-local -cf ./'a=b:x' one
+k tar : tar --posix --exclude two --force-local -cf 'a=b:x' one
+k tar : tar --posix --wildcards --force-local -cf 'a=b:x' one
+k tar : tar -H posix -B --pax-option delete=atime --force-local -cf 'a=b:x' one
+h tar : tar --posix --wildcards --add-file --force-local -cf 'a=b:x' one
 h rg : rg --pre @ . one
 h rg : RIPGREP_CONFIG_PATH=config rg --stats one one
 s rg : PATH=$PWD/fake:$PATH rg --stats -nz one one.gz
@@ -65,9 +78,15 @@ k rg : rg --json one one
 k rg : rg --column -U one one
 h cpio : cpio --rsh-command=@ -o -F host:list
 h cpio : cpio --rsh=@ -o -O host:list
+h cpio : cpio -o -M --force-local -O 'a=b:x'
 k cpio : cpio -o -0 -O list
+k cpio : cpio -o -0 --force-local -O 'a=b:x'
+k cpio : cpio -o --null --nonmatching --format newc --force-local -O 'a=b:x'
+h cpio : cpio -o --null --quoting-style --force-local -O 'a=b:x'
 h zip : zip -T -TT @ list one
 h zip : ZIPOPT=-T zip -sf list one
+h zip : zip -n -- --test --unzip-command=@ list one
+h zip : zip -sf -- list --test
 k zip : zip -sf list one
 s file : PATH=$PWD/fake:$PATH file -kz one.gz
 s file : file -k one
@@ -88,8 +107,50 @@ h man : man --html=@ sh
 h man : BROWSER=@ man -H sh
 h man : man -P @ -w sh
 k man : man -w
-+ nohup sdiff stdbuf : ours takes every call or says that it is wrong
++ link nohup sdiff stdbuf : ours takes every call or says that it is wrong
 + toybox : the host has none
+
+# (links holds the files f and g, links of each other, and the FIFO pipe; the archives hold f, its link hard and pipe)
+l ln : ln -d one hard
+l ln : ln --interactive one hard
+l ln : ln -i -S -s one hard
+l ln : ln -i --suff -s one hard
+l ln : ln -i --unknown -s one hard
+l ln : ln -iw -s one hard
+n ln : ln -i -sf one soft
+n ln : ln --interactive -b -S x --symbolic -f one soft
+n ln : ln -i --backup=t --no-target-directory -S x -f -s one soft
+l cp : cp --debug -l one hard
+l cp : cp one hard --strip-trailing-slashes --lin
+l cp : cp --strip-trailing-slashes -R links/pipe hard
+l cp : cp --strip-trailing-slashes -pa links/pipe hard
+n cp : cp --debug one three
+n cp : cp --strip-trailing-slashes -p --preserve=mode,timestamps one three
+l mv : mv --strip-trailing-slashes links/pipe hard
+l mv : mv --debug links/pipe hard
+l mv : mv --update=none links/pipe hard
+l mkfifo : mkfifo -Z hard
+l mkfifo : mkfifo --context -m 600 hard
+l tar : tar --totals -xf links.tar
+l tar : tar xf links.tar --warning=none
+l tar : tar --totals -f links.tar --ext hard f
+l tar : TAR_OPTIONS=-x tar --totals -f links.tar
+l tar : tar fV links.tar -- --totals -x
+l tar : tar --totals -Lxf links.tar
+l tar : tar --totals -Hxf links.tar
+n tar : tar --totals -tf links.tar
+l cpio : cpio --force-local -iF links.cpio
+l cpio : cpio --only-verify-crc --extr -F links.cpio
+l cpio : cpio --extract -F links.cpio
+l cpio : cpio -i --file=links.cpio
+l cpio : cpio -i --rename-batch-file -t -F links.cpio
+l cpio : cpio -i --rename-batch-f --list -F links.cpio
+l cpio : cpio -i --rename-batch-file -vt -F links.cpio
+l cpio : cpio -i -f -t --force-local -F links.cpio
+l cpio : cpio -p --force-local -t hard
+n cpio : cpio -itn --force-local -F links.cpio
+n cpio : cpio -i --quiet --force-local --file=links.cpio -vt
+n cpio : cpio --list -F links.cpio
 
 = cp egrep fgrep grep hexdump iconv patch ps sed : itself, as the C utility, or the system's program of its own name
 = gzexe zcmp zdiff zegrep zfgrep zforce zgrep zless zmore znew : programs whose names it has itself

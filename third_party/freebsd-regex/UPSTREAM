@@ -68,6 +68,8 @@ Local changes (dialectsh; each is marked "dialectsh:" in the code, and git log h
     start a branch that can match nothing only through a * is not taken to match nothing ((a*|b)*(.*) on ab: \1 b),
     and after a branch that can match nothing but cannot be taken the rest are tried last first ((a{0,2}|b|ba)*$ on
     ba: \1 ba)
+  - REG_ATSTART (eflags, a dialectsh extension): the match begins at the start (REG_STARTEND's rm_so) or there is none;
+    the text after it is read only as far as a match can go (tac -r, which tries the places from the end back)
   - REG_NONUL (cflags, a dialectsh extension): . does not match NUL (grep without -a, on a binary file, as GNU grep)
   Unchanged: \` and \' obey REG_NOTBOL and REG_NOTEOL as ^ and $ do (glibc's do not); {m,n} copies of a group that
   matches null may report the empty last copy ((a*){1,2} on aaa: \1 is 3,3; glibc's own answers differ between

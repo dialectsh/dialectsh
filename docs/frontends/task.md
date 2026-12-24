@@ -124,7 +124,7 @@ status 1 before variable evaluation.
 
 ```console
 $ dialectsh-task -t Tw.yml w
-task: unsupported: watch: (task w) (dialectsh-task implements a subset of go-task 3.55.0)
+task: unsupported: watch: (task w): go-task has it, dialectsh-task does not; in a task with sources:, use: while sleep 1; do dialectsh-task NAME; done
 ```
 
 Also refused:

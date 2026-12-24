@@ -109,41 +109,90 @@ local function sequence(s, zsh)
   return o
 end
 
--- the first brace expression of a list of items: -> where it opens, where it closes, the commas at its level; nil
-local function find(it, zsh)
-  local n = #it
-  local i = 1
-  while i <= n do
-    if it[i] == "{" and not (i > 1 and it[i - 1] == "$") then
-      -- find the matching close brace and the commas at this level
-      local d, commas = 0, {}
-      local j = i + 1
-      while j <= n do
-        local x = it[j]
-        if x == "{" then d = d + 1
-        -- (a } that closes no list and no sequence is text: the expression runs to a later one, bash)
-        elseif x == "}" then if d == 0 then if #commas > 0 or seqlen(text(it, i + 1, j - 1) or "", zsh) then return i, j, commas end else d = d - 1 end
-        elseif x == "," and d == 0 then commas[#commas + 1] = j
-        elseif x == "\\" then j = j + 1 end
-        j = j + 1
-      end
-    end
-    i = i + 1
+-- does a brace expression open at item i? Its closing brace and the commas at its level; nil: no, up to item n
+local function closing(it, i, n, zsh)
+  local d, commas = 0, {}
+  local j = i + 1
+  while j <= n do
+    local x = it[j]
+    if x == "{" then d = d + 1
+    -- (a } that closes no list and no sequence is text: the expression runs to a later one, bash)
+    elseif x == "}" then
+      if d > 0 then d = d - 1
+      elseif #commas > 0 or seqlen(text(it, i + 1, j - 1) or "", zsh) then return j, commas end
+    elseif x == "," and d == 0 then commas[#commas + 1] = j
+    elseif x == "\\" then j = j + 1 end
+    j = j + 1
   end
 end
--- the number of words expand makes of a list of items, without making them (a float: products can be large)
-local function count(it, zsh)
-  local i, close, commas = find(it, zsh)
-  if not i then return 1 end
-  local alts = 0
-  if #commas > 0 then
-    local s = i + 1
-    for _, c in ipairs(commas) do alts = alts + count(slice(it, s, c - 1), zsh) s = c + 1 end
-    alts = alts + count(slice(it, s, close - 1), zsh)
-  else
-    alts = seqlen(text(it, i + 1, close - 1), zsh)
+-- the first brace expression of the items a to n: -> where it opens, where it closes, the commas at its level; nil.
+-- One pass, however many braces have no partner. first[d]: the first { that sees the current item d levels below the
+-- innermost ones (false: none); list[d]: a comma was at its level, so the next } there closes it
+local function find(it, zsh, a, n)
+  a, n = a or 1, n or #it
+  local first, list, top = {false}, {false}, 1
+  local best, live = nil, 0 -- the first { known to open an expression; the levels that have one before it
+  local last = 0            -- the last brace, for a sequence: it has none inside
+  local function found(i)
+    if not best or i < best then best = i end
+    if first[top] and first[top] >= best then
+      first[top], list[top] = false, false
+      live = live - 1
+    end
   end
-  return alts * count(slice(it, close + 1, #it), zsh)
+  local function opens(i) return it[i] == "{" and (i == a or it[i - 1] ~= "$") end
+  local function open(i)
+    if first[top] or best then return end
+    first[top] = i
+    live = live + 1
+  end
+  local j = a
+  while j <= n and not (best and live == 0) do
+    local x = it[j]
+    if x == "{" then
+      top = top + 1
+      first[top], list[top] = false, false
+      if opens(j) then open(j) end
+      last = j
+    elseif x == "}" then
+      if list[top] then found(first[top])
+      else
+        if last >= a and opens(last) and closing(it, last, j, zsh) then found(last) end
+        -- (zsh: the bounds may be braces, {{..}})
+        if zsh and j - 5 >= a and opens(j - 5) and closing(it, j - 5, j, zsh) then found(j - 5) end
+      end
+      if top > 1 then
+        top = top - 1
+        if first[top + 1] then
+          if first[top] then live = live - 1 else first[top] = first[top + 1] end
+        end
+      end
+      last = j
+    elseif x == "," then list[top] = first[top] and true
+    elseif x == "\\" then
+      j = j + 1
+      if j <= n and it[j] == "{" then
+        open(j)
+        last = j
+      end
+    end
+    j = j + 1
+  end
+  if best then return best, closing(it, best, n, zsh) end
+end
+-- the number of words expand makes of the items a to n, without making them (a float: products can be large)
+local function count(it, zsh, a, n)
+  local total = 1.0
+  while true do
+    local i, close, commas = find(it, zsh, a, n)
+    if not i or total >= 1e18 then return total end -- (shown says no more than that)
+    if #commas > 0 then
+      local alts, s = 0, i + 1
+      for _, c in ipairs(commas) do alts, s = alts + count(it, zsh, s, c - 1), c + 1 end
+      total = total * (alts + count(it, zsh, s, close - 1))
+    else total = total * seqlen(text(it, i + 1, close - 1), zsh) end
+    a = close + 1
+  end
 end
 
 -- What an expansion makes is a list of steps in the order of its words: {word = w} is one word; {open = h} ... {close =
@@ -285,7 +334,7 @@ end
 function M.expand(w, zsh, lazy)
   local its = braceitems(w, zsh)
   if not its then return nil end
-  local n = count(its, zsh)
+  local n = count(its, zsh, 1, #its)
   if n <= FEW then return (expand(its, zsh, 0, FEW, math.huge)) end
   if n > M.MAXARGS and not lazy then return refuse(n) end
   local steps_ = expand(its, zsh, 1, 256, M.MAXSIZE) or
@@ -303,7 +352,9 @@ function M.list(w, zsh)
   return o
 end
 
+-- an integer as Lua code (-9223372036854775808 would be read as a float)
 local function number(i) return i == math.mininteger and "math.mininteger" or tostring(i) end
+M.number = number
 -- the code of steps: each(word) gives a word's code. quote: a text as a Lua string; K: a constant table's code
 function M.code(steps_, each, quote, K)
   local o = {}

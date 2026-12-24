@@ -23,7 +23,7 @@ function M.init(P, G)
   local function normalized(name)
     return (name:lower():gsub("[-_.]+","-"))
   end
-  local function trim(s) return (s:match("^%s*(.-)%s*$")) end
+  local trim = R.need("trim").both
   local function read(dir,name)
     local file = dir.."/"..name
     if not regular(file) then return N end

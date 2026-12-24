@@ -1,4 +1,6 @@
 zip b'contents'
 tar b'contents'
 gztar b'contents'
+bztar b'contents'
+xztar b'contents'
 True False

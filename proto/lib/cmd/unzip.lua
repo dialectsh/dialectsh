@@ -7,6 +7,11 @@
 local R,NAME=...
 -- a name as shown: control bytes as ^X (Info-ZIP does the same), so a listing cannot drive the terminal
 local function vis(s) return (s:gsub("[%c\127]",function(c) return "^"..string.char((c:byte()+64)%128) end)) end
+-- the comment of the archive, up to a NUL as Info-ZIP shows it: the same, with its lines and tabs
+local function remark(s)
+  s=s:match("^[^%z]*"):gsub("\r+\n","\n")
+  return (s:gsub("[^\n\t]+",vis))
+end
 local Z=vp.libload((DSH_LIB or ".").."/cmd/_zip.lua",_ENV)()
 local dgz=package.preload["dgz"]("dgz") local dfs=require "dfs"
 local function parse(a)
@@ -97,9 +102,12 @@ return {accepts=function(a) return parse(a)~=nil end,
     local path=o.zip local data
     for _,cand in ipairs{o.zip,o.zip..".zip",o.zip..".ZIP"} do data=Z.readfile(cand) if data then path=cand break end end
     if not data then err(string.format("unzip:  cannot find or open %s, %s.zip or %s.ZIP.\n",o.zip,o.zip,o.zip)) return 9 end
-    local ents,comment=Z.parse(data)
+    local ents,comment,damaged=Z.parse(data)
     if not ents then
-      if comment=="zip64" then err("unzip: zip64 archives are not supported by the built-in unzip\n") return 2 end
+      if comment=="zip64" then
+        err(R.need("hints_util").call(R.cur, "unzip", {}, "a zip64 archive"))
+        return 2
+      end
       if (o.q or 0)==0 then w("Archive:  "..path.."\n") end local emit=o.t and w or err
       emit(string.format("  End-of-central-directory signature not found.  Either this file is not\n  a zipfile, or it constitutes one disk of a multi-part archive.  In the\n  latter case the central directory and zipfile comment will be found on\n  the last disk(s) of this archive.\nunzip:  cannot find zipfile directory in one of %s or\n        %s.zip, and cannot find %s.ZIP, period.\n",path,path,path,path)) flush()
       return 9
@@ -108,6 +116,11 @@ return {accepts=function(a) return parse(a)~=nil end,
       if #o.files>0 then local m=false for _,p in ipairs(o.files) do if Z.glob(p,name) then m=true break end end if not m then return false end end
       for _,p in ipairs(o.x) do if Z.glob(p,name) then return false end end return true end
     local status=0
+    -- (Info-ZIP's words and status; the entries before the damaged one are dealt with)
+    local function tell()
+      err(string.format("error:  expected central file header signature not found (file #%d).\n",damaged))
+      return 3
+    end
     -- unmatched member patterns
     local missing=false
     for _,p in ipairs(o.files) do
@@ -126,11 +139,11 @@ return {accepts=function(a) return parse(a)~=nil end,
     end
     local q=o.q or 0
     if o.l then
-      if q==0 then w("Archive:  "..path.."\n") if comment~="" then w(comment.."\n") end end
+      if q==0 then w("Archive:  "..path.."\n") if comment~="" then w(remark(comment).."\n") end end
       if o.v then
         local n=verbose(ents,selected,q,w)
         flush()
-        return n==0 and missing and 11 or 0
+        return damaged and tell() or n==0 and missing and 11 or 0
       end
       if q<=1 then w("  Length      Date    Time    Name\n---------  ---------- -----   ----\n") end
       local tot,n=0,0
@@ -139,10 +152,11 @@ return {accepts=function(a) return parse(a)~=nil end,
           tot=tot+e.usize n=n+1 w(string.format("%9d  %s   %s\n",e.usize,Z.dos2str(e.date,e.time),vis(e.name)))
         end
       end
+      if damaged then return tell() end
       if q<=1 then w("---------                     -------\n"..string.format("%9d                     %d file%s\n",tot,n,n==1 and "" or "s")) end
       flush() if n==0 and missing then return 11 end return 0 end
     if q==0 then if not o.p then w("Archive:  "..path.."\n") end end
-    if o.t and q>=2 then end
+    if damaged then tell() end
     local dir=o.dir local made={}
     local function mkdirp(p) if made[p] or p=="" or p=="." then return true end
       local ok=dfs.stat(p) if ok then made[p]=true return true end
@@ -171,12 +185,18 @@ return {accepts=function(a) return parse(a)~=nil end,
     local function throughlink(parts,n) local p=base
       for k=1,n do p=p and (p.."/"..parts[k]) or parts[k] local st=dfs.stat(p,true) if not st then return nil end if st.type=="l" then return p end end end
     local function linkwarn(name,l) err(string.format("warning:  skipped %s: %s is a symbolic link\n",name,l)) status=1 end
-    for _,e in ipairs(ents) do if selected(e.name) then nmatch=nmatch+1
+    for number,e in ipairs(ents) do if selected(e.name) then nmatch=nmatch+1
       local name=e.name
       local isdir=name:sub(-1)=="/"
       local cdata,ce,content,crc
       if name:find("%z") then err(string.format("   skipping: %s  the name holds a NUL byte\n",vis(name))) status=2 goto cont end
-      if not isdir then cdata,ce=Z.local_data(data,e) if not cdata then err("unzip: "..path..": "..tostring(ce).."\n") status=2 goto cont end end
+      if not isdir then cdata,ce=Z.local_data(data,e)
+        if not cdata then
+          if ce=="badlocal" then ce=string.format("file #%d:  bad zipfile offset (local header sig):  %d",number,e.lho)
+          else ce="unzip: "..path..": "..ce end
+          err(ce.."\n") status=2 goto cont
+        end
+      end
       if e.flags&1==1 then err(string.format("   skipping: %-22s  unable to get password\n",vis(name))) status=1 goto cont end
       if isdir then content="" crc=0
       elseif e.method==0 then content=cdata crc=dgz.crc32(cdata)
@@ -291,7 +311,7 @@ return {accepts=function(a) return parse(a)~=nil end,
         if is_link then
           links[#links+1]={target,content,parts,name}
           if q==0 then
-            w(string.format("  inflating: %-22s  -> %s \n",vis(target),content))
+            w(string.format("  inflating: %-22s  -> %s \n",vis(target),vis(content)))
           end
           goto cont
         end
@@ -306,17 +326,16 @@ return {accepts=function(a) return parse(a)~=nil end,
           err(string.format("error:  cannot create %s\n        %s\n",vis(target),tostring(oe))) status=1
           goto cont
         end
-        local pos=1
-        while pos<=#content do
-          local ok,werr=vp.write(fd,content:sub(pos,pos+(1<<20)-1))
-          if not ok then
-            err("error: write error\n") status=1
-            break
-          end pos=pos+(1<<20)
+        local pos,wrote=1,true
+        while wrote and pos<=#content do
+          wrote=vp.write(fd,content:sub(pos,pos+(1<<20)-1))
+          pos=pos+(1<<20)
         end
         if q==0 then w(string.format("%s: %-22s  \n",e.method==0 and " extracting" or "  inflating",vis(target))) end
         if e.mode then dfs.fchmod(fd,(e.mode&511)&~umask) end
-        vp.close(fd)
+        -- (some file systems tell a failed write only when the file is closed)
+        local closed=vp.close(fd)
+        if not wrote or not closed then err("error: write error\n") status=1 end
         h:utime(math.floor(e.mtime or Z.dos2time(e.date,e.time)))
       end
       ::cont::
@@ -335,11 +354,12 @@ return {accepts=function(a) return parse(a)~=nil end,
           if not ok then
             err(string.format("error:  cannot create %s\n        %s\n",vis(l[1]),tostring(se))) status=1
           elseif q==0 then
-            w(string.format("  %-22s -> %s\n",vis(l[1]),l[2]))
+            w(string.format("  %-22s -> %s\n",vis(l[1]),vis(l[2])))
           end
         end
       end
     end
+    if damaged then status=3 end
     if nmatch==0 and #o.files>0 and status==0 then flush() return 11 end
     if o.t and q<2 then
       if status==0 then

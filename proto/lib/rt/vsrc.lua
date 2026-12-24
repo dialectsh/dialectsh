@@ -67,7 +67,11 @@ local function guard(ap, f, ...)
 end
 
 -- cells --------------------------------------------------------------------------------------------------------------
-local function date(S, s, ns) return N.mkdate(s, ns or 0, N.zoneoff(S, s)) end
+-- (a time outside the years -262143 to 262142, which nu's dates end at, is null, as in nu)
+local function date(S, s, ns)
+  if s < -8334601228800 or s > 8210266876799 then return nil end
+  return N.mkdate(s, ns or 0, N.zoneoff(S, s))
+end
 local LSTYPE = {f = "file", d = "dir", l = "symlink", p = "pipe", c = "char device", b = "block device", s = "socket"}
 local MIME
 local function mimeof(name)

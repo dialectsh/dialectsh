@@ -215,11 +215,11 @@ static void print_stat(char type)
   else if (type == 'u') out('u', stat->st_uid);
   else if (type == 'U') strout(getusername(stat->st_uid));
   else if (type == 'x') date_stat_format(&stat->st_atim);
-  else if (type == 'X') stat_seconds(&stat->st_atim) || (out('u', stat->st_atime), 1);
+  else if (type == 'X') stat_seconds(&stat->st_atim) || (out('d', stat->st_atime), 1);
   else if (type == 'y') date_stat_format(&stat->st_mtim);
-  else if (type == 'Y') stat_seconds(&stat->st_mtim) || (out('u', stat->st_mtime), 1);
+  else if (type == 'Y') stat_seconds(&stat->st_mtim) || (out('d', stat->st_mtime), 1);
   else if (type == 'z') date_stat_format(&stat->st_ctim);
-  else if (type == 'Z') stat_seconds(&stat->st_ctim) || (out('u', stat->st_ctime), 1);
+  else if (type == 'Z') stat_seconds(&stat->st_ctim) || (out('d', stat->st_ctime), 1);
   else if (type == 'r') out('u', stat->st_rdev);
   else if (type == 'R') out('x', stat->st_rdev);
   else if (type == 'w' || type == 'W') {
@@ -227,7 +227,7 @@ static void print_stat(char type)
 
     if (!stat_birth(&ts)) type == 'w' ? strout("-") : out('u', 0);
     else if (type == 'w') date_stat_format(&ts);
-    else stat_seconds(&ts) || (out('u', ts.tv_sec), 1);
+    else stat_seconds(&ts) || (out('d', ts.tv_sec), 1);
   }
   else putchar('?');
 }

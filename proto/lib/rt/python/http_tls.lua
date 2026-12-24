@@ -1,12 +1,23 @@
 -- SPDX-License-Identifier: MIT
 -- Send an http.client HTTPS request through dsh_http and wrap the reply in an HTTPResponse.
+local restart -- of the program that sends
 local send=R.need("dsh_http")({
   MAXSTR=64<<20,
   newlist=function() return {n=0} end,
   hostcanwait=function() return false end,
-  hostwait=vp.waitset,
+  hostwait=function(w)
+    local threads=restart.threads()
+    if not threads then return vp.waitset(w) end
+    -- (the other green threads run until something is ready, or one of them has finished this transfer)
+    local fds=w.fds or {}
+    threads.wait(function()
+      local ready=vp.waitset{fds=fds,ms=0}
+      return w.test and w.test() or ready~=nil and next(ready)~=nil
+    end,w.ms and w.ms/1000,fds)
+  end,
 })
 return function(P,G,H,x,req)
+  restart=R.need("python/restart")(P)
   local host=P.attr(x,"host")
   if host:find(":") then host="["..host.."]" end
   local path=req.path

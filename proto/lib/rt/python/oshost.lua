@@ -5,6 +5,7 @@ local function new(P,G)
   local H = {}
   function H.check(path,other,value,msg,num)
     if value ~= nil then return value end
+    if num == 32 and P.broken_pipe then P.broken_pipe() end
     local e = P.make_exception(P.builtins.OSError,{num,msg})
     e.attrs.errno, e.attrs.strerror = num,msg
     e.attrs.filename, e.attrs.filename2 = path or P.none,other or P.none

@@ -171,8 +171,11 @@ static int crun(lua_State *L, Bc *c, const char *in, size_t n, int action) {
     int r = BZ2_bzCompress(s, action);
     if (bzerr(L, r))
       return 3;
-    if (action == BZ_FINISH && r == BZ_STREAM_END)
+    if (action == BZ_FINISH && r == BZ_STREAM_END) {
+      BZ2_bzCompressEnd(s);
+      c->live = 0;
       break;
+    }
     if (vp_pending_sig())
       vp_checkint(L);
   }
@@ -240,6 +243,9 @@ static int drun(lua_State *L, Bd *d, const char *in, size_t n, lua_Integer max, 
       return 3;
     }
     if (r == BZ_STREAM_END) {
+      // several megabytes that Lua's collector does not count: a file may hold thousands of streams
+      BZ2_bzDecompressEnd(s);
+      d->live = 0;
       d->eof = 1;
       break;
     }
@@ -263,10 +269,10 @@ static int d_decompress(lua_State *L) {
   size_t n, pn, left = 0;
   const char *in = luaL_checklstring(L, 2, &n);
   lua_Integer max = luaL_optinteger(L, 3, -1);
-  if (!d->live)
-    return fail(L, "ValueError", "the decompressor is closed");
   if (d->eof)
     return fail(L, "EOFError", "End of stream already reached");
+  if (!d->live)
+    return fail(L, "ValueError", "the decompressor is closed");
   // re-entering BZ2_bzDecompress() after an error can write out of bounds
   if (d->bzerror)
     return fail(L, "ValueError", "Decompressor is unusable after a previous error");

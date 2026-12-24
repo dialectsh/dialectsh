@@ -92,7 +92,10 @@ return function(M)
   -- so two times a nanosecond apart differ, as make sees them; vp.stat has it too), size
   function fs.lookstat(path)
     local st, w, m, no = statof(path, true) if not st then return nil, w, m, no end
-    return {mtime = st.mtime + st.mtime_ns / 1e9, mtns = st.mtime * 1000000000 + st.mtime_ns, size = st.size} end
+    -- (a time 292 years away does not fit in nanoseconds: the nearest that does, as vp.stat)
+    local mtns = st.mtime > 9223372035 and math.maxinteger or st.mtime < -9223372036 and math.mininteger
+      or st.mtime * 1000000000 + st.mtime_ns
+    return {mtime = st.mtime + st.mtime_ns / 1e9, mtns = mtns, size = st.size} end
   local T = {f = "file", d = "dir", l = "symlink", p = "fifo", c = "char", b = "block", s = "socket"}
   function fs.stat(path, follow)
     local st, w, m, no = statof(path, follow ~= false) if not st then return nil, w, m, no end

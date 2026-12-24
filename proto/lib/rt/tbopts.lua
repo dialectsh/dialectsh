@@ -10,7 +10,8 @@ local cache = {}
 -- the bare ones lead the string; ";" after ":" makes the argument optional, attached: -iSUFFIX, --in-place=SUFFIX;
 -- "-" is a signed number (tail -c-3, -n+5).
 -- The modifiers that lead the string: <N and >N, one digit each (minargs, maxargs); ? passes an unknown option on
--- as an operand (seq 5 -2 1); ^ stops at the first operand (basename NAME -SUFFIX). An empty string
+-- as an operand (seq 5 -2 1); ^ stops at the first operand (basename NAME -SUFFIX); & reads the first word as options
+-- also without a dash (tar xfC ARCHIVE DIRECTORY). An empty string
 -- (NEWTOY(expr, 0)) parses no options at all
 local function parse(o)
   local sh, lo, cur = {}, {}, nil
@@ -27,7 +28,7 @@ local function parse(o)
     elseif ch:match("[%w(%[]") then
       break
     else
-      if ch == "?" then c.any = true elseif ch == "^" then c.stop = true end
+      if ch == "?" then c.any = true elseif ch == "^" then c.stop = true elseif ch == "&" then c.nodash = true end
       i = i + 1
     end
   end
@@ -46,7 +47,7 @@ local function parse(o)
       i = i + 1 + #o:match("^%-?[%d%.]*", i + 1)
     elseif ch == "(" then
       local e = o:find(")", i, true) or n
-      if not cur or not cur.l then
+      if not cur or not cur.l and #cur.longs > 0 then
         done()
         cur = {longs = {}}
       end
@@ -61,6 +62,10 @@ local function parse(o)
       i = i + 1
     elseif ch == ";" then
       if cur then cur.opt = true end
+      i = i + 1
+    elseif ch:find("[^ -~]") then -- (such a byte stands for an option without a letter: the names after it are its own)
+      done()
+      cur = {longs = {}}
       i = i + 1
     else
       i = i + 1
@@ -115,16 +120,27 @@ local function shorts(c, x)
   return false
 end
 
+-- a first word of options without a dash: each letter that takes a value takes the next word, in their order.
+-- -> how many words that is, or nil when a letter is not ours
+local function olds(c, x)
+  local n = 0
+  for l in x:gmatch(".") do
+    if c.sh[l] == nil then return nil end
+    if c.sh[l] == true then n = n + 1 end
+  end
+  return n
+end
+
 -- the applets that answer an option the GNU program lacks too with GNU's own message and status (TOYFLAG_GNUOPTS
--- in toybox's lib/toyflags.h), and the GNU program's short options (from its --help, coreutils 9.7): such an option
+-- in toybox's lib/toyflags.h), and the GNU program's short options (from its --help, coreutils 9.7 to 9.12): such an option
 -- is ours to refuse, as the GNU program would; one only the GNU program has still goes to it
 local GNUOPTS = {base32 = "diw", base64 = "diw", basename = "asz", cat = "AETbenstuv", chgrp = "HLPRcfhv",
-  chmod = "HLPRcfhv", chown = "HLPRcfhv", cksum = "aclwz", comm = "123z", cut = "Mbcdfnsz", date = "dfIrRsu",
-  df = "BHPTahikltvx", dirname = "z", du = "0BDHLPSXabcdhklmstx", expand = "it", head = "cnqvz", id = "GZagnruz",
+  chmod = "HLPRcfhv", chown = "HLPRcfhv", cksum = "aclwz", comm = "123z", cut = "Mbcdfnswz", date = "dfIrRsu",
+  df = "BHPTahikltvx", dirname = "z", du = "0ABDHLPSXabcdhklmstx", expand = "it", head = "cnqvz", id = "GZagnruz",
   install = "CDSTZbcdgmopstv", link = "", ln = "FLPSTbdfinrstv", ls = "1ABCDFGHILNQRSTUXZabcdfghiklmnopqrstuvwx",
   md5sum = "bctwz", mkdir = "Zmpv", mkfifo = "Zm", mknod = "Zm", mktemp = "dpqtu", mv = "STZbfintuv",
   nl = "bdfhilnpsvw", nproc = "", od = "ANSabcdfijlostvwx", paste = "dsz", readlink = "efmnqsvz",
-  realpath = "LPemqsz", rm = "IRdfirv", rmdir = "pv", seq = "fsw", sha1sum = "bctwz", sha256sum = "bctwz",
+  realpath = "ELPemqsz", rm = "IRdfirv", rmdir = "pv", seq = "fsw", sha1sum = "bctwz", sha256sum = "bctwz",
   sha512sum = "bctwz", sleep = "", sort = "CMRSTVbcdfghikmnorstuz", stat = "Lcft", tac = "brs", tail = "Fcfnqsvz",
   tee = "aip", touch = "acdfhmrt", tr = "Ccdst", truncate = "cors", tsort = "", tty = "s", uname = "aimnoprsv",
   uniq = "Dcdfisuwz", unlink = "", wc = "Lclmw", whoami = ""}
@@ -139,17 +155,28 @@ local function gnulacks(name, l, nm)
   return true
 end
 
--- -> whether the applet a[1] supports the call a (true when it has no option string)
-function M.accepts(a)
-  local name = a[1]
+-- the options of the applet NAME: {sh = {LETTER = whether it takes a value}, lo = {NAME = the same}}, false without any
+function M.spec(name)
   local c = cache[name]
   if c == nil then
     local o = vp.tbopts(name)
     c = o and parse(o) or false
     cache[name] = c
   end
+  return c
+end
+
+-- -> whether the applet a[1] supports the call a (true when it has no option string)
+function M.accepts(a)
+  local name = a[1]
+  local c = M.spec(name)
   if not c or c.none or c.any and not next(c.sh) and not next(c.lo) then return true end
   local i = 2
+  if c.nodash and a[2] and not a[2]:match("^%-") then
+    local n = olds(c, a[2])
+    if not n then return false end
+    i = 3 + n
+  end
   while a[i] do
     local x = a[i]
     if x == "--" then return true end
@@ -159,6 +186,8 @@ function M.accepts(a)
       local raw, eq = x:match("^%-%-([^=]+)(=?)")
       local nm = raw and longname(c, name, raw)
       if not nm then return raw and gnulacks(name, nil, raw) or false end
+      -- (cp --update=none: GNU's option takes a value that ours lacks; lib/cmd/cp.lua has the plain cases)
+      if nm == "update" and eq == "=" then return false end
       if c.lo[nm] == true and eq == "" then i = i + 1 end
     elseif x:match("^%-.") then
       local skip, l = shorts(c, x)

@@ -7,6 +7,7 @@
 #include <errno.h>
 #include <unistd.h>
 #include "lua.h"
+int vp_ckfd(lua_State *L, int i); // a descriptor argument: -1 for one of the runtime's own (core/vp_fds.c)
 int vp_pending_sig(void); void vp_checkint(lua_State *L);
 static inline ssize_t mio_read(int fd, void *b, size_t n) {
   for (;;) { if (vp_pending_sig()) { errno = EINTR; return -1; } ssize_t r = read(fd, b, n); if (r >= 0 || errno != EINTR) return r; } }

@@ -48,7 +48,7 @@ function M.init(P, G)
     t.close_connection,t.requestline,t.command=true,"",N
     t.raw_requestline=H.method(t.rfile,"readline",65537)
     if #t.raw_requestline.raw==0 then return N end
-    t.requestline=t.raw_requestline.raw:gsub("[\r\n]+$","")
+    t.requestline=t.raw_requestline.raw:match("^(.*[^\r\n])") or ""
     t.command,t.path,t.request_version=t.requestline:match("^(%S+) +(%S+) +(HTTP/%d+%.%d+)$")
     if not t.command then return H.method(x,"send_error",400) end
     local major,minor=t.request_version:match("HTTP/(%d+)%.(%d+)")

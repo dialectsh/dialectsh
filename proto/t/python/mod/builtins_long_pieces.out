@@ -1,0 +1,17 @@
+xml value (5, (1, 0)) ok
+xml comment (5, (1, 0)) ok
+xml section (20, (1, 1200012)) ok
+xml instruction (5, (1, 0)) ok
+xml attributes (5, (1, 0)) ok
+xml document type (3, (1, 1199983)) ok
+xml entity (5, (1, 24)) ok
+html value ([1], 1) ok
+html section ([], 0) ok
+html text ([], 1200003) ok
+html attributes ([50001], 1) ok
+html, references not converted: <title> ([0], 1200003) ok
+html, references not converted: <textarea> ([0], 1200003) ok
+html, references not converted: & ([], 3) ok
+html, references not converted: &# ([], 3) ok
+header folded with '\n ' 0 ok
+header folded with '\n a' 400000 ok

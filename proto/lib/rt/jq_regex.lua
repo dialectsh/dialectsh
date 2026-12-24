@@ -11,6 +11,7 @@ local sanitize_utf8, tdesc, unpack, unsupported = J.sanitize_utf8, J.tdesc, J.un
 -- (jvp_utf8_decode_length steps, so jq's quirks after empty matches inside a multibyte character are kept).
 -- match/test/capture/scan/split/2/splits/sub/gsub are jq 1.7.1's own definitions from builtin.jq (PRELUDE below).
 local pcre = require "pcre"
+local onig = R.need("jq_onig")
 local re_cache = setmetatable({}, { __mode = "v" })
 -- jvp_utf8_decode_length
 local function dlen(c)
@@ -27,46 +28,6 @@ local function cp_counter(s)
     while fr < b do fr = fr + dlen(s:byte(fr + 1)); idx = idx + 1 end
     return idx
   end
-end
--- Oniguruma syntax that PCRE2 reads differently: refused, never matched differently. jq's Oniguruma takes \h and
--- \H as plain letters (PCRE2: horizontal space) and has the absent operator (?~...)
--- Oniguruma's POSIX-bracket properties PCRE2 has no \p name for (\p{Word}, \p{Alnum} ...): written as PCRE2's
--- Unicode-aware POSIX classes (UCP), \w for Word. Oniguruma ignores case, spaces, _ and - in the name
-local ONIGPROP = { word = "word", alnum = "alnum", blank = "blank", cntrl = "cntrl", digit = "digit", graph = "graph",
-  print = "print", punct = "punct", xdigit = "xdigit" }
-local function onig_only(re)
-  local i, n, inclass = 1, #re, false
-  local out, last = {}, 1
-  while i <= n do
-    local c = re:sub(i, i)
-    if c == "\\" then
-      local d = re:sub(i + 1, i + 1)
-      if d == "h" or d == "H" then unsupported("regex escape \\" .. d .. " (Oniguruma reads it as a letter, PCRE2 as horizontal space)") end
-      if d == "v" or d == "V" then unsupported("regex escape \\" .. d .. " (Oniguruma reads it as a letter, PCRE2 as vertical space)") end
-      if d == "C" then unsupported("regex escape \\C (one byte, not one character)") end
-      if (d == "p" or d == "P") and re:sub(i + 2, i + 2) ~= "{" then unsupported("regex escape \\" .. d .. " without braces (Oniguruma needs \\" .. d .. "{...})") end
-      local pname = (d == "p" or d == "P") and re:match("^{([%a_ %-]+)}", i + 2)
-      local px = pname and ONIGPROP[pname:lower():gsub("[_ %-]", "")]
-      if px then
-        local neg = d == "P"
-        local rep = px == "word" and (neg and "\\W" or "\\w") or inclass and "[:" .. (neg and "^" or "") .. px .. ":]" or (neg and "[^[:" or "[[:") .. px .. ":]]"
-        out[#out + 1] = re:sub(last, i - 1) .. rep; last = i + 4 + #pname
-        i = last
-      else i = i + 2 end
-    else
-      if c == "[" then inclass = true elseif c == "]" then inclass = false
-      elseif not inclass and c == "(" and re:sub(i + 1, i + 2) == "?~" then unsupported("regex absent operator (?~...) of Oniguruma")
-      elseif not inclass and c == "(" and re:sub(i + 1, i + 2) == "?P" then unsupported("regex group syntax (?P...) of PCRE")
-      elseif not inclass and c == "{" and re:find("^{,%d+}", i) then
-        -- (Oniguruma: a literal brace; PCRE2 10.43 and later: a quantifier)
-        out[#out + 1] = re:sub(last, i - 1) .. "\\{"; last = i + 1
-      end
-      i = i + 1
-    end
-  end
-  if #out == 0 then return re end
-  out[#out + 1] = re:sub(last)
-  return concat(out)
 end
 local function re_compile(re, mods)
   local global, longest, cf, mf = false, false, "UDJ", ""
@@ -90,7 +51,7 @@ local function re_compile(re, mods)
   local key = cf .. "\0" .. re
   local c = re_cache[key]
   if not c then
-    local pre = onig_only(re)
+    local pre = onig(re, cf:find("x", 1, true) ~= nil)
     local r, msg, off = pcre.compile(pre, cf)
     if not r then err("Regex failure: " .. re .. " (at offset " .. (off or 0) .. ") is not a valid regex: " .. msg) end
     local _, _, list = r:names()
@@ -109,7 +70,8 @@ end
 local function longest_match(c, s, start, mf)
   local best_b, best_e
   local p = start
-  while p <= #s do
+  -- (the search ends where too little is left for a longer match)
+  while p <= #s and (not best_b or #s - p > best_e - best_b) do
     local b, e = c.re:longest(s, p + 1, mf)
     if b == nil then
       if e ~= nil then unsupported("regex flag l with this pattern (the longest-match matcher reports: " .. e .. ")") end
@@ -117,6 +79,7 @@ local function longest_match(c, s, start, mf)
     end
     if not best_b or e - b + 1 > best_e - best_b then best_b, best_e = b - 1, e end
     p = b
+    while p < #s and s:byte(p + 1) & 0xC0 == 0x80 do p = p + 1 end
   end
   if not best_b then return nil end
   return rexec(c.re, s:sub(1, best_e), best_b + 1, "AE" .. mf) or rexec(c.re, s, best_b + 1, "A" .. mf)

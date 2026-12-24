@@ -1,0 +1,16 @@
+text 9 0 b''
+binary 9 0 b''
+print 9 0 b''
+writelines 9 0 b''
+wrapper 9 0 b''
+with the main thread 12 0 b''
+in generators 12 0 b''
+child 0 [(0, 0), (90000, 1)]
+socket file [(0, 0), (90000, 1)]
+closed 270000 True
+[32, 32, 32]
+True
+thread print b'mmmmmmmmmmmmhandler\n' b'end\n' 0
+thread raise True b"'stopped'\nend\n" 0
+none print b'mmmmmmmmmmmmhandler\n' b'end\n' 0
+none raise True b"'stopped'\nend\n" 0

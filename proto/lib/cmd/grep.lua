@@ -243,6 +243,7 @@ function M.run(S,a)
               while not o.v and init<=#line do
                 local s,e2=re:find(line,init)
                 if not s then
+                  if e2 then error(e2,0) end
                   break
                 end
                 if e2<s then
@@ -308,7 +309,9 @@ function M.run(S,a)
           local last=data:find("\0",pos,true) or (#data+1)
           local record=data:sub(pos,last-1)
           line=line+1
-          local hit=re:find(record)~=nil
+          local at,why=re:find(record)
+          if why and not at then error(why,0) end
+          local hit=at~=nil
           if o.v then hit=not hit end
           if hit then
             count=count+1 anymatch=true
@@ -319,6 +322,7 @@ function M.run(S,a)
                 local init=1
                 while init<=#record do
                   local first,finish=re:find(record,init)
+                  if finish and not first then error(finish,0) end
                   if not first then break end
                   if finish>=first then out(head..paint("ms",record:sub(first,finish)).."\0") end
                   init=math.max(first,finish)+1

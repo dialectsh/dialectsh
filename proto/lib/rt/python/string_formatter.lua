@@ -30,8 +30,8 @@ return function(P,G,H)
       end
       local key,conversion,spec=text:sub(start,pos-1),N,""
       if text:sub(pos,pos)=="!" then
-        conversion=text:sub(pos+1,pos+1)
-        pos=pos+2
+        conversion=text:match("^"..utf8.charpattern,pos+1) or ""
+        pos=pos+1+math.max(1,#conversion)
       end
       if text:sub(pos,pos)==":" then
         start=pos+1

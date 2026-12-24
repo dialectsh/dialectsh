@@ -25,6 +25,7 @@ typedef struct {
   iconv_t enc; // to TO: from FROM (no //TRANSLIT), or from UTF-32LE
   iconv_t dec; // //TRANSLIT: FROM to UTF-32LE; (iconv_t)-1 without it
   int ign, skipped;
+  size_t unit; // what is skipped where no character is
   int dig;   // the text written last ends in an ASCII digit: a fraction after it is written " 1/2" (core/translit.c)
   size_t pn; // the bytes in pend: the end of a character that did not fit the output
   char pend[PEND];
@@ -45,6 +46,26 @@ static int suffix(const char *to, size_t *base) {
   }
   return f;
 }
+// (by the name: no call tells it. Letters and digits count, as in the C library's names)
+size_t vp_iconv_unit(const char *from) {
+  static const char *const names[] = {"UTF8", "UTF7", "UTF32", "UCS4", "WCHART", "INTERNAL", "10646", "UTF16", "UCS2",
+                                      "UNICODE"};
+  static const unsigned char units[] = {1, 1, 4, 4, 4, 4, 4, 2, 2, 2};
+  char b[64];
+  size_t n = 0;
+  for (; *from && n < sizeof b - 1; from++) {
+    char c = *from;
+    if (c >= 'a' && c <= 'z')
+      c -= 'a' - 'A';
+    if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))
+      b[n++] = c;
+  }
+  b[n] = 0;
+  for (size_t i = 0; i < sizeof units; i++)
+    if (strstr(b, names[i]))
+      return units[i];
+  return 1;
+}
 void *dsh_ic_open(const char *to, const char *from) {
   size_t n;
   int f = suffix(to, &n);
@@ -59,6 +80,7 @@ void *dsh_ic_open(const char *to, const char *from) {
   memcpy(base, to, n);
   base[n] = 0;
   ic->ign = f >> 1;
+  ic->unit = vp_iconv_unit(from);
   ic->skipped = ic->dig = 0;
   ic->pn = 0;
   ic->dec = (iconv_t)-1;
@@ -179,7 +201,8 @@ size_t vp_iconv(void *h, char **in, size_t *inl, char **out, size_t *outl) {
     if (r == (size_t)-1 && errno != E2BIG) {
       if (errno != EILSEQ || !ic->ign)
         return (size_t)-1;
-      (*in)++, (*inl)--;
+      size_t n = ic->unit < *inl ? ic->unit : *inl;
+      *in += n, *inl -= n;
       ic->skipped = 1;
       continue;
     }

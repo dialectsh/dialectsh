@@ -572,7 +572,7 @@ local function fromjson(s, strict)
     error(v, 0)
   end
   -- a bare scalar that is not JSON is a string; with a comment or more lines we cannot tell
-  local t = s:match("^[ \t\r\n]*(.-)[ \t\r\n]*$")
+  local t = (s:match("^.*[^ \t\r\n]") or ""):gsub("^[ \t\r\n]+", "")
   if t == "" then
     throw("Error while parsing JSON text")
   end
@@ -713,11 +713,11 @@ local function fromnuon(s)
       return iv
     end
     local ft = t:find("^[+-]?_*%d") and t:gsub("_", "")
-    if ft and (ft:match("^[+-]?%d+%.%d*$") or ft:match("^[+-]?%d+%.?%d*[eE][+-]?%d+$")) then
+    if ft and (ft:match("^[+-]?%d+%.%d*$") or ft:match("^[+-]?%d+%f[%D]%.?%d*[eE][+-]?%d+$")) then
       return tonumber(ft) + 0.0
     end
     -- unit literals as nu writes them (10mb, 1.5gib, 5min)
-    local num, unit = t:match("^(-?%d+%.?%d*)([%aµ]+)$")
+    local num, unit = t:match("^(-?%d+%f[%D]%.?%d*)([%aµ]+)$")
     if num then
       local d, z = P.UNITS[unit == "µs" and "us" or unit], P.SIZES[unit:lower()]
       local m = d or z

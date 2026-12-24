@@ -1151,7 +1151,7 @@ function G.compile(ast, specs, RT)
     top = top.."\nN.emit(S,N.runmain(S,D,{"..concat(hs, ",").."}))" end
   -- a runtime error with no span gets the span of the statement that was running (SPN); one without a nu code
   -- (a library's plain message) is nu::shell::error, so it is shown with its source line too
-  top = "local ok_,e_=pcall(function()\n"..top.."\nend) if not ok_ then if type(e_)=='table' and (e_.code or e_.k=='err' and not e_.quiet) and not e_.span then e_.span=SPN if not e_.code then e_.code='nu::shell::error' end end error(e_,0) end"
+  top = "local ok_,e_=pcall(function()\n"..top.."\nend) if not ok_ then e_=N.scripterr(e_) if type(e_)=='table' and (e_.code or e_.k=='err' and not e_.quiet) and not e_.span then e_.span=SPN if not e_.code then e_.code='nu::shell::error' end end error(e_,0) end"
   -- parse warnings (`@deprecated`) go to stderr before the script runs, as nu's
   local warn = {}
   for _, w in ipairs(ast.warnings or {}) do

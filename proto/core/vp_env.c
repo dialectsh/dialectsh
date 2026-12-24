@@ -270,7 +270,7 @@ static int forced(char **ev, int z, int own, int ok) {
   if (vp_policy && !envput(ev, &z, envstr("DSH_POLICY=", vp_policypath)))
     return 0;
   if (own && vp_policy) {
-    snprintf(b, sizeof b, "%d", vp_policyfd);
+    snprintf(b, sizeof b, "%d", vp_cur->kept[KEPT_POLICY]);
     if (!envput(ev, &z, envstr("DSH_POLICY_FD=", b)))
       return 0;
   }

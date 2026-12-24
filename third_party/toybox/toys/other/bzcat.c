@@ -180,7 +180,8 @@ static int read_block_header(struct bunzip_data *bd, struct bwdata *bw)
 
   // We can add support for blockRandomised if anybody complains.
   if (get_bits(bd,1)) return RETVAL_OBSOLETE_INPUT;
-  if ((bw->origPtr = get_bits(bd,24)) > bd->dbufSize) return RETVAL_DATA_ERROR;
+  // dialectsh: >=, not >: the block has no entry dbufSize
+  if ((bw->origPtr = get_bits(bd,24)) >= bd->dbufSize) return RETVAL_DATA_ERROR;
 
   // mapping table: if some byte values are never used (encoding things
   // like ascii text), the compression code removes the gaps to have fewer
@@ -503,7 +504,8 @@ static int read_bunzip_data(struct bunzip_data *bd)
   if (!rc) rc=read_huffman_data(bd, bd->bwdata);
 
   // First thing that can be done by a background thread.
-  burrows_wheeler_prep(bd, bd->bwdata);
+  // dialectsh: only for a good block. origPtr of a damaged one is past its end.
+  if (!rc) burrows_wheeler_prep(bd, bd->bwdata);
 
   return rc;
 }

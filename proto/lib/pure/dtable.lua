@@ -19,6 +19,7 @@ return function(M)
   local fail, kind, str, isint, newlist, newmap, put = M.fail, M.kind, M.str, M.isint, M.newlist, M.newmap, M.put
   local D = M.D
   local S = M.purelib("tstore")
+  function S.hostwall() return M.hostwall() end
   local T = S.all(M.purelib)
   -- a JSON integer in a row is read as parseJson reads it: past 64 bits it is refused, not rounded to a Double. A
   -- number with a point or an exponent is a Double cell when the Double keeps it (its digits read back the same); a
@@ -181,7 +182,9 @@ return function(M)
 
   -- text into typed cells (types = on CSV, TSV and SQL results; spec/16 §15.3) -------------------------------------
   local function decsecs(s)
-    local sg, ip, fp = s:match("^([+-]?)(%d*)%.?(%d*)$")
+    -- (two patterns: with "%.?" a long line of digits before another character is cut into two at every place)
+    local sg, ip, fp = s:match("^([+-]?)(%d*)%.(%d*)$")
+    if not sg then sg, ip = s:match("^([+-]?)(%d+)$") fp = "" end
     if not sg or ip .. fp == "" or #fp > 9 then return nil end
     local n = math.tointeger(tonumber(ip == "" and "0" or ip))
     if not n or n > 9223372035 then return nil end

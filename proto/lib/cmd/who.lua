@@ -17,7 +17,9 @@ return {run=function(S,a)
     if x=="-H" or x=="--heading" then heading=true
     elseif x=="-q" or x=="--count" then quick=true
     elseif x=="-b" or x=="--boot" then boot=true
-    elseif path or x:match("^%-") then H.fail("who: invalid argument "..x)
+    elseif path or x:match("^%-") then
+      R.need("hints_util").refuse("who",x)
+      H.fail("who: invalid argument "..x)
     else path=x end
   end
   local bytes=path and H.read(path) or H.read("/run/utmp") or ""

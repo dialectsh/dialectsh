@@ -630,7 +630,8 @@ static char *string_field(struct procpid *tb, struct ofields *field)
     // Increasing stime:size reveals more data at left until full,
     // so move start address so yyyy-mm-dd hh:mm revealed on left at :16,
     // then add :ss on right for :19.
-    strftime(out, 260, "%F %T", localtime(&t));
+    // dialectsh: strftime_secs(), as everywhere (a clock without a year too)
+    strftime_secs(out, 260, "%F %T", t);
     out = out+strlen(out)-3-abs(field->len);
     if (out<buf) out = buf;
 

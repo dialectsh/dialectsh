@@ -54,6 +54,7 @@ end
 
 local function zload(S, name, file, src, style)
   local ok, def = pcall(onlydefinition, src, name)
+  if not ok then R.nomem(def) end
   if ok and def then
     X.eval(S, src, file)
   else

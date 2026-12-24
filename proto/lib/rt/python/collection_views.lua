@@ -15,6 +15,10 @@ return function(P,G,H)
   end)
   for _,name in ipairs({"KeysView","ItemsView","ValuesView"}) do
     local view=G[name].namespace
+    -- keys() & other is a set
+    if name~="ValuesView" then
+      view._from_iterable=H.call(B.classmethod,P.native(function(a) return H.call(B.set,a[2]) end))
+    end
     view.__iter__=m(function(a)
       local mapping=a[1].mapping
       local nextkey=P.iter(mapping)

@@ -5,6 +5,7 @@
 --   job text: { } and ( ) on one line, if/while/for/case over lines as in a function body.
 -- Words keep their source text (w.raw); the text of each $( ) inside is laid out again.
 local D = {}
+local longlists = require("longlists")
 local concat, rep, gsub, sub, match = table.concat, string.rep, string.gsub, string.sub, string.match
 
 -- Keep the original arithmetic expressions for function listings and DEBUG traps.
@@ -29,6 +30,26 @@ function D.forparts(text)
   return parts
 end
 
+-- a part of a word, written at i to j of its text raw, as it is shown; nil: as it is written
+local function shown(p, raw, i, j)
+  local open, last = sub(raw, i, i + 1), sub(raw, j, j)
+  if p.loc then return open == '$"' and "" or nil end -- ($"...": its $ dropped)
+  if p.original then return p.original end
+  if p.ansi then
+    if open ~= "$'" or last ~= "'" then return nil end
+    if p.xq then return p.s end -- (in double quotes: the text itself)
+    -- $'...' shows as the text it stands for, single-quoted (a lone ' as \')
+    return p.s == "'" and "\\'" or "'" .. gsub(p.s, "'", "'\\''") .. "'"
+  end
+  if last ~= ")" then return nil end
+  local function body() return D.list(p.body, {job = true, lvl = 0, ind = D.pretty}) end
+  if p.t == "psub" then -- (<( ) and >( ) bodies laid out again too)
+    return sub(open, 2) == "(" and p.dir .. "(" .. body() .. ")" or nil
+  end
+  if open ~= "$(" then return nil end
+  local b = body()
+  return "$(" .. (sub(b, 1, 1) == "(" and " " or "") .. b .. ")" -- `$( (` must not read as `$((`
+end
 -- the source text of a word, its $( ) bodies laid out again on one line
 local function word(w)
   if type(w) ~= "table" then return tostring(w or "") end
@@ -41,23 +62,18 @@ local function word(w)
     if p.loc then cs[#cs + 1] = {loc = true, s0 = p.loc, s1 = p.loc} end
     if p.t == "var" then if p.w then take(p.w) end if p.w2 then take(p.w2) end end end end -- (a ${ } word's own)
   take(w) table.sort(cs, function(x, y) return x.s0 < y.s0 end)
-  for k = #cs, 1, -1 do local p = cs[k] local i, j = p.s0 - w.a + 1, p.s1 - w.a + 1
-    if p.loc then -- ($"...": its $ dropped)
-      if i >= 1 and sub(raw, i, i + 1) == '$"' then raw = sub(raw, 1, i - 1) .. sub(raw, i + 1) end
-    elseif p.original and i >= 1 and j <= #raw then
-      raw = sub(raw, 1, i - 1) .. p.original .. sub(raw, j + 1)
-    elseif p.ansi and p.xq then -- (in double quotes: the text itself)
-      if i >= 1 and j <= #raw and sub(raw, i, i + 1) == "$'" and sub(raw, j, j) == "'" then raw = sub(raw, 1, i - 1) .. p.s .. sub(raw, j + 1) end
-    elseif p.ansi then -- $'...' shows as the text it stands for, single-quoted
-      if i >= 1 and j <= #raw and sub(raw, i, i + 1) == "$'" and sub(raw, j, j) == "'" then
-        raw = sub(raw, 1, i - 1) .. (p.s == "'" and "\\'" or "'" .. gsub(p.s, "'", "'\\''") .. "'") .. sub(raw, j + 1) end -- (a lone ' as \')
-    elseif p.t == "psub" then -- (<( ) and >( ) bodies laid out again too)
-      if i >= 1 and j <= #raw and sub(raw, i + 1, i + 1) == "(" and sub(raw, j, j) == ")" then
-        raw = sub(raw, 1, i - 1) .. p.dir .. "(" .. D.list(p.body, {job = true, lvl = 0, ind = D.pretty}) .. ")" .. sub(raw, j + 1) end
-    elseif i >= 1 and j <= #raw and sub(raw, i, i + 1) == "$(" and sub(raw, j, j) == ")" then
-      local b = D.list(p.body, {job = true, lvl = 0, ind = D.pretty})
-      raw = sub(raw, 1, i - 1) .. "$(" .. (sub(b, 1, 1) == "(" and " " or "") .. b .. ")" .. sub(raw, j + 1) end end -- `$( (` must not read as `$((`
-  return raw
+  local o, from = {}, 1
+  for _, p in ipairs(cs) do
+    local i, j = p.s0 - w.a + 1, p.s1 - w.a + 1
+    local text = i >= from and j <= #raw and shown(p, raw, i, j)
+    if text then
+      o[#o + 1] = sub(raw, from, i - 1)
+      o[#o + 1] = text
+      from = j + 1
+    end
+  end
+  o[#o + 1] = sub(raw, from)
+  return concat(o)
 end
 D.word = word
 
@@ -139,8 +155,16 @@ local function headw(l, c, w) local s, hd, bg = D.list(l, {job = true, lvl = c.l
 
 local function cond(e)
   local s
-  if e.t == "and" then s = cond(e.l) .. " && " .. cond(e.r)
-  elseif e.t == "or" then s = cond(e.l) .. " || " .. cond(e.r)
+  if e.t == "and" or e.t == "or" then
+    -- (a && b && c: the tree is as deep as the list is long, its text put together once)
+    local back, l = {cond(e.r)}, e.l
+    while l.t == e.t and (l.paren or 0) == 0 do
+      back[#back + 1] = cond(l.r)
+      l = l.l
+    end
+    local o = {cond(l)}
+    for i = #back, 1, -1 do o[#o + 1] = back[i] end
+    s = concat(o, e.t == "and" and " && " or " || ")
   elseif e.t == "not" then s = "! " .. cond(e.e)
   elseif e.t == "un" then s = e.op .. " " .. word(e.w)
   elseif e.t == "zcomp" then local o = {e.op} for _, w in ipairs(e.ws) do o[#o + 1] = word(w) end s = table.concat(o, " ")
@@ -199,9 +223,19 @@ function cmd(n, c, hd)
     return (n.time and (n.time.p and "time -p " or "time ") or "") .. (n.neg and "! " or "") .. concat(o)
   elseif t == "andor" then
     -- (here-documents of the left side: their bodies right after the operator, then the right side, bash)
-    local lh = {} local l = cmd(n.l, c, lh) local op = n.op == "&&" and " && " or " || "
-    if #lh > 0 then hd.mid = true return l .. op .. bodies(lh) .. " " .. cmd(n.r, c, hd) end
-    return l .. op .. cmd(n.r, c, hd)
+    local items, ops = longlists.items(n)
+    local h = {}
+    local o = {cmd(items[1], c, h)}
+    for i = 2, #items do
+      o[#o + 1] = ops[i] == "&&" and " && " or " || "
+      if #h > 0 then
+        if i == #items then hd.mid = true end
+        o[#o + 1] = bodies(h) .. " "
+      end
+      h = i == #items and hd or {}
+      o[#o + 1] = cmd(items[i], c, h)
+    end
+    return concat(o)
   elseif t == "bg" then return cmd(n.b, c, hd) .. " &"
   elseif t == "group" then return group(n.body, c) .. redirs(n.rd, hd)
   elseif t == "subshell" then

@@ -26,7 +26,7 @@ return function(P,H)
       while i do
         if i==1 then return nil end
         if t:sub(i-1,i-1):match("%s") then
-          t=t:sub(1,i-1):gsub("%s+$","")
+          t=t:sub(1,i-1):match("^.*%S") or ""
           break
         end
         i=t:find(prefix,i+1,true)
@@ -41,7 +41,7 @@ return function(P,H)
       if i and (not first or i<first) then first,last=i,j end
     end
     if not first then return end
-    local start=t:sub(1,first-1):gsub("%s+$","")
+    local start=t:sub(1,first-1):match("^.*%S") or ""
     if t:sub(first,last):match("^%s+$") then
       local pos=t:match("^%s*()",first)
       for _,sep in ipairs(p.delimiters) do

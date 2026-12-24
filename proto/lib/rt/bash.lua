@@ -501,23 +501,18 @@ local function binop(S, expr, op, a, b, et)
 end
 local aeval
 -- the value of a variable in arithmetic: its text evaluated as an expression in turn
--- (@ or * of an array that is not associative: no element, told at each use, BADK)
-local BADK = {}
-local function lkey(S, l)
-  if l.ix == "@" or l.ix == "*" then local r = S.vars[deref(S, l.n)] if not (r and r.A) then return BADK end end
-  if not l.ix then return end
-  if S.inlet and S.shopt.array_expand_once and (S.vars[deref(S, l.n)] or {}).A then
-    return l.ix
-  end
-  return X.aindex(S, l.n, l.ix, nil, (S.adepth or 0) > 0 or S.inlet)
-end
+local lvalue = R.need("bash_lvname")
+local lkey, BADK, BADN = lvalue.arithkeys(aerr, X, deref)
 local function avalue(S, l, expr, key)
   local v
   -- (a[]: bash says it is a bad subscript, twice, and goes on with 0)
   if l.ix == "" then for _ = 1, 2 do say(S, l.n .. "[]: bad array subscript") end return 0 end
   -- (key: the subscript already evaluated, for an operator that reads and writes the element: a[i++]++)
   if l.ix then local k = key or lkey(S, l)
-    if k == BADK then say(S, l.n .. "[" .. l.ix .. "]: bad array subscript") return 0 end
+    if k == BADK or k == BADN then
+      for _ = 1, k == BADN and 2 or 1 do say(S, l.n .. "[" .. l.ix .. "]: bad array subscript") end
+      return 0
+    end
     v = X.elem(S, l.n, k) else v = scalar(S, l.n) end
   if v == nil then
     -- (an array without element 0, not one only declared: 0 even under set -u, bash)
@@ -540,10 +535,11 @@ local function avalue(S, l, expr, key)
   if #v <= 18 and find(v, "^%-?[1-9]%d*$") then return tointeger(tonumber(v)) end
   local i = tointeger(tonumber(v))
   if i and (match(v, "^[ \t\n]*%-?[1-9]%d?%d?%d?%d?%d?%d?%d?%d?%d?%d?%d?%d?%d?%d?%d?%d?%d?[ \t\n]*$") or match(v, "^[ \t\n]*%-?0[ \t\n]*$")) then return i end -- (18 digits at most: a longer one wraps as bash's) -- 010 is octal, 09 an error: through X.arith
-  S.adepth = (S.adepth or 0) + 1
-  if S.adepth > 1024 then S.adepth = 0 aerr(S, v, "expression recursion level exceeded", v) end
+  local depth = S.adepth or 0
+  if depth >= 1024 then aerr(S, v, "expression recursion level exceeded", v) end
+  S.adepth = depth + 1
   local ok, r = pcall(X.arith, S, v)
-  S.adepth = S.adepth - 1
+  S.adepth = depth
   if not ok then error(r, 0) end
   return r
 end
@@ -556,16 +552,20 @@ end
 -- (bash): it is not caught by eval, source or a trap, but by the reader of the script (whose next line runs), and
 -- under -c it ends the shell (status 1); a subshell ends
 -- pfx: what the message starts with (a subscript's: nothing, not what the command around it reports under)
-local function toparith(S, expr, pfx)
-  local p = S.errpfx S.errpfx = pfx
+-- expanded: a subscript whose expansions are done, v[m[$k]]: a quote or a $( in it is of the key, not looked at again
+local function toparith(S, expr, pfx, expanded)
+  local p, let, base = S.errpfx, S.inlet, S.abase
+  S.errpfx = pfx
+  -- (let's own rules end at a subscript: a bad key in it is an error there, not told and 0)
+  if expanded and let then S.inlet, S.abase = "subscript", S.adepth end
+  S.ixdone = expanded and find(expr, "[", 1, true) and find(expr, "[$`'\"\\]")
   local ok, v = pcall(X.arith, S, expr)
-  S.errpfx = p
+  S.errpfx, S.inlet, S.abase = p, let, base
   if ok then return aint(v) end
   if type(v) == "table" and v.k == "abort" and v.arith then v.top = true end
   error(v, 0)
 end
 X.toparith = toparith
--- an index of an indexed array: arithmetic; of an associative one: the text
 -- an indexed array's subscript: arithmetic (010 is 8); a plain decimal is taken as is
 -- the arithmetic text of the subscript just expanded, when it differs from its expanded text (see idxcode)
 local function ixtext(S, ix)
@@ -576,51 +576,43 @@ end
 function X.subint(S, ix)
   ix = ixtext(S, ix)
   if match(ix, "^[1-9]%d*$") or ix == "0" then local i = tointeger(tonumber(ix)) if i then return i end end
-  return toparith(S, ix)
+  return toparith(S, ix, nil, true)
 end
 -- text: ix is a subscript's source text (from a name given at run time), expanded here for an associative array
-local scache = {}
+X.lvname, X.refname, X.keyfields = lvalue.valid, lvalue.refname, lvalue.fields
+X.waitname, X.waitset = lvalue.waitname, lvalue.waitset
+X.elemkey, X.emptykey, X.assignel, X.lvtarget = lvalue.elemkey, lvalue.emptykey, lvalue.assignel, lvalue.target
 -- (lit: ix is a key an expansion gave, its bytes its own: no \1 or \2 marks of written text in it)
 function X.aindex(S, n, ix, raw, text, lit)
   local r = S.vars[raw and n or deref(S, n)]
   if not r and DYNAA[raw and n or deref(S, n)] then r = {A = {}} end
   local tl = S.ixtl S.ixtl = nil
   local as = r and r.A and sub(ix, 1, 1) == "~"
-  if text and (find(ix, "[$`'\"\\]") or as) then -- (an indexed one's is expanded, then evaluated)
-    local key = X.lockey(S, ix) .. (as and "\0" .. ix or ix)
-    local f = scache[key]
-    if not f then local c = R.frontend("bash").subscript(ix, as) if c then f = load(c, "=subscript", "t", R.genv)() if #ix < 4096 then scache[key] = f end end end
-    if f then ix = f(S) end
+  if text then -- (an indexed one's is expanded, then evaluated)
+    ix, lit = lvalue.expand(S, ix, as and not S.zsh, S.zsh and r and r.A)
   elseif tl and tl[1] == ix and r and r.A then ix = tl[2](S)
   end
-  if not lit and find(ix, "\2", 1, true) then ix = gsub(ix, "\2", "") end
+  if not lit and find(ix, "\2", 1, true) then
+    if not (S.zsh or r and r.A) then lvalue.nested(S, ix, aerr) end
+    ix = gsub(ix, "\2", "")
+  end
   -- (a key written single-quoted in (( )), marked by \1: the quotes come off an associative array's, bash)
   if not lit and find(ix, "\1", 1, true) then ix = gsub(ix, "\1", r and r.A and "" or "'") end
   if r and r.A then S.ixraw = nil return ix end
   -- (zsh: indexed arrays count from 1, unless KSH_ARRAYS)
   if S.zsh and not X.Z.opt(S, "ksharrays") then
-    local i = toparith(S, ixtext(S, ix))
+    local i = toparith(S, ixtext(S, ix), nil, true)
     if i == 0 and S.errpfx then aerr(S, n, "assignment to invalid subscript range") end
     if i == 0 then say(S, n .. ": assignment to invalid subscript range") error({k = "exit", n = 1, err = true, zerr = true}, 0) end
     return tostring(i > 0 and i - 1 or i)
   end
-  return tostring(toparith(S, ixtext(S, ix)))
-end
--- X.assignel(S, n, spell, key, append, v): assigns element key of n, whose subscript was written as spell (name[text]):
--- a bad one is told with that spelling, and a variable the assignment would have made is not left behind (bash)
-function X.assignel(S, n, spell, key, append, v)
-  local tn = deref(S, n) local had = tn and S.vars[tn] ~= nil
-  local sp = S.ixspell S.ixspell = spell
-  local ok, e = pcall(X.assign, S, n, key, append, v)
-  S.ixspell = sp
-  if not ok then
-    if type(e) == "table" and e.badix and not had and tn and S.vars[tn] and S.vars[tn].v == nil and not S.vars[tn].a and not S.vars[tn].A then S.vars[tn] = nil end
-    error(e, 0) end
+  return tostring(toparith(S, ixtext(S, ix), nil, true))
 end
 local function aset(S, l, v, key, plain)
   -- (an associative array's key that let expands to nothing: told, nothing assigned, the value goes on, bash)
-  if l.ix and S.inlet then key = key or lkey(S, l) local r = S.vars[deref(S, l.n)]
-    if key == "" and r and r.A then say(S, l.n .. "[" .. l.ix .. "]: bad array subscript") return end end
+  if l.ix and S.inlet then key = key or lkey(S, l)
+    if key == BADN then say(S, (S.errpfx or "") .. "`" .. l.n .. "[" .. l.ix .. "]': not a valid identifier") return v end
+    if X.emptykey(S, l.n, key) then say(S, l.n .. "[" .. l.ix .. "]: bad array subscript") return end end
   -- (an empty subscript: no name to assign, told; nothing assigned, the value goes on, bash)
   if l.ix == "" and not S.inlet then say(S, (S.errpfx or "") .. "`" .. l.n .. "[]': not a valid identifier") return v end
   if l.ix then
@@ -664,14 +656,14 @@ function aeval(S, e, expr)
   if k == "asg" then
     if e.l.ix == "" then local v = aeval(S, e.r, expr) say(S, (S.errpfx or "") .. "`" .. e.l.n .. "[]': not a valid identifier") return v end -- (bash: told, not assigned; the value stays)
     -- (a plain = evaluates its right side before the subscript: a[i]=++i, bash)
-    if e.op == true then local v = aeval(S, e.r, expr) return aset(S, e.l, v, lkey(S, e.l), true) end
-    local key = lkey(S, e.l)
+    if e.op == true then local v = aeval(S, e.r, expr) return aset(S, e.l, v, lkey(S, e.l, "="), true) end
+    local key = lkey(S, e.l, "+=")
     local old = avar(S, e.l, expr, key)
     local v = binop(S, expr, e.op, old, aeval(S, e.r, expr), e.et)
     return aset(S, e.l, v, key)
   end
-  if k == "pre" then local key = e.l.ix ~= "" and lkey(S, e.l) local v = avar(S, e.l, expr, key) + (e.op == "++" and 1 or -1) return aset(S, e.l, v, key) end
-  if k == "post" then local key = e.l.ix ~= "" and lkey(S, e.l) local v = avar(S, e.l, expr, key) aset(S, e.l, v + (e.op == "++" and 1 or -1), key) return v end
+  if k == "pre" then local key = e.l.ix ~= "" and lkey(S, e.l, "+=") local v = avar(S, e.l, expr, key) + (e.op == "++" and 1 or -1) return aset(S, e.l, v, key) end
+  if k == "post" then local key = e.l.ix ~= "" and lkey(S, e.l, "+=") local v = avar(S, e.l, expr, key) aset(S, e.l, v + (e.op == "++" and 1 or -1), key) return v end
   error("internal: arith node " .. tostring(k), 0)
 end
 -- (bash: each tree's closure, rt/bash_acomp.lua)
@@ -690,6 +682,7 @@ end
 function X.arith(S, expr)
   -- (bash: a plain decimal of up to 18 characters is its value)
   if not S.zsh and #expr <= 18 and find(expr, "^%-?[1-9]%d*$") then return tointeger(tonumber(expr)) end
+  local done = S.ixdone S.ixdone = nil -- (see toparith)
   -- (zsh's trees apart: its constants may be floating point)
   local acache = bashcache
   if S.zsh then
@@ -697,21 +690,23 @@ function X.arith(S, expr)
     zacache[mode] = zacache[mode] or {}
     acache = zacache[mode]
   end
+  -- (let: the tree depends on which names are associative arrays)
+  if done or S.inlet and find(expr, "%[[^]]*[[$`'\"\\]") then acache = {} end
   local tree = acache[expr]
   if not tree and find(expr, ",", 1, true) then
     -- (bash evaluates while it parses: the comma operands before one that does not parse take effect first)
-    local q = S.aquiet S.aquiet = true local ok, t = pcall(aparse, S, expr) S.aquiet = q
+    local q = S.aquiet S.aquiet = true local ok, t = pcall(aparse, S, expr, done) S.aquiet = q
     if ok then tree = t keep(acache, expr, tree)
     elseif type(t) == "table" and t.arith then
       local cs = X.acommas(expr)
       for k = #cs, 1, -1 do local p = sub(expr, 1, cs[k] - 1)
-        S.aquiet = true local ok2, t2 = pcall(aparse, S, p) S.aquiet = q
+        S.aquiet = true local ok2, t2 = pcall(aparse, S, p, done) S.aquiet = q
         if ok2 then aeval(S, t2, expr) break end
       end
     end
   end
   if not tree then
-    tree = aparse(S, expr)
+    tree = aparse(S, expr, done)
     keep(acache, expr, tree)
   end
   if S.zsh then return aeval(S, tree, expr) end
@@ -949,6 +944,12 @@ local ASGSLOW = {RANDOM = true, SECONDS = true, BASH_SUBSHELL = true, BASH_ARGV0
   MANPATH = true, BASH_XTRACEFD = true, OPTIND = true, POSIXLY_CORRECT = true, BASH_ALIASES = true, BASH_CMDS = true,
   DIRSTACK = true, _ = true, LINENO = true, GLOBIGNORE = true, HISTTIMEFORMAT = true, argv = true, ["0"] = true}
 for k in pairs(IGNASG) do ASGSLOW[k] = true end
+-- a value given to RANDOM or SECONDS: 0 for a bad expression
+local function seedvalue(S, v)
+  local ok, x = pcall(X.arith, S, tostring(v))
+  if not ok then R.nomem(x) end
+  return ok and tointeger(x) or 0
+end
 local locales = R.need("bash_locale")
 for k in pairs(locales.categories) do ASGSLOW[k] = true end
 -- names already checked (isname), kept while there are not too many
@@ -1033,7 +1034,7 @@ function X.assign(S, n, ix, append, v)
     if n == "\0" then error({k = "abort", n = 1}, 0) end
     -- (a subscript on a reference to an element: its target is no name; a builtin fails, an assignment aborts)
     if rix and ix ~= nil then say(S, (S.errpfx or S.bltn and S.bltn .. ": " or "") .. "`" .. n .. "[" .. rix .. "]': not a valid identifier") error({k = "abort", n = 1, badix = true}, 0) end
-    if rix then ix = X.aindex(S, n, rix, true, true) end
+    if rix then ix = X.elemkey(S, n, rix, nil, true) end
   end
   local r = S.vars[n]
   if r and r.ro or not r and (S.rodyn or X.RODYN)[n] then ronly(S, n) end
@@ -1047,7 +1048,7 @@ function X.assign(S, n, ix, append, v)
   -- (BASH_SUBSHELL: the assignment sets the depth subshells count from, bash)
   -- (its leading decimal number, not evaluated)
   if n == "BASH_SUBSHELL" and ix == nil and not r and not (S.undyn and S.undyn[n]) then S.subdepth = tointeger(tonumber(match(tostring(v), "^%s*([-+]?%d+)") or "0")) or 0 return end
-  if n == "RANDOM" and ix == nil and not (S.undyn and S.undyn[n]) and not r then local ok, x = pcall(X.arith, S, tostring(v)) x = ok and tointeger(x) or 0
+  if n == "RANDOM" and ix == nil and not (S.undyn and S.undyn[n]) and not r then local x = seedvalue(S, v)
     x = x & 0xffffffff if x >= 0x80000000 then x = x - 0x100000000 end S.rseed = x S.rcur = x S.rlast = nil return end
   -- (a local BASH_ARGV0 is a variable of the function's own)
   if n == "BASH_ARGV0" and not (S.undyn and S.undyn[n]) and not (S.frames and S.frames[1] and S.frames[#S.frames][n] ~= nil) then S.arg0 = tostring(v) end -- (it sets $0)
@@ -1081,7 +1082,7 @@ function X.assign(S, n, ix, append, v)
   -- (SECONDS: a decimal number, blanks around it allowed, anything else 0; once it has been looked at, bash has made
   -- it an integer variable and the value is arithmetic)
   if n == "SECONDS" and not r and not (S.undyn and S.undyn[n]) then
-    if S.secref then local ok, x = pcall(X.arith, S, tostring(v)) S.secbase = ok and tointeger(x) or 0
+    if S.secref then S.secbase = seedvalue(S, v)
     else S.secbase = tointeger(tonumber(match(tostring(v), "^%s*([-+]?%d+)%s*$") or "0")) or 0 end S.t0 = vp.now() S.seclast = tostring(S.secbase) return end
   if not r and IGNASG[n] and not (S.undyn and S.undyn[n]) then return end -- (bash: the shell keeps these; an assignment is lost)
   -- (set -a: an array element made does not export its array, bash)
@@ -1244,21 +1245,21 @@ function X.setarr(S, n, append, f, kind)
     local i = 1
     -- (a list whose first word is no [key]=value is one of keys and values: a [k]=v in it is that text, bash)
     local kvm = e[1] ~= nil and type(e[1]) ~= "table"
-    while i <= #e do
+    while i <= #e or e.unkeyed do
       local x = e[i]
       if kvm and type(x) == "table" then x = "[" .. tostring(x[4] or x[1]) .. "]" .. (x[3] and "+=" or "=") .. tostring(x[2]) end
       if kvm and type(e[i + 1]) == "table" then local y = e[i + 1] e[i + 1] = "[" .. tostring(y[4] or y[1]) .. "]" .. (y[3] and "+=" or "=") .. tostring(y[2]) end
       if type(x) == "table" and x[4] then x = {x[4], x[2], x[3]} end
-      if type(x) == "table" and x[1] == "" then -- (an empty key: bash refuses it, and the rest of the line)
+      if type(x) == "table" and x[1] == "" and not S.zsh then -- (an empty key: bash refuses it, and the rest of the line)
         say(S, "['']=" .. X.quote(x[2]) .. ": bad array subscript") error({k = "abort", n = 1}, 0) end
       if type(x) == "table" then local old = x[3] and oldA[x[1]] or nil aput(r.A, x[1], attrval(S, r, x[2], old)) X.akey(r, x[1]) i = i + 1
-      elseif type(e[1]) == "table" then
+      elseif type(e[1]) == "table" or e.unkeyed then
         say(S, n .. ": " .. (e.raw and e.raw[i] or X.quote(x)) .. ": must use subscript when assigning associative array")
         if S.script then error({k = "exit", n = 1, err = true}, 0) end error({k = "abort", n = 1, soft = true}, 0)
       else
         -- key value pairs (bash 5.1); an empty key is told and its pair left out, the rest assigned (bash)
         local v = e[i + 1]
-        if x == "" then
+        if x == "" and not S.zsh then
           say(S, (e.raw and e.raw[i] or "''") .. ": bad array subscript")
           if S.opts.errexit then X.exitnow(S, 1, {err = true, ee = true}) end
         else
@@ -1364,6 +1365,7 @@ function X.prompt(S, v, marks)
     local b = find(tostring(r.m), "`", 1, true) and match(s, "`.*$")
     say(S, b and 'bad substitution: no closing "`" in ' .. b or s .. ": bad substitution")
   end
+  if not ok then R.nomem(r) end
   return ok and r or s
 end
 -- PS4, expanded; its first character repeated once more per level of command substitution and eval
@@ -1374,7 +1376,7 @@ function X.ps4(S)
   if find(ps, "[$`\\]") then -- (a prompt: its escapes decoded, then expanded; $? stays as it was)
     local ok, f = pcall(X.prompt, S, ps)
     S.opts.xtrace = true
-    if ok then ps = f end
+    if ok then ps = f else R.nomem(f) end
   end
   -- (the first character: a multibyte one whole in a multibyte locale)
   if ps ~= "" and (S.xlev or 0) > 0 then local c1 = sub(ps, 1, 1) if X.ismb(S) then c1 = X.mbpieces(sub(ps, 1, 4))[1][1] end ps = string.rep(c1, S.xlev) .. ps end
@@ -1450,7 +1452,7 @@ function X.tassign(S, n, ix, append, v, raw)
   end
   if S.zsh and ix and ix ~= "" and not (S.vars[deref(S, n)] or {}).A then ix = X.aindex(S, n, ix) end
   -- (no subscript written, or an associative array's empty key: bash refuses it, and the rest of the line)
-  if raw and (raw == "" or ix == "" and (S.vars[deref(S, n)] or {}).A) then say(S, n .. "[" .. raw .. "]: bad array subscript") error({k = "abort", n = 1}, 0) end
+  if raw and (raw == "" or X.emptykey(S, n, ix)) then say(S, n .. "[" .. raw .. "]: bad array subscript") error({k = "abort", n = 1}, 0) end
   if S.opts.xtrace then X.xt(S, n .. (ix and "[" .. ix .. "]" or "") .. (append and "+=" or "=") .. (v == "" and "" or xq(v))) end
   -- (the arithmetic text handed over with the subscript is gone after it: an associative array's leaves it unused,
   -- and the state must not keep a function, which a strand cannot copy)
@@ -1626,45 +1628,7 @@ local function patmatch(S, p, s, always, cs, xf)
   return r
 end
 X.patmatch = patmatch
--- characters are UTF-8 sequences when the script's locale (LC_ALL, LC_CTYPE, LANG) is a UTF-8 one, else bytes, as in
--- bash (none set: C); a string that is not valid UTF-8 counts bytes either way
--- (none set: the locale the shell started with, as bash goes back to it)
-local MB0 do local n = os.getenv("LC_ALL") if not n or n == "" then n = os.getenv("LC_CTYPE") end if not n or n == "" then n = os.getenv("LANG") end
-  MB0 = n ~= nil and find(n:lower(), "utf%-?8") ~= nil end
--- (a locale named: what the system says its character set is (hi_IN is UTF-8, en_US is not); one not installed is C)
-local MBC = {}
--- (one not installed leaves the locale as it was, as bash's setlocale failing does: the last answer stands)
-local function mbclass(n) local c = MBC[n] if c == nil then
-    if vp.codeset then local cs = vp.codeset(n) if cs == nil then c = "none" else c = cs:upper() == "UTF-8" end else c = find(n:lower(), "utf%-?8") ~= nil end
-    MBC[n] = c end
-  return c end
-local function mb(S, localeonly)
-  if S.dialect == "sh" and S.opts.utf8 ~= nil then return S.opts.utf8 end
-  local n = X.ctypename(S, localeonly)
-  -- sh honors an explicit codeset even when the host does not install that locale.
-  if S.dialect == "sh" then
-    if not n then return false end
-    local encoding = n:match("%.([^@]+)")
-    if encoding then return encoding:lower():match("^utf%-?8$") ~= nil end
-  end
-  if n == nil then return MB0 end
-  local c = mbclass(n)
-  if c == "none" then if S.lastmb == nil then return MB0 end return S.lastmb end
-  S.lastmb = c
-  return c end
-X.mb = mb
-X.ismb = mb
--- ($'...' is decoded as it is read, in the locale of the moment: the parser asks; a text compiled and kept is
--- kept apart per kind of locale when it may hold \u or \U, X.lockey)
-function X.lockey(S, src) if find(src, "\\[uU]") and not mb(S) then return "\0c" end return "" end
--- what mb(S) answers, without keeping it as the last answer (the compile cache's stamp looks, it does not set)
-local function mbpeek(S) local n = X.ctypename(S) if n == nil then return MB0 end
-  local c = mbclass(n)
-  if c == "none" then if S.lastmb == nil then return MB0 end return S.lastmb end
-  return c end
-function X.nombnow() local S = R.cur return S and S.bash and not mbpeek(S) end
--- X.ccnomb: the answer a cached unit was parsed with, while it is parsed again (rt/ccache)
-do local ok, F = pcall(R.frontend, "bash") if ok and type(F) == "table" and F.setnomb then F.setnomb(function() if X.ccnomb ~= nil then return X.ccnomb end local S = R.cur return S and S.bash and not mb(S) end) end end
+local mb = locales.characters(X)
 -- characters in a multibyte locale: a UTF-8 sequence is one, and so is each byte that is part of none (bash)
 local function mbchars(s) local o, i = {}, 1 while i <= #s do local c = R.chat(true, s, i) o[#o + 1] = c i = i + #c end return o end
 local function utf8len(S, s) if not mb(S) then return #s end return utf8.len(s) or #mbchars(s) end
@@ -1788,9 +1752,6 @@ function X.quote(s)
   end
   return "'" .. gsub(s, "'", "'\\''") .. "'"
 end
-local lvalue = R.need("bash_lvname")
-X.lvname = lvalue.valid
-X.keyfields = lvalue.fields
 -- printf %q: backslashes before what the shell would read specially
 function X.bquote(s)
   if s == "" then return "''" end
@@ -1985,7 +1946,7 @@ pe0 = function(S, n, op, flags, idx, w, w2)
     local nn, ii = match(t or "", "^([%a_][%w_]*)%[(.*)%]$")
     if t == nil then
     -- (an element named: its subscript not empty; ${!p:=x} assigns no element)
-    elseif nn and ii ~= "" then n, idx = nn, ii itext = true
+    elseif nn and X.refname(t) then n, idx = nn, ii itext = true
     elseif isname(t) or match(t, "^%d+$") or match(t, "^[@%*#%?%-%$!]$") then n, idx = t, nil
     else say(S, t .. ": invalid variable name") error({k = "abort", n = 1, soft = true}, 0) end
   end
@@ -1999,7 +1960,7 @@ pe0 = function(S, n, op, flags, idx, w, w2)
     if t then local c = X.acount(t) vals = {n = c} setmetatable(vals, {__len = function(x) return x.n end})
     else vals = X.values(S, n) end
   elseif idx then local k = X.aindex(S, n, idx, nil, itext, lit and not itext) v = X.elem(S, n, k)
-    if k == "" and (S.vars[deref(S, n)] or {}).A then say(S, n .. ": bad array subscript") end -- (an empty key: told, and empty)
+    if X.emptykey(S, n, k) then say(S, n .. ": bad array subscript") end -- (an empty key: told, and empty)
   elseif refname then v = refname
   else v = scalar(S, n) end
   -- A set scalar needs no list handling or unset checks. Read it before
@@ -2065,13 +2026,14 @@ pe0 = function(S, n, op, flags, idx, w, w2)
       local s = R.str(S, w(S))
       if not isname(n) then abort(S, "$" .. n .. ": cannot assign in this way", 1) end
       local k = idx and X.aindex(S, n, idx, nil, nil, lit) or nil
-      -- (an empty key of an associative array: the shell ends, 1 at the top of bash -c, else 2; set -e: 1, told once, bash)
-      if k == "" and (S.vars[deref(S, n)] or {}).A then
+      -- (an empty key of an associative array: the line ends, 1 at the top of bash -c, else 2; set -e: 1, told once, bash)
+      if X.emptykey(S, n, k) then
         if S.opts.errexit then X.exitnow(S, 1, {err = true, ee = true}) end
         local src = S.ixsrc and S.ixsrc[1] == idx and S.ixsrc[2] or idx
         say(S, n .. "[" .. tostring(src) .. "]: bad array subscript")
-        error({k = "exit", n = (S.cname and (S.subdepth or 0) == 0) and 1 or 2, err = true, fatal = true}, 0)
+        error({k = "abort", n = (S.cname and (S.subdepth or 0) == 0) and 1 or 2}, 0)
       end
+      if not k then n, k = lvalue.refelem(S, n) end
       X.assign(S, n, k, false, s)
       local nv if k then nv = X.elem(S, n, k) else nv = scalar(S, n) end
       return {{tag, nv or s}}
@@ -2266,8 +2228,11 @@ function X.test1(S, op, a, textix)
       -- (@ and *: any element of an indexed array; of an associative array they are keys like any other)
       if (ix == "@" or ix == "*") and not (S.vars[deref(S, n)] or {}).A then return #X.values(S, n) > 0 end
       if ix == "@" or ix == "*" then return X.elem(S, n, ix) ~= nil end
-      if ix == "" and not (S.vars[deref(S, n)] or {}).A then return false end
-      return X.elem(S, n, X.aindex(S, n, ix, nil, textix)) ~= nil end
+      if ix == "" and not (S.vars[deref(S, n)] or {}).A or textix and not X.refname(a) then return false end
+      if not textix and not (S.vars[deref(S, n)] or {}).A then lvalue.nested(S, "\2" .. ix .. "\2", aerr, true) end
+      local key = X.aindex(S, n, ix, nil, textix, true)
+      if key == "" and ix ~= "" then say(S, n .. ": bad array subscript") return false end
+      return X.elem(S, n, key) ~= nil end
     do local d = match(a, "^%s*%+?(%d+)%s*$") if d then return tonumber(d) <= #S.pos end end
     if not match(a, "^[%a_][%w_]*$") then return false end -- (a variable's name: not a special parameter, not empty)
     local _, rix = deref(S, a) if rix then return false end -- (a reference to an element: bash looks for a variable of that name)
@@ -3109,7 +3074,7 @@ function X.callfn(S, f, argv)
     S.xlev = (S.xlev or 0) + 1 local tok, te = pcall(R.eval, S, S.traps.RETURN, nil, "trap", S.line) S.xlev = S.xlev - 1
     S.noerr = one S.inret = nil S.st = sv S.trapping = tp S.trapst = ots
     -- exit (or a signal) in the handler ends the shell as it would anywhere; return there gives the function's status
-    if not tok and type(te) == "table" and (te.k == "exit" or te.k == "sig") then ok, e = false, te
+    if not tok and type(te) == "table" and (te.k == "exit" or te.k == "sig") or not tok and R.isnomem(te) then ok, e = false, te
     elseif not tok and type(te) == "table" and te.k == "ret" and ok then st = te.n end
   end
   -- (an error ending a ( ) runs its EXIT trap before the locals go: that child ends where it is, bash)
@@ -3588,6 +3553,7 @@ function X.script1(S, src, name, sourced, line0, more)
     if not inter and S.opts.history and not sourced and name ~= "eval" and text then
       local ls = {} for l in string.gmatch(text, "[^\n]*\n?") do if l ~= "" and (#ls > 0 or find(l, "%S")) then ls[#ls + 1] = l end end
       local e = #ls > 0 and X.histjoin(ls) if e and find(e, "%S") then S.histline = X.histpush(S, e) end
+      if S.histline then S.histnew = (S.histnew or 0) + 1 end -- (for history -a)
     end
     if not fn then vp.write(2, (name or "bash") .. ": unsupported: " .. wf .. "\n") R.throw("exit", 2) end
     if S.opts.verbose and text then vp.write(2, (sub(text, -1) == "\n" or text == "") and text or text .. "\n") end -- set -v: the text as it is read
@@ -3657,7 +3623,8 @@ function X.importfns(S)
         vp.write(2, S.arg0 .. ": warning: " .. n .. ": ignoring function definition attempt\n")
         vp.write(2, S.arg0 .. ": error importing function definition for `" .. n .. "'\n")
       else
-        local ok = pcall(X.eval, S, def, "import", 1)
+        local ok, ie = pcall(X.eval, S, def, "import", 1)
+        if not ok then R.nomem(ie) end
         if ok and S.funcs[n] then S.fexp = S.fexp or {} S.fexp[n] = true
           S.fsrc = S.fsrc or {} S.fsrc[n] = "environment" S.fline = S.fline or {} S.fline[n] = 0 if S.fbline then S.fbline[n] = nil end end -- (bash: its source and line)
       end
@@ -3720,6 +3687,7 @@ function X.onefunc(n, src, eg)
   -- like bash: the first complete command alone (what follows on later lines is not looked at)
   local P
   local ok, l = pcall(function() P = R.frontend("bash").parse.new(src, {line = 1, extglob = function() return eg end}) return P.one() end)
+  if not ok then R.nomem(l) end
   if not ok or type(l) ~= "table" or #l ~= 1 then return nil end
   local it = l[1]
   while type(it) == "table" and it.t == "pipe" and #it.s == 1 and not it.neg and not it.time do it = it.s[1] end

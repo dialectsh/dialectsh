@@ -10,7 +10,7 @@ local function q(s) return (string.format("%q", s):gsub("\\\n", "\\n"):gsub("\r"
 local function fail(line, m) error({k = "syntax", m = m, line = line}, 0) end
 local COND = {ifeq = 1, ifneq = 1, ifdef = 1, ifndef = 1}
 local MOD = {override = "o", export = "x", private = "p", unexport = "u"}
-local function trim(s) return (match(s, "^%s*(.-)%s*$")) end
+local function trim(s) local from = find(s, "%S") return from and match(s, "^.*%S", from) or "" end
 
 -- the first position in s, from i, of a character of set outside $(…) and ${…}; a `\#` is no `#`
 local function top(s, set, i)
@@ -179,7 +179,7 @@ local function translate(src, pre, check)
     if w == "include" or w == "-include" or w == "sinclude" then inrule = false
       return "__m.include(" .. l0 .. ", " .. q(match(body, "^%s*%S+%s*(.-)%s*$")) .. ", " .. tostring(w ~= "include") .. ")" end
     if w == "vpath" then inrule = false return "__m.vpath(" .. l0 .. ", " .. q(match(body, "^%s*%S+%s*(.-)%s*$")) .. ")" end
-    if w == "load" or w == "-load" then return "__m.err(" .. l0 .. ", " .. q("unsupported: 'load' (dynamic objects) is not in dialectsh-make") .. ")" end
+    if w == "load" or w == "-load" then return "__m.unsupported(" .. l0 .. ", \"'load' (dynamic objects)\", 'load')" end
     if w == "endef" then return "__m.err(" .. l0 .. ", " .. q("extraneous 'endef'") .. ")" end
     local flags, rest = modifiers(body)
     local w2 = match(rest, "^%s*(%S+)")
@@ -257,15 +257,18 @@ local function translate(src, pre, check)
       while true do
         if i > #lines then fail(l0, "missing 'endef', unterminated 'define'") end
         local l, original, alt
+        -- (only the first word of a line that is no recipe line counts: neither `we define things` nor `override define`)
+        local text = sub(lines[i], 1, 1) == pre
         i, l, original, alt = foldedLine(lines, i, pre)
         i = i + 1
-        if match(l, "^%s*endef%f[%s%z#]") then
+        local word = not text and match(l, "^%s*(%S+)")
+        if word == "endef" then
           if nest == 0 then
             if trim(nocomment(l)) ~= "endef" then emit(i - 1, "__m.extra(" .. (i - 1) .. ", 'endef')") end
             break
           end
           nest = nest - 1
-        elseif match(l, "^%s*define%s") or match(l, "^%s*%a+%s+define%s") then nest = nest + 1 end
+        elseif word == "define" then nest = nest + 1 end
         vals[#vals + 1] = l
         posixVals[#posixVals + 1] = alt
       end
@@ -297,7 +300,7 @@ local function translate(src, pre, check)
       -- .RECIPEPREFIX = X: lines after it that start with X are recipe lines; it must be known while reading
       local rp = match(nocomment(text), "^%s*%.RECIPEPREFIX%s*:?:?=%s*(.-)%s*$")
       if rp then
-        if find(rp, "$", 1, true) then emit(l0, "__m.err(" .. l0 .. ", " .. q("unsupported: .RECIPEPREFIX set from a reference") .. ")")
+        if find(rp, "$", 1, true) then emit(l0, "__m.unsupported(" .. l0 .. ", '.RECIPEPREFIX set from a reference', 'RECIPEPREFIX')")
         else pre = rp == "" and "\t" or sub(rp, 1, 1) end end end
   end
   if depth > 0 then fail(#lines + 1, "missing 'endif'") end

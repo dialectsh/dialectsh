@@ -249,7 +249,7 @@ function M.new(P)
           i = i+#octal-1
         elseif key == "" then
           invalid(mode,"UnicodeDecodeError","unicodeescape",P.bytes(raw),start-1,start,"trailing backslash")
-        else value = escapes[key] or "\\"..key end
+        else value = escapes[key] or "\\"..utf8.char(key:byte()) end
       end
       out[#out+1] = value
     end

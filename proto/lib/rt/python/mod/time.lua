@@ -118,12 +118,10 @@ function M.init(P, G)
   end
   local function date(t,utc)
     if t==nil or t==N then t=vp.wall() end
-    if type(t)~="number" then
-      P.fail("TypeError", "'"..P.type_name(t).."' object cannot be interpreted as an integer")
-    end
-    t=math.floor(t)
+    t=H.timestamp(t)
     local ok,d=pcall(os.date,utc and "!*t" or "*t",t)
-    if not ok or not d then P.fail("OverflowError","timestamp out of range") end
+    -- (the year does not fit the C library's: EOVERFLOW)
+    if not ok or not d then P.fail("OSError",75,"Value too large for defined data type") end
     local off,z=0,"GMT"
     if not utc then off,z=vp.localoff(t) end
     return make({d.year,d.month,d.day,d.hour,d.min,d.sec,(d.wday+5)%7,d.yday,d.isdst and 1 or 0},z,off)
@@ -137,7 +135,14 @@ function M.init(P, G)
         P.kind(a)~="tuple" and "Tuple or struct_time argument required" or name.."(): illegal time tuple argument")
     end
     local v={}
-    for i=1,9 do v[i]=P.index(a.data[i]) end
+    for i=1,9 do
+      v[i]=P.index(a.data[i])
+      -- (each is a C int)
+      if type(v[i])~="number" or v[i]<-2147483648 or v[i]>2147483647 then
+        local low=P.ints.negative(v[i])
+        P.fail("OverflowError",low and "signed integer is less than minimum" or "signed integer is greater than maximum")
+      end
+    end
     local d={year=v[1],month=v[2],day=v[3],hour=v[4],min=v[5],sec=v[6]}
     if v[9]>=0 then d.isdst=v[9]>0 end
     return d,v

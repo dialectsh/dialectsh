@@ -232,7 +232,7 @@ A nu built-in that is not implemented stops the script, with status 1, before an
 $ dialectsh-nu -c 'http get x'
 Error: nu::parser::error
 
-  x unsupported: nushell command 'http get' (a nu 0.117 built-in that this nu does not implement yet; run the script with the real nu)
+  x unsupported: nushell command 'http get': nu 0.117 has it, this nu does not; there is no replacement here
    ,-[source:1:1]
  1 | http get x
    : ^^^^|^^^

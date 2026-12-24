@@ -104,7 +104,7 @@ function M.init(P, G)
       if i then
         local prefix=s:sub(1,(bytes and i or utf8.offset(s,i) or #s+1)-1)
         local _,lines=prefix:gsub("\n","")
-        local tail=prefix:match("[^\n]*$")
+        local tail=prefix:match("^.*\n(.*)$") or prefix
         line,col=lines+1,(bytes and #tail or utf8.len(tail,1,-1,true))+1
         detail=msg.." at position "..(i-1)
         if s:find("\n") then detail=detail.." (line "..line..", column "..col..")" end

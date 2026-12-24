@@ -84,10 +84,14 @@ return function(T)
     return (neg and "-" or "") .. concat(o, " ")
   end
   F.dur = dur
-  -- a date as nu shows it: how long ago (now: seconds since the epoch, opts.now or the clock)
-  local function ago(d, now)
-    local s = now - d.s
-    local future = s < 0 if future then s = -s end
+  -- a date as nu shows it: how long ago (now, ns: the time in seconds since the epoch and nanoseconds), to the nearest
+  -- second, a half one away from 0. nu counts nanoseconds in 64 bits: past 292 years it drops the rest of a second
+  local function ago(d, now, ns)
+    local s, n = now - d.s, (ns or 0) - (d.ns or 0)
+    local future = s < 0 or s == 0 and n < 0
+    if future then s, n = -s, -n end
+    if n < 0 then s, n = s - 1, n + 1000000000 end
+    if n >= 500000000 and s < 9223372036 then s = s + 1 end
     -- chrono-humanize's steps, as nu 0.117 shows them (checked on /opt/bin/nu)
     local M, H, D = 60, 3600, 86400
     local function many(n, u) return math.max(n, 2) .. " " .. u .. "s" end
@@ -145,10 +149,14 @@ return function(T)
     end
     local k = v.t
     if k == "fs" then return fsize(v.n), true elseif k == "dur" then return dur(v.n), true end
-    if k == "date" then return ago(v, opts and opts.now or os.time()), false end
+    if k == "date" then
+      if opts and opts.now then return ago(v, opts.now, opts.nowns), false end
+      local sec, _, us = S.hostwall()
+      return ago(v, sec, us * 1000), false
+    end
     if k == "bin" then local o = {} for i = 1, #v.s do o[i] = tostring(v.s:byte(i)) end return "[" .. concat(o, ", ") .. "]", false end
     if opts and opts.expand and (k == "rec" or k == "list") and (k == "rec" and #v.k or v.n) > 0 then
-      return (F.render(v, {expand = true, now = opts.now, rows = F.MAXROWS})), false
+      return (F.render(v, {expand = true, now = opts.now, nowns = opts.nowns, rows = F.MAXROWS})), false
     end
     if k == "rec" then return "{record " .. plural(#v.k, "field", "fields") .. "}", false end
     if k == "list" then
@@ -331,7 +339,7 @@ return function(T)
         local page = {t = "list", n = 0}
         for i = from + 1, stop do page.n = page.n + 1 page[page.n] = x[i] end
         local tb = P.fromrecords(page)
-        local s, info = F.render(tb, {from = 0, rows = nrows, now = opts.now, width = opts.width, wrap = opts.wrap, cellmax = opts.cellmax,
+        local s, info = F.render(tb, {from = 0, rows = nrows, now = opts.now, nowns = opts.nowns, width = opts.width, wrap = opts.wrap, cellmax = opts.cellmax,
             index = opts.index, base = from, expand = opts.expand})
         info.from, info.more = from, stop < x.n
         return s, info

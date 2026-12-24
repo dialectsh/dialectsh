@@ -352,8 +352,7 @@ do
         run = function(S, a)
           local ok, acc = pcall(m.accepts, a)
           if ok and not acc and not (R.helpcall(a) and not OWNHELP[k]) then
-            vp.write(2, k .. ": option or input not supported by the built-in " .. k .. " (and no external " .. k
-              .. " found)\n")
+            vp.write(2, R.need("hints_util").call(S, k, a, R.need("fallback").why(k, a), "none"))
             return m.unsupported_status or 2
           end
           return own(S, a)

@@ -864,7 +864,7 @@ N.re = nil
 local INVALID = {"unclosed class", "unclosed group", "nothing to repeat", "unmatched %)", "lookbehind", "backreference"}
 local function reg(pat)
   if not N.re then N.re = R.need("regex") end
-  local ok, r = pcall(N.re.compile, pat)
+  local ok, r = pcall(N.re.compile, pat, true)
   if ok then return r end
   local m = type(r) == "table" and r.msg
   if type(m) == "string" then for _, w in ipairs(INVALID) do if m:find(w) then

@@ -22,7 +22,7 @@ local function out(s)
 end
 local function eout(s) if E then E.io.stderr:write(s) else vp.write(2, s) end end
 local function jerr(t) t.k = "just" error(t, 0) end
-local function unsupported(what, tok) jerr { msg = "unsupported: " .. what .. " (dialectsh-just implements a subset of just " .. VERSION .. ")", tok = tok, code = 1 } end
+local function unsupported(what, tok) jerr { msg = "unsupported: " .. what, tok = tok, code = 1 } end
 -- DOTENV: what `set dotenv-load` read from .env; the process environment wins over it
 local DOTENV = {}
 local function realenv(k) if E then return E.os.getenv(k) end return os.getenv(k) end
@@ -107,7 +107,7 @@ local function context(tok)
 end
 
 local function render(e)
-  local s = "error: " .. e.msg
+  local s = "error: " .. (e.msg:find("^unsupported: ") and R.need("hints").complete("just", e.msg) or e.msg)
   if e.tok and (e.tok.src or MAIN.src) and e.tok.line then s = s .. "\n" .. context(e.tok) end
   return s
 end
@@ -986,15 +986,15 @@ local ENV_UNSUPPORTED_VALUE = { "JUST_CEILING", "JUST_DOTENV_COMMAND", "JUST_DOT
   "JUST_INDENTATION", "JUST_JUSTFILE_NAME", "JUST_LIST_HEADING", "JUST_LIST_PREFIX", "JUST_TEMPDIR" }
 local function env_defaults(cfg)
   for _, n in ipairs(ENV_UNSUPPORTED_BOOL) do
-    if env_bool(n) then jerr { msg = "unsupported: environment variable `" .. n .. "` (dialectsh-just implements a subset of just " .. VERSION .. ")", code = 2 } end
+    if env_bool(n) then jerr { msg = "unsupported: environment variable `" .. n .. "`", code = 2 } end
   end
   for _, n in ipairs(ENV_UNSUPPORTED_VALUE) do
-    if os.getenv(n) then jerr { msg = "unsupported: environment variable `" .. n .. "` (dialectsh-just implements a subset of just " .. VERSION .. ")", code = 2 } end
+    if os.getenv(n) then jerr { msg = "unsupported: environment variable `" .. n .. "`", code = 2 } end
   end
   local c = os.getenv("JUST_COLOR")
-  if c and c ~= "auto" and c ~= "never" then jerr { msg = "unsupported: `JUST_COLOR=" .. c .. "` (dialectsh-just never colours its output)", code = 2 } end
+  if c and c ~= "auto" and c ~= "never" then jerr { msg = "unsupported: `JUST_COLOR=" .. c .. "`", code = 2 } end
   local f = os.getenv("JUST_EVALUATE_FORMAT")
-  if f and f ~= "just" then jerr { msg = "unsupported: `JUST_EVALUATE_FORMAT=" .. f .. "` (dialectsh-just implements a subset of just " .. VERSION .. ")", code = 2 } end
+  if f and f ~= "just" then jerr { msg = "unsupported: `JUST_EVALUATE_FORMAT=" .. f .. "`", code = 2 } end
   cfg.dry_run = env_bool("JUST_DRY_RUN") or nil
   cfg.quiet = env_bool("JUST_QUIET") or nil
   cfg.unsorted = env_bool("JUST_UNSORTED") or nil
@@ -1058,7 +1058,7 @@ local function parse_cli(argv)
         cfg.set[#cfg.set + 1] = { var, v }
       elseif name == "help" then sub = "help"
       elseif name == "version" then sub = sub == "help" and sub or "version"
-      elseif JUST_LONG[name] then jerr { msg = "unsupported: option `--" .. name .. "` (dialectsh-just implements a subset of just " .. VERSION .. ")", code = 2 }
+      elseif JUST_LONG[name] then jerr { msg = "unsupported: option `--" .. name .. "`", code = 2 }
       else clap_unexpected(a) end
     elseif a:sub(1, 1) == "-" and #a > 1 then
       local p = 2
@@ -1081,7 +1081,7 @@ local function parse_cli(argv)
         elseif c == "s" then setsub("show"); cfg.show = value("--show <RECIPE_PATH>...")
         elseif c == "h" then sub = "help"
         elseif c == "V" then sub = sub == "help" and sub or "version"
-        elseif JUST_SHORT[c] then jerr { msg = "unsupported: option `-" .. c .. "` (" .. JUST_SHORT[c] .. ") (dialectsh-just implements a subset of just " .. VERSION .. ")", code = 2 }
+        elseif JUST_SHORT[c] then jerr { msg = "unsupported: option `-" .. c .. "` (" .. JUST_SHORT[c] .. ")", code = 2 }
         else clap_unexpected("-" .. c) end
         p = p + 1
       end
@@ -1095,7 +1095,7 @@ local function parse_cli(argv)
   if cfg.quiet and cfg.dry_run then
     clap_error("the argument '--quiet' cannot be used with '--dry-run'", "--quiet", #cfg.positional > 0)
   end
-  if cfg.verbose > 1 then jerr { msg = "unsupported: option `-v` given more than once (dialectsh-just implements a subset of just " .. VERSION .. ")", code = 2 } end
+  if cfg.verbose > 1 then jerr { msg = "unsupported: option `-v` given more than once", code = 2 } end
   cfg.sub = sub or "run"
   return cfg
 end

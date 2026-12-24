@@ -69,7 +69,7 @@ local function describe(S, name, kind, value, o)
     if o.c then return name .. (global and ": globally aliased to " or ": aliased to ") .. value end
     if o.v then return name .. (global and " is a global alias for " or " is an alias for ") .. value end
     if o.command then
-      return (global and "alias -g " or "alias ") .. J.quote(name, "-") .. "=" .. J.quote(value, "-")
+      return (global and "alias -g " or "alias ") .. J.quote(name, "+", S) .. "=" .. J.quote(value, "+", S)
     end
     return value
   end

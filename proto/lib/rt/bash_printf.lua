@@ -756,7 +756,13 @@ local function printf1(S, f, args, ai, bad)
             return r and r.v ~= nil and r.v ~= "" and tostring(r.v) or nil
           end
           local loc = lv("LC_ALL") or lv("LC_TIME") or lv("LANG")
-          local s = vp.strftime(tf == "" and "%X" or tf, tointeger(t) or 0, zone, loc)
+          tf = tf == "" and "%X" or tf
+          t = tointeger(t) or 0
+          local s = vp.strftime(tf, t, zone, loc)
+          -- (a time whose year does not fit the C library's is 1970, as in bash)
+          if s == "" and vp.strftime("%Y", t, zone) == "" then
+            s = vp.strftime(tf, 0, zone, loc)
+          end
           -- (bash: a time that does not fit its 128-byte buffer comes out empty)
           if #s >= 128 then
             s = ""
@@ -821,7 +827,7 @@ printf0 = function(S, a)
     else
       break
     end
-    if not X.lvname(S, var) then
+    if not X.lvname(S, var, a, i - 1) then
       say(S, "printf: `" .. var .. "': not a valid identifier")
       return 2
     end
@@ -888,6 +894,8 @@ printf0 = function(S, a)
   if var then
     -- (a variable's value ends at a NUL, bash)
     if not S.zsh then text = match(text, "^[^%z]*") end
+    var = X.lvtarget(S, var, "printf")
+    if not var then return 1 end
     local n, ix = match(var, "^([%a_][%w_]*)%[(.*)%]$")
     if X.noasg(S, n or var) then
       return 1
@@ -900,7 +908,7 @@ printf0 = function(S, a)
     -- (array_expand_once: the subscript as written; one with no quoting or expansion in it is the key, its bytes its own)
     if n then
       local k = X.aindex(S, n, ix, nil, not S.shopt.array_expand_once, not find(ix, "[$`'\"\\]"))
-      if k == "" and (S.vars[X.deref(S, n)] or {}).A then
+      if X.emptykey(S, n, k) then
         say(S, var .. ": bad array subscript")
         return 1
       end

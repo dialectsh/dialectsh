@@ -180,7 +180,18 @@ static void shrink(Re *r) {
   pcre2_match_data_free(r->md);
   r->md = NULL;
 }
-// re:find(s [, init]) -> first, last (1-based, inclusive), cap1, cap2, ... | nil | nil, errmsg
+// one match from init (0-based). \K in a group that a lookaround calls can put the match's start past its end, or before
+// init: no caller could take it as text or search on after it, so it is refused, as pcre2_substitute() does
+static int match_from(lua_State *L, Re *r, const char *s, size_t n, size_t init, uint32_t opts) {
+  int rc = pcre2_match(r->code, (PCRE2_SPTR)s, n, init, opts, md(L, r), r->mc);
+  if (rc < 0)
+    return rc;
+  PCRE2_SIZE *ov = pcre2_get_ovector_pointer(r->md);
+  return ov[0] > ov[1] || ov[0] < init ? PCRE2_ERROR_BADSUBSPATTERN : rc;
+}
+static uint32_t mopts(lua_State *L, const char *f);
+// re:find(s [, init [, flags]]) -> first, last (1-based, inclusive), cap1, cap2, ... | nil | nil, errmsg; flags as in
+// re:exec: with V, and a regex compiled with U, a loop over one long line does not check all the rest of it each time
 static int find_(lua_State *L) {
   Re *r = chk(L);
   size_t n;
@@ -192,7 +203,8 @@ static int find_(lua_State *L) {
     lua_pushnil(L);
     return 1;
   }
-  int rc = pcre2_match(r->code, (PCRE2_SPTR)s, n, init - 1, 0, md(L, r), r->mc);
+  uint32_t mo = mopts(L, luaL_optstring(L, 4, ""));
+  int rc = match_from(L, r, s, n, init - 1, mo);
   if (rc == PCRE2_ERROR_NOMATCH) {
     lua_pushnil(L);
     return 1;
@@ -363,6 +375,14 @@ static int l_ncap(lua_State *L) {
   lua_pushinteger(L, c);
   return 1;
 }
+// re:anybyte() -> whether \C is in the pattern: a match may then end inside a character, where no find with V may start
+static int l_anybyte(lua_State *L) {
+  Re *r = chk(L);
+  uint32_t c = 0;
+  pcre2_pattern_info(r->code, PCRE2_INFO_HASBACKSLASHC, &c);
+  lua_pushboolean(L, c != 0);
+  return 1;
+}
 static int l_close(lua_State *L) {
   return re_gc(L);
 }
@@ -443,7 +463,7 @@ static int exec_(lua_State *L) {
     return 1;
   }
   uint32_t mo = mopts(L, f);
-  int rc = pcre2_match(r->code, (PCRE2_SPTR)s, n, init - 1, mo, md(L, r), r->mc);
+  int rc = match_from(L, r, s, n, init - 1, mo);
   if (rc == PCRE2_ERROR_NOMATCH) {
     lua_pushnil(L);
     return 1;
@@ -529,7 +549,8 @@ static int l_longest(lua_State *L) {
   return k;
 }
 static const luaL_Reg M[] = {{"find", l_find}, {"exec", l_exec},   {"longest", l_longest}, {"lines", l_lines},
-                             {"ncap", l_ncap}, {"names", l_names}, {"close", l_close},     {0, 0}};
+                             {"ncap", l_ncap}, {"names", l_names}, {"close", l_close},     {"anybyte", l_anybyte},
+                             {0, 0}};
 int luaopen_pcre(lua_State *L) {
   luaL_newmetatable(L, RE);
   lua_pushcfunction(L, re_gc);

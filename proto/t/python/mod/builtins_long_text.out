@@ -1,0 +1,33 @@
+complex blanks ValueError ok
+Decimal blanks InvalidOperation ok
+Decimal digits InvalidOperation ok
+Fraction blanks ValueError ok
+Decimal zeros 150001 ok
+html quotes 0 ok
+html attributes 30001 ok
+html script 150001 ok
+html open tag in pieces 0 ok
+html comment in pieces 0 ok
+html script in pieces 150001 ok
+wrap long word 2143 ok
+wrap in one line 2 ok
+wrap dashes 2143 ok
+wrap hyphens 2143 ok
+config blanks 150002 ok
+config lines 100001 ok
+json line JSONDecodeError ok
+header words 1 ok
+header same charset 2 ok
+message blanks 150007 ok
+parsedate digits ValueError ok
+ntpath ('a', 'b') ok
+posixpath .c ok
+base64 b'AAAAAA' ok
+re error column PatternError ok
+template error ValueError ok
+http list 150001 ok
+diff blanks 4 ok
+xml text and comments 75000 ok
+xml sections 75000 ok
+xml value in pieces unclosed token ok
+xml reference in pieces unclosed token ok

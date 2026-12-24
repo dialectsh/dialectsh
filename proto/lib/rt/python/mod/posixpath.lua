@@ -2,6 +2,7 @@
 -- Python imports posixpath for POSIX path joining, normalization and resolution.
 local dfs = require("dfs")
 local fsname = R.need("python/fsname")
+local trim = R.need("trim")
 local function absolute(s) return s:sub(1,1) == "/" end
 local function join(a,b)
   if absolute(b) or a == "" then return b end
@@ -11,7 +12,7 @@ end
 local function split(s)
   local head,tail = s:match("^(.*/)([^/]*)$")
   if not head then return "",s end
-  if head:find("[^/]") then head = head:gsub("/+$","") end
+  if head:find("[^/]") then head = head:match("^.*[^/]") end
   return head,tail
 end
 local function components(s)
@@ -39,6 +40,26 @@ local function shared(a,b)
   local i = 0
   while i < #a and a[i+1] == b[i+1] do i = i+1 end
   return i
+end
+-- $NAME and ${NAME} replaced by value(NAME), in one pass: a value is not expanded again. A name without a value stays
+-- as written, and so does everything from a "${" without its end.
+local function expand_variables(s,value)
+  local out,i = {},1
+  while true do
+    local dollar = s:find("$",i,true)
+    if not dollar then break end
+    local name,after = s:match("^([%w_]+)()",dollar+1)
+    if s:sub(dollar+1,dollar+1) == "{" then
+      name,after = s:match("^{([^}]*)}()",dollar+1)
+      if not name then break end
+    end
+    after = after or dollar+1
+    out[#out+1] = s:sub(i,dollar-1)
+    out[#out+1] = name and value(name) or s:sub(dollar,after-1)
+    i = after
+  end
+  out[#out+1] = s:sub(i)
+  return table.concat(out)
 end
 local M = {}
 function M.init(P, G)
@@ -71,11 +92,11 @@ function M.init(P, G)
   define("splitext",1,1,function(a)
     local s,b = arg(a[1])
     local stem,ext = s:match("^(.*)(%.[^./]*)$")
-    if not stem or not stem:match("[^./][^/]*$") then stem,ext = s,"" end
+    if not stem or not trim.after(stem,"/"):find("[^.]") then stem,ext = s,"" end
     return P.tuple({wrap(stem,b),wrap(ext,b)})
   end)
   unary("dirname",split)
-  unary("basename",function(s) return s:match("[^/]*$") end)
+  unary("basename",function(s) return trim.after(s,"/") end)
   unary("normpath",norm)
   unary("normcase",function(s) return s end)
   G.defpath="/bin:/usr/bin"
@@ -212,19 +233,14 @@ function M.init(P, G)
     local path = home:gsub("/+$","") .. tail
     return path == "" and "/" or path
   end)
-  unary("expandvars",function(s)
-    local out,i = {},1
-    while true do
-      local j = s:find("$",i,true)
-      if not j then break end
-      out[#out+1] = s:sub(i,j-1)
-      local key,last = s:match("^%$%{([^}]*)}()",j)
-      if not key then key,last = s:match("^%$([%w_]+)()",j) end
-      i = last or j+1
-      out[#out+1] = key and env(key) or s:sub(j,i-1)
-    end
-    return table.concat(out)
-  end)
+  define("expandvars",1,1,function(a)
+    local s,b = arg(a[1])
+    if not b then return expand_variables(s,env) end
+    return P.bytes(expand_variables(s,function(name)
+      local value = env(fsname.decode(P,name))
+      return value and fsname.encode(P,value)
+    end))
+  end,{path=1})
   define("commonpath",1,1,function(a)
     local parts,b,abs
     for x in P.iter(a[1]) do

@@ -25,9 +25,10 @@ return function(P,G,check)
   end
   local function registry(read)
     local formats={
-      tar={ext={".tar"},text="uncompressed tar file"},
-      gztar={ext={".tar.gz",".tgz"},text="gzip'ed tar-file"},
-      bztar={ext={".tar.bz2",".tbz2"},text="bzip2'ed tar-file"},
+      tar={ext={".tar"},mode="w",text="uncompressed tar file"},
+      gztar={ext={".tar.gz",".tgz"},mode="w:gz",text="gzip'ed tar-file"},
+      bztar={ext={".tar.bz2",".tbz2"},mode="w:bz2",text="bzip2'ed tar-file"},
+      xztar={ext={".tar.xz",".txz"},mode="w:xz",text="xz'ed tar-file"},
       zip={ext={".zip"},text="ZIP file"}
     }
     local prefix=read and "unpack" or "archive"
@@ -129,7 +130,7 @@ return function(P,G,check)
       H.method(z,"close")
       if not ok then error(err,0) end
     else
-      local t=H.method(P.import_module("tarfile",0),"open",dest,v.format=="tar" and "w" or v.format=="bztar" and "w:bz2" or "w:gz")
+      local t=H.method(P.import_module("tarfile",0),"open",dest,f.mode)
       local ok,err=pcall(H.method,t,"add",source,arc)
       H.method(t,"close")
       if not ok then error(err,0) end

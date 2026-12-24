@@ -55,7 +55,7 @@ function M.report(S, source, err)
     local range = rest:match("^[%w_]+") or ""
     if semantic[err.m] then range = rest:match("^[^;#]*") end
     if msg:match("^keyword argument repeated:") then range = rest:match("^[^,)]*") end
-    range = range:gsub("%s+$", "")
+    range = range:match("^(.*%S)") or ""
     width = math.max(1, utf8.len(range) or #range)
   end
   local lines = {string.format('  File "%s", line %d', filename, line)}

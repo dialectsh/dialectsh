@@ -14,9 +14,11 @@
 
 // options shared between mv/cp must be in same order (right to left)
 // for FLAG macros to work out right in shared infrastructure.
+// (dialectsh: --update is -u, as GNU's; --update=WHEN is not here:
+// lib/rt/tbopts.lua says so, lib/cmd/cp.lua turns the plain cases into -n, -u)
 
-USE_CP(NEWTOY(cp, "<1(preserve):;\244(reflink):;\245(no-preserve):\246(attributes-only)x(one-file-system)\247(sparse):S(suffix):b\243(backup):;D(parents)R(recursive)HL(dereference)P(no-dereference)pruda(archive)s(symbolic-link)l(link)v(verbose)n(no-clobber)F(remove-destination)f(force)i(interactive)t(target-directory):T(no-target-directory)[-HLPd][-ni][+Rr]", TOYFLAG_BIN))
-USE_MV(NEWTOY(mv, "<1S(suffix):\243(backup):;bux(swap)v(verbose)n(no-clobber)F(remove-destination)f(force)i(interactive)t(target-directory):T(no-target-directory)[-nif]", TOYFLAG_BIN|TOYFLAG_GNUOPTS))
+USE_CP(NEWTOY(cp, "<1(preserve):;\244(reflink):;\245(no-preserve):\246(attributes-only)x(one-file-system)\247(sparse):S(suffix):b\243(backup):;D(parents)R(recursive)HL(dereference)P(no-dereference)pru(update)da(archive)s(symbolic-link)l(link)v(verbose)n(no-clobber)F(remove-destination)f(force)i(interactive)t(target-directory):T(no-target-directory)[-HLPd][-ni][+Rr]", TOYFLAG_BIN))
+USE_MV(NEWTOY(mv, "<1S(suffix):\243(backup):;bu(update)x(swap)v(verbose)n(no-clobber)F(remove-destination)f(force)i(interactive)t(target-directory):T(no-target-directory)[-nif]", TOYFLAG_BIN|TOYFLAG_GNUOPTS))
 USE_INSTALL(NEWTOY(install, "<1\243(backup):;S(suffix):bC(compare)T(no-target-directory)cd(directory)Dp(preserve-timestamps)s(strip)v(verbose)t(target-directory):m(mode):o(owner):g(group):", TOYFLAG_USR|TOYFLAG_BIN|TOYFLAG_GNUOPTS))
 
 config CP
@@ -126,6 +128,12 @@ GLOBALS(
     char *dest;
   } *links;
   struct cp_parent *parents;
+  struct cp_moved {
+    unsigned long long path;
+    off_t size;
+    struct timespec mtime;
+  } *moved;
+  long nseen, nmoved;
 )
 
 // dialectsh: --parents: a directory above a copy and the one it stands for
@@ -419,13 +427,117 @@ static int cp_parentdest(struct dirtree *try)
   return -1;
 }
 
+// dialectsh: mv to another file system removes nothing before its whole operand
+// is copied. TT.moved has what cp_node copied of it, TT.nmoved of the TT.nseen
+// entries it was given: an entry that is not there failed, for whatever reason.
+// An entry is known by its path (a hash), as some file systems have no lasting
+// inode numbers, and a file also by its size and time.
+static struct cp_moved cp_moveid(struct dirtree *try)
+{
+  struct cp_moved id = {14695981039346656037ULL};
+  char *path = dirtree_path(try, 0), *s;
+
+  for (s = path; *s; s++) id.path = (id.path^(unsigned char)*s)*1099511628211ULL;
+  free(path);
+  id.path ^= try->st.st_mode & S_IFMT;
+  // (the operand itself was named by the user: it goes, as with GNU mv)
+  if (try->parent && !S_ISDIR(try->st.st_mode)) {
+    id.size = try->st.st_size;
+    id.mtime = try->st.st_mtim;
+  }
+
+  return id;
+}
+
+static int cp_movecmp(const void *a, const void *b)
+{
+  const struct cp_moved *aa = a, *bb = b;
+
+  if (aa->path != bb->path) return aa->path<bb->path ? -1 : 1;
+  if (aa->size != bb->size) return aa->size<bb->size ? -1 : 1;
+  if (aa->mtime.tv_sec != bb->mtime.tv_sec)
+    return aa->mtime.tv_sec<bb->mtime.tv_sec ? -1 : 1;
+
+  return (aa->mtime.tv_nsec>bb->mtime.tv_nsec)
+    -(aa->mtime.tv_nsec<bb->mtime.tv_nsec);
+}
+
+static void cp_moveadd(struct dirtree *try)
+{
+  if (!(TT.nmoved&1023))
+    TT.moved = xrealloc(TT.moved, (TT.nmoved+1024)*sizeof(*TT.moved));
+  TT.moved[TT.nmoved++] = cp_moveid(try);
+}
+
+// Remove an entry of the source, a directory after its contents. One that is
+// new or was written to since it was copied stays, and so do the directories
+// above it, without a message of their own (try->symlink, as rm does it).
+static int cp_moverm(struct dirtree *try)
+{
+  int dir = S_ISDIR(try->st.st_mode);
+  struct cp_moved id;
+  char *s;
+
+  if (!dirtree_notdotdot(try)) return 0;
+  if (!dir || !(try->again&DIRTREE_COMEAGAIN)) {
+    id = cp_moveid(try);
+    if (!bsearch(&id, TT.moved, TT.nmoved, sizeof(id), cp_movecmp)) {
+      error_msg("not removing '%s': new or changed since the copy",
+        s = dirtree_path(try, 0));
+      free(s);
+      goto kept;
+    }
+    if (dir) return DIRTREE_COMEAGAIN;
+  } else if (try->symlink) goto kept;
+
+  if (!unlinkat(dirtree_parentfd(try), try->name, AT_REMOVEDIR*dir)) return 0;
+  s = dirtree_path(try, 0);
+  perror_msg("cannot remove '%s'", s);
+  free(s);
+kept:
+  if (try->parent) try->parent->symlink = (char *)2;
+
+  return 0;
+}
+
+// The source goes when all of it was copied. "." and ".." are refused before
+// anything in them is removed, as GNU mv
+static void cp_movedone(char *src, int flags)
+{
+  char *s;
+  int dots;
+
+  if (TT.nmoved != TT.nseen) return;
+  s = xstrdup(src);
+  dots = isdotdot(basename(s));
+  free(s);
+  if (dots) {
+    error_msg("refusing to remove '.' or '..' directory: skipping '%s'", src);
+    return;
+  }
+  qsort(TT.moved, TT.nmoved, sizeof(*TT.moved), cp_movecmp);
+  dirtree_flagread(src, flags, cp_moverm);
+}
+
+// dialectsh: a new directory gets the owner bits that its source lacks, to be
+// filled. They go again when it is done with
+static void cp_dirmode(struct dirtree *try)
+{
+  mode_t lent = 0700 & ~try->st.st_mode;
+  struct stat st;
+
+  if (!TT.nomode && try->xmade && lent && try->extra>=0
+      && !fstat(try->extra, &st))
+    fchmod(try->extra, st.st_mode & 07777 & ~lent);
+}
+
 // traverses two directories in parallel: try->dirfd is source dir,
 // try->extra is dest dir.
 
 static int cp_node(struct dirtree *try)
 {
   int fdout = -1, cfd = try->parent ? try->parent->extra : AT_FDCWD,
-      save = DIRTREE_SAVE*(CFG_MV && *toys.which->name == 'm'), rc = 0, rr = 0,
+      save = CFG_MV && *toys.which->name == 'm', rc = 0, rr = 0,
       bad = 0, linked = 0, remember = 0, keep = 0,
       tfd = dirtree_parentfd(try), early = -1, again = 0;
   char *s = 0, *catch = try->parent ? try->name : TT.destname, *err = "%s",
@@ -433,6 +545,7 @@ static int cp_node(struct dirtree *try)
   struct stat cst;
 
   if (!dirtree_notdotdot(try)) return 0;
+  if (!(try->again&DIRTREE_COMEAGAIN)) TT.nseen++;
 
   // dialectsh: a followed directory link that leads back into the tree being
   // copied is reported and skipped; recursing into it never ends
@@ -464,6 +577,7 @@ static int cp_node(struct dirtree *try)
   // only its destination is closed, which stayed open until the process ended
   if (S_ISDIR(try->st.st_mode) && (try->again&DIRTREE_COMEAGAIN)
       && try->dirfd == -1) {
+    cp_dirmode(try);
     if (try->extra >= 0) close(try->extra);
     try->extra = -1;
 
@@ -480,16 +594,11 @@ static int cp_node(struct dirtree *try)
     fdout = try->extra;
     err = 0;
 
-    // If mv child had a problem, free data and don't try to delete parent dir.
-    if (try->child) {
-      save = 0;
-      llist_traverse(try->child, free);
-    }
-
     // dialectsh: a policy that keeps a directory already there from being
     // written (its files may be allowed) keeps its attributes
     keep = TT.pflags && vp_askreplaceat(cfd, catch);
     if (!keep) cp_xattr(try->dirfd, try->extra, catch);
+    cp_dirmode(try);
   } else {
     int special, remove_link;
 
@@ -506,7 +615,7 @@ static int cp_node(struct dirtree *try)
       errno = ELOOP;
       perror_msg("cannot stat '%s'", s);
       free(s);
-      return save;
+      return 0;
     }
 
     // -n protects the entry even with --remove-destination. A normal copy
@@ -518,7 +627,7 @@ static int cp_node(struct dirtree *try)
         error_msg("not writing through dangling symlink '%s'", s = cp_destpath(try));
         free(s);
       }
-      return save;
+      return 0;
     }
 
     // A relative symlink is interpreted from its parent, not the caller's
@@ -559,7 +668,7 @@ static int cp_node(struct dirtree *try)
         free(s);
         free(d);
       }
-      return save;
+      return 0;
     }
 
     // Hard linking operates on the entry. With --remove-destination keep
@@ -578,7 +687,7 @@ static int cp_node(struct dirtree *try)
       error_msg("'%s' and '%s' are the same file", err = dirtree_path(try, 0), catch);
       free(err);
 
-      return save;
+      return 0;
     }
 
     // dialectsh: a source symlink is the same file as the file it leads to,
@@ -608,7 +717,7 @@ static int cp_node(struct dirtree *try)
         free(s);
         free(d);
 
-        return save;
+        return 0;
       }
     }
 
@@ -620,21 +729,21 @@ static int cp_node(struct dirtree *try)
         error_msg("dir at '%s'", s = dirtree_path(try, 0));
       // Check freshness before asking whether to replace the destination.
       else if (FLAG(n) || (FLAG(u) && nanodiff(&try->st.st_mtim, &cst.st_mtim)>=0))
-        return save;
+        return 0;
       else if (!try->parent && TT.written && !special && S_ISREG(cst.st_mode)
           && !((TT.pflags & _CP_links) && cst.st_nlink > 1) && cp_written(&cst, 0)) {
         error_msg("will not overwrite just-created '%s' with '%s'", catch, try->name);
-        return save;
+        return 0;
       } else if (FLAG(i) && !save) rc = cp_confirm(catch);
       else rc++;
       free(s);
-      if (!rc) return save;
+      if (!rc) return 0;
       // dialectsh: a policy refuses hard links and device nodes (core/vp_open.c):
       // told before the old entry is moved aside or removed
       if (vp_restricted() && (FLAG(l) || (special && !S_ISLNK(try->st.st_mode)))) {
         errno = EPERM;
         perror_msg("%s", catch);
-        return save;
+        return 0;
       }
       if (TT.backup && !save) {
         // The source is opened first: one that cannot be read costs nothing.
@@ -642,11 +751,11 @@ static int cp_node(struct dirtree *try)
             && (early = openat(tfd, try->name, O_RDONLY)) < 0) {
           perror_msg("cannot open '%s'", s = dirtree_path(try, 0));
           free(s);
-          return save;
+          return 0;
         }
         if (cp_backup(cfd, catch, &bak, early != -1)) {
           if (early != -1) close(early);
-          return save;
+          return 0;
         }
       }
       // An in-place write can change the bytes without changing the inode.
@@ -661,7 +770,7 @@ static int cp_node(struct dirtree *try)
           && !(save && S_ISLNK(cst.st_mode))
           && (cp_askat(cfd, catch) || unlinkat(cfd, catch, 0))) {
         perror_msg("%s", catch);
-        return save;
+        return 0;
       }
     }
 
@@ -708,15 +817,16 @@ static int cp_node(struct dirtree *try)
         // A cross-device move can replace an empty directory, never merge
         // with one. Let rmdir check emptiness before moving any children.
         if (save && !fstatat(cfd, catch, &st2, AT_SYMLINK_NOFOLLOW)) {
-          if (FLAG(n)) return save;
+          if (FLAG(n)) return 0;
           if (cp_askat(cfd, catch) || unlinkat(cfd, catch, AT_REMOVEDIR)) break;
         }
         if (fstatat(cfd, catch, &st2, AT_SYMLINK_NOFOLLOW)
             && vp_askreplaceat(cfd, catch)) break;
         // (dialectsh: --no-preserve=mode makes it as a new directory, 0777
         // less the umask, as GNU)
-        if (!mkdirat(cfd, catch, TT.nomode ? 0777 : try->st.st_mode | 0200)
-            || (!save && errno == EEXIST))
+        try->xmade = !mkdirat(cfd, catch,
+          TT.nomode ? 0777 : try->st.st_mode | 0700);
+        if (try->xmade || (!save && errno == EEXIST))
           if (-1 != (try->extra = openat(cfd, catch, O_NOFOLLOW)))
             if (!fstat(try->extra, &st2) && S_ISDIR(st2.st_mode)) {
               try->xdev = st2.st_dev;
@@ -726,6 +836,7 @@ static int cp_node(struct dirtree *try)
               // empty, as GNU cp
               if (!try->parent) TT.topdev = try->st.st_dev;
               else if (FLAG(x) && try->st.st_dev != TT.topdev) {
+                cp_dirmode(try);
                 close(try->extra);
                 try->extra = -1;
                 return 0;
@@ -817,13 +928,13 @@ static int cp_node(struct dirtree *try)
           perror_msg("cannot open '%s'", s = dirtree_path(try, 0));
           free(s);
           if (fdin >= 0) close(fdin);
-          return save;
+          return 0;
         }
         if (S_ISDIR(try->st.st_mode)) {
           error_msg("omitting directory '%s'", s = dirtree_path(try, 0));
           free(s);
           close(fdin);
-          return save;
+          return 0;
         }
 
         // dialectsh: --preserve=links (cp -a, mv): a file met before under
@@ -1015,11 +1126,10 @@ static int cp_node(struct dirtree *try)
       TT.links[TT.nlinks].dst = (struct cp_id){cst.st_dev, cst.st_ino};
       TT.links[TT.nlinks++].dest = cp_destpath(try);
     }
-    if (bad) {
-      if (save) unlinkat(cfd, temp ? temp : catch, 0);
-    } else if (save)
-      if (unlinkat(tfd, try->name, S_ISDIR(try->st.st_mode) ? AT_REMOVEDIR :0))
-        err = "%s";
+    if (save) {
+      if (bad) unlinkat(cfd, temp ? temp : catch, 0);
+      else if (!S_ISDIR(try->st.st_mode) || !try->symlink) cp_moveadd(try);
+    }
   }
 
   // dialectsh: remember only files written for a command-line operand.
@@ -1050,8 +1160,7 @@ static int cp_node(struct dirtree *try)
     free(s);
   }
 
-  // (a source mv kept: its directory is kept too)
-  return bad && try->parent ? save : 0;
+  return 0;
 }
 
 // dialectsh: the attributes a --preserve or --no-preserve list names. The
@@ -1217,7 +1326,8 @@ void cp_main(void)
     *destname = tt ? : toys.optargs[--toys.optc];
   int i, destdir = !stat(destname, &TT.top), staterr = errno;
   unsigned slots = 2u*toys.optc+1;
-  char **seen = 0, *bak = 0;
+  // seendir: was that operand copied as a directory (link/ is one, link not)?
+  char **seen = 0, *seendir = 0, *bak = 0;
 
   // dialectsh: GNU's words for a missing operand
   if (!toys.optc) {
@@ -1266,6 +1376,7 @@ void cp_main(void)
   if (!TT.callback) TT.callback = cp_node;
   if (toys.optc>1) {
     seen = xzalloc(slots*sizeof(*seen));
+    seendir = xzalloc(slots);
     if (*toys.which->name == 'c' && !FLAG(F) && !FLAG(l) && !FLAG(s))
       TT.written = xzalloc(slots*sizeof(*TT.written));
   }
@@ -1338,14 +1449,24 @@ void cp_main(void)
       int follow = !m && (trail || FLAG(H) || FLAG(L)
           || !(FLAG(a) || FLAG(r) || FLAG(d) || FLAG(P)));
 
+      int dir = slot && *slot && seendir[slot-seen];
+
       if ((m || FLAG(n) || (slot && *slot))
           && fstatat(AT_FDCWD, src, &ss, follow ? 0 : AT_SYMLINK_NOFOLLOW)) {
         perror_msg("cannot stat '%s'", src);
         no++;
+      // a directory takes what another one of its name has, but nothing twice
+      } else if (dir && S_ISDIR(ss.st_mode)
+          && !cp_parentstat(src, &ds, AT_SYMLINK_NOFOLLOW)
+          && !cp_parentstat(*slot, &fs, AT_SYMLINK_NOFOLLOW)
+          && same_file(&ds, &fs)) {
+        fprintf(stderr,
+          "cp: warning: source directory '%s' specified more than once\n", src);
+        no++;
       } else if (m && trail && !S_ISDIR(ss.st_mode)) {
         error_msg("'%s/' is not a directory", src);
         no++;
-      } else if (slot && *slot) {
+      } else if (slot && *slot && !dir) {
         // The slot already matches the basename. Different spellings of
         // its parent can still name the same directory entry.
         if (*toys.which->name == 'c' && !cp_parentstat(src, &ds, AT_SYMLINK_NOFOLLOW)
@@ -1385,7 +1506,16 @@ void cp_main(void)
     // "mv across devices" triggers cp fallback path, so set that as default
     errno = EXDEV;
     if (CFG_MV && *toys.which->name == 'm') {
-      if (!FLAG(f) || FLAG(n)) {
+      // dialectsh: -u keeps a destination as new as the source, also with -f,
+      // and asks nothing about it (not of a directory: whether a rename can
+      // replace the one there has nothing to do with their times)
+      if (FLAG(u) && !S_ISDIR(ss.st_mode)) {
+        struct stat st;
+
+        if (!lstat(TT.destname, &st)
+            && nanodiff(&ss.st_mtim, &st.st_mtim) >= 0) send = 0;
+      }
+      if (send && (!FLAG(f) || FLAG(n))) {
         struct stat st;
         int exists = !lstat(TT.destname, &st);
 
@@ -1401,12 +1531,6 @@ void cp_main(void)
         }
         // if -n and dest exists, don't try to rename() or copy
         if (exists && FLAG(n)) send = 0;
-        // dialectsh: -u keeps a destination as new as the source
-        if (exists && FLAG(u)) {
-          struct stat sst;
-
-          if (!lstat(src, &sst) && nanodiff(&sst.st_mtim, &st.st_mtim) >= 0) send = 0;
-        }
       }
       if (send && TT.backup) {
         struct stat bst;
@@ -1433,21 +1557,38 @@ void cp_main(void)
         perror_msg("cannot overwrite '%s'", TT.destname);
       else if (errno != EXDEV)
         perror_msg("cannot move '%s' to '%s'", src, TT.destname);
-      else if (dirtree_flagread(src, DIRTREE_SHUTUP+
-        DIRTREE_SYMFOLLOW*(trail || FLAG(H) || FLAG(L)), TT.callback))
-          perror_msg("cannot stat '%s'", src);
+      else {
+        int follow = DIRTREE_SYMFOLLOW*(trail || FLAG(H) || FLAG(L));
+
+        // (dialectsh: a walk that began and was given up has told why)
+        TT.nseen = TT.nmoved = 0;
+        if (dirtree_flagread(src, DIRTREE_SHUTUP+follow, TT.callback)) {
+          if (!TT.nseen) perror_msg("cannot stat '%s'", src);
+        } else if (*toys.which->name == 'm') cp_movedone(src, follow);
+      }
     }
     cp_unbackup(AT_FDCWD, bak, TT.destname, TT.destname, 0);
     free(bak);
     bak = 0;
-    if (slot && TT.wrote)
-      *slot = trail ? xstrndup(src, trail-src+1) : xstrdup(src);
+    if (slot && !*slot) {
+      struct stat st;
+
+      // (ss: what cp -r found the operand to be; one that could not be made in
+      // the place of something else is not there)
+      seendir[slot-seen] = *toys.which->name == 'c' && (FLAG(r) || FLAG(a))
+        && S_ISDIR(ss.st_mode) && !lstat(TT.destname, &st)
+        && S_ISDIR(st.st_mode);
+      if (TT.wrote || seendir[slot-seen])
+        *slot = trail ? xstrndup(src, trail-src+1) : xstrdup(src);
+    }
     if (destdir) free(TT.destname);
   }
   cp_parentattrs();
   if (seen) for (i=0; i<slots; i++) free(seen[i]);
   free(seen);
+  free(seendir);
   free(TT.written);
+  free(TT.moved);
 }
 
 // Export cp's flags into mv and install flag context.

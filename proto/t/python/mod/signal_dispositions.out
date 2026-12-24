@@ -1,0 +1,35 @@
+HUP True True True True 1 True True
+QUIT True True True True 1 True True
+ILL True True True True 1 True True
+TRAP True True True True 1 True True
+ABRT True True True True 1 True True
+BUS True True True True 1 True True
+FPE True True True True 1 True True
+USR1 True True True True 1 True True
+SEGV True True True True 1 True True
+USR2 True True True True 1 True True
+PIPE True True True True 1 True True
+ALRM True True True True 1 True True
+TERM True True True True 1 True True
+STKFLT True True True True 1 True True
+CHLD True True True True 1 True True
+CONT True True True True 1 True True
+TSTP True True True True 1 True True
+TTIN True True True True 1 True True
+TTOU True True True True 1 True True
+URG True True True True 1 True True
+XCPU True True True True 1 True True
+VTALRM True True True True 1 True True
+PROF True True True True 1 True True
+WINCH True True True True 1 True True
+IO True True True True 1 True True
+PWR True True True True 1 True True
+SYS True True True True 1 True True
+0 ValueError signal number out of range
+65 ValueError signal number out of range
+-1 ValueError signal number out of range
+9 OSError [Errno 22] Invalid argument
+19 OSError [Errno 22] Invalid argument
+0 True True
+CompletedProcess(args=['sh', '-c', 'kill -USR1 $$; echo alive; kill -USR2 $$; echo no'], returncode=-12, stdout=b'alive\n', stderr=b'')
+CompletedProcess(args=['sh', '-c', 'kill -PIPE $$; echo no'], returncode=-13, stdout=b'', stderr=b'')

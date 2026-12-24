@@ -494,7 +494,7 @@ local function finish_destination(x)
     ok,msg,eno = C.remove_input(x)
     if not ok then
       if msg == "changed" then
-        warning(x.s,x.name .. ": file replaced while " .. (x.s.decode and "decompressing" or "compressing") .. " -- not removed",2)
+        warning(x.s,x.name .. ": file " .. eno .. " while " .. (x.s.decode and "decompressing" or "compressing") .. " -- not removed",2)
       else file_error(x.name,msg,eno,false) end
     end
   end

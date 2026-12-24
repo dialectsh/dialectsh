@@ -6,6 +6,7 @@ function M.init(P, G)
   R.need("python/wrappers").init(P,G)
   R.need("python/sequences").init(P,G)
   local H = R.need("python/stdlib")(P)
+  H.method(P.attr(P.import_module("collections.abc",0),"MutableSequence"),"register",G.deque)
   local B,N,nativeMethod = P.builtins,P.none,P.native_method
   local ordered,default,counter = {},{},{}
   ordered.__module__,default.__module__,counter.__module__="collections","collections","collections"

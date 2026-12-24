@@ -6,7 +6,7 @@
 $ dialectsh-make [options] [goals] [NAME=value]
 $ dialectsh --dialect make -f FILE [goals] [NAME=value]
 $ dialectsh-make --version | head -n 1
-dialectsh 0.1.4 (GNU make 4.4.1 compatible)
+dialectsh 0.1.5 (GNU make 4.4.1 compatible)
 ```
 
 A link named `make` runs the same mode, and so does `dialectsh --dialect make`. `MAKE_VERSION` stays `4.4.1`.
@@ -120,7 +120,7 @@ These fail with a message that starts `unsupported:`; they are never approximate
 
 ```console
 $ dialectsh-make --print-data-base
-dialectsh-make: unsupported: the option --print-data-base is not in dialectsh-make
+dialectsh-make: unsupported: the option --print-data-base: GNU make has it, dialectsh-make does not; for the value of a variable, use: --eval='show: ; @echo $(NAME)' show
 ```
 
 ## Known differences

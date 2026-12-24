@@ -35,12 +35,21 @@ function M.init(P, G)
     local fd=H.descriptor(a[1],true)
     local data=P.buffer(a[2])
     if not data then P.fail("TypeError", "a bytes-like object is required, not '"..P.type_name(a[2]).."'") end
-    return check(nil,nil,vp.writesome(fd,data))
+    local restart=R.need("python/restart")(P)
+    if restart.threads() then
+      check(nil,nil,restart.write(fd,data))
+      return #data
+    end
+    local count
+    repeat
+      count=check(nil,nil,vp.writesome(fd,data))
+    until count>0 or data=="" or not restart.interrupted()
+    return count
   end)
   define("read",2,2,function(a)
     local n=P.index(a[2])
     if n<0 or n>67108864 then P.fail("OSError", 22,"Invalid argument") end
-    return P.bytes(check(nil,nil,vp.read(H.descriptor(a[1],true),n)))
+    return P.bytes(check(nil,nil,R.need("python/restart")(P).read(H.descriptor(a[1],true),n)))
   end)
   G.name,G.sep,G.linesep,G.pathsep,G.devnull = "posix","/","\n",":","/dev/null"
   G.defpath="/bin:/usr/bin"

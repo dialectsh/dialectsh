@@ -26,7 +26,7 @@ function M.init(P, G)
   end)
   G.parsedate_to_datetime=P.native(function(a)
     local s=a[1]
-    local day,month,year,h,min,sec,z=s:match("(%d+)[ %-](%a+)[ %-](%d+)%s+(%d+):(%d+):?(%d*)%s*([%w+-]*)")
+    local day,month,year,h,min,sec,z=s:match("%f[%d](%d+)[ %-](%a+)[ %-](%d+)%s+(%d+):(%d+):?(%d*)%s*([%w+-]*)")
     local idx=month and ("janfebmaraprmayjunjulaugsepoctnovdec"):find(month:lower(),1,true)
     if not idx then P.fail("ValueError","Invalid date value or format") end
     year=tonumber(year)
@@ -45,26 +45,21 @@ function M.init(P, G)
     local t=a[1] or o.timeval or N
     if t==N then t=vp.wall() end
     local localtime=P.truth(H.optional(a[2],o.localtime or false))
-    local zone=P.truth(H.optional(a[3],o.usegmt or false)) and "GMT" or "-0000"
-    if localtime then
-      local offset=vp.localoff(math.floor(t))
-      t=t+offset
-      zone=string.format("%s%02d%02d",offset<0 and "-" or "+",math.abs(offset)//3600,math.abs(offset)//60%60)
-    end
-    local time=P.import_module("time",0)
-    return H.method(time,"strftime","%a, %d %b %Y %H:%M:%S ",H.method(time,"gmtime",t))..zone
+    local usegmt=not localtime and P.truth(H.optional(a[3],o.usegmt or false))
+    -- (datetime tells what it cannot show: a year past 9999, a time past the C library's)
+    local dt=P.import_module("datetime",0)
+    local when=H.method(P.attr(dt,"datetime"),"fromtimestamp",t,P.attr(dt,"UTC"))
+    if localtime then when=H.method(when,"astimezone") end
+    local zone=usegmt and "GMT" or localtime and H.method(when,"strftime","%z") or "-0000"
+    return H.method(when,"strftime","%a, %d %b %Y %H:%M:%S ")..zone
   end)
-  G.parseaddr=P.native(function(a)
-    local name,addr=a[1]:match('^%s*(.-)%s*<([^>]+)>')
-    if not name then addr=a[1]:match("^%s*([^,%s]+)%s*$") or "" end
-    return P.tuple({(name or ""):gsub('^"(.*)"$','%1'),addr})
-  end)
+  R.need("python/email_addresses")(P,G,H)
   G.formataddr=P.native(function(a)
     local name,addr=P.get(a[1],0),P.get(a[1],1)
     if not P.truth(name) then return addr end
     if name:find("[\128-\255]") then
       name="=?utf-8?b?"..H.method(P.import_module("base64",0),"b64encode",P.bytes(name)).raw.."?="
-    elseif name:find('[,;:"<>@%(%)%[%]]') then name='"'..name:gsub('(["\\])','\\%1')..'"' end
+    elseif name:find('[][\\()<>@,:;".]') then name='"'..name:gsub('(["\\])','\\%1')..'"' end
     return name.." <"..addr..">"
   end)
   local serial=0

@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: MIT
 -- fe_nu.lua: nushell frontend. Pure: source -> AST (nu/parser, nu 0.117's parser) -> Lua text (nu/gen). MIT
 local P, G, E, L, C = require "parser", require "gen", require "errors", require "lex", require "check"
-local fe = {values=true, program=true}
+local fe = {values=true, program=true, hints="nu"}
 local function syntax(f, ...) -- parse errors are the ABI's syntax errors
   local ok, r = pcall(f, ...)
   if ok then return r end

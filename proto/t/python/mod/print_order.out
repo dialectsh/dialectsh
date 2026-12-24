@@ -1,0 +1,59 @@
+['a', ' ', '1', ' ', 'None', '\n', '\n', 'x', '', '', '']
+a ('ValueError', 'bad')
+('ValueError', 'bad')
+a-b-('ValueError', 'bad')
+a ( t )
+t c ( u )
+u
+None
+( t )
+t c ( ( in )
+in )
+('TypeError', '__str__ returned non-string (type Talks)')
+a ('UnicodeEncodeError', "'utf-8' codec can't encode character '\\ud800' in position 0: surrogates not allowed")
+a|[1]|True|None|1.5|1180591620717411303424|b'x'$
+None
+a ('ValueError', 'Exceeds the limit (4300 digits) for integer string conversion; use sys.set_int_max_str_digits() to increase the limit')
+ab
+('TypeError', 'write() argument must be str, not int')
+xyz
+None
+ab
+c('KeyError', "'item'")
+oneinside
+two
+None
+q
+('TypeError', "a bytes-like object is required, not 'str'")
+None
+None
+('ValueError', 'bad')
+28
+b'a \xc3\xa9 [1] b\n\nx\n\xc3\xbf\nya ( k )\nk '
+None
+None
+('ValueError', 'bad')
+33
+b'a \xc3\xa9 [1] b\r\n\r\nx\r\n\xc3\xbf\r\nya ( k )\r\nk '
+None
+None
+('ValueError', 'bad')
+26
+b'a ? [1] b\n\nx\n?\nya ( k )\nk '
+('UnicodeEncodeError', "'ascii' codec can't encode character '\\xe9' in position 0: ordinal not in range(128)")
+('UnicodeEncodeError', "'ascii' codec can't encode character '\\xff' in position 0: ordinal not in range(128)")
+('ValueError', 'bad')
+14
+b'a x\na ( k )\nk '
+('ValueError', 'I/O operation on closed file.')
+('ValueError', 'I/O operation on closed file.')
+('UnsupportedOperation', 'not writable')
+('TypeError', "a bytes-like object is required, not 'str'")
+('KeyError', "'item'")
+b'12\n'
+7588891 True b'199999\n'
+'abc 4\n'
+"a 'a '\n"
+None
+('UnicodeEncodeError', "'latin-1' codec can't encode character '\\u20ac' in position 0: ordinal not in range(256)")
+ 61 20 e9 0a 61 20

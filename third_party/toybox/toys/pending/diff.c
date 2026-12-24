@@ -582,7 +582,7 @@ char *quote_filename(char *filename)
 
 static void show_label(char *prefix, char *filename, struct stat *sb)
 {
-  char date[36];
+  char date[64]; // (dialectsh: 36 was too short for a year of ten digits)
   char *quoted_file;
 
   quoted_file = quote_filename(filename);

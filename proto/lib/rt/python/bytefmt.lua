@@ -6,8 +6,9 @@ local bases = {o=8, x=16, X=16, d=10, i=10, u=10}
 local place = 0 -- of the conversion character being looked at, for messages
 
 local function unsupported(code)
-  return "unsupported format character '" .. (code:byte() < 32 and "?" or code) .. "' (0x"
-    .. string.format("%x", utf8.codepoint(code, 1, 1, true)) .. ") at index " .. place
+  local value = utf8.len(code, 1, 1, true) and utf8.codepoint(code, 1, 1, true) or code:byte()
+  return "unsupported format character '" .. (value > 31 and value < 127 and code or "?") .. "' (0x"
+    .. string.format("%x", value) .. ") at index " .. place
 end
 
 function M.install(P)

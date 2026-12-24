@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // vp_own.c - what a strand owns besides memory and descriptors, released newest first when it ends, however it ends:
 // the directory streams and locales of a utility (vp_opendir, vp_applet_locale), its compiled expressions and iconv
-// descriptors (vp_regcomp, vp_iconv_open), and any other thing vp_own registers. A move out of core/vp.c. MIT
+// descriptors (vp_regcomp, vp_iconv_open), and any other thing vp_own registers. A move out of core/vp.c. Also vp_make
+// and vp_pushfree, for what one C function holds while it makes Lua values. MIT
 #include <dirent.h>
 #include <errno.h>
 #include <limits.h>
@@ -17,6 +18,32 @@ typedef struct Own {
   void (*fn)(void *p, int x);
   int x;
 } Own;
+int vp_make(lua_State *L, lua_CFunction make, void *p) {
+  // (neither push takes memory)
+  lua_pushcfunction(L, make);
+  lua_pushlightuserdata(L, p);
+  return lua_pcall(L, 1, 1, 0);
+}
+typedef struct {
+  char *b;
+  size_t n;
+} Text;
+static int textvalue(lua_State *L) {
+  Text *t = lua_touserdata(L, 1);
+  lua_pushlstring(L, t->b, t->n);
+  return 1;
+}
+void vp_pushfree(lua_State *L, char *b, size_t n) {
+  int st = vp_make(L, textvalue, &(Text){b, n});
+  free(b);
+  if (st)
+    lua_error(L);
+}
+int vp_nomem(lua_State *L) {
+  // (the text is there since the state was made, and lua_error knows it: neither takes memory)
+  lua_pushliteral(L, "not enough memory");
+  return lua_error(L);
+}
 int vp_own(void *p, void (*fn)(void *, int), int x) {
   Own *o = malloc(sizeof *o);
   if (!o)

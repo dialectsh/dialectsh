@@ -38,14 +38,14 @@ void uptime_main(void)
   // Just show the time of boot?
   if (FLAG(s)) {
     t -= info.uptime;
-    tm = localtime(&t);
+    tm = xlocaltime(&t);
     strftime(toybuf, sizeof(toybuf), "%F %T", tm);
     xputs(toybuf);
     return;
   }
 
   // Current time
-  tm = localtime(&t);
+  tm = xlocaltime(&t);
   // Uptime
   info.uptime /= 60;
   minutes = info.uptime%60;

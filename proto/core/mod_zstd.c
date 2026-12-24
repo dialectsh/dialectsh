@@ -64,7 +64,7 @@ static int fail(lua_State *L, const char *where, const char *msg, int e) {
 // dzs.compress(infd, outfd, level [, size]) -> in_bytes, out_bytes | nil, where, msg, errno   (size: pledged source
 // size, e.g. a regular file's)
 static int l_compress(lua_State *L) {
-  int in = (int)luaL_checkinteger(L, 1), out = (int)luaL_checkinteger(L, 2), lvl = (int)luaL_optinteger(L, 3, 3);
+  int in = vp_ckfd(L, 1), out = vp_ckfd(L, 2), lvl = (int)luaL_optinteger(L, 3, 3);
   ZSTD_CCtx *c = newc();
   if (!c)
     return fail(L, "mem", memwhy(), 0);
@@ -132,7 +132,7 @@ static int l_compress(lua_State *L) {
 // dzs.decompress(infd, outfd [, passthrough]) -> out_bytes, in_bytes | nil, where, msg, errno ; where: read write
 // format data eof ; passthrough: input that is not zstd at all is copied unchanged (zstd -dcf) ; outfd < 0 = test only
 static int l_decompress(lua_State *L) {
-  int in = (int)luaL_checkinteger(L, 1), out = (int)luaL_checkinteger(L, 2), pass = lua_toboolean(L, 3);
+  int in = vp_ckfd(L, 1), out = vp_ckfd(L, 2), pass = lua_toboolean(L, 3);
   ZSTD_DCtx *d = newd();
   if (!d)
     return fail(L, "mem", memwhy(), 0);

@@ -29,6 +29,10 @@ void vp_checkint(lua_State *L) {
   if (fz_budget == 0)
     luaL_error(L, "interrupted");
 }
+// (core/vp_fds.c: the harness has no descriptors of the runtime's own)
+int vp_ckfd(lua_State *L, int i) {
+  return (int)luaL_checkinteger(L, i);
+}
 int vp_restricted(void) {
   return 1;
 }

@@ -48,6 +48,13 @@ void acct_ldetach(AcctL *s);
 // started can always hold n bytes more than what it has left after a collection, whatever other strands take
 // meanwhile. 0: refused (the cushion it had is gone)
 int acct_lkeep(AcctL *s, long long n);
+// no more than n bytes of the cushion stay; the rest goes back
+void acct_lshrink(AcctL *s, long long n);
+// what a pipeline stage keeps of it from the start of its command to its own end: to wait, take the command's status and
+// say how it ended. Without it, a command that had done its work could end as a failed one because others held all
+// memory at that moment. (1 KiB was enough in every run of t/membudget.sh's edge-end, as what the stage frees fills it
+// again. Never more than the stage was charged for its launch: APPLET_START)
+#define STAGE_END (8LL << 10)
 // from here to acct_ldetach what the state takes is charged but never refused
 static inline void acct_lforce(AcctL *s) {
   if (s && s->a)

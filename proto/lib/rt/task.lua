@@ -18,7 +18,7 @@ local function out(s) if E then E.io.stdout:write(s) else vp.write(1, s) end end
 local function eout(s) if E then E.io.stderr:write(s) else vp.write(2, s) end end
 -- errors: {k = "task", msg, code (go-task's exit code), status (a command's own), raw (printed without "task: ")}
 local function terr(msg, code, t) t = t or {} t.k, t.msg, t.code = "task", msg, code or 1 error(t, 0) end
-local function unsupported(what) terr("unsupported: " .. what .. " (dialectsh-task implements a subset of go-task " .. VERSION .. ")", 1) end
+local function unsupported(what) terr("unsupported: " .. R.need("hints").text("task", what), 1) end
 M.unsupported = unsupported
 
 local isnil, islist, ismap = T.isnil, T.islist, T.ismap
@@ -50,7 +50,7 @@ local function funcs()
   F.ARCH = function()
     local m = R.need("sh").P.cmd("uname", "-m")
     local ok, st, _, so = pcall(m.outcome, m, true)
-    so = ok and st == 0 and so:gsub("%s+$", "") or ""
+    so = ok and st == 0 and R.need("trim").right(so) or ""
     return ({x86_64 = "amd64", aarch64 = "arm64", i686 = "386", i386 = "386", armv7l = "arm", riscv64 = "riscv64"})[so] or so end
   F.numCPU = function() local n = 0 local s = readfile("/proc/cpuinfo") or "" for _ in s:gmatch("\nprocessor") do n = n + 1 end if s:find("^processor") then n = n + 1 end return math.max(n, 1) end
   F.exeExt = function() return "" end

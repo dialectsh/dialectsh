@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: MIT
 -- Python imports fractions for rational number construction and arithmetic.
 local checkPositional = R.need("python/mod/native-helpers").checkPositional
+local trim = R.need("trim")
 local M = {}
 function M.init(P, G)
   local H = R.need("python/stdlib")(P)
@@ -25,7 +26,7 @@ function M.init(P, G)
     return x
   end
   local function parse(s)
-    local text = s:match("^%s*(.-)%s*$")
+    local text = trim.both(s)
     if text:find("^_") or text:find("_$") or text:find("%D_") or text:find("_%D") then
       P.fail("ValueError","Invalid literal for Fraction: "..P.repr(s))
     end
@@ -33,7 +34,13 @@ function M.init(P, G)
     local n,d = text:match("^([+-]?%d[%d_]*)%s*/%s*(%d[%d_]*)$")
     if n then return make(H.call(B.int,n),H.call(B.int,d)) end
     local mantissa,exp = text:match("^(.+)[eE]([+-]?%d+)$")
-    local sign,left,right = (mantissa or text):match("^([+-]?)(%d*)%.?(%d*)$")
+    mantissa = mantissa or text
+    -- (two patterns: with "%.?" a long line of digits before another character is cut into two at every place)
+    local sign,left,right = mantissa:match("^([+-]?)(%d*)%.(%d*)$")
+    if not sign then
+      sign,left = mantissa:match("^([+-]?)(%d+)$")
+      right = ""
+    end
     if not sign or left..right == "" then P.fail("ValueError","Invalid literal for Fraction: "..P.repr(s)) end
     local power = #right-tonumber(exp or 0)
     if math.abs(power)>100000 then P.fail("OverflowError", "the exponent is too large") end

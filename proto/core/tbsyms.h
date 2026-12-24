@@ -145,6 +145,7 @@
 #define check_help tb_check_help
 #define chgrp_main tb_chgrp_main
 #define chmod_main tb_chmod_main
+#define chmod_nofollow tb_chmod_nofollow
 #define chomp tb_chomp
 #define cksum_main tb_cksum_main
 #define cmp_main tb_cmp_main
@@ -176,6 +177,8 @@
 #define dev_minor tb_dev_minor
 #define df_main tb_df_main
 #define diff_main tb_diff_main
+#define dirlater_add tb_dirlater_add
+#define dirlater_set tb_dirlater_set
 #define dirname_main tb_dirname_main
 #define dirtree_add_node tb_dirtree_add_node
 #define dirtree_flagread tb_dirtree_flagread
@@ -369,6 +372,7 @@
 #define strafter tb_strafter
 #define strcasestart tb_strcasestart
 #define strend tb_strend
+#define strftime_secs tb_strftime_secs
 #define stridx tb_stridx
 #define string_to_mode tb_string_to_mode
 #define strings_main tb_strings_main
@@ -475,6 +479,7 @@
 #define xgetrandom tb_xgetrandom
 #define xgetuid tb_xgetuid
 #define xioctl tb_xioctl
+#define xlocaltime tb_xlocaltime
 #define xlseek tb_xlseek
 #define xlstat tb_xlstat
 #define xmalloc tb_xmalloc

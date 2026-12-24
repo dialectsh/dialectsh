@@ -9,6 +9,7 @@ fe.ansidecode = parse.ansidecode -- (the runtime's ${v@E})
 fe.setnomb = function(f) parse.nomb = f end -- (the runtime tells the parser when the locale is not UTF-8: $'\u00e9')
 local concat, match, find, sub = table.concat, string.match, string.find, string.sub
 local D = require("deparse")
+local longlists = require("longlists")
 -- the header of a loop or case as $BASH_COMMAND names it while the DEBUG trap runs for it
 -- (the words of a for or select as written, $'...' shown decoded and quoted, as xtrace shows them, bash)
 local function hwords(n) local ws = {} for i, w in ipairs(n.ws or {}) do ws[i] = D.word(w) end return concat(ws, " ") end
@@ -419,11 +420,30 @@ local function singlelit(w)
   return s
 end
 
+-- under array_expand_once printf -v, read and wait -p take the subscript of a word written name[...] as it is once
+-- expanded, whatever is in it: where the builtin's own name is written plainly, and the ] of that [ ends the word (bash)
+local ELEMS = {printf = true, read = true, wait = true}
+local function elemcmd(ws)
+  local i, name = 0, nil
+  repeat
+    i = i + 1
+    local w = ws[i]
+    name = w and #w == 1 and w[1].t == "lit" and not w[1].q and w[1].s
+  until name ~= "command"
+  return not ZSH and ELEMS[name]
+end
+local function wholeelem(w, assignment)
+  local o = {}
+  for i, p in ipairs(w) do o[i] = p.t == "lit" and not p.q and p.s or "x" end
+  local text = concat(o)
+  return find(text, assignment and "^[%a_][%w_]*%b[]%+?=" or "^[%a_][%w_]*%b[]$") ~= nil and not find(text, "^[%w_]*%[%]")
+end
+
 -- words of a command: brace expansion, then the fields of each
 -- (gen: a word brace expansion made, which is no assignment: a ~ after = or : in it stays, bash)
 local wone
--- (nocat: not as one concatenation, catx)
-function wone(w, gen, nocat)
+-- (nocat: not as one concatenation, catx; elem: of a command for which a word name[...] is an element, elemcmd)
+function wone(w, gen, nocat, elem)
   if ZSH and equalsword(w) then
     return "a[#a+1]=R.bx.Z.equals(S,R.str(S," .. frags(w) .. "),false," .. tostring(#w > 1) .. ")"
   end
@@ -447,7 +467,11 @@ function wone(w, gen, nocat)
   if cat then return "if R.bx.noref(S," .. names .. ") then a[#a+1]=" .. cat .. " else " .. wone(w, gen, true) .. " end" end
   -- Adjacent literal pieces (often backslash-quoted spaces) form one
   -- argument if none of the unquoted pieces can start a glob or tilde.
-  if #w > 1 and f.t == "lit" then
+  -- (a word without any expansion or quote only when it is one element's name, or an assignment to one: unset A[a]b])
+  -- (no f: an empty word, which {,x} makes)
+  local key = f and f.t == "lit" and not f.q and match(brace.sample(f.s), "^[%a_][%w_]*%[")
+    and (#w > 1 or wholeelem(w) or wholeelem(w, true))
+  if #w > 1 and f.t == "lit" and not key then
     local pieces = {}
     for i, p in ipairs(w) do
       if p.t ~= "lit" or not p.q and find(p.s, "[%*%?%[~+@!]") then break end
@@ -462,11 +486,16 @@ function wone(w, gen, nocat)
   end
   if #w == 1 and not ZSH and f.t == "lit" and not f.q and f.s == "[" then return "R.bx.field1(S,a,1,\"[\")" end
   local fields = "R.fields"
-  if #w > 1 and f.t == "lit" and not f.q and match(brace.sample(f.s), "^[%a_][%w_]*%[") then
+  if key then
     fields = "R.bx.keyfields"
   end
-  return fields .. "(S,a," .. frags(gen and tilde(w) or argtilde(w), "arg") .. ")"
+  local element = ""
+  if key and not gen and not ZSH then
+    element = elem and wholeelem(w) and ",true" or wholeelem(w, true) and ',"="' or ""
+  end
+  return fields .. "(S,a," .. frags(gen and tilde(w) or argtilde(w), "arg") .. element .. ")"
 end
+local function woneelem(w, gen) return wone(w, gen, nil, true) end
 -- brace expansion is done here, at compile time, as loops where a word makes many (lib/bash/brace.lua); set +B
 -- (braceexpand off) takes the word as it is, so a word that expands gets both forms, chosen when it runs
 -- (a word that would make more words than brace.lua's limits stops the script when it runs, R.bx.bracemax)
@@ -501,14 +530,16 @@ local function counted(ws)
   local h, w = brace.counted(#ws == 1 and brace.expand(ws[1], ZSH, true) or nil)
   local value = h and bracecode({{word = w}}, genword)
   if not value or sub(value, 1, 8) ~= "a[#a+1]=" then return nil end
-  return "if " .. bracesoff() .. " then " .. wone(ws[1]) .. " else a=R.bx.bracecount(" .. h.from .. "," .. h.to .. "," ..
-    h.step .. "," .. (h.width or "nil") .. ",function(" .. h.name .. ") return " .. sub(value, 9) .. " end) end"
+  local number = brace.number
+  return "if " .. bracesoff() .. " then " .. wone(ws[1]) .. " else a=R.bx.bracecount(" .. number(h.from) .. "," ..
+    number(h.to) .. "," .. h.step .. "," .. (h.width or "nil") .. ",function(" .. h.name .. ") return " .. sub(value, 9) .. " end) end"
 end
 fe.braces = braces
 local function wlist(ws, fixed, want)
   local o = {}
+  local one = elemcmd(ws) and woneelem or wone
   for i, w in ipairs(ws) do
-    local c = braces(w, wone)
+    local c = braces(w, one)
     o[i] = c
     if fixed and c:sub(1, 8) ~= "a[#a+1]=" then fixed = false end
   end
@@ -566,7 +597,9 @@ local function declargs(n)
         if name then
           o[#o + 1] = "a[#a+1]=" .. q(a.n .. (a.append and "+=" or "=")) .. ".." .. strx(a.v, true)
         elseif a.pre then -- (name[i]=value: the value as an assignment's, a tilde after the = too)
-          if not ZSH then
+          if ZSH then
+            o[#o + 1] = "a.written=a.written or {} a.written[#a+1]=true" -- (an = in its key ends no name)
+          else
             o[#o + 1] = "if S.shopt.array_expand_once then a.literalKeys=a.literalKeys or {} a.literalKeys[#a+1]=true end"
           end
           o[#o + 1] = "a[#a+1]=" .. strx(a.pre) .. ".." .. strx(a.v, true)
@@ -585,6 +618,10 @@ end
 -- array value: function(S) returning {value | {key,value,append}...}
 function fe.arrfn(elems, declaration)
   local o = {}
+  -- (a first word that begins with [: an associative array's list is one of [key]=value then, and a word that is none
+  -- is refused as it is written, its expansions not done, bash)
+  local first = elems[1]
+  local keyed = not ZSH and not declaration and first and (first.k or first.raw and sub(first.raw, 1, 1) == "[")
   for _, e in ipairs(elems) do
     if e.k then local t = ixtilde(e.k) -- (a fourth: the key with its tilde expanded, for an associative array)
       -- (its value: tildes as in an assignment's, but not in posix mode; ${x-word} in it is no assignment's, bash)
@@ -599,7 +636,9 @@ function fe.arrfn(elems, declaration)
     else
       local words = braces(e.v, function(x) return "R.fields(S,e," .. frags(tilde(x)) .. ")" end)
       local raw = not declaration and e.raw and "e.raw=e.raw or {} e.raw[#e+1]=" .. q(e.raw) .. " " or ""
-      o[#o + 1] = "if S.akv then " .. raw .. "e[#e+1]=R.astr(S," .. frags(tilde(e.v)) .. ") else " .. words .. " end"
+      local word = "e[#e+1]=R.astr(S," .. frags(tilde(e.v)) .. ")"
+      if keyed and e.raw then word = e == first and "e.unkeyed=true do return e end" or "e[#e+1]=''" end
+      o[#o + 1] = "if S.akv then " .. raw .. word .. " else " .. words .. " end"
     end
   end
   if ZSH then o[#o + 1] = "if e.csh~=nil then R.bx.Z.checkglob(S,e) end" end
@@ -963,8 +1002,7 @@ function G.andor(n)
     local start = "R.bx.startcmd(S," .. (left.line or 0) .. "," .. q(D.cmd(n)) .. ")"
     return "if not S.dbg or " .. start .. " then " .. G.andor(n) .. " end"
   end
-  local c = "R.cond(S," .. fn(one(n.l)) .. ")"
-  return "if " .. (n.op == "&&" and "" or "not ") .. c .. " then " .. one(n.r) .. " end"
+  return longlists.andor(n, one, fn)
 end
 
 -- the words of a background command that runs alone (or alone in ( )) and has only plain literal words: its strand is
@@ -1006,7 +1044,8 @@ function G.subshell(n)
   while #b == 1 and b[1].t == "subshell" and not b[1].rd do b = b[1].body k = k + 1 end
   -- in it, a killed command is reported at the line the subshell ends on (bash's forked child has that line)
   local fl = n.eline and "S.frameline=" .. n.eline .. "\n" or ""
-  local inner = gen(tailmark(b))
+  -- (timed: it reports after its last command, so it does not become that)
+  local inner = gen(n.ctime and b or tailmark(b))
   if n.ctime then inner = "R.bx.time(S," .. fn(inner) .. "," .. tostring(n.ctime.p or false) .. ")" end
   return wrap(n, "S.line=" .. (n.line or 0) .. " " .. settext(n) .. "R.bx.subshell(S," .. fn("S.rd0=" .. (own0(n) and "1" or "nil") .. " " .. fl .. inner) .. "," .. k .. (n.eline and "," .. n.eline or "") .. ")", "sub")
 end
@@ -1014,10 +1053,10 @@ G["if"] = function(n)
   local o = {}
   for i, a in ipairs(n.arms) do
     local condition = context(i > 1 and "elif" or "if", gen(a.c))
-    o[#o + 1] = (i > 1 and "elseif " or "if ") .. "R.cond(S," .. fn(condition) .. ") then " .. context("then", gen(a.b))
+    o[i] = {"R.cond(S," .. fn(condition) .. ")", context("then", gen(a.b))}
   end
-  o[#o + 1] = "else " .. (n.els and context("else", gen(n.els)) or "S.pipestatus=S.pipestatus or {S.st} S.st=0") .. " end"
-  return wrap(n, concat(o, " "))
+  local els = n.els and context("else", gen(n.els)) or "S.pipestatus=S.pipestatus or {S.st} S.st=0"
+  return wrap(n, longlists.arms(o, els))
 end
 -- (break in a while's condition: the loop's status is break's; in an until's, the body's last, bash)
 G["while"] = function(n)
@@ -1095,7 +1134,7 @@ function G.case(n)
     if simple then
       -- A matching arm exits immediately. Only empty bodies and misses reset status.
       local body = a.b and #a.b > 0 and gen(a.b) or "R.bx.keepps0(S) S.st=0"
-      o[#o + 1] = "if " .. concat(c, " or ") .. " then " .. body .. " break end "
+      o[#o + 1] = "if " .. longlists.join(c, "or") .. " then " .. body .. " break end "
     else
       local after
       if a.term == ";&" then after = "f=true"
@@ -1103,7 +1142,7 @@ function G.case(n)
       else after = "break" end
       -- An empty body preserves $? for the next arm but leaves the case status zero.
       local body = a.b and #a.b > 0 and (gen(a.b) .. " e=false ast=S.st") or "e=true"
-      o[#o + 1] = "if f or " .. concat(c, " or ") .. " then m=true f=false " .. body .. " " .. after .. " end "
+      o[#o + 1] = "if f or " .. longlists.join(c, "or") .. " then m=true f=false " .. body .. " " .. after .. " end "
     end
   end
   if simple then
@@ -1157,8 +1196,17 @@ local function condstr(w)
   return strx(w)
 end
 local function condx(e, neg)
-  if e.t == "and" then return "(" .. condx(e.l) .. " and " .. condx(e.r) .. ")" end
-  if e.t == "or" then return "(" .. condx(e.l) .. " or " .. condx(e.r) .. ")" end
+  if e.t == "and" or e.t == "or" then
+    -- (a && b && c: one pair of parentheses, however long; the parser's tree is as deep as the list is long)
+    local kind, back = e.t, {}
+    while e.t == kind do
+      back[#back + 1] = condx(e.r)
+      e = e.l
+    end
+    local o = {condx(e)}
+    for i = #back, 1, -1 do o[#o + 1] = back[i] end
+    return "(" .. longlists.join(o, kind) .. ")"
+  end
   if e.t == "not" then
     -- ! primary: traced as one
     if e.e.t == "un" or e.e.t == "bin" or e.e.t == "word" then return "(not " .. condx(e.e, "! ") .. ")" end
@@ -1232,7 +1280,12 @@ function fe.units(src, o)
     end
     if not l then return nil end
     local w = "" -- parse-time warnings, said when the unit runs (bash says them as it reads it)
-    if p.warn then for _, x in ipairs(p.warn) do w = w .. "R.bx.pwarn(S," .. (x.line or 0) .. "," .. q(x.m) .. ") " end p.warn = nil end
+    if p.warn then
+      local o = {}
+      for k, x in ipairs(p.warn) do o[k] = "R.bx.pwarn(S," .. (x.line or 0) .. "," .. q(x.m) .. ") " end
+      w = concat(o)
+      p.warn = nil
+    end
     -- where the unit ends (its last line, here documents included): the line bash reports a killed command at
     local last = p.line - (sub(p.src, p.i - 1, p.i - 1) == "\n" and 1 or 0)
     -- the last unit of a -c string (nothing but blanks and comments after it): its last command is the shell's last
@@ -1282,11 +1335,11 @@ function fe.word(txt, o)
   return "return function(S) return R.str(S," .. frags(parts) .. ") end"
 end
 -- an array subscript given as text (h[$k] reached through ${!p} or a nameref): expanded as bash expands it there
--- assoc: an associative array's key (a leading tilde expanded, bash)
-function fe.subscript(txt, assoc)
+-- assoc: an associative array's key (a leading tilde expanded, bash); plain: quotes and backslashes are text (zsh)
+function fe.subscript(txt, assoc, plain)
   ZSH = false
   LINES.base, LINES.frame = nil, nil
-  local parts = parse.new(txt .. "]", {}).index()
+  local parts = parse.new(txt .. "]", {}).index(plain)
   if parts and assoc then parts = ixtilde(parts) or parts end
   return parts and "return function(S) return R.str(S," .. frags(parts) .. ") end"
 end

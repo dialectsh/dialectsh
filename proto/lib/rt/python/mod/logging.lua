@@ -183,14 +183,26 @@ function M.init(P, G)
   fmt.__init__=nativeMethod(function(a,k)
     local f,o=a[1],bindMethodOptions(a,k,"fmt datefmt style validate defaults")
     f.style=H.optional(o.style,"%")
-    if f.style~="%" and f.style~="{" then P.fail("ValueError","Style must be one of: %,{,$") end
+    if f.style~="%" and f.style~="{" and f.style~="$" then P.fail("ValueError","Style must be one of: %,{,$") end
     f.pattern=H.optional(o.fmt,N)
-    if f.pattern==N or f.pattern=="" then f.pattern=f.style=="%" and "%(message)s" or "{message}" end
+    if f.pattern==N or f.pattern=="" then
+      f.pattern=({["%"]="%(message)s",["{"]="{message}",["$"]="${message}"})[f.style]
+    end
     if type(f.pattern)~="string" or o.datefmt~=nil and o.datefmt~=N and type(o.datefmt)~="string" then
       P.fail("TypeError", "the format and the date format must be strings")
     end
-    if H.enabled(o.validate) and not f.pattern:find(f.style=="%" and "%%%([%w_]+%)[#0 +%.%d%-]*%a" or "{[%w_]+[^}]*}") then
-      P.fail("ValueError","Invalid format "..P.repr(f.pattern).." for '"..f.style.."' style")
+    if f.style=="$" then f.template=H.call(P.attr(P.import_module("string",0),"Template"),f.pattern) end
+    if H.enabled(o.validate) then
+      if f.style=="%" then
+        if not f.pattern:find("%%%([%w_]+%)[#0 +%.%d%-]*%a") then
+          P.fail("ValueError","Invalid format '"..f.pattern.."' for '%' style")
+        end
+      elseif f.template and not H.method(f.template,"is_valid") then
+        P.fail("ValueError","invalid format: bare '$' not allowed")
+      elseif f.template and P.length(H.method(f.template,"get_identifiers"))==0
+          or f.style=="{" and not f.pattern:find("{[%w_]+[^}]*}") then
+        P.fail("ValueError","invalid format: no fields")
+      end
     end
     f.attrs.datefmt,f.attrs._fmt=o.datefmt or N,f.pattern
     f.defaults=o.defaults
@@ -215,9 +227,15 @@ function M.init(P, G)
     local d=P.dict()
     if f.defaults and f.defaults~=N then P.update(d,f.defaults) end
     P.update(d,P.attr(a[2],"__dict__"))
-    local text
-    if f.style=="%" then text=P.bin("Mod",f.pattern,d)
-    else text=P.str_format(f.pattern,{},{},d) end
+    local found,text=pcall(function()
+      if f.style=="%" then return P.bin("Mod",f.pattern,d) end
+      if f.template then return H.method(f.template,"substitute",d) end
+      return P.str_format(f.pattern,{},{},d)
+    end)
+    if not found then
+      if not P.is_exception(text) or not P.matches(text,P.builtins.KeyError) then error(text,0) end
+      P.fail("ValueError","Formatting field not found in record: "..P.show(text))
+    end
     if P.truth(r.exc_info) and r.exc_text==N then r.exc_text=H.method(f,"formatException",r.exc_info) end
     if r.exc_text and P.truth(r.exc_text) then text=text..(text:sub(-1)=="\n" and "" or "\n")..r.exc_text end
     return text

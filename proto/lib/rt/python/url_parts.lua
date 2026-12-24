@@ -28,6 +28,37 @@ return function(P,G,H)
     return unquote_text((s:gsub("%+"," ")),encoding,errors)
   end)
   R.need("python/url_query")(P,G,H,percent_decode,unquote_text)
+  -- Public lists of schemes: programs append their own to them.
+  for key,names in pairs({
+    uses_relative=[[ftp http gopher nntp imap wais file https shttp mms prospero rtsp rtsps rtspu sftp svn svn+ssh ws wss]],
+    uses_netloc=[[ftp http gopher nntp telnet imap wais file mms https shttp snews prospero rtsp rtsps rtspu rsync
+      svn svn+ssh sftp nfs git git+ssh ws wss itms-services]],
+    uses_params=[[ftp hdl prospero http imap https shttp rtsp rtsps rtspu sip sips mms sftp tel]],
+  }) do
+    local list=P.list({""})
+    for name in names:gmatch("%S+") do P.push(list,name) end
+    G[key]=list
+  end
+  local function check_bracketed(host)
+    if host:sub(1,1)=="v" then
+      if not host:match("^v%x+%..+$") then P.fail("ValueError","IPvFuture address is invalid") end
+      return
+    end
+    local ip=P.import_module("ipaddress",0)
+    if P.isinstance(H.method(ip,"ip_address",host),P.attr(ip,"IPv4Address")) then
+      P.fail("ValueError","An IPv4 address cannot be in brackets")
+    end
+  end
+  local function check_netloc(netloc)
+    local opened,closed=netloc:find("[",1,true),netloc:find("]",1,true)
+    if not opened and not closed then return end
+    if not opened or not closed then P.fail("ValueError","Invalid IPv6 URL") end
+    local host=netloc:match("^.*@(.*)$") or netloc
+    local before,literal,rest=host:match("^([^%[]*)%[([^%]]*)%]?(.*)$")
+    if not literal then before,literal,rest="",host:match("^[^:]*"),"" end
+    if before~="" or rest~="" and rest:sub(1,1)~=":" then P.fail("ValueError","Invalid IPv6 URL") end
+    check_bracketed(literal)
+  end
   local function split(path,default_scheme,allow_fragments)
     if type(path)~="string" then
       P.fail("AttributeError", "'"..P.type_name(path).."' object has no attribute 'decode'")
@@ -39,21 +70,12 @@ return function(P,G,H)
     if H.enabled(allow_fragments) and path:find("#") then path,fragment=path:match("^([^#]*)#(.*)") end
     if path:find("?") then path,query=path:match("^([^?]*)%?(.*)") end
     if path:sub(1,2)=="//" then netloc,path=path:match("^//([^/?#]*)(.*)") end
+    check_netloc(netloc)
     if netloc:find("[\128-\255]") then
       local text=netloc:gsub("[@:#%?]","")
       local normalized=R.need("python/mod/unicodedata").normalize(text,true,true,false)
       if normalized:find("[/:#%?@]") then
-        P.fail("ValueError","netloc "..P.repr(netloc).." contains invalid characters under NFKC normalization")
-      end
-    end
-    if netloc:find("[%[%]]") then
-      local host=netloc:match("^.*@(.*)$") or netloc
-      local literal,rest=host:match("^%[([^%[%]]+)%](.*)$")
-      if not literal or rest~="" and rest:sub(1,1)~=":" then P.fail("ValueError","Invalid IPv6 URL") end
-      if not literal:match("^[vV]%x+%..+$") then
-        local address,zone=literal:match("^([^%%]+)(.*)$")
-        if not address or zone~="" and not zone:match("^%%[^%%]+$") then P.fail("ValueError","Invalid IPv6 URL") end
-        H.method(P.import_module("ipaddress",0),"IPv6Address",address)
+        P.fail("ValueError","netloc '"..netloc.."' contains invalid characters under NFKC normalization")
       end
     end
     local scheme=prefix or default_scheme or ""
@@ -64,13 +86,33 @@ return function(P,G,H)
   local function join(scheme,netloc,path,query,fragment)
     if fragment==P.none then fragment="" end
     if query==P.none then query="" end
-    local authority=scheme=="http" or scheme=="https" or scheme=="file" or scheme=="ftp" or scheme=="itms-services"
+    local authority=scheme~="" and P.contains(G.uses_netloc,scheme)
     if netloc~="" or path:sub(1,2)=="//" or authority and (path=="" or path:sub(1,1)=="/") then
       if path~="" and path:sub(1,1)~="/" then path="/"..path end
       path="//"..netloc..path
     end
     return (scheme~="" and scheme..":" or "")..path..(query~="" and "?"..query or "")..(fragment~="" and "#"..fragment or "")
   end
+  -- The text after the last "@": a host in brackets or up to the first colon, and what follows the next colon.
+  local function host_port(net)
+    local host=net:match("^.*@(.*)$") or net
+    local name,rest=host:match("^[^%[]*%[([^%]]*)%]?(.*)$")
+    if not name then name,rest=host:match("^([^:]*)(.*)$") end
+    return name,rest:match("^[^:]*:(.*)$") or ""
+  end
+  local function port_number(obj)
+    local net=P.get(obj,1)
+    local binary=P.kind(net)=="bytes"
+    local _,port=host_port(binary and net.raw or net)
+    if port=="" then return P.none end
+    if not port:match("^%d+$") then
+      P.fail("ValueError","Port could not be cast to integer value as "..P.repr(binary and P.bytes(port) or port))
+    end
+    local digits=port:gsub("^0+","")
+    if #digits>5 or (tonumber(digits) or 0)>65535 then P.fail("ValueError","Port out of range 0-65535") end
+    return tonumber(digits) or 0
+  end
+  local function lower(name) return H.method(name,"lower") end
   local function result(name,fields,ns)
     for _,binary in ipairs({false,true}) do
       local cls=name..(binary and "Bytes" or "")
@@ -89,6 +131,8 @@ return function(P,G,H)
         G[name].namespace._encoded_counterpart=G[cls]
         methods._decoded_counterpart=G[name]
         local function convert(obj,key)
+          -- Not decoded: the port's error shows the bytes.
+          if key=="port" then return port_number(obj) end
           local v=P.attr(H.method(obj,"decode"),key)
           return type(v)=="string" and P.bytes(v) or v
         end
@@ -106,6 +150,20 @@ return function(P,G,H)
   local function ascii(v)
     if P.kind(v)=="bytes" then return H.method(v,"decode","ascii") end
     return v
+  end
+  -- Parameters belong to the last segment, for the schemes that have them.
+  local function split_params(scheme,path)
+    if not P.contains(G.uses_params,scheme) then return path,"" end
+    local folder,last=path:match("^(.*/)(.*)$")
+    local at=(last or path):find(";",1,true)
+    if not at then return path,"" end
+    at=at+(folder and #folder or 0)
+    return path:sub(1,at-1),path:sub(at+1)
+  end
+  -- The same, with the ";" ("" when the parameters are empty)
+  local function parameters(scheme,path)
+    local rest,params=split_params(scheme,path)
+    return rest,params=="" and "" or ";"..params
   end
   for _,parse in ipairs({true,false}) do
     local name=parse and "ParseResult" or "SplitResult"
@@ -128,21 +186,17 @@ return function(P,G,H)
     ns.geturl=P.native_method(function(a) return unsplit(a[1]) end)
     for _,field in ipairs({"username","password","hostname","port"}) do
       ns[field]=H.call(P.builtins.property,P.native(function(a)
+        if field=="port" then return port_number(a[1]) end
         local net=P.get(a[1],1)
-        local info,host=net:match("^(.*)@(.*)$")
-        host=host or net
-        if field=="username" then return info and info:match("^[^:]*") or P.none end
-        if field=="password" then return info and info:match("^[^:]*:(.*)") or P.none end
         if field=="hostname" then
-          local name=host:match("^%[([^%]]+)%]") or host:match("^[^:]+")
-          if not name then return P.none end
-          return (name:gsub("^[^%%]+",string.lower))
+          local name=host_port(net)
+          if name=="" then return P.none end
+          return (name:gsub("^[^%%]+",lower))
         end
-        local port=host:match(":([^:]+)$")
-        if not port or host:sub(-1)=="]" then return P.none end
-        if not port:match("^%d+$") then P.fail("ValueError","Port could not be cast to integer value as "..P.repr(port)) end
-        if tonumber(port)>65535 then P.fail("ValueError","Port out of range 0-65535") end
-        return tonumber(port)
+        local info=net:match("^(.*)@")
+        if not info then return P.none end
+        if field=="username" then return info:match("^[^:]*") end
+        return info:match("^[^:]*:(.*)") or P.none
       end))
     end
     result(name,fields,ns)
@@ -157,8 +211,9 @@ return function(P,G,H)
         return binary and H.method(obj,"encode") or obj
       end
       if parse then
-        local pathname,params=path:match("^(.-);([^/]*)$")
-        return make(scheme,netloc,pathname or path,params or "",query,fragment)
+        local params
+        path,params=split_params(scheme,path)
+        return make(scheme,netloc,path,params,query,fragment)
       end
       return make(scheme,netloc,path,query,fragment)
     end)
@@ -172,8 +227,15 @@ return function(P,G,H)
     if type(source)~="string" then
       P.fail("AttributeError", "'"..P.type_name(source).."' object has no attribute 'decode'")
     end
-    local url,fragment=source:match("^([^#]*)#(.*)")
-    local obj=H.call(G.DefragResult,url or source,fragment or "")
+    local url,fragment=source,""
+    if source:find("#",1,true) then
+      local scheme,netloc,path,query
+      scheme,netloc,path,query,fragment=split(source)
+      local params
+      path,params=parameters(scheme,path)
+      url=join(scheme,netloc,path..params,query,"")
+    end
+    local obj=H.call(G.DefragResult,url,fragment)
     return type(a[1])=="string" and obj or H.method(obj,"encode")
   end)
   local function resolve(base,url,allow_fragments)
@@ -181,22 +243,38 @@ return function(P,G,H)
     if url=="" then return base end
     local base_scheme,base_netloc,base_path,base_query=split(base,nil,allow_fragments)
     local scheme,netloc,path,query,fragment=split(url,base_scheme,allow_fragments)
-    if scheme~=base_scheme then return url end
-    if netloc~="" then return join(scheme,netloc,path,query,fragment) end
-    if path=="" then return join(scheme,base_netloc,base_path,query=="" and base_query or query,fragment) end
-    local absolute=path:sub(1,1)=="/"
-    if not absolute then path=(base_path:match("^.*/") or "")..path end
-    local parts={}
-    local directory=path:match("([^/]*)$")
-    for part in (path.."/"):gmatch("(.-)/") do
-      if part==".." then
-        if #parts>0 then table.remove(parts) end
-      elseif part~="." and (part~="" or absolute) then parts[#parts+1]=part end
+    if scheme~=base_scheme or not P.contains(G.uses_relative,scheme) then return url end
+    local params,base_params
+    path,params=parameters(scheme,path)
+    base_path,base_params=parameters(base_scheme,base_path)
+    if P.contains(G.uses_netloc,scheme) then
+      if netloc~="" then return join(scheme,netloc,path..params,query,fragment) end
+      netloc=base_netloc
     end
-    if directory=="." or directory==".." or directory=="" and not absolute then parts[#parts+1]="" end
+    if path=="" and params=="" then
+      return join(scheme,netloc,base_path..base_params,query=="" and base_query or query,fragment)
+    end
+    -- the base without its last segment, then the segments of the path; empty ones stay only at the two ends, or
+    -- everywhere in a path that starts at the root
+    local segments={}
+    local function add(text)
+      for part in (text.."/"):gmatch("(.-)/") do segments[#segments+1]=part end
+    end
+    local rooted=path:sub(1,1)=="/"
+    if not rooted then
+      add(base_path)
+      if segments[#segments]~="" then table.remove(segments) end
+    end
+    add(path)
+    local parts,last={},segments[#segments]
+    for i,part in ipairs(segments) do
+      if part==".." then table.remove(parts)
+      elseif part~="." and (part~="" or rooted or i==1 or i==#segments) then parts[#parts+1]=part end
+    end
+    if last=="." or last==".." then parts[#parts+1]="" end
     path=table.concat(parts,"/")
     if path=="" then path="/" end
-    return join(scheme,base_netloc,path,query,fragment)
+    return join(scheme,netloc,path..params,query,fragment)
   end
   G.urljoin=P.native(function(a,k)
     local o=H.bind(a,k,{"base","url","allow_fragments"})

@@ -261,6 +261,9 @@ function S.fromrows(s, rows, checked)
   return S.table(s, cs)
 end
 
+-- the clock: seconds since the epoch, milliseconds and microseconds of the second. The host gives a finer one (vp.wall)
+function S.hostwall() return os.time(), 0, 0 end
+
 -- the modules over this store, loaded on first use through need (R.pure), which tcodec and tablefmt also use for jsontext and width:
 -- S.all(need) -> {store, stream, ops, codec, fmt}
 local FILES = {stream = "tstream", ops = "tableops", codec = "tcodec", fmt = "tablefmt"}

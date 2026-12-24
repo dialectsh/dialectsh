@@ -220,11 +220,12 @@ int vpl_ccread(lua_State *L) {
     o += k;
   }
   close(fd);
-  if (b && o == (size_t)s.st_size)
-    lua_pushlstring(L, b, o);
-  else
-    lua_pushnil(L);
+  if (b && o == (size_t)s.st_size) {
+    vp_pushfree(L, b, o);
+    return 1;
+  }
   free(b);
+  lua_pushnil(L);
   return 1;
 }
 // vp.ccwrite(dir, name, text, cap): written whole under a temporary name, then renamed (a reader sees the old file

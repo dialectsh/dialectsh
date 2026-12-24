@@ -31,6 +31,9 @@ end
 return {run=function(S,a)
   if a[2]=="--version" then vp.write(1,"ps (dialectsh) "..R.VERSION.."\n") return 0 end
   if #R.hooks==0 and ps.parse(a) then return ps.pscmd(S,a) end
+  for i=2,#a do
+    if a[i]=="--forest" or i==2 and a[i]:match("^%a+$") then R.need("hints_util").refuse("ps",a[i]) end
+  end
   local long,full=false,false
   for i=2,#a do
     if a[i]:match("^%-[A-Za-z]+$") and not a[i]:find("o") then

@@ -46,7 +46,10 @@ return {run=function(S,a)
         width=math.tointeger(tonumber(v) or -1)
         if not width or width<0 or width>255 then H.fail("csplit: invalid suffix length") end
       end
-    else H.fail("csplit: invalid option "..x) end
+    else
+      R.need("hints_util").refuse("csplit",x)
+      H.fail("csplit: invalid option "..x)
+    end
   end
   if not a[i+1] then H.fail("csplit: missing operand") end
   local data=H.input(a[i])

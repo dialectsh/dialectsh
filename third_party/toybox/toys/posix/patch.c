@@ -102,6 +102,19 @@ static void do_line(void *data)
   llist_free_double(data);
 }
 
+// dialectsh: N or N,LEN (LEN: 1 when it is missing) of a hunk header
+static int hunk_range(char **s, long *start, long *len)
+{
+  *len = 1;
+  if (!isdigit(**s)) return 0;
+  *start = strtol(*s, s, 10);
+  if (**s != ',') return 1;
+  if (!isdigit(*++*s)) return 0;
+  *len = strtol(*s, s, 10);
+
+  return 1;
+}
+
 // dialectsh: forget the file being patched: discard its output, free it
 static void drop_file(void)
 {
@@ -974,11 +987,17 @@ void patch_main(void)
 
       // Read oldline[,oldlen] +newline[,newlen]
 
-      TT.oldlen = TT.newlen = 1;
-      TT.oldline = strtol(s, &s, 10);
-      if (*s == ',') TT.oldlen=strtol(s+1, &s, 10);
-      TT.newline = strtol(s+2, &s, 10);
-      if (*s == ',') TT.newlen = strtol(s+1, &s, 10);
+      // dialectsh: a header without all of that is an error, as in GNU patch,
+      // and nothing behind the end of the line is read
+      if (!hunk_range(&s, &TT.oldline, &TT.oldlen) || !strstart(&s, " +")
+          || !hunk_range(&s, &TT.newline, &TT.newlen) || !strstart(&s, " @@"))
+      {
+        drop_file();
+        toys.exitval = 2;
+        error_msg("**** malformed patch at line %ld: %s", TT.lineno, patchline);
+        free(patchline);
+        break;
+      }
 
       TT.context = 0;
       state = 2;

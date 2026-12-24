@@ -1,0 +1,14 @@
+$ $levelname:${message}! WARNING:got $5 {x}!
+$ $$ $message $$ $ got $5 {x} $
+$ None got $5 {x}
+$ no field ValueError invalid format: no fields
+$ $message costs $ ValueError invalid format: bare '$' not allowed
+$ $nofield ValueError Formatting field not found in record: 'nofield'
+{ {levelname:>9}|{message}|   WARNING|got $5 {x}|
+{ none ValueError invalid format: no fields
+{ {nofield} ValueError Formatting field not found in record: 'nofield'
+% %(name)s %(message)s %% app got $5 {x} %
+% %(nofield)s ValueError Formatting field not found in record: 'nofield'
+% none ValueError Invalid format 'none' for '%' style
+? x ValueError Style must be one of: %,{,$
+got $5 {x} here

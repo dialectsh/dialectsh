@@ -37,6 +37,14 @@ static inline int ckint(lua_State *L, int i) {
   luaL_argcheck(L, v >= INT_MIN && v <= INT_MAX, i, "number out of range");
   return (int)v;
 }
+// a descriptor a script names: one of the runtime's own two that lie in the script's table (the session's sealed policy
+// copy; the strand count's page, where the host refuses unshare) is not open to it: -1, so the call gives EBADF. fd is
+// moved to another number by vp_keptmove(fd, 1) when the script takes the number (1; 0: not one of them, -1: no number
+// is free, errno). Every strand has the numbers of its own table (Vp.kept, core/vp_strand.h). core/vp_fds.c
+#define KEPT_POLICY 0
+#define KEPT_COUNT 1
+int vp_keptmove(int fd, int move);
+int vp_ckfd(lua_State *L, int i); // the descriptor at i for every C function of a module (core/modio.h has it too)
 static inline int optint(lua_State *L, int i, int d) {
   return lua_isnoneornil(L, i) ? d : ckint(L, i);
 }
@@ -81,6 +89,7 @@ const char *vp_libgetbc(const char *p, size_t *n, char **own);
 int vp_libcompile(lua_State *L, const char *p, const char *cn);
 char *vp_libbootbc(const char *p, const char *cn, size_t *n);
 int vp_libhas(const char *p);
+int vp_ownobj(int fd); // core/vp.c
 char *vp_slurp(const char *p, size_t *n);
 int vpl_libread(lua_State *L), vpl_libload(lua_State *L), vpl_liblist(lua_State *L), vpl_libhas(lua_State *L);
 int vpl_libdigest(lua_State *L);
@@ -89,7 +98,7 @@ int vpl_libembedded(lua_State *L);
 // entry (core/vp.c); keep: how much of the result stands for the original prefix
 const char *vp_vproc(const char *p, char *b, size_t *keep);
 // the patterns of the vp module (core/vp_match.c), registered by l_open in core/vp.c (table F)
-int vpl_fnmatch(lua_State *L), vpl_regex(lua_State *L), vpl_glob(lua_State *L);
+int vpl_fnmatch(lua_State *L), vpl_regex(lua_State *L), vpl_regback(lua_State *L), vpl_glob(lua_State *L);
 // Bionic's glob (FreeBSD's) has no GLOB_PERIOD: a wildcard never matches a leading dot there, so dotglob patterns go
 // to the shell's own walk (vp.GLOBDOT false; needwalk in lib/rt/bash.lua)
 #ifdef GLOB_PERIOD
@@ -231,6 +240,15 @@ int vp_errstat(const char *n);
 // what the current strand owns besides memory and descriptors (core/vp_own.c): vp_own registers p, released by
 // fn(p, x) when the strand ends (-1: no memory); vp_disown drops p without releasing it (*x: its number)
 int vp_own(void *p, void (*fn)(void *, int), int x);
+// a C function of the vp module that holds something outside Lua (a list of the C library, a buffer) makes its Lua
+// values through these: a value that is refused memory would jump out of the function and leave that behind. vp_make:
+// make(L), with p as its one argument, makes one value; it stays on the stack, or the error (not 0), which the caller
+// passes on by lua_error once it has freed what it holds. vp_pushfree: the N bytes at b as a string; b is freed, also
+// when that fails
+int vp_make(lua_State *L, lua_CFunction make, void *p);
+void vp_pushfree(lua_State *L, char *b, size_t n);
+// raises Lua's own error for a value refused memory, for the C library's ENOMEM
+int vp_nomem(lua_State *L);
 int vp_disown(void *p, int *x);
 // a path mapped for the strand's private descriptor table (core/vp_pathmap.c; b: PATH_MAX, NULL on an error):
 // vp_openpath for an open with flags fl, vp_entrypath for an entry created, renamed or removed (its parent mapped),
@@ -268,6 +286,8 @@ void vp_delint(int fd);
 // script takes the number (a low descriptor limit); -1: it is one, and there is no other number for it (errno). So the
 // number is read from the record (rfd) when it is used, never kept
 int vp_resfirst(void), vp_resmove(int fd, int move);
+#define POLICYNAME "dsh-policy" // the memfd of a policy copy; vp_policycopy: fd (st: its fstat) is one
+int vp_policycopy(int fd, const struct stat *st);
 // the descriptors of the vp module (core/vp_fds.c), registered by l_open in core/vp.c (table F); vp_chdir: chdir
 // through the strand's own table
 int vpl_outputlock(lua_State *L);
@@ -288,9 +308,8 @@ static inline void freelist(char **v) {
 // what a child gets in its environment (core/vp_env.c): UNTENV, untrusted whatever the script set; vp_childenv,
 // the environment ev of a child launched from path (arguments as vp.spawn's), with the session's policy and trust for
 // our own binary (0: no memory, ev is freed: the launch is refused); vp_rladd, ev with the limits v set for our own
-// binary (0: the same), vp_rlentry, that entry alone (0: no memory); vp_policyfd, the session's sealed policy copy (core/vp.c; -1: none)
+// binary (0: the same), vp_rlentry, that entry alone (0: no memory)
 #define UNTENV "DSH_UNTRUSTED=1"
 char **vp_childenv(lua_State *L, const char **pathp, char **ev, char *fp, int *passpfdp, int *samep);
 int vpl_startonly(lua_State *L), vpl_childenv(lua_State *L);
-extern int vp_policyfd;
 #endif

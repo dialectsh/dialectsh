@@ -211,7 +211,7 @@ return function(P,G,H,ns,os,A)
   end)
   -- copy: member stands in for a link, and must not write into a file that is at target.
   function extractmember(t,member,target,set_attrs,numeric,filter,root,copy)
-    target=target:gsub("/+$","")
+    target=target:match("^(.*[^/])") or ""
     local upper=call("dirname",target)
     if upper~="" and not call("exists",upper) then P.call(P.attr(os,"makedirs"),{upper},{{"exist_ok",true}}) end
     if is(member,"islnk") or is(member,"issym") then

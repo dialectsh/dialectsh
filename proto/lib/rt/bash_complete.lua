@@ -788,7 +788,10 @@ BB.enable = function(S, a)
           say(S, "enable: -f: option requires an argument")
           return 2
         end
-        say(S, "enable: cannot open shared object " .. v .. ": loadable builtins are not supported")
+        -- (sleep, mkdir ...: the utilities that bash has as loadable builtins too)
+        local known = a[i + 1] and vp.isapplet(a[i + 1])
+        local m = R.need("hints").text("bash", "enable: -f", known and "enable: -f" or "enable: -f NAME", S)
+        say(S, (m:gsub("NAME", known and a[i + 1] or "NAME")))
         return 1
       elseif find("adnps", c, 1, true) then
         fl[c] = true

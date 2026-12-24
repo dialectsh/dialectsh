@@ -14,6 +14,9 @@ program does, and they are not a dry run: a redirection has already opened its f
   rule on `cmd == "external"`.
 - Between the question about a `#!` script of an outside interpreter and its start, another process can exchange the
   file. `R.strictinterp = true` in the policy refuses such scripts.
+- An external program runs as the same user and can look into the dialectsh process through `/proc/PID/fd`. It can read
+  the text of the policy, so put no secrets there, and where the host refuses `unshare` it can change the count behind
+  `R.limits.strands`.
 - Python's sockets are refused under a policy, `http:` requests included.
 
 `--untrusted`, which a policy without `R.cooperative = true` also turns on, is a restricted mode for scripts you

@@ -7,8 +7,8 @@ return function(P,G,H,limits)
   local CHECKSUM_SPACES = limits.checksumSpaces
   local POSIX_MAGIC = limits.posixMagic
 
-  local function bad()
-    raiseConstructed(P,H,G.ReadError,"invalid header")
+  local function bad(message)
+    raiseConstructed(P,H,G.ReadError,message or "invalid header")
   end
   local function readNumber(block,start,len)
     local first=block:byte(start)
@@ -20,11 +20,16 @@ return function(P,G,H,limits)
       end
       return n
     end
-    local text=block:sub(start,start+len-1):match("^[^%z]*")
+    local text=block:sub(start,start+len-1):match("^[^%z]*"):gsub("[\28-\31]"," ")
     if text:match("^%s*$") then return 0 end
-    local n=tonumber(text,8)
-    if not n or n<0 then bad() end
-    return n
+    -- What int(text, 8) takes: a sign, 0o before the digits and single underscores between them.
+    local sign,digits=text:match("^%s*([+-]?)(%S+)%s*$")
+    if not digits then bad() end
+    digits=digits:gsub("^0[oO]_?(%w)","%1")
+    if digits:find("^_") or digits:find("_$") or digits:find("__",1,true) then bad() end
+    local n=tonumber((digits:gsub("_","")),8)
+    if not n or n<0 or digits:find("^[+-]") then bad() end
+    return sign=="-" and -n or n
   end
   local function checkChecksum(block)
     -- The checksum field contributes eight ASCII spaces.
@@ -41,7 +46,8 @@ return function(P,G,H,limits)
   end
   local function readPax(payload,pax,map,global,kind,decode)
     local pos=1
-    while pos<=#payload do
+    -- (zero bytes after the records are the rest of the block)
+    while pos<=#payload and payload:byte(pos)~=0 do
       local len=tonumber(payload:match("^(%d+) ",pos))
       if not len or len<5 or len>#payload-pos+1 then bad() end
       local key,val=payload:sub(pos,pos+len-1):match("^%d+ ([^=]+)=(.*)\n$")
@@ -51,8 +57,10 @@ return function(P,G,H,limits)
         map[#map+1]=tonumber(val)
       end
       if key=="path" or key=="linkpath" or key=="uname" or key=="gname" then
-        if pax.hdrcharset=="BINARY" or not utf8.len(val) then val=decode(val) end
+        if pax.hdrcharset=="BINARY" then val=decode(val) end
       end
+      if not utf8.len(key) then key=decode(key) end
+      if not utf8.len(val,1,-1,true) then val=decode(val) end
       if kind=="g" then global[key]=val end
       pax[key]=val
       pos=pos+len
@@ -87,7 +95,7 @@ return function(P,G,H,limits)
     local link=pax.linkpath or decode(block:sub(158,257):match("^[^%z]*"))
     if pax["GNU.sparse.size"] or pax["GNU.sparse.realsize"] then kind="S" end
     if kind=="\0" and name:sub(-1)=="/" then kind="5" end
-    if kind=="5" then name=name:gsub("/+$","") end
+    if kind=="5" then name=name:match("^(.*[^/])") or "" end
     local obj=H.call(G.TarInfo,name)
     local o=obj.attrs
     o.size,o.type=size,P.bytes(kind)
@@ -100,7 +108,7 @@ return function(P,G,H,limits)
     o.uname=decode(block:sub(266,297):match("^[^%z]*"))
     o.gname=decode(block:sub(298,329):match("^[^%z]*"))
     for key,value in pairs(pax) do
-      P.set(o.pax_headers,key,value)
+      if value~=header.long[key] then P.set(o.pax_headers,key,value) end
       if key=="uid" or key=="gid" or key=="mtime" then o[key]=tonumber(value) or 0
       elseif key=="uname" or key=="gname" then o[key]=value end
     end
@@ -132,7 +140,7 @@ return function(P,G,H,limits)
       checkChecksum(block)
       return buildMember({decode=decode},{
         only=true, block=block, name=decode(block:sub(1,100):match("^[^%z]*")),
-        kind=block:sub(157,157), size=readNumber(block,125,12), pax={},
+        kind=block:sub(157,157), size=readNumber(block,125,12), pax={}, long={},
       })
     end)
     if ok then return result end
@@ -140,10 +148,13 @@ return function(P,G,H,limits)
     error(result,0)
   end)
 
+  -- The size in a header whose numbers are all numbers, those of an extended header and the unused ones too.
   local function checkedSize(block)
     checkChecksum(block)
     local size=readNumber(block,125,12)
     if size<0 then bad() end
+    for _,start in ipairs({101,109,117,330,338}) do readNumber(block,start,8) end
+    readNumber(block,137,12)
     return size
   end
   local function read(t,data,encoding)
@@ -158,16 +169,27 @@ return function(P,G,H,limits)
       data=data, decode=decode, sparse=R.need("python/tarsparse"),
       remaining=limits.sparseLimit,
     }
-    local map={}
+    -- LONG: a name or link name of a GNU header of its own, which is no PAX header. AFTER_GLOBAL: the last header was a
+    -- global one, which must not be the end of the data either, but may be followed by the mark of the end.
+    local map,long,after_global={},{},false
     while i+(BLOCK_SIZE - 1)<=#data do
       local block=data:sub(i,i+(BLOCK_SIZE - 1))
       local ignore=t.attrs.ignore_zeros and t.attrs.mode=="r"
-      if not ignore and block==("\0"):rep(BLOCK_SIZE) then return i-1 end
+      -- After an extended header must come the one it is about.
+      local pending=i~=offset+1
+      if not ignore and block==("\0"):rep(BLOCK_SIZE) then
+        if pending then bad("end of file header") end
+        return i-1
+      end
       local ok,size=pcall(checkedSize,block)
       if not ok then
         if not P.is_exception(size) or not P.matches(size,G.ReadError) then error(size,0) end
+        local zeros=block==("\0"):rep(BLOCK_SIZE)
+        if pending or after_global and not zeros then error(size,0) end
+        after_global=false
         if not ignore then
-          if t.attrs.mode=="r" and #t.members>0 and i==offset+1 then return offset end
+          -- (a header that is whole but holds what is no number is not the end of the archive)
+          if t.attrs.mode=="r" and #t.members>0 and not pcall(checkChecksum,block) then return offset end
           error(size,0)
         end
         i=i+BLOCK_SIZE
@@ -189,7 +211,9 @@ return function(P,G,H,limits)
       end
       if kind=="L" or kind=="K" then
         local value=data:sub(i+BLOCK_SIZE,i+(BLOCK_SIZE - 1)+size):match("^[^%z]*")
-        pax[kind=="L" and "path" or "linkpath"]=decode(value)
+        local key=kind=="L" and "path" or "linkpath"
+        long[key]=decode(value)
+        pax[key]=long[key]
       elseif kind=="x" or kind=="g" or kind=="X" then
         local payload=data:sub(i+BLOCK_SIZE,i+(BLOCK_SIZE - 1)+size)
         readPax(payload,pax,map,global,kind,decode)
@@ -200,7 +224,7 @@ return function(P,G,H,limits)
         local obj
         -- Sparse blocks advance the data index without moving the first header offset.
         obj,size=buildMember(archive,{
-          block=block, name=name, kind=kind, size=size, pax=pax,
+          block=block, name=name, kind=kind, size=size, pax=pax, long=long,
           index=i, offset=offset, map=map, total=total,
         })
         if short and size>0 then
@@ -208,15 +232,18 @@ return function(P,G,H,limits)
           t.truncated=true
         end
         offset=obj.next_offset
-        pax,map={},{}
+        if offset>#data and t.attrs.mode=="r" then t.truncated=true end
+        pax,map,long={},{},{}
         for key,value in pairs(global) do pax[key]=value end
         t.members[#t.members+1]=obj
       end
       i=i+BLOCK_SIZE+size+(-size)%BLOCK_SIZE
-      if kind=="g" then offset=i-1 end
+      after_global=kind=="g"
+      if after_global then offset=i-1 end
       ::continue::
     end
-    if i==1 or i>offset+1 then bad() end
+    if i==1 then bad() end
+    if i>offset+1 or after_global then bad(i>#data and "empty header" or "truncated header") end
   end
   return read
 end

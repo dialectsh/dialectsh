@@ -23,7 +23,11 @@ function M.init(P, G)
     return fd
   end
   local function valid(fd)
-    return fd<=2 or P.tempfds and P.tempfds[fd] or P.sockfds and P.sockfds[fd]
+    if fd<=2 or P.tempfds and P.tempfds[fd] or P.sockfds and P.sockfds[fd] then return true end
+    for handle in pairs(P.files or {}) do
+      if handle.python_file and handle.fd==fd then return true end
+    end
+    return false
   end
   local function timeout(value,scale)
     if value==nil or value==P.none then return -1 end
@@ -39,16 +43,26 @@ function M.init(P, G)
     if t*scale>2147483647 then P.fail("OverflowError", "timeout is too large") end
     return math.ceil(t*scale)
   end
+  local restart = R.need("python/restart")(P)
   -- Resume the original timeout after a handler that returns normally.
-  local function wait(ms,poll)
+  local function wait(ms,poll,fds)
+    local threads = restart.threads()
+    if threads and ms~=0 then
+      -- (the other threads run until a descriptor is ready; the look at them comes below)
+      threads.waitfds(fds,ms>0 and ms/1000 or nil)
+      ms = 0
+    end
     local deadline = ms<0 and math.huge or vp.now()+ms/1000
     while true do
       local alarm = P.alarm_deadline and P.alarm_deadline()
-      if not alarm or deadline<=alarm then return check(nil,nil,poll(ms)) end
-      local ready = check(nil,nil,poll(math.max(0,math.ceil((alarm-vp.now())*1000))))
-      P.check_signals(P.current_frame())
-      for _,value in pairs(ready) do if value then return ready end end
-      if deadline<math.huge then ms=math.max(0,math.ceil((deadline-vp.now())*1000)) end
+      local stop = math.min(deadline,alarm or math.huge)
+      local ready,msg,num = poll(stop==math.huge and -1 or math.max(0,math.ceil((stop-vp.now())*1000)))
+      if not ready and num~=4 then check(nil,nil,ready,msg,num) end
+      restart.interrupted()
+      for _,value in pairs(ready or {}) do
+        if value then return ready end
+      end
+      if vp.now()>=deadline then return ready or {} end
     end
   end
   G.select = P.native(function(a,k)
@@ -69,7 +83,7 @@ function M.init(P, G)
     for _,f in ipairs(fds) do
       if not valid(f.fd) then check(nil,nil,nil,vp.strerror(9),9) end
     end
-    local ready = wait(ms,function(t) return vp.poll(fds,t) end)
+    local ready = wait(ms,function(t) return vp.poll(fds,t) end,fds)
     for i,f in ipairs(fds) do
       if ready[i] then f.out[#f.out+1] = f.obj end
     end
@@ -113,7 +127,7 @@ function M.init(P, G)
       if valid(fd) then fds[#fds+1] = {fd=fd,r=mask & 1 ~= 0,w=mask & 4 ~= 0}
       else out[#out+1] = P.tuple({fd,G.POLLNVAL}) end
     end
-    local ready = wait(#out>0 and 0 or ms,function(t) return vp.waitset({fds=fds,ms=t}) end)
+    local ready = wait(#out>0 and 0 or ms,function(t) return vp.waitset({fds=fds,ms=t}) end,fds)
     for i,f in ipairs(fds) do
       if ready[i] then out[#out+1] = P.tuple({f.fd,ready[i]}) end
     end

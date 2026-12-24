@@ -104,9 +104,10 @@ end
 defer("bash_printf", BB, "echo printf")
 defer("bash_printf", X, "wfail qcode numname radix fmtesc")
 defer("bash_read", BB, "read mapfile readarray")
-defer("bash_read", X, "ifssplit refname arrtarget getopt")
+defer("bash_read", X, "ifssplit arrtarget getopt")
 defer("bash_declare", X, "arrayreadonly")
-defer("bash_declare", BB, "declare typeset local export readonly unset shift let")
+defer("bash_declare", BB, "declare typeset local export readonly shift let")
+defer("bash_unset", BB, "unset")
 defer("bash_traps", BB, "trap")
 defer("bash_traps", X, "trapview")
 defer("bash_command", BB, "source . eval return break continue times exit type command builtin unalias getopts caller")
@@ -148,7 +149,7 @@ BB.bind = function(S, a)
         opt = false
       elseif opt and match(x, "^%-%a") then
         if find(x, "x", 2, true) then
-          say(S, "bind: -x: keys that run a command are not supported by dialectsh (its line editor keeps its own keys)")
+          say(S, R.need("hints").text("bash", "bind: -x", nil, S))
           return 1
         end
         if match(x, "^%-[mfqurx]$") then
@@ -158,7 +159,7 @@ BB.bind = function(S, a)
         opt = true
         -- Treat each escape as one key character so an escaped quote cannot end the sequence.
       elseif match((gsub(x, "\\.", "_")), '^%s*"[^"]*"%s*:%s*["\']') or match(x, '^%s*[^%s:"]+%s*:%s*["\']') then
-        say(S, "bind: " .. x .. ": key macros are not supported by dialectsh (its line editor keeps its own keys)")
+        say(S, R.need("hints").text("bash", "bind: " .. x .. ": a key macro", "bind: a key macro", S))
         return 1
       end
     end
@@ -177,7 +178,7 @@ BB.suspend = function(S, a)
     toomany(S, "suspend")
   end
   if S.inter then
-    say(S, "suspend: cannot suspend: not supported by dialectsh")
+    say(S, R.need("hints").text("bash", "suspend", nil, S))
     return 1
   end
   say(S, "suspend: cannot suspend: no job control")
@@ -263,11 +264,12 @@ BB.logout = function(S, a)
 end
 
 -- startup --------------------------------------------------------------------------------------------
--- a compound value given as text (declare -a x='(1 2)'): parsed with the frontend
+-- a compound value given as text (declare -a x='(1 2)'): parsed with the frontend; nil for a text that is none
 function X.compoundfn(S, value)
   local fe = R.frontend("bash")
-  local code = fe.compound and fe.compound(value)
-  if not code then
+  local ok, code = pcall(fe.compound, value)
+  if not ok then R.nomem(code) end
+  if not ok or not code then
     return nil
   end
   local f = load(code, "=compound", "t", R.genv)
@@ -302,7 +304,7 @@ docs/frontends/bash.md in the dialectsh source says what differs from GNU bash.\
 -- (S given with -e on: status 1, no usage, bash)
 function X.badopt(o, S)
   if KNOWNLONG[o] then
-    vp.write(2, (X.shname or "bash") .. ": " .. o .. ": not supported by dialectsh\n")
+    vp.write(2, (X.shname or "bash") .. ": " .. R.need("hints").text("bash", o) .. "\n")
     return 2
   end
   if S and S.opts.errexit then
@@ -522,6 +524,7 @@ local function bashenv(S)
     return
   end
   local ok, f = pcall(X.wordexp, S, v)
+  if not ok then R.nomem(f) end
   if not ok or not f or f == "" then
     return
   end
@@ -613,6 +616,7 @@ local function rcfiles(S)
       return
     end
     local ok, f = pcall(X.wordexp, S, e)
+    if not ok then R.nomem(f) end
     if ok and f ~= "" then
       startup(S, f)
     end
@@ -940,7 +944,9 @@ function X.interact(S, line)
       for _, c in ipairs(l) do
         if c and c ~= "" then
           S.st = st
-          pcall(X.eval, S, c, "trap")
+          local okc, ec = pcall(X.eval, S, c, "trap")
+          -- (no memory for it: told, and the prompt comes)
+          if not okc and R.isnomem(ec) then R.uncaught(S, ec) end
         end
       end
       S.st = st
@@ -1106,7 +1112,7 @@ function X.bashcmd(S, a)
   local own = nested and nested.asks(N)
   local id = own and nested.start(S, a[1] == "sh" and "sh" or "bash", table.move(argv, 1, #argv, 2, {argv[0]}), {_ = S.cmdpath})
   if own and not id then return 126 end
-  id = id or R.strand(N, R.worker'local S=... R.bx.newpid(S, S.bargv) local r=R.bx.args(S,S.bargv) if r then return r end S.bargv=nil return R.main(S)')
+  id = id or R.strand(N, R.worker'local S=... R.bx.newpid(S, S.bargv) local r=R.bx.args(S,S.bargv) if r then S.st=r return r end S.bargv=nil return R.main(S)')
   local function waited()
     local st = R.waitfor(S, id)
     if S.wsig then

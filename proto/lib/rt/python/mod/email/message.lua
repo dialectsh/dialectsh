@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: MIT
 -- Python imports email.message for message headers and payload access.
+local trim = R.need("trim")
 local M = {}
 function M.init(P, G)
   local H=R.need("python/stdlib")(P)
@@ -140,7 +141,7 @@ function M.init(P, G)
     for i=1,#text+1 do
       local c=text:sub(i,i)
       if i>#text or c==";" and not quoted then
-        local part=text:sub(first,i-1):match("^%s*(.-)%s*$")
+        local part=trim.both(text:sub(first,i-1))
         local name=part:match("^([^=%s*]+)")
         if first>1 and name and name:lower()==key then
           if item then parts[#parts+1]=item end
@@ -188,7 +189,7 @@ function M.init(P, G)
       if name then
         local val=s:match('^%b""',pos) or s:match("^[^;]*",pos)
         if name:lower()==a[2]:lower() then
-          val=val:gsub("%s+$","")
+          val=trim.right(val)
           if H.enabled(H.optional(a[5],o.unquote)) then val=val:gsub('^"(.*)"$','%1') end
           return val
         end
@@ -325,16 +326,18 @@ function M.init(P, G)
       else
         raw=raw:gsub("\r?\n","")
         local address=addressFields[p.data[1]:lower()]
+        local words,size={line},#line
         for space,word in raw:gmatch("(%s*)(%S+)") do
           local localpart=address and word:match("^([^@]+)@")
-          local overflow=localpart and #line+#space+#localpart>limit
-          if limit>0 and #line+#space+#word>limit and (overflow or #space+#word<=limit) then
-            out[#out+1]=line.."\n"
-            line=""
+          local overflow=localpart and size+#space+#localpart>limit
+          if limit>0 and size+#space+#word>limit and (overflow or #space+#word<=limit) then
+            out[#out+1]=table.concat(words).."\n"
+            words,size={},0
           end
-          line=line..space..word
+          words[#words+1]=space..word
+          size=size+#space+#word
         end
-        line=line..raw:match("%s*$")
+        line=table.concat(words)..(raw:match("^.*%S(.*)$") or raw)
       end
       out[#out+1]=line.."\n"
     end

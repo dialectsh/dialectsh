@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: MIT
 -- Python imports difflib for sequence comparison and difference formatting.
+local trim = R.need("trim")
 local M = {}
 function M.init(P, G)
   local H=R.need("python/stdlib")(P)
@@ -312,7 +313,7 @@ function M.init(P, G)
             local mark=marks:sub(pos,pos)
             aligned[pos]=mark==" " and ch:match("%s") or mark
           end
-          marks=table.concat(aligned):gsub("%s+$","")
+          marks=trim.right(table.concat(aligned))
           if marks~="" then emit("? "..marks.."\n") end
         end
         mark("- ",t.x[i],left)

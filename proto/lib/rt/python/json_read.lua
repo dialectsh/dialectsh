@@ -7,7 +7,7 @@ local function reader(P,G,H)
   local function exception(msg,s,pos,cls)
     local prefix = s:sub(1,(utf8.offset(s,pos+1) or #s+1)-1)
     local _,lines = prefix:gsub("\n","")
-    local col = P.length(prefix:match("[^\n]*$"))+1
+    local col = P.length(prefix:match("^.*\n(.*)$") or prefix)+1
     local text = ("%s: line %d column %d (char %d)"):format(msg,lines+1,col,pos)
     local e = P.make_exception(cls or G.JSONDecodeError,{text})
     e.attrs.msg,e.attrs.doc,e.attrs.pos = msg,s,pos

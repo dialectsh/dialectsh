@@ -27,7 +27,8 @@ config RM
 GLOBALS(
   char *preserve_root, *interactive;
 
-  int never;
+  int never, all;
+  dev_t dev;
 )
 
 // dialectsh: a directory with nothing in it (an unreadable one counts as not)
@@ -50,6 +51,9 @@ static int rm_empty(int fd, char *name)
 static int do_rm(struct dirtree *try)
 {
   int fd=dirtree_parentfd(try), dir=S_ISDIR(try->st.st_mode), or=0, using=0;
+
+  // dialectsh: --one-file-system stays on the one of the name given
+  if (!try->parent) TT.dev = try->st.st_dev;
 
   // Skip . and .. (yes, even explicitly on the command line: posix says to)
   if (isdotdot(try->name)) return 0;
@@ -97,6 +101,15 @@ static int do_rm(struct dirtree *try)
   // handle directory recursion
   if (dir) {
     using = AT_REMOVEDIR;
+    // dialectsh: --one-file-system (upstream took it and entered every mount).
+    // Before the chmod: a directory that is skipped keeps its mode.
+    if (FLAG(X7F) && try->st.st_dev != TT.dev) {
+      char *s = dirtree_path(try, 0);
+
+      error_msg("skipping '%s', since it's on a different device", s);
+      free(s);
+      goto nodelete;
+    }
     // Handle chmod 000 directories when -f
     if (faccessat(fd, try->name, R_OK, 0)) {
       if (FLAG(f)) wfchmodat(fd, try->name, 0700);
@@ -149,14 +162,21 @@ nodelete:
 }
 
 // dialectsh: GNU's --interactive[=WHEN] takes its place among -f, -i and -I
-// by command line order, the last one counting; --preserve-root[=all] is the
-// default; with --no-preserve-root / is still refused
+// by command line order, the last one counting; --preserve-root is the
+// default; with --no-preserve-root / is still refused. --preserve-root=all
+// holds wherever it stands (TT.preserve_root is only the last one's word)
 static void rm_gnulong(void)
 {
   char **a, *s, last = 0;
+  int force = 0;
 
-  if (FLAG(preserve_root) && TT.preserve_root && strcmp(TT.preserve_root, "all"))
-    error_exit("unrecognized --preserve-root argument: %s", TT.preserve_root);
+  if (FLAG(preserve_root)) for (a = toys.argv+1; *a && strcmp(*a, "--"); a++) {
+    // (=WORD of an abbreviation too: --p and longer)
+    if (strncmp(*a, "--p", 3) || !(s = strchr(*a, '='))) continue;
+    if (strcmp(++s, "all"))
+      error_exit("unrecognized --preserve-root argument: '%s'", s);
+    TT.all = 1;
+  }
   if (!FLAG(interactive)) return;
   for (a = toys.argv+1; *a && strcmp(*a, "--"); a++) {
     s = *a;
@@ -164,7 +184,7 @@ static void rm_gnulong(void)
     if (s[1] == '-') {
       int n = strcspn(s+2, "=");
 
-      if (n && !strncmp(s+2, "force", n)) last = 'f';
+      if (n && !strncmp(s+2, "force", n)) last = 'f', force = 1;
       else if (n && !strncmp(s+2, "interactive", n)) {
         char *w = s[2+n] ? s+3+n : "always";
 
@@ -178,21 +198,45 @@ static void rm_gnulong(void)
           toys.exitval = 1;
           xexit();
         }
+        if (last != 'n') force = 0;
       }
       continue;
     }
-    for (s++; *s; s++) if (strchr("fiI", *s)) last = *s;
+    for (s++; *s; s++) if (strchr("fiI", *s)) force = (last = *s) == 'f';
   }
   toys.optflags &= ~(FLAG_f|FLAG_i|FLAG_I);
   if (last == 'f') toys.optflags |= FLAG_f;
   else if (last == 'i') toys.optflags |= FLAG_i;
   else if (last == 'I') toys.optflags |= FLAG_I;
-  else if (last == 'n') TT.never = 1;
+  else if (last == 'n') {
+    // (it asks nothing, and only an -f before it leaves a missing name unsaid)
+    if (force) toys.optflags |= FLAG_f;
+    TT.never = 1;
+  }
+}
+
+// dialectsh: --preserve-root=all: a directory given by name that is on another
+// device than its parent, the root of a mounted file system, is not removed
+static int rm_mounted(char *name, struct stat *st)
+{
+  char *up = xmprintf("%s/..", name);
+  struct stat pst;
+  int bad = stat(up, &pst);
+
+  if (bad) perror_msg("cannot stat '%s', skipping '%s'", up, name);
+  else if ((bad = pst.st_dev != st->st_dev)) {
+    error_msg("skipping '%s', since it's on a different device", name);
+    error_msg("and --preserve-root=all is in effect");
+  }
+  free(up);
+
+  return bad;
 }
 
 void rm_main(void)
 {
   char **s;
+  struct stat *st = (void *)toybuf;
 
   rm_gnulong();
   // Can't use <1 in optstring because zero arguments with -f isn't an error
@@ -231,14 +275,14 @@ void rm_main(void)
 
     // Files that already don't exist aren't errors for -f. Use lstat() instead
     // of faccessat() because bionic doesn't support AT_SYMLINK_NOFOLLOW
-    if (lstat(*s, (void *)toybuf)) {
+    if (lstat(*s, st)) {
       // dialectsh: as coreutils says it (a/ on a file: Not a directory)
       if (FLAG(f) && (errno == ENOENT || errno == ENOTDIR)) continue;
       if (errno == ENOENT || errno == ENOTDIR) {
         perror_msg("cannot remove '%s'", *s);
         continue;
       }
-    }
+    } else if (TT.all && S_ISDIR(st->st_mode) && (FLAG(r) || FLAG(R)) && rm_mounted(*s, st)) continue;
 
     // There's a race here where a file removed between the above check and
     // dirtree's stat would report the nonexistence as an error, but that's

@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: MIT
--- Python imports socket for TCP, UDP and Unix sockets. socket-io installs buffered file methods.
+-- Python imports socket for TCP, UDP and Unix sockets. socket-io installs buffered file methods, socket-connect the
+-- ways to connect.
 -- Options set before descriptor creation apply at bind or connect. Waits yield to green threads and wake when the
 -- descriptor is ready.
 local helpers = R.need("python/mod/native-helpers")
@@ -73,6 +74,7 @@ function M.init(P, G)
     end
     return P.bytes(string.char(table.unpack(b)))
   end)
+  local restart=R.need("python/restart")(P)
   local function raiseSocketError(msg,num) check(nil,nil,nil,msg,num) end
   local function busy() raiseSocketError("Resource temporarily unavailable",11) end
   local function bad() raiseSocketError("Bad file descriptor",9) end
@@ -194,7 +196,7 @@ function M.init(P, G)
         if default==N and x.timeout~=N then y.timeout=N end
         return P.tuple({y,address(table.unpack(r,2))})
       end
-      if r[3]~=11 then raiseSocketError(r[2],r[3]) end
+      if r[3]~=11 and r[3]~=4 then raiseSocketError(r[2],r[3]) end
     end
   end)
   ns.accept=nativeMethod(function(a) return H.method(a[1],"_accept") end)
@@ -236,32 +238,7 @@ function M.init(P, G)
     return N
   end)
   ns.getblocking=nativeMethod(function(a) return a[1].timeout~=0 end)
-  ns.connect=nativeMethod(function(a)
-    local x=a[1]
-    local host,port=inetaddr(x,a[2],"connect")
-    local stream=x.attrs.type~=G.SOCK_DGRAM
-    if stream and (x.connected or x.listening) then raiseSocketError("Transport endpoint is already connected",106) end
-    if x.closed then bad() end
-    if x.attrs.family==1 or x.attrs.type==G.SOCK_DGRAM then
-      local done,msg,num,unresolved=vp.connect(own(x),host,port)
-      if unresolved then raiseConstructed(P,H,G.gaierror,-2,msg) end
-      if not done then raiseSocketError(msg,num) end
-      x.connected=true
-      return N
-    end
-    local fd,msg,num,unresolved=vp.inet(host,tostring(port),false)
-    if unresolved then raiseConstructed(P,H,G.gaierror,msg) end
-    if not fd then raiseSocketError(msg,num) end
-    for _,o in ipairs(x.opts) do vp.sockopt(fd,o[1],o[2]) end
-    if x.handle.fd then
-      vp.close(x.handle.fd)
-      if P.sockfds then P.sockfds[x.handle.fd]=nil end
-    end
-    x.handle.fd,x.connected=fd,true
-    P.sockfds=P.sockfds or {}
-    P.sockfds[fd]=true
-    return N
-  end)
+  R.need("python/mod/socket-connect").install(P,G,H,ns,{own=own,address=inetaddr,wait=wait,fail=raiseSocketError})
   -- The host exposes Unix stream sockets but no socketpair primitive.
   -- Rendezvous in a fresh private directory and unlink before returning.
   G.socketpair=P.native(function(a,k)
@@ -330,12 +307,25 @@ function M.init(P, G)
   end)
   ns.__enter__=nativeMethod(function(a) return a[1] end)
   ns.__exit__=nativeMethod(function(a) return H.method(a[1],"close") end)
-  local function sendall(x,s)
+  -- stream(x, s, all): the bytes sent of s, waiting for room as x's timeout says: the whole of it, or without all
+  -- what the first room takes
+  local function stream(x,s,all)
     local fd=open(x)
-    if x.timeout~=N then ready(x,true) end
-    local done,msg,num=vp.write(fd,s)
-    if not done then raiseSocketError(msg,num) end
+    if x.timeout==N then
+      local done,msg,num=restart.write(fd,s)
+      if not done then raiseSocketError(msg,num) end
+      return #s
+    end
+    local deadline,sent=S.deadline(x.timeout),0
+    repeat
+      local n,msg,num=vp.send(fd,s:sub(sent+1,all and sent+262144 or nil))
+      if n then sent=sent+n
+      elseif num==11 or num==4 then ready(x,true,deadline)
+      else raiseSocketError(msg,num) end
+    until sent>=#s or n and not all
+    return sent
   end
+  local function sendall(x,s) stream(x,s,true) end
   ns.sendall=nativeMethod(function(a)
     sendall(a[1],P.buffer(a[2]))
     return N
@@ -347,7 +337,7 @@ function M.init(P, G)
       local n,msg,num,unresolved=send()
       if unresolved then raiseConstructed(P,H,G.gaierror,-2,msg) end
       if n then return n end
-      if num~=11 then raiseSocketError(msg,num) end
+      if num~=11 and num~=4 then raiseSocketError(msg,num) end
       ready(x,true,deadline)
     end
   end
@@ -357,8 +347,7 @@ function M.init(P, G)
       local fd=open(x)
       return datagram(x,function() return vp.send(fd,s) end)
     end
-    sendall(x,s)
-    return #s
+    return stream(x,s)
   end)
   ns.sendto=nativeMethod(function(a)
     local x,s=a[1],P.buffer(a[2])
@@ -379,7 +368,7 @@ function M.init(P, G)
       ready(x,false,deadline)
       local r=table.pack((from and vp.recvfrom or vp.recv)(fd,count))
       if r[1] then return r end
-      if r[3]~=11 then raiseSocketError(r[2],r[3]) end
+      if r[3]~=11 and r[3]~=4 then raiseSocketError(r[2],r[3]) end
     end
   end
   ns.recvfrom=nativeMethod(function(a)
@@ -394,7 +383,7 @@ function M.init(P, G)
     if count<0 then P.fail("ValueError","negative buffersize in recv") end
     if count==0 then return "" end
     ready(x,false)
-    local s,msg,num=vp.read(fd,math.min(count,65536))
+    local s,msg,num=restart.read(fd,math.min(count,65536))
     if not s then raiseSocketError(msg,num) end
     return s
   end
@@ -415,14 +404,6 @@ function M.init(P, G)
     return f
   end)
   R.need("python/mod/socket-io").install(P,G,H,recv,sendall,release)
-  G.create_connection=P.native(function(a,k)
-    local x=H.call(G.socket)
-    local t=H.options(k).timeout
-    if a[2]~=nil then t=a[2] end
-    if t~=nil then H.method(x,"settimeout",t) end
-    H.method(x,"connect",a[1])
-    return x
-  end)
   G.create_server=P.native(function(a,k)
     local o=H.bind({table.unpack(a,2)},k,{"family","backlog","reuse_port","dualstack_ipv6"})
     local family=H.optional(o.family,AF_INET)

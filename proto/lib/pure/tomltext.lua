@@ -11,6 +11,8 @@
 local concat = table.concat
 local T = {}
 local MAXDEPTH = 512
+-- the control characters a TOML text may not hold: all but the tab, and the newline as \n or \r\n
+local CTRL = "\0-\8\11-\31\127"
 
 -- parsing -----------------------------------------------------------------------------------------
 local ESC = {b="\b", t="\t", n="\n", f="\f", r="\r", ['"']='"', ["\\"]="\\", e="\27"}
@@ -38,11 +40,27 @@ function T.parse(s, B)
   local i, n, line = 1, #s, 1
   -- the inline tables ({ … }): complete where they are written, so no later key or [header] adds to them
   local frozen = {}
+  -- the tables a [header] or a dotted key defined, by the table itself (each element of an array of tables is its
+  -- own): a [header] defines no table twice, and a dotted key adds to none that a [header] defined; the arrays made by
+  -- [[header]] (a static array x = [ ] cannot be extended by [[x]])
+  local headed, dotted, aot = {}, {}, {}
   local comments, depth = false, 0
   local span = B.span
   local function bad(m) B.bad(m, line) end
   local function ws() i = s:match("^[ \t]*()", i) end
-  local function comment() ws() if s:sub(i, i) == "#" then comments = true local e = s:find("\n", i, true) i = e or n + 1 end end
+  -- a character that may not stand here: \r alone, or another control character
+  local function control()
+    local c = s:byte(i)
+    bad(("control character 0x%02X: a string writes it as \\u%04X"):format(c, c))
+  end
+  local function comment()
+    ws()
+    if s:sub(i, i) == "#" then
+      comments = true
+      i = s:find("[\n" .. CTRL .. "]", i) or n + 1
+      if i <= n and not s:find("^\r?\n", i) then control() end
+    end
+  end
   -- whitespace, newlines and comments (inside arrays)
   local function wsnl()
     while true do
@@ -50,7 +68,7 @@ function T.parse(s, B)
       local c = s:sub(i, i)
       if c == "\n" then
         line = line + 1 i = i + 1
-      elseif c == "\r" then
+      elseif c == "\r" and s:sub(i + 1, i + 1) == "\n" then
         i = i + 1
       else
         break
@@ -60,8 +78,9 @@ function T.parse(s, B)
   local function eol()
     comment()
     local c = s:sub(i, i)
-    if c == "\r" then
-      i = i + 1 c = s:sub(i, i)
+    if c == "\r" and s:sub(i + 1, i + 1) == "\n" then
+      i = i + 1
+      c = "\n"
     end
     if c == "\n" then
       line = line + 1 i = i + 1
@@ -73,7 +92,7 @@ function T.parse(s, B)
     local o = {}
     while true do
       if i > n then bad("unterminated string") end
-      local a, z = s:find('^[^"\\\n]+', i) if a then o[#o + 1] = s:sub(a, z) i = z + 1 end
+      local a, z = s:find('^[^"\\\n' .. CTRL .. ']+', i) if a then o[#o + 1] = s:sub(a, z) i = z + 1 end
       local c = s:sub(i, i)
       if i > n then bad("unterminated string")
       elseif multi and s:sub(i, i + 2) == '"""' then
@@ -96,7 +115,8 @@ function T.parse(s, B)
           i = i + 1 while s:sub(i, i):match("[ \t\r\n]") do if s:sub(i, i) == "\n" then line = line + 1 end i = i + 1 end
         else bad("bad escape \\"..d) end
       elseif c == "\n" then if not multi then bad("newline in a string") end line = line + 1 o[#o + 1] = c i = i + 1
-      else o[#o + 1] = c i = i + 1 end
+      elseif multi and s:sub(i, i + 1) == "\r\n" then o[#o + 1] = c i = i + 1
+      else control() end
     end
     return concat(o)
   end
@@ -104,10 +124,18 @@ function T.parse(s, B)
     local close = multi and "'''" or "'"
     local e = s:find(close, i, true)
     if not e then bad("unterminated string") end
-    if multi then while s:sub(e + 3, e + 3) == "'" do e = e + 1 end end
+    if multi then e = e + math.min(#s:match("^'*", e + 3), 2) end -- (up to two quotes may end the content)
     local r = s:sub(i, e - 1)
     if not multi and r:find("\n") then bad("newline in a string") end
-    for _ in r:gmatch("\n") do line = line + 1 end
+    local from = i
+    while true do
+      local at = r:find("[\n" .. CTRL .. "]", i - from + 1)
+      if not at then break end
+      i = from + at - 1
+      if r:sub(at, at) == "\n" then line = line + 1
+      elseif not (multi and s:sub(i, i + 1) == "\r\n") then control() end
+      i = i + 1
+    end
     i = e + #close
     return r
   end
@@ -146,26 +174,41 @@ function T.parse(s, B)
     return parts
   end
   local value
+  local function deeper(by)
+    depth = depth + by
+    if depth > MAXDEPTH then bad("nesting deeper than " .. MAXDEPTH) end
+  end
+  -- KEY = VALUE in the table t; the parts of a dotted key but the last are tables, made when they are not there
+  local function pair(t)
+    local k = key()
+    if s:sub(i, i) ~= "=" then bad("expected '=' after a key") end
+    i = i + 1
+    ws()
+    local above = depth
+    deeper(#k - 1)
+    for j = 1, #k - 1 do
+      local x = B.get(t, k[j])
+      if x == nil then
+        x = B.map()
+        B.put(t, k[j], x)
+      end
+      if not B.ismap(x) then bad("key "..k[j].." is not a table") end
+      if frozen[x] then bad("key "..k[j].." is an inline table ({ … }), which is complete where it is written") end
+      if headed[x] then bad("key "..k[j].." is a table defined by its [header], which a dotted key cannot add to") end
+      dotted[x] = true
+      t = x
+    end
+    local last = k[#k]
+    if B.has(t, last) then bad("duplicate key "..last) end
+    B.put(t, last, value())
+    depth = above
+  end
   local function inline()
     local r = B.map() frozen[r] = true
     i = i + 1 ws()
     if s:sub(i, i) == "}" then i = i + 1 return r end
     while true do
-      local k = key()
-      if s:sub(i, i) ~= "=" then bad("expected '='") end
-      i = i + 1 ws()
-      local t = r
-      for j = 1, #k - 1 do
-        local x = B.get(t, k[j])
-        if x == nil then
-          x = B.map() B.put(t, k[j], x)
-        end
-        if not B.ismap(x) then
-          bad("key "..k[j].." is not a table")
-        end
-        if frozen[x] then bad("key "..k[j].." is an inline table ({ … }), which is complete where it is written") end t = x end
-      if B.has(t, k[#k]) then bad("duplicate key "..k[#k]) end
-      B.put(t, k[#k], value())
+      pair(r)
       ws()
       local c = s:sub(i, i)
       if c == "," then i = i + 1 ws() elseif c == "}" then i = i + 1 return r else bad("expected ',' or '}'") end
@@ -179,9 +222,21 @@ function T.parse(s, B)
     -- dates and times
     local d = s:match("^%d%d%d%d%-%d%d%-%d%d[Tt ]%d%d:%d%d:%d%d[%.%d]*[+-]%d%d:%d%d", i) or s:match("^%d%d%d%d%-%d%d%-%d%d[Tt ]%d%d:%d%d:%d%d[%.%d]*[Zz]?", i)
       or s:match("^%d%d%d%d%-%d%d%-%d%d", i)
-    if d then if not T.dtvalid(d) then bad("bad date-time '" .. d .. "'") end i = i + #d return B.date(d), "bare" end
+    -- (past the nanosecond the digits are cut off, not rounded and no error)
+    local function cut(text) return (text:gsub("(%.%d%d%d%d%d%d%d%d%d)%d+", "%1")) end
+    if d then
+      i = i + #d
+      d = cut(d)
+      if not T.dtvalid(d) then bad("bad date-time '" .. d .. "'") end
+      return B.date(d), "bare"
+    end
     local t = s:match("^%d%d:%d%d:%d%d[%.%d]*", i)
-    if t then if not T.dtvalid(t) then bad("bad time '" .. t .. "'") end i = i + #t return B.time(t), "bare" end
+    if t then
+      i = i + #t
+      t = cut(t)
+      if not T.dtvalid(t) then bad("bad time '" .. t .. "'") end
+      return B.time(t), "bare"
+    end
     local tok = s:match("^[%w_%.%+%-]+", i)
     if not tok then bad("expected a value") end
     i = i + #tok
@@ -216,7 +271,7 @@ function T.parse(s, B)
     local c = s:sub(i, i)
     if c == "[" then
       i = i + 1
-      depth = depth + 1 if depth > MAXDEPTH then bad("nesting deeper than " .. MAXDEPTH) end
+      deeper(1)
       local l = B.list()
       while true do
         wsnl()
@@ -228,7 +283,7 @@ function T.parse(s, B)
       end
     end
     if c == "{" then
-      depth = depth + 1 if depth > MAXDEPTH then bad("nesting deeper than " .. MAXDEPTH) end
+      deeper(1)
       local r = inline() depth = depth - 1 return r end
     local a = i
     local v, style = scalar()
@@ -236,14 +291,18 @@ function T.parse(s, B)
     return v
   end
 
+  local utf8end = select(2, utf8.len(s))
+  if utf8end then
+    line = 1 + select(2, s:sub(1, utf8end):gsub("\n", ""))
+    bad("not UTF-8 text")
+  end
   local root = B.map()
   local cur = root
-  -- the tables a [header] defined, by the table itself (each element of an array of tables is its own); the arrays
-  -- made by [[header]] (a static array x = [ ] cannot be extended by [[x]])
-  local defined, aot = {}, {}
   -- walk to a table by key parts; arrays of tables continue at their last element
   local function walk(parts, upto)
     local t = root
+    depth = 0
+    deeper(#parts)
     for j = 1, upto do
       local x = B.get(t, parts[j])
       if x == nil then x = B.map() B.put(t, parts[j], x) end
@@ -267,31 +326,21 @@ function T.parse(s, B)
       if l == nil then l = B.list() aot[l] = true B.put(parent, k[#k], l) end
       if B.islist(l) and not aot[l] then bad("key "..k[#k].." is a static array (= [ … ]); [["..k[#k].."]] extends only an array of tables") end
       if not B.islist(l) then bad("key "..k[#k].." is not an array of tables") end
-      cur = B.map() B.push(l, cur) eol()
+      cur = B.map()
+      headed[cur] = true
+      B.push(l, cur)
+      eol()
     elseif s:sub(i, i) == "[" then
       i = i + 1
       local k = key()
       if s:sub(i, i) ~= "]" then bad("expected ']'") end
       i = i + 1
       cur = walk(k, #k)
-      if defined[cur] then bad("table "..concat(k, ".").." defined twice") end
-      defined[cur] = true eol()
+      if headed[cur] or dotted[cur] then bad("table "..concat(k, ".").." defined twice") end
+      headed[cur] = true
+      eol()
     else
-      local k = key()
-      if s:sub(i, i) ~= "=" then bad("expected '=' after a key") end
-      i = i + 1 ws()
-      local t = cur
-      for j = 1, #k - 1 do
-        local x = B.get(t, k[j])
-        if x == nil then
-          x = B.map() B.put(t, k[j], x)
-        end
-        if not B.ismap(x) then
-          bad("key "..k[j].." is not a table")
-        end
-        if frozen[x] then bad("key "..k[j].." is an inline table ({ … }), which is complete where it is written") end t = x end
-      if B.has(t, k[#k]) then bad("duplicate key "..k[#k]) end
-      B.put(t, k[#k], value())
+      pair(cur)
       eol()
     end
   end

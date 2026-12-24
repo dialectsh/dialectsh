@@ -18,22 +18,9 @@ local tointeger = math.tointeger
 local function say(S, m) vp.write(2, X.prefix(S) .. m .. "\n") end
 Z.say = say
 local function abort(S, m, st) say(S, m) error({k = "abort", n = st or 1}, 0) end
--- the way out a refusal names: interactive zsh (line editor, completion, prompts, history) belongs under a test of
--- -o interactive, which is false in script mode; floating point goes to awk; the rest to real zsh
-local INTER = {"^zle", "^bindkey", "^comp", "^bashcompinit", "^zstyle", "^vared", "^sched", "^fc", "^history", "^r$",
-  "^promptinit", "^prompt$", "^add%-zsh%-hook", "^add%-zle", "^echot", "^ttyctl", "^zcurses", "line editor",
-  "completion", "zle"}
-local function wayout(what)
-  for _, p in ipairs(INTER) do
-    if find(what, p) then return "dialectsh runs zsh scripts, not interactive zsh: put interactive setup under if [[ -o interactive ]]; then ... fi" end
-  end
-  if find(what, "float") then return "arithmetic in dialectsh's zsh is integer only: compute with awk, or run the script with zsh" end
-  return "write it another way, or run the script with zsh"
-end
-Z.wayout = wayout
 -- a feature dsh does not have: told where and what to do, never guessed at
 local function refuse(S, what)
-  vp.write(2, X.prefix(S) .. what .. ": not supported in zsh script mode (" .. wayout(what) .. ")\n")
+  say(S, R.need("hints").text("zsh", what, nil, S))
   error({k = "exit", n = 1, err = true}, 0)
 end
 Z.refuse = refuse
@@ -586,6 +573,6 @@ end
 J.ALL, J.B, J.BB, J.byte, J.char, J.concat, J.find = ALL, B, BB, byte, char, concat, find
 J.format, J.gsub, J.match, J.opt, J.optname, J.refuse, J.rep = format, gsub, match, opt, optname, refuse, rep
 J.restore, J.say, J.setopt, J.snapshot, J.sort, J.stickysame = restore, say, setopt, snapshot, sort, stickysame
-J.stickyset, J.sub, J.tointeger, J.unpack, J.wayout, J.X, J.Z = stickyset, sub, tointeger, unpack, wayout, X, Z
+J.stickyset, J.sub, J.tointeger, J.unpack, J.X, J.Z = stickyset, sub, tointeger, unpack, X, Z
 J.ZDEF = ZDEF
 return J

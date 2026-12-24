@@ -487,8 +487,12 @@ static int tz_at(const Zone *z, time_t t, struct tm *tm) {
   } else
     pzone(&z->ft, (int64_t)t, &off, &isdst, &ab);
   time_t l;
-  if (__builtin_add_overflow(t, (time_t)off, &l) || !gmtime_r(&l, tm))
+  // tm stays as it was when the year does not fit an int (glibc's gmtime_r fills in half of it first; mktime's callers
+  // tell its error from -1, a second before 1970, by tm_wday)
+  struct tm r;
+  if (__builtin_add_overflow(t, (time_t)off, &l) || !gmtime_r(&l, &r))
     return -1;
+  *tm = r;
   tm->tm_isdst = isdst;
   tm->tm_gmtoff = off;
   tm->tm_zone = ab;

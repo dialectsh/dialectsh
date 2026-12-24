@@ -748,6 +748,7 @@ function M.install(P)
     positional(args, keywords, 1, 1)
     local obj = args[1]
     local method = P.special(obj, "__reversed__")
+    if method == P.none then fail("TypeError", "'" .. P.type_name(obj) .. "' object is not reversible") end
     if method then return P.call(method, {}, {}) end
     local tag = kind(obj)
     if tag == "dict" or tag == "view" then return P.reversed_dict(obj) end

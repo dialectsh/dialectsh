@@ -422,7 +422,8 @@ function M.init(P, G)
     if codec=="gz" or (sep=="" or codec=="*") and data:sub(1,2)=="\31\139" then
       local ok,result=pcall(H.method,gzip,"decompress",P.bytes(data))
       if not ok then
-        if P.is_exception(result) and (P.matches(result,P.attr(gzip,"BadGzipFile")) or t.pipe and P.matches(result,P.builtins.EOFError)) then
+        local function is(module,name) return P.matches(result,P.attr(P.import_module(module,0),name)) end
+        if P.is_exception(result) and (is("gzip","BadGzipFile") or is("zlib","error") or t.pipe and is("builtins","EOFError")) then
           raiseConstructed(P,H,G.ReadError,"not a gzip file")
         end
         error(result,0)

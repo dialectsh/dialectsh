@@ -22,7 +22,7 @@ local FEATURES = "target-specific order-only else-if shortest-stem undefine ones
 
 local function words(s) local t = {} for w in s:gmatch("%S+") do t[#t + 1] = w end return t end
 local function filenames(s) local t = words(s) for k, w in ipairs(t) do t[k] = filename(w) end return t end
-local function trim(s) return (match(s, "^%s*(.-)%s*$")) end
+local trim = R.need("trim").both
 local function join(t) return concat(t, " ") end
 
 function M.environment(S, args, sh)
@@ -435,7 +435,7 @@ function M.bind(S, d, E, file, args, embedded)
     if not wrote then stop("write: " .. name .. ": " .. tostring(we)) end
     if not closed then stop("close: " .. name .. ": " .. tostring(ce)) end
     return "" end
-  FN.guile = function() stop("unsupported: the function 'guile' is not in dialectsh-make") end
+  FN.guile = function() stop(M.unsupported("the function 'guile'")) end
   -- set below: $(eval TEXT)
   local evaltext
   FN.eval = function(a, ctx) evaltext(ex(a, ctx)) return "" end
@@ -533,6 +533,7 @@ function M.bind(S, d, E, file, args, embedded)
     errw(where() .. "extraneous text after '" .. directive .. "' directive\n")
   end
   function m.err(l, msg) at(l) stop(msg) end
+  function m.unsupported(l, what, key) at(l) stop(M.unsupported(what, key)) end
   function m.set(l, name, op, val, flags)
     at(l) cur = nil
     local cli = flags == "c"
@@ -786,7 +787,7 @@ function M.bind(S, d, E, file, args, embedded)
   function m.tvar(l, targets, name, op, val, flags)
     at(l) cur = nil
     local rawname = name
-    if op == ":::=" then stop("unsupported: ':::=' in a target-specific variable") end
+    if op == ":::=" then stop(M.unsupported("':::=' in a target-specific variable", ":::=")) end
     local over, xf, pf = find(flags, "o", 1, true) ~= nil, xflag(flags), find(flags, "p", 1, true) ~= nil
     for _, t in ipairs(filenames(expand(targets))) do
       local tv

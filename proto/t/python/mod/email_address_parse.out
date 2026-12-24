@@ -1,0 +1,33 @@
+'a@example.org' ('', 'a@example.org')
+'Ann Lee <a@example.org>' ('Ann Lee', 'a@example.org')
+'"Lee, Ann" <a@example.org>' ('Lee, Ann', 'a@example.org')
+'a@example.org (Ann Lee)' ('Ann Lee', 'a@example.org')
+'Ann (boss) Lee <a@example.org>' ('Ann Lee (boss)', 'a@example.org')
+'"say \\"hi\\"" <a@example.org>' ('say "hi"', 'a@example.org')
+'<a@example.org>' ('', 'a@example.org')
+'  a . b @ example.org ' ('', 'a.b@example.org')
+'J. R. Doe <j@example.org>' ('J. R. Doe', 'j@example.org')
+'a@example.org, c@example.org' ('', '')
+'A <a@example.org>, C <c@example.org>' ('', '')
+'a@b@c' ('', '')
+'Ann <a@example.org> x' ('', '')
+'a@example.org (open' ('', '')
+'alice' ('', 'alice')
+'' ('', '')
+'<@h1,@h2:a@example.org>' ('', '')
+'<@h1:a@example.org>' ('', 'a@example.org')
+'<@h1' ('', '')
+'<' ('', '')
+'"quo ted"@example.org' ('', '"quo ted"@example.org')
+'a@example.org <c@example.org>' ('', '')
+'\xc9va <e@example.org>' ('\xc9va', 'e@example.org')
+'Ann\n Lee <a@example.org>' ('Ann Lee', 'a@example.org')
+'<a@>' ('', '')
+'a@[1.2.3.4]' ('', '')
+Ann Lee <a@example.org> True
+"Lee, Ann" <a@example.org> True
+"say \"hi\"" <a@example.org> True
+"J. Doe" <a@example.org> True
+"a\\b" <a@example.org> True
+"a[1]" <a@example.org> True
+a@example.org True

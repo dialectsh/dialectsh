@@ -434,9 +434,9 @@
 #undef FLAG_l
 #endif
 
-// cp <1(preserve):;¤(reflink):;¥(no-preserve):¦(attributes-only)x(one-file-system)§(sparse):S(suffix):b£(backup):;D(parents)R(recursive)HL(dereference)P(no-dereference)pruda(archive)s(symbolic-link)l(link)v(verbose)n(no-clobber)F(remove-destination)f(force)i(interactive)t(target-directory):T(no-target-directory)[-HLPd][-ni][+Rr] <1(preserve):;¤(reflink):;¥(no-preserve):¦(attributes-only)x(one-file-system)§(sparse):S(suffix):b£(backup):;D(parents)R(recursive)HL(dereference)P(no-dereference)pruda(archive)s(symbolic-link)l(link)v(verbose)n(no-clobber)F(remove-destination)f(force)i(interactive)t(target-directory):T(no-target-directory)[-HLPd][-ni][+Rr]
+// cp <1(preserve):;¤(reflink):;¥(no-preserve):¦(attributes-only)x(one-file-system)§(sparse):S(suffix):b£(backup):;D(parents)R(recursive)HL(dereference)P(no-dereference)pru(update)da(archive)s(symbolic-link)l(link)v(verbose)n(no-clobber)F(remove-destination)f(force)i(interactive)t(target-directory):T(no-target-directory)[-HLPd][-ni][+Rr] <1(preserve):;¤(reflink):;¥(no-preserve):¦(attributes-only)x(one-file-system)§(sparse):S(suffix):b£(backup):;D(parents)R(recursive)HL(dereference)P(no-dereference)pru(update)da(archive)s(symbolic-link)l(link)v(verbose)n(no-clobber)F(remove-destination)f(force)i(interactive)t(target-directory):T(no-target-directory)[-HLPd][-ni][+Rr]
 #undef OPTSTR_cp
-#define OPTSTR_cp "<1(preserve):;\244(reflink):;\245(no-preserve):\246(attributes-only)x(one-file-system)\247(sparse):S(suffix):b\243(backup):;D(parents)R(recursive)HL(dereference)P(no-dereference)pruda(archive)s(symbolic-link)l(link)v(verbose)n(no-clobber)F(remove-destination)f(force)i(interactive)t(target-directory):T(no-target-directory)[-HLPd][-ni][+Rr]"
+#define OPTSTR_cp "<1(preserve):;\244(reflink):;\245(no-preserve):\246(attributes-only)x(one-file-system)\247(sparse):S(suffix):b\243(backup):;D(parents)R(recursive)HL(dereference)P(no-dereference)pru(update)da(archive)s(symbolic-link)l(link)v(verbose)n(no-clobber)F(remove-destination)f(force)i(interactive)t(target-directory):T(no-target-directory)[-HLPd][-ni][+Rr]"
 #ifdef CLEANUP_cp
 #undef CLEANUP_cp
 #undef FOR_cp
@@ -1624,9 +1624,9 @@
 #undef FLAG_v
 #endif
 
-// iconv cst:f: cst:f:
+// iconv \377(dropped-status)cst:f: \377(dropped-status)cst:f:
 #undef OPTSTR_iconv
-#define OPTSTR_iconv "cst:f:"
+#define OPTSTR_iconv "\377(dropped-status)cst:f:"
 #ifdef CLEANUP_iconv
 #undef CLEANUP_iconv
 #undef FOR_iconv
@@ -1634,6 +1634,7 @@
 #undef FLAG_t
 #undef FLAG_s
 #undef FLAG_c
+#undef FLAG_X7F
 #endif
 
 // id >1nGgru[!Ggu] >1ZnGgru[!ZGgu]
@@ -1978,9 +1979,9 @@
 #undef FLAG_S
 #endif
 
-// ls (time-style):(sort):(color):;(full-time)(show-control-chars)T(tabsize)#=8ü(quoting-style):û(indicator-style):¢(si)£(zero)Q(quote-name)ÿ(block-size):¡(group-directories-first)þZ(context)goA(almost-all)CFH(dereference-command-line)L(dereference)N(literal)R(recursive)SUXa(all)b(escape)cd(directory)fh(human-readable)i(inode)k(kibibytes)l@mn(numeric-uid-gid)pq(hide-control-chars)r(reverse)s(size)tuw(width)#=80<0x1I(ignore)*ý(hide)*B(ignore-backups)v[-Cxm1][-Cxml][-Cxmo][-Cxmg][-cu][-ftS][-HL][-Nqb][-kÿ] (time-style):(sort):(color):;(full-time)(show-control-chars)T(tabsize)#=8ü(quoting-style):û(indicator-style):¢(si)£(zero)Q(quote-name)ÿ(block-size):¡(group-directories-first)þZ(context)goA(almost-all)CFH(dereference-command-line)L(dereference)N(literal)R(recursive)SUXa(all)b(escape)cd(directory)fh(human-readable)i(inode)k(kibibytes)l@mn(numeric-uid-gid)pq(hide-control-chars)r(reverse)s(size)tuw(width)#=80<0x1I(ignore)*ý(hide)*B(ignore-backups)v[-Cxm1][-Cxml][-Cxmo][-Cxmg][-cu][-ftS][-HL][-Nqb][-kÿ]
+// ls (time-style):(sort):(color):;(full-time)(show-control-chars)T(tabsize)#=8ü(quoting-style):û(indicator-style):¢(si)£(zero)Q(quote-name)ÿ(block-size):¡(group-directories-first)þZ(context)goA(almost-all)CFH(dereference-command-line)L(dereference)N(literal)R(recursive)SUXa(all)b(escape)cd(directory)fh(human-readable)i(inode)k(kibibytes)l@mn(numeric-uid-gid)pq(hide-control-chars)r(reverse)s(size)tuw(width)#=80<0x1I(ignore)*ý(hide)*B(ignore-backups)v[-Cxm1][-Cxml][-Cxmo][-Cxmg][-cu][-ftS][-tSvXU][-HL][-Nqb][-kÿ] (time-style):(sort):(color):;(full-time)(show-control-chars)T(tabsize)#=8ü(quoting-style):û(indicator-style):¢(si)£(zero)Q(quote-name)ÿ(block-size):¡(group-directories-first)þZ(context)goA(almost-all)CFH(dereference-command-line)L(dereference)N(literal)R(recursive)SUXa(all)b(escape)cd(directory)fh(human-readable)i(inode)k(kibibytes)l@mn(numeric-uid-gid)pq(hide-control-chars)r(reverse)s(size)tuw(width)#=80<0x1I(ignore)*ý(hide)*B(ignore-backups)v[-Cxm1][-Cxml][-Cxmo][-Cxmg][-cu][-ftS][-tSvXU][-HL][-Nqb][-kÿ]
 #undef OPTSTR_ls
-#define OPTSTR_ls "(time-style):(sort):(color):;(full-time)(show-control-chars)T(tabsize)#=8\374(quoting-style):\373(indicator-style):\242(si)\243(zero)Q(quote-name)\377(block-size):\241(group-directories-first)\376Z(context)goA(almost-all)CFH(dereference-command-line)L(dereference)N(literal)R(recursive)SUXa(all)b(escape)cd(directory)fh(human-readable)i(inode)k(kibibytes)l@mn(numeric-uid-gid)pq(hide-control-chars)r(reverse)s(size)tuw(width)#=80<0x1I(ignore)*\375(hide)*B(ignore-backups)v[-Cxm1][-Cxml][-Cxmo][-Cxmg][-cu][-ftS][-HL][-Nqb][-k\377]"
+#define OPTSTR_ls "(time-style):(sort):(color):;(full-time)(show-control-chars)T(tabsize)#=8\374(quoting-style):\373(indicator-style):\242(si)\243(zero)Q(quote-name)\377(block-size):\241(group-directories-first)\376Z(context)goA(almost-all)CFH(dereference-command-line)L(dereference)N(literal)R(recursive)SUXa(all)b(escape)cd(directory)fh(human-readable)i(inode)k(kibibytes)l@mn(numeric-uid-gid)pq(hide-control-chars)r(reverse)s(size)tuw(width)#=80<0x1I(ignore)*\375(hide)*B(ignore-backups)v[-Cxm1][-Cxml][-Cxmo][-Cxmg][-cu][-ftS][-tSvXU][-HL][-Nqb][-k\377]"
 #ifdef CLEANUP_ls
 #undef CLEANUP_ls
 #undef FOR_ls
@@ -2316,9 +2317,9 @@
 #undef FLAG_q
 #endif
 
-// mv <1S(suffix):£(backup):;bux(swap)v(verbose)n(no-clobber)F(remove-destination)f(force)i(interactive)t(target-directory):T(no-target-directory)[-nif] <1S(suffix):£(backup):;bux(swap)v(verbose)n(no-clobber)F(remove-destination)f(force)i(interactive)t(target-directory):T(no-target-directory)[-nif]
+// mv <1S(suffix):£(backup):;bu(update)x(swap)v(verbose)n(no-clobber)F(remove-destination)f(force)i(interactive)t(target-directory):T(no-target-directory)[-nif] <1S(suffix):£(backup):;bu(update)x(swap)v(verbose)n(no-clobber)F(remove-destination)f(force)i(interactive)t(target-directory):T(no-target-directory)[-nif]
 #undef OPTSTR_mv
-#define OPTSTR_mv "<1S(suffix):\243(backup):;bux(swap)v(verbose)n(no-clobber)F(remove-destination)f(force)i(interactive)t(target-directory):T(no-target-directory)[-nif]"
+#define OPTSTR_mv "<1S(suffix):\243(backup):;bu(update)x(swap)v(verbose)n(no-clobber)F(remove-destination)f(force)i(interactive)t(target-directory):T(no-target-directory)[-nif]"
 #ifdef CLEANUP_mv
 #undef CLEANUP_mv
 #undef FOR_mv
@@ -3394,9 +3395,9 @@
 #undef FLAG_pid
 #endif
 
-// tar &(recursive-unlink)(exclude-caches)(same-owner)(keep-newer-files)(skip-old-files)(hard-dereference)(exclude-vcs)(utc)(ignore-failed-read)(remove-files)(record-size)#<512(one-file-system)(no-ignore-case)(ignore-case)(show-transformed-names)(selinux)(restrict)(full-time)(no-recursion)(null)(numeric-owner)(no-same-permissions)(overwrite)(exclude)*(sort);*(mode)*(mtime):(group):(owner):(to-command):~(strip-components)(strip)#~(transform)(xform)*~(no-anchored)(anchored)~(no-wildcards)(wildcards)~(no-wildcards-match-slash)(wildcards-match-slash)r(append)u(update)H(format):b(blocking-factor)#<1Z(zstd)o(no-same-owner)p(same-permissions)k(keep-old)(keep-old-files)c(create)h(dereference)x(extract)t(list)v(verbose)J(xz)j(bzip2)z(gzip)S(sparse)O(to-stdout)P(absolute-names)m(touch)X(exclude-from)*T(files-from)*I(use-compress-program):C(directory)*f(file)*as[!jzJa] &(recursive-unlink)(exclude-caches)(same-owner)(keep-newer-files)(skip-old-files)(hard-dereference)(exclude-vcs)(utc)(ignore-failed-read)(remove-files)(record-size)#<512(one-file-system)(no-ignore-case)(ignore-case)(show-transformed-names)(selinux)(restrict)(full-time)(no-recursion)(null)(numeric-owner)(no-same-permissions)(overwrite)(exclude)*(sort);*(mode)*(mtime):(group):(owner):(to-command):~(strip-components)(strip)#~(transform)(xform)*~(no-anchored)(anchored)~(no-wildcards)(wildcards)~(no-wildcards-match-slash)(wildcards-match-slash)r(append)u(update)H(format):b(blocking-factor)#<1Z(zstd)o(no-same-owner)p(same-permissions)k(keep-old)(keep-old-files)c(create)h(dereference)x(extract)t(list)v(verbose)J(xz)j(bzip2)z(gzip)S(sparse)O(to-stdout)P(absolute-names)m(touch)X(exclude-from)*T(files-from)*I(use-compress-program):C(directory)*f(file)*as[!jzJa]
+// tar &(recursive-unlink)(exclude-caches)(same-owner)(keep-newer-files)(skip-old-files)(hard-dereference)(exclude-vcs)(utc)(ignore-failed-read)(remove-files)(record-size)#<512(one-file-system)(no-ignore-case)(ignore-case)(show-transformed-names)(selinux)(restrict)(full-time)(no-recursion)(null)(numeric-owner)(no-same-permissions)(overwrite)(exclude)*(sort);*(mode)*(mtime):(group):(owner):(to-command):~(strip-components)(strip)#~(transform)(xform)*~(no-anchored)(anchored)~(no-wildcards)(wildcards)~(no-wildcards-match-slash)(wildcards-match-slash)r(append)u(update)H(format):b(blocking-factor)#<1Z(zstd)o(no-same-owner)p(same-permissions)(preserve-permissions)k(keep-old)(keep-old-files)c(create)h(dereference)x(extract)(get)t(list)v(verbose)J(xz)j(bzip2)z(gzip)(gunzip)(ungzip)S(sparse)O(to-stdout)P(absolute-names)m(touch)X(exclude-from)*T(files-from)*I(use-compress-program):C(directory)*f(file)*as[!jzJa] &(recursive-unlink)(exclude-caches)(same-owner)(keep-newer-files)(skip-old-files)(hard-dereference)(exclude-vcs)(utc)(ignore-failed-read)(remove-files)(record-size)#<512(one-file-system)(no-ignore-case)(ignore-case)(show-transformed-names)(selinux)(restrict)(full-time)(no-recursion)(null)(numeric-owner)(no-same-permissions)(overwrite)(exclude)*(sort);*(mode)*(mtime):(group):(owner):(to-command):~(strip-components)(strip)#~(transform)(xform)*~(no-anchored)(anchored)~(no-wildcards)(wildcards)~(no-wildcards-match-slash)(wildcards-match-slash)r(append)u(update)H(format):b(blocking-factor)#<1Z(zstd)o(no-same-owner)p(same-permissions)(preserve-permissions)k(keep-old)(keep-old-files)c(create)h(dereference)x(extract)(get)t(list)v(verbose)J(xz)j(bzip2)z(gzip)(gunzip)(ungzip)S(sparse)O(to-stdout)P(absolute-names)m(touch)X(exclude-from)*T(files-from)*I(use-compress-program):C(directory)*f(file)*as[!jzJa]
 #undef OPTSTR_tar
-#define OPTSTR_tar "&(recursive-unlink)(exclude-caches)(same-owner)(keep-newer-files)(skip-old-files)(hard-dereference)(exclude-vcs)(utc)(ignore-failed-read)(remove-files)(record-size)#<512(one-file-system)(no-ignore-case)(ignore-case)(show-transformed-names)(selinux)(restrict)(full-time)(no-recursion)(null)(numeric-owner)(no-same-permissions)(overwrite)(exclude)*(sort);*(mode)*(mtime):(group):(owner):(to-command):~(strip-components)(strip)#~(transform)(xform)*~(no-anchored)(anchored)~(no-wildcards)(wildcards)~(no-wildcards-match-slash)(wildcards-match-slash)r(append)u(update)H(format):b(blocking-factor)#<1Z(zstd)o(no-same-owner)p(same-permissions)k(keep-old)(keep-old-files)c(create)h(dereference)x(extract)t(list)v(verbose)J(xz)j(bzip2)z(gzip)S(sparse)O(to-stdout)P(absolute-names)m(touch)X(exclude-from)*T(files-from)*I(use-compress-program):C(directory)*f(file)*as[!jzJa]"
+#define OPTSTR_tar "&(recursive-unlink)(exclude-caches)(same-owner)(keep-newer-files)(skip-old-files)(hard-dereference)(exclude-vcs)(utc)(ignore-failed-read)(remove-files)(record-size)#<512(one-file-system)(no-ignore-case)(ignore-case)(show-transformed-names)(selinux)(restrict)(full-time)(no-recursion)(null)(numeric-owner)(no-same-permissions)(overwrite)(exclude)*(sort);*(mode)*(mtime):(group):(owner):(to-command):~(strip-components)(strip)#~(transform)(xform)*~(no-anchored)(anchored)~(no-wildcards)(wildcards)~(no-wildcards-match-slash)(wildcards-match-slash)r(append)u(update)H(format):b(blocking-factor)#<1Z(zstd)o(no-same-owner)p(same-permissions)(preserve-permissions)k(keep-old)(keep-old-files)c(create)h(dereference)x(extract)(get)t(list)v(verbose)J(xz)j(bzip2)z(gzip)(gunzip)(ungzip)S(sparse)O(to-stdout)P(absolute-names)m(touch)X(exclude-from)*T(files-from)*I(use-compress-program):C(directory)*f(file)*as[!jzJa]"
 #ifdef CLEANUP_tar
 #undef CLEANUP_tar
 #undef FOR_tar
@@ -5686,6 +5687,7 @@
 #define FLAG_t (1LL<<1)
 #define FLAG_s (1LL<<2)
 #define FLAG_c (1LL<<3)
+#define FLAG_X7F (1LL<<4)
 #endif
 
 #ifdef FOR_id

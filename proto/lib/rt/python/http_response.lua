@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: MIT
 -- Read response headers and bodies for http.client.
+local trim = R.need("trim")
 return function(P,G,H,res,fail)
   local N,m=P.none,P.native_method
   local reader={}
@@ -62,10 +63,10 @@ return function(P,G,H,res,fail)
     repeat
       local s=line(t.fp)
       if s=="" then fail(G.RemoteDisconnected,"Remote end closed connection without response") end
-      local ver,code,reason=s:match("^HTTP/(%d%.%d)%s+(%d%d%d)%s*(.-)%s*$")
+      local ver,code,reason=s:match("^HTTP/(%d%.%d)%s+(%d%d%d)%s*(.*)$")
       if not ver then fail(G.BadStatusLine,s) end
       if ver:sub(1,2)~="1." then fail(G.UnknownProtocol,ver) end
-      t.status,t.reason,t.version=tonumber(code),reason,ver=="1.0" and 10 or 11
+      t.status,t.reason,t.version=tonumber(code),trim.right(reason),ver=="1.0" and 10 or 11
       t.msg=headers(t.fp)
     until t.status~=100
     t.code,t.headers=t.status,t.msg

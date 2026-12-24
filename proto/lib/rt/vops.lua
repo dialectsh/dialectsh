@@ -2,6 +2,7 @@
 -- rt/vops.lua: helpers called by generated code (command dispatch with hooks, emit, patterns, try, loops control). MIT
 local N = R.need("value")
 local C = R.need("vcmds")
+local trim = R.need("trim").both
 local NULL, throw, fail, list, rec, rset = N.NULL, N.throw, N.fail, N.list, N.rec, N.rset
 local mtype = math.type
 local BRK, CONT = {k="break"}, {k="cont"}
@@ -329,7 +330,7 @@ local function argval(ty, s, name)
     if s == "true" or s == "false" then return s == "true" end
     local n = s:match("^[+-]?%d+$") and math.tointeger(tonumber(s))
     if n then return n end
-    if s:match("^[+-]?%d+%.%d*$") or s:match("^[+-]?%d+%.?%d*[eE][+-]?%d+$") then return tonumber(s) + 0.0 end
+    if s:match("^[+-]?%d+%.%d*$") or s:match("^[+-]?%d+%f[%D]%.?%d*[eE][+-]?%d+$") then return tonumber(s) + 0.0 end
     return s
   end
   if base == "int" then local n = s:match("^[+-]?%d+$") and math.tointeger(tonumber(s)) if n then return n end
@@ -657,9 +658,17 @@ local function errrec(r)
   return ev
 end
 N.errrec = errrec
+-- an error as nu's: a value nested so deep that a function over it (to json, ==, sort) ran out of stack is an error of
+-- the script, which try catches. (The recursion of a def ends at 50 calls.)
+function N.scripterr(e)
+  if type(e) ~= "string" or not e:find("stack overflow$") then return e end
+  local _, r = pcall(fail, "nu::shell::error", "A value or a call is nested too deep", "no stack is left for it")
+  return r
+end
 function N.try(IN, f, catch, pipe)
   local ok, r = pcall(function() return N.val(f()) end)
   if ok then return r end
+  r = N.scripterr(r)
   if type(r) == "table" and r.k == "err" and not r.unsup then
     -- A discarded or bound try may have pulled only part of the borrowed stream.
     -- Keep its files protected. An explicit later $in already has a list.
@@ -719,9 +728,9 @@ local function alts(inner)
   for i = 1, #inner do
     local c = inner:sub(i, i)
     if c == "<" then depth = depth + 1 elseif c == ">" then depth = depth - 1
-    elseif c == "," and depth == 0 then o[#o + 1] = inner:sub(st, i - 1):match("^%s*(.-)%s*$") st = i + 1 end
+    elseif c == "," and depth == 0 then o[#o + 1] = trim(inner:sub(st, i - 1)) st = i + 1 end
   end
-  o[#o + 1] = inner:sub(st):match("^%s*(.-)%s*$")
+  o[#o + 1] = trim(inner:sub(st))
   return o
 end
 function fits(ty, v)

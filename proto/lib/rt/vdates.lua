@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: MIT
 -- rt/vdates.lua: nu dates and record conversion. Loaded by rt/vcmds.lua.
 local H = R.need("vcommon")
+local trim = R.need("trim").both
 local N, NULL, throw, fail, rec, rset = H.N, H.NULL, H.throw, H.fail, H.rec, H.rset
 local mtype, C, def, needclosure, needstr, isrec = H.mtype, H.C, H.def, H.needclosure, H.needstr, H.isrec
 local islist, val, mapover = H.islist, H.val, H.mapover
@@ -104,7 +105,7 @@ local function knownzone(z)
 end
 -- deflt: the zone of a date without an offset (nil: the local zone; a literal in nu source is UTC)
 local function parsedate(S, str, deflt)
-  local s = str:match("^%s*(.-)%s*$")
+  local s = trim(str)
   local y, mo, d, rest = s:match("^(%d%d%d%d)%-(%d%d)%-(%d%d)(.*)$")
   if y then
     y, mo, d = tonumber(y), tonumber(mo), tonumber(d)

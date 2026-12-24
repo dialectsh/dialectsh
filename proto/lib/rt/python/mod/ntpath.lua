@@ -18,8 +18,8 @@ end
 
 local function split(s)
   local drive,root,tail = parts(s)
-  local base = tail:match("[^/\\]*$")
-  return drive..root..tail:sub(1,#tail-#base):gsub("[/\\]+$",""),base
+  local base = tail:match("^.*[/\\](.*)$") or tail
+  return drive..root..tail:sub(1,#tail-#base):gsub("%f[/\\][/\\]+$",""),base
 end
 
 local function norm(s)

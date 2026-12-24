@@ -91,6 +91,13 @@ void chmod_main(void)
 {
   char **file, *first = toys.optargs[0];
 
+  // (dialectsh: an unknown option is taken for an operand here, as -x is a
+  // mode; this one asks for protection that chmod does not have)
+  // (after -- it is the name of a file)
+  for (file = toys.argv+1; *file && strcmp(*file, "--"); file++)
+    if (strstart(&(char *){*file}, "--preserve-root"))
+      error_exit("unrecognized option '%s'", *file);
+
   // (dialectsh: --reference takes the mode of a file; then every operand is
   // a file; without it a mode and a file are needed, in GNU's words)
   if (FLAG(X7F)) {

@@ -15,6 +15,7 @@
 #include "lua.h"
 #include "lauxlib.h"
 #include "mod_fs.h"
+#include "modio.h"
 // a path or name with a NUL byte is refused: C would stop at the NUL where Lua and the hooks saw the whole string
 const char *dfs_ckpath(lua_State *L, int i) {
   size_t n;
@@ -135,6 +136,13 @@ static int pst(lua_State *L, struct stat *s) {
   lua_setfield(L, -2, "atime_s");
   lua_pushinteger(L, s->st_ctim.tv_sec);
   lua_setfield(L, -2, "ctime_s");
+  // (the nanoseconds beside those: a time may be any 64-bit number of seconds, so one number for both can overflow)
+  lua_pushinteger(L, s->st_mtim.tv_nsec);
+  lua_setfield(L, -2, "mtime_n");
+  lua_pushinteger(L, s->st_atim.tv_nsec);
+  lua_setfield(L, -2, "atime_n");
+  lua_pushinteger(L, s->st_ctim.tv_nsec);
+  lua_setfield(L, -2, "ctime_n");
   lua_pushinteger(L, (lua_Integer)s->st_rdev);
   lua_setfield(L, -2, "rdev");
   lua_pushinteger(L, s->st_blksize);
@@ -147,7 +155,7 @@ static int pst(lua_State *L, struct stat *s) {
 }
 static int l_fstat(lua_State *L) {
   struct stat s;
-  if (fstat((int)luaL_checkinteger(L, 1), &s))
+  if (fstat(vp_ckfd(L, 1), &s))
     return err(L);
   return pst(L, &s);
 }
@@ -243,9 +251,10 @@ static int l_chown(lua_State *L) {
   return pk(L, fchownat(AT_FDCWD, dfs_ckpath(L, 1), uid, gid, flags));
 }
 static int l_utime(lua_State *L) {
-  double t = luaL_checknumber(L, 2);
+  // (an integer is taken whole: a double holds no more than 53 bits of it)
+  time_t t = lua_isinteger(L, 2) ? (time_t)lua_tointeger(L, 2) : (time_t)luaL_checknumber(L, 2);
   struct timespec ts[2];
-  ts[0].tv_sec = ts[1].tv_sec = (time_t)t;
+  ts[0].tv_sec = ts[1].tv_sec = t;
   ts[0].tv_nsec = ts[1].tv_nsec = 0;
   return pk(L, utimensat(AT_FDCWD, dfs_ckpath(L, 1), ts, lua_toboolean(L, 3) ? AT_SYMLINK_NOFOLLOW : 0));
 }
@@ -269,7 +278,6 @@ static int l_rename(lua_State *L) {
 #include <sys/syscall.h>
 #include <pwd.h>
 #include <grp.h>
-#include "modio.h"
 // Bionic has copy_file_range from API level 34: a build for an older level reads and writes (dfs.copy). It is not
 // made by syscall(): an app's seccomp filter on an older Android may not allow it, and that filter kills the process
 #if defined(__ANDROID__) && __ANDROID_API__ < 34
@@ -521,7 +529,7 @@ int dfs_pst2(lua_State *L, const struct stat *s) {
 }
 static int l_fstat2(lua_State *L) {
   struct stat s;
-  if (fstat((int)luaL_checkinteger(L, 1), &s))
+  if (fstat(vp_ckfd(L, 1), &s))
     return dfs_fderr(L, errno);
   return dfs_pst2(L, &s);
 }
@@ -610,7 +618,7 @@ static int l_linkh(lua_State *L) {
 }
 // dfs.readall(fd, max) -> text | nil, msg, errno ; more than max bytes: nil, "tooLarge"
 static int l_readall(lua_State *L) {
-  int fd = (int)luaL_checkinteger(L, 1);
+  int fd = vp_ckfd(L, 1);
   lua_Integer max = luaL_checkinteger(L, 2);
   struct stat s;
   size_t cap = 65536;
@@ -647,7 +655,7 @@ static int l_readall(lua_State *L) {
 }
 // dfs.read(fd, n) -> text ("" at the end) | nil, msg, errno
 static int l_read(lua_State *L) {
-  int fd = (int)luaL_checkinteger(L, 1);
+  int fd = vp_ckfd(L, 1);
   size_t n = (size_t)luaL_checkinteger(L, 2);
   luaL_Buffer b;
   char *p = luaL_buffinitsize(L, &b, n);
@@ -659,7 +667,7 @@ static int l_read(lua_State *L) {
 }
 // dfs.write(fd, text) -> true | nil, msg, errno, bytes written before the failure (all of it)
 static int l_writeall(lua_State *L) {
-  int fd = (int)luaL_checkinteger(L, 1);
+  int fd = vp_ckfd(L, 1);
   size_t n;
   const char *s = luaL_checklstring(L, 2, &n);
   while (n) {
@@ -674,7 +682,7 @@ static int l_writeall(lua_State *L) {
 }
 // dfs.copy(in, out, max) -> bytes | nil, msg, errno ; past max: nil, "tooLarge" ; copy_file_range, else read and write
 static int l_copy(lua_State *L) {
-  int in = (int)luaL_checkinteger(L, 1), out = (int)luaL_checkinteger(L, 2);
+  int in = vp_ckfd(L, 1), out = vp_ckfd(L, 2);
   lua_Integer max = luaL_optinteger(L, 3, LUA_MAXINTEGER);
   long long tot = 0;
   int cfr = 1;
@@ -735,14 +743,14 @@ static int l_copy(lua_State *L) {
   return 1;
 }
 static int l_fsync(lua_State *L) {
-  int fd = (int)luaL_checkinteger(L, 1);
+  int fd = vp_ckfd(L, 1);
   if (fsync(fd) && errno != EINVAL && errno != EROFS)
     return dfs_fderr(L, errno);
   lua_pushboolean(L, 1);
   return 1;
 }
 static int l_fdatasync(lua_State *L) {
-  int fd = (int)luaL_checkinteger(L, 1);
+  int fd = vp_ckfd(L, 1);
   if (fdatasync(fd) && errno != EINVAL && errno != EROFS)
     return dfs_fderr(L, errno);
   lua_pushboolean(L, 1);
@@ -754,7 +762,7 @@ static int l_borrow(lua_State *L) {
   lua_Integer n = luaL_checkinteger(L, 1);
   if (n < 0 || n >= FDLOW)
     return dfs_fderr(L, EBADF);
-  int fd = dfs_dhigh((int)n);
+  int fd = dfs_dhigh(vp_ckfd(L, 1));
   if (fd < 0)
     return dfs_fderr(L, errno);
   char b[PATH_MAX];
@@ -768,11 +776,11 @@ static int l_borrow(lua_State *L) {
   return 2;
 }
 static int l_fchmod(lua_State *L) {
-  return dfs_hok(L, fchmod((int)luaL_checkinteger(L, 1), (mode_t)luaL_checkinteger(L, 2)));
+  return dfs_hok(L, fchmod(vp_ckfd(L, 1), (mode_t)luaL_checkinteger(L, 2)));
 }
 // zstd's per-file output keeps the source identity and precise mtime, without set-id bits.
 static int l_zstdmeta(lua_State *L) {
-  int out = (int)luaL_checkinteger(L, 1), in = (int)luaL_checkinteger(L, 2);
+  int out = vp_ckfd(L, 1), in = vp_ckfd(L, 2);
   struct stat src, dst;
   if (fstat(in, &src) || fstat(out, &dst))
     return err(L);
@@ -788,18 +796,18 @@ static int l_zstdmeta(lua_State *L) {
   return pk(L, futimens(out, ts));
 }
 static int l_closefd(lua_State *L) {
-  int fd = (int)luaL_checkinteger(L, 1);
+  int fd = vp_ckfd(L, 1);
   return dfs_hok(L, close(fd));
 }
 static int l_blocking(lua_State *L) {
-  int fd = (int)luaL_checkinteger(L, 1);
+  int fd = vp_ckfd(L, 1);
   int f = fcntl(fd, F_GETFL);
   return dfs_hok(L, f < 0 ? -1 : fcntl(fd, F_SETFL, f & ~O_NONBLOCK));
 }
 // dfs.keepid(tmp, old) -> true | nil, what, errno : the replaced file's owner and group, its extended attributes (ACLs,
 // the SELinux label, capabilities: after fchown, which clears capabilities), then its mode last (set-id bits too)
 static int l_keepid(lua_State *L) {
-  int t = (int)luaL_checkinteger(L, 1), o = (int)luaL_checkinteger(L, 2);
+  int t = vp_ckfd(L, 1), o = vp_ckfd(L, 2);
   struct stat so, st;
   if (fstat(o, &so) || fstat(t, &st))
     return dfs_fderr(L, errno);

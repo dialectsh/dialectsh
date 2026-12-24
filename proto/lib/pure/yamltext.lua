@@ -94,6 +94,33 @@ local function hexescape(s, p, bad)
   return utf8.char(cp), p
 end
 
+-- does the line tx (its comment removed), indented enough, go on with a plain scalar? Not a list item or a key (no '#'
+-- before its first ": ")
+local function continues(tx)
+  if tx == "" or find(tx, "^%- ") or byte(tx, #tx) == 58 then return false end
+  local q = colon(tx, 2)
+  return not (q and q < #tx and not find(sub(tx, 1, 1), "[\"'%[{#]") and not find(sub(tx, 2, q), "#", 1, true))
+end
+-- the line t (indented by ind) ends in a plain scalar: lines indented deeper than what this gives may go on with it. nil:
+-- it ends in none
+local function plainbase(t, ind)
+  local off, base = 1, ind - 1
+  while true do
+    local after = match(t, "^%-%s+()", off)
+    if not after then break end
+    base, off = ind + off - 1, after
+  end
+  local key = colon(t, off)
+  if key then
+    base = ind + off - 1
+    off = match(t, "^%s*()", key + 1)
+  end
+  off = match(t, "^&%S+%s*()", off) or off
+  -- (- - with nothing after it: the last item is on the lines below)
+  if off > #t or not key and sub(t, off) == "-" or find(t, "^%*", off) then return nil end
+  return base
+end
+
 function Y.parseall(src, B)
   -- lines: {ind, text (comment removed, right-trimmed), raw, n}
   local L = {}
@@ -102,31 +129,72 @@ function Y.parseall(src, B)
   local comments = false
   local span = B.span
   local function unsup(what) B.unsup(what, n) end
-  local flowDepth = 0
+  -- what goes on from one line to the next: a flow collection (how many are open, and whether a plain scalar is, in
+  -- it), the quote of a quoted scalar, a plain scalar (plainbase), a block scalar's indentation
+  local flowDepth, flowplain = 0, false
+  local quote, plainind
   local blockBase, blockInd
+  local function newdoc()
+    flowDepth, flowplain = 0, false
+    quote, plainind = nil, nil
+    blockBase, blockInd = nil, nil
+  end
+  -- the start of the comment of a line that a plain scalar goes on in
+  local function hash(t)
+    local i = find(t, "#", 1, true)
+    while i and i > 1 and not find(sub(t, i - 1, i - 1), "%s") do i = find(t, "#", i + 1, true) end
+    return i
+  end
+  -- -> the line without its comment, whether it is the content of a scalar or flow collection from the lines before
   local function stripcomment(t, ind)
     -- Block scalar contents are literal, including brackets, quotes and comment markers.
     if blockBase then
       if not find(t, "%S") then return t end
       if not blockInd and ind > blockBase then blockInd = ind end
-      if blockInd and ind >= blockInd then return t end
+      if blockInd and ind >= blockInd then return t, true end
       blockBase, blockInd = nil, nil end
-    if flowDepth == 0 and not find(t, "[#%[{|>]") then return t end
-    local q, i, plain = nil, 1, false
+    if plainind then
+      local at = ind > plainind and hash(t)
+      local text = at and sub(t, 1, at - 1) or t
+      if ind > plainind and continues(rtrim(text)) then
+        if at then comments = true end
+        return text
+      end
+      plainind = nil
+    end
+    local inside = quote ~= nil or flowDepth > 0
+    if not inside and not find(t, "[#%[{|>\"']") then
+      plainind = plainbase(t, ind)
+      return t
+    end
+    local q, i, plain = quote, 1, flowDepth > 0 and flowplain
+    local function ended(text)
+      quote, flowplain = q, plain
+      if plain and not q and flowDepth == 0 and not blockBase then plainind = plainbase(rtrim(text), ind) end
+      return text, inside
+    end
     while i <= #t do local c = sub(t, i, i)
       if q then if c == q then if q == "'" and sub(t, i + 1, i + 1) == "'" then i = i + 1 else q = nil end elseif c == "\\" and q == '"' then i = i + 1 end
-      elseif c == "#" and (i == 1 or find(sub(t, i - 1, i - 1), "%s")) then comments = true return sub(t, 1, i - 1)
+      elseif c == "#" and (i == 1 or find(sub(t, i - 1, i - 1), "%s")) then
+        comments = true
+        return ended(sub(t, 1, i - 1))
       -- Blanks inside a plain scalar do not start a quoted scalar.
       elseif not plain and (c == '"' or c == "'") then q = c
-      elseif not plain and (c == "[" or c == "{") then flowDepth = flowDepth + 1
+      elseif (flowDepth > 0 or not plain) and (c == "[" or c == "{") then
+        flowDepth = flowDepth + 1
+        plain = false
       elseif flowDepth > 0 and (c == "]" or c == "}") then flowDepth = flowDepth - 1 plain = false
       elseif flowDepth > 0 and c == "," then plain = false
-      elseif c == ":" and (not plain or find(sub(t, i + 1, i + 1), "%s")) then plain = false
+      elseif c == ":" and (not plain or i == #t or find(sub(t, i + 1, i + 1), "%s")) then plain = false
       elseif not plain and c == "&" then i = find(t, "%s", i) or #t
       elseif not plain and c == "-" and find(sub(t, i + 1, i + 1), "%s") then i = i + 1
       elseif not plain and flowDepth == 0 and (c == "|" or c == ">") then
         local off, seqbase = 1, nil
-        while match(sub(t, off), "^%-%s+") do seqbase = ind + off - 1 off = match(t, "^%-%s+()", off) end
+        while true do
+          local after = match(t, "^%-%s+()", off)
+          if not after then break end
+          seqbase, off = ind + off - 1, after
+        end
         blockBase = ind + off - 1
         -- A block scalar used directly as an item is indented from the dash, as in block().
         if seqbase and not colon(sub(t, off, i - 1)) then blockBase = seqbase end
@@ -135,7 +203,7 @@ function Y.parseall(src, B)
         plain = true
       elseif not plain and not find(c, "%s") then plain = true end
       i = i + 1 end
-    return t end
+    return ended(t) end
   -- the byte offset of each line in the text as given (span mode: CR LF and a BOM are taken out below)
   local offs
   if span then offs = {} local p = sub(src, 1, 3) == "\239\187\191" and 4 or 1 local k = 0
@@ -147,20 +215,22 @@ function Y.parseall(src, B)
     if find(raw, "^%-%-%-%s") or raw == "---" or find(raw, "^%.%.%.%s*$") then
       if cur and (cur.content or cur.started) then docs[#docs + 1] = cur end
       cur = {started = true}
-      flowDepth = 0
-      blockBase, blockInd = nil, nil
+      newdoc()
       local rest = match(raw, "^%-%-%-%s+(.*)$")
-      local t = rest and rtrim(stripcomment(rest, 4))
+      local t = rest and rtrim((stripcomment(rest, 4)))
       if t and t ~= "" then cur[#cur + 1] = {ind = 4, text = t, raw = "    " .. rest, n = n, doc = true} end
       if find(raw, "^%.%.%.") then cur = nil end
     else
       cur = cur or {}
       local ind = #match(raw, "^ *")
-      if find(raw, "^ *\t") and stripcomment(raw, 0):match("%S") and not find(raw, "^ *\t%s*$") then
-        if find(sub(raw, ind + 1, ind + 1), "\t") then unsup("tabs for indentation") end end
-      local t = rtrim(stripcomment(sub(raw, ind + 1), ind))
+      local t, inside = stripcomment(sub(raw, ind + 1), ind)
+      t = rtrim(t)
       if t ~= "" then cur.content = true end
-      if find(t, "^%-\t") then unsup("a tab after '-' (write a space)") end
+      -- (what goes on with a scalar or a flow collection may begin with a tab)
+      if t ~= "" and not inside then
+        if byte(t) == 9 then unsup("tabs for indentation") end
+        if find(t, "^%-\t") then unsup("a tab after '-' (write a space)") end
+      end
       cur[#cur + 1] = {ind = ind, text = t, raw = raw, n = n, cm = rtrim(sub(raw, ind + 1)) ~= t} end
   end
   if cur and (cur.content or cur.started) then docs[#docs + 1] = cur end
@@ -390,7 +460,7 @@ function Y.parseall(src, B)
         local x = qend(raw, q, 1) if x then e = size + 1 + x end
         size = size + 1 + #raw end
       local s = concat(parts)
-      if find(sub(s, e + 1), "%S") then bad("trailing characters after a quoted scalar") end
+      if find(s, "^%s*%S", e + 1) and not find(s, "^%s+#", e + 1) then bad("trailing characters after a quoted scalar") end
       local o, k2, kept = {}, 2, {}
       while k2 < e do local ch = sub(s, k2, k2)
         if ch == "\n" then
@@ -413,6 +483,13 @@ function Y.parseall(src, B)
       i = i + 1
       return concat(o) end
 
+    -- the text after an anchor, up to a key: a node has one anchor, and an alias none (it is the other node)
+    local function oneanchor(text)
+      local c = sub(text, 1, 1)
+      if (c == "&" or c == "*") and not colon(text) then
+        bad(c == "&" and "a node takes one anchor (&name)" or "an alias (*name) takes no anchor of its own")
+      end
+    end
     -- the value written after "key:" or "- " on line i (text t), the node's own indentation ind; col: where t starts
     -- on its line (0-based), for the span mode
     function scalar(t, ind, col)
@@ -421,9 +498,13 @@ function Y.parseall(src, B)
       if c == "&" then
         local name, rest = match(t, "^&(%S+)%s*(.*)$")
         if not name then bad("an anchor needs a name: &name") end
+        oneanchor(rest)
         local v
         if rest == "" then i = i + 1 skip()
-          if lines[i] and lines[i].ind > ind then v = block(lines[i].ind) else v = B.null end
+          if lines[i] and lines[i].ind > ind then
+            oneanchor(lines[i].text)
+            v = block(lines[i].ind)
+          else v = B.null end
         else v = scalar(rest, ind, col and col + #t - #rest) end
         anchors[name] = {v, ln and ln.n}
         return v end
@@ -453,10 +534,7 @@ function Y.parseall(src, B)
       local o = {t} i = i + 1
       while lines[i] and lines[i].text ~= "" and lines[i].ind > ind do
         local tx = lines[i].text
-        if find(tx, "^%- ") or byte(tx, #tx) == 58 then break end
-        -- a line that is a key (no '#' before its first ": ") ends the scalar
-        local q = colon(tx, 2)
-        if q and q < #tx and not find(sub(tx, 1, 1), "[\"'%[{#]") and not find(sub(tx, 2, q), "#", 1, true) then break end
+        if not continues(tx) then break end
         o[#o + 1] = tx i = i + 1 end
       local v = concat(o, " ") if colon(v) then i = i - 1 bad("mapping values are not allowed in this context") end
       curln = ln and ln.n local r = resolve(v, B) curln = nil
@@ -534,7 +612,9 @@ function Y.parseall(src, B)
           local v
           if rest == "" then i = i + 1 skip()
             local nx = lines[i]
-            if nx and (nx.ind > my or (nx.ind == my and (nx.text == "-" or find(nx.text, "^%- ")))) then v = block(nx.ind)
+            if nx and (nx.ind > my or (nx.ind == my and (nx.text == "-" or find(nx.text, "^%- ")))) then
+              if anchor then oneanchor(nx.text) end
+              v = block(nx.ind)
             else v = B.null
               -- span mode: an empty value is edited by inserting after the ':'
               if span and not anchor and not x.doc then local at = offs[x.n] + x.ind + #x.text v = span(v, at, at - 1, "empty") end end

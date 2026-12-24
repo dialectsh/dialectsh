@@ -72,4 +72,14 @@ c bash shadow-bracket 'fn~1/0' '[() { echo fn; }; [ 1 -lt 2 ]; enable -n test; t
 c bash for-var 'c/0' 'for x in a b c; do :; done; echo $x'
 c bash for-redirect 'a~b/0' 'for x in a b; do echo $x >&2; done 2>&1'
 c bash debug-trap 'D:for x in 1~D:f~D:trap - DEBUG/0' 'f() { :; }; trap '\''echo D:$BASH_COMMAND'\'' DEBUG; for x in 1; do f; done; trap - DEBUG'
+# for over a brace range: as many words as a 64-bit number can hold (bash has no memory for them; here each is made when
+# its turn comes), and the smallest number as a bound. These gave no word, and one float
+for s in bash zsh; do
+  c $s brace-range-largest '2~9223372036854775807~x0/0' 'for i in {0..9223372036854775807}; do [ "$i" = 2 ] && break; done
+    echo "$i"; for i in {9223372036854775807..0}; do break; done; echo "$i"
+    for i in x{0..9223372036854775807..1}; do break; done; echo "$i"'
+  c $s brace-range-smallest '-9223372036854775807~-9223372036854775790 19~x-9223372036854775808/0' 'n=0
+    for i in {-9223372036854775808..-9223372036854775790}; do n=$((n+1)); [ "$n" = 2 ] && echo "$i"; done; echo "$i $n"
+    for i in x{-9223372036854775770..-9223372036854775808..2}; do :; done; echo "$i"'
+done
 exit $bad

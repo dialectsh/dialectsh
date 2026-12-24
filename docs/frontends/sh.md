@@ -266,7 +266,8 @@ Several differences remain relevant when interpreting its results.
 - `set -v` does not print input lines as they are read: `dialectsh-sh -c 'set -v; echo y'` prints only `y`.
 - The utilities come from toybox, not GNU. They follow POSIX and accept most GNU options, but their output differs
   in places. For example, `ls -lh` and `du -h` round sizes down where GNU rounds up, and `ps aux` works only in the Bash
-  frontend (use `ps -ef`). Bundled `sort` compares text
+  frontend (use `ps -ef`). `fmt` fills each line as far as the width allows, where GNU's weighs the line breaks of a
+  whole paragraph, so lines can break at other words, and `-g` has no effect. Bundled `sort` compares text
   keys and breaks ties in byte order, even in a UTF-8 locale. With `-g` it reads numbers using the decimal
   point of `LC_NUMERIC`, and with `-M` it reads abbreviated month names in `LC_TIME` (`LC_ALL` overrides both).
   In UTF-8, `-t` takes one character and the default field separator includes Unicode blanks.

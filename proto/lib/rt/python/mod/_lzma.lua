@@ -176,17 +176,23 @@ function M.init(P,G)
   G.decompress = P.native(function(a,k)
     local opts = H.bind(a,k,{"data","format","memlimit","filters"})
     local data,out = P.buffer(opts.data),{}
+    local raw = opts.format ~= nil and P.index(opts.format) == G.FORMAT_RAW
+    local short = "Compressed data ended before the end-of-stream marker was reached"
     repeat
       local obj = reader(opts)
       local ok,result = pcall(read,obj,data,-1)
       if not ok then
-        if #out > 0 and P.matches(result,G.LZMAError) then break end
+        -- (a stream without a header cannot be told from other bytes)
+        if raw and #out > 0 and P.is_exception(result) and P.matches(result,G.LZMAError) then break end
         error(result,0)
       end
-      if not obj.attrs.eof then invalid("Compressed data ended before the end-of-stream marker was reached") end
+      if not obj.attrs.eof then invalid(short) end
       out[#out+1] = result
+      local wrong
       data = obj.attrs.unused_data.raw
-    until data == ""
+      if data ~= "" and not raw then data,wrong = xz.following(data,function() return "" end) end
+      if wrong then invalid(short) end
+    until not data or data == ""
     return P.bytes(table.concat(out))
   end)
 end

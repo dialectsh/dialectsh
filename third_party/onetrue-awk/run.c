@@ -2185,15 +2185,20 @@ static char *appu_strftime(const char *fmt, time_t t, int utc)
 static Awkfloat appu_mktime(const char *spec, int utc)
 {
 	struct tm tm;
-	int y, mo, d, h, mi, s, dst = -1, c, pushed;
+	long long v[7];	/* dialectsh: %d of a number that is no int was undefined; gawk gives -1 */
+	int c, i, pushed;
 	time_t t;
 
-	c = sscanf(spec, "%d %d %d %d %d %d %d", &y, &mo, &d, &h, &mi, &s, &dst);
+	v[6] = -1;
+	c = sscanf(spec, "%lld %lld %lld %lld %lld %lld %lld", v, v+1, v+2, v+3, v+4, v+5, v+6);
 	if (c < 6)
 		return -1;
+	for (i = 0; i < 7; i++)
+		if (v[i] < (i < 2 ? INT_MIN + 1900LL : INT_MIN) || v[i] > INT_MAX)
+			return -1;
 	memset(&tm, 0, sizeof(tm));
-	tm.tm_year = y - 1900; tm.tm_mon = mo - 1; tm.tm_mday = d;
-	tm.tm_hour = h; tm.tm_min = mi; tm.tm_sec = s; tm.tm_isdst = dst;
+	tm.tm_year = v[0] - 1900; tm.tm_mon = v[1] - 1; tm.tm_mday = v[2];
+	tm.tm_hour = v[3]; tm.tm_min = v[4]; tm.tm_sec = v[5]; tm.tm_isdst = v[6];
 	if (utc)
 		t = timegm(&tm);
 	else {

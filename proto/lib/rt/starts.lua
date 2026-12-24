@@ -8,68 +8,50 @@
 -- choice, as tar -z and file -z do: it is the system's, lib/rt/hostenv.lua.) t/policy-wrappers.sh compares this list
 -- with its table and with the sources. MIT
 local R = R
-
--- a variable the program would see: assigned before the command, or the shell's. Empty is unset
-local function var(S, assigns, name)
-  for i = assigns and #assigns or 0, 1, -1 do
-    if assigns[i][1] == name then return assigns[i][2] ~= "" and assigns[i][2] or nil end
-  end
-  local v = R.get(S, name)
-  return v ~= "" and v or nil
-end
--- whether one of the options is among t.long (names) or t.short (letters), as getopt_long reads them: any start of a long
--- name counts, unless it is the whole name of another option (t.whole); t.value: the letters that take a value, which
--- is the rest of the word or the next one, "--" too. t.first: the first word needs no "-" (tar cf)
-local function option(a, t)
-  local open = false -- the word before may take this one as its value
-  for i = 2, #a do
-    local x = a[i]
-    if x == "--" then
-      if not open then return false end
-      open = false
-    elseif x:sub(1, 2) == "--" then
-      local name = x:match("^%-%-([^=]*)")
-      if not (" " .. (t.whole or "") .. " "):find(" " .. name .. " ", 1, true) then
-        for l in t.long:gmatch("%S+") do
-          if l:sub(1, #name) == name then return true end
-        end
-      end
-      open = not x:find("=", 1, true)
-    elseif x:match("^%-.") or t.first and i == 2 then
-      open = false
-      for l in x:gsub("^%-", ""):gmatch(".") do
-        if (t.short or ""):find(l, 1, true) then return true end
-        if (t.value or ""):find(l, 1, true) then
-          open = x:sub(1, 1) ~= "-" or x:sub(-1) == l
-          if x:sub(1, 1) == "-" then break end
-        end
-      end
-    else
-      open = false
-    end
-  end
-  return false
-end
--- the words of an options variable; one with quotes is not read
-local function words(text)
-  if text:find("[\"'\\]") then return nil end
-  local a = {""}
-  for w in text:gmatch("%S+") do a[#a + 1] = w end
-  return a
-end
+local C = R.need("calloptions")
+local var, option, words = C.var, C.option, C.words
+-- --force-local, for certain: a word that only looks like it may be the value of the option before it
+-- (tar --exclude --force-local). Every option of GNU tar 1.35 and cpio 2.15 (--help; the other tars have no
+-- --force-local) but those that start something, which are in TAR below
+local TARLOCAL = {
+  long = "force-local", value = "bCfFgHIKLNTVX", maybe = "", first = true, noshort = "AaBcdGhijJklmnOopPrRsStuUvwWxzZ",
+  nolong = "absolute-names acls anchored append atime-preserve auto-compress backup block-number bzip2 catenate "
+    .. "check-device check-links checkpoint clamp-mtime compare compress concatenate confirmation create "
+    .. "delay-directory-restore delete dereference diff exclude-backups exclude-caches exclude-caches-all "
+    .. "exclude-caches-under exclude-vcs exclude-vcs-ignores extract full-time get gunzip gzip hard-dereference help "
+    .. "ignore-case ignore-command-error ignore-failed-read ignore-zeros incremental interactive "
+    .. "keep-directory-symlink keep-newer-files keep-old-files list lzip lzma lzop no-acls no-anchored "
+    .. "no-auto-compress no-check-device no-delay-directory-restore no-ignore-case no-ignore-command-error no-null "
+    .. "no-overwrite-dir no-recursion no-same-owner no-same-permissions no-seek no-selinux no-unquote "
+    .. "no-verbatim-files-from no-wildcards no-wildcards-match-slash no-xattrs null numeric-owner occurrence "
+    .. "old-archive one-file-system one-top-level overwrite overwrite-dir portability posix preserve-order "
+    .. "preserve-permissions read-full-records recursion recursive-unlink remove-files restrict same-order "
+    .. "same-owner same-permissions seek selinux show-defaults show-omitted-dirs show-snapshot-field-ranges "
+    .. "show-stored-names show-transformed-names skip-old-files sparse test-label to-stdout totals touch uncompress "
+    .. "ungzip unlink-first unquote update usage utc verbatim-files-from verbose verify version wildcards "
+    .. "wildcards-match-slash xattrs xz zstd",
+  longvalue = "add-file after-date blocking-factor directory exclude exclude-from exclude-ignore exclude-ignore-recursive "
+    .. "exclude-tag exclude-tag-all exclude-tag-under file files-from format group group-map hole-detection "
+    .. "index-file label level listed-incremental mode mtime newer newer-mtime no-quote-chars owner owner-map "
+    .. "pax-option quote-chars quoting-style record-size sort sparse-version starting-file strip-components suffix "
+    .. "tape-length transform volno-file warning xattrs-exclude xattrs-include xform"
+}
+local CPIOLOCAL = {
+  long = "force-local", value = C.CPIO.value, noshort = C.CPIO.noshort .. "f",
+  nolong = C.CPIO.nolong .. " nonmatching", longvalue = C.CPIO.longvalue
+}
 -- an archive HOST:FILE, which tar and cpio reach through rsh or ssh: a word with a colon before any slash. One that
 -- begins with "-" is an archive when the option before it may take a value; the value of another option (--mtime=12:00)
--- is none
-local function remote(a)
-  for i = 2, #a do
+-- is none. t: the program's --force-local, before which such a word counts
+local function remote(a, t)
+  local sure = C.surely(a, t)
+  -- (tar cbf 20 -h:x: the values of the first word's letters)
+  local bare = t.first and a[2] and a[2]:match("^[^-]") and 2 + C.values(a[2], t.value .. t.maybe) or 0
+  for i = 2, sure or #a do
     local x, before = a[i], a[i - 1]
     if x:match("^[^/]*:") then
       if x:sub(1, 1) ~= "-" or x:match("^%-%-[fF][^=]*=") or x:match("^%-%w*[fFIO]") then return true end
-      if before:match("^%-%-[fF][^=]*$") or before:match("^%-%w*[fFIO]$") or i == 3 and before:match("^%w*f") then
-        return true
-      end
-    elseif x:match("^%-%-force%-l") then
-      return false
+      if before:match("^%-%-[fF][^=]*$") or before:match("^%-%w*[fFIO]$") or i > 2 and i <= bare then return true end
     end
   end
   return false
@@ -78,7 +60,7 @@ end
 local TAR = {
   long = "use-compress-program to-command checkpoint-action rsh-command rmt-command info-script new-volume-script "
     .. "multi-volume",
-  short = "IFM", value = "bCfgHKLNTVX", whole = "checkpoint", first = true
+  short = "IFM", value = "bCfgKNTVX", maybe = "HL", whole = "checkpoint", first = true
 }
 local RG = {long = "pre hostname-bin", value = "ABCEMTdefgjmrt"}
 local function only(t) return function(_, a) return option(a, t) end end
@@ -100,11 +82,16 @@ local M = {
     local more = var(S, assigns, "TAR_OPTIONS")
     more = not more and {""} or words(more)
     local tape = var(S, assigns, "TAPE")
-    return not more or option(a, TAR) or option(more, TAR) or remote(a) or remote(more) or remote({"", "-f", tape})
+    if not more or remote({"", "-f", tape}, TARLOCAL) then return true end
+    for _, call in ipairs({a, more, C.joined(more, a)}) do
+      if option(call, TAR) or remote(call, TARLOCAL) then return true end
+    end
+    return false
   end,
-  cpio = function(_, a) return option(a, {long = "rsh-command", value = "CDEFHIMOR"}) or remote(a) end,
+  cpio = function(_, a) return option(a, {long = "rsh-command", value = C.CPIO.value}) or remote(a, CPIOLOCAL) end,
   rg = function(S, a, assigns) return var(S, assigns, "RIPGREP_CONFIG_PATH") ~= nil or option(a, RG) end,
-  -- -T runs unzip, or what -TT names; a letter of -abc or of a value that may be one counts
+  -- -T runs unzip, or what -TT names; a letter of -abc or of a value that may be one counts. (No list of its options
+  -- with a value, which are many and have names of two letters: a "--" may be one)
   zip = function(S, a, assigns)
     local function tests(l)
       if not l then return true end

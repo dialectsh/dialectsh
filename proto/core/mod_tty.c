@@ -7,6 +7,7 @@
 #include <errno.h>
 #include "lua.h"
 #include "lauxlib.h"
+#include "modio.h"
 static struct termios saved;
 static int have, israw, ttyfd; // one terminal per process; main strand only
 static void back(void) {
@@ -16,7 +17,7 @@ static void back(void) {
   }
 }
 static int l_raw(lua_State *L) { // raw(fd): remembers the user's modes, then raw
-  int fd = (int)luaL_checkinteger(L, 1);
+  int fd = vp_ckfd(L, 1);
   struct termios t;
   if (tcgetattr(fd, &t)) {
     lua_pushnil(L);
@@ -52,7 +53,7 @@ static int l_cooked(lua_State *L) {
 }
 static int l_size(lua_State *L) {
   struct winsize w;
-  if (ioctl((int)luaL_checkinteger(L, 1), TIOCGWINSZ, &w) || !w.ws_col) {
+  if (ioctl(vp_ckfd(L, 1), TIOCGWINSZ, &w) || !w.ws_col) {
     lua_pushinteger(L, 80);
     lua_pushinteger(L, 24);
     return 2;
@@ -63,7 +64,7 @@ static int l_size(lua_State *L) {
 }
 // Recover line input without undoing changes made in canonical mode.
 static int l_sane(lua_State *L) {
-  int fd = (int)luaL_checkinteger(L, 1);
+  int fd = vp_ckfd(L, 1);
   struct termios t;
   if (!tcgetattr(fd, &t)) {
     // Bash also calls sane before the first raw call. Leave the incoming ECHO bit alone then.
@@ -85,7 +86,7 @@ static int l_sane(lua_State *L) {
 // -s (no echo) and -n/-N/-d (characters as they are typed); signals and output processing stay as they are.
 // flush: input typed ahead and not yet read is discarded as the modes change (TCSAFLUSH), for a secret at the prompt
 static int l_readmode(lua_State *L) {
-  int fd = (int)luaL_checkinteger(L, 1);
+  int fd = vp_ckfd(L, 1);
   struct termios t;
   if (tcgetattr(fd, &t))
     return 0;
@@ -104,7 +105,7 @@ static int l_readmode(lua_State *L) {
   return 1;
 }
 static int l_setmode(lua_State *L) {
-  int fd = (int)luaL_checkinteger(L, 1);
+  int fd = vp_ckfd(L, 1);
   size_t n;
   const char *s = luaL_checklstring(L, 2, &n);
   struct termios t;

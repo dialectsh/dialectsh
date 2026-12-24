@@ -16,6 +16,11 @@
 #define strdup vp_strdup
 #define getenv vp_getenv
 #define fopen vp_fopen
+// a descriptor by number: never one of the runtime's own (core/vp_fds.c)
+int vp_dup(int fd), vp_dup2(int fd, int to), vp_closefd(int fd);
+#define dup vp_dup
+#define dup2 vp_dup2
+#define close vp_closefd
 #define popen vp_popen
 #define pclose vp_pclose
 #define system vp_system

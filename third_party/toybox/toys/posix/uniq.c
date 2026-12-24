@@ -58,14 +58,21 @@ static char *uniq_chars(char *s, char *end, long n)
   return s;
 }
 
+static int uniq_blank(char c)
+{
+  return c == ' ' || c == '\t' || c == '\n';
+}
+
 static char *skip(char *str, char *end)
 {
   long nchars = TT.s, nfields = TT.f;
 
   // Skip fields first
+  // (dialectsh: fields are set apart by blanks, and with -z by newlines, as in
+  // GNU uniq: a CR is part of its field)
   while (str<end && nfields--) {
-    while (str<end && isspace(*str)) str++;
-    while (str<end && !isspace(*str)) str++;
+    while (str<end && uniq_blank(*str)) str++;
+    while (str<end && !uniq_blank(*str)) str++;
   }
   // Skip chars
   return uniq_chars(str, end, nchars);

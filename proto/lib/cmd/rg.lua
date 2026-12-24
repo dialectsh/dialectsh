@@ -166,7 +166,9 @@ local function glob2re(g,anch)
 -- one pattern line -> entry or nil
 local function mkentry(line,ci)
   line=line:gsub("\r$","") if line=="" or line:sub(1,1)=="#" then return nil end
-  line=line:gsub("(\\?) +$",function(b) return b=="\\" and " " or "" end) if line=="" then return nil end
+  -- (without the blanks at its end; one after a "\" stays, without the "\")
+  if line:sub(-1)==" " then line=line:match("^.*[^ ]") or "" if line:sub(-1)=="\\" then line=line:sub(1,-2).." " end end
+  if line=="" then return nil end
   local e={} if line:sub(1,1)=="!" then e.neg=true line=line:sub(2) elseif line:sub(1,2)=="\\!" or line:sub(1,2)=="\\#" then line=line:sub(2) end
   if line:sub(-1)=="/" then e.dir=true line=line:sub(1,-2) end
   if line=="" then return nil end
@@ -402,6 +404,15 @@ function M.run(S,a)
     local function warn(m) haserr=true if not o.nomsg then say(m) end end
     local W=walker(o,T,warn)
     local re
+    -- the matcher of a long LINE and the flags of its find: with valid UTF-8 one that does not check the rest of the
+    -- line again for every match in it ("u" always does, as it takes invalid UTF-8 too). Not for a pattern with \C, whose
+    -- match may end inside a character
+    local pattern,flags,strict
+    local function matcher(line)
+      if #line<4096 or re:anybyte() or not utf8.len(line) then return re,"" end
+      strict=strict or pcre.compile(pattern,(flags:gsub("u","U")))
+      return strict,"V"
+    end
     if o.pfiles and #pats==0 and not o.files then return 1 end -- an empty pattern file matches nothing
     if not o.files then
       local lit=o.F and not o.P local fl="u" local plist={table.unpack(pats)} if #plist==0 then plist={""} end
@@ -414,6 +425,7 @@ function M.run(S,a)
         src=#parts==1 and parts[1] or ("(?:"..table.concat(parts,")|(?:")..")")
         if o.w then src="(?<!\\w)(?:"..src..")(?!\\w)" end if o.x then src="^(?:"..src..")$" end end
       if ci then fl=fl.."i" end
+      pattern,flags=src,fl
       local e,off re,e,off=pcre.compile(src,fl)
       if not re then say("regex parse error:\n    "..src.."\nerror: "..tostring(e)) return 2 end
     end
@@ -452,7 +464,9 @@ function M.run(S,a)
         b[#b+1]=line b[#b+1]="\n" out(table.concat(b)) end
       local function each_match(line,fn) -- Rust find_iter rules: an empty match right after a match is skipped
         local init,lastend=1,-1
-        while init<=#line+1 do local ms,me=re:find(line,init) if not ms then break end
+        local finder,known=matcher(line)
+        while init<=#line+1 do local ms,me=finder:find(line,init,known)
+          if not ms then if me then error(me,0) end break end
           if me<ms then
             if ms~=lastend then
               fn(ms,me)

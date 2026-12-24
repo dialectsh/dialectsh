@@ -1,0 +1,9 @@
+90 True True
+PriorityQueue True [1, 2, 3]
+Empty True
+LifoQueue True [1, 2, 3]
+Empty True
+SimpleQueue True [1, 2, 3]
+Empty True
+Full
+True

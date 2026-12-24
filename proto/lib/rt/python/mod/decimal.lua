@@ -73,13 +73,16 @@ function M.init(P, G)
   local function parse(c,v)
     v=R.need("python/unicode").numeric_ascii(v)
     if not v then return invalid(c,"ConversionSyntax") end
-    local sign,text=v:lower():gsub("_",""):match("^%s*([+-]?)(.-)%s*$")
+    local sign,text=R.need("trim").both((v:lower():gsub("_",""))):match("^([+-]?)(.*)$")
     local s=sign=="-" and -1 or 1
     if text=="inf" or text=="infinity" then return inf(s) end
     local kind,payload=text:match("^(s?nan)(%d*)$")
     if kind then return make(s,trim(payload),0,kind=="nan" and "n" or "N") end
     local body,exp=text:match("^(.+)e([+-]?%d+)$")
-    local l,r=(body or text):match("^(%d*)%.?(%d*)$")
+    body=body or text
+    -- (two patterns: with "%.?" a long line of digits before another character is cut into two at every place)
+    local l,r=body:match("^(%d*)%.(%d*)$")
+    if not l then l,r=body:match("^%d+$"),"" end
     if not l or l..r=="" then return invalid(c,"ConversionSyntax") end
     local power=math.tointeger(exp or 0)
     if not power or power<G.MIN_ETINY or power>G.MAX_EMAX+#r then return invalid(c) end

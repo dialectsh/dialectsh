@@ -103,9 +103,11 @@ $CC $CF -w -funsigned-char -fno-strict-aliasing -include tbshim.h -Icore -I$RXI 
 $HL core/mklstrlib.lua $LS/lstrlib.c $O/lstrlib.c
 # lvm.c: the signal poll that sets a strand's count hook only while a signal is pending (core/mklvm.lua, core/vp_poll.h)
 $HL core/mklvm.lua $LS/lvm.c $O/lvm.c
+# ldo.c: a stack that cannot grow for a call collects garbage first (core/mkldo.lua)
+$HL core/mkldo.lua $LS/ldo.c $O/ldo.c
 # io.open and io.tmpfile: close-on-exec (core/lioshim.h)
 # libm: core/crmath.h (CORE-MATH, above); lmathlib's luaopen_math is wrapped by core/mods.c's, which adds math.cbrt
-for f in $LS/l*.c; do b=${f##*/}; b=${b%.c}; X="-include core/crmath.h -DDSH_CRMATH=$CR"; case $b in lua|luac) continue;; lstrlib) f=$O/lstrlib.c;; lvm) f=$O/lvm.c X="$X -Icore";; liolib) X="$X -include core/lioshim.h";; lmathlib) X="$X -DDSH_LMATHLIB";; esac; $CC $CF -DLUA_USE_POSIX -DLUAI_MAXCCALLS=4000 $X -I$LS -c $f -o $O/L_$b.o || : > $O/failed & done
+for f in $LS/l*.c; do b=${f##*/}; b=${b%.c}; X="-include core/crmath.h -DDSH_CRMATH=$CR"; case $b in lua|luac) continue;; lstrlib) f=$O/lstrlib.c;; ldo) f=$O/ldo.c;; lvm) f=$O/lvm.c X="$X -Icore";; liolib|lauxlib) X="$X -include core/lioshim.h";; lmathlib) X="$X -DDSH_LMATHLIB";; esac; $CC $CF -DLUA_USE_POSIX -DLUAI_MAXCCALLS=4000 $X -I$LS -c $f -o $O/L_$b.o || : > $O/failed & done
 # VPF: the flags of the shell's own core objects; written to $O/vp.flags, from which t/fuzz/run.sh compiles core/vp.c again
 VPF="$CF -DDSH_RELEASE=$REL -DDSH_TESTAPPLETS=${DSH_TESTAPPLETS:-0} -DDSH_CHILD=${DSH_CHILD:-1} -DDSH_EMBED=${DSH_EMBED:-1} -Wall -Wextra -Wno-misleading-indentation -Icore -I$RXI -I$LS -I$T/zlib-1.3.1 -I$T/zstd-1.5.7/lib"
 # DSH_WCTAB=1: iswalpha, towupper and the rest of <wctype.h>, and wcwidth, from our own Unicode tables (core/wctab.c), for a C library

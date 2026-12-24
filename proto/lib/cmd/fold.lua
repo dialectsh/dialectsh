@@ -31,7 +31,9 @@ local function parse(a)
       i = i + 1
       if not a[i] then usage("option '--width' requires an argument") end
       o.w = width(a[i])
-    elseif x:match("^%-%-") then usage("unrecognized option '" .. x .. "'")
+    elseif x:match("^%-%-") then
+      R.need("hints_util").refuse("fold", x)
+      usage("unrecognized option '" .. x .. "'")
     elseif x:match("^%-%d+$") then o.w = width(x:sub(2))
     elseif x:match("^%-.") then
       local k = 2
@@ -48,7 +50,10 @@ local function parse(a)
           end
           o.w = width(v)
           break
-        else usage("invalid option -- '" .. c .. "'") end
+        else
+          R.need("hints_util").refuse("fold", "-" .. c)
+          usage("invalid option -- '" .. c .. "'")
+        end
         k = k + 1
       end
     else files[#files + 1] = x end

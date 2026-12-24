@@ -74,10 +74,27 @@ local function listing()
   table.sort(sorted)
   return table.concat(sorted,"\n").."\n"
 end
+-- S without the bytes that are not UTF-8, for -c -> the rest, were there any, does S end within a character
+local function valid(s)
+  local kept,at={},1
+  while true do
+    local n,bad=utf8.len(s,at)
+    if n then break end
+    kept[#kept+1]=s:sub(at,bad-1)
+    at=bad+1
+    local rest=#s-bad<3 and s:sub(bad) or ""
+    if rest:find("^[\194-\223]$") or rest:find("^[\224-\239][\128-\191]?$")
+        or rest:find("^[\240-\244][\128-\191]?[\128-\191]?$") then
+      return table.concat(kept),true,true
+    end
+  end
+  kept[#kept+1]=s:sub(at)
+  return table.concat(kept),#kept>1,false
+end
 local function run(S,a)
   if a[2]=="--version" then vp.write(1,"iconv (dialectsh) "..R.VERSION.."\n") return 0 end
-  local av,files={"iconv"},{}
-  local from,to,out,stop
+  local av,files={"iconv","--dropped-status"},{}
+  local from,to,out,stop,omit
   local i=2
   while i<=#a do
     local x=a[i]
@@ -96,7 +113,10 @@ local function run(S,a)
           av[#av+1]=v
           if k=="f" then from=v else to=v end
         end
-      else av[#av+1]=x end
+      else
+        av[#av+1]=x
+        omit=omit or x:find("^%-s*c")
+      end
     end
     i=i+1
   end
@@ -111,51 +131,35 @@ local function run(S,a)
   if (loc=="C" or loc=="POSIX") and (from or ""):upper():match("^UTF%-?8$")
       and (dest=="ASCII//TRANSLIT" or dest=="USASCII//TRANSLIT") then
     if #files==0 then files[1]="-" end
-    local chunks={}
+    local chunks,st,cut={},0,false
     for _,p in ipairs(files) do
-      local s=iohelp.input(p)
-      if not utf8.len(s) then iohelp.fail("iconv: illegal input sequence") end
+      local s,dropped=iohelp.input(p),false
+      if omit then s,dropped,cut=valid(s)
+      elseif not utf8.len(s) then iohelp.fail("iconv: illegal input sequence") end
+      if dropped then st=1 end
       chunks[#chunks+1]=s:gsub("[\194-\244][\128-\191]+",function(c)
         return ({["ß"]="ss",["€"]="EUR"})[c] or "?"
       end)
+      if cut then break end
     end
     local s=table.concat(chunks)
+    if cut then
+      if not out then vp.write(1,s) end
+      iohelp.fail("iconv: incomplete character or shift sequence at end of buffer")
+    end
     if out then
       local ok,e=iohelp.write(out,s)
       if not ok then iohelp.fail("iconv: "..out..": "..tostring(e)) end
-      return 0
+      return st
     end
-    return vp.write(1,s) and 0 or 1
+    return vp.write(1,s) and st or 1
   end
-  local omit=false
-  for _,v in ipairs(av) do if v=="-c" then omit=true end end
-  if omit and (from or ""):upper()=="WCHAR_T" then
-    if #files==0 then files[1]="-" end
-    local chunks={}
-    for _,path in ipairs(files) do
-      local data=iohelp.input(path)
-      for pos=1,#data-3,4 do
-        local cp=string.unpack("I4",data,pos)
-        if cp<=0x10ffff and not (cp>=0xd800 and cp<=0xdfff) then chunks[#chunks+1]=utf8.char(cp) end
-      end
-      if #data%4~=0 then iohelp.fail("iconv: incomplete character") end
-    end
-    local fd=R.opentmp(S,R.get(S,"TMPDIR") or "/tmp",true)
-    if not fd then return 1 end
-    vp.write(fd,table.concat(chunks))
-    vp.seek(fd,0)
-    local saved=vp.save(0)
-    vp.dup2(fd,0)
-    local args={"iconv","-f","UTF-8","-t",to or charset}
-    if out then args[#args+1]="-o" args[#args+1]=out end
-    local ok,st=pcall(run,S,args)
-    vp.dup2(saved,0)
-    vp.close(saved)
-    vp.close(fd)
-    if not ok then error(st,0) end
-    return st
+  -- (the applet's status when -c dropped characters and nothing else failed)
+  local DROPPED=4
+  if not out then
+    local st=R.launch(S,"applet",nil,av,nil,true)
+    return st==DROPPED and 1 or st
   end
-  if not out then return R.launch(S,"applet",nil,av,nil,true) end
   -- Finish reading before opening the destination, which can alias an input.
   local tmp=R.opentmp(S,R.get(S,"TMPDIR") or "/tmp",true)
   local saved=vp.save(1)
@@ -163,7 +167,8 @@ local function run(S,a)
   local ok,st=pcall(R.launch,S,"applet",nil,av,nil,true)
   vp.dup2(saved,1)
   vp.close(saved)
-  if ok and st==0 then
+  if ok and (st==0 or st==DROPPED) then
+    if st==DROPPED then st=1 end
     local fd,e=vp.open(out,"w")
     if fd and vp.seek(tmp,0) then
       while true do

@@ -1,0 +1,32 @@
+http://h/a/b;p?q#f c http://h/a/c
+http://h/a/b;p?q#f ;x http://h/a/;x
+http://h/a/b;p?q#f ?y http://h/a/b;p?y
+http://h/a/b;p?q#f  http://h/a/b;p?q#f
+http://h/a/b;p?q#f #z http://h/a/b;p?q#z
+http://h/a/b ..;p http://h/;p
+/a//b/c d /a/b/d
+//h x/../y //h/y
+/ /x ../y /y
+;p x /x
+#f x /x
+a/b ../../c c
+a . /
+/a/b/ .. /a/
+http://h a//b http://h/a/b
+http://h/a /b//c/../d http://h/b//d
+mailto:x c c
+ftp://h/a b;type=i ftp://h/b;type=i
+x:a/b c c
+http://h/a ftp:b ftp:b
+http://h/a/ b; http://h/a/b
+/a //h2/b //h2/b
+'a#b' DefragResult(url='a', fragment='b')
+'a#' DefragResult(url='a', fragment='')
+'a;#b' DefragResult(url='a', fragment='b')
+'a;p#b' DefragResult(url='a;p', fragment='b')
+'?#b' DefragResult(url='', fragment='b')
+'//#b' DefragResult(url='', fragment='b')
+' a#b' DefragResult(url='a', fragment='b')
+'http://h#x#y' DefragResult(url='http://h', fragment='x#y')
+'a;b/c;#d' DefragResult(url='a;b/c', fragment='d')
+'a' DefragResult(url='a', fragment='')

@@ -28,7 +28,7 @@ config FIND
     -name  PATTERN   filename with wildcards   -iname      ignore case -name
     -path  PATTERN   path name with wildcards  -ipath      ignore case -path
     -lname PATTERN   link target with wildcards -ilname    ignore case -lname
-    -mount           same as -xdev
+    -mount           like -xdev, and leaves the mount point out too
     -user  UNAME     belongs to user UNAME     -nouser     user ID not known
     -group GROUP     belongs to group GROUP    -nogroup    group ID not known
     -perm  [-/]MODE  permissions (-=min /=any) -prune      ignore dir contents
@@ -333,36 +333,31 @@ static regex_t *regex_make(char *re, int icase)
   return r;
 }
 
-// Check the entire operand during the syntax pass, including the unit
-// and the range of the scaled comparison.
-static long long find_number(char *arg, char *units, long long scale)
+// Check the entire operand during the syntax pass, including the unit.
+static long long find_number(char *arg, char *units)
 {
   char *p = arg + (*arg == '+' || *arg == '-'), *end;
   long long n;
 
   if (!isdigit(*p)) error_exit("%s not [+-]N", p);
   n = xstrtol(p, &end, 10);
-  if (*end) {
-    int i = stridx(units, tolower(*end));
-
-    if (i < 0 || end[1]) error_exit("not integer: %s", p);
-    scale = (int []){86400, 3600, 60, 1}[i];
-  }
-  if (n > LLONG_MAX/scale) error_exit("number too large: %s", arg);
+  if (*end && (stridx(units, tolower(*end)) < 0 || end[1]))
+    error_exit("not integer: %s", p);
 
   return n;
 }
 
 // Return numeric value with explicit sign
-static int compare_numsign(long val, long units, char *str)
+static int compare_numsign(long long val, long units, char *str)
 {
   char sign = 0;
-  long myval;
+  long long myval;
 
   if (*str == '+' || *str == '-') sign = *(str++);
   else if (!isdigit(*str)) error_exit("%s not [+-]N", str);
   myval = atolx(str);
-  if (units && isdigit(str[strlen(str)-1])) myval *= units;
+  if (units && isdigit(str[strlen(str)-1])
+      && __builtin_mul_overflow(myval, units, &myval)) myval = LLONG_MAX;
 
   if (sign == '+') return val > myval;
   if (sign == '-') return val < myval;
@@ -392,6 +387,18 @@ static int compare_size(long long size, char *str)
   return v == n;
 }
 
+// dialectsh: the seconds from t to now; a file can have any 64-bit time, so the
+// difference is cut to what fits
+static long long find_age(time_t t)
+{
+  long long age;
+
+  if (__builtin_sub_overflow((long long)TT.now, (long long)t, &age))
+    age = t < 0 ? LLONG_MAX : LLONG_MIN;
+
+  return age;
+}
+
 // dialectsh: -ls, a line as findutils writes it: inode, 1K blocks, ls -dils
 // columns, the name with C escapes and a link's target
 static void find_ls(struct dirtree *new)
@@ -401,12 +408,12 @@ static void find_ls(struct dirtree *new)
   struct passwd *pw = bufgetpwuid(st->st_uid);
   struct group *gr = bufgetgrgid(st->st_gid);
   time_t t = st->st_mtime;
-  long long age = (long long)TT.now - t;
+  long long age = find_age(t);
   char *p;
 
   mode_to_string(st->st_mode, perm);
-  strftime(when, sizeof(when), (age > 31556952/2 || age < -3600)
-    ? "%b %e  %Y" : "%b %e %H:%M", localtime(&t));
+  strftime_secs(when, sizeof(when), (age > 31556952/2 || age < -3600)
+    ? "%b %e  %Y" : "%b %e %H:%M", t);
   u = pw ? xstrdup(pw->pw_name) : xmprintf("%u", (unsigned)st->st_uid);
   g = gr ? xstrdup(gr->gr_name) : xmprintf("%u", (unsigned)st->st_gid);
   xprintf("%9llu %6llu %s %3lu %-8s %-8s %8llu %s ",
@@ -434,21 +441,26 @@ static void find_ls(struct dirtree *new)
 // rounded up (N-1 < age <= N, +N: age > N), days rounded down
 static int compare_age(struct timespec *ts, int min, char *str)
 {
-  long long age = (TT.now-ts->tv_sec)*1000000000LL+(TT.nowns-ts->tv_nsec), n;
+  // whole seconds rounded down, and whether a fraction is left (in nanoseconds
+  // a time 292 years away did not fit)
+  long long age = find_age(ts->tv_sec), n;
+  int more = TT.nowns != ts->tv_nsec;
   char sign = 0;
 
   if (*str == '+' || *str == '-') sign = *(str++);
   if (!isdigit(*str)) error_exit("%s not [+-]N", str);
   n = atolx(str);
+  if (TT.nowns < ts->tv_nsec && age != LLONG_MIN) age--;
   if (min) {
-    long long u = 60000000000LL;
+    long long end;
 
-    if (sign == '+') return age > n*u;
-    if (sign == '-') return age < n*u;
-    return age > (n-1)*u && age <= n*u;
+    if (__builtin_mul_overflow(n, 60, &end)) end = LLONG_MAX;
+    if (sign == '-') return age < end;
+    if (sign == '+') return age > end || (age == end && more);
+    return (age < end || (age == end && !more))
+      && (age > end-60 || (age == end-60 && more));
   }
-  age = age<0 ? -((-age+86400000000000LL-1)/86400000000000LL)
-    : age/86400000000000LL;
+  age = age/86400-(age%86400 < 0);
   if (sign == '+') return age > n;
   if (sign == '-') return age < n;
   return age == n;
@@ -644,8 +656,12 @@ static void find_printf(struct dirtree *new, char *fmt, enum find_status *status
         char frac[16];
 
         sprintf(frac, ".%09ld0", (long)ts->tv_nsec);
-        localtime_r(&ts->tv_sec, &tm);
-        if (!k) {
+        // a time whose year does not fit: every directive is the number of
+        // seconds, with the fraction where a date has one
+        if (!localtime_r(&ts->tv_sec, &tm))
+          sprintf(buf, "%lld%s", (long long)ts->tv_sec,
+            (!k || strchr("@+STX", k)) ? frac : "");
+        else if (!k) {
           // (dialectsh: its own length; len is the format prefix's, used below)
           int tl = strftime(tbuf, 40, "%a %b %e %H:%M:%S", &tm);
 
@@ -695,7 +711,11 @@ static int do_find(struct dirtree *new)
     }
     if (new->parent) {
       if (!dirtree_notdotdot(new)) return 0;
-      if (TT.xdev && new->st.st_dev != new->parent->st.st_dev) recurse = 0;
+      if (TT.xdev && new->st.st_dev != new->parent->st.st_dev) {
+        // dialectsh: -mount leaves out the mount point too (findutils 4.10)
+        if (TT.xdev == 2) return 0;
+        recurse = 0;
+      }
     } else TT.start = new->name;
 
     // dialectsh: -maxdepth and -mindepth hold for the whole walk wherever they
@@ -722,7 +742,8 @@ static int do_find(struct dirtree *new)
           }
         }
 
-        if (atmax) recurse = 0;
+        // (nor does -depth come back to a mount point it does not enter)
+        if (atmax || !recurse) recurse = 0;
         else if (TT.depth || lvl < TT.mindepth) {
           flush_batches(0);
 
@@ -800,12 +821,14 @@ static int do_find(struct dirtree *new)
     if (!strcmp(s, "anewer")) s = "neweram";
     else if (!strcmp(s, "cnewer")) s = "newercm";
 
-    if (!strcmp(s, "xdev") || !strcmp(s, "mount")) TT.xdev = 1;
+    if (!strcmp(s, "xdev")) {
+      if (!TT.xdev) TT.xdev = 1;
+    } else if (!strcmp(s, "mount")) TT.xdev = 2;
     // dialectsh: -daystart measures -Xtime and -Xmin from the end of today
     // (local time), as findutils
     else if (!strcmp(s, "daystart")) {
       if (!new && !TT.daystart) {
-        struct tm *tm = localtime(&TT.now);
+        struct tm *tm = xlocaltime(&TT.now);
 
         TT.now += 86400-(tm->tm_hour*3600+tm->tm_min*60+tm->tm_sec);
         TT.nowns = 0;
@@ -999,9 +1022,11 @@ static int do_find(struct dirtree *new)
       {
         if (!new && arg && !isdigit(arg[*arg == '+' || *arg == '-']))
           error_exit("invalid argument `%s' to `-%s'", arg, s);
-        if (!new && arg) find_number(arg, "dhms", s[1]=='m' ? 60000000000LL : 1);
+        // (dialectsh: compare_age and compare_numsign take any number)
+        if (!new && arg) find_number(arg, "dhms");
         if (check) {
-          time_t thyme = (int []){new->st.st_atime, new->st.st_ctime,
+          // (dialectsh: it was an array of int, too short after 2038)
+          time_t thyme = (time_t []){new->st.st_atime, new->st.st_ctime,
                                   new->st.st_mtime}[stridx("acm", *s)];
           int len = strlen(arg), uu, units = (s[1]=='m') ? 60 : 86400;
 
@@ -1009,7 +1034,7 @@ static int do_find(struct dirtree *new)
             arg = xstrdup(arg);
             arg[--len] = 0;
             units = (int []){86400, 3600, 60, 1}[uu];
-            test = compare_numsign(TT.now - thyme, units, arg);
+            test = compare_numsign(find_age(thyme), units, arg);
           } else {
             struct timespec tt = (struct timespec []){new->st.st_atim,
               new->st.st_ctim, new->st.st_mtim}[stridx("acm", *s)];
@@ -1019,23 +1044,23 @@ static int do_find(struct dirtree *new)
           if (*ss != arg) free(arg);
         }
       } else if (!strcmp(s, "uid") || !strcmp(s, "gid")) {
-        if (!new && arg) find_number(arg, "", 1);
+        if (!new && arg) find_number(arg, "");
         if (check) test = compare_numsign(*s == 'u' ? new->st.st_uid : new->st.st_gid, 0, arg);
       } else if (!strcmp(s, "size")) {
         if (!new && arg) compare_size(0, arg);
         if (check) test = compare_size(new->st.st_size, arg);
       } else if (!strcmp(s, "links")) {
-        if (!new && arg) find_number(arg, "", 1);
+        if (!new && arg) find_number(arg, "");
         if (check) test = compare_numsign(new->st.st_nlink, 0, arg);
       } else if (!strcmp(s, "inum")) {
-        if (!new && arg) find_number(arg, "", 1);
+        if (!new && arg) find_number(arg, "");
         if (check) test = compare_numsign(new->st.st_ino, 0, arg);
       } else if (!strcmp(s, "mindepth") || !strcmp(s, "maxdepth")) {
         // (dialectsh: global, see the start of the walk above; here true)
         if (!new && arg) {
           if (!isdigit(*arg))
             error_exit("Expected a positive decimal integer argument to -%s, but got '%s'", s, arg);
-          *(s[1] == 'i' ? &TT.mindepth : &TT.maxdepth) = find_number(arg, "", 1);
+          *(s[1] == 'i' ? &TT.mindepth : &TT.maxdepth) = find_number(arg, "");
         }
         if (check) test = 1;
       } else if (!strcmp(s, "user") || !strcmp(s, "group")

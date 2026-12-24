@@ -4,6 +4,7 @@ local helpers = R.need("python/mod/native-helpers")
 local checkPositional = helpers.checkPositional
 local defineDictClass = helpers.defineDictClass
 local MAX_INTERPOLATION_DEPTH = 10
+local trim = R.need("trim")
 local raiseConstructed = helpers.raiseConstructed
 local M = {}
 function M.init(P, G)
@@ -189,6 +190,12 @@ function M.init(P, G)
     local seenSections,seenOptions={},{}
     local blanks=0
     local sectionName,activeOption,indent,lineNumber=nil,nil,0,0
+    -- The lines of a value of several lines, joined once.
+    local value
+    local function finish()
+      if value then P.set(section(parser,sectionName),activeOption,table.concat(value)) end
+      value=nil
+    end
     local function parseOption(trimmedLine,original,newIndent)
       local option,valueText=split(parser,trimmedLine)
       if not option and parser.valueless then option,valueText=trimmedLine,N end
@@ -208,25 +215,32 @@ function M.init(P, G)
       lineNumber=lineNumber+1
       offset=offset+#line+1
       local original=line..(offset<=#text and "\n" or "")
-      local pre,trimmedLine=line:match("^(%s*)(.-)%s*$")
+      local pre,trimmedLine=line:match("^%s*"),trim.both(line)
       trimmedLine=uncomment(parser,trimmedLine)
       local name=trimmedLine and trimmedLine:match("^%[(.+)%]")
       if trimmedLine=="" then
-        if parser.empty_lines then blanks=blanks+1 else activeOption=nil end
+        if parser.empty_lines then blanks=blanks+1
+        else
+          finish()
+          activeOption=nil
+        end
       elseif trimmedLine then
         if activeOption and #pre>indent then
           local mapping=section(parser,sectionName)
           if P.get(mapping,activeOption)==N then
             raiseConstructed(P,H,G.MultilineContinuationError,source,lineNumber,original)
           end
-          P.set(mapping,activeOption,P.get(mapping,activeOption)..("\n"):rep(blanks+1)..trimmedLine)
+          value=value or {P.get(mapping,activeOption)}
+          value[#value+1]=("\n"):rep(blanks+1)..trimmedLine
         elseif name then
+          finish()
           if seenSections[name] and parser.strict then raiseConstructed(P,H,G.DuplicateSectionError,name,source,lineNumber) end
           if not P.lookup(parser.data,name) then add(parser,name) end
           sectionName,activeOption=name,nil
           seenSections[name]=true
           seenOptions={}
         else
+          finish()
           if not sectionName then
             if not parser.unnamed then raiseConstructed(P,H,G.MissingSectionHeaderError,source,lineNumber,original) end
             sectionName=G.UNNAMED_SECTION
@@ -237,6 +251,7 @@ function M.init(P, G)
         blanks=0
       end
     end
+    finish()
     if errors.n>0 then parsing_error(source,errors) end
     return N
   end

@@ -67,7 +67,13 @@ config DATE
 
     %F "%Y-%m-%d"   %R "%H:%M"        %T "%H:%M:%S"        %z  timezone (-0800)
     %D "%m/%d/%y"   %r "%I:%M:%S %p"  %h "%b"              %:z timezone (-08:00)
+    %k "%_H"        %l "%_I"          %P am/pm             %q  quarter (1-4)
+    %G %g year and short year of week %V
     %x locale date  %X locale time    %c locale date/time  %s  unix epoch time
+
+    After the % may come flags, - (no padding), _ (blanks), 0 (zeros), + (zeros,
+    and a + before a year over 9999), ^ (capitals), # (the other case), and a
+    width. (dialectsh: as GNU date)
 */
 
 #define FOR_date
@@ -109,7 +115,7 @@ static void parse_date(char *str, time_t *t, int isd)
     t2 = now.tv_sec+1;
     xparsedate_tz(str, t, &TT.nano, isd ? 2 : 1, TT.utz);
     xparsedate_tz(str, &t2, &n2, isd ? 2 : 1, TT.utz);
-    if (t2 == *t+1) TT.nano = now.tv_nsec;
+    if (*t != LLONG_MAX && t2 == *t+1) TT.nano = now.tv_nsec;
   }
   if (new_tz) {
     if (old_tz) setenv("TZ", old_tz, 1);
@@ -121,98 +127,221 @@ static void parse_date(char *str, time_t *t, int isd)
 // names and %c %x %X %r %p; 0 is the C locale, always for -I and parsing)
 static _Thread_local locale_t date_time;
 
-// (dialectsh: strftime of fmt into out, n bytes; a leading blank tells an
-// empty result, which GNU date prints, from one that does not fit. out has a
-// byte more than n for the blank, so the result may still be n-1 bytes)
-static void date_strftime(char *out, size_t n, char *fmt, struct tm *tm)
-{
-  char *f = xmprintf(" %s", fmt);
+// (dialectsh: the conversions of +FORMAT as GNU date has them, flags, width and
+// letters alike, whatever the C library's strftime knows: it is asked only for
+// names, for the locale's own formats and for the week-based year)
 
-  if (!vp_tbstrftime_l(out, n+1, f, tm, date_time))
-    error_exit("bad format '%s'", fmt);
-  memmove(out, out+1, strlen(out));
-  free(f);
+// One conversion: %, flags, width, colons or E or O, letter
+struct date_spec {
+  char *start, *end;     // the text of it, for one that GNU does not know
+  char flag, mod, conv;  // the last of - _ 0 +, E or O, the letter
+  int upper, swap, width, colons;
+};
+
+static void date_fill(int c, long long n)
+{
+  while (n-->0) xputc(c);
 }
 
-// (dialectsh: a year before 1000 in %Y, %C and %F has GNU date's width, as
-// 0001-01-01, not the C library's 1-01-01: fmt with those years written out,
-// or fmt itself)
-static char *date_year(char *fmt, struct tm *tm)
+// Text, padded with blanks (with zeros after the flags 0 and +)
+static void date_text(struct date_spec *sp, char *s, int len)
 {
-  long long y = tm->tm_year+1900LL;
-  char *s, *out, *o, yy[8];
+  int i;
 
-  if (y<0 || y>999 || !strpbrk(fmt, "YCF")) return fmt;
-  o = out = xmalloc(5*strlen(fmt)+1);
-  sprintf(yy, "%04lld", y);
-  for (s = fmt; *s; s++) {
-    if (*s != '%' || !s[1]) *o++ = *s;
-    else if (*++s == 'Y') o = stpcpy(o, yy);
-    else if (*s == 'C') o += sprintf(o, "%02lld", y/100);
-    else if (*s == 'F') o = stpcpy(stpcpy(o, yy), "-%m-%d");
-    else *o++ = '%', *o++ = *s;
+  if (sp->flag != '-')
+    date_fill((sp->flag=='0' || sp->flag=='+') ? '0' : ' ', sp->width-len);
+  for (i = 0; i<len; i++) xputc(sp->upper ? toupper(s[i]) : s[i]);
+}
+
+// Sign and digits, padded to the width or, without one, to min characters. year: the most a
+// year (9999) or a century or short year (99) shows without a + under that flag
+static void date_number(struct date_spec *sp, int neg, unsigned long long n,
+  int min, int pad, int year)
+{
+  char buf[32], sign = neg ? '-' : 0;
+  int len = sprintf(buf, "%llu", n), width = sp->width ? : min;
+
+  if (sp->flag) pad = sp->flag;
+  if (pad=='+' && year && !neg && (n>year || sp->width>(year>99 ? 4 : 2)))
+    sign = '+';
+  if (pad=='-') width = 0;
+  width -= len+!!sign;
+  if (pad=='_') date_fill(' ', width);
+  if (sign) xputc(sign);
+  if (pad!='_') date_fill('0', width);
+  xputsn(buf);
+}
+
+// %N: as many digits as the width says; - takes the zeros at the end away (but
+// %-N alone is %N, as GNU), and _ makes them blanks
+static void date_nano(struct date_spec *sp)
+{
+  char buf[16];
+  int digits = sp->width ? : 9, len = digits<9 ? digits : 9;
+  int flag = sp->end-sp->start==3 && !sp->width && sp->flag=='-' ? 0 : sp->flag;
+
+  sprintf(buf, "%09u", TT.nano);
+  if (flag=='_' || flag=='-')
+    while (len>1 && buf[len-1]=='0') len--;
+  xprintf("%.*s", len, buf);
+  if (flag!='-') date_fill(flag=='_' ? ' ' : '0', digits-len);
+}
+
+// %z %:z %::z %:::z (as short as it can be)
+static void date_zone(struct date_spec *sp, long off)
+{
+  long a = labs(off), h = a/3600, m = a/60%60, s = a%60;
+  char buf[64];
+  int len, width, colons = sp->colons;
+
+  if (colons==3) colons = s ? 2 : !!m;
+  if (!sp->colons) len = sprintf(buf, "%ld", h*100+m);
+  else {
+    len = sprintf(buf, "%ld", h);
+    if (colons) len += sprintf(buf+len, ":%02ld", m);
+    if (colons>1) sprintf(buf+len, ":%02ld", s);
   }
-  *o = 0;
+  len = strlen(buf)+1;
+  width = sp->width ? : sp->colons ? 3+3*colons : 5;
+  if (sp->flag=='-') width = 0;
+  if (sp->flag=='_') date_fill(' ', width-len);
+  xputc(off<0 ? '-' : '+');
+  if (sp->flag!='_') date_fill('0', width-len);
+  xputsn(buf);
+}
+
+// What strftime makes of one conversion, in out (0 bytes: nothing)
+static char *date_ask(char *out, int len, char *fmt, struct tm *tm, locale_t loc)
+{
+  if (!vp_tbstrftime_l(out, len, fmt, tm, loc)) *out = 0;
 
   return out;
 }
 
-// Print strftime plus %N and %:z escape(s). Note: modifies fmt in those cases.
+static long long date_count(char *fmt, struct tm *tm)
+{
+  char buf[64];
+
+  return atoll(date_ask(buf, sizeof(buf), fmt, tm, 0));
+}
+
+// Is E or O before this letter something GNU date knows?
+static int date_modifier(int mod, int conv)
+{
+  return !mod || (conv && !strchr(mod=='E' ? "aAbBdDeFgGhHIjklmMNSUVwW"
+    : "aAcDFxX", conv));
+}
+
+static void date_conv(struct date_spec *sp, struct tm *tm)
+{
+  long long year = tm->tm_year+1900LL, n;
+  unsigned long long y = year<0 ? -year : year;
+  char buf[1024], fmt[4] = {'%', sp->conv, 0}, c = sp->conv;
+  int hour = tm->tm_hour%12 ? : 12, i;
+
+  if (!date_modifier(sp->mod, c)) c = 0;
+
+  // The locale's own years and names (%EY, %OB) are what strftime says, and the
+  // Persian digits of %Od, which GNU date prints in all its versions; those of
+  // other locales (ja_JP, my_MM) only up to 9.7, so they are ASCII here
+  if (sp->mod && c && strchr("cCxXyYbBhdeHkIlmMSuwUVW", c)) {
+    char mod[4] = {'%', sp->mod, c, 0};
+
+    date_ask(buf, sizeof(buf), mod, tm, date_time);
+    if (sp->mod=='O' && buf[0]=='\xdb' && (buf[1]&0xf0)==0xb0)
+      return date_text(sp, buf, strlen(buf));
+    if (*buf && *buf!='%') {
+      strcpy(fmt, mod);
+      if (sp->mod=='E' && strchr("CyY", c))
+        return date_text(sp, buf, strlen(buf));
+    }
+  }
+
+  if (c=='Y') date_number(sp, year<0, y, 4, '0', 9999);
+  else if (c=='C') date_number(sp, year<0, y/100, 2, '0', 99);
+  else if (c=='y') date_number(sp, 0, y%100, 2, '0', 99);
+  else if (c=='G' || c=='g') {
+    n = date_count("%G", tm);
+    if (c=='G') date_number(sp, n<0, llabs(n), 4, '0', 9999);
+    else date_number(sp, 0, llabs(n)%100, 2, '0', 99);
+  } else if (c=='F') {
+    struct date_spec part = *sp;
+
+    // the year takes what the width leaves
+    if (!sp->flag && !sp->width) part.flag = '+', part.width = 4;
+    else part.width = sp->width>6 ? sp->width-6 : 0;
+    date_number(&part, year<0, y, 0, '0', 9999);
+    xprintf("-%02d-%02d", tm->tm_mon+1, tm->tm_mday);
+  } else if (c=='q') date_number(sp, 0, tm->tm_mon/3+1, 1, '0', 0);
+  else if (c=='m') date_number(sp, 0, tm->tm_mon+1, 2, '0', 0);
+  else if (c=='d') date_number(sp, 0, tm->tm_mday, 2, '0', 0);
+  else if (c=='e') date_number(sp, 0, tm->tm_mday, 2, '_', 0);
+  else if (c=='j') date_number(sp, 0, tm->tm_yday+1, 3, '0', 0);
+  else if (c=='H') date_number(sp, 0, tm->tm_hour, 2, '0', 0);
+  else if (c=='k') date_number(sp, 0, tm->tm_hour, 2, '_', 0);
+  else if (c=='I') date_number(sp, 0, hour, 2, '0', 0);
+  else if (c=='l') date_number(sp, 0, hour, 2, '_', 0);
+  else if (c=='M') date_number(sp, 0, tm->tm_min, 2, '0', 0);
+  else if (c=='S') date_number(sp, 0, tm->tm_sec, 2, '0', 0);
+  else if (c=='w') date_number(sp, 0, tm->tm_wday, 1, '0', 0);
+  else if (c=='u') date_number(sp, 0, tm->tm_wday ? : 7, 1, '0', 0);
+  else if (c=='U')
+    date_number(sp, 0, (tm->tm_yday+7-tm->tm_wday)/7, 2, '0', 0);
+  else if (c=='W')
+    date_number(sp, 0, (tm->tm_yday+7-(tm->tm_wday+6)%7)/7, 2, '0', 0);
+  else if (c=='V') date_number(sp, 0, date_count("%V", tm), 2, '0', 0);
+  else if (c=='s') {
+    n = date_count("%s", tm);
+    date_number(sp, n<0, llabs(n), 1, '0', 0);
+  } else if (c=='N') date_nano(sp);
+  else if (c=='z') date_zone(sp, tm->tm_gmtoff);
+  else if (c=='%' && sp->end-sp->start==2 && sp->end[-1]=='%') xputc('%');
+  else if (c && strchr("aAbBhcDnpPrRtTxXZ", c)) {
+    if (c=='D') sprintf(buf, "%02d/%02d/%02d", tm->tm_mon+1, tm->tm_mday,
+      (int)(y%100));
+    else date_ask(buf, sizeof(buf), fmt, tm, date_time);
+    // # is the other case: small letters for PM and the zone, else capitals
+    if (sp->swap && strchr("aAbBh", c)) sp->upper = 1;
+    if (c=='P' || (sp->swap && strchr("pZ", c))) {
+      sp->upper = 0;
+      for (i = 0; buf[i]; i++) buf[i] = tolower(buf[i]);
+    }
+    date_text(sp, buf, strlen(buf));
+  // Any other stays as it is written, as GNU
+  } else date_text(sp, sp->start, sp->end-sp->start);
+}
+
+// Print the date in this format, and a newline
 static void puts_time(char *fmt, struct tm *tm)
 {
-  char *s, *snap, *out, *given = fmt, *yfmt = fmt = date_year(fmt, tm);
+  char *s = fmt;
+  int i;
 
-  for (s = fmt;;s++) {
-    long n = 0;
+  while (*s) {
+    struct date_spec sp = {s};
 
-    // Find next %N/%:z or end of format string.
-    if (*(snap = s)) {
-      if (*s != '%') continue;
-      // (dialectsh: a % that ends the format is left to strftime, not read
-      // past; %0N is the default 9 digits, as GNU date)
-      if (!*++s) {
-        s--;
-        continue;
-      }
-      if (*s == 'N') n = 9;
-      else if (isdigit(*s) && s[1] == 'N') n = (*s++-'0') ?: 9;
-      else if (*s == ':' && s[1] == 'z') s++, n++;
-      // (dialectsh: %::z, hours, minutes and seconds, as GNU)
-      else if (*s == ':' && s[1] == ':' && s[2] == 'z') s += 2, n = 2;
-      // (and %:::z, as short as it can be: +05:30, +00)
-      else if (!strncmp(s, ":::z", 4)) s += 3, n = 3;
-      else continue;
+    if (*s != '%') {
+      xputc(*s++);
+      continue;
     }
-
-    // Only modify input string if needed (default format is constant string).
-    if (*s) *snap = 0;
-    // Do we have any regular work for strftime to do?
-    out = toybuf;
-    if (*fmt) {
-      date_strftime(out, sizeof(toybuf)-12, fmt, tm);
-      out += strlen(out);
+    for (s++; *s && strchr("-_0+^#", *s); s++) {
+      if (*s=='^') sp.upper = 1;
+      else if (*s=='#') sp.swap = 1;
+      else sp.flag = *s;
     }
-    // Do we have any custom formatting to append to that?
-    if (*s == 'N') {
-      sprintf(out, "%09u", TT.nano);
-      out[n] = 0;
-    } else if (*s == 'z' && n == 3) {
-      long off = tm->tm_gmtoff, a = labs(off);
-
-      out += sprintf(out, "%c%02ld", off < 0 ? '-' : '+', a/3600);
-      if (a%3600) out += sprintf(out, ":%02ld", a%3600/60);
-      if (a%60) sprintf(out, ":%02ld", a%60);
-    } else if (*s == 'z') {
-      strftime(out, 10, "%z", tm);
-      memmove(out+4, out+3, strlen(out+3)+1);
-      out[3] = ':';
-      if (n == 2) sprintf(out+6, ":%02ld", labs(tm->tm_gmtoff)%60);
-    }
-    xputsn(toybuf);
-    if (!*s || !*(fmt = s+1)) break;
+    for (; isdigit(*s); s++)
+      sp.width = sp.width>(INT_MAX-9)/10 ? INT_MAX : sp.width*10+*s-'0';
+    if (*s=='E' || *s=='O') sp.mod = *s++;
+    // (colons before anything but z are no conversion)
+    i = sp.mod ? 0 : strspn(s, ":");
+    if (i && i<4 && s[i]=='z') sp.colons = i, s += i;
+    // (a % that ends the format has no letter, and one after flags or a width
+    // begins the next conversion)
+    if ((sp.conv = *s) && (*s!='%' || s==sp.start+1)) s++;
+    sp.end = s;
+    date_conv(&sp, tm);
   }
   xputc('\n');
-  if (yfmt != given && CFG_TOYBOX_FREE) free(yfmt);
 }
 
 // (dialectsh: GNU date's argmatch: an exact name or an unambiguous prefix of
@@ -350,7 +479,7 @@ void date_main(void)
     if (settimeofday(&tv, NULL) < 0) perror_msg("cannot set date");
   }
 
-  if (!(tm = localtime(&t))) error_exit("time %lld is out of range", (long long)t);
+  tm = xlocaltime(&t);
   // (dialectsh: a named LC_TIME on glibc, GNU date's default format is the
   // locale's, _DATE_FMT; -I stays in the C locale)
   date_time = 0;

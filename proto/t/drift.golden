@@ -213,7 +213,7 @@ f     g  h  é  漢字
 Thu Jan  1 00:00:00 1970|01/01/70|00:00:00|UTC|+0000|0|1970-01| 1| 0|12|am|AM|Thu Thursday Jan January|001|00|00|4|4|19|70|01/01/70|00:00:00|00:00|12:00:00 AM|Jan|%|%E|%Q|+00:00|+00:00:00|000000000|%+|Thu Jan  1 00:00:00 1970|1| 1|0000001970|THU
 Fri Jun 12 03:22:47 2026|06/12/26|03:22:47
 1969-12-31 23:59:59
-10000-01-01 00:00:00
++10000-01-01 00:00:00
 0000-01-01 00:00:00 Sat
 /0
 == date-Ox
@@ -221,12 +221,12 @@ Fri Jun 12 03:22:47 2026|06/12/26|03:22:47
 /0
 == date-flags
 000000|       Thu|utc|  1970|+0
-10000| 10000|SAT JAN|SAT|+   0|am|       UTC|01/01/00 00  1
+10000| 10000|SAT JAN|SAT|   +0|am|       UTC|01/01/00 00  1
 000000|       Thu|%Ox|+0|  1970|JAN
   Thursday|utc|%Ox|     1
 /0
 == date-years
-10000|10000-01-01|9999
+10000|+10000-01-01|9999
 0000|0000-01-01|00|00
 0002|0002-01-01
 /0
@@ -255,7 +255,7 @@ UTC +0000
 == date-s-zone
 0|         0|0|           0|%s|EST|19
 0|0000000000|0|           0|%s|EST|19
--00000021600|-21600|%-000021600|-21600
+-00000021600|-21600|%_%10s|-21600
 67
 1414272600|1414272600
 1414272600|1414272600
@@ -353,8 +353,8 @@ date: multiple output formats specified
 date: time 67768036191676800 is out of range
 /1
 == cal
-cal: option or input not supported by the built-in cal (and no external cal found)
-cal: option or input not supported by the built-in cal (and no external cal found)
+cal: util-linux cal can do this call, the built-in cal cannot; nearest: dialectsh-python -m calendar YEAR MONTH (the weeks begin on Monday)
+cal: util-linux cal can do this call, the built-in cal cannot; nearest: dialectsh-python -m calendar YEAR MONTH (the weeks begin on Monday)
 /0
 == wc-L
 61=1 c3a9=1 e6bca2=2 c3a9=1 f09f9880=2 e2808b=0 c2ad=1 f09faba8=2 e185a0=0 efb88f=0 f09f87a6=1 =0 78=1 =0 =0 e385a4=0 d880=1 e1a08e=0 e380bf=1 f09fafb0=1 f09b8080=2 f09d85a5=1 e2808d=0 efbbbf=0 e2839d=0 cd8f=0 e18480=2 ed9eb0=0 =0 =0 =0 f0acbab0=2 =0 =0 f3a08081=0 e182a0=1 cdb8=0 
@@ -663,9 +663,9 @@ numfmt: invalid suffix in input: '1e3'
 1.0K
 1500
 numfmt: invalid suffix in input: '1e3'
-numfmt: option or input not supported by the built-in numfmt (and no external numfmt found)
+numfmt: --grouping: GNU numfmt has this option, the built-in numfmt does not; there is no replacement here
 2.001
-numfmt: option or input not supported by the built-in numfmt (and no external numfmt found)
+numfmt: --format: the built-in numfmt does not take this value; there is no replacement here
 /2
 == du-df
 1500000

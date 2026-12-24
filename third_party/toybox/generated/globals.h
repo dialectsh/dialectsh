@@ -56,7 +56,8 @@ struct free_data {
 struct rm_data {
   char *preserve_root, *interactive;
 
-  int never;
+  int never, all;
+  dev_t dev;
 };
 
 struct realpath_data {
@@ -214,6 +215,12 @@ struct cp_data {
     char *dest;
   } *links;
   struct cp_parent *parents;
+  struct cp_moved {
+    unsigned long long path;
+    off_t size;
+    struct timespec mtime;
+  } *moved;
+  long nseen, nmoved;
 };
 
 struct cat_data {
@@ -227,6 +234,8 @@ struct cpio_data {
   struct arg_list *H;
   struct arg_list *R;
   struct link_group *groups;
+  struct dirlater *dirs;
+  char *temp;
 };
 
 struct cut_data {
@@ -327,7 +336,8 @@ struct head_data {
 struct iconv_data {
   char *f, *t;
 
-  void *ic;
+  void *ic, *dec, *plain;
+  int drop;
 };
 
 struct id_data {
@@ -512,30 +522,31 @@ struct tar_data {
 
   struct double_list *incl, *excl;
   int *dirfds, ncd, current, restricted;
-  struct string_list *dirs;
+  struct dirlater *dirs;
   char *cwd, **xfsed;
-  int fd, ouid, ggid, hlc, warn, sparselen, pid, xfpipe[2], ugw;
-  struct arg_list *warned;
+  int fd, ouid, ggid, warn, sparselen, pid, xfpipe[2], ugw, datew;
   long long blocks;
   long rblocks;
   int warned_glob;
   struct arg_list *upd;
   struct tar_removal *rmd, **rmdend;
   char **dirnames;
-  int differs, outfd, names, unshown;
+  int differs, outfd, names, unshown, unfit;
   struct dev_ino archive_di;
   long long *sparse;
   time_t mtt;
 
-  // hardlinks seen so far (hlc many)
-  struct {
-    char *arg;
-    struct dev_ino di;
-  } *hlx;
+  // dialectsh: the prefixes told as removed, the hardlinks seen so far, and for
+  // --recursive-unlink the directories with something of this run in them
+  struct tar_set {
+    struct tar_seen **bucket;
+    unsigned long count, size;
+    unsigned long long seed;
+  } warned, links, ours;
 
   // Parsed information about a tar header.
   struct tar_header {
-    char *name, *link_target, *uname, *gname;
+    char *name, *link_target, *uname, *gname, *label;
     long long size, ssize, oldsparse;
     uid_t uid;
     gid_t gid;

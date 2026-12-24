@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: MIT
 -- Shared Bash and zsh arithmetic parser.
 local sub, find, match, gsub, byte = string.sub, string.find, string.match, string.gsub, string.byte
+local subscriptend = R.need("bash_lvname").close
 return function(aerr, zchar, X)
 -- where expr's top-level commas are (not inside parentheses, brackets or ? :)
 function X.acommas(expr)
@@ -16,7 +17,9 @@ end
 local OPS = {"<<=", ">>=", "**", "++", "--", "<<", ">>", "<=", ">=", "==", "!=", "&&", "||", "+=", "-=", "*=", "/=", "%=", "&=", "^=", "|=",
   "+", "-", "*", "/", "%", "<", ">", "&", "|", "^", "!", "~", "?", ":", "=", "(", ")", ",", "[", "]"}
 -- (zf, zsh: a constant with a point or an exponent is floating point, 1.5 .5 1. 1e3)
-local function alex(s, zf)
+-- (keyend, let: where the subscript of the name before the [ at i ends, or nil for the usual rules)
+-- (done: a subscript whose expansions are done; its brackets alone say where a key ends)
+local function alex(s, zf, keyend, done)
   local t, i, n = {}, 1, #s
   while i <= n do
     local c = sub(s, i, i)
@@ -32,6 +35,10 @@ local function alex(s, zf)
     elseif c == "[" and t[#t] and t[#t].k == "name" and t[#t].at + #t[#t].s == i and (function()
         -- a name's subscript: the text to the matching ], whatever it holds (an associative key: app.log)
         local d, j = 0, i + 1
+        -- (text with neither: its quotes and expansions are stepped over)
+        local e = keyend and keyend(s, t[#t].s, i)
+        if e then j = e
+        elseif not done and not find(s, "[\1\2]", i) then j = subscriptend(s, i, zf) or n + 1 end
         -- (an expansion's text, between \2 marks, is not looked into; nor single-quoted text in (( )), between \1 marks)
         while j <= n do
           local cj = sub(s, j, j)
@@ -39,7 +46,12 @@ local function alex(s, zf)
           elseif cj == "[" then d = d + 1 elseif cj == "]" then if d == 0 then break end d = d - 1 end
           j = j + 1
         end
-        if j > n then return false end
+        -- (one that does not end: the parser tells of it there, what follows is not looked at)
+        if j > n then
+          t[#t + 1] = {k = "op", s = "[", at = i}
+          i = j
+          return true
+        end
         t[#t + 1] = {k = "op", s = "[", at = i}
         t[#t + 1] = {k = "ix", s = (gsub(sub(s, i + 1, j - 1), "^\2+$", "")), at = i + 1} t[#t + 1] = {k = "op", s = "]", at = j}
         i = j + 1 return true end)() then
@@ -140,9 +152,38 @@ local ASG = {["="] = true, ["+="] = "+", ["-="] = "-", ["*="] = "*", ["/="] = "/
   ["&="] = "&", ["^="] = "^", ["|="] = "|"}
 -- Native zsh groups shifts and bitwise operators more tightly than powers.
 local ZBIN = setmetatable({["<<"] = 15, [">>"] = 15, ["&"] = 14, ["^"] = 13, ["|"] = 12}, {__index = BIN})
-local function aparse(S, expr)
+-- In let the first ] ends an associative array's subscript, whatever the key is, until an indexed array's subscript has
+-- been evaluated (v[1]+=m[a[0]]; y+m[a[0]] with y='v[1]'): from there on brackets pair up as elsewhere, bash. A plain
+-- v[1]=... evaluates its subscript after its right side. (pairs: false under array_expand_once, where that never comes)
+local function firstbracket(S, pairs)
+  local free, waiting, from = false, false, 1
+  local function assoc(name) return (S.vars[X.deref(S, name)] or {}).A end
+  return function(s, name, i)
+    local between = sub(s, from, i - 1)
+    if waiting and find(between, ",", 1, true) then free = true end
+    if pairs and not free then
+      for word in string.gmatch(between, "[%a_][%w_]*") do
+        local r = word ~= name and S.vars[X.deref(S, word)]
+        local other = r and type(r.v) == "string" and match(r.v, "([%a_][%w_]*)%[")
+        if other and not assoc(other) then free = true end
+      end
+    end
+    local e, last
+    if assoc(name) then
+      e = not free and (find(s, "]", i + 1, true) or #s + 1)
+    elseif pairs then
+      last = subscriptend(s, i)
+      if last and find(s, "^[ \t\n]*=[^=]", last + 1) then waiting = true else free = true end
+    end
+    from = (e or last or i) + 1
+    return e
+  end
+end
+local function aparse(S, expr, done)
   local precedence = S.zsh and not X.Z.opt(S, "cprecedences") and ZBIN or BIN
-  local t, bad, opnd = alex(expr, S.zsh)
+  local let = S.inlet == "let"
+  local keyend = not done and let and firstbracket(S, not S.shopt.array_expand_once)
+  local t, bad, opnd = alex(expr, S.zsh, keyend, done)
   if not t then aerr(S, expr, "arithmetic syntax error: " .. (opnd and "operand expected" or "invalid arithmetic operator"), bad) end
   local p = 1
   local function peek() return t[p] end
@@ -167,7 +208,7 @@ local function aparse(S, expr)
           if t[p].at > x.at + #x.s then aerr(S, expr, "arithmetic syntax error: invalid arithmetic operator", sub(expr, t[p].at)) end
           aerr(S, expr, "bad array subscript", sub(expr, x.at)) end
         local ix = t[p + 1].s p = p + 3
-        return {k = "var", n = x.s, ix = ix}
+        return {k = "var", n = x.s, ix = ix, done = done}
       end
       return {k = "var", n = x.s}
     end
@@ -259,7 +300,9 @@ local function aparse(S, expr)
   if #t == 0 then return {k = "num", v = 0} end
   local e = comma()
   -- (h[a][b])
-  if t[p] and t[p].s == "[" then aerr(S, expr, "arithmetic syntax error: invalid arithmetic operator", rest()) end
+  -- (a ] too many, also as what comes after a name that is out of place: bash has read one token ahead)
+  if not S.zsh and t[p] and t[p].k == "name" and t[p + 1] and t[p + 1].s == "]" then p = p + 1 end
+  if t[p] and (t[p].s == "[" or t[p].s == "]" and not S.zsh) then aerr(S, expr, "arithmetic syntax error: invalid arithmetic operator", rest()) end
   if t[p] then aerr(S, expr, "arithmetic syntax error in expression", rest()) end
   return e
 end

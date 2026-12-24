@@ -88,7 +88,7 @@ static char *calstrings(char *buf, struct tm *tm)
 void cal_main(void)
 {
   time_t now = time(0);
-  struct tm *tm = localtime(&now);
+  struct tm *tm = xlocaltime(&now);
   char *buf = toybuf;
 
   TT.now = tm;

@@ -109,14 +109,14 @@ if [ "$got" = "$want" ]; then echo "ok gate-off"; else echo "FAIL gate-off: want
 got=$(DSH_NOFALLBACK=1 DSH_FALLBACK_ALLOW=$T/empty run "$D" -c 'cal -w3 x')
 case $got in
   *"host cal"*) echo "FAIL gate-on: the host's ran: $got"; bad=1;;
-  *"cal: this call not supported by the built-in cal (DSH_NOFALLBACK"*/2) echo "ok gate-on";;
+  *"cal: util-linux cal can do this call, the built-in cal cannot"*/2) echo "ok gate-on";;
   *) echo "FAIL gate-on: want the refusal, status 2; got '$got'"; bad=1;;
 esac
 got=$(DSH_NOFALLBACK=1 DSH_FALLBACK_ALLOW=$T/allow run "$D" -c 'cal -w3 x')
 if [ "$got" = "$want" ]; then echo "ok gate-allowed"; else echo "FAIL gate-allowed: want '$want' got '$got'"; bad=1; fi
 got=$(DSH_NOFALLBACK=1 DSH_FALLBACK_ALLOW=$T/empty run "$D" -c 'sort -S 1M /dev/null')
 case $got in
-  *"sort: -S not supported by the built-in sort"*/2) echo "ok gate-names-option";;
+  *"sort: -S: GNU sort has this option, the built-in sort does not; without it: the same order, but sort chooses the memory it takes"*/2) echo "ok gate-names-option";;
   *) echo "FAIL gate-names-option: got '$got'"; bad=1;;
 esac
 lw=$(cut -f1-3 "$T/log" | tr '\t' ' ' | tr '\n' ',')

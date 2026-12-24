@@ -320,7 +320,9 @@ static int wrstop(void) {
   Vp *v = vp_cur;
   return !v->mask && (atomic_load(&v->pend) & ~atomic_load(&v->trapmask));
 }
-static int wrall(int fd, const char *s, size_t n) {
+// -> 0, or -1 with errno; *left: the bytes at the end of s that were not written
+static int wrall(int fd, const char *s, size_t n, size_t *left) {
+  *left = n;
   while (n) {
     ssize_t r = write(fd, s, n);
     if (r < 0) {
@@ -332,6 +334,7 @@ static int wrall(int fd, const char *s, size_t n) {
     }
     s += r;
     n -= r;
+    *left = n;
     if (n && wrstop()) { // it came as a part was written: nobody may be left to interrupt the write of the rest
       errno = EINTR;
       return -1;
@@ -341,15 +344,21 @@ static int wrall(int fd, const char *s, size_t n) {
 }
 int vpl_write(lua_State *L) {
   size_t n;
-  int fd = ckint(L, 1);
+  int fd = vp_ckfd(L, 1);
   const char *s = luaL_checklstring(L, 2, &n);
-  int r = wrall(fd, s, n);
+  size_t left = 0;
+  int r = wrall(fd, s, n, &left);
   if (fd == 1 || fd == 2) {
     int e = errno;
     vp_wrnote(fd, r < 0 ? e : 0);
     errno = e;
   }
-  return ok(L, r);
+  int results = ok(L, r);
+  if (r < 0) { // the bytes written before the error: a caller that a signal interrupted goes on after them
+    lua_pushinteger(L, (lua_Integer)(n - left));
+    results++;
+  }
+  return results;
 }
 ssize_t vp_write(int f, const void *b, size_t n) {
   for (;;) {

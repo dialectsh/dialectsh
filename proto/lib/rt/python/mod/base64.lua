@@ -146,7 +146,7 @@ function M.init(P, G)
         s=s:gsub(".",{["0"]="O",["1"]=one})
       end
       if P.truth(v[2] or false) then s=s:upper() end
-      local data=s:gsub("=+$","")
+      local data=s:match("^(.*[^=])") or ""
       if not tostring(#s-#data):match("^[01346]$") then C.fail("Incorrect padding") end
       return C.decode(data,alphabet,5,true)
     end)

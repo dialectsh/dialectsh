@@ -20,7 +20,7 @@ check() {
   else
     echo "BAD $name (status $rc)"
     cat "$T/out" "$T/err"
-    exit 1
+    : >"$T/bad" # (the suite goes on: all that fails on a system shows in one run)
   fi
 }
 
@@ -54,6 +54,14 @@ True" "" --dialect python "$P/smoke/archive_arguments.py"
   # not in mod/: CPython shares a database in WAL mode, dialectsh takes it for itself
   check sqlite-wal 0 "$(cat "$P/smoke/sqlite_wal.out")" "" --dialect python "$P/smoke/sqlite_wal.py"
   check sqlite-wal-own 0 "$(cat "$P/smoke/sqlite_wal_own.out")" "" --dialect python "$P/smoke/sqlite_wal_own.py"
+  # not in mod/: CPython ignores a damaged stream after another one, and its data is lost
+  check streams-damaged-later 0 "$(cat "$P/smoke/streams_damaged_later.out")" "" --dialect python "$P/smoke/streams_damaged_later.py"
+  # not in mod/: CPython refuses a whole archive without members when it has a global header, as git archive writes one
+  check tar-global-only 0 '[]' "" --dialect python -c 'import io, tarfile
+out = io.BytesIO()
+with tarfile.open(fileobj=out, mode="w", pax_headers={"comment": "0123"}):
+    pass
+print(tarfile.open(fileobj=io.BytesIO(out.getvalue())).getnames())'
   # not in mod/: CPython goes on with a closed connection, and takes a collation that fails for "equal"
   check sqlite-closed 0 "$(cat "$P/smoke/sqlite_closed.out")" "" --dialect python "$P/smoke/sqlite_closed.py"
   check sqlite-collation-error 0 "$(cat "$P/smoke/sqlite_collation_error.out")" "" --dialect python "$P/smoke/sqlite_collation_error.py"
@@ -77,6 +85,11 @@ True" "" --dialect python "$P/smoke/archive_arguments.py"
 # Run as a real script. The differential exec wrapper retains its globals.
 check generator-shutdown 0 "$(cat "$P/smoke/generator_shutdown.out")" "" --dialect python "$P/smoke/generator_shutdown.py"
 check native-import 0 True "" --dialect python "$P/edge/native_import.py"
+# not in mod/: CPython now and then cuts a line in two
+check threads-lines 0 "True
+True" "" --dialect python "$P/smoke/threads_lines.py"
+check print-lines 0 "$(cat "$P/smoke/print_lines.out")" "" --dialect python "$P/smoke/print_lines.py"
+check exit-writes 0 "$(cat "$P/smoke/exit_writes.out")" "" --dialect python "$P/smoke/exit_writes.py"
 # Prompts go to stderr. Keep their spaces when checking the exact sequence.
 printf 'x = 40\ndef add(y):\n    return (x +\n            y)\n\nadd(2)\nNone\n"hi"\n' |
   check repl 0 "42
@@ -116,7 +129,8 @@ for f in "$P"/mod/*.py; do
   base=${f##*/}
   if [ "${DSH_SKIP_SOCKETS:-0}" = 1 ]; then
     case $base in
-      http_loopback.py|logging_handlers_net.py|socket_dgram.py|socket_listen.py|socket_wake.py|socketserver_*.py)
+      http_loopback.py|logging_handlers_net.py|signal_restart.py|socket_connect.py|socket_dgram.py|socket_listen.py|\
+      socket_wake.py|socketserver_*.py|threads_http.py|threads_signals.py|threads_sockets.py|threads_timeouts.py)
         echo "skip mod-${base%.py}: sockets unavailable"; continue;;
     esac
   fi
@@ -549,7 +563,7 @@ Mo Tu We Th Fr Sa Su
 22 23 24 25 26 27 28' '' --dialect python -m calendar 2021 2
 check module-uuid 0 4f3f2898-69e3-5a0d-820a-c4e87987dbce '' --dialect python -m uuid -u uuid5 -n @dns -N a
 for m in random http.server asyncio http xml.etree.ElementTree; do
-  check "module-refused-$m" 1 '' "dialectsh-python: -m $m is not supported; docs/frontends/python.md" --dialect python -m $m
+  check "module-refused-$m" 1 '' "dialectsh-python: -m $m is not supported; CPython has it, dialectsh-python does not; " --dialect python -m $m
 done
 check module-missing 1 '' 'dialectsh-python: No module named nosuch' --dialect python -m nosuch
 (
@@ -599,3 +613,4 @@ for x in range(-2**63 + 1, -2**63, -3):
     print(x)
 for x in range(2**63, 2**63 + 1):
     print(x)'
+[ ! -e "$T/bad" ]

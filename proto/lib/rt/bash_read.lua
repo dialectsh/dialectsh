@@ -237,30 +237,6 @@ end
 X.ifssplit = ifssplit
 -- an indexed array read or mapfile fills, through a name reference: one to an element, an associative array or a
 -- readonly one is refused (true), the dynamic ones too
--- a name a reference may have: a variable's, or an element's whose subscript (not empty) closes at its end
-function X.refname(v)
-  if isname(v) then
-    return true
-  end
-  local nm = match(v, "^[%a_][%w_]*%[")
-  if not nm then
-    return false
-  end
-  local d, i = 0, #nm
-  while i <= #v do
-    local c = sub(v, i, i)
-    if c == "[" then
-      d = d + 1
-    elseif c == "]" then
-      d = d - 1
-      if d == 0 then
-        return i == #v and i > #nm + 1
-      end
-    end
-    i = i + 1
-  end
-  return false
-end
 function X.arrtarget(S, bn, n)
   if find(n, "[", 1, true) then
     say(S, bn .. ": `" .. n .. "': not a valid identifier")
@@ -486,12 +462,13 @@ end
 
 -- (a name is looked at when it is given its value: those before it are assigned)
 -- (a name or an array element, the subscript's brackets balanced and the last character the closing one)
-local function badname(S, n)
+local function badname(S, a, i)
+  local n = a[i]
   if not S.bash and not isname(n) then
     R.say(S, "read: " .. n .. ": bad variable name")
     return true
   end
-  if not X.lvname(S, n) then
+  if not X.lvname(S, n, a, i) then
     say(S, "read: `" .. n .. "': not a valid identifier")
     return true
   end
@@ -505,6 +482,8 @@ local function put(S, n, v, last)
   end
   if not S.zsh and X.setplain(S, n, v) then return end
   local failure = last and 1 or 2
+  n = X.lvtarget(S, n, "read")
+  if not n then return failure end
   local nn, ix = match(n, "^([%a_][%w_]*)%[(.*)%]$")
   if X.noasg(S, nn or n) then
     return failure
@@ -515,7 +494,7 @@ local function put(S, n, v, last)
       return failure
     end
     local k = X.aindex(S, nn, ix, nil, not S.shopt.array_expand_once, not find(ix, "[$`'\"\\]"))
-    if k == "" and (S.vars[X.deref(S, nn)] or {}).A then
+    if X.emptykey(S, nn, k) then
       say(S, n .. ": bad array subscript")
       return failure
     end
@@ -665,7 +644,7 @@ BB.read = function(S, a)
       timeout = nil
     end
   end
-  if a[i] and badname(S, a[i]) then
+  if a[i] and badname(S, a, i) then
     return 1
   end
   if prompt and vp.isatty(fd) then
@@ -718,7 +697,7 @@ BB.read = function(S, a)
     local err = put(S, a[i] or "REPLY", line, count == 1)
     if err then return err end
     for k = i + 1, #a do
-      if badname(S, a[k]) then return 1 end
+      if badname(S, a, k) then return 1 end
       err = put(S, a[k], "", k == #a)
       if err then return err end
     end
@@ -756,7 +735,7 @@ BB.read = function(S, a)
   local f = ifssplit(S, line, count, prot, ifs)
   for k = i, #a do
     local n = a[k]
-    if badname(S, n) then return 1 end
+    if badname(S, a, k) then return 1 end
     local err = put(S, n, f[k - i + 1] or "", k == #a)
     if err then return err end
   end
@@ -798,7 +777,7 @@ function X.getopt(S, a, i, spec, usage, each)
             return nil, 2
           end
         end
-        o[#o + 1] = {c, v}
+        o[#o + 1] = {c, v, i}
         if each then
           local st = each(c, v)
           if st then

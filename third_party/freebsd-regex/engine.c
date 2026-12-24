@@ -349,7 +349,7 @@ matcher(struct re_guts *g,
 	start = rx_align(string, start, stop);
 
 	/* prescreening; this does wonders for this rather slow code */
-	if (g->must != NULL) {
+	if (g->must != NULL && !(eflags&REG_ATSTART)) {	/* dialectsh: a search reads to the end */
 		if (g->charjump != NULL && g->matchjump != NULL) {
 			mustfirst = g->must;
 			mustlast = g->must + g->mlen - 1;
@@ -432,7 +432,9 @@ matcher(struct re_guts *g,
 
 	/* this loop does only one repetition except for backrefs */
 	for (;;) {
-		endp = walk(m, start, stop, gf, gl, true);
+		/* dialectsh: REG_ATSTART: one walk from start, which ends where no match can go on */
+		m->coldp = start;
+		endp = walk(m, start, stop, gf, gl, !(eflags&REG_ATSTART));
 		if (endp == NULL) {		/* a miss */
 			if (m->pmatch != NULL)
 				free((char *)m->pmatch);
@@ -446,7 +448,7 @@ matcher(struct re_guts *g,
 
 		/* where? */
 		assert(m->coldp != NULL);
-		for (;;) {
+		while (!(eflags&REG_ATSTART)) {
 			NOTE("finding start");
 			endp = walk(m, m->coldp, stop, gf, gl, false);
 			if (endp != NULL)
@@ -519,7 +521,7 @@ matcher(struct re_guts *g,
 		/* despite initial appearances, there is no match here */
 		NOTE("false alarm");
 		/* dialectsh: none after the end (()x|\1 on b went on past it: the assert is off) */
-		if (m->coldp >= stop)
+		if (m->coldp >= stop || (eflags&REG_ATSTART))
 			goto nomatch;
 		/* recycle starting later */
 		start = m->coldp + XMBRTOWC(NULL, m->coldp,

@@ -181,12 +181,6 @@ ed('toys/posix/paste.c',
             if (!wcwidth(wc) || (wc >= 128 && dsh_is_mark(wc))) continue;
             break;
           }]=]})
--- Directory grouping takes precedence over all keys and is independent of -r.
--- Check after parsing --sort so invalid keys and "none" retain their semantics.
-ed('toys/posix/ls.c', {'  // Alpha fallback sort, and handle short opts', [[  if (FLAG(X21) && S_ISDIR(dta->st.st_mode)!=S_ISDIR(dtb->st.st_mode))
-    return S_ISDIR(dta->st.st_mode) ? -1 : 1;
-
-  // Alpha fallback sort, and handle short opts]], 'bol'})
 -- ls sorts names under the locale its environment names (LC_ALL, LC_COLLATE, LANG), as GNU ls does (tb_collate, core/vp.c)
 ed('toys/posix/ls.c', {'  if (!ret && (flags&FLAG_a)) ret = strcmp(s1, s2);', '  if (!ret && (flags&FLAG_a)) ret = tb_collate(s1, s2);', 'bol'},
   {'#include "toys.h"', '#include "toys.h"\nint tb_collate(const char *, const char *);', 'bol'})
@@ -203,8 +197,10 @@ ed('toys/posix/sort.c', {"  if (!FLAG(z) && len && line[len-1]=='\\n') line[--le
 ed('toys/posix/ls.c', {'        perror_msg("cannot access \'%s\'", *s);\n        free(dt);',
     '        perror_msg("cannot access \'%s\'", *s);\n        toys.exitval = 2;\n        free(dt);'},
   {'  if (-1 == dirfd) {\n    perror_msg_raw(indir->name);\n',
-      '  if (-1 == dirfd) {\n    perror_msg("cannot open directory \'%s\'", indir->name);\n'
-      .. '    if (indir->parent && !indir->parent->parent) toys.exitval = 2;\n'})
+      '  if (-1 == dirfd) {\n    int status = toys.exitval, e = errno;\n'
+      .. '    char *path = indir->parent && indir->parent->parent ? dirtree_path(indir, 0) : indir->name;\n\n'
+      .. '    errno = e;\n    perror_msg("cannot open directory \'%s\'", path);\n'
+      .. '    toys.exitval = indir->parent && !indir->parent->parent ? 2 : status ? : 1;\n'})
 ed('toys/posix/cpio.c', {'(FLAG(L)?stat:lstat)(name, &st)', '(FLAG(L)?stat(name, &st):lstat(name, &st))'})
 
 local cfg = {}

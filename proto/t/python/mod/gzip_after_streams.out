@@ -1,0 +1,68 @@
+gzip two streams 1098 1098 1098
+gzip an empty stream between 1098 1098 1098
+gzip zeros before BadGzipFile BadGzipFile BadGzipFile
+gzip other bytes BadGzipFile BadGzipFile BadGzipFile
+gzip a part of a stream, 3 bytes EOFError EOFError EOFError
+gzip a part of a stream, 6 bytes EOFError EOFError EOFError
+gzip a part of a stream, 12 bytes EOFError EOFError EOFError
+gzip a stream without its end EOFError EOFError EOFError
+gzip damage in the first stream error error error
+bz2 two streams 1098 1098 1098
+bz2 an empty stream between 1098 1098 1098
+bz2 zeros before OSError OSError OSError
+bz2 a part of a stream, 3 bytes ValueError EOFError EOFError
+bz2 a part of a stream, 6 bytes ValueError EOFError EOFError
+bz2 a part of a stream, 12 bytes ValueError EOFError EOFError
+bz2 a stream without its end ValueError EOFError EOFError
+bz2 damage in the first stream 1098 1098 1098
+lzma two streams 1098 1098 1098
+lzma an empty stream between 1098 1098 1098
+lzma zeros before LZMAError LZMAError LZMAError
+lzma a part of a stream, 3 bytes LZMAError EOFError EOFError
+lzma a part of a stream, 6 bytes LZMAError EOFError EOFError
+lzma a part of a stream, 12 bytes LZMAError EOFError EOFError
+lzma a stream without its end LZMAError EOFError EOFError
+lzma damage in the first stream LZMAError LZMAError LZMAError
+gzip 1 zeros 330 330 330
+bz2 1 zeros 330 330 330
+gzip a stream after 1 zeros 1098 1098 1098
+gzip other bytes after 1 zeros BadGzipFile BadGzipFile BadGzipFile
+gzip 4 zeros 330 330 330
+bz2 4 zeros 330 330 330
+gzip a stream after 4 zeros 1098 1098 1098
+gzip other bytes after 4 zeros BadGzipFile BadGzipFile BadGzipFile
+gzip 8 zeros 330 330 330
+bz2 8 zeros 330 330 330
+gzip a stream after 8 zeros 1098 1098 1098
+gzip other bytes after 8 zeros BadGzipFile BadGzipFile BadGzipFile
+gzip 8192 zeros 330 330 330
+bz2 8192 zeros 330 330 330
+gzip a stream after 8192 zeros 1098 1098 1098
+gzip other bytes after 8192 zeros BadGzipFile BadGzipFile BadGzipFile
+gzip 20000 zeros 330 330 330
+bz2 20000 zeros 330 330 330
+gzip a stream after 20000 zeros 1098 1098 1098
+gzip other bytes after 20000 zeros BadGzipFile BadGzipFile BadGzipFile
+gzip damage in a later member: data BadGzipFile BadGzipFile BadGzipFile
+gzip damage in a later member: checksum BadGzipFile BadGzipFile BadGzipFile
+gzip damage in a later member: size BadGzipFile BadGzipFile BadGzipFile
+gzip damage in a later member: magic BadGzipFile BadGzipFile BadGzipFile
+gzip damage in a later member: method BadGzipFile BadGzipFile BadGzipFile
+tar r:gz ['name'] 330
+tar r:* ['name'] 330
+damaged tar 10 r ReadError
+damaged tar 10 r:gz ReadError
+damaged tar 10 r|gz ReadError
+damaged tar 10 r|* ReadError
+damaged tar 12 r ReadError
+damaged tar 12 r:gz ReadError
+damaged tar 12 r|gz ReadError
+damaged tar 12 r|* ReadError
+damaged tar 20 r ReadError
+damaged tar 20 r:gz ReadError
+damaged tar 20 r|gz ReadError
+damaged tar 20 r|* ReadError
+damaged tar 40 r ReadError
+damaged tar 40 r:gz ReadError
+damaged tar 40 r|gz ReadError
+damaged tar 40 r|* ReadError

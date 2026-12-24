@@ -135,6 +135,11 @@ FILE *dsh_fopen(const char *p, const char *m) {
   }
   return f;
 }
+// luaL_loadfilex reads a binary chunk's file from its start again, by name: it may lead elsewhere by then
+FILE *dsh_freopen(const char *p, const char *m, FILE *f) {
+  fclose(f);
+  return dsh_fopen(p, m);
+}
 // Lua's math library, every state's: lmathlib.c's own (renamed by
 // core/crmath.h) plus math.cbrt, CORE-MATH's correctly rounded cube root (the C library's in a build without
 // CORE-MATH), and math.atan(y) by atan, not lmathlib's atan2(y, 1): the same correctly rounded result, from the

@@ -48,11 +48,12 @@ return function(P, G, T)
     return T.split(G.datetime, ordinal, micros, N, fold)
   end
   local function from(t, z, utc)
-    if type(t) ~= "number" then P.fail("TypeError", "'"..P.typeof(t).name.."' object cannot be interpreted as an integer") end
-    if t ~= t then P.fail("ValueError", "Invalid value NaN (not a number)") end
-    -- Input timestamps allow an inclusive upper bound before conversion.
-    if t < -62135769600 or t > 253402387200 then P.fail("OverflowError", "timestamp out of range") end
-    local s = math.floor(t)
+    local s = H.timestamp(t)
+    -- Near the ends of datetime's range, and beyond, the C library's year decides; one it cannot tell is an OSError.
+    if s < -62135596800 + D.SECONDS_PER_DAY or s >= 253402300800 - D.SECONDS_PER_DAY then
+      local year = H.method(system, (utc or z and z ~= N) and "gmtime" or "localtime", s).storage.data[1]
+      if year < 1 or year > 9999 then P.fail("ValueError", "year "..year.." is out of range") end
+    end
     local u = T.round((t - s) * D.US_PER_SECOND)
     return convert(s + u // D.US_PER_SECOND, u % D.US_PER_SECOND, z, utc)
   end

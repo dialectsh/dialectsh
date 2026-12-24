@@ -1,5 +1,6 @@
 -- fe_sh.lua - POSIX sh frontend: source -> AST -> Lua text. SPDX-License-Identifier: MIT
 local fe={} local concat=table.concat
+local longlists=require("longlists")
 local RES={["if"]=1,["then"]=1,["else"]=1,["elif"]=1,fi=1,["do"]=1,done=1,case=1,esac=1,["while"]=1,["until"]=1,["for"]=1,["{"]=1,["}"]=1,["!"]=1,["in"]=1}
 local function literalname(w)
   if not w then return end
@@ -113,8 +114,13 @@ local function parser(src,pos,O,line,requireDelimiter)
   local dollar
   -- Both $((...)) and ((...)) can begin a nested subshell instead.
   -- Keep the lookahead local until the matching double close is found.
+  -- noarith: where that failed, by the text and the place in it: true, or the error of the $( ( ) ) read instead (each
+  -- $(( inside another would else be tried again at each level, twice as often at each)
+  local noarith={}
   local function arithmetic(skip)
     local start,line,original=P.i,P.line,src
+    local failed=noarith[src]
+    if failed and failed[start] then return nil end
     local saved_tok,saved_here,nesting=tok,P.here,parens
     local here_count=#saved_here
     local depth,parts,lit=0,{},{}
@@ -155,9 +161,13 @@ local function parser(src,pos,O,line,requireDelimiter)
       flush()
       return parts
     end
+    -- (nested too deep, or no memory: no use to read it once more as another thing)
+    if not ok and type(closed)~="table" then error(closed,0) end
     tok,P.here,parens=saved_tok,saved_here,nesting
     for i=#saved_here,here_count+1,-1 do saved_here[i]=nil end
     P.i,P.line,src,P.src=start,line,original,original
+    noarith[src]=noarith[src] or {}
+    noarith[src][start]=true
   end
   function dollar(parts,q) -- at "$"
     join(P.i+1)
@@ -219,8 +229,15 @@ local function parser(src,pos,O,line,requireDelimiter)
           return
         end
       end
+      local failed=noarith[src]
+      local start=P.i
+      if failed and type(failed[start])=="table" then error(failed[start],0) end
       P.i=P.i+2
-      local l=sub_parse()
+      local ok,l=pcall(sub_parse)
+      if not ok then
+        if failed and failed[start] and type(l)=="table" and l.k=="syntax" then failed[start]=l end
+        error(l,0)
+      end
       -- Only a lone input redirection gets the $(<file) shorthand.
       -- In a command list, <file remains an ordinary null command.
       local n=l[1]
@@ -732,6 +749,34 @@ local function parser(src,pos,O,line,requireDelimiter)
   -- Prefer nested subshells for ordinary command names, as in ((true))
   -- or ((echo hello)). An arithmetic operator or a numeric operand
   -- distinguishes the common counter, assignment and condition forms.
+  -- after(i): the place behind the ( at i and its partner, as %b() pairs them; false: it has none. The pairs inside are
+  -- kept, so that ((((...)))) is read once, not once for each.
+  local pairs_of,closes=nil,{}
+  local function after(i)
+    if pairs_of~=src then pairs_of,closes=src,{} end
+    local open,at={},i
+    while closes[i]==nil do
+      at=src:find("[()]",at)
+      if not at then
+        for _,k in ipairs(open) do closes[k]=false end
+      elseif src:sub(at,at)=="(" then
+        open[#open+1]=at
+        at=at+1
+      else
+        closes[table.remove(open)]=at+1
+        at=at+1
+      end
+    end
+    return closes[i]
+  end
+  -- the first place behind a run of ( and blanks; kept for the ones inside the run
+  local run_src,run_from,run_end
+  local function behind(i)
+    if run_src~=src or i<run_from or i>=run_end then
+      run_src,run_from,run_end=src,i,src:match("^[(%s]*()",i)
+    end
+    return run_end
+  end
   local function arithmetic_start()
     if ch()~="(" then return false end
     join(P.i+1)
@@ -740,13 +785,12 @@ local function parser(src,pos,O,line,requireDelimiter)
       -- A grouped expression often starts with a mask, as in
       -- (( (mode & mask) == 0 )). The comparison follows the group.
       -- Keep >=file and <=file available as ordinary redirections.
-      local compare=src:match("^%b()%s*()",operand)
+      local compare=after(operand)
+      compare=compare and src:match("^%s*()",compare)
       if compare and (src:find("^[=!]=",compare) or src:find("^[<>]=%s",compare)) then
         return true
       end
-      repeat
-        operand=src:match("^%(%s*()",operand)
-      until src:sub(operand,operand)~="("
+      operand=behind(operand)
     end
     if src:match("^[%+%-!~]?%d",operand)
         or src:match("^%+%+",operand) or src:match("^%-%-",operand) then
@@ -1371,7 +1415,7 @@ function G.pipe(n)
   return (n.tail and "S.tail=true " or "").."R.pipeline(S,{"..concat(o,",").."},"..tostring(n.neg)..")"
 end
 function fnsafe(n) return "S.noerr=S.noerr-1 R.cond(S,"..fn(one(n))..") S.st=S.st==0 and 1 or 0" end
-function G.andor(n) local c="R.cond(S,"..fn(one(n.l))..")" return "if "..(n.op=="&&" and "" or "not ")..c.." then "..one(n.r).." end" end
+function G.andor(n) return longlists.andor(n,one,fn) end
 local function tailmark(l)
   local n=l[#l]
   if n and (n.t=="simple" or n.t=="pipe") and not n.neg then
@@ -1407,9 +1451,9 @@ end
 G["if"]=function(n)
   local o={}
   for i,a in ipairs(n.arms) do
-    o[#o+1]=(i>1 and "elseif " or "if ").."R.cond(S,"..fn(gen(a.c))..") then "..gen(a.b)
-  end o[#o+1]="else "..(n.els and gen(n.els) or "S.st=0").." end"
-  return wrap(n,concat(o," "))
+    o[i]={"R.cond(S,"..fn(gen(a.c))..")",gen(a.b)}
+  end
+  return wrap(n,longlists.arms(o,n.els and gen(n.els) or "S.st=0"))
 end
 -- (continue in the condition: the condition again, dash)
 G["while"]=function(n)
@@ -1432,7 +1476,7 @@ function G.case(n)
     -- An empty arm reached by fallthrough preserves the previous status.
     local body=#a.b>0 and gen(a.b) or "if not fall then S.st=0 end"
     local nextarm=a.fall and "fall=true" or a.retest and "fall=false" or "break"
-    o[#o+1]="if fall or "..concat(c," or ").." then matched=true "..body.." "..nextarm.." end "
+    o[#o+1]="if fall or "..longlists.join(c,"or").." then matched=true "..body.." "..nextarm.." end "
   end
   o[#o+1]=" if not matched then S.st=0 end until true end"
   return "S.line="..n.line.." "..wrap(n,concat(o))

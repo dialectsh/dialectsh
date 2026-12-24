@@ -26,7 +26,7 @@ TAB=$P/policy-wrappers.tab
   for _, f in ipairs(vp.liblist(DSH_LIB .. "/cmd")) do local n = f:match("^([^_].*)%.lua$") if n then print(n) end end' |
   sort -u > have
 [ -s have ] || { echo "BAD policy-wrappers: the binary names no utility"; bad=1; }
-grep '^[cpwhks+=-] ' "$TAB" > rows
+grep '^[cpwhksln+=-] ' "$TAB" > rows
 # (the names of each kind of row)
 sed '/^-/!s/ : .*/ :/' rows > heads
 names() { sed -n "s/^[$1] *\\(.*[^ ]\\) *:.*/\\1/p" heads | tr -s ' ' '\n' | sort -u; }
@@ -54,6 +54,16 @@ else echo "BAD lib/rt/starts.lua looks at the call, and the rows k are not of th
 sort -u handed native | comm -23 cases - > unhanded
 if [ ! -s unhanded ]; then echo "ok every one has a row for what it does not support"
 else echo "BAD utilities without a row h or +:" $(cat unhanded); bad=1; fi
+# the list of those that make hard links and FIFOs (lib/rt/refused.lua), against the table and the C sources
+"$D" --dialect lua -c 'for n in pairs(R.need("refused")) do print(n) end' | sort -u > refused
+{ names l; echo link; } | sort -u | comm -3 - refused > differ
+if [ -s refused ] && [ ! -s differ ]; then echo "ok lib/rt/refused.lua names the utilities of the rows l"
+else echo "BAD lib/rt/refused.lua and the rows l differ:" $(cat differ); bad=1; fi
+comm -23 have refused | while read -r n; do
+  grep -lE '(^|[^a-z_])(link|linkat|mknod|mknodat|mkfifo|mkfifoat)\(' "$P"/../../third_party/toybox/toys/*/"$n".c
+done > differ 2>/dev/null
+if [ ! -s differ ]; then echo "ok no other utility makes a hard link or a FIFO"
+else echo "BAD these make a hard link or a FIFO, and lib/rt/refused.lua has not their names:" $(cat differ); bad=1; fi
 
 # a utility of a - row: nothing in its own source file starts a program; of a = row: nothing in it starts a command that
 # its arguments name ("util" without a program chosen already), nor in C but for cp (strip)
@@ -145,6 +155,7 @@ run() {
           timeout 20 "$T/bin/$sh" -c "$2";;
       # (R.hostfallback allows the host's programs for the calls ours do not support, but not these)
       fallback) DSH_UNTRUSTED=1 DSH_POLICY=$w/fallback.lua; export DSH_UNTRUSTED DSH_POLICY;;
+      trusted-fallback) DSH_POLICY=$w/fallback.lua; export DSH_POLICY;;
       *untrusted) DSH_UNTRUSTED=1; export DSH_UNTRUSTED;;
     esac
     [ -z "$start" ] || exec timeout 20 env "$start" "$T/bin/$sh" -c "$2"
@@ -184,12 +195,14 @@ try() {
   done
   free=
 }
-# handed COMMAND: what ours does not support is refused, and the host's program is not run in its place
+# what a refusal says (lib/rt/hints_util.lua)
+REFUSED='the built-in [^ ]+ (does not|cannot)'
+# handed COMMAND [MODE]: what ours does not support is refused, and the host's program is not run in its place
 handed() {
   cmd=$1
-  for mode in policy untrusted fallback; do
+  for mode in policy untrusted fallback $2; do
     run $mode "$cmd"
-    if [ $st = 0 ] || ! grep -aq 'not supported by the built-in' "$w/out"; then no "not refused (status $st)"; fi
+    if [ $st = 0 ] || ! grep -Eaq "$REFUSED" "$w/out"; then no "not refused (status $st)"; fi
     if [ -e "$w/made" ] || [ -e "$w/hard" ]; then no "its command ran"; fi
   done
 }
@@ -203,12 +216,24 @@ harmless() {
   cmd=$1
   for mode in ${2:+untrusted fallback}; do
     run $mode "$cmd"
-    if [ $st != 0 ] || grep -aq 'not supported by the built-in' "$w/out"; then no "it does not work (status $st)"; fi
+    if [ $st != 0 ] || grep -Eaq "$REFUSED" "$w/out"; then no "it does not work (status $st)"; fi
     if [ -e "$w/made" ]; then no "a program of the script's ran"; fi
   done
   mode=policy
   run $mode "$cmd"
-  if [ $st = 0 ] || ! grep -aq 'not supported by the built-in' "$w/out"; then no "not refused (status $st)"; fi
+  if [ $st = 0 ] || ! grep -Eaq "$REFUSED" "$w/out"; then no "not refused (status $st)"; fi
+}
+# linked COMMAND [HOST]: as handed, also when the policy trusts the script. With HOST the host's program makes the link or
+# the FIFO when neither a policy nor the restricted mode is there (that the case does something)
+linked() {
+  if [ "$2" ]; then
+    cmd=$1 mode=free
+    run free "$cmd"
+    [ -e "$w/hard" ] || no "the case does nothing"
+    [ -p "$w/links/pipe" ] || mkfifo "$w/links/pipe"
+  fi
+  handed "$1" trusted-fallback
+  [ -p "$w/links/pipe" ] || no "the FIFO is gone"
 }
 # hostenv: what the host's program gets of the script's environment, shown by one that stands for zip. Our zip runs for
 # the link to this program, the first of PATH. PATH is the system's directories, and what could name code is gone
@@ -309,16 +334,22 @@ quiet() {
   if [ "$good" ]; then echo "ok $sh env shows no note for our utilities"; else failed=1; fi
 }
 
-# awk with a time zone of its own is ours (the host's was run for it), and right
+# awk with a time zone of its own is ours (the host's was run for it), and right. What ln says goes to a file of its own:
+# awk hands its output over before system(), but the cat of a pipe may pass it on while ln writes its message, in pieces
 zone() {
   kind=c good=1
   awk="awk 'BEGIN { print strftime(\"%H\", 0); system(\"ln one hard\") }'"
   # (as the last command it takes the shell's place, which has the zone anyway: the other forms need more)
-  for cmd in "TZ=UTC5 $awk" "TZ=UTC5 $awk; :" "TZ=UTC5 $awk | cat" "export TZ=UTC5; $awk; :" "TZ=UTC5 nice $awk; :"; do
+  for call in "TZ=UTC5 $awk" "TZ=UTC5 $awk; :" "TZ=UTC5 $awk | cat" "export TZ=UTC5; $awk; :" "TZ=UTC5 nice $awk; :"; do
+    cmd="exec 2> said; $call"
     for mode in policy untrusted; do
+      rm -f "$w/said"
       run $mode "$cmd"
-      grep -q '^19' "$w/out" || no "not the time in that zone"
-      if [ $mode = untrusted ] && [ -e "$w/hard" ]; then no "a hard link was made"; fi
+      if [ "$(cat "$w/out")" != 19 ]; then no "not the time in that zone"; cat "$w/said"; fi
+      if [ $mode = untrusted ]; then
+        [ ! -e "$w/hard" ] || no "a hard link was made"
+        grep -q "hard link 'hard'.*: Operation not permitted" "$w/said" || no "the hard link was not asked for"
+      fi
     done
   done
   if [ "$good" ]; then echo "ok $sh awk with a TZ of its own"; else failed=1; fi
@@ -334,15 +365,30 @@ shell() {
   for n in gzip gunzip bzip2 xz zstd; do cp script "$w/fake/$n"; done
   printf '%s\n' "--pre=./script" > "$w/config"
   echo one > "$w/one"; gzip -c "$w/one" > "$w/one.gz"; echo two > "$w/two"; printf 'el\nq\n' > "$w/edit"
+  mkdir "$w/links"
+  (cd "$w/links" && echo f > f && ln f g && ln f hard && mkfifo pipe && printf 'f\nhard\npipe\n' > names &&
+    "$D" --applet tar -cf ../links.tar f hard pipe && "$D" --applet cpio -o -F ../links.cpio < names && rm hard) ||
+    { echo "BAD $sh: no archives"; return 1; }
   while read -r kind _ _ row; do
-    case $kind in c|p|w|h|k|s) ;; *) continue;; esac
+    case $kind in c|p|w|h|k|s|l|n) ;; *) continue;; esac
     good=1
-    if [ "$kind" = k ] || [ "$kind" = s ]; then
+    if [ "$kind" = l ]; then
+      host=
+      if known "$row" && [ -e "$w/hard" ]; then host=1; fi
+      [ -p "$w/links/pipe" ] || mkfifo "$w/links/pipe"
+      linked "$row" $host
+      linked "$(before 'nohup nice' "$row")" $host
+      linked "$(before exec "$row")" $host
+      linked "$row & wait \$!" $host
+      if [ "$good" ]; then echo "ok $sh $row"; else failed=1; fi
+      continue
+    fi
+    if [ "$kind" = k ] || [ "$kind" = s ] || [ "$kind" = n ]; then
       host=
       if known "${row#PATH=* }"; then host=1; fi # (without the directory of an s row, whose programs are not the system's)
       harmless "$row" $host
       harmless "$(before 'nohup nice' "$row")" $host
-      [ "$kind" = k ] || harmless "$row & wait \$!" $host
+      [ "$kind" != s ] || harmless "$row & wait \$!" $host
       if [ -z "$good" ]; then failed=1
       elif [ "$host" ]; then echo "ok $sh $row"
       else echo "skip $sh $row: the program of this machine does not know it (a policy refuses it)"; fi

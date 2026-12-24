@@ -214,7 +214,7 @@ BB.source = function(S, a)
     S.trapst = ots
     S.retav = ora
     S.trapping = tp
-    if not tok and type(te) == "table" and (te.k == "exit" or te.k == "sig") then
+    if not tok and (R.isnomem(te) or type(te) == "table" and (te.k == "exit" or te.k == "sig")) then
       ok, er = false, te
     elseif not tok and type(te) == "table" and te.k == "ret" then
       tret = te
@@ -618,6 +618,12 @@ BB.type = function(S, a)
   end
   return st
 end
+-- the command in a from its word i on, with what is known of its words (X.keyfields)
+local function cmdfrom(a, i)
+  local argv = table.move(a, i, #a, 1, {})
+  if a.literalKeys then argv.literalKeys = table.move(a.literalKeys, i, #a, 1, {}) end
+  return argv
+end
 BB.command = function(S, a)
   local v, V, p = false, false, false
   local opts, i = X.getopt(S, a, 2, "pvV", "command [-pVv] command [arg ...]")
@@ -717,7 +723,7 @@ BB.command = function(S, a)
     end
     if not a[i] then return 0 end
   end
-  local argv = table.move(a, i, #a, 1, {})
+  local argv = cmdfrom(a, i)
   -- Native zsh command bypasses builtins as well as functions.
   local lookup = S.zsh and not X.Z.opt(S, "posixbuiltins") and "exec" or true
   if p and not find(argv[1], "/", 1, true) then
@@ -774,8 +780,8 @@ BB.command = function(S, a)
 end
 BB.builtin = function(S, a)
   if a[2] == "--" then
-    table.remove(a, 2)
-    -- (a copy: argv is ours)
+    a = cmdfrom(a, 2)
+    -- (a copy: argv is ours; its first word is not looked at)
   elseif a[2] and match(a[2], "^%-.") then
     say(S, "builtin: " .. sub(a[2], 1, 2) .. ": invalid option")
     vp.write(2, "builtin: usage: builtin [shell-builtin [arg ...]]\n")
@@ -794,7 +800,7 @@ BB.builtin = function(S, a)
   if a[2] == "eval" or a[2] == "." or a[2] == "source" then
     S.evalee = S.depth
   end
-  return R.exec(S, table.move(a, 2, #a, 1, {}), nil, true, {"builtin", f})
+  return R.exec(S, cmdfrom(a, 2), nil, true, {"builtin", f})
   -- authorized as that builtin
 end
 -- unalias [-a] name ...: no name (nor -a) is a usage error

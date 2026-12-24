@@ -26,6 +26,17 @@ at() {
     done < syms
   done
 }
+# every function that fail.so replaces and that has a checked variant in this C library is replaced under that name too: a
+# binary compiled with _FORTIFY_SOURCE calls it, and a fault would not be reached there
+nm -D --defined-only fail.so | sed 's/.* //; s/@.*//' | sort -u > ours
+libc=$(ldd "$D" 2>/dev/null | sed -n 's/^.*libc\.so\.6 => \([^ ]*\) .*/\1/p')
+nm -D --defined-only "${libc:-none}" 2>/dev/null | sed 's/.* //; s/@.*//' | sort -u > theirs
+if ! grep -qx pread theirs || ! grep -qx pread ours; then echo "BAD checked-names: no list of the C library's functions (${libc:-not found})"; bad=1
+else
+  missing=$(sed 's/.*/__&_chk\n__&_2/' ours | sort -u | comm -12 - theirs | comm -23 - ours | tr '\n' ' ')
+  if [ -z "$missing" ]; then echo "ok checked-names"
+  else echo "BAD checked-names: t/failalloc.c does not replace $missing"; bad=1; fi
+fi
 ENVF="vp_childenv startfix untlevel envstr envput forced"
 FAILALLOC_AT=$(at vp_childenv); export FAILALLOC_AT
 [ -n "$FAILALLOC_AT" ] || { echo "skip the binary has no symbols"; exit 0; }
@@ -299,6 +310,24 @@ fault result-seal seal "a
 0" "a
 125
 0" 'passed on: fcntl(F_ADD_SEALS): Permission denied' $in '(echo a); echo $?'
+# a process that a KILL stops and then ends, looked at in between: its end is not lost with the stop (vp.wait hung)
+cat > stopend.lua <<'L'
+local id = R.strand(R.cur, R.worker("local S, a = ... vp.write(1, 'up ') vp.sleep(30)"))
+vp.sleep(0.5)
+vp.kill(id, 9)
+print(vp.wait(id))
+L
+# on a busy machine the process can have ended before the look (7 of 240 runs): then once more; each run must be right
+rm -f hit; n=0
+while :; do
+  got=$(DSH_TEST_LUA=1 FAULT=stop-end LD_PRELOAD=$T/fail.so timeout 20 "$D" --dialect lua stopend.lua 2> err < /dev/null; echo "$?")
+  n=$((n + 1))
+  [ "$got" = "up 137	nil	9	false
+0" ] && [ ! -s hit ] && [ "$n" -lt 10 ] || break
+done
+if [ "$got" = "up 137	nil	9	false
+0" ] && [ -s hit ]; then echo "ok stop-end"
+else echo "BAD stop-end: '$got', hit: '$(cat hit)': $(head -c 300 err)"; bad=1; fi
 ordinary
 fault stream-wc stream 1 1 'not enough memory' $in 'wc -l'
 fault stream-grep stream right 2 'not enough memory' $in 'grep right'

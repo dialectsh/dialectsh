@@ -134,7 +134,8 @@ return function(M)
     end
     local em, emwhy = R.eventmode("net")
     if em == "deny" then return nil, fail("policy", emwhy) end
-    local rq = {scheme = f.scheme, host = plainhost(f.host), port = f.port, path = f.path, amb = f.amb, proxied = proxy ~= nil and untrusted}
+    local rq = {scheme = f.scheme, host = plainhost(f.host), port = f.port, path = f.path, amb = f.amb, proxied = proxy ~= nil,
+        untrusted = untrusted}
     if em == "ask" then
       local ev = {kind = "net", phase = "request", method = method, url = shown(f.url), scheme = f.scheme, host = plainhost(f.host), port = f.port,
           path = f.path, proxy = proxy and proxy:gsub("//[^@/]*@", "//") or nil}

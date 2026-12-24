@@ -134,7 +134,8 @@ function M.pscmd(S, a, ext)
     if why:match("^%-[Ae]?o$") then for i = 2, #a do if a[i] == why then why = "-o=" .. (a[i + 1] or "") break end end end
     if ext and R.fbgate(S, "ps", a, why) then return 2 end
     if ext then return R.exec(S, a, nil, "util", {"external", ext, handed = true}) end -- authorized as the system's ps, held
-    vp.write(2, "ps: option not supported by the built-in ps (and no external ps found)\n") return 2
+    vp.write(2, R.need("hints_util").call(S, "ps", a, why, "none"))
+    return 2
   end
   -- as procps: control characters in a command line show as ?, one process per line
   local function clean(x) return (x:gsub("[%c\127]", "?")) end

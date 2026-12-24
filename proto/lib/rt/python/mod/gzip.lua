@@ -5,6 +5,8 @@ local codec = require("dgzc")
 local checkPositional = helpers.checkPositional
 local defineDictClass = helpers.defineDictClass
 local raiseConstructed = helpers.raiseConstructed
+local trim = R.need("trim")
+local skip = R.need("python/stream_skip")
 local M = {}
 function M.init(P, G)
   local H = R.need("python/stdlib")(P)
@@ -60,15 +62,23 @@ function M.init(P, G)
     ctx:close()
     return P.bytes(header(result,mtime))
   end)
-  local function bad() raiseConstructed(P,H,G.BadGzipFile,"invalid gzip stream") end
+  -- What the codec found wrong: damage in the compressed data itself is zlib's error.
+  local own={["trailing data after the last gzip member"]="Not a gzipped file",["incorrect header check"]="Not a gzipped file",
+    ["unknown compression method"]="Unknown compression method",["incorrect data check"]="CRC check failed",
+    ["incorrect length check"]="Incorrect length of data produced"}
+  local function bad(why,msg)
+    if why~="data" or own[msg] then raiseConstructed(P,H,G.BadGzipFile,own[msg] or "Not a gzipped file") end
+    if msg:find("memory") then P.fail("MemoryError",msg) end
+    raiseConstructed(P,H,P.attr(P.import_module("zlib",0),"error"),"Error -3 while decompressing data: "..msg)
+  end
   G.decompress=P.native(function(a,k)
     local raw=P.buffer(P.bind_slots(a,k,1,{data=1})[1])
     if raw=="" then return P.bytes("") end
     local ctx=codec.new("d")
-    local result=ctx:feed(raw)
-    local done=ctx:finish()
+    local result,why,msg=ctx:feed(raw)
+    local done=result and ctx:finish()
     ctx:close()
-    if not result then bad() end
+    if not result then bad(why,msg) end
     if not done then P.fail("EOFError","truncated gzip stream") end
     return P.bytes(result)
   end)
@@ -126,8 +136,8 @@ function M.init(P, G)
         else
           if not started and #block>=8 then obj.attrs.mtime=string.unpack("<I4",block,5) end
           started = true
-          local raw = ctx:feed(block)
-          if not raw then raiseConstructed(P,H,G.BadGzipFile,"invalid gzip stream") end
+          local raw,why,msg = ctx:feed(block)
+          if not raw then bad(why,msg) end
           if raw ~= "" then
             pos=pos+#raw
             return raw
@@ -139,7 +149,7 @@ function M.init(P, G)
     local function emit(block)
       if not started and #block>=10 then
         block=header(block,mtime)
-        local filename=type(name)=="string" and name:match("[^/]+$")
+        local filename=type(name)=="string" and trim.after(name,"/")
         if filename and not filename:find("[^%g ]") then
           filename=filename:gsub("%.gz$","")
           if filename~="" then block=block:sub(1,3).."\8"..block:sub(5,10)..filename.."\0"..block:sub(11) end
@@ -157,6 +167,7 @@ function M.init(P, G)
       if reading then
         if origin=="end" then
           while s.pull()~="" do end
+          s.buf,s.at="",1
           n=pos+n
         end
         n=math.max(n,0)
@@ -166,9 +177,7 @@ function M.init(P, G)
           ctx=codec.new("d")
           pos,started,done,s.buf,s.at=0,false,false,"",1
         end
-        while n>s.tell() do
-          if #P.buffer(H.method(obj,"read",math.min(n-s.tell(),65536)))==0 then break end
-        end
+        return skip(s,n)
       else
         if origin=="end" or n<pos then P.fail("OSError","invalid seek") end
         while pos<n do s.push(("\0"):rep(math.min(65536,n-pos))) end

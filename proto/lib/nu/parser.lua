@@ -1997,7 +1997,7 @@ function P.parse(src, fid, env)
         x.fallback = fw
         return x
       end
-      return unsupported("nushell command '"..name.."' (a nu 0.117 built-in that this nu does not implement yet; run the script with the real nu)", hs, he)
+      return unsupported("nushell command '"..name.."'", hs, he)
     end
     return node
   end

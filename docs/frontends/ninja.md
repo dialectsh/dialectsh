@@ -63,7 +63,7 @@ not in this repository; it is in the compatibility repository, [dialectsh/dialec
 
 ```console
 $ dialectsh-ninja -f m.ninja
-ninja: error: m.ninja:5: unsupported: deps = msvc (only gcc; dialectsh-ninja implements a subset of ninja 1.13.2)
+ninja: error: m.ninja:5: unsupported: deps = msvc: ninja has it, dialectsh-ninja does not; there is no replacement here
 ```
 
 Also refused: `dyndep`, `-l`, the other `-d` and `-w` modes, the other tools (`browse`, `deps`, `inputs`,

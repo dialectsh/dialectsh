@@ -42,7 +42,11 @@ return function(P,G,H)
     local ok,err=pcall(H.method,obj.parser,"Parse",data,final)
     if not ok then
       if P.is_exception(err) and P.matches(err,P.attr(P.import_module("pyexpat",0),"error")) then
-        R.need("python/xml_errors").raise(P,G,H,P.show(err),err.attrs.code,err.attrs.lineno,err.attrs.offset)
+        local message,dtd=P.show(err),obj.parser.state.dtd
+        if err.attrs.code==11 and dtd and dtd.undefined then
+          message=message:gsub("undefined entity","%0 &"..dtd.undefined..";",1)
+        end
+        R.need("python/xml_errors").raise(P,G,H,message,err.attrs.code,err.attrs.lineno,err.attrs.offset)
       end
       error(err,0)
     end

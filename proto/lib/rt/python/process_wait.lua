@@ -3,6 +3,7 @@
 local function new(P,G,H)
   local N,m = P.none,P.native_method
   local spawn = R.need("python/process_spawn")(P,G,H)
+  local restart = R.need("python/restart")(P)
   local ns = {}
   G.Popen = H.class("Popen",ns)
   local function poll(p)
@@ -38,6 +39,7 @@ local function new(P,G,H)
       a.stdout,a.stderr = a.output,chunk(communicate and p.stderr,true)
       P.raise(e)
     end
+    local pause = 0.0005 -- between two looks at the child while other threads run
     while true do
       local fds = {}
       if communicate then
@@ -62,7 +64,21 @@ local function new(P,G,H)
         ms = (deadline-vp.now())*1000
         if ms <= 0 then expired() end
       end
+      local threads = restart.threads()
+      if threads then
+        -- the others run until something is ready or the child has ended; what it is, vp.waitset tells below
+        if #fds > 0 then
+          threads.waitfds(fds,ms and ms/1000)
+          ms = 0
+        else
+          pause = math.min(pause*2,0.05)
+          if threads.wait(function() return poll(p) ~= N end,ms and math.min(pause,ms/1000) or pause) then return t.returncode end
+          goto continue
+        end
+      end
       local ready,_,why = vp.waitset{fds=fds,jobs=jobs,ms=ms}
+      restart.interrupted()
+      if why == "timeout" and threads then goto continue end
       if why == "timeout" then expired() end
       if not ready then P.fail("OSError", 5, "Input/output error") end
       for i in pairs(ready) do
@@ -73,12 +89,13 @@ local function new(P,G,H)
           elseif num == 32 then close(t.stdin)
           else P.fail("OSError",msg) end
         else
-          local data,msg = vp.read(f.fd,65536)
+          local data,msg = restart.read(f.fd,65536)
           if not data then P.fail("OSError",msg) end
           if data == "" then close(t[f.name])
           else table.insert(p[f.name],data) end
         end
       end
+      ::continue::
     end
   end
   local function communicate(p,input,timeout)

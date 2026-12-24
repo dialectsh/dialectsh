@@ -11,6 +11,7 @@ local function release(h)
   if h.cleanup then h.cleanup() h.cleanup=nil end
 end
 local guard = {__gc=release, __close=release}
+M.release = release
 
 function M.track(P,cleanup)
   local h = setmetatable({},guard)
@@ -39,10 +40,12 @@ local function asktruncate(s,fd,check)
 end
 
 function M.attach(P,s,mode,plus,create)
+  local restart = R.need("python/restart")(P)
   local function check(value,msg,num)
     if value then return value end
     num = num or 13
     if type(msg) ~= "string" then msg = "Permission denied" end
+    if num == 32 and P.broken_pipe then P.broken_pipe() end
     local e = P.make_exception(P.builtins.OSError,{num,msg})
     e.attrs.errno, e.attrs.filename, e.attrs.strerror = num,s.filename or s.name,msg
     e.file_error = true
@@ -85,12 +88,13 @@ function M.attach(P,s,mode,plus,create)
   if mode == "a" then vp.seek(h.fd,0,"end") end
 
   s.fd = h.fd
+  s.queue = {}
   h.python_file=true
   local function descriptor()
     if not h.fd then check(nil,vp.strerror(9),9) end
     return h.fd
   end
-  function s.pull() return check(vp.read(descriptor(),8192)) end
+  function s.pull() return check(restart.read(descriptor(),8192)) end
   if not s.binary then
     function s.buffer_position() return check(vp.seek(descriptor(),0,"cur")) end
   end
@@ -105,7 +109,7 @@ function M.attach(P,s,mode,plus,create)
   function s.push(raw)
     if s.binary and s.at <= #s.buf then s.seek(s.tell(),"set") end
     s.buf,s.at = "",1
-    check(vp.write(descriptor(),raw))
+    check(restart.write(descriptor(),raw,s.queue))
   end
   function s.close() release(s.owner or h) end
 

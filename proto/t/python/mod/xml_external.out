@@ -1,0 +1,177 @@
+<!ENTITY u SYSTEM "x" NDATA n>
+    (15, 'reference to binary entity: line 1, column 55', [['a'], 'before '])
+    1 (15, 'reference to binary entity: line 1, column 55', [['a'], 'before '])
+    0 (15, 'reference to binary entity: line 1, column 55', [['a'], 'before '])
+    no number (15, 'reference to binary entity: line 1, column 55', [['a'], 'before '])
+    raise (15, 'reference to binary entity: line 1, column 55', [['a'], 'before '])
+    15 reference to binary entity: line 1, column 55
+    (15, 'reference to binary entity: line 1, column 51', [])
+    1 (15, 'reference to binary entity: line 1, column 51', [])
+    0 (15, 'reference to binary entity: line 1, column 51', [])
+    no number (15, 'reference to binary entity: line 1, column 51', [])
+    raise (15, 'reference to binary entity: line 1, column 51', [])
+    15 reference to binary entity: line 1, column 51
+    (15, 'reference to binary entity: line 2, column 0', [['a'], '\n'])
+    1 (15, 'reference to binary entity: line 2, column 0', [['a'], '\n'])
+    0 (15, 'reference to binary entity: line 2, column 0', [['a'], '\n'])
+    no number (15, 'reference to binary entity: line 2, column 0', [['a'], '\n'])
+    raise (15, 'reference to binary entity: line 2, column 0', [['a'], '\n'])
+    15 reference to binary entity: line 2, column 0
+<!ENTITY u PUBLIC "p  p" "x" NDATA n>
+    (15, 'reference to binary entity: line 1, column 62', [['a'], 'before '])
+    1 (15, 'reference to binary entity: line 1, column 62', [['a'], 'before '])
+    0 (15, 'reference to binary entity: line 1, column 62', [['a'], 'before '])
+    no number (15, 'reference to binary entity: line 1, column 62', [['a'], 'before '])
+    raise (15, 'reference to binary entity: line 1, column 62', [['a'], 'before '])
+    15 reference to binary entity: line 1, column 62
+    (15, 'reference to binary entity: line 1, column 58', [])
+    1 (15, 'reference to binary entity: line 1, column 58', [])
+    0 (15, 'reference to binary entity: line 1, column 58', [])
+    no number (15, 'reference to binary entity: line 1, column 58', [])
+    raise (15, 'reference to binary entity: line 1, column 58', [])
+    15 reference to binary entity: line 1, column 58
+    (15, 'reference to binary entity: line 2, column 0', [['a'], '\n'])
+    1 (15, 'reference to binary entity: line 2, column 0', [['a'], '\n'])
+    0 (15, 'reference to binary entity: line 2, column 0', [['a'], '\n'])
+    no number (15, 'reference to binary entity: line 2, column 0', [['a'], '\n'])
+    raise (15, 'reference to binary entity: line 2, column 0', [['a'], '\n'])
+    15 reference to binary entity: line 2, column 0
+<!ENTITY u SYSTEM "x&amp;y">
+    (1, [['a'], 'before  after'])
+    1 (1, [['a'], 'before ', (['u'], None, 'x&amp;y', None, 1, 53), ' after'])
+    0 (21, 'error in processing external entity reference: line 1, column 53', [['a'], 'before ', (['u'], None, 'x&amp;y', None, 1, 53)])
+    no number (None, "'str' object cannot be interpreted as an integer", [['a'], 'before ', (['u'], None, 'x&amp;y', None, 1, 53)])
+    raise (None, 'integer division or modulo by zero', [['a'], 'before ', (['u'], None, 'x&amp;y', None, 1, 53)])
+    11 undefined entity &u;: line 1, column 53
+    (16, 'reference to external entity in attribute: line 1, column 49', [])
+    1 (16, 'reference to external entity in attribute: line 1, column 49', [])
+    0 (16, 'reference to external entity in attribute: line 1, column 49', [])
+    no number (16, 'reference to external entity in attribute: line 1, column 49', [])
+    raise (16, 'reference to external entity in attribute: line 1, column 49', [])
+    16 reference to external entity in attribute: line 1, column 49
+    (1, [['a'], '\n', ['b']])
+    1 (1, [['a'], '\n', (['u'], None, 'x&amp;y', None, 2, 0), ['b'], (['u'], None, 'x&amp;y', None, 2, 7)])
+    0 (21, 'error in processing external entity reference: line 2, column 0', [['a'], '\n', (['u'], None, 'x&amp;y', None, 2, 0)])
+    no number (None, "'str' object cannot be interpreted as an integer", [['a'], '\n', (['u'], None, 'x&amp;y', None, 2, 0)])
+    raise (None, 'integer division or modulo by zero', [['a'], '\n', (['u'], None, 'x&amp;y', None, 2, 0)])
+    11 undefined entity &u;: line 2, column 0
+<!ENTITY u PUBLIC ' -//p  q//' 'x'>
+    (1, [['a'], 'before  after'])
+    1 (1, [['a'], 'before ', (['u'], None, 'x', '-//p q//', 1, 60), ' after'])
+    0 (21, 'error in processing external entity reference: line 1, column 60', [['a'], 'before ', (['u'], None, 'x', '-//p q//', 1, 60)])
+    no number (None, "'str' object cannot be interpreted as an integer", [['a'], 'before ', (['u'], None, 'x', '-//p q//', 1, 60)])
+    raise (None, 'integer division or modulo by zero', [['a'], 'before ', (['u'], None, 'x', '-//p q//', 1, 60)])
+    11 undefined entity &u;: line 1, column 60
+    (16, 'reference to external entity in attribute: line 1, column 56', [])
+    1 (16, 'reference to external entity in attribute: line 1, column 56', [])
+    0 (16, 'reference to external entity in attribute: line 1, column 56', [])
+    no number (16, 'reference to external entity in attribute: line 1, column 56', [])
+    raise (16, 'reference to external entity in attribute: line 1, column 56', [])
+    16 reference to external entity in attribute: line 1, column 56
+    (1, [['a'], '\n', ['b']])
+    1 (1, [['a'], '\n', (['u'], None, 'x', '-//p q//', 2, 0), ['b'], (['u'], None, 'x', '-//p q//', 2, 7)])
+    0 (21, 'error in processing external entity reference: line 2, column 0', [['a'], '\n', (['u'], None, 'x', '-//p q//', 2, 0)])
+    no number (None, "'str' object cannot be interpreted as an integer", [['a'], '\n', (['u'], None, 'x', '-//p q//', 2, 0)])
+    raise (None, 'integer division or modulo by zero', [['a'], '\n', (['u'], None, 'x', '-//p q//', 2, 0)])
+    11 undefined entity &u;: line 2, column 0
+<!ENTITY u "1&v;2"><!ENTITY v SYSTEM "x">
+    (1, [['a'], 'before 12 after'])
+    1 (1, [['a'], 'before 1', (['u', 'v'], None, 'x', None, 1, 66), '2 after'])
+    0 (21, 'error in processing external entity reference: line 1, column 66', [['a'], 'before 1', (['u', 'v'], None, 'x', None, 1, 66)])
+    no number (None, "'str' object cannot be interpreted as an integer", [['a'], 'before 1', (['u', 'v'], None, 'x', None, 1, 66)])
+    raise (None, 'integer division or modulo by zero', [['a'], 'before 1', (['u', 'v'], None, 'x', None, 1, 66)])
+    11 undefined entity &v;: line 1, column 66
+    (16, 'reference to external entity in attribute: line 1, column 56', [])
+    1 (16, 'reference to external entity in attribute: line 1, column 56', [])
+    0 (16, 'reference to external entity in attribute: line 1, column 56', [])
+    no number (16, 'reference to external entity in attribute: line 1, column 56', [])
+    raise (16, 'reference to external entity in attribute: line 1, column 56', [])
+    16 reference to external entity in attribute: line 1, column 56
+    (1, [['a'], '\n12', ['b'], '12'])
+    1 (1, [['a'], '\n1', (['u', 'v'], None, 'x', None, 2, 0), '2', ['b'], '1', (['u', 'v'], None, 'x', None, 2, 7), '2'])
+    0 (21, 'error in processing external entity reference: line 2, column 0', [['a'], '\n1', (['u', 'v'], None, 'x', None, 2, 0)])
+    no number (None, "'str' object cannot be interpreted as an integer", [['a'], '\n1', (['u', 'v'], None, 'x', None, 2, 0)])
+    raise (None, 'integer division or modulo by zero', [['a'], '\n1', (['u', 'v'], None, 'x', None, 2, 0)])
+    11 undefined entity &v;: line 2, column 0
+<!ENTITY u "ok"><!ENTITY u SYSTEM "x">
+    (1, [['a'], 'before ok after'])
+    1 (1, [['a'], 'before ok after'])
+    0 (1, [['a'], 'before ok after'])
+    no number (1, [['a'], 'before ok after'])
+    raise (1, [['a'], 'before ok after'])
+    b'<a>before ok after</a>'
+    (1, [['a']])
+    1 (1, [['a']])
+    0 (1, [['a']])
+    no number (1, [['a']])
+    raise (1, [['a']])
+    b'<a b="ok" />'
+    (1, [['a'], '\nok', ['b'], 'ok'])
+    1 (1, [['a'], '\nok', ['b'], 'ok'])
+    0 (1, [['a'], '\nok', ['b'], 'ok'])
+    no number (1, [['a'], '\nok', ['b'], 'ok'])
+    raise (1, [['a'], '\nok', ['b'], 'ok'])
+    b'<a>\nok<b />ok</a>'
+<!ENTITY u SYSTEM "x"><!ENTITY u "ok">
+    (1, [['a'], 'before  after'])
+    1 (1, [['a'], 'before ', (['u'], None, 'x', None, 1, 63), ' after'])
+    0 (21, 'error in processing external entity reference: line 1, column 63', [['a'], 'before ', (['u'], None, 'x', None, 1, 63)])
+    no number (None, "'str' object cannot be interpreted as an integer", [['a'], 'before ', (['u'], None, 'x', None, 1, 63)])
+    raise (None, 'integer division or modulo by zero', [['a'], 'before ', (['u'], None, 'x', None, 1, 63)])
+    11 undefined entity &u;: line 1, column 63
+    (16, 'reference to external entity in attribute: line 1, column 59', [])
+    1 (16, 'reference to external entity in attribute: line 1, column 59', [])
+    0 (16, 'reference to external entity in attribute: line 1, column 59', [])
+    no number (16, 'reference to external entity in attribute: line 1, column 59', [])
+    raise (16, 'reference to external entity in attribute: line 1, column 59', [])
+    16 reference to external entity in attribute: line 1, column 59
+    (1, [['a'], '\n', ['b']])
+    1 (1, [['a'], '\n', (['u'], None, 'x', None, 2, 0), ['b'], (['u'], None, 'x', None, 2, 7)])
+    0 (21, 'error in processing external entity reference: line 2, column 0', [['a'], '\n', (['u'], None, 'x', None, 2, 0)])
+    no number (None, "'str' object cannot be interpreted as an integer", [['a'], '\n', (['u'], None, 'x', None, 2, 0)])
+    raise (None, 'integer division or modulo by zero', [['a'], '\n', (['u'], None, 'x', None, 2, 0)])
+    11 undefined entity &u;: line 2, column 0
+<!ENTITY % p SYSTEM "y">%p;
+    (1, [['a'], 'before  after'])
+    1 (1, [['a'], 'before  after'])
+    0 (1, [['a'], 'before  after'])
+    no number (1, [['a'], 'before  after'])
+    raise (1, [['a'], 'before  after'])
+    11 undefined entity &u;: line 1, column 52
+    (1, [['a']])
+    1 (1, [['a']])
+    0 (1, [['a']])
+    no number (1, [['a']])
+    raise (1, [['a']])
+    b'<a b="" />'
+    (1, [['a'], '\n', ['b']])
+    1 (1, [['a'], '\n', ['b']])
+    0 (1, [['a'], '\n', ['b']])
+    no number (1, [['a'], '\n', ['b']])
+    raise (1, [['a'], '\n', ['b']])
+    11 undefined entity &u;: line 2, column 0
+
+    (11, 'undefined entity: line 1, column 25', [['a'], 'before '])
+    1 (11, 'undefined entity: line 1, column 25', [['a'], 'before '])
+    0 (11, 'undefined entity: line 1, column 25', [['a'], 'before '])
+    no number (11, 'undefined entity: line 1, column 25', [['a'], 'before '])
+    raise (11, 'undefined entity: line 1, column 25', [['a'], 'before '])
+    11 undefined entity: line 1, column 25
+    (11, 'undefined entity: line 1, column 15', [])
+    1 (11, 'undefined entity: line 1, column 15', [])
+    0 (11, 'undefined entity: line 1, column 15', [])
+    no number (11, 'undefined entity: line 1, column 15', [])
+    raise (11, 'undefined entity: line 1, column 15', [])
+    11 undefined entity: line 1, column 15
+    (11, 'undefined entity: line 2, column 0', [['a'], '\n'])
+    1 (11, 'undefined entity: line 2, column 0', [['a'], '\n'])
+    0 (11, 'undefined entity: line 2, column 0', [['a'], '\n'])
+    no number (11, 'undefined entity: line 2, column 0', [['a'], '\n'])
+    raise (11, 'undefined entity: line 2, column 0', [['a'], '\n'])
+    11 undefined entity: line 2, column 0
+(1, [['n1 a'], ['b'], (['p=n2', 'q=n3', 'u', 'xml=http://www.w3.org/XML/1998/namespace'], 'base', 'x', None, 1, 89), (['=n1', 'p=n2', 'u', 'xml=http://www.w3.org/XML/1998/namespace'], 'base', 'x', None, 1, 96)])
+nested 43 limit on input amplification factor (from DTD and entities) breached
+a few nested 3000 0 0
+short text, long entity 43 limit on input amplification factor (from DTD and entities) breached
+long text 9900000 0 0
+defaults 0 3000 9000000

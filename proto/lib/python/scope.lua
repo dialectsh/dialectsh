@@ -360,7 +360,7 @@ end
 function M.new(parent, kind, body, names)
   local depth = parent and parent.depth + 1 or 0
   local scope = {
-    parent=parent, kind=kind, depth=depth, loops=0,
+    parent=parent, kind=kind, depth=depth, loops=0, declared_temps=0,
     -- order tracks first binding encounters. Declaration errors use source positions.
     names={}, order={}, first_use={}, globals={}, nonlocals={}, parameters={},
     -- References emitted into this code object, including inlined names.

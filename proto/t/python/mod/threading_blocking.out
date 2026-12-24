@@ -1,0 +1,17 @@
+socketpair True
+tcp there True
+tcp back True
+TimeoutError timed out
+a part True
+os.write True
+os.read b'x'
+select True b'y'
+poll True
+fifo True
+child True
+0
+wait 3
+300000
+run b'input'
+http True
+https True

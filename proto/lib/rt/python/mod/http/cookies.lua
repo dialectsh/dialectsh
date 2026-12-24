@@ -16,6 +16,8 @@ function M.init(P, G)
   G.Morsel=defineDictClass(P,"Morsel",{P.builtins.dict},ms)
   G.SimpleCookie=defineDictClass(P,"SimpleCookie",{P.builtins.dict},ns)
   G.CookieError=P.class("CookieError",{P.builtins.Exception},{})
+  local scan=R.need("python/cookie_scan")
+  local flags={secure=true,httponly=true}
   local function invalid(key) raiseConstructed(P,H,G.CookieError,"Invalid key "..P.repr(key)) end
   local bind=R.need("python/testargs")(P)
   ms.__getstate__=nativeMethod(function(a,k)
@@ -39,14 +41,24 @@ function M.init(P, G)
     for _,key in ipairs(keys) do P.set(a[1].storage,key,"") end
     return N
   end)
+  -- (one of them would end the header line and start another)
+  local function refuse_controls(...)
+    for _,v in ipairs({...}) do
+      if P.show(v):find("[%z\1-\31\127]") then
+        raiseConstructed(P,H,G.CookieError,"Control characters are not allowed in cookies "..P.repr(v))
+      end
+    end
+  end
   ms.__setitem__=nativeMethod(function(a)
     local key=a[2]:lower()
     if not labels[key] then invalid(key) end
+    refuse_controls(a[3])
     P.set(a[1].storage,key,a[3])
     return N
   end)
   ms.set=nativeMethod(function(a)
-    if a[2]:find('[%s;,=]') or labels[a[2]:lower()] then invalid(a[2]) end
+    if not a[2]:find("^[%w!#$%%&'*+%-.^_`|~:]+$") or labels[a[2]:lower()] then invalid(a[2]) end
+    refuse_controls(a[3],a[4])
     local t=a[1].attrs
     t.key,t.value,t.coded_value=a[2],a[3],a[4]
     return N
@@ -67,10 +79,7 @@ function M.init(P, G)
   local function put(x,key,value,encoded)
     local item=P.lookup(x.storage,key) or H.call(G.Morsel)
     local code=P.show(value)
-    if encoded then code=encoded
-    elseif code=="" or code:find('[%s,;"\\]') then
-      code='"'..code:gsub('(["\\])','\\%1'):gsub('[,;]',function(c) return string.format("\\%03o",c:byte()) end)..'"'
-    end
+    code=encoded or scan.quote(code)
     H.method(item,"set",key,value,code)
     P.set(x.storage,key,item)
     return item
@@ -86,17 +95,10 @@ function M.init(P, G)
       for key in P.iter(s) do put(x,key,P.get(s,key)) end
       return N
     end
-    local last,pos=nil,1
-    while pos<=#s do
-      local key=s:match("^%s*([^=;%s]+)%s*=?",pos)
-      if not key then break end
-      local start=s:match("^%s*[^=;%s]+%s*=?%s*()",pos)
-      local code=s:match('^%b""',start) or s:match("^[^;]*",start)
-      local value=code:gsub('^"(.*)"$','%1'):gsub("\\(%d%d%d)",function(v) return string.char(tonumber(v,8)) end)
-      if labels[key:lower()] then
-        if last then P.set(last,key,value=="" and true or value) end
-      else last=put(x,key,value,code) end
-      pos=start+#code+1
+    local last
+    for _,item in ipairs(scan.scan(s,labels,flags)) do
+      if item.attribute then H.method(last,"__setitem__",item.key,item.value==nil and N or item.value)
+      else last=put(x,item.key,scan.unquote(item.value),item.value) end
     end
     return N
   end)

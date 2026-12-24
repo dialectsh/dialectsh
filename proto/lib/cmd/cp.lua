@@ -11,7 +11,27 @@ local function sparse(a)
   return mode, a[i], a[i+1]
 end
 
+-- GNU's --update=WHEN in the letters that ours has, when no other option of the call speaks of the same (-n, -i, -f)
+local WHEN = {none = "-n", older = "-u", all = ""}
+local function when(a)
+  local o, letter = {}, nil
+  for i = 1, #a do
+    local x = a[i]
+    local l = not letter and WHEN[x:match("^%-%-update=(%l+)$")]
+    if l then
+      letter = l
+      if l ~= "" then o[#o + 1] = l end
+    elseif i > 1 and x:match("^%-.") and not x:match("^%-[aprRdPLHTx]+$") then
+      return a
+    else
+      o[#o + 1] = x
+    end
+  end
+  return letter and o or a
+end
+
 local function accepts(a)
+  a = when(a)
   local mode, src, dst = sparse(a)
   if not mode then return R.need("tbopts").accepts(a) end
   if mode == "auto" then return true end
@@ -55,6 +75,7 @@ local function copy(input, dst, holes)
 end
 
 local function run(S, a)
+  a = when(a)
   local mode, src, dst = sparse(a)
   if mode == "auto" then a = {"cp", "--", src, dst} end
   if not mode or mode == "auto" then return R.exec(S, a, nil, "util", {"applet"}) end

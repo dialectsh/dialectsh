@@ -1,0 +1,6 @@
+[('ValueError', '1', 't1'), ('ValueError', '3', 't3')] False
+caught ZeroDivisionError integer division or modulo by zero
+(7, 0)
+(3, 1)
+['good', 'bad', 'caught', 'finally'] ('KeyError', "'bad'", 'reader')
+('SystemExit', '3', 'Thread-1 (leave)') False

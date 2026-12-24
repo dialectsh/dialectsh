@@ -101,7 +101,28 @@ are also generated on demand for supported codec names. Each module implements a
 - There is no `multiprocessing` implementation.
 - `lzma` reads XZ and single-filter raw LZMA2 streams. Its writer emits uncompressed
   blocks. Legacy .lzma files and filter chains are unsupported.
+- `bz2` and `lzma` raise an error for a damaged stream that follows another one in the same file, also when its first
+  bytes are damaged. CPython ignores it, and its data is lost without a word. Zero bytes after a bzip2 stream, and in a
+  multiple of four after an XZ stream, are padding, and another stream may follow; CPython loses that one, and refuses
+  zero bytes at the end of an XZ file. Any other bytes after an XZ stream are an error; after a bzip2 stream they are
+  ignored, as CPython does.
+- `zipfile` reads and writes stored and deflated members only.
+- XML: the grammar inside `<!ELEMENT>`, `<!ATTLIST>`, `<!ENTITY>` and `<!NOTATION>` is not checked, and an entity whose
+  value holds markup counts as undefined. Declarations after a reference to an external parameter entity (`%p;`) are
+  read; expat leaves them out. The rest of a document must be well-formed. As in expat, entities may add 8 MB of text to
+  a document, and more only up to a hundred times what was read of it; a default of an attribute counts as 10 bytes.
+- `ExternalEntityRefHandler` is called for an entity outside the document, but a parser that
+  `ExternalEntityParserCreate` makes reads a whole document, with one root and namespaces of its own, not a part of one.
+- `email` keeps the lines of a folded header apart by a newline also when the message has CR and LF.
+- Very long source, usually written by a program, has these limits: the body of one function or module holds from about
+  4,600 loops or 9,000 `if`-`else` statements to 32,000 assignments, by their kind; 3,900 conditional expressions and 990
+  lambdas can stand in each other; one comprehension has at most 39 `for` and 3,900 `if` clauses. More is a
+  `SyntaxError`. Long `elif`, `and`, `or` and `+` chains compile as far as CPython takes them.
 - `marshal` accepts data and a small subset of constant-return code objects.
+- `signal.signal` takes every signal a handler can have, except the real-time signal `SIGRTMIN+3`, which dialectsh uses
+  itself: `ValueError: signal 37 is not supported`. A handler runs between two statements, or when it interrupts a
+  wait: `sleep`, `select`, a read, a write, or a wait for a process, which then goes on. `alarm`, `pause`, `sigwait`,
+  `pthread_sigmask`, `set_wakeup_fd` and the `Signals` enumeration are missing; `setitimer(ITIMER_REAL, ...)` works.
 - Real-time interval timers run at Python checkpoints and during supported waits.
   They cannot interrupt arbitrary native calls.
 - `ast.parse` and `ast.walk` expose the supported grammar. Code metadata and
@@ -126,12 +147,25 @@ are also generated on demand for supported codec names. Each module implements a
 - `sys.getsizeof` estimates shallow storage using a 64-bit Python layout. It cannot measure Lua heap use.
 - On Linux, `pwd` reads local passwd records. Resource limits apply to child processes.
 - `threading`, `asyncio` and `concurrent.futures` are provisional and will be redesigned.
-  Threads cooperate on one OS thread. Blocking operations can stall other tasks.
+  Threads cooperate on one OS thread. Sockets, pipes, `select` and waiting for a child let the other threads run.
+  Opening a FIFO whose other end is not open yet stops them all, and so do looking up a host name and any blocking
+  call for asyncio's tasks.
+- What one `print` or `writelines` writes to a file, a pipe or a child stays in one piece when several threads write.
+  Past 1 MiB it is written in pieces, and the text of a generator given to `writelines` line by line.
+- A daemon thread's write to standard output or error that still waits for room when the program ends is finished. When
+  an exception from a signal's handler ends the program, such as `KeyboardInterrupt` or `sys.exit` in the handler, the
+  rest of such a write is dropped.
+- A signal's handler can write to the file whose write it interrupted: its text comes after that write, and after the line
+  end of a `print`. CPython raises `RuntimeError: reentrant call` for a long text or a binary file.
 - `tarfile` and `shutil.unpack_archive` extract safely by default, a deliberate difference from Python 3.13.
   Without a filter they use the `data` filter and give no warning, as Python 3.14 does; 3.13 warns and trusts the
   archive. A member that would land outside the destination, a link that leads outside it or a device file raises a
   `tarfile.FilterError`, and stored owners are ignored. For an archive you trust, pass `filter="tar"` or
   `filter="fully_trusted"`, which act as in 3.13 and do not keep every hostile archive inside the destination.
+- `tarfile` reads a whole archive that has a global header and no member, as `git archive` makes of an empty tree, as an
+  empty one; CPython refuses it.
+- `tarfile` raises `ReadError` for a header in the middle of an archive whose checksum is right but whose numbers are none.
+  CPython takes it for the end of the archive, and the members after it are missing without a word.
 - Python is refused under `--untrusted` and under `DSH_UNTRUSTED`.
 - Under a policy (`DSH_POLICY`) every socket call is refused with `PermissionError`, so `http.client` and `urllib`
   cannot fetch `http:` URLs. `https:` requests go out as dialectsh script's do, with `net` events.

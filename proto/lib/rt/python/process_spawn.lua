@@ -2,7 +2,9 @@
 -- Start child processes for the subprocess wait and communication routines.
 local function new(P,G,H)
   local os = R.need("python/oshost").new(P,G)
+  local disk = R.need("python/disk")
   local N = P.none
+  local restart = R.need("python/restart")(P)
   local function environment(env)
     local entries,path = {}, "/bin:/usr/bin"
     local function add(k,v)
@@ -19,7 +21,16 @@ local function new(P,G,H)
     end
     return entries,path
   end
+  -- Python ignores SIGPIPE, the programs it starts do not (restore_signals of CPython's Popen).
+  local function default_pipe()
+    local before
+    for _,n in ipairs(vp.ignored()) do before = before or n == 13 end
+    if not before then return nil end
+    vp.trapmask(13,false,false)
+    return setmetatable({},{__close=function() vp.trapmask(13,true,true) end})
+  end
   local function launch(av,env,path)
+    local pipe <close> = default_pipe()
     local cmd = av[1]
     if #R.hooks > 0 then return os.check(cmd,nil,R.need("spawnask")(av,env,path)) end
     if cmd:find("/",1,true) then return os.check(cmd,nil,vp.spawn(cmd,av,env)) end
@@ -33,28 +44,36 @@ local function new(P,G,H)
     local num = denied or 2
     os.check(cmd,nil,nil,vp.strerror(num),num)
   end
-  local function release(s)
-    if s.fd then vp.close(s.fd) end
-    s.fd = nil
-  end
   local function pipe(fd,write,o)
     local mode = write and "w" or "r"
-    local s = setmetatable({name=fd,fd=fd,readable=not write,writable=write},{__gc=release})
+    -- (a descriptor of the program's own: os.read, select and the others take its number)
+    local h = disk.track(P)
+    h.fd,h.python_file = fd,true
+    local s = {name=fd,fd=fd,readable=not write,writable=write,queue={}}
     s.binary,s.mode = not o.text,mode..(o.text and "" or "b")
     s.errors = o.errors or "strict"
-    function s.close() release(s) end
+    local function descriptor()
+      if not h.fd then os.check(nil,nil,nil,vp.strerror(9),9) end
+      return h.fd
+    end
+    function s.close()
+      disk.release(h)
+      s.fd = nil
+    end
     -- The stream reader handles UTF-8 across chunks. Other supported
     -- encodings are single-byte and can be converted on each read.
     local utf = o.encoding:lower():gsub("[^a-z0-9]","")
     local convert = o.text and utf ~= "utf8" and utf ~= "utf" and utf ~= "cp65001" and utf ~= "u8"
     function s.pull()
-      local raw = os.check(nil,nil,vp.read(s.fd,8192))
+      local raw = os.check(nil,nil,restart.read(descriptor(),8192))
       if convert then return P.codec.decode(raw,o.encoding,o.errors) end
       return raw
     end
+    if convert then
+      function s.encode(text) return P.codec.encode(text,o.encoding,o.errors) end
+    end
     function s.push(raw)
-      if convert then raw = P.codec.encode(raw,o.encoding,o.errors) end
-      os.check(nil,nil,vp.write(s.fd,raw))
+      os.check(nil,nil,restart.write(descriptor(),raw,s.queue))
     end
     local obj = P.stream(s,s.binary and P.Binary or P.Text)
     if o.text then obj.attrs.encoding = o.encoding end

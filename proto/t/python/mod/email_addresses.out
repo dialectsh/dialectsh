@@ -1,0 +1,31 @@
+'alice@example.org<bob@example.com>' ('', '') ('', 'alice@example.org')
+'<alice@example.org><bob@example.com>' ('', '') ('', 'alice@example.org')
+'alice@example.org)bob@example.com' ('', '') ('', 'alice@example.org')
+'"a" <a@b>, c@d' ('', '') ('a', 'a@b')
+'a@b@c' ('', '') ('', '')
+'alice@example.org(<bob@example.com>' ('', '') ('<bob@example.com>', 'alice@example.org')
+'"unclosed <a@b>' ('', 'unclosed <a@b>') ('', 'unclosed <a@b>')
+'a@[1.2.3.4]' ('', '') ('', 'a@[1.2.3.4]')
+'a@b\nc@d' ('', '') ('', 'a@b')
+'Alice <alice@example.org>' ('Alice', 'alice@example.org') ('Alice', 'alice@example.org')
+'"Smith, J." <j.s@x.y>' ('Smith, J.', 'j.s@x.y') ('Smith, J.', 'j.s@x.y')
+'"q\\"x" <a@b>' ('q"x', 'a@b') ('q"x', 'a@b')
+'a@b (comment (nested))' ('comment nested', 'a@b') ('comment nested', 'a@b')
+'J. Q. (x) <a@b>' ('J. Q. (x)', 'a@b') ('J. Q. (x)', 'a@b')
+'<@r1:u@h>' ('', 'u@h') ('', 'u@h')
+'a . b @ c . d' ('', 'a.b@c.d') ('', 'a.b@c.d')
+'"q\\"x"@h' ('', '"q\\"x"@h') ('', '"q\\"x"@h')
+'A B C' ('', 'A') ('', 'A')
+'\xe9 <\xe9@x>' ('\xe9', '\xe9@x') ('\xe9', '\xe9@x')
+'undisclosed:;' ('', '') ('', '')
+'' ('', '') ('', '')
+' ' ('', '') ('', '')
+'<>' ('', '') ('', '')
+'<a@b' ('', 'a@b') ('', 'a@b')
+('', '') ('', 'a@b') ('', '')
+['a@b, C <c@d>', '"x, y" <e@f>'] [('', 'a@b'), ('C', 'c@d'), ('x, y', 'e@f')] [('', 'a@b'), ('C', 'c@d'), ('x, y', 'e@f')]
+['Group: a@b, c@d;'] [('', 'a@b'), ('', 'c@d')] [('', 'a@b'), ('', 'c@d')]
+['a@b)', 'c@d'] [('', '')] [('', 'a@b'), ('', ''), ('', 'c@d')]
+['a@b c@d'] [('', '')] [('', ''), ('', '@d')]
+[] [] []
+[None, 'a@b'] [('', 'None'), ('', 'a@b')] [('', 'None'), ('', 'a@b')]

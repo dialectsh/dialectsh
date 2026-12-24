@@ -50,7 +50,7 @@ function M.run(P, globals, report)
     local ok, err = P.pcall(submit, ...)
     if not ok then
       if not P.is_exception(err) or P.matches(err, P.builtins.SystemExit) then error(err, 0) end
-      report(P.diagnostic(err) .. "\n")
+      report(R.need("hints_python").add(P.diagnostic(err)) .. "\n")
       source = ""
     end
   end

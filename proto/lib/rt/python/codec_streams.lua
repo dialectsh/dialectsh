@@ -25,7 +25,7 @@ return function(P,G)
   end
   local function writable(ns)
     ns.writelines=method(function(a)
-      for line in P.iter(a[2]) do H.method(a[1],"write",line) end
+      H.method(a[1],"write",H.method("","join",a[2]))
       return N
     end)
   end

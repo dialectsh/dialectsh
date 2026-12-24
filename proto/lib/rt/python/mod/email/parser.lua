@@ -14,6 +14,14 @@ function M.init(P, G)
     end
     local pos=1
     local fields=P.attr(obj,"_headers")
+    -- The lines of the last header, joined when all are there. Its first ones may be empty.
+    local folded
+    local function unfold()
+      if not folded then return end
+      local text=table.concat(folded,"\n"):match("^[ \t\n]*(.*)")
+      fields.data[fields.n]=P.tuple({fields.data[fields.n].data[1],text})
+      folded=nil
+    end
     while pos<=#s do
       local line,nextpos=s:match("^([^\r\n]*)\r?\n?()",pos)
       if nextpos==pos then break end
@@ -22,10 +30,12 @@ function M.init(P, G)
         break
       end
       local key,val=line:match("^([^:%s]+):%s*(.*)")
-      if key then H.method(fields,"append",P.tuple({key,val}))
+      if key then
+        unfold()
+        H.method(fields,"append",P.tuple({key,val}))
       elseif line:match("^%s") and fields.n>0 then
-        local pair=fields.data[fields.n].data
-        fields.data[fields.n]=P.tuple({pair[1],pair[2].."\n"..line})
+        folded=folded or {fields.data[fields.n].data[2]}
+        folded[#folded+1]=line
       elseif line:match("^%s") then defect("FirstHeaderLineIsContinuation",s:sub(pos,nextpos-1))
       elseif line:match("^:") then defect("InvalidHeader",line)
       elseif line:match("^From ") then
@@ -37,6 +47,7 @@ function M.init(P, G)
       end
       pos=nextpos
     end
+    unfold()
     P.setattr(obj,"_payload",s:sub(pos))
     if not head and H.method(obj,"get_content_type")=="message/rfc822" then
       local child=parse(x,s:sub(pos),false,true)

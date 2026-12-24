@@ -74,7 +74,7 @@ function M.init(P, G)
             local pos=H.method(match,"start","invalid")
             local before=P.get(s,H.call(B.slice,0,pos))
             local _,lines=before:gsub("\n","")
-            local col=math.max(1,P.length(before:match("[^\n]*$")))
+            local col=math.max(1,P.length(before:match("^.*\n(.*)$") or before))
             P.fail("ValueError","Invalid placeholder in string: line "..(lines+1)..", col "..col)
           end
         else P.fail("ValueError","Unrecognized named group in pattern") end

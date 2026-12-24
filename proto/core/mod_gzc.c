@@ -85,6 +85,13 @@ static int gstep(lua_State *L, Gc *g, const unsigned char *s, size_t n, int end,
   size_t used = 0;
   acct_hit = NULL;
   for (;;) {
+    // zero bytes after a member are padding (a tape's block, RFC 1952 readers skip it); then only a member may follow
+    if (g->dec && g->members && !g->inmember) {
+      while (used < n && !s[used])
+        used++;
+      if (used < n && s[used] != 0x1f)
+        return fail(L, "data", "trailing data after the last gzip member");
+    }
     unsigned char *p = (unsigned char *)luaL_prepbuffsize(&b, OB);
     size_t ia = n - used > (1u << 30) ? (1u << 30) : n - used;
     g->z.next_in = (Bytef *)s + used;

@@ -99,8 +99,8 @@ end
 function M.remove_input(x)
   local h <close>, msg, code = fs.hold(x.name, false)
   if not h then return nil, msg, code end
-  local st = h:stat()
-  if not st or st.dev ~= x.stat.dev or st.ino ~= x.stat.ino then return nil, "changed" end
+  local other = R.need("usedinput")(h, x.stat)
+  if other then return nil, "changed", other end
   local path = x.name:find("/", 1, true) and x.name or "./" .. x.name
   if not allowed(h, path) then return nil, "Permission denied", 13 end
   return h:unlink()

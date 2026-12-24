@@ -4,6 +4,7 @@ local M = {}
 
 function M.install(P,G,H,recv,sendall,release)
   local N,nativeMethod=P.none,P.native_method
+  local lock=R.need("python/filelock")(P)
   local io={}
   G.SocketIO=H.class("SocketIO",io)
   local function live(f)
@@ -64,6 +65,11 @@ function M.install(P,G,H,recv,sendall,release)
   end)
   io.write=nativeMethod(function(a)
     local f,s=live(a[1]),P.buffer(a[2])
+    -- (one write of several threads at a time, as CPython's BufferedWriter)
+    f.writer=f.writer or {}
+    local held <close> = lock.hold(f.writer,function()
+      return "<_io.BufferedWriter name="..(f.sock.handle.fd or -1)..">"
+    end)
     sendall(f.sock,s)
     return #s
   end)

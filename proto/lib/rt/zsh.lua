@@ -227,7 +227,7 @@ end
 local function ifs1(S) local f = X.scalar(S, "IFS") if f == nil then return " " end return R.ifs1(S, f) end
 
 local function arith(S, e)
-  e = match(e, "^%s*(.-)%s*$")
+  e = R.need("trim").both(e)
   if match(e, "^%-?%d+$") then return tointeger(tonumber(e)) end
   local v = X.arith(S, e)
   return tointeger(v) or math.floor(tonumber(v) or 0)
@@ -550,11 +550,17 @@ R.need("zsh_arith")
 -- backslash quoting as (q) and :q give it: a control character as $'\n' or $'\033', and so each byte beyond
 -- ASCII unless the locale is a multibyte one and the text is UTF-8
 local CTL = {["\n"] = "\\n", ["\t"] = "\\t", ["\r"] = "\\r", ["\a"] = "\\a", ["\b"] = "\\b", ["\f"] = "\\f", ["\v"] = "\\v"}
+-- (~ and = are quoted where the shell expands them: at the start, and after = or : with magicequalsubst,
+-- whatever equals says; ~ everywhere with extendedglob)
 local function bsquote(s, S)
   local hi = find(s, "[\128-\255]") and not (X.mbcur() and utf8.len(s))
-  local prefix = S and opt(S, "equals") and sub(s, 1, 1) == "=" and "\\" or ""
-  return prefix .. (gsub(s, "[^!%w_%-%./,:@%%+=\128-\255]", function(c)
+  local magic, extended = S and opt(S, "magicequalsubst"), S and opt(S, "extendedglob")
+  return (gsub(s, "()([^!%w_%-%./,:@%%+\128-\255])", function(i, c)
     local b = byte(c)
+    if c == "~" or c == "=" then
+      local first = i == 1 or magic and find(sub(s, i - 1, i - 1), "[=:]")
+      return (first or c == "~" and extended) and "\\" .. c or c
+    end
     if b < 32 or b == 127 then return "$'" .. (CTL[c] or string.format("\\%03o", b)) .. "'" end
     return "\\" .. c
   end):gsub("[\128-\255]", function(c) if hi then return string.format("$'\\%03o'", byte(c)) end end))
@@ -665,7 +671,10 @@ local function quote(s, lvl, S)
   if lvl == 2 then return "'" .. gsub(s, "'", S and opt(S, "rcquotes") and "''" or "'\\''") .. "'" end
   if lvl == 3 then return '"' .. gsub(s, '[\\"$`]', "\\%0") .. '"' end
   if lvl == 4 then local q = X.quote(s) if sub(q, 1, 2) == "$'" then return (gsub(q, "\\(.)", zescape)) end return "$'" .. gsub(gsub(s, "\\", "\\\\"), "'", "\\'") .. "'" end
-  if lvl == "-" or lvl == "+" then return R.need("zsh_escape").minimal(s, lvl == "+", S and opt(S, "rcquotes")) end
+  if lvl == "-" or lvl == "+" then
+    local rc, extended, magic = S and opt(S, "rcquotes"), S and opt(S, "extendedglob"), S and opt(S, "magicequalsubst")
+    return R.need("zsh_escape").minimal(s, lvl == "+", rc, false, extended, magic)
+  end
   return s
 end
 -- (z): words as the shell would read them (quotes kept), separators as words of their own
@@ -689,7 +698,9 @@ local function zsplit(s, zo)
       -- Reuse the frontend's word scanner for quotes, substitutions and glob groups.
       -- Keep the rest of an incomplete command together for callers editing a line.
       parser.i, parser.zword = i, c == "(" and (not command or sub(s, i + 1, i + 1) == "(")
-      if not pcall(parser.word) then
+      local okw, ew = pcall(parser.word)
+      if not okw then
+        R.nomem(ew)
         o[#o + 1] = sub(s, i)
         break
       end

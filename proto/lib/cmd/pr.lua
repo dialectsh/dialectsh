@@ -2,6 +2,7 @@
 local R=...
 local H=vp.libload(DSH_LIB.."/cmd/_misc.lua",_ENV)(R)
 local unicode=vp.libload(DSH_LIB.."/clitools/unicode.lua",_ENV)()
+local dfs=require "dfs"
 local function fail(s) H.fail("pr: "..s) end
 local function options(a)
   local o={files={},cols=1,length=66,width=72}
@@ -47,7 +48,10 @@ local function options(a)
             else o.width=n o.truncate=k=="W" o.explicit=true end
           end
           break
-        else fail("invalid option "..x) end
+        else
+          R.need("hints_util").refuse("pr",x)
+          fail("invalid option "..x)
+        end
         j=j+1
       end
     end
@@ -87,6 +91,15 @@ local function tabs(s,pos)
   end))
 end
 
+-- the date of a page header: the file's time (path), or now; the number of seconds when its year does not fit the C
+-- library's, as GNU pr
+local function header_date(format,path)
+  local st=path and dfs.stat(path)
+  local seconds=st and st.mtime_s or os.time()
+  local known,date=pcall(os.date,format,seconds)
+  return known and date or ("%d.%09d"):format(seconds,st and st.mtime_n or 0)
+end
+
 local function render(o,inputs,path)
   local multi=o.cols>1
   local sep=o.sep or " "
@@ -98,7 +111,7 @@ local function render(o,inputs,path)
   local height=o.height
   local page,first=1,1
   local stat=o.header and path and path~="-" and vp.stat(path)
-  local date=o.header and os.date(o.datefmt or "%Y-%m-%d %H:%M",stat and math.floor(stat.mtime) or os.time())
+  local date=o.header and header_date(o.datefmt or "%Y-%m-%d %H:%M",stat and path)
   local title=o.title or (stat and path or "")
   local function number(n)
     local digits=tostring(n+(o.start or 1)-1):sub(-o.n)

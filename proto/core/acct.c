@@ -140,6 +140,15 @@ int acct_lkeep(AcctL *s, long long n) {
   s->keep = s->own = n;
   return 1;
 }
+void acct_lshrink(AcctL *s, long long n) {
+  if (!s || !s->a || s->keep <= n)
+    return;
+  s->keep = n;
+  if (s->own > n) {
+    acct_charge(s->a, n - s->own);
+    s->own = n;
+  }
+}
 void *acct_lalloc(void *ud, void *p, size_t o, size_t n) {
   AcctL *s = ud;
   size_t old = p ? o + ACCT_OVH : 0;

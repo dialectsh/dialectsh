@@ -11,7 +11,7 @@ instead of substituting a nearby behaviour. A refusal costs one edit; a plausibl
 
 ```console
 $ dialectsh-make --print-data-base
-dialectsh-make: unsupported: the option --print-data-base is not in dialectsh-make
+dialectsh-make: unsupported: the option --print-data-base: GNU make has it, dialectsh-make does not; for the value of a variable, use: --eval='show: ; @echo $(NAME)' show
 ```
 
 `dialectsh-nu -c 'print 1; http get URL'` stops before `print 1` runs, naming `http get` as not implemented. Some
@@ -100,7 +100,50 @@ eval:1:25: unknown name 'len'; write xs.size for a list or map, s.length for a s
     |                         ^
 ```
 
-Some refusals name no way out, bundled utilities word errors differently from GNU's, and a few known issues show
+A message for something that the original program has and dialectsh lacks is meant for people and agents alike: it is
+one line that lets the next command succeed. It has three parts, in this order:
+
+1. what was refused, by its name, with the file and line where there are any;
+2. that the original has it and the program here does not, so that it is not taken for a typing error;
+3. what to do instead, in words that say how good the replacement is:
+   - `use: X` does the same;
+   - `nearest: X (DIFFERENCE)` does not quite, and the parentheses say what is different;
+   - `without it: LOSS` says what is missing when you leave the option out; `leave it out` alone stands only where that
+     changes nothing: it is what happens anyway, or the condition before it says when;
+   - `run /usr/bin/NAME` is the original program, when it is installed and may run;
+   - `there is no replacement here`, with what would be missing where that is not plain: nothing is offered in place of a
+     protection such as `awk --sandbox` or `zip -e`, and nothing that could overwrite, delete or signal more.
+
+A condition such as "for an archive without a name twice" stands before the command and is part of it. A command that writes
+puts what it needs on the way into a new directory, `d=$(mktemp -d)`, or begins with `mkdir D`, which stops the rest when
+`D` exists; the original file is replaced last, or left to you. Its steps are joined with `&&`, so that a failure ends it. Where a
+part of a pipeline can fail unseen, the message says that.
+
+```console
+$ DSH_NOFALLBACK=1 dialectsh -c 'run { tar --totals -cf a.tar d }'
+tar: --totals: GNU tar has this option, the built-in tar does not; without it: no line with the number of bytes written; stat -c %s a.tar gives the size of the archive
+eval:1: tar: exit status 2
+```
+
+The files and values of the refused call are in the command where they can be shown, quoted for a shell. The words in
+capitals are yours: `F`, `NAME`, and `D`, a directory that does not exist yet. The value of an option is shown only where the
+replacement needs it, and never a password. Other options of the same call that are missing
+too follow after `also not here:`.
+
+A name that the original does not know either gets the original's own message, such as `unrecognized option '--foo'`; a
+frontend says `does not know it: check the spelling` of a name that is in none of its tables. No message suggests to weaken
+a policy or to leave `--untrusted`, or names a way around them: where the original program would do what is refused, the
+message says why it is not run. The status is the same with and without a replacement.
+
+The words are in one place, `proto/lib/rt/hints.lua`, with a table for each program in `proto/lib/rt/hints/`. Our tests
+have a case for each hint. They prove that the message is written as recorded; that the command in it,
+with values for the words in capitals, runs here without a program of the host; and that on the input of the case it gives
+what the original program gives (for `nearest:` and `without it:`, the part that stays the same). A command that writes runs
+a second time where its names are taken already, and must leave those files alone. The tests cannot check a condition or the words in
+parentheses: whether they name all that differs is a person's judgement, nor do they prove the same for other input. Some hints are in words, such as "write the name out": there the tests run an example that a person
+has judged, and count them. A case is not compared where the machine has no original program with that option.
+
+Some refusals name no replacement, bundled utilities word errors differently from GNU's, and a few known issues show
 an internal Lua error.
 
 ## Where the work runs
@@ -139,7 +182,7 @@ Under a policy (`DSH_POLICY`), what would get past the hooks is refused by defau
 
 ```console
 $ DSH_POLICY=$PWD/audit.lua dialectsh-sh -c "awk --sandbox 'BEGIN { print 1 }'; echo \"status \$?\""
-awk: option or input not supported by the built-in awk (under a policy the host's awk is not run in its place; run it by its path if the policy allows that)
+awk: --sandbox: gawk has this option, the built-in awk does not; run /usr/bin/gawk if the policy allows it
 audit: echo status 2
 status 2
 ```

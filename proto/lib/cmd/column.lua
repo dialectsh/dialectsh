@@ -71,7 +71,10 @@ local function longname(x,key)
     if l==key then return l end
     if l:sub(1,#key)==key then hits[#hits+1]=l end
   end
-  if #hits==0 then usage("unrecognized option '"..x.."'") end
+  if #hits==0 then
+    R.need("hints_util").refuse("column",x)
+    usage("unrecognized option '"..x.."'")
+  end
   if #hits>1 then usage("option '"..x:match("^[^=]*").."' is ambiguous; possibilities: '--"..table.concat(hits,"' '--").."'") end
   return hits[1]
 end
@@ -96,8 +99,11 @@ local function run(S,a)
           if not v then fail("missing argument") end
           o[k]=v
           break
-        elseif x:sub(2,2)~="-" and not k:match("[cdeEhilLnNoOprRsStTVWxJH]") then usage("invalid option -- '"..k.."'")
-        else fail("invalid option "..x) end
+        else
+          R.need("hints_util").refuse("column",key and "--"..key or "-"..k)
+          if not key and not k:match("[cdeEhilLnNoOprRsStTVWxJH]") then usage("invalid option -- '"..k.."'") end
+          fail("invalid option "..x)
+        end
       end
     end
     i=i+1
@@ -161,7 +167,7 @@ local function run(S,a)
       if selected(o.R,j) then s=pad..s elseif k<#visible then s=s..pad end
       parts[k]=s
     end
-    if not vp.write(1,table.concat(parts,o.o or "  "):gsub(" +$", "").."\n") then return 1 end
+    if not vp.write(1,(table.concat(parts,o.o or "  "):match("^.*[^ ]") or "").."\n") then return 1 end
   end
   return 0
 end

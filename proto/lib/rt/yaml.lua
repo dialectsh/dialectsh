@@ -11,13 +11,38 @@ local Y = {}
 local B = {null = NULL, list = function() return list() end, push = function(l, v) l[#l + 1] = v end, len = function(l) return #l end, at = function(l, i) return l[i] end,
   map = rec, put = rset, has = function(m, k) return m.v[k] ~= nil end, get = function(m, k) return m.v[k] end, each = function(m) return m.k end,
   ismap = function(x) return type(x) == "table" and x.t == "rec" end, islist = function(x) return type(x) == "table" and x.t == "list" end,
-  key = function(v) return v == NULL and "" or N.to_str(v) end, alias = function(v) return v end,
+  key = function(v) return v == NULL and "" or N.to_str(v) end,
   num = function(t, x, big) if big then local b = t:find("^0x") and 16 or t:find("^0o") and 8 or 10
     N.fail("shell::yaml::parse::int::base"..b, "Parsing Int Base "..b.." failed", "number too large to fit in target type") end return x end,
   bad = function(m, line) throw("Error while parsing YAML: " .. m .. " at line " .. line) end,
   unsup = function(what) throw("unsupported: YAML " .. what .. " (from yaml reads a common subset)") end}
 
+-- An alias gives the anchor's value itself, no copy, but whoever writes or walks the values meets it each time: a few
+-- lines of aliases of aliases are more than any memory holds. So the nodes that aliases stand for are counted, with the
+-- limit of dsh's parseYaml (lib/pure/ddoc.lua).
+local NODES = 1000000
+local function counter()
+  local sizes, total = {}, 0
+  local function size(v)
+    if type(v) ~= "table" or v.t ~= "rec" and v.t ~= "list" then return 1 end
+    if sizes[v] then return sizes[v] end
+    local n = 1
+    if v.t == "list" then for i = 1, #v do n = n + size(v[i]) end
+    else for _, k in ipairs(v.k) do n = n + size(v.v[k]) end end
+    sizes[v] = n
+    return n
+  end
+  return function(v)
+    total = total + size(v)
+    if total > NODES then
+      throw("Error while parsing YAML: aliases expand to more than " .. NODES .. " nodes (an alias bomb?)")
+    end
+    return v
+  end
+end
+
 function Y.parse(src)
+  B.alias = counter()
   local docs = YT.parseall(src, B)
   if docs.n == 0 then return NULL end
   if docs.n == 1 then return docs[1] end

@@ -58,6 +58,7 @@ local function run(S,a)
   if db~="passwd" and db~="group" and db~="hosts" and db~="services" then
     -- (glibc's getent prints its hint on standard output)
     vp.write(1,"Try `getent --help' or `getent --usage' for more information.\n")
+    if db:match("^%-") then R.need("hints_util").refuse("getent",db) end
     H.fail("Unknown database: "..db,1)
   end
   local records={}

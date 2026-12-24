@@ -249,8 +249,8 @@ run { ${args[0]} --dialect lua -c "print(vp)" }
 E
 
 # memory: the script's own values are limited from outside (ulimit -v); running out is an error of the script, and the
-# shell goes on. Filling 1.2 GB takes a while: 3 to 7 s with glibc, up to 18 s with musl on an idle machine (string.rep
-# of one byte is a memcpy call for each, 8 times slower there), so these have a minute
+# shell goes on. Filling 1.2 GB takes at most 4 s on an idle machine (memory-map), but these cases do far more than the
+# others, and a small machine runs other suites beside them: they have a minute
 v() {
   if [ "$NOV" ]; then cat > /dev/null; echo "skip $1 (no start under ulimit -v: ASan)"; return; fi
   VL=1200000 LIMIT=60; u "$@"; VL= LIMIT=20
@@ -266,6 +266,37 @@ v memory-list "s: $NOMEM/1" <<'E'
 val l = []
 while (true) l.add("x".repeat(20000) + l.size)
 E
+# (memory-list took 15 s with musl, and more than its minute on a busy machine: a repeated string was one memcpy for each
+# copy. Many small copies are compared with few large ones, the best of 7: they took 15 times as long with glibc, 40 to
+# 60 times with musl, and now about as long)
+cat > rep.lua <<'E'
+local function best(unit, n)
+  local least = math.huge
+  for _ = 1, 7 do
+    local t = os.clock()
+    for _ = 1, 200 do unit:rep(n) end
+    least = math.min(least, os.clock() - t)
+  end
+  return least
+end
+local small, large = best("x", 20000), best(("x"):rep(1000), 20)
+print(small < 8 * large and "ok" or "slow: " .. small .. " s, " .. large .. " s with large ones")
+local function joined(s, n, sep)
+  local t = {}
+  for i = 1, n do t[i] = s end
+  return table.concat(t, sep)
+end
+for _, s in ipairs {"", "a", "ab", "abc", "0123456789abcdef!"} do
+  for _, sep in ipairs {"", ",", "<>", "a separator longer than the string"} do
+    for n = 0, 70 do
+      if s:rep(n, sep) ~= joined(s, n, sep) then print("wrong", s, n, sep) end
+    end
+  end
+end
+print(pcall(string.rep, "x", 1 << 62, "yyy"))
+E
+got=$("$D" --dialect lua rep.lua 2>&1 | tr '\n\t' '  ')
+if [ "$got" = 'ok false resulting string too large ' ]; then echo "ok repeat"; else echo "BAD repeat: $got"; bad=1; fi
 v memory-map 's: not enough memory*/1' <<'E'
 val m = [:]
 var i = 0

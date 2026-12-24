@@ -29,10 +29,17 @@ local function pass(S,a)
   if not flags:find("p") or a[#a]:match("^%-") then return end
   local dir=a[#a]
   if flags:find("d") and not vp.stat(dir) then
-    local ok,e=require("dfs").mkdir(dir,448)
-    if not ok then
-      vp.write(2,"cpio: "..dir..": "..tostring(e).."\n")
-      return 1
+    -- (the directories above it too, each with the mode of a new directory)
+    local dfs,stop=require("dfs"),0
+    while stop<#dir do
+      stop=dir:find("/",stop+2,true) or #dir+1
+      local part=dir:sub(1,stop-1)
+      local ok,e=true
+      if not vp.stat(part) then ok,e=dfs.mkdir(part,511) end
+      if not ok then
+        vp.write(2,"cpio: "..part..": "..tostring(e).."\n")
+        return 1
+      end
     end
   end
   S.cpio={

@@ -1639,3 +1639,23 @@ mkdir -p r/s; echo f > r/f; ln -s r l; ln -s r/f lf; for p in l l/ l/f l/x l/x/y
 ln -s nowhere dl; ln -s lo lo; ln -s lb la; ln -s la lb; for p in dl dl/ dl/x dl/.. dl/. lo lo/x lo/.. la/x no no/ no/x no/. no/.. no/./x; do for o in -s -es -ms -L; do realpath $o $p 2>&1 | sed "s|^/.*/w/|W/|; s|^/.*/w$|W|"; done; done
 mkdir -p r/s; echo f > r/f; echo g > r/s/g; ln -s r l; ln -s l/s d; cd l; for p in f x f/x s/g . .. ../a.txt s/..; do realpath -s $p 2>&1 | sed "s|^/.*/w/|W/|; s|^/.*/w$|W|"; done; cd ../d; for p in g .. ../f x; do realpath -s $p 2>&1 | sed "s|^/.*/w/|W/|"; done
 mkdir -p r/s; echo f > r/f; ln -s r l; for x in --relative-to=l --relative-to=r --relative-base=l --relative-base=. --relative-to=l/f --relative-to=l/f/x --relative-to=no/x; do for o in -s -es -L; do realpath $o $x l/f r/f l/s 2>&1 | sed "s|^/.*/w/|W/|"; done; done
+ls -L dangling; echo $?; ls -H dangling a.txt; echo $?; ls -lL dangling; echo $?; ls -LH dangling ln-a; echo $?; ls -d dangling; ls -dL dangling; echo $?
+mkdir q; ln -s nowhere q/dang; ln -s loop q/loop; ln -s ../d q/dir; echo x > q/f; for o in -L -aL -1L -H; do ls $o q; echo $?; done
+mkdir q; ln -s nowhere q/dang; ln -s loop q/loop; ln -s ../d q/dir; echo x > q/f; for o in -FL -pL -tL -SL; do ls $o q 2>&1 | sort; ls $o q > /dev/null 2>&1; echo $?; done
+mkdir q; ln -s nowhere q/dang; ls -lL q; echo $?; ls -iL q; echo $?; ls -sL q; echo $?; cd q; ls -lL; echo $?
+mkdir -p q/sub; echo x > q/sub/f; ln -s .. q/sub/up; ln -s sub q/link; ls -RL q; echo $?; ls -R q; echo $?; ls -R q/; echo $?
+mkdir -p q/b q/z; ln -s b q/c; ln -s z q/a; echo x > q/f; for o in '' -r -L -S; do ls $o --group-directories-first q; done
+ls -i a.txt ln-a dangling | awk '{print $1}' | uniq | wc -l; ls -s ln-a; ls -F ln-a ln-d dangling
+for m in 01 03 04 06 07 09 10 12; do date -d 2025-$m-15 '+%q %-q %5q %_3q %Y-Q%q'; done
+date -d @1234567890.0504 '+%Q %v %i %f %J %K %L %E %O %! %5Q %_8v %-7i %012f %5% %+ %'
+date -d @1234567890.0504 '+%3N|%-3N|%_3N|%12N|%-N|%_N|%05N|%N%%%3N|%1N%2N'
+for z in UTC Asia/Kolkata America/St_Johns XYZ-3:07:09; do TZ=$z date -d @0 '+%z|%-z|%_z|%8z|%_8z|%:z|%-:z|%_:z|%10:z|%::z|%_12::z|%:::z|%-:::z|%9:::z|%:Y|%::::z'; done
+date -d @1234567890 '+%-5d|%-5a|%5d|%_5d|%05e|%5a|%05a|%^5a|%#a|%#p|%#Z|%^b|%5F|%12F|%_12F|%12T|%012T|%10D|%5n|%10s|%15s|%_15s|%-j|%_j|%k|%-k|%0k|%l|%05l'
+for t in @-62135596800 @-30641760001 @253402300800; do TZ=UTC date -d $t '+%Y|%C|%y|%G|%g|%F|%-Y|%_Y|%6Y|%_6Y|%+Y|%+4Y|%+6Y|%+C|%+3C|%+3y|%-F|%_F|%+F|%5C|%D|%s'; done
+date -d @1234567890 '+%Ey %EY %EC %Ec %Ex %EX %Od %Oe %OH %Om %Oy %Eq %Ed %Oa %EN %5EY %E5Y'; date -d @0 +%300d | wc -c; date -d @0 '+%y%%%m%%d%%%%'
+mkdir hid; echo x > hid/f; ln -s hid/f q; ln -s hid/none q2; ln -s a.txt/x q3; chmod 0 hid; for o in -1 -R -s -i -t -p -m -d; do ls $o q; echo $?; done; ls q q2 q3 a.txt; echo $?; chmod 755 hid
+mkdir q; echo x > q/f; ln -s f q/l; mkdir q/d; mkfifo q/p; chmod 444 q; for o in -1 -l -i -s -t -S -u -X -F -p -R -m -a --group-directories-first; do ls $o q > /dev/null 2> msgs; echo "$o $? $(sort msgs | tr '\n' ' ')"; done; rm msgs; ls -p q; ls -1l q 2>/dev/null; chmod 755 q
+mkdir q; ln -s nowhere q/dang; for o in --sort=size --sort=time --sort=none --sort=extension -p\ -v -u\ -X -v\ -c -S\ -v -v\ -S -t\ -U -U\ -t; do ls -L $o q; echo "$o $?"; done; for t in dumb xterm; do TERM=$t LS_COLORS= COLORTERM= ls -L --color=always q > /dev/null; echo $?; done
+mkdir -p q/d/lock; chmod 0 q/d/lock; ls -R q; echo $?; cd q; ls -R; echo $?; ls d/lock; echo $?; chmod 755 d/lock
+echo 1 > v10; echo 22 > v9; echo 333 > v1.b; touch v3.a; for o in '-S -v' '-v -S' '-X -S' '-S -X' '-u -X' '-X -v' '-U -S'; do ls $o v* | tr '\n' ' '; done; ln -s d q; ls -g q | cut -c1-10; ls --indicator-style=file-type q
+mkdir q; echo aaaa > q/a; echo b > q/b; echo cc > q/c; touch -d 2001-01-01 q/b; touch -d 2002-01-01 q/c; for o in '--sort=none -t' '--sort none -S' '--sort=size -t' '-t --sort=size' '--sort=time -S' '--sort=extension -tr' '--sort=none -w 80 -S' '--sort=none -X' '--sort=size -v'; do ls $o q | tr '\n' ' '; done; chmod 444 q; for o in '--sort=none -t' '-t --sort=none' '--sort=none -X'; do ls $o q > /dev/null 2>&1; echo $?; done; chmod 755 q

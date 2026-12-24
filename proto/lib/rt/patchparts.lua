@@ -50,7 +50,8 @@ end
 
 -- The patches in LINES. NAMED: the file to patch was given
 -- -> a list of {head = see rt/patchhead.lua, hunks, from = the line its header starts at, at = the line it is told by},
---    {lost = the line of a hunk that belongs to no patch} and, last, {why = the error that ends the run}
+--    {lost = the line of a hunk that belongs to no patch} and, last, {why = the error that ends the run};
+--    the number of the line after the last patch
 function M.read(o, lines, named)
   local parts, from = {}, 1
   while from <= #lines do
@@ -75,7 +76,7 @@ function M.read(o, lines, named)
     end
     from = after
   end
-  return parts
+  return parts, from
 end
 
 -- the names that the patches PARTS rename (REVERSED: the other way round), as a set

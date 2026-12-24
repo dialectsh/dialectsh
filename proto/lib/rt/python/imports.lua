@@ -262,12 +262,12 @@ function M.install(P)
     end
     local function refuse(message) P.raise(P.call(B.SystemExit, {"dialectsh-python: " .. message}, {})) end
     if native(asked) then
-      refuse("-m " .. asked .. " is not supported; docs/frontends/python.md names the modules -m runs")
+      refuse(R.need("hints_python").module(asked, true) .. "; docs/frontends/python.md names the modules -m runs")
     end
     if not record and name ~= asked then
       refuse("No module named " .. name .. "; '" .. asked .. "' is a package and cannot be directly executed")
     end
-    if not record then refuse("No module named " .. name) end
+    if not record then refuse(R.need("hints_python").module(name)) end
     if record.package or not record.filename then missing(name, "No executable source for " .. name) end
     return record, name, parent
   end

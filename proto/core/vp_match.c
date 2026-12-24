@@ -109,6 +109,27 @@ int vpl_fnmatch(lua_State *L) {
     uselocale(old);
   return fnresult(L, r, fs);
 }
+/* the script's locale for a regex, put in use: characters and classes from argument 5 (LC_CTYPE); 6 (LC_COLLATE) is set
+   up too, though the vendored regex orders ranges by code point and takes an equivalence class as its one character, on
+   every C library. -> the locale to free after *old is in use again; 0 for neither argument */
+static locale_t script_on(lua_State *L, locale_t *old) {
+  if (!lua_isstring(L, 5) && !lua_isstring(L, 6))
+    return 0;
+  locale_t b = duplocale(LC_GLOBAL_LOCALE);
+  if (b && lua_isstring(L, 5)) {
+    locale_t t = newlocale(LC_CTYPE_MASK, lua_tostring(L, 5), b);
+    if (t)
+      b = t;
+  }
+  if (b && lua_isstring(L, 6)) {
+    locale_t t = newlocale(LC_COLLATE_MASK, lua_tostring(L, 6), b);
+    if (t)
+      b = t;
+  }
+  if (b)
+    *old = uselocale(b);
+  return b;
+}
 /* POSIX extended regex: regex(pattern,subject[,icase]) -> {[0]=whole,[1]=group...} | false | nil,error */
 // regex(pattern, string, icase, flags): flags "c" matches bytes (the script's locale is not a multibyte one)
 /* (5th: the shell's LC_CTYPE locale name, which its variables name and the process never set: one process) */
@@ -116,27 +137,7 @@ int vpl_regex(lua_State *L) {
   size_t sl;
   const char *p = ckstr(L, 1), *s = luaL_checklstring(L, 2, &sl);
   locale_t old = bytes_on(luaL_optstring(L, 4, ""));
-  locale_t nl = 0;
-  /* the script's locale for it: characters and classes from 5 (LC_CTYPE); 6 (LC_COLLATE) is set up too, though the
-     vendored regex orders ranges by code point and takes an equivalence class as its one character, on every C library
-   */
-  if (!old && (lua_isstring(L, 5) || lua_isstring(L, 6))) {
-    locale_t b = duplocale(LC_GLOBAL_LOCALE);
-    if (b && lua_isstring(L, 5)) {
-      locale_t t = newlocale(LC_CTYPE_MASK, lua_tostring(L, 5), b);
-      if (t)
-        b = t;
-    }
-    if (b && lua_isstring(L, 6)) {
-      locale_t t = newlocale(LC_COLLATE_MASK, lua_tostring(L, 6), b);
-      if (t)
-        b = t;
-    }
-    if (b) {
-      nl = b;
-      old = uselocale(nl);
-    }
-  }
+  locale_t nl = old ? 0 : script_on(L, &old);
   regex_t re;
   int r = vp_regcomp(&re, p, REG_EXTENDED | (lua_toboolean(L, 3) ? REG_ICASE : 0));
   if (r) {
@@ -154,20 +155,23 @@ int vpl_regex(lua_State *L) {
   size_t n = re.re_nsub + 1;
   if (n > 100)
     n = 100;
-  r = regexec(&re, s, n, m, 0);
+  // (to the end of the string: a line of a file can have a NUL in it)
+  m[0].rm_so = 0;
+  m[0].rm_eo = (regoff_t)sl;
+  r = regexec(&re, s, n, m, REG_STARTEND);
+  // (freed before any Lua value is made: that can fail, and jumps out of here)
+  vp_regfree(&re);
   if (old)
     uselocale(old);
   if (nl)
     freelocale(nl);
   if (r == REG_NOMATCH) {
-    vp_regfree(&re);
     lua_pushboolean(L, 0);
     return 1;
   }
   if (r) {
     char b[256];
-    regerror(r, &re, b, sizeof b);
-    vp_regfree(&re);
+    regerror(r, NULL, b, sizeof b);
     lua_pushnil(L);
     lua_pushstring(L, b);
     return 2;
@@ -189,33 +193,108 @@ int vpl_regex(lua_State *L) {
     lua_pushinteger(L, m[i].rm_so < 0 ? -1 : (lua_Integer)m[i].rm_eo);
     lua_rawseti(L, -2, (lua_Integer)(2 * i + 2));
   }
-  vp_regfree(&re);
   return 2;
 }
-int vpl_glob(lua_State *L) {
-  glob_t g;
-  const char *f = luaL_optstring(L, 2, ""), *p0 = ckstr(L, 1);
-  char vb[PATH_MAX];
-  size_t k = 0;
-  const char *p = vp_vproc(p0, vb, &k);
-  size_t ok0 = p != p0 ? (p0[1] == 'd' ? 7 : strcspn(p0 + 6, "/") + 6) : 0; // original /dev/fd or /proc prefix
-  locale_t old = bytes_on(f);
-  int r = glob(p, strchr(f, '.') ? GLOB_PERIOD : 0, 0, &g);
+/* regback(pattern, string, from, limit, ctype) -> {start, end, ...}, next | nil, error: the matches of a POSIX extended pattern
+ * as GNU tac -r finds its separators, from the end back: at each place from FROM down the longest match that ends before
+ * LIMIT, which is then the start of that match (an empty match has its end one before its start). ^ and $ are the ends
+ * of lines too, and . takes no newline. It tries at most BACKSTEP places, so that a long text can be interrupted: next
+ * is the place to go on from, 0 at the end (limit: the last start found). Places count from 1. ctype: the script's
+ * LC_CTYPE; in a UTF-8 one a match starts and ends with a whole character. */
+#define BACKSTEP 16384
+int vpl_regback(lua_State *L) {
+  size_t sl;
+  const char *p = ckstr(L, 1), *s = luaL_checklstring(L, 2, &sl);
+  lua_Integer q = luaL_checkinteger(L, 3), limit = luaL_checkinteger(L, 4), n = 0;
+  luaL_argcheck(L, q >= 1 && (size_t)q <= sl + 1, 3, "not a place in the string");
+  luaL_argcheck(L, limit >= q && (size_t)limit <= sl + 1, 4, "not a place in the string");
+  // (the table grows, which can raise an error, only while no compiled pattern is held)
+  regmatch_t *found = lua_newuserdatauv(L, BACKSTEP * sizeof *found, 0);
+  regex_t re;
+  char b[256];
+  locale_t old = 0, nl = script_on(L, &old);
+  int r = vp_regcomp(&re, p, REG_EXTENDED | REG_NEWLINE);
+  if (r)
+    regerror(r, &re, b, sizeof b);
+  else {
+    lua_Integer stop = q > BACKSTEP ? q - BACKSTEP : 0;
+    for (; q > stop && (!r || r == REG_NOMATCH); q--) {
+      regmatch_t m = {.rm_so = (regoff_t)q - 1, .rm_eo = (regoff_t)limit - 1};
+      r = regexec(&re, s, 1, &m, REG_STARTEND | REG_ATSTART);
+      // (a start inside a character is moved to the next one)
+      if (!r && m.rm_so == q - 1) {
+        found[n++] = m;
+        limit = q;
+      }
+    }
+    if (r == REG_NOMATCH)
+      r = 0;
+    if (r)
+      regerror(r, &re, b, sizeof b);
+    vp_regfree(&re);
+  }
   if (old)
     uselocale(old);
+  if (nl)
+    freelocale(nl);
+  if (r) {
+    lua_pushnil(L);
+    lua_pushstring(L, b);
+    return 2;
+  }
+  lua_createtable(L, (int)(2 * n), 0);
+  for (lua_Integer i = 0; i < n; i++) {
+    lua_pushinteger(L, (lua_Integer)found[i].rm_so + 1);
+    lua_rawseti(L, -2, 2 * i + 1);
+    lua_pushinteger(L, (lua_Integer)found[i].rm_eo);
+    lua_rawseti(L, -2, 2 * i + 2);
+  }
+  lua_pushinteger(L, q);
+  return 2;
+}
+typedef struct {
+  glob_t g;
+  const char *pre; // the original /dev/fd or /proc prefix, plen bytes (0: none), for the first k bytes of a path
+  size_t plen, k, n;
+} Globbed;
+static int globtable(lua_State *L) {
+  Globbed *t = lua_touserdata(L, 1);
   lua_newtable(L);
-  if (!r) {
-    for (size_t i = 0; i < g.gl_pathc; i++) {
-      const char *x = g.gl_pathv[i];
-      if (ok0 && strlen(x) >= k) {
-        lua_pushlstring(L, p0, ok0);
-        lua_pushstring(L, x + k);
-        lua_concat(L, 2);
-      } else
-        lua_pushstring(L, x);
-      lua_rawseti(L, -2, i + 1);
-    }
-    globfree(&g);
+  for (size_t i = 0; i < t->n; i++) {
+    const char *x = t->g.gl_pathv[i];
+    if (t->plen && strlen(x) >= t->k) {
+      lua_pushlstring(L, t->pre, t->plen);
+      lua_pushstring(L, x + t->k);
+      lua_concat(L, 2);
+    } else
+      lua_pushstring(L, x);
+    lua_rawseti(L, -2, i + 1);
   }
   return 1;
+}
+// glob(3) takes a directory that cannot be opened for an empty one, right for one that may not be read; without the
+// memory for it the names in it would be missing without a word, before rm or mv, say
+static int globerr(const char *path, int e) {
+  (void)path;
+  return e == ENOMEM;
+}
+int vpl_glob(lua_State *L) {
+  const char *f = luaL_optstring(L, 2, ""), *p0 = ckstr(L, 1);
+  char vb[PATH_MAX];
+  Globbed t = {.pre = p0};
+  const char *p = vp_vproc(p0, vb, &t.k);
+  t.plen = p != p0 ? (p0[1] == 'd' ? 7 : strcspn(p0 + 6, "/") + 6) : 0;
+  locale_t old = bytes_on(f);
+  int r = glob(p, strchr(f, '.') ? GLOB_PERIOD : 0, globerr, &t.g);
+  if (old)
+    uselocale(old);
+  // (GLOB_ABORTED: by globerr, no other error ends it)
+  if (r == GLOB_NOSPACE || r == GLOB_ABORTED) {
+    globfree(&t.g);
+    return vp_nomem(L);
+  }
+  t.n = r ? 0 : t.g.gl_pathc;
+  int st = vp_make(L, globtable, &t);
+  globfree(&t.g);
+  return st ? lua_error(L) : 1;
 }

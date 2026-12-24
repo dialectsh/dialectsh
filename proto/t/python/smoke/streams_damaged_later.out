@@ -1,0 +1,48 @@
+bz2 other bytes 330 330
+bz2 one other byte 330 330
+bz2 damage in the second stream OSError OSError
+bz2 damage in the second stream OSError OSError
+bz2 damage in the second stream OSError OSError
+bz2 damage in the second stream OSError OSError
+bz2 damage in the second stream OSError OSError
+bz2 damage in the second stream OSError OSError
+bz2 1 zeros at the beginning of the second stream OSError OSError
+bz2 2 zeros at the beginning of the second stream OSError OSError
+bz2 4 zeros at the beginning of the second stream OSError OSError
+lzma other bytes LZMAError LZMAError
+lzma one other byte LZMAError EOFError
+lzma damage in the second stream LZMAError LZMAError
+lzma damage in the second stream LZMAError LZMAError
+lzma damage in the second stream LZMAError LZMAError
+lzma damage in the second stream LZMAError LZMAError
+lzma damage in the second stream LZMAError LZMAError
+lzma damage in the second stream LZMAError LZMAError
+lzma 1 zeros at the beginning of the second stream LZMAError EOFError
+lzma 2 zeros at the beginning of the second stream LZMAError EOFError
+lzma 4 zeros at the beginning of the second stream LZMAError LZMAError
+bz2 1 zeros 330 330
+bz2 a stream after 1 zeros 1098 1098
+bz2 other bytes after 1 zeros 330 330
+bz2 4 zeros 330 330
+bz2 a stream after 4 zeros 1098 1098
+bz2 other bytes after 4 zeros 330 330
+bz2 8191 zeros 330 330
+bz2 a stream after 8191 zeros 1098 1098
+bz2 other bytes after 8191 zeros 330 330
+bz2 20000 zeros 330 330
+bz2 a stream after 20000 zeros 1098 1098
+bz2 other bytes after 20000 zeros 330 330
+lzma 4 zeros 330 330
+lzma a stream after 4 zeros 1098 1098
+lzma 8 zeros 330 330
+lzma a stream after 8 zeros 1098 1098
+lzma 8188 zeros 330 330
+lzma a stream after 8188 zeros 1098 1098
+lzma 20000 zeros 330 330
+lzma a stream after 20000 zeros 1098 1098
+lzma 1 zeros LZMAError EOFError
+lzma a stream after 1 zeros LZMAError EOFError
+lzma 6 zeros LZMAError EOFError
+lzma a stream after 6 zeros LZMAError EOFError
+lzma 8191 zeros LZMAError EOFError
+lzma a stream after 8191 zeros LZMAError EOFError

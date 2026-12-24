@@ -189,4 +189,43 @@ for _, c in ipairs(order) do
     else bad = bad + 1 print("BAD " .. name .. ": " .. c .. "\n-- want\n" .. w.text .. "\n-- got\n" .. got) end
   end
 end
+-- a date in a table: nu rounds the difference to the nearest second. What nu 0.117 printed for differences 600 and 400 ms
+-- below each step's first whole second (table, 2026: past, and "in ..." for the same in the future), then for exact halves
+-- its rule, half a second away from 0; past 2^63 ns the rest of a second is dropped
+local EDGES = {
+  {11, "now", "11 seconds"}, {46, "45 seconds", "a minute"}, {91, "a minute", "2 minutes"},
+  {300, "4 minutes", "5 minutes"}, {2701, "45 minutes", "an hour"}, {5401, "an hour", "2 hours"},
+  {79201, "22 hours", "a day"}, {129601, "a day", "2 days"}, {561601, "6 days", "a week"},
+  {907201, "a week", "2 weeks"}, {2505601, "4 weeks", "a month"}, {3888001, "a month", "2 months"},
+  {29808001, "11 months", "a year"}, {47260801, "a year", "2 years"},
+}
+local function shown(ms, nowns) -- of a date ms milliseconds after now
+  local at = {now = 1700000000, nowns = nowns}
+  local ns = at.nowns + ms % 1000 * 1000000
+  return (F.cell({t = "date", s = at.now + ms // 1000 + ns // 1000000000, ns = ns % 1000000000}, nil, at))
+end
+local function edges(name, below, above)
+  local wrong = {}
+  for _, e in ipairs(EDGES) do
+    for _, nowns in ipairs {0, 1000000, 499999999, 500000000, 999999999} do -- (wherever in its second the clock is)
+      for _, c in ipairs {{below, e[2]}, {above, e[3]}} do
+        local ms, past, future = e[1] * 1000 + c[1], c[2] .. " ago", "in " .. c[2]
+        if c[2] == "now" then past, future = "now", "now" end
+        local p, f = shown(-ms, nowns), shown(ms, nowns)
+        if p ~= past or f ~= future then wrong[#wrong + 1] = ms .. " ms: " .. p .. ", " .. f end
+      end
+    end
+  end
+  if #wrong == 0 then print("ok " .. name)
+  else bad = bad + 1 print("BAD " .. name .. ": " .. table.concat(wrong, "; ")) end
+end
+edges("relative-times", -600, -400)
+edges("relative-times-half", -501, -500)
+-- (292 and 293 years of 365 days, less 400 ms: 2^63 ns are between the two)
+local far = {}
+for i, years in ipairs {292, 293} do
+  far[i] = F.cell({t = "date", s = 0, ns = 0}, nil, {now = years * 31536000 - 1, nowns = 600000000})
+end
+if far[1] == "292 years ago" and far[2] == "292 years ago" then print("ok relative-times-far")
+else bad = bad + 1 print("BAD relative-times-far: " .. far[1] .. ", " .. far[2]) end
 print(string.format("store: %d cases, %d bad, %d of the failing ones with nu's wording", n, bad, wording))

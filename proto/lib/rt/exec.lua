@@ -126,9 +126,7 @@ function R.appletproc(S, argv, envx, rdl, tail, fg, whole)
   end
   if fg then
     S.extat = vp.now()
-    local st = R.fgwait(S, pid, argv, nil, rdl)
-    if st == 1 and argv[1] == "ls" then st = 2 end
-    return st
+    return R.fgwait(S, pid, argv, nil, rdl)
   end
   local st = R.waitfor(S, pid, S.bash
     and function(st, sg, co)
@@ -138,7 +136,6 @@ function R.appletproc(S, argv, envx, rdl, tail, fg, whole)
     end)
   local sg = S.wsig
   if tail and sg and sg > 0 and st == 128 + sg then error({k = "sig", n = sg}, 0) end
-  if st == 1 and argv[1] == "ls" then st = 2 end
   return st
 end
 -- run a resolved external/applet in this strand's fd table; wait
@@ -247,7 +244,6 @@ function R.launch(S, kind, impl, argv, envx, direct, rec)
       and function(st, sg, co)
         if sg > 0 and st == 128 + sg then R.bx.sigreport(S, id, sg, co, S.bashcmd or concat(argv, " ")) end
       end)
-    if st == 1 and argv[1] == "ls" then st = 2 end
     local sg = S.wsig
     if last and sg and sg > 0 and st == 128 + sg then error({k = "sig", n = sg}, 0) end
     -- as for a process killed (below)
@@ -571,8 +567,8 @@ local function shtrace(S, argv)
   if ps:find("[$`]") then
     S.opts.xtrace = nil
     local ok, f = pcall(R.word, S, ps)
-    if ok then ps = f end
     S.opts.xtrace = true
+    if ok then ps = f else R.nomem(f) end
   end
   vp.write(2, ps .. concat(o, " ") .. "\n")
 end
@@ -881,8 +877,7 @@ function R.exec(S, argv, assigns, nofunc, force, lookup)
         -- (another program is preferred for this call, but with none ours runs it: sort -S)
       elseif kind == "applet" then
         if pp ~= nil then S.vars.PATH = pp or nil end
-        vp.write(2, name .. ": option or input not supported by the built-in " .. name .. " (and no external " .. name
-          .. " found)\n")
+        vp.write(2, R.need("hints_util").call(S, name, argv, R.need("fallback").why(name, argv, assigns), "none"))
         return 2
       end
     end

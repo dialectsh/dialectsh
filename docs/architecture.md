@@ -179,7 +179,9 @@ a command, and else handed over: `find -fprint`, `tar --posix`, `rg --json` and 
   install `-s`, `--strip-program`; man unless it is `man -w`, because of its pager;
 * refused when a variable asks for it (`TAR_OPTIONS`, `TAPE`, `RIPGREP_CONFIG_PATH`, `ZIPOPT`, `ZIP`, `MANOPT`).
 
-A call that is not clear is refused too. What is handed over gets an environment of its own
+A call that is not clear is refused too. So is one that could make what the bundled utility refuses to make, a hard link
+or a special file, under any policy as well as untrusted (below, "What a policy always refuses"). What is handed over
+gets an environment of its own
 (`proto/lib/rt/hostenv.lua`), so that neither a program the host's starts by its own choice (gzip for `tar -z`,
 `rg -z` and `file -z`) nor code it loads is the script's. `PATH` is `/usr/bin:/bin:/usr/sbin:/sbin`, whatever the script
 has set: a compressor in another directory, `/usr/local/bin/xz` for example, is not found there, and the call fails. Of
@@ -337,7 +339,7 @@ sh: 1: rm: denied by policy
 ```
 
 `R.cooperative = true` says that the policy is for audit and control of scripts you trust: they run as they would without a
-policy, apart from the calls refused under any policy (below), and the hooks see what they do. Without it, a policy makes the session untrusted: dialectsh script runs in its
+policy, apart from the calls refused under any policy (below, "What a policy always refuses"), and the hooks see what they do. Without it, a policy makes the session untrusted: dialectsh script runs in its
 restricted mode (see below), where for example `.capture()` is refused, and an event kind that the policy does not
 handle (see `R.events` below) is denied instead of allowed.
 
@@ -444,11 +446,78 @@ dialectsh-sh: 1: secret/key: denied by policy
 cat: ./key: Permission denied
 ```
 
+### Calls that a bundled utility does not support
+
 Without a policy, the runtime passes a call it recognizes as unsupported to the host's program of that name.
 Under a policy the call fails with status 2 because the host's program would be outside the hooks.
 A policy that sets `R.hostfallback = true` allows the host's program, and the hook sees it as an external
 command with `fallback = true`.
-Even with this setting, under a policy bundled `ln`, `link` and `cp -l` (also `cp -al`) refuse to create hard links, and bundled `mkfifo` refuses FIFO creation.
+
+### What a policy always refuses
+
+Under a policy, whatever it sets, and under `--untrusted` the bundled utilities make no hard link, FIFO, socket file or
+device file: `ln` without `-s`, `link`, `cp -l` and `mkfifo` fail, `cp -r`, `mv` to another file system, `tar -x` and
+`cpio -i` and `-p` leave out the special files and say so, and a copy that should keep files linked to each other
+(`cp -a`) copies each. Of the names of one file in an archive, `tar` keeps the first and leaves out the links to it.
+`cpio` leaves out every name of a file that has several, so its contents are missing afterwards; it names them and ends
+with status 1. No event would show a hard link, and it is a second path to a file that a path rule denies.
+
+Neither does the host's program make them in place of ours. A call with an option that the bundled utility lacks fails
+with status 2 and a message, under `R.hostfallback = true` and `--untrusted` too, when it could make one
+(`proto/lib/rt/refused.lua`): every such call of `mkfifo` and `mv`; `ln` unless `-s` stands before the first operand
+and before any option that is unknown; `cp` with `-l`, `-r`, `-R`, `-a`, `-d`, `--preserve=links` or `--preserve=all`;
+`tar -x`, also from `TAR_OPTIONS`; `cpio` with `-i` (unless `-t` stands there, as `-s` for `ln`) or `-p`. A tree or an
+archive is not searched for links first: `tar --totals -xf a.tar` is refused, `tar -xf a.tar`, `tar --totals -tf a.tar`
+and `ln -i -s a b` work. A program that the script starts by its path (`/usr/bin/ln`), and any other outside program,
+does what it does: rule on its `exec` event.
+
+### Rules for HTTP: `R.net`
+
+A policy can list the addresses that dialectsh script's `http` (and Python's `https:` requests) may reach. The list is
+asked before the hooks get their `net` events, and needs `"net"` in `R.events`:
+
+```lua
+R.events = {"exec", "open", "net"}
+R.net = {
+  allow = {"api.github.com", "*.example.org", "10.1.0.0/16", {host = "intranet.test", scheme = "https", port = 443, path = "/api"}},
+  deny = {{host = "*.example.org", path = "/admin"}, "169.254.0.0/16"},
+}
+```
+
+* An entry is a name, `*.` and a name (any name below it), an IP address or a range, or a table with `host` (one of
+  these) and, as wanted, `scheme`, `port` and `path`; all of them must fit. With an `allow` list nothing else passes.
+  `deny` wins over `allow`, with one exception, a name behind a proxy (below): with the example above, a request
+  through a proxy for `x.example.org` passes even if that name leads to `169.254.169.254`. Every redirect is judged as
+  a request of its own, and so is a request on a connection that is still open.
+* A name entry is compared with the name in the URL, an address entry with an address in the URL and else with the one
+  the name leads to, before the connection is made. A denied name does not deny its address, nor the other way round.
+  `0.0.0.0` and `::`, which lead to this machine, are judged as `127.0.0.1` and `::1` too. An IPv4 address inside an IPv6
+  one (`::ffff:10.0.0.1`, `64:ff9b::a00:1`) is judged as the IPv4 address, so an entry names that one. A range in
+  or around `64:ff9b::/96` is therefore an error when the policy is loaded. So is a host of numbers only that is not an
+  address in the usual form: `127.1`, `2130706433` or `0x7f000001` in an entry is not read as an address. The message
+  says what to write.
+* `path` covers the path and all below it, compared as a server reads it: `%61` is `a`, and `/x/../admin` is `/admin`.
+  Upper and lower case differ, also where a server treats them alike. A path that servers read differently is refused as
+  soon as a `path` entry would have to judge it, in `allow` and in `deny`: one with an empty segment (`//admin`), a
+  `;`, a `\`, an encoded `/`, `\` or `%`, a `%` that encodes nothing, or a control character.
+* An untrusted script does not reach private, loopback and link-local addresses unless an address entry in `allow` covers
+  them. Under `R.cooperative = true` there is no such default.
+
+**Through a proxy** the proxy looks up the name, and dialectsh does not learn the address. An address entry that applies to
+such a request therefore refuses it, whether it stands in `allow` or in `deny`, and the message says so. An `allow` entry
+for the name admits it, also when `deny` has address entries: whoever writes it answers for where the name leads. An
+address in the URL is judged as usual. So a policy with `R.cooperative = true` that has no `allow` list and an address in
+`deny`, say `deny = {"169.254.0.0/16"}`, refuses every name through a proxy. Write an `allow` list with the names that the
+script needs; there is no entry for all names. To admit all of them, leave the address entries out and judge the
+request in a hook for `net`. An untrusted script's request for a name always needs an `allow` entry for it. The
+address of the proxy itself is judged by no entry; the hooks see it in the phase `proxy`.
+
+The proxy is the one of the start environment (`http_proxy`, `https_proxy`, `no_proxy`), which the script cannot change.
+For untrusted scripts `R.net.proxy = "http://host:port"` replaces it, and `no_proxy` with it. Under `R.cooperative = true`
+`R.net.proxy` has no effect. `R.net.ca` names a file of certificates to trust in place of the system's;
+`R.net.insecure = true` turns the check of certificates off, for untrusted scripts only.
+
+### No security boundary
 
 **Hooks are visibility and cooperative control. They are not a security boundary.** What dialectsh runs itself,
 in-process or as its own child process (`&` jobs, a nested `sh -c`, `env`, `xargs`, `find -exec`, make and ninja
@@ -467,8 +536,8 @@ Inside the process there is no boundary either. All threads share one address sp
 library or in an applet can do anything the process can.
 
 dialectsh also has an experimental restricted mode (`--untrusted`, and any policy without `R.cooperative = true`): a reduced
-dialectsh script language, no Lua or Python, and in every language some refused operations (hard links, FIFOs,
-`/dev/tcp`, HTTP that no policy allows), a cleaned environment for child processes, and a limit on threads (`R.limits.strands`, 1000) and memory. It
+dialectsh script language, no Lua or Python, and in every language some refused operations (hard links and special files made by the bundled utilities or by the host's
+in their place, `/dev/tcp`, HTTP that no policy allows), a cleaned environment for child processes, and a limit on threads (`R.limits.strands`, 1000) and memory. It
 runs any external program that the policy does not refuse. Memory (`R.limits.memory`, 8 GiB unless the policy sets it) is charged
 for strands' Lua states, the utilities' heap and the C libraries (SQLite, zlib, PCRE2, zstd). The script itself runs
 in the main Lua state, which is not capped, and so do the bundled Lua utilities it runs in the foreground: limit them from outside (`ulimit -v`, a cgroup, a container). The limit covers the whole session's use in this process; a C utility that runs as its own process (awk, sort, grep and the other bundled C utilities after `ulimit`, as the last command of `bash -c`, tar, cpio, bzcat, xzcat, or where `unshare` is unavailable), a bundled utility written in Lua (jq, zip, unzip, rg and others) that does, and a shell started as its own process (`sh -c … &`, `nohup sh -c …`, any job) receive a limit set by the policy from their parent. Such a process applies it before it runs, a shell or Lua utility to its main state too (the limit of such a process is the smaller of the policy limit and 8 GiB: a policy that raises `R.limits.memory` above 8 GiB does not raise it for these processes, and a `DSH_MEMLIM` set by anything else can only lower it), and counts its own use against it separately from the parent: each such process may use up to the full limit, so a script that starts many of them can hold more than the limit in total.

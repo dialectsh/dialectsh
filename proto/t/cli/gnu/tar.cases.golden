@@ -734,6 +734,93 @@
 []
 ]
 },
+"mkdir out; tar xfC ustar.tar out; tar xCf out ustar.tar.gz top/f1.txt; tar Cxf sub gnu.tar top/sub; echo rc=$?": {
+"err": "",
+"out": "cmM9MAo=",
+"rc": 0,
+"tree": [
+[
+[
+"out/",
+"0o755",
+"new"
+],
+[
+"sub/",
+"0o755",
+"new"
+],
+[
+"out/top/",
+"0o755",
+"new"
+],
+[
+"out/top/f1.txt",
+"0o644",
+1,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"out/top/hl",
+"0o644",
+1,
+1300000000,
+"c7059bb19433",
+4
+],
+[
+"out/top/sl",
+"link",
+"f1.txt"
+],
+[
+"out/top/x.sh",
+"0o755",
+1,
+1300000000,
+"2fee795c31e8",
+17
+],
+[
+"out/top/sub/",
+"0o750",
+1300000000
+],
+[
+"out/top/sub/f2.txt",
+"0o600",
+1,
+1300000000,
+"813d94d9ae3b",
+400
+],
+[
+"sub/top/",
+"0o755",
+"new"
+],
+[
+"sub/top/sub/",
+"0o750",
+1300000000
+],
+[
+"sub/top/sub/f2.txt",
+"0o600",
+1,
+1300000000,
+"813d94d9ae3b",
+400
+]
+],
+[
+"sub/"
+]
+]
+},
 "printf 'a.txt\\0b.txt\\0' > ../l0 && tar cf o.tar --null -T ../l0": {
 "err": "",
 "out": "",
@@ -771,6 +858,138 @@
 "GROUP"
 ]
 ]
+]
+],
+[]
+]
+},
+"printf 'a.txt\\nb.txt\\n' > l; tar cfT o.tar l; tar cTf l p.tar; printf 'b.txt\\n' > x; tar cXf x q.tar a.txt b.txt; for i in o p q; do tar ft $i.tar; done; tar cHf ustar r.tar a.txt; tar tf r.tar": {
+"err": "",
+"out": "YS50eHQKYi50eHQKYS50eHQKYi50eHQKYS50eHQKYS50eHQK",
+"rc": 0,
+"tree": [
+[
+[
+"l",
+"0o644",
+1,
+"new",
+"704b3ba73133",
+12
+],
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"ustar  \u0000",
+10240,
+[
+[
+"a.txt",
+"0",
+"0o644",
+72,
+"",
+"959556b2d2",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"b.txt",
+"0",
+"0o644",
+12,
+"",
+"34e829d1c4",
+1300000000,
+"USER",
+"GROUP"
+]
+]
+],
+[
+"p.tar",
+"0o644",
+1,
+"new",
+"ustar  \u0000",
+10240,
+[
+[
+"a.txt",
+"0",
+"0o644",
+72,
+"",
+"959556b2d2",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"b.txt",
+"0",
+"0o644",
+12,
+"",
+"34e829d1c4",
+1300000000,
+"USER",
+"GROUP"
+]
+]
+],
+[
+"q.tar",
+"0o644",
+1,
+"new",
+"ustar  \u0000",
+10240,
+[
+[
+"a.txt",
+"0",
+"0o644",
+72,
+"",
+"959556b2d2",
+1000000000,
+"USER",
+"GROUP"
+]
+]
+],
+[
+"r.tar",
+"0o644",
+1,
+"new",
+"ustar\u000000",
+10240,
+[
+[
+"a.txt",
+"0",
+"0o644",
+72,
+"",
+"959556b2d2",
+1000000000,
+"USER",
+"GROUP"
+]
+]
+],
+[
+"x",
+"0o644",
+1,
+"new",
+"33a06de358f0",
+6
 ]
 ],
 []
@@ -2069,6 +2288,80 @@
 [
 [
 "o.tar.xz",
+"0o644",
+1,
+"new",
+"ustar  \u0000",
+10240,
+[
+[
+"a.txt",
+"0",
+"0o644",
+72,
+"",
+"959556b2d2",
+1000000000,
+"USER",
+"GROUP"
+]
+]
+]
+],
+[]
+]
+},
+"tar cbf 1 o.tar a.txt; tar bcf 20 p.tar a.txt; stat -c '%n %s' o.tar p.tar; tar rf o.tar b.txt; tar fu o.tar empty; tar ft o.tar; echo rc=$?": {
+"err": "",
+"out": "by50YXIgMjA0OApwLnRhciAxMDI0MAphLnR4dApiLnR4dAplbXB0eQpyYz0wCg==",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"ustar  \u0000",
+10240,
+[
+[
+"a.txt",
+"0",
+"0o644",
+72,
+"",
+"959556b2d2",
+1000000000,
+"USER",
+"GROUP"
+],
+[
+"b.txt",
+"0",
+"0o644",
+12,
+"",
+"34e829d1c4",
+1300000000,
+"USER",
+"GROUP"
+],
+[
+"empty",
+"0",
+"0o644",
+0,
+"",
+"da39a3ee5e",
+1000000000,
+"USER",
+"GROUP"
+]
+]
+],
+[
+"p.tar",
 "0o644",
 1,
 "new",
@@ -3469,6 +3762,48 @@
 "ustar  \u0000",
 10240,
 [
+[
+"b.txt",
+"0",
+"0o644",
+12,
+"",
+"34e829d1c4",
+1300000000,
+"USER",
+"GROUP"
+]
+]
+]
+],
+[]
+]
+},
+"tar cf o.tar a.txt b.txt; tar f o.tar 2>/dev/null; echo rc=$?; tar xfv 2>/dev/null; echo rc=$?; tar tCf nodir o.tar 2>/dev/null; echo rc=$?": {
+"err": "",
+"out": "cmM9MgpyYz0yCnJjPTIK",
+"rc": 0,
+"tree": [
+[
+[
+"o.tar",
+"0o644",
+1,
+"new",
+"ustar  \u0000",
+10240,
+[
+[
+"a.txt",
+"0",
+"0o644",
+72,
+"",
+"959556b2d2",
+1000000000,
+"USER",
+"GROUP"
+],
 [
 "b.txt",
 "0",
@@ -5834,6 +6169,15 @@
 "tar xf; echo rc=$?": {
 "err": "dGFyOiBPbGQgb3B0aW9uICdmJyByZXF1aXJlcyBhbiBhcmd1bWVudC4KVHJ5ICd0YXIgLS1oZWxwJyBvciAndGFyIC0tdXNhZ2UnIGZvciBtb3JlIGluZm9ybWF0aW9uLgo=",
 "out": "cmM9Mgo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"tar xfO ustar.tar top/f1.txt; echo rc=$?; tar Ivtf gzip ustar.tar.gz top/f1.txt; echo rc=$?; tar ftz ustar.tar.gz top/f1.txt; echo rc=$?": {
+"err": "",
+"out": "b25lCnJjPTAKLXJ3LXItLXItLSB1MS9nMSAgICAgICAgICAgICA0IDIwMTEtMDMtMTMgMDc6MDYgdG9wL2YxLnR4dApyYz0wCnRvcC9mMS50eHQKcmM9MAo=",
 "rc": 0,
 "tree": [
 [],

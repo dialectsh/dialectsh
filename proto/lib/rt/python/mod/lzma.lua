@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: MIT
 -- Share types and constants with the primitive module.
+local skip = R.need("python/stream_skip")
 local M = {}
 function M.init(P,G)
   local module = P.import_module("_lzma",0)
@@ -30,19 +31,24 @@ function M.init(P,G)
     if s.at>#s.buf then s.buf,s.at = s.pull(),1 end
     return P.bytes(s.buf:sub(s.at))
   end)
-  local function install_reader(s,file,decoder,make)
+  local short = "Compressed file ended before the end-of-stream marker was reached"
+  local following = R.need("python/lzma_xz").following
+  local function install_reader(s,file,decoder,make,raw)
     local pos,done = 0,false
+    local function more() return P.buffer(H.method(file,"read",8192)) end
     function s.pull()
       while not done do
         local input = P.bytes("")
         if decoder.attrs.eof then
-          input = decoder.attrs.unused_data
-          if #input.raw == 0 then input = H.method(file,"read",8192) end
-          if #P.buffer(input) == 0 then done = true; break end
-          decoder = make()
+          local data,wrong = decoder.attrs.unused_data.raw,nil
+          if data == "" then data = more() end
+          if not raw then data,wrong = following(data,more) end
+          if wrong then fail("EOFError",short) end
+          if not data or data == "" then done = true; break end
+          decoder,input = make(),P.bytes(data)
         elseif decoder.attrs.needs_input then
           input = H.method(file,"read",8192)
-          if #P.buffer(input) == 0 then fail("EOFError","Compressed file ended before the end-of-stream marker was reached") end
+          if #P.buffer(input) == 0 then fail("EOFError",short) end
         end
         local text = P.buffer(H.method(decoder,"decompress",input,65536))
         pos = pos+#text
@@ -61,11 +67,7 @@ function M.init(P,G)
         H.method(file,"seek",0)
         decoder,pos,done,s.buf,s.at = make(),0,false,"",1
       end
-      while offset>s.tell() do
-        local read = H.method(s.obj,"read",math.min(offset-s.tell(),65536))
-        if #read.raw == 0 then break end
-      end
-      return s.tell()
+      return skip(s,offset)
     end
   end
   local function open(a,k,public)
@@ -106,7 +108,7 @@ function M.init(P,G)
     if own then
       file = H.call(P.builtins.open,file,base.."b")
     end
-    if reading then install_reader(s,file,decoder,make) end
+    if reading then install_reader(s,file,decoder,make,format==G.FORMAT_RAW) end
     s.name = H.get(file,"name")
     if type(file)=="table" and file.stream then s.fd = file.stream.fd end
     function s.close()

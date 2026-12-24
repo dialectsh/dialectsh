@@ -85,7 +85,8 @@ local function run(S, args)
   local o = { named = {}, positional = {}, paths = {}, readfile = readfile }
   local function usage_die(msg) errw("jq: ", msg, "\n", DIE_TAIL); exit(2) end
   local function die(code, msg) errw(msg, "\n"); exit(code) end
-  local function unsupported_opt(a) die(2, "jq: " .. a .. ": option not supported by dialectsh's jq") end
+  local function unsupported_opt(a) die(2, "jq: " .. R.need("hints").text("jq", a, nil, S)) end
+  local function unsupported(what) die(3, "jq: error: " .. R.need("hints").text("jq", what, nil, S)) end
   -- jv_load_file: the whole file (raw) or the array of its JSON values
   local function load_file(path, raw)
     local s, e = readfile(path)
@@ -245,7 +246,7 @@ local function run(S, args)
       local n = #e.compile_errors
       die(3, "jq: " .. n .. " compile " .. (n > 1 and "errors" or "error"))
     end
-    if type(e) == "table" and e.unsupported then die(3, "jq: error: not supported by dialectsh's jq: " .. e.unsupported) end
+    if type(e) == "table" and e.unsupported then unsupported(e.unsupported) end
     if type(e) == "table" and e.compile then die(3, "jq: error: " .. e.compile .. "\njq: 1 compile error") end
     die(3, "jq: error: " .. tostring(type(e) == "table" and (e.jqerr or e.parse) or e) .. "\njq: 1 compile error")
   end
@@ -452,7 +453,8 @@ local function run(S, args)
       return ret
     end
     if type(e) == "table" and e.unsupported then
-      flush(); die(3, "jq: error: not supported by dialectsh's jq: " .. e.unsupported)
+      flush()
+      unsupported(e.unsupported)
     end
     if type(e) == "table" and e.compile then flush(); die(3, "jq: error: " .. e.compile .. "\njq: 1 compile error") end
     if type(e) == "table" and e.jqerr ~= nil then
@@ -472,7 +474,7 @@ local function run(S, args)
   refuse_stream_error = function(msg)
     flush()
     errw("jq: parse error: ", msg, "\n")
-    die(3, "jq: error: not supported by dialectsh's jq: --stream-errors error events")
+    unsupported("--stream-errors error events")
   end
   local ret = JQ_OK_NO_OUTPUT
   local last_result = -1

@@ -30,6 +30,7 @@
 local M = {}
 local D = require("deparse")
 local splicealias = require("aliases")
+local assignword = require("assignword")
 local concat, sub, find, match = table.concat, string.sub, string.find, string.match
 
 local RESERVED = {}
@@ -261,8 +262,8 @@ function M.new(src, opts)
     return parts
   end
 
-  -- an array index: text up to the matching "]", as pieces in double quotes
-  local function index_text(zkey)
+  -- an array index: text up to the matching "]", as pieces in double quotes (plain: quotes and backslashes are text)
+  local function index_text(zkey, plain)
     local parts, lit, d = {}, {}, 0
     local i0 = P.i
     local function fl() if #lit > 0 then parts[#parts + 1] = {t = "lit", s = concat(lit), q = true} lit = {} end end
@@ -275,13 +276,13 @@ function M.new(src, opts)
       -- ($'...' in a subscript decoded, its quotes marked (\1: an associative key loses them, X.aindex), and $"...", as
       -- bash: ${a[$'\141']})
       if c == "$" then fl() cont(P.i + 1)
-        if ch(1) == "'" then ansi(parts) if not zkey then parts[#parts].s = "\1" .. parts[#parts].s .. "\1" end elseif ch(1) == '"' then P.i = P.i + 2 dquote(parts, '"') else dollar(parts, true) end
+        if ch(1) == "'" and not plain then ansi(parts) if not zkey then parts[#parts].s = "\1" .. parts[#parts].s .. "\1" end elseif ch(1) == '"' then P.i = P.i + 2 dquote(parts, '"') else dollar(parts, true) end
       elseif c == "`" then fl() P.bq(parts, true)
-      elseif c == "'" then fl() squote(parts)
-      elseif c == '"' then fl() P.i = P.i + 1 dquote(parts, '"')
+      elseif c == "'" and not plain then fl() squote(parts)
+      elseif c == '"' and not plain then fl() P.i = P.i + 1 dquote(parts, '"')
       elseif c == "\\" then
-        -- A zsh search subscript passes escaped pattern operators to the matcher.
-        if P.zsh and match(src, "^%([rRiI]", i0) and match(ch(1), "[*?()|]") then
+        -- (it stays before most characters of a plain one; a zsh search passes escaped pattern operators to the matcher)
+        if plain and not find("$`\\(){}[]", ch(1), 1, true) or not plain and P.zsh and match(src, "^%([rRiI]", i0) and match(ch(1), "[*?()|]") then
           lit[#lit + 1] = c
         end
         lit[#lit + 1] = ch(1)
@@ -573,7 +574,7 @@ function M.new(src, opts)
       local s0, l0 = P.i, P.line
       local original = P.zsh and src
       P.i = P.i + 2
-      local body = sub_list()
+      local body = P.sublist(sub_list)
       -- (in a here document, its lines count from where it starts, as a ` `'s do, bash)
       local p = {t = "csub", body = body, q = q, s0 = s0, s1 = P.i - 1, l0 = opts.hdfix and l0 or nil}
       if original and original ~= src then
@@ -736,7 +737,7 @@ function M.new(src, opts)
       if match(c, META) then
         local ext = c == "(" and (not P.zsh or not opts.zoption or opts.zoption("kshglob"))
         -- (zsh: a parenthesis inside a word is a glob group or qualifiers, *(.), (a|b)*; not name=( nor name())
-        if c == "(" and zglob() and mode ~= "regex" and (#lit > 0 or #parts > 0 or P.zword) and ch(1) ~= ")" and not (#parts == 0 and match(concat(lit), "^[%a_][%w_]*%+?=$")) and not (bspan and match(sub(src, w0, P.i - 1), "^[%a_][%w_]*%b[]%+?=$")) then
+        if c == "(" and zglob() and mode ~= "regex" and (#lit > 0 or #parts > 0 or P.zword) and ch(1) ~= ")" and not (#parts == 0 and match(lit[#lit] or "", "=$") and match(concat(lit), "^[%a_][%w_]*%+?=$")) and not (bspan and match(sub(src, w0, P.i - 1), "^[%a_][%w_]*%b[]%+?=$")) then
           P.zword = nil
           extglob(parts, function() return lit end, fl)
           goto continue
@@ -788,72 +789,10 @@ function M.new(src, opts)
   readword = holding(readword, true)
   word_until = holding(word_until)
   dquote = holding(dquote, false, function(_, term) return term and 1 or 0 end)
-  arith_text = holding(arith_text, false, function(close) return close and #close or 0 end) P.arith_text = arith_text
+  arith_text, P.sublist = require("arithmemo")(P, holding(arith_text, false, function(close) return close and #close or 0 end)) P.arith_text = arith_text
   index_text = holding(index_text, false, function() return 1 end)
 
-  -- an assignment word? returns {n=,idx=,append=,v=pieces} built from the word's pieces
-  local function assignment(w, raw)
-    local f = w[1]
-    if not f or f.t ~= "lit" or f.q then return nil end
-    local n = parameter(f.s, 1)
-    local rest = n and sub(f.s, #n + 1)
-    -- (zsh: 0=value sets $0)
-    if not n and P.zsh then n, rest = match(f.s, "^(0)(=.*)$") end
-    -- (zsh: 1=value sets $1, 1+=value appends to it)
-    if not n and P.zsh then n, rest = match(f.s, "^([1-9]%d*)(%+?=.*)$") end
-    if not n then return nil end
-    local a = {n = n}
-    local tail -- pieces after the "="
-    if sub(rest, 1, 1) == "=" or sub(rest, 1, 2) == "+=" then
-      a.append = sub(rest, 1, 1) == "+"
-      local r = sub(rest, a.append and 3 or 2)
-      tail = {} if r ~= "" then tail[1] = {t = "lit", s = r} end
-      for k = 2, #w do tail[#tail + 1] = w[k] end
-    elseif sub(rest, 1, 1) == "[" then
-      -- name[index]=value: the index runs to the matching "]" across pieces
-      local idx, d = {}, 0
-      local r = sub(rest, 2)
-      local k = 1
-      local cur = r
-      local found
-      while true do
-        if cur then
-          local j = 1
-          while j <= #cur do
-            local c = sub(cur, j, j)
-            if c == "[" then d = d + 1 elseif c == "]" then if d == 0 then found = j break end d = d - 1 end
-            j = j + 1
-          end
-          if found then
-            if found > 1 then idx[#idx + 1] = {t = "lit", s = sub(cur, 1, found - 1), q = true} end
-            local after = sub(cur, found + 1)
-            if sub(after, 1, 1) == "=" then a.append = false after = sub(after, 2)
-            elseif sub(after, 1, 2) == "+=" then a.append = true after = sub(after, 3)
-            else return nil end
-            tail = {} if after ~= "" then tail[1] = {t = "lit", s = after} end
-            for m = k + 1, #w do tail[#tail + 1] = w[m] end
-            -- (a.pre: the pieces up to and with the "=", for a word that is expanded as a whole: declare a[i]=v)
-            local pre = {} for m = 1, k - 1 do pre[m] = w[m] end
-            pre[k] = {t = "lit", s = sub(w[k].s, 1, #w[k].s - #after)} a.pre = pre
-            break
-          end
-          if cur ~= "" then idx[#idx + 1] = {t = "lit", s = cur, q = true} end
-        end
-        k = k + 1
-        local p = w[k]
-        if not p then return nil end
-        if p.t == "lit" and not p.q then cur = p.s else idx[#idx + 1] = p cur = nil end
-      end
-      if #idx == 0 then idx[1] = {t = "lit", s = "", q = true} end
-      a.idx = idx
-      a.lhs = raw and match(raw, "^(.-%])%+?=")
-      idx.raw = a.lhs and match(a.lhs, "^[^%[]*%[(.*)%]$") -- (as written: see index_text)
-    else return nil end
-    a.v = tail
-    -- (a bad substitution in the value is told with the value's text)
-    if raw then local vr = match(raw, "^[^=]*=(.*)$") for _, p in ipairs(tail) do if p.t == "bad" and p.ctx and p.ctx.word and vr then p.ctx.text = vr end end end
-    return a
-  end
+  local function assignment(w, raw) return assignword(w, raw, P.zsh, parameter) end
   M.assignment = assignment
 
   -- array value ( elements ) after name=: P.i at "("
@@ -1882,12 +1821,15 @@ function M.new(src, opts)
     return n
   end
 
-  function command()
+  -- stage: it follows a |. There bash takes time as an ordinary word, the program of that name; in zsh it is the keyword
+  -- still, and times the rest of the pipeline
+  function command(stage)
     local t = peek()
     local ex
     -- (reserved words too: bash expands before it recognises them; posix mode recognises them first)
     while t.t == "word" and not (opts.posix and opts.posix() and t.v and CMDRES[t.v]) and expand(t) do ex = true t = peek() end
-    if ex and t.t == "nl" then skipnl() return command() end
+    if ex and t.t == "nl" then skipnl() return command(stage) end
+    if stage and kw("time") then return P.zsh and pipeline() or simple() end
     if t.t == "word" and not t.asg then
       local k = t.v
       if k == "function" then
@@ -1993,7 +1935,7 @@ function M.new(src, opts)
         if c.t == "func" or c.t == "coproc" then amp = amp or {} amp[#s] = true
         else c.rd = c.rd or {} c.rd[#c.rd + 1] = {fd = 2, op = ">&", w = {{t = "lit", s = "1"}}, line = c.line} end end
       skipnl(true)
-      s[#s + 1] = command()
+      s[#s + 1] = command(true)
     end
     if #s == 1 and not neg and not time then return s[1] end
     return {t = "pipe", s = s, neg = neg, time = time, amp = amp, line = line}
@@ -2062,7 +2004,7 @@ function M.new(src, opts)
     return l
   end
   function P.heredoc() local parts = {} dquote(parts, nil) return parts end
-  function P.index() return index_text() end -- the text is a subscript followed by its ]
+  function P.index(plain) return index_text(nil, plain) end -- the text is a subscript followed by its ]
   function P.word() return readword() end
   -- a whole text that is an array value "( ... )" (declare -a x='(1 2)')
   function P.arrayvalue() if sub(src, 1, 1) ~= "(" then return nil end P.i = 1 local e = array_value() if P.i <= #src then err() end return e end

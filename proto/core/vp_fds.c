@@ -19,7 +19,7 @@
 // A whole-file lock attached to this open description. Unlike POSIX process
 // locks this excludes other strands opening the same make output mutex.
 int vpl_outputlock(lua_State *L) {
-  int fd = ckint(L, 1);
+  int fd = vp_ckfd(L, 1);
   struct flock lock = {0};
   lock.l_type = lua_toboolean(L, 2) ? F_WRLCK : F_UNLCK;
   lock.l_whence = SEEK_SET;
@@ -57,8 +57,52 @@ int vpl_pipe(lua_State *L) {
   lua_pushinteger(L, b);
   return 2;
 }
+// the runtime's own two in a script's table (core/vp_int.h): dup2 closes the old number, which the script takes
+int vp_keptmove(int fd, int move) {
+  Vp *v = vp_cur;
+  if (fd < 0 || !v || (fd != v->kept[0] && fd != v->kept[1]))
+    return 0;
+  int n = move ? vp_dupfd(fd) : fd;
+  if (n >= 0)
+    v->kept[fd != v->kept[0]] = n;
+  return n < 0 ? -1 : 1;
+}
+int vp_ckfd(lua_State *L, int i) {
+  int fd = ckint(L, i);
+  return vp_keptmove(fd, 0) ? -1 : fd;
+}
+// dup, dup2 and close of the vendored utilities (core/vpshim.h): the number may be a script's (awk's /dev/fd/N)
+int vp_dup(int fd) {
+  if (!vp_isown(fd))
+    return dup(fd);
+  errno = EBADF;
+  return -1;
+}
+int vp_closefd(int fd) {
+  if (!vp_isown(fd))
+    return close(fd);
+  errno = EBADF;
+  return -1;
+}
+int vp_dup2(int fd, int to) {
+  if (!vp_isown(fd) && vp_keptmove(to, 1) >= 0)
+    return dup2(fd, to);
+  errno = EBADF;
+  return -1;
+}
+// fd is a policy copy, this process's or another's (opened through /proc): a file without a name, but for this one
+int vp_policycopy(int fd, const struct stat *st) {
+  char p[64], l[64];
+  if (st->st_nlink || !S_ISREG(st->st_mode))
+    return 0;
+  snprintf(p, sizeof p, "/proc/thread-self/fd/%d", fd);
+  ssize_t k = readlink(p, l, sizeof l);
+  return k >= (ssize_t)sizeof "/memfd:" POLICYNAME - 1 &&
+         !memcmp(l, "/memfd:" POLICYNAME, sizeof "/memfd:" POLICYNAME - 1);
+}
 // a strand's result has a number that a script may name, under a low descriptor limit. To the script none is open there:
-// it cannot copy or close it (EBADF), and it is moved away when the script takes the number
+// it cannot copy or close it (EBADF), and it is moved away when the script takes the number. The same holds for the
+// runtime's own two (vp_keptmove)
 static int resbad(lua_State *L) {
   errno = EBADF;
   return err(L);
@@ -77,10 +121,10 @@ int vpl_save(lua_State *L) {
 }
 int vpl_dup2(lua_State *L) {
   int a = ckint(L, 1), b = ckint(L, 2);
-  if (a == b)
-    return ok(L, dup2(a, b));
   if (vp_resmove(a, 0))
     return resbad(L);
+  if (a == b)
+    return ok(L, dup2(a, b));
   int moved = vp_resmove(b, 1);
   if (moved < 0)
     return err(L);
@@ -95,7 +139,7 @@ int vpl_dup2(lua_State *L) {
 }
 // A command substitution can redirect from these ends. Its own commands still drop them.
 int vpl_hide(lua_State *L) {
-  int f = ckint(L, 1);
+  int f = vp_ckfd(L, 1);
   if (fcntl(f, F_SETFD, FD_CLOEXEC) || vp_addint(f))
     return err(L);
   if (f < 64)
@@ -116,7 +160,8 @@ void vp_fdgone(int fd) {
     vp_delint(fd);
 }
 // the last command of a strand runs: the strand only waits, and must hold no end of a pipe meanwhile. Its standard
-// descriptors become /dev/null, every other one is closed but the files of results still to come (vp_resfirst)
+// descriptors become /dev/null, every other one is closed but the files of results still to come (vp_resfirst) and the
+// runtime's own two (vp_keptmove)
 int vpl_dropstd(lua_State *L) {
   (void)L;
   int n = open("/dev/null", O_RDWR | O_CLOEXEC);
@@ -131,7 +176,7 @@ int vpl_dropstd(lua_State *L) {
     int k = 0; // (below a low descriptor limit the runtime's are among them)
     while (k < res && v->internal[k] != i)
       k++;
-    if (k == res)
+    if (k == res && !vp_keptmove(i, 0))
       close(i);
   }
   for (int i = res; i < v->nint; i++)
@@ -141,7 +186,7 @@ int vpl_dropstd(lua_State *L) {
   return 0;
 }
 int vpl_adopt(lua_State *L) {
-  int f = ckint(L, 1);
+  int f = vp_ckfd(L, 1);
   vp_delint(f);
   return ok(L, fcntl(f, F_SETFD, 0));
 }
@@ -271,7 +316,7 @@ int vpl_lexreal(lua_State *L) {
 }
 // openheld(fd, mode): the held file itself
 int vpl_openheld(lua_State *L) {
-  int h = ckint(L, 1);
+  int h = vp_ckfd(L, 1);
   const char *m = ckstr(L, 2);
   char t[64];
   struct stat s;
@@ -337,7 +382,7 @@ int vpl_inet(lua_State *L) {
   return ok(L, vp_hi(fd));
 }
 int vpl_openat(lua_State *L) {
-  int fd = openm(ckint(L, 1), ckstr(L, 2), ckstr(L, 3), O_NOFOLLOW);
+  int fd = openm(vp_ckfd(L, 1), ckstr(L, 2), ckstr(L, 3), O_NOFOLLOW);
   if (fd < 0)
     return err(L);
   return ok(L, vp_hi(fd));

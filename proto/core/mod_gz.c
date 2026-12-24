@@ -115,7 +115,7 @@ static int pst(lua_State *L, const struct stat *s) {
 }
 static int l_fstat(lua_State *L) {
   struct stat s;
-  if (fstat((int)luaL_checkinteger(L, 1), &s))
+  if (fstat(vp_ckfd(L, 1), &s))
     return pe(L, errno);
   return pst(L, &s);
 }
@@ -179,7 +179,7 @@ static int l_unlink(lua_State *L) {
   return pok(L, unlink(p));
 }
 static int l_fsync(lua_State *L) {
-  int fd = (int)luaL_checkinteger(L, 1);
+  int fd = vp_ckfd(L, 1);
   struct stat s;
   if (!fstat(fd, &s) && !S_ISREG(s.st_mode)) {
     lua_pushboolean(L, 1);
@@ -188,7 +188,7 @@ static int l_fsync(lua_State *L) {
   return pok(L, fsync(fd) && errno != EINVAL && errno != EROFS ? -1 : 0);
 }
 static int l_close(lua_State *L) {
-  return pok(L, close((int)luaL_checkinteger(L, 1)));
+  return pok(L, close(vp_ckfd(L, 1)));
 }
 static int l_fsyncdir(lua_State *L) {
   int fd = open(ckpath(L, 1), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
@@ -202,7 +202,7 @@ static int l_fsyncdir(lua_State *L) {
   return 1;
 }
 static int l_isatty(lua_State *L) {
-  lua_pushboolean(L, isatty((int)luaL_checkinteger(L, 1)));
+  lua_pushboolean(L, isatty(vp_ckfd(L, 1)));
   return 1;
 }
 static int l_fg(lua_State *L) {
@@ -272,7 +272,7 @@ static int l_ver(lua_State *L) {
 }
 static int l_write(lua_State *L) {
   size_t n;
-  int fd = (int)luaL_checkinteger(L, 1);
+  int fd = vp_ckfd(L, 1);
   const char *s = luaL_checklstring(L, 2, &n);
   return pok(L, wr(fd, s, n));
 }
@@ -291,12 +291,12 @@ static int l_opendirfd(lua_State *L) {
 }
 static int l_lstatat(lua_State *L) {
   struct stat st;
-  if (fstatat(luaL_checkinteger(L, 1), leaf(ckpath(L, 2)), &st, AT_SYMLINK_NOFOLLOW))
+  if (fstatat(vp_ckfd(L, 1), leaf(ckpath(L, 2)), &st, AT_SYMLINK_NOFOLLOW))
     return pe(L, errno);
   return pst(L, &st);
 }
 static int l_createat(lua_State *L) {
-  int dir = luaL_checkinteger(L, 1);
+  int dir = vp_ckfd(L, 1);
   const char *path = ckpath(L, 2);
   if (vp_saskcreate(path))
     return pe(L, errno);
@@ -307,7 +307,7 @@ static int l_createat(lua_State *L) {
   return 1;
 }
 static int l_tempat(lua_State *L) {
-  int dir = luaL_checkinteger(L, 1);
+  int dir = vp_ckfd(L, 1);
   const char *path = ckpath(L, 2);
   char name[NAME_MAX + 1];
   if (vp_saskreplace(path))
@@ -326,14 +326,14 @@ static int l_tempat(lua_State *L) {
   return pe(L, EEXIST);
 }
 static int l_renameat(lua_State *L) {
-  int dir = luaL_checkinteger(L, 1);
+  int dir = vp_ckfd(L, 1);
   const char *a = ckpath(L, 2), *b = ckpath(L, 3);
   if (vp_saskreplace(b))
     return pe(L, errno);
   return pok(L, renameat(dir, leaf(a), dir, leaf(b)));
 }
 static int l_unlinkat_same(lua_State *L) {
-  int dir = luaL_checkinteger(L, 1);
+  int dir = vp_ckfd(L, 1);
   const char *name = ckpath(L, 2);
   struct stat st;
   if (fstatat(dir, leaf(name), &st, lua_toboolean(L, 5) ? AT_SYMLINK_NOFOLLOW : 0))
@@ -348,13 +348,13 @@ static int l_unlinkat_same(lua_State *L) {
   return pok(L, unlinkat(dir, leaf(name), 0));
 }
 static int l_fsyncdirfd(lua_State *L) {
-  int r = fsync(luaL_checkinteger(L, 1));
+  int r = fsync(vp_ckfd(L, 1));
   return pok(L, r && errno != EINVAL ? -1 : 0);
 }
 // copystat(fd, st, mtime, mtime_ns) -> utimens_err|false, chmod_err|false   (utimes, then owner, then mode: GNU's
 // order)
 static int l_copystat(lua_State *L) {
-  int fd = (int)luaL_checkinteger(L, 1);
+  int fd = vp_ckfd(L, 1);
   luaL_checktype(L, 2, LUA_TTABLE);
   lua_getfield(L, 2, "mode");
   mode_t m = (mode_t)lua_tointeger(L, -1);
@@ -386,7 +386,7 @@ static int l_copystat(lua_State *L) {
 }
 // deflate(infd, outfd, level, header, rsyncable) -> in, out, crc | nil, where, msg, errno
 static int l_deflate(lua_State *L) {
-  int in = (int)luaL_checkinteger(L, 1), out = (int)luaL_checkinteger(L, 2), lvl = (int)luaL_optinteger(L, 3, 6);
+  int in = vp_ckfd(L, 1), out = vp_ckfd(L, 2), lvl = (int)luaL_optinteger(L, 3, 6);
   size_t hn;
   const char *h = luaL_optlstring(L, 4, "", &hn);
   int rs = lua_toboolean(L, 5);
@@ -723,7 +723,7 @@ static int rd_gc(lua_State *L) {
 static int l_reader(lua_State *L) {
   Rd *r = lua_newuserdatauv(L, sizeof *r, 0);
   memset(r, 0, sizeof *r);
-  r->fd = (int)luaL_checkinteger(L, 1);
+  r->fd = vp_ckfd(L, 1);
   acct_hit = NULL;
   r->buf = malloc(BUFSZ);
   luaL_setmetatable(L, READER);
@@ -818,7 +818,7 @@ static int kerr(lua_State *L, const char *kind, int e, uint64_t outn) {
 // inflate(outfd) -> crc, out | nil, kind, msg, errno, out ; kind format|eof|read|write|mem ; outfd < 0 tests
 static int r_inflate(lua_State *L) {
   Rd *r = rd(L);
-  int out = (int)luaL_checkinteger(L, 2);
+  int out = vp_ckfd(L, 2);
   z_stream z;
   memset(&z, 0, sizeof z);
   zacct(&z);
@@ -889,7 +889,7 @@ static int r_inflate(lua_State *L) {
 }
 static int r_stored(lua_State *L) {
   Rd *r = rd(L);
-  int out = (int)luaL_checkinteger(L, 2);
+  int out = vp_ckfd(L, 2);
   uint64_t n = luaL_checkinteger(L, 3), tot = 0;
   uLong crc = crc32(0, NULL, 0);
   while (n) {
@@ -914,7 +914,7 @@ static int r_stored(lua_State *L) {
 }
 static int r_copy(lua_State *L) {
   Rd *r = rd(L);
-  int out = (int)luaL_checkinteger(L, 2);
+  int out = vp_ckfd(L, 2);
   uint64_t tot = 0;
   for (;;) {
     int f = fill(r);
@@ -934,7 +934,7 @@ static int r_copy(lua_State *L) {
 // LZW (.Z, compress(1)) decoder; flags byte already consumed: bit 0x80 block mode, low 5 bits maxbits
 static int r_lzw(lua_State *L) {
   Rd *r = rd(L);
-  int out = (int)luaL_checkinteger(L, 2);
+  int out = vp_ckfd(L, 2);
   int flags = (int)luaL_checkinteger(L, 3);
   int maxbits = flags & 0x1f, block = flags & 0x80;
   if (maxbits < 9 || maxbits > 16)

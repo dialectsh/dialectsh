@@ -490,7 +490,8 @@ struct xz_dec_bcj {
 // in an x86 instruction.
 static int bcj_x86_test_msbyte(char b)
 {
-  return !b || !~b;
+  // (dialectsh: toybox is built with -funsigned-char, where !~b is never true)
+  return !b || (unsigned char)b == 0xff;
 }
 
 static size_t bcj_x86(struct xz_dec_bcj *s, char *buf, size_t size)

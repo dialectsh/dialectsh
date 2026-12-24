@@ -663,6 +663,8 @@ static Vp *vnewbg(int kind, int bg) {
   v->scope = v->newscope = vp_cur ? vp_cur->newscope : 0;
   v->untrusted = vp_cur ? vp_cur->untrusted : 0;
   v->acct = vp_cur ? vp_cur->acct : 0;
+  for (int i = 0; i < 2; i++)
+    v->kept[i] = vp_cur ? vp_cur->kept[i] : -1;
   pthread_mutex_lock(&mu);
   {
     static unsigned long long g;
@@ -926,7 +928,8 @@ static void *vcholder(void *a) {
     pause();
   return 0;
 }
-// no table of its own (the host refuses unshare, strands are processes): kept in ours
+// no table of its own (the host refuses unshare, strands are processes): kept in ours, out of the script's reach
+// (vp_keptmove)
 static int vchold(int f) {
   sem_init(&vchsem, 0, 0);
   sigset_t bl, o;
@@ -948,8 +951,7 @@ static int vchold(int f) {
     close(f);
     return 1;
   }
-  vcfd = f;
-  vchtid = 0;
+  vp_cur->kept[KEPT_COUNT] = f;
   return 1;
 }
 // DSH_VPCNT=FD (a process strand: its cell comes in its state, strandmain) or FD,CELL,TOKEN (our binary launched or
@@ -1040,14 +1042,15 @@ static int vcshare(void) {
   cellown(vcme, vctok, getpid());
   return 1;
 }
-// runtime-owned objects (the count page, the strand table) are never a script's: every open of ours that takes a path
-// a script gave checks what it opened (a path such as /proc/PID/task/TID/fd/N reaches them). fd: what the open gave;
+// runtime-owned objects (the count page, the strand table, a policy copy) are never a script's: every open of ours that
+// takes a path a script gave checks what it opened (a path such as /proc/PID/task/TID/fd/N reaches them). fd: what the open gave;
 // when it is one of them it is closed and -1 (EACCES) comes back. Whatever the policy says, trusted or not
 int vp_isown(int fd) {
   struct stat st;
-  if (fd < 0 || (!vcino && !vtino) || fstat(fd, &st))
+  if (fd < 0 || (!vcino && !vtino && !vp_policy) || fstat(fd, &st))
     return 0;
-  return (vcino && st.st_ino == vcino && st.st_dev == vcdev) || (vtino && st.st_ino == vtino && st.st_dev == vtdev);
+  return (vp_policy && vp_policycopy(fd, &st)) || (vcino && st.st_ino == vcino && st.st_dev == vcdev) ||
+         (vtino && st.st_ino == vtino && st.st_dev == vtdev);
 }
 int vp_ownobj(int fd) {
   if (vp_isown(fd)) {
@@ -1057,8 +1060,8 @@ int vp_ownobj(int fd) {
   }
   return fd;
 }
-static void unreserve(Vp *v, AcctL *s) { // s: its state, when it is the caller's own (its cushion goes too)
-  acct_lkeep(s, 0);
+static void unreserve(Vp *v, AcctL *s) { // s: its state, when it is the caller's own (of its cushion the end's part stays)
+  acct_lshrink(s, STAGE_END);
   if (v->rsv) {
     v->rsv = 0;
     if (v->counted)
@@ -1324,8 +1327,6 @@ static void *vrun(Vp *v) {
 static _Thread_local int lasterr, lastid; // of the last launch: the record itself may be gone
 static _Thread_local char lastmsg[200];   // of the last launch, when it failed with a message of its own (Vp.emsg)
 static _Thread_local int xcross; // the last launch as a process was refused: its state holds a value that cannot cross
-int vp_policyfd =
-    -1; // the session's policy, sealed: what our own children read instead of the file (which may change)
 // the start channel: a job's child keeps its end until its code runs (vp.started); the launcher keeps the other end
 // of each job it started from the main strand (startfds), and an exiting shell waits for those to be closed: a job
 // that has not started yet is not left to whatever ends the shell's process group (bash's child is a copy: running)
@@ -1375,14 +1376,15 @@ static int l_started(lua_State *L) {
   }
   return 0;
 }
-// without it, our own children are refused (l_spawn): never the file again
+// the session's policy, sealed (KEPT_POLICY): what our own children read instead of the file, which may change. Without
+// it, they are refused (l_spawn): never the file again
 static void sealpolicy(void) {
-  if (!vp_policy || vp_policyfd >= 0)
+  if (!vp_policy || vp_cur->kept[KEPT_POLICY] >= 0)
     return;
-  int f = memfd_create("dsh-policy", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+  int f = memfd_create(POLICYNAME, MFD_CLOEXEC | MFD_ALLOW_SEALING);
   if (f >= 0 && !vp_memput(f, vp_policy, vp_policylen) &&
       !fcntl(f, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE | F_SEAL_SEAL)) {
-    vp_policyfd = vp_dupfd(f);
+    vp_cur->kept[KEPT_POLICY] = vp_dupfd(f);
   }
   if (f >= 0)
     close(f);
@@ -1848,27 +1850,21 @@ static void *reaper(void *a) {
         if (v->orphan && !v->waiters)
           reap_locked(v);
       } // a process strand holds its slots until it is reaped
-    // a dead child no record claims, with no launch in flight (one inherited across exec: `cmd & exec dsh`): nobody
-    // else forks here, so take it, or waitid would keep returning it
-    if (!r && !took && si.si_pid > 0 && (si.si_code == CLD_STOPPED || si.si_code == CLD_CONTINUED) &&
-        !atomic_load(&starting)) {
-      int st;
-      if (waitpid(si.si_pid, &st, WNOHANG | WUNTRACED | WCONTINUED) > 0)
-        took = 1;
-    } // a stop nobody tracks: taken (not reaped), or it comes back at once
-    else if (!r && !took && si.si_pid > 0 && si.si_code != CLD_TRAPPED && !atomic_load(&starting)) {
+    // a child no record claims, with no launch in flight (one inherited across exec: `cmd & exec dsh`): nobody else forks
+    // here, so its stop or its end is taken, or waitid would keep returning it. One of a record's is left for the next
+    // round: a stop seen above may be an end by now (a KILL stops the processes first), and taking it here would lose it
+    if (!r && !took && si.si_pid > 0 && si.si_code != CLD_TRAPPED && !atomic_load(&starting)) {
       int mine = 0;
       for (Vp *v = all; v; v = v->next)
         if (v->kind == K_PROC && v->id == si.si_pid) {
           mine = 1;
           break;
         }
-      if (!mine) {
-        int st;
-        if (waitpid(si.si_pid, &st, WNOHANG) > 0) {
-          took = 1;
+      int stop = si.si_code == CLD_STOPPED || si.si_code == CLD_CONTINUED, st;
+      if (!mine && waitpid(si.si_pid, &st, WNOHANG | (stop ? WUNTRACED | WCONTINUED : 0)) > 0) {
+        took = 1;
+        if (WIFEXITED(st) || WIFSIGNALED(st))
           recipeadopt(0);
-        }
       }
     }
     if (took)
@@ -2241,7 +2237,7 @@ int vp_hi(int fd) {
 // (the runtime's descriptors and opening for Lua, vp.pipe ... vp.reopen, and vp_stat and the like: core/vp_fds.c)
 // seek(fd, off [,whence "set"|"cur"|"end"]) -> new offset, or nil,err (not seekable: a pipe)
 static int l_seek(lua_State *L) {
-  int fd = ckint(L, 1);
+  int fd = vp_ckfd(L, 1);
   off_t o = luaL_checkinteger(L, 2);
   const char *w = luaL_optstring(L, 3, "set");
   off_t r = lseek(fd, o, w[0] == 'c' ? SEEK_CUR : w[0] == 'e' ? SEEK_END : SEEK_SET);
@@ -2259,7 +2255,7 @@ static int eintr(void) {
   return !atomic_load(&vp_cur->pend);
 }
 static int l_read(lua_State *L) {
-  int fd = ckint(L, 1);
+  int fd = vp_ckfd(L, 1);
   size_t n = luaL_optinteger(L, 2, 65536);
   luaL_Buffer b;
   char *p = luaL_buffinitsize(L, &b, n);
@@ -2275,7 +2271,7 @@ static int l_read(lua_State *L) {
 // readline(fd) -> text, true (a newline ended it) | text, false (end of input) | text, nil, message, errno (a read
 // error, or EINTR with a signal pending: the text so far is consumed, the caller acts on the signal and reads on)
 static int l_readline(lua_State *L) { // byte-wise: never over-reads a shared fd
-  int fd = ckint(L, 1);
+  int fd = vp_ckfd(L, 1);
   luaL_Buffer b;
   luaL_buffinit(L, &b);
   char c;
@@ -2313,7 +2309,7 @@ static int l_readline(lua_State *L) { // byte-wise: never over-reads a shared fd
 // -> text, true (the delimiter was read) | text, false (end of input) | text, nil, message, errno (a read error, or
 // EINTR with a signal pending: the text read so far is consumed)
 static int l_readdelim(lua_State *L) {
-  int fd = ckint(L, 1);
+  int fd = vp_ckfd(L, 1);
   size_t dl;
   const char *ds = luaL_checklstring(L, 2, &dl);
   int d = dl ? (unsigned char)ds[0] : 0, esc = lua_toboolean(L, 3);
@@ -2360,7 +2356,7 @@ static int l_readdelim(lua_State *L) {
 }
 static int l_writesome(lua_State *L) {
   size_t n;
-  int fd = ckint(L, 1);
+  int fd = vp_ckfd(L, 1);
   const char *s = luaL_checklstring(L, 2, &n);
   size_t o = luaL_optinteger(L, 3, 0);
   if (o > n)
@@ -2517,7 +2513,9 @@ int vp_resfirst(void) {
 }
 int vp_resmove(int fd, int move) {
   Vp *v = vp_cur, *w = 0;
-  int i = 0;
+  int i = 0, k = vp_keptmove(fd, move);
+  if (k)
+    return k;
   while (i < v->nint && v->internal[i] != fd)
     i++;
   int j = i == v->nint ? 0 : vp_jobsmove(v->internal + i, move);
@@ -2549,7 +2547,7 @@ static int l_cwdfd(lua_State *L) {
   return ok(L, hi(fd));
 }
 static int l_fchdir(lua_State *L) {
-  return ok(L, fchdir(ckint(L, 1)));
+  return ok(L, fchdir(vp_ckfd(L, 1)));
 }
 // (the argument and variable lists, vp_strlist and vp_tolist: core/vp_env.c)
 
@@ -2670,7 +2668,7 @@ static int l_chunk(lua_State *L) {
 // ---------- the strand count's page, passed to a child process
 // a descriptor of the page for a child we start (close-on-exec, checked to be the page): -1 none
 __attribute__((noinline)) static int vcopen(void) {
-  if (vcfd < 0 || atomic_load(&vc) == &vclocal)
+  if (atomic_load(&vc) == &vclocal)
     return -1;
   int n;
   if (vchtid) {
@@ -2678,7 +2676,7 @@ __attribute__((noinline)) static int vcopen(void) {
     snprintf(p, sizeof p, "/proc/self/task/%d/fd/%d", (int)vchtid, vcfd);
     n = open(p, O_RDWR | O_CLOEXEC);
   } else
-    n = fcntl(vcfd, F_DUPFD_CLOEXEC, 3);
+    n = fcntl(vp_cur->kept[KEPT_COUNT], F_DUPFD_CLOEXEC, 3);
   if (n < 0)
     return -1;
   int h = vp_dupfd(n);
@@ -2762,7 +2760,7 @@ static int childstrand(Vp *v) { // v: not started, ours; becomes the record of a
     while ((de = readdir(dp))) {
       if (de->d_name[0] == '.')
         continue;
-      int f = atoi(de->d_name), in = f < 3 || f == dirfd(dp);
+      int f = atoi(de->d_name), in = f < 3 || f == dirfd(dp) || vp_keptmove(f, 0);
       for (int i = 0; i < vp_cur->nint; i++)
         if (vp_cur->internal[i] == f && !coprocfd(v, f))
           in = 1;
@@ -3704,7 +3702,7 @@ static int l_applet(lua_State *L) {
       if (need < held)
         acct_charge(v->acct, need - held);
       vp_cur->rsvch = 0;
-      acct_lkeep(acct_lof(L), 0);
+      acct_lshrink(acct_lof(L), STAGE_END);
     }
     v->envch = ch;
     v->prepaid = need - ch;
@@ -3994,6 +3992,33 @@ static int psrow(Vp *v, PsRow *r) {
   memcpy(r->nm, v->nm, sizeof r->nm);
   return 1;
 }
+typedef struct {
+  PsRow *r;
+  int *own, n;
+} PsRows;
+static int procstable(lua_State *L) {
+  PsRows *t = lua_touserdata(L, 1);
+  PsRow *r = t->r;
+  lua_createtable(L, t->n, 0);
+  for (int i = 0; i < t->n; i++) {
+    lua_createtable(L, 5, 0);
+    lua_pushinteger(L, r[i].id);
+    lua_rawseti(L, -2, 1);
+    lua_pushinteger(L, r[i].pp);
+    lua_rawseti(L, -2, 2);
+    lua_pushstring(L, r[i].kind == K_PROC ? "proc" : r[i].kind == K_APPLET ? "applet" : "strand");
+    lua_rawseti(L, -2, 3);
+    r[i].nm[63] = 0;
+    lua_pushstring(L, r[i].nm);
+    lua_rawseti(L, -2, 4);
+    if (t->own[i]) {
+      lua_pushinteger(L, t->own[i]);
+      lua_rawseti(L, -2, 5);
+    }
+    lua_rawseti(L, -2, i + 1);
+  } // 5: the member process it runs in, for another one's
+  return 1;
+}
 static int l_procs(lua_State *L) {
   int n = 0, cap = 64;
   PsRow *r = malloc(cap * sizeof *r);
@@ -4024,27 +4049,10 @@ static int l_procs(lua_State *L) {
   }
   pthread_mutex_unlock(&mu);
   n = vtrows(&r, &own, n, &cap);
-  lua_createtable(L, n, 0);
-  for (int i = 0; i < n; i++) {
-    lua_createtable(L, 5, 0);
-    lua_pushinteger(L, r[i].id);
-    lua_rawseti(L, -2, 1);
-    lua_pushinteger(L, r[i].pp);
-    lua_rawseti(L, -2, 2);
-    lua_pushstring(L, r[i].kind == K_PROC ? "proc" : r[i].kind == K_APPLET ? "applet" : "strand");
-    lua_rawseti(L, -2, 3);
-    r[i].nm[63] = 0;
-    lua_pushstring(L, r[i].nm);
-    lua_rawseti(L, -2, 4);
-    if (own[i]) {
-      lua_pushinteger(L, own[i]);
-      lua_rawseti(L, -2, 5);
-    }
-    lua_rawseti(L, -2, i + 1);
-  } // 5: the member process it runs in, for another one's
+  int st = vp_make(L, procstable, &(PsRows){r, own, n});
   free(r);
   free(own);
-  return 1;
+  return st ? lua_error(L) : 1;
 }
 static int l_go(lua_State *L) {
   letgo(ckint(L, 1));
@@ -4360,7 +4368,8 @@ static int l_spawn(lua_State *L) {
   const Vp *lim = vp_cur->rlset && !own ? vp_cur : 0;
   if (!why && own && !(ev = vp_rladd(ev, vp_cur)))
     why = strerror(ENOMEM);
-  int pfd = !why && passpfd && vp_policyfd >= 0 && !fcntl(vp_policyfd, F_SETFD, 0); // in this strand's own table only
+  int kfd = vp_cur->kept[KEPT_POLICY]; // inheritable in this strand's own table only
+  int pfd = !why && passpfd && kfd >= 0 && !fcntl(kfd, F_SETFD, 0);
   if (!why && passpfd && !pfd) {
     why = "the session's policy copy is not open here";
     e = EBADF;
@@ -4376,7 +4385,7 @@ static int l_spawn(lua_State *L) {
   Vp *w = why ? 0 : vnewbg(K_PROC, lua_toboolean(L, 8));
   if (!w) {
     if (pfd)
-      fcntl(vp_policyfd, F_SETFD, FD_CLOEXEC);
+      fcntl(kfd, F_SETFD, FD_CLOEXEC);
     if (vcf >= 0)
       close(vcf);
     if (vcell >= 0)
@@ -4429,7 +4438,7 @@ static int l_spawn(lua_State *L) {
     }
   } // monitor mode: its stops count
   if (passpfd)
-    fcntl(vp_policyfd, F_SETFD, FD_CLOEXEC);
+    fcntl(kfd, F_SETFD, FD_CLOEXEC);
   if (vcf >= 0)
     close(vcf);
   if (!r && vcell >= 0)
@@ -4504,7 +4513,7 @@ static int l_execve(lua_State *L) {
   char **av = vp_tolist(L, 2, na), **ev = vp_tolist(L, 3, n);
   if (!av || !ev)
     return notrun(L, av, ev, strerror(ENOMEM), ENOMEM);
-  int same = 0, vcf = -1;
+  int same = 0, vcf = -1, kfd = vp_cur->kept[KEPT_POLICY];
   ev = vp_childenv(L, &path, ev, fp, &passpfd, &same);
   if (ev && own)
     ev = vp_rladd(ev, vp_cur);
@@ -4512,7 +4521,7 @@ static int l_execve(lua_State *L) {
     return notrun(L, av, 0, strerror(ENOMEM), ENOMEM);
   if (same && !vcpass(&ev, vcme, vctok, &vcf)) // the new image keeps this process's cell
     return errno == ENOMEM ? notrun(L, av, ev, strerror(ENOMEM), ENOMEM) : notrun(L, av, ev, vcnopass, EAGAIN);
-  if (passpfd && (vp_policyfd < 0 || fcntl(vp_policyfd, F_SETFD, 0))) {
+  if (passpfd && (kfd < 0 || fcntl(kfd, F_SETFD, 0))) {
     if (vcf >= 0)
       close(vcf);
     return notrun(L, av, ev, "the session's policy copy is not open here", EBADF);
@@ -4545,7 +4554,7 @@ static int l_execve(lua_State *L) {
     pthread_mutex_unlock(&mu);
     pthread_sigmask(SIG_SETMASK, &om, 0);
     if (passpfd)
-      fcntl(vp_policyfd, F_SETFD, FD_CLOEXEC);
+      fcntl(kfd, F_SETFD, FD_CLOEXEC);
     if (vcf >= 0)
       close(vcf);
     freelist(av);
@@ -4617,7 +4626,7 @@ static int l_execve(lua_State *L) {
   pthread_mutex_unlock(&mu);
   pthread_sigmask(SIG_SETMASK, &om, 0);
   if (passpfd)
-    fcntl(vp_policyfd, F_SETFD, FD_CLOEXEC);
+    fcntl(kfd, F_SETFD, FD_CLOEXEC);
   if (vcf >= 0)
     close(vcf);
   freelist(av);
@@ -5291,7 +5300,7 @@ static int l_pipepair(lua_State *L) {
   return 1;
 }
 static int l_nonblock(lua_State *L) {
-  int f = ckint(L, 1);
+  int f = vp_ckfd(L, 1);
   return ok(L, fcntl(f, F_SETFL, fcntl(f, F_GETFL) | O_NONBLOCK));
 }
 static int l_counts(lua_State *L) {
@@ -5421,6 +5430,7 @@ static const luaL_Reg F[] = {{"settle", l_settle},
                              {"isnetconn", vpl_isnetconn},
                              {"fnmatch", vpl_fnmatch},
                              {"regex", vpl_regex},
+                             {"regback", vpl_regback},
                              {"readdir", vpl_readdir},
                              {"rusage", vpl_rusage},
                              {"peakrss", vpl_peakrss},
@@ -5963,7 +5973,6 @@ int main(int c, char **v) {
   }
 #endif
   vtinit();
-  vcinherit();
   Vp *m = vnew(K_STRAND);
   if (!m)
     startnomem(2);
@@ -5978,6 +5987,7 @@ int main(int c, char **v) {
   sem_init(&sigsem, 0, 0);
   vp_cur = m;
   mainvp = m;
+  vcinherit();
   {
     const char *q = getenv("DSH_UNTRUSTED");
     if (q && *q && !((q[0] == '1' || q[0] == '2') && !q[1])) {
@@ -6075,7 +6085,7 @@ int main(int c, char **v) {
         vp_policy = b;
         vp_policylen = st.st_size;
         fcntl(f, F_SETFD, FD_CLOEXEC);
-        vp_policyfd = f;
+        m->kept[KEPT_POLICY] = f;
       } else {
         free(b);
         static const char e[] = "dialectsh: DSH_POLICY_FD: not a sealed policy copy\n";

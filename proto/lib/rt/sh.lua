@@ -1134,7 +1134,7 @@ function M.main(S, code, name, args, envname)
     vp.trapmask(n, false, false)
   end
   for _, n in ipairs(S.sub and {} or (maker or always[3]) and {1, 2, 3, 15} or {1, 2, 15}) do
-    if S.traps[n] ~= "" and (always[n] or not R.startign(S, n) or n == 2 and not maker) then
+    if S.traps[n] ~= "" and (always[n] or not R.startign(S, n) or n == 2 and not maker and envname ~= "python") then
       taken[#taken + 1] = n
       vp.realtrap(n, "h")
     end

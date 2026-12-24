@@ -26,10 +26,9 @@ function M.init(P, G)
   end,{fsrc=1,fdst=2,length=3})
   local function metadata(src,dst,st,times)
     if times then
-      local t=check(src,nil,vp.stat(src))
+      local t=check(src,nil,dfs.stat(src))
       local h <close> = check(dst,nil,dfs.hold(dst,true,true))
-      check(dst,nil,dfs.utime(dst,math.floor(t.atime),false))
-      check(dst,nil,h:utime(math.floor(t.mtime),t.mtns%1000000000))
+      check(dst,nil,h:utime(t.mtime_s,t.mtime_n,t.atime_s,t.atime_n))
     end
     stdlib.method(os,"chmod",dst,st.fullmode & 4095)
   end

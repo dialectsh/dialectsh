@@ -285,7 +285,7 @@ regexec(const regex_t * __restrict preg,
 #ifdef REDEBUG
 #	define	GOODFLAGS(f)	(f)
 #else
-#	define	GOODFLAGS(f)	((f)&(REG_NOTBOL|REG_NOTEOL|REG_STARTEND))
+#	define	GOODFLAGS(f)	((f)&(REG_NOTBOL|REG_NOTEOL|REG_STARTEND|REG_ATSTART))
 #endif
 
 	if (preg->re_magic != MAGIC1 || g->magic != MAGIC2)

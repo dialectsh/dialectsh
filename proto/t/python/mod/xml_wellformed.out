@@ -1,0 +1,327 @@
+'<a>&</a>' | not well-formed (invalid token): line 1, column 4
+'<a>& b</a>' | not well-formed (invalid token): line 1, column 4
+'<a>&b</a>' | not well-formed (invalid token): line 1, column 5
+'<a>&;</a>' | not well-formed (invalid token): line 1, column 4
+'<a>&b;</a>' | undefined entity: line 1, column 3
+'<a>&#;</a>' | not well-formed (invalid token): line 1, column 5
+'<a>&#x;</a>' | not well-formed (invalid token): line 1, column 6
+'<a>&#0;</a>' | reference to invalid character number: line 1, column 3
+'<a>&#1;</a>' | reference to invalid character number: line 1, column 3
+'<a>&#xFFFE;</a>' | reference to invalid character number: line 1, column 3
+'<a>&#xFFFF;</a>' | reference to invalid character number: line 1, column 3
+'<a>&#xD800;</a>' | reference to invalid character number: line 1, column 3
+'<a>&#x110000;</a>' | reference to invalid character number: line 1, column 3
+'<a>&#99999999999;</a>' | reference to invalid character number: line 1, column 3
+'<a>&#x1ffff;</a>' | ok
+'<a>&#12a;</a>' | not well-formed (invalid token): line 1, column 7
+'<a>&#X41;</a>' | not well-formed (invalid token): line 1, column 5
+'<a>&1;</a>' | not well-formed (invalid token): line 1, column 4
+'<a>&a b;</a>' | not well-formed (invalid token): line 1, column 5
+"<a b='&'/>" | not well-formed (invalid token): line 1, column 7
+"<a b='&c;'/>" | undefined entity: line 1, column 0
+"<a b='&#1;'/>" | reference to invalid character number: line 1, column 6
+"<a b='<'/>" | not well-formed (invalid token): line 1, column 6
+"<a b='x<y'/>" | not well-formed (invalid token): line 1, column 7
+"<a b='1' b='2'/>" | duplicate attribute: line 1, column 9
+"<a b='1'c='2'/>" | not well-formed (invalid token): line 1, column 8
+'<a b=1/>' | not well-formed (invalid token): line 1, column 5
+'<a b/>' | not well-formed (invalid token): line 1, column 4
+'<a b=/>' | not well-formed (invalid token): line 1, column 5
+"<a 1b='2'/>" | not well-formed (invalid token): line 1, column 3
+'<1a/>' | not well-formed (invalid token): line 1, column 1
+"<a -b='1'/>" | not well-formed (invalid token): line 1, column 3
+'< a/>' | not well-formed (invalid token): line 1, column 1
+'<a / >' | not well-formed (invalid token): line 1, column 4
+'<a/ >' | not well-formed (invalid token): line 1, column 3
+'<a></a >' | ok
+'<a></ a>' | not well-formed (invalid token): line 1, column 5
+'<a></a' | unclosed token: line 1, column 3
+'<a>' | no element found: line 1, column 3
+'<a' | unclosed token: line 1, column 0
+'<' | unclosed token: line 1, column 0
+'<a>]]></a>' | not well-formed (invalid token): line 1, column 5
+'<a>]]</a>' | ok
+'<a>]]]></a>' | not well-formed (invalid token): line 1, column 6
+"<a b=']]>'/>" | ok
+'<a>\x01</a>' | not well-formed (invalid token): line 1, column 3
+'<a>\x0b</a>' | not well-formed (invalid token): line 1, column 3
+'<a>\x7f\x80</a>' | ok
+'<a>\ufffe</a>' | not well-formed (invalid token): line 1, column 3
+'<a>\uffff</a>' | not well-formed (invalid token): line 1, column 3
+"<a b='\x01'/>" | not well-formed (invalid token): line 1, column 6
+'<!--\x01--><a/>' | not well-formed (invalid token): line 1, column 4
+'<a><![CDATA[\x01]]></a>' | not well-formed (invalid token): line 1, column 12
+'<?p \x01?><a/>' | not well-formed (invalid token): line 1, column 4
+'<!-- a--b --><a/>' | not well-formed (invalid token): line 1, column 8
+'<!-- a---><a/>' | not well-formed (invalid token): line 1, column 8
+'<!--a' | unclosed token: line 1, column 0
+'<!-a--><a/>' | not well-formed (invalid token): line 1, column 3
+'<!--><a/>' | unclosed token: line 1, column 0
+'<!--->--><a/>' | ok
+'<?xml?><a/>' | XML declaration not well-formed: line 1, column 5
+"<?xml version='1.0'?><a/>" | ok
+" <?xml version='1.0'?><a/>" | XML or text declaration not at start of entity: line 1, column 1
+"<a/><?xml version='1.0'?>" | junk after document element: line 1, column 4
+"<a><?xml version='1.0'?></a>" | XML or text declaration not at start of entity: line 1, column 3
+"<!--x--><?xml version='1.0'?><a/>" | XML or text declaration not at start of entity: line 1, column 8
+'<?XML x?><a/>' | not well-formed (invalid token): line 1, column 5
+'<?Xml x?><a/>' | not well-formed (invalid token): line 1, column 5
+"<?xMl version='1.0'?><a/>" | not well-formed (invalid token): line 1, column 5
+'<a><?XML x?></a>' | not well-formed (invalid token): line 1, column 8
+'<?xml-stylesheet x?><a/>' | ok
+'<?xmlx?><a/>' | ok
+'<? x?><a/>' | not well-formed (invalid token): line 1, column 2
+'<??><a/>' | not well-formed (invalid token): line 1, column 2
+'<?1x?><a/>' | not well-formed (invalid token): line 1, column 2
+'<?p?><a/>' | ok
+'<?p' | unclosed token: line 1, column 0
+'<?p x?y?><a/>' | ok
+'<?p+x?><a/>' | not well-formed (invalid token): line 1, column 3
+'<?a:b x?><a/>' | ok | not well-formed (invalid token): line 1, column 3
+"<?xml version='1.1'?><a/>" | ok
+"<?xml version='2.0'?><a/>" | XML declaration not well-formed: line 1, column 15
+"<?xml version='1.'?><a/>" | XML declaration not well-formed: line 1, column 15
+"<?xml version='x y'?><a/>" | XML declaration not well-formed: line 1, column 16
+"<?xml version=''?><a/>" | XML declaration not well-formed: line 1, column 15
+"<?xml version='1.0' encoding='utf-8'?><a/>" | ok
+"<?xml version='1.0'encoding='utf-8'?><a/>" | XML declaration not well-formed: line 1, column 19
+"<?xml version='1.0' encoding=''?><a/>" | XML declaration not well-formed: line 1, column 30
+"<?xml version='1.0' encoding='1'?><a/>" | XML declaration not well-formed: line 1, column 30
+"<?xml version='1.0' standalone='yes'?><a/>" | ok
+"<?xml version='1.0' standalone='maybe'?><a/>" | XML declaration not well-formed: line 1, column 32
+"<?xml version='1.0' standalone='yes' encoding='utf-8'?><a/>" | XML declaration not well-formed: line 1, column 37
+"<?xml encoding='utf-8'?><a/>" | XML declaration not well-formed: line 1, column 6
+"<?xml encoding='utf-8' version='1.0'?><a/>" | XML declaration not well-formed: line 1, column 6
+"<?xml version='1.0' foo='1'?><a/>" | XML declaration not well-formed: line 1, column 20
+"<?xml version = '1.0' ?><a/>" | ok
+"<?xml version='1.0' ? ><a/>" | unclosed token: line 1, column 0
+'<?xml version="1.0\'?><a/>' | XML declaration not well-formed: line 1, column 18
+"<?xml  version='1.0'  ?><a/>" | ok
+"<?xml version='1.0'" | unclosed token: line 1, column 0
+"<?xml version='1.0'?" | unclosed token: line 1, column 0
+'<?xml' | unclosed token: line 1, column 0
+'<a/><b/>' | junk after document element: line 1, column 4
+'<a/>x' | junk after document element: line 1, column 4
+'<a/> \n' | ok
+'<a/>&#32;' | not well-formed (invalid token): line 1, column 4
+'x<a/>' | not well-formed (invalid token): line 1, column 1
+'' | no element found: line 1, column 0
+'  ' | no element found: line 1, column 2
+'<a></b>' | mismatched tag: line 1, column 5
+'<a><b></a></b>' | mismatched tag: line 1, column 8
+'</a>' | not well-formed (invalid token): line 1, column 1
+'<a/></a>' | not well-formed (invalid token): line 1, column 5
+'<a/>&amp;' | not well-formed (invalid token): line 1, column 4
+'&amp;<a/>' | not well-formed (invalid token): line 1, column 0
+'<a/><![CDATA[x]]>' | junk after document element: line 1, column 4
+'<![CDATA[x]]><a/>' | syntax error: line 1, column 0
+'<a/><!DOCTYPE a>' | junk after document element: line 1, column 4
+'<!DOCTYPE a><!DOCTYPE a><a/>' | syntax error: line 1, column 12
+'<!DOCTYPE a><a/>' | ok
+'<!doctype a><a/>' | syntax error: line 1, column 0
+'<!DOCTYPE><a/>' | not well-formed (invalid token): line 1, column 9
+'<!DOCTYPE 1><a/>' | syntax error: line 1, column 10
+'<!DOCTYPE a []><a/>' | ok
+'<!DOCTYPE a [x]><a/>' | not well-formed (invalid token): line 1, column 14
+'<!DOCTYPE a [<!ELEMENT a ANY>]><a/>' | ok
+'<!DOCTYPE a [<!FOO>]><a/>' | not well-formed (invalid token): line 1, column 18
+'<!DOCTYPE a [%p;]><a/>' | ok
+'<!FOO><a/>' | not well-formed (invalid token): line 1, column 5
+'<!><a/>' | not well-formed (invalid token): line 1, column 2
+'<a><!FOO></a>' | not well-formed (invalid token): line 1, column 5
+'<a><![FOO[x]]></a>' | not well-formed (invalid token): line 1, column 6
+'<a><![CDATA[x</a>' | unclosed CDATA section: line 1, column 17
+'<a><![CDATA</a>' | not well-formed (invalid token): line 1, column 11
+'<a><!-- x</a>' | unclosed token: line 1, column 3
+'<a:b/>' | ok | unbound prefix: line 1, column 0
+'<xmlns:a/>' | ok | unbound prefix: line 1, column 0
+'<xml:a/>' | ok
+"<a:b xmlns:a='u'/>" | ok
+'<a:b:c/>' | ok | not well-formed (invalid token): line 1, column 4
+"<a:b:c xmlns:a='u'/>" | ok | not well-formed (invalid token): line 1, column 4
+'<:a/>' | ok | not well-formed (invalid token): line 1, column 1
+'<a:/>' | ok | not well-formed (invalid token): line 1, column 3
+"<a:1 xmlns:a='u'/>" | ok | not well-formed (invalid token): line 1, column 3
+"<a x:y='1'/>" | ok | unbound prefix: line 1, column 0
+"<a xmlns:x=''/>" | ok | must not undeclare prefix: line 1, column 0
+"<a xmlns=''/>" | ok
+"<a xmlns:xml='u'/>" | ok | reserved prefix (xml) must not be undeclared or bound to another namespace name: line 1, column 0
+"<a xmlns:xml='http://www.w3.org/XML/1998/namespace'/>" | ok
+"<a xmlns:p='http://www.w3.org/XML/1998/namespace'/>" | ok | prefix must not be bound to one of the reserved namespace names: line 1, column 0
+"<a xmlns='http://www.w3.org/XML/1998/namespace'/>" | ok | prefix must not be bound to one of the reserved namespace names: line 1, column 0
+"<a xmlns:xmlns='u'/>" | ok | reserved prefix (xmlns) must not be declared or undeclared: line 1, column 0
+"<a xmlns:p='http://www.w3.org/2000/xmlns/'/>" | ok | prefix must not be bound to one of the reserved namespace names: line 1, column 0
+"<a xmlns='http://www.w3.org/2000/xmlns/'/>" | ok | prefix must not be bound to one of the reserved namespace names: line 1, column 0
+"<a xmlns:p='u' xmlns:q='u' p:a='1' q:a='1'/>" | ok | duplicate attribute: line 1, column 0
+"<a xmlns:p='u' p:a='1' a='1'/>" | ok
+"<a xmlns:p='1' xmlns:p='2'/>" | duplicate attribute: line 1, column 15
+"<a xmlns:='u'/>" | ok | not well-formed (invalid token): line 1, column 9
+"<a xmlns:1='u'/>" | ok | not well-formed (invalid token): line 1, column 9
+"<a xmlns:a:b='u'/>" | ok | not well-formed (invalid token): line 1, column 10
+"<a :b='1'/>" | ok | not well-formed (invalid token): line 1, column 3
+"<a b:='1'/>" | ok | not well-formed (invalid token): line 1, column 5
+"<a xml:lang='x' xml:lang='y'/>" | duplicate attribute: line 1, column 16
+"<a xmlns:p='u '/>" | ok
+"<a xmlns:p='u}'/>" | ok | syntax error: line 1, column 0
+'<a>\r\n&</a>' | not well-formed (invalid token): line 2, column 1
+'<a>\n\n &x;</a>' | undefined entity: line 3, column 1
+'<\xe9/>' | ok
+"<a \xe9='1'/>" | ok
+'<a>\xe9&</a>' | not well-formed (invalid token): line 1, column 5
+"<a\n b='1'\n b='2'/>" | duplicate attribute: line 3, column 1
+"<a b='\n&x;'/>" | undefined entity: line 1, column 0
+'<a>&b' | unclosed token: line 1, column 3
+'<a>&' | unclosed token: line 1, column 3
+'<a>&#' | unclosed token: line 1, column 3
+'<a>&#1' | unclosed token: line 1, column 3
+'<a>&a:b;</a>' | undefined entity: line 1, column 3 | not well-formed (invalid token): line 1, column 5
+"<a b='&a:b;'/>" | undefined entity: line 1, column 0 | not well-formed (invalid token): line 1, column 8
+'<?xml ?><a/>' | XML declaration not well-formed: line 1, column 5
+"<?xml version='1.10'?><a/>" | ok
+"<?xml version='1.x'?><a/>" | XML declaration not well-formed: line 1, column 15
+"<?xml version='1'?><a/>" | XML declaration not well-formed: line 1, column 15
+"<?xml version='11.0'?><a/>" | XML declaration not well-formed: line 1, column 15
+'<?xml version?><a/>' | XML declaration not well-formed: line 1, column 13
+'<?xml version=?><a/>' | XML declaration not well-formed: line 1, column 14
+'<?xml version=1.0?><a/>' | XML declaration not well-formed: line 1, column 14
+"<?xml version='1.0' encoding='utf 8'?><a/>" | XML declaration not well-formed: line 1, column 33
+"<?xml version='1.0' x?><a/>" | XML declaration not well-formed: line 1, column 21
+"<?xml version='1.0' ?x?><a/>" | XML declaration not well-formed: line 1, column 22
+'<?xml version=\'1.0\' standalone="no" ?><a/>' | ok
+"<?xml version='1.0' standalone='no' x='1'?><a/>" | XML declaration not well-formed: line 1, column 36
+"<?xml version='1.0' standalone='YES'?><a/>" | XML declaration not well-formed: line 1, column 32
+"<?xml version='1.0' version='1.0'?><a/>" | XML declaration not well-formed: line 1, column 20
+"<?xml version='1.0' Encoding='utf-8'?><a/>" | XML declaration not well-formed: line 1, column 20
+"<?xml\nversion\t=\t'1.0'\nencoding='utf-8'?><a/>" | ok
+"<?xml version='1.0' encoding='utf-8' encoding='utf-8'?><a/>" | XML declaration not well-formed: line 1, column 37
+"<?xml version='1.0' standalone='yes'standalone='yes'?><a/>" | XML declaration not well-formed: line 1, column 36
+"<?xml \xe9='1'?><a/>" | XML declaration not well-formed: line 1, column 6
+"<?xml ='1'?><a/>" | XML declaration not well-formed: line 1, column 6
+'1<a/>' | not well-formed (invalid token): line 1, column 1
+'1 <a/>' | syntax error: line 1, column 0
+'x <a/>' | syntax error: line 1, column 0
+"'x' <a/>" | syntax error: line 1, column 0
+"'x'<a/>" | not well-formed (invalid token): line 1, column 3
+"'x" | unclosed token: line 1, column 0
+'( <a/>' | syntax error: line 1, column 0
+') <a/>' | syntax error: line 1, column 0
+'> <a/>' | syntax error: line 1, column 0
+'><a/>' | syntax error: line 1, column 0
+']<a/>' | syntax error: line 1, column 0
+'] <a/>' | syntax error: line 1, column 0
+']]> <a/>' | syntax error: line 1, column 0
+'| <a/>' | syntax error: line 1, column 0
+', <a/>' | syntax error: line 1, column 0
+'% <a/>' | syntax error: line 1, column 0
+'; <a/>' | not well-formed (invalid token): line 1, column 0
+'= <a/>' | not well-formed (invalid token): line 1, column 0
+'+ <a/>' | not well-formed (invalid token): line 1, column 0
+'\xe9 <a/>' | syntax error: line 1, column 0
+'[ <a/>' | syntax error: line 1, column 0
+'<a/>1' | junk after document element: line 1, column 4
+"<a/>'x'" | junk after document element: line 1, column 4
+"<a/>'x" | unclosed token: line 1, column 4
+'<a/>x<b/>' | not well-formed (invalid token): line 1, column 5
+'<a/>x <b/>' | junk after document element: line 1, column 4
+'<a/>>' | junk after document element: line 1, column 4
+'<a/>]' | junk after document element: line 1, column 4
+'<a/>]]>' | junk after document element: line 1, column 4
+'<a/>%x;' | junk after document element: line 1, column 4
+'<a/>=' | not well-formed (invalid token): line 1, column 4
+'<a/>)' | junk after document element: line 1, column 4
+'<a/>(' | junk after document element: line 1, column 4
+'<a/>|' | junk after document element: line 1, column 4
+'<a/>,' | junk after document element: line 1, column 4
+'<a/>-' | junk after document element: line 1, column 4
+'<a/>.' | junk after document element: line 1, column 4
+'<a/>:' | junk after document element: line 1, column 4
+'<a/>/' | not well-formed (invalid token): line 1, column 4
+'<a/>\xe9' | junk after document element: line 1, column 4
+'<a/>\u0301' | junk after document element: line 1, column 4
+"<a/>x'" | not well-formed (invalid token): line 1, column 5
+'<a/>x>' | junk after document element: line 1, column 4
+'<a/>x=' | not well-formed (invalid token): line 1, column 5
+'<a/>x*' | junk after document element: line 1, column 4
+'<a/>x+' | junk after document element: line 1, column 4
+'<a/>x?' | junk after document element: line 1, column 4
+'<a/>x[' | junk after document element: line 1, column 4
+'<a/>x(' | not well-formed (invalid token): line 1, column 5
+'<a/>[' | junk after document element: line 1, column 4
+'<a/><!FOO x>' | junk after document element: line 1, column 4
+'<a/><!FOO>' | not well-formed (invalid token): line 1, column 9
+'<a/><!doctype a>' | junk after document element: line 1, column 4
+'<a/><?1?>' | not well-formed (invalid token): line 1, column 6
+'<a/><!-- a--b -->' | not well-formed (invalid token): line 1, column 12
+'<a/><!x' | unclosed token: line 1, column 4
+'<a/><' | unclosed token: line 1, column 4
+'<a/><!' | unclosed token: line 1, column 4
+'<a/><?' | unclosed token: line 1, column 4
+'<a/><1' | not well-formed (invalid token): line 1, column 5
+'<a/><1>' | not well-formed (invalid token): line 1, column 5
+'<a/><b' | junk after document element: line 1, column 4
+'<a/><b 1>' | junk after document element: line 1, column 4
+'<!DOCTYPE a SYSTEM><a/>' | syntax error: line 1, column 18
+"<!DOCTYPE a SYSTEM 'x'><a/>" | ok
+"<!DOCTYPE a SYSTEM 'x' ><a/>" | ok
+"<!DOCTYPE a SYSTEM'x'><a/>" | not well-formed (invalid token): line 1, column 18
+"<!DOCTYPE a PUBLIC 'x'><a/>" | syntax error: line 1, column 22
+"<!DOCTYPE a PUBLIC 'x' 'y'><a/>" | ok
+"<!DOCTYPE a PUBLIC 'x''y'><a/>" | not well-formed (invalid token): line 1, column 22
+"<!DOCTYPE a PUBLIC '\xe9' 'y'><a/>" | illegal character(s) in public id: line 1, column 20
+"<!DOCTYPE a PUBLIC '{' 'y'><a/>" | illegal character(s) in public id: line 1, column 20
+"<!DOCTYPE a system 'x'><a/>" | syntax error: line 1, column 12
+'<!DOCTYPE a b><a/>' | syntax error: line 1, column 12
+"<!DOCTYPE a SYSTEM 'x' 'y'><a/>" | syntax error: line 1, column 23
+"<!DOCTYPE a SYSTEM 'x'[]><a/>" | ok
+'<!DOCTYPE a[]><a/>' | ok
+'<!DOCTYPE a[] ><a/>' | ok
+'<!DOCTYPE a[]x><a/>' | syntax error: line 1, column 13
+'<!DOCTYPE a ] ><a/>' | syntax error: line 1, column 12
+'<!DOCTYPE a:b><a/>' | ok
+'<!DOCTYPE a:b:c><a/>' | ok | syntax error: line 1, column 10
+'<!DOCTYPEa><a/>' | not well-formed (invalid token): line 1, column 10
+'<!DOCTYPEa b><a/>' | syntax error: line 1, column 0
+'<!DOCTYPE a' | no element found: line 1, column 11
+'<!DOCTYPE a [' | no element found: line 1, column 13
+'<!DOCTYPE a []' | no element found: line 1, column 14
+'<!DOCTYPE a [<!--x-->]><a/>' | ok
+"<!DOCTYPE a [<!-- ] > ' -->]><a/>" | ok
+'<!DOCTYPE a [<!-- a--b -->]><a/>' | not well-formed (invalid token): line 1, column 21
+"<!DOCTYPE a [<?p ]>'?>]><a/>" | ok
+"<!DOCTYPE a [<?xml version='1.0'?>]><a/>" | XML or text declaration not at start of entity: line 1, column 13
+'<!DOCTYPE a [<?XML ?>]><a/>' | not well-formed (invalid token): line 1, column 18
+'<!DOCTYPE a [ x ]><a/>' | syntax error: line 1, column 14
+"<!DOCTYPE a [ 'x' ]><a/>" | syntax error: line 1, column 14
+'<!DOCTYPE a [<!ELEMENT>]><a/>' | not well-formed (invalid token): line 1, column 22
+'<!DOCTYPE a [<!element a ANY>]><a/>' | syntax error: line 1, column 13
+'<!DOCTYPE a [<!FOO a ANY>]><a/>' | syntax error: line 1, column 13
+"<!DOCTYPE a [<!ENTITY x '1'>]><a>&x;</a>" | ok
+"<!DOCTYPE a [<!ENTITY x '1'><!ENTITY x '2'>]><a>&x;</a>" | ok
+"<!DOCTYPE a [<!ENTITY x '&#0;'>]><a/>" | reference to invalid character number: line 1, column 25
+"<!DOCTYPE a [<!ENTITY x '&'>]><a/>" | not well-formed (invalid token): line 1, column 25
+"<!DOCTYPE a [<!ENTITY x SYSTEM 'f'>]><a>&y;</a>" | undefined entity: line 1, column 40
+"<!DOCTYPE a [<!ENTITY x SYSTEM 'f'>]><a>&x;</a>" | ok
+    tree: undefined entity &x;: line 1, column 40
+"<!DOCTYPE a SYSTEM 'f'><a>&y;</a>" | ok
+    tree: undefined entity &y;: line 1, column 26
+"<!DOCTYPE a SYSTEM 'f'><a b='&y;'/>" | ok
+'<!DOCTYPE a [%x;]><a>&y;</a>' | ok
+    tree: undefined entity &y;: line 1, column 21
+'<!DOCTYPE a [%x]><a/>' | not well-formed (invalid token): line 1, column 15
+'<!DOCTYPE a [<a/>]><a/>' | syntax error: line 1, column 13
+'<!DOCTYPE a [<!ELEMENT a ANY>x]><a/>' | not well-formed (invalid token): line 1, column 30
+"<!DOCTYPE a [<!ATTLIST a b CDATA '<'>]><a/>" | not well-formed (invalid token): line 1, column 34
+'<!DOCTYPE a [<!ELEMENT a ANY' | no element found: line 1, column 28
+'<!DOCTYPE a ["x"]><a/>' | not well-formed (invalid token): line 1, column 16
+'<!DOCTYPE a [&x;]><a/>' | not well-formed (invalid token): line 1, column 13
+'<!DOCTYPE a ><!-- x --> <?p?><a/>' | ok
+'<!DOCTYPE a [<![INCLUDE[]]>]><a/>' | syntax error: line 1, column 13
+'<!DOCTYPE a [ ] ] ><a/>' | syntax error: line 1, column 16
+"<a xmlns:p='u v'/>" | ok
+"<a xmlns:p='u|'/>" | ok
+ampersands not well-formed (invalid token) ok
+references ok ok
+entities ok ok
+open tags not well-formed (invalid token) ok
+quotes not well-formed (invalid token) ok
+brackets ok ok

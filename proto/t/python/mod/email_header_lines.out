@@ -1,0 +1,12 @@
+'plain' [('plain', None)]
+' plain\n folded' [(' plain\n folded', None)]
+'a =?utf-8?q?x=C3=A9_y?= b' [(b'a ', None), (b'x\xc3\xa9 y', 'utf-8'), (b' b', None)]
+'=?utf-8?b?w6k=?= =?utf-8?b?w6k=?=' [(b'\xc3\xa9\xc3\xa9', 'utf-8')]
+'=?utf-8?b?w6k?= tail\n more' [(b'\xc3\xa9', 'utf-8'), (b' tail more', None)]
+'one\n =?utf-8?q?two?=\n three\n four' [(b'one', None), (b'two', 'utf-8'), (b'three four', None)]
+'=?UTF-8?Q?a?==?latin-1?q?=E9?=' [(b'a', 'utf-8'), (b'\xe9', 'latin-1')]
+'\xe9 =?utf-8?q?a?= \u6f22' [(b'\xe9 ', None), (b'a', 'utf-8'), (b' \\u6f22', None)]
+'=?utf-8?q?a' [('=?utf-8?q?a', None)]
+'' [('', None)]
+'=??q?x?=' [(b'x', '')]
+HeaderParseError Base64 decoding error

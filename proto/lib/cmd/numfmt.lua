@@ -8,7 +8,7 @@ return {
   accepts = function(a)
     for i = 2, #a do
       local f = a[i]:match("^%-%-format=(.*)") or (a[i] == "--format" and a[i + 1])
-      if a[i] == "--grouping" or (f and f:find("'", 1, true)) then return false end
+      if a[i] == "--grouping" or a[i]:find("^%-%-unit%-sep") or (f and f:find("'", 1, true)) then return false end
     end
     return true
   end,

@@ -1,0 +1,10 @@
+gzip one 0
+gzip several 0
+bz2 one 0
+bz2 several 0
+lzma one 0
+lzma several 0
+True True
+gzip 3000 0
+bz2 3000 0
+lzma 3000 0

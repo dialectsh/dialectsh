@@ -377,6 +377,9 @@ function __main(argv)
       elseif x == "-q" and S.dialect == "python" then
         -- The Python prompt already omits the startup banner.
         i = i + 1
+      elseif S.dialect == "python" and x:find("^%-[ISOBWPVdRt]") then
+        vp.write(2, own .. ": " .. R.need("hints").text("python", x:sub(1, 2), "option " .. x:sub(1, 2), S) .. "\n")
+        return 2
       elseif x == "-m" and S.dialect == "python" then
         if not argv[i+1] then
           vp.write(2, "python: -m requires a module name\n")

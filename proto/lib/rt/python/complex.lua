@@ -5,6 +5,7 @@
 local libm = require("jqmath")
 local one, two = libm.f1, libm.f2
 local hypot = two.hypot
+local trim = R.need("trim")
 local numeric_ascii = R.need("python/unicode").numeric_ascii
 local M = {}
 
@@ -58,9 +59,9 @@ function M.install(P)
     local function invalid() fail("ValueError", "complex() arg is a malformed string") end
     text = numeric_ascii(text)
     if not text then invalid() end
-    text = text:lower():gsub("^%s+", ""):gsub("%s+$", "")
+    text = trim.both(text:lower())
     if text:sub(1,1) == "(" and text:sub(-1) == ")" then
-      text = text:sub(2,-2):gsub("^%s+", ""):gsub("%s+$", "")
+      text = trim.both(text:sub(2,-2))
     end
     if text:find("%s") then invalid() end
     local function number(s)

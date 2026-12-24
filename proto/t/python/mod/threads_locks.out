@@ -1,0 +1,6 @@
+lock 400
+condition True []
+semaphore 2 0
+barrier [0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2]
+rlock True
+True

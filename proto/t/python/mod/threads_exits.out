@@ -1,0 +1,8 @@
+waits for a thread 'main ends\nlate\n' 0  True
+leaves a daemon 'main ends\n' 0  True
+exits with a status 'late\n' 5  True
+exits in a thread 'main goes on\n' 0  True
+an exception 'late\n' 1 KeyError: 1 True
+atexit 'late\natexit\n' 0  True
+a daemon in a child's wait 'main ends\n' 0  True
+a daemon in a read 'main ends\n' 0  True

@@ -1,0 +1,113 @@
+file [('a', 1, 700, []), ('b', 1, 700, [])]
+file mode b'9' ReadError file could not be opened successfully: [('b', 1, 700, [])]
+file mode b'x1' ReadError file could not be opened successfully: [('b', 1, 700, [])]
+file mode b'1 2' ReadError file could not be opened successfully: [('b', 1, 700, [])]
+file uid b'9' ReadError file could not be opened successfully: [('b', 1, 700, [])]
+file uid b'x1' ReadError file could not be opened successfully: [('b', 1, 700, [])]
+file uid b'1 2' ReadError file could not be opened successfully: [('b', 1, 700, [])]
+file gid b'9' ReadError file could not be opened successfully: [('b', 1, 700, [])]
+file gid b'x1' ReadError file could not be opened successfully: [('b', 1, 700, [])]
+file gid b'1 2' ReadError file could not be opened successfully: [('b', 1, 700, [])]
+file size b'9' ReadError file could not be opened successfully: [('b', 1, 700, [])]
+file size b'x1' ReadError file could not be opened successfully: [('b', 1, 700, [])]
+file size b'1 2' ReadError file could not be opened successfully: [('b', 1, 700, [])]
+file mtime b'9' ReadError file could not be opened successfully: [('b', 1, 700, [])]
+file mtime b'x1' ReadError file could not be opened successfully: [('b', 1, 700, [])]
+file mtime b'1 2' ReadError file could not be opened successfully: [('b', 1, 700, [])]
+file devmajor b'9' ReadError file could not be opened successfully: [('b', 1, 700, [])]
+file devmajor b'x1' ReadError file could not be opened successfully: [('b', 1, 700, [])]
+file devmajor b'1 2' ReadError file could not be opened successfully: [('b', 1, 700, [])]
+file devminor b'9' ReadError file could not be opened successfully: [('b', 1, 700, [])]
+file devminor b'x1' ReadError file could not be opened successfully: [('b', 1, 700, [])]
+file devminor b'1 2' ReadError file could not be opened successfully: [('b', 1, 700, [])]
+pax [('ééééééééé', 90, 700, ['path']), ('b', 1, 700, [])]
+pax mode b'9' ReadError file could not be opened successfully: ReadError file could not be opened successfully:
+pax mode b'x1' ReadError file could not be opened successfully: ReadError file could not be opened successfully:
+pax mode b'1 2' ReadError file could not be opened successfully: ReadError file could not be opened successfully:
+pax uid b'9' ReadError file could not be opened successfully: ReadError file could not be opened successfully:
+pax uid b'x1' ReadError file could not be opened successfully: ReadError file could not be opened successfully:
+pax uid b'1 2' ReadError file could not be opened successfully: ReadError file could not be opened successfully:
+pax gid b'9' ReadError file could not be opened successfully: ReadError file could not be opened successfully:
+pax gid b'x1' ReadError file could not be opened successfully: ReadError file could not be opened successfully:
+pax gid b'1 2' ReadError file could not be opened successfully: ReadError file could not be opened successfully:
+pax size b'9' ReadError file could not be opened successfully: ReadError file could not be opened successfully:
+pax size b'x1' ReadError file could not be opened successfully: ReadError file could not be opened successfully:
+pax size b'1 2' ReadError file could not be opened successfully: ReadError file could not be opened successfully:
+pax mtime b'9' ReadError file could not be opened successfully: ReadError file could not be opened successfully:
+pax mtime b'x1' ReadError file could not be opened successfully: ReadError file could not be opened successfully:
+pax mtime b'1 2' ReadError file could not be opened successfully: ReadError file could not be opened successfully:
+pax devmajor b'9' ReadError file could not be opened successfully: ReadError file could not be opened successfully:
+pax devmajor b'x1' ReadError file could not be opened successfully: ReadError file could not be opened successfully:
+pax devmajor b'1 2' ReadError file could not be opened successfully: ReadError file could not be opened successfully:
+pax devminor b'9' ReadError file could not be opened successfully: ReadError file could not be opened successfully:
+pax devminor b'x1' ReadError file could not be opened successfully: ReadError file could not be opened successfully:
+pax devminor b'1 2' ReadError file could not be opened successfully: ReadError file could not be opened successfully:
+gnu [('nnnnnnnnn', 150, 700, []), ('b', 1, 700, [])]
+gnu mode b'9' ReadError file could not be opened successfully: ReadError file could not be opened successfully:
+gnu mode b'x1' ReadError file could not be opened successfully: ReadError file could not be opened successfully:
+gnu mode b'1 2' ReadError file could not be opened successfully: ReadError file could not be opened successfully:
+gnu uid b'9' ReadError file could not be opened successfully: ReadError file could not be opened successfully:
+gnu uid b'x1' ReadError file could not be opened successfully: ReadError file could not be opened successfully:
+gnu uid b'1 2' ReadError file could not be opened successfully: ReadError file could not be opened successfully:
+gnu gid b'9' ReadError file could not be opened successfully: ReadError file could not be opened successfully:
+gnu gid b'x1' ReadError file could not be opened successfully: ReadError file could not be opened successfully:
+gnu gid b'1 2' ReadError file could not be opened successfully: ReadError file could not be opened successfully:
+gnu size b'9' ReadError file could not be opened successfully: ReadError file could not be opened successfully:
+gnu size b'x1' ReadError file could not be opened successfully: ReadError file could not be opened successfully:
+gnu size b'1 2' ReadError file could not be opened successfully: ReadError file could not be opened successfully:
+gnu mtime b'9' ReadError file could not be opened successfully: ReadError file could not be opened successfully:
+gnu mtime b'x1' ReadError file could not be opened successfully: ReadError file could not be opened successfully:
+gnu mtime b'1 2' ReadError file could not be opened successfully: ReadError file could not be opened successfully:
+gnu devmajor b'9' ReadError file could not be opened successfully: ReadError file could not be opened successfully:
+gnu devmajor b'x1' ReadError file could not be opened successfully: ReadError file could not be opened successfully:
+gnu devmajor b'1 2' ReadError file could not be opened successfully: ReadError file could not be opened successfully:
+gnu devminor b'9' ReadError file could not be opened successfully: ReadError file could not be opened successfully:
+gnu devminor b'x1' ReadError file could not be opened successfully: ReadError file could not be opened successfully:
+gnu devminor b'1 2' ReadError file could not be opened successfully: ReadError file could not be opened successfully:
+ReadError file could not be opened successfully: ReadError file could not be opened successfully:
+ReadError file could not be opened successfully: ReadError file could not be opened successfully:
+ReadError file could not be opened successfully: ReadError file could not be opened successfully:
+1100 ReadError unexpected end of data
+1212 ReadError unexpected end of data
+1535 ReadError unexpected end of data
+1536 [('a', 1, 700, [])]
+2748 ReadError unexpected end of data
+3071 ReadError unexpected end of data
+3072 [('a', 1, 700, []), ('b', 1, 700, [])]
+uid b'-1' [-1]
+devminor b'-1' [0]
+uid b'1_0' [8]
+devminor b'1_0' [0]
+uid b' 12 ' [10]
+devminor b' 12 ' [0]
+uid b'+7' [7]
+devminor b'+7' [0]
+uid b'0o17' [15]
+devminor b'0o17' [0]
+uid b'1__0' ReadError
+devminor b'1__0' ReadError
+uid b'_1' ReadError
+devminor b'_1' ReadError
+uid b'--1' ReadError
+devminor b'--1' ReadError
+[('ééééééééé', 60, 700, ['path'])]
+[('ééééééééé', 60, 700, ['path'])]
+[('ééééééééé', 60, 700, ['path'])]
+[('ééééééééé', 60, 700, ['path'])]
+global 1536 ['a']
+global 1536 ['a']
+global 1324 truncated header
+global 1324 truncated header
+global 1024 empty header
+global 1024 empty header
+global 836 empty header
+global 836 empty header
+after a member 2048 ['b', 'a']
+after a member 2048 ['b', 'a']
+after a member 1836 ['b']
+after a member 1836 ['b']
+after a member 1536 ['b']
+after a member 1536 ['b']
+after a member 1348 unexpected end of data
+after a member 1348 unexpected end of data
+["{'comment': '\\xe9\\udcc3x'}"]

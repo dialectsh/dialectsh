@@ -64,6 +64,8 @@ end
 local function tun(S, op, x, name)
   -- With array_expand_once, test and [ receive an already expanded subscript.
   local expand = S.dialect ~= "bash" or op ~= "-v" or not S.shopt.array_expand_once
+  -- (text that names no element, m[it's], m[a]b]: not set, whatever the option)
+  if not expand and x:find("[", 1, true) and not (X.refname(x) and X.lvname(S, x)) then return false end
   local ok, r = pcall(X.test1, S, op, x, expand)
   if not ok then
     if type(r) == "table" and r.k == "cond2" then

@@ -739,7 +739,8 @@ B.printf = function(S, a)
     end
     local r = tonumber(t)
     if r then return r end
-    local p = t:match("^[-+]?%d*%.?%d*[eE][-+]?%d+") or t:match("^[-+]?%d*%.?%d*")
+    -- (%f[%D]: the digits before the point are taken whole, or a long line of them is cut into two at every place)
+    local p = t:match("^[-+]?%d+%f[%D]%.?%d*[eE][-+]?%d+") or t:match("^[-+]?%.%d+[eE][-+]?%d+") or t:match("^[-+]?%d*%.?%d*")
     local v = p and tonumber(p)
     say(S, "printf: " .. x .. (v and ": not completely converted" or ": expected numeric value"))
     st = 1

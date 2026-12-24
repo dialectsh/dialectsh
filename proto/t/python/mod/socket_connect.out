@@ -1,0 +1,30 @@
+timeout ('TimeoutError', 'timed out', None) waited
+ran True
+ex timeout 11 waited
+ex 0 115 at once
+0 ('BlockingIOError', '[Errno 115] Operation now in progress', 115) at once
+create timeout ('TimeoutError', 'timed out', None) waited
+refused ('ConnectionRefusedError', '[Errno 111] Connection refused', 111) at once
+ex refused 111 at once
+create refused ('ConnectionRefusedError', '[Errno 111] Connection refused', 111) at once
+create all errors ('create_connection failed', [('ConnectionRefusedError', 111)]) at once
+create last error ('ConnectionRefusedError', '[Errno 111] Connection refused', 111) at once
+create positional ('TypeError', 'create_connection() takes from 1 to 3 positional arguments but 4 were given', None) at once
+family ('gaierror', True) at once
+refused then ok (111, 0, 106) at once
+twice ('OSError', '[Errno 106] Transport endpoint is already connected', 106) at once
+blocking (True, True) at once
+empty host True at once
+connect empty (None, True) at once
+v6 True at once
+source 127.0.0.1 at once
+unix 1 ('BlockingIOError', '[Errno 11] Resource temporarily unavailable', 11) at once
+unix 0 ('BlockingIOError', '[Errno 11] Resource temporarily unavailable', 11) at once
+unix ex 11 at once
+unix wait None waited
+unix none ('FileNotFoundError', '[Errno 2] No such file or directory', 2) at once
+unix none ex 2 at once
+signal ('KeyError', "'sig'", None) waited
+115 True 0 True
+closed ('OSError', '[Errno 9] Bad file descriptor', 9) at once
+dgram 0 at once

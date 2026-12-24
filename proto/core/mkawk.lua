@@ -342,6 +342,144 @@ edit('b.c', 'rlxval = quoted(&prestr);', [[if (*prestr && strchr("sSwW", *prestr
         }
         rlxval = quoted(&prestr);]], 1)
 
+-- An interval is written out in the pattern's text, so nested ones multiply, and the compiler's time grows with the
+-- square of the result (a million for ((a{100}){100}){100}). What they may write out is limited, as one count is (255):
+-- in characters, of which an escape and a bracket expression are one each, whatever their length, and ( ) | * + ? none,
+-- as they are no places of their own in the compiled expression; an empty () is one.
+edit('b.c', '#define REPEAT_SIMPLE\t\t0', [[#define MAXEXPANDED 65536
+/* the characters of a pattern's text without its operators, an escape and a bracket expression counted as one */
+static long pattern_length(const uschar *s, const uschar *end)
+{
+    long n = 0;
+    while (s < end) {
+        if (strchr("()|*+?", *s) && !(*s == '(' && s[1] == ')')) {
+            s++;
+            continue;
+        }
+        n++;
+        if (*s == '\\') {
+            s += 2;
+        } else if (*s != '[') {
+            for (s++; s < end && (*s & 0xc0) == 0x80; s++)
+                continue;
+        } else {
+            s++;
+            if (s < end && *s == '^')
+                s++;
+            if (s < end && *s == ']')
+                s++;
+            while (s < end && *s != ']') {
+                /* [:alpha:], [.a.] and [=a=] end with their own ] */
+                const char *mark = *s == '[' && s[1] && strchr(":.=", s[1]) ? (s[1] == ':' ? ":]" : s[1] == '.' ? ".]" : "=]") : NULL;
+                const uschar *close = mark ? (const uschar *) strstr((const char *) s + 2, mark) : NULL;
+                if (close && close < end)
+                    s = close + 2;
+                else
+                    s += *s == '\\' ? 2 : 1;
+            }
+            s++;
+        }
+    }
+    return n;
+}
+#define REPEAT_SIMPLE 0]], 1)
+edit('b.c', 'if ((buf = (uschar *) malloc(size + 1)) == NULL)', [[{
+        const uschar *text = (const uschar *) lastre;
+        long repeats = (firstnum > 1 ? firstnum - 1 : 0) + (special_case == REPEAT_WITH_Q ? n_q_reps - init_q : 0);
+        long length = pattern_length(basestr, reptok) + pattern_length(reptok + reptoklen, reptok + reptoklen + suffix_length)
+            + repeats * pattern_length(atom, atom + atomlen);
+        if (prefix_length + suffix_length + repeats * (atomlen + 1L) > INT_MAX - 8 || length > pattern_length(text, text + strlen((const char *) text)) + MAXEXPANDED)
+            FATAL("regular expression too big: its repetitions write out more than %d characters: %.20s", MAXEXPANDED, lastre);
+    }
+    if ((buf = (uschar *) malloc(size + 1)) == NULL)]], 1)
+
+-- Each place keeps the places that may follow it: in (a{0,255}){0,255} that is every later one, 8 GB in all. How many
+-- they will be is counted first, in one pass over the tree, when repetitions were written out.
+edit('b.c', 'fa *mkdfa(const char *s, bool anchor)', [[#define MAXFOLLOW (1L << 29)
+/* twice the places that may come first in leaf p, and one more if it matches the empty string: () is an empty CCL */
+static int leaf_first(Node *p)
+{
+    if (type(p) == EMPTYRE || type(p) == ZERO)
+        return 1;
+    return type(p) == CCL && *(int *) right(p) == 0 ? 3 : 2;
+}
+
+/* the same for each inner node, kept in its info */
+static int count_first(Node *p)
+{
+    int l, r, count;
+
+    awk_stack("regular expression");
+    switch (type(p)) {
+    case STAR:
+    case QUEST:
+        count = count_first(left(p)) | 1;
+        break;
+    case PLUS:
+        count = count_first(left(p));
+        break;
+    case CAT:
+        l = count_first(left(p));
+        r = count_first(right(p));
+        count = l & 1 ? l - 1 + r : l;
+        break;
+    case OR:
+        l = count_first(left(p));
+        r = count_first(right(p));
+        count = ((l & ~1) + (r & ~1)) | ((l | r) & 1);
+        break;
+    default:
+        return leaf_first(p);
+    }
+    info(p) = count;
+    return count;
+}
+
+/* about how many places follow those in p, after of them following p itself (some are counted twice in a loop) */
+static long count_follow(Node *p, long after)
+{
+    long count;
+    int next;
+
+    awk_stack("regular expression");
+    switch (type(p)) {
+    case STAR:
+    case PLUS:
+        count = info(p) >> 1;
+        return count_follow(left(p), count > after ? count : after);
+    case QUEST:
+        return count_follow(left(p), after);
+    case OR:
+        return count_follow(left(p), after) + count_follow(right(p), after);
+    case CAT:
+        switch (type(right(p))) {
+        case STAR:
+        case PLUS:
+        case QUEST:
+        case CAT:
+        case OR:
+            next = info(right(p));
+            break;
+        default:
+            next = leaf_first(right(p));
+        }
+        count = (next >> 1) + (next & 1 ? after : 0);
+        return count_follow(left(p), count) + count_follow(right(p), after);
+    case ZERO:
+        return 0;
+    default:
+        return after;
+    }
+}
+
+fa *mkdfa(const char *s, bool anchor)]], 1)
+edit('b.c', 'if ((f = (fa *) calloc(1, sizeof(fa) + poscnt * sizeof(rrow))) == NULL)', [[if (firstbasestr != basestr) {
+        count_first(p1);
+        if (count_follow(p1, 0) > MAXFOLLOW)
+            FATAL("regular expression too big: its repetitions take too much memory: %.20s", s);
+    }
+    if ((f = (fa *) calloc(1, sizeof(fa) + poscnt * sizeof(rrow))) == NULL)]], 1)
+
 -- In UTF-8, an undecodable byte is neither a member of a character
 -- class nor a member of its complement. Give it a distinct DFA cache key.
 edit('b.c', 'int match(fa *f, const char *p0)', [[

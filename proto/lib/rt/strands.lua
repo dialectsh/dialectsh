@@ -190,6 +190,7 @@ function R.runexit(S)
   end
   local t = S.traps[0]
   if t and t ~= "" and not S.intrap then
+    R.exitroom(false)
     if not S.bash then S.traps[0] = nil end
     local st, tp, ne, ots = S.st, S.trapping, S.noerr, S.trapst
     S.intrap = st
@@ -210,6 +211,8 @@ function R.runexit(S)
     end
     -- a signal in the trap: the shell dies of it
     S.st = st
+    -- (it could not be read or run for want of memory: said, and the shell fails)
+    if not ok and R.isnomem(e) then S.st = R.uncaught(S, e) end
   end
   return S.st
 end
@@ -224,6 +227,37 @@ local function errtext(e)
   end
   if type(e) == "table" and type(e.k) == "string" then return e.k end
   return "a " .. type(e) .. " error value"
+end
+-- an error that is no jump, at the end of what it ended: told; returns the shell's status
+function R.uncaught(S, e)
+  if R.isnomem(e) then e = "not enough memory" end
+  -- (the process itself out of memory, not a run account: status 2, as bash's failed xmalloc; at start-up too,
+  -- W7-43)
+  local proc
+  if e == "not enough memory" then
+    collectgarbage()
+    local w = vp.memwhy()
+    proc = not w
+    e = w or "not enough memory: the process may allocate no more (its address space limit, ulimit -v)"
+  end
+  -- Lua's own "C stack overflow" names no Lua internals to the user: it is a recursion too deep, told where it was
+  if type(e) == "string" and e:find("stack overflow", 1, true) and (S.bash or S.dialect == "sh") then
+    R.say(S, "function nesting too deep (a function or a source that calls itself without end?)")
+  elseif type(e) == "string" and e:find("^not enough memory") and (S.bash or S.dialect == "sh") then
+    R.say(S, e)
+  else
+    vp.write(2, "dialectsh: " .. errtext(e) .. "\n")
+  end
+  return proc and 2 or 125
+end
+-- what a strand's traps and its trace need is there before it runs: it is refused, and no trap is lost, where they do
+-- not fit
+local function inheritedparser(S)
+  for _, t in pairs(S.traps) do
+    if type(t) == "string" and t ~= "" then return R.trapparser(S) end
+  end
+  local ps = S.opts.xtrace and S.vars.PS4
+  if ps and type(ps.v) == "string" and ps.v:find("[$`]") then R.trapparser(S) end
 end
 local function toplevel(S, fn)
   local ok, e = pcall(fn, S)
@@ -248,25 +282,7 @@ local function toplevel(S, fn)
         vp.write(2, errtext(e) .. "\n")
       end
     else
-      if type(e) == "string" and e:find("^[^\n]*:%d+: not enough memory$") then e = "not enough memory" end
-      -- (the process itself out of memory, not a run account: status 2, as bash's failed xmalloc; at start-up too,
-      -- W7-43)
-      local proc
-      if e == "not enough memory" then
-        collectgarbage()
-        local w = vp.memwhy()
-        proc = not w
-        e = w or "not enough memory: the process may allocate no more (its address space limit, ulimit -v)"
-      end
-      -- Lua's own "C stack overflow" names no Lua internals to the user: it is a recursion too deep, told where it was
-      if type(e) == "string" and e:find("stack overflow", 1, true) and (S.bash or S.dialect == "sh") then
-        R.say(S, "function nesting too deep (a function or a source that calls itself without end?)")
-      elseif type(e) == "string" and e:find("^not enough memory") and (S.bash or S.dialect == "sh") then
-        R.say(S, e)
-      else
-        vp.write(2, "dialectsh: " .. errtext(e) .. "\n")
-      end
-      S.st = proc and 2 or 125
+      S.st = R.uncaught(S, e)
     end
   end
   -- a signal that comes once the main part is over (a terminal's SIGHUP just after the input ended) ends the shell
@@ -378,12 +394,13 @@ function __strand(code, S, args)
     for _, n in ipairs(need) do
       local d = n == "fe" and S.dialect or n:match("^fe:(.*)")
       if n == "fe" or d then
-        if d and d ~= "bash" then R.frontend(d) end
+        if d then R.frontend(d) end
       else
         R.need(n)
       end
     end
   end
+  inheritedparser(S)
   -- the applet registry, which its first utility asks
   R.inproc("")
   -- bash's runtime, loaded before the job's code runs
@@ -498,6 +515,10 @@ function __onsignal(n)
   end
   -- it came before the command was there: the terminal could not tell it
   local t = S and S.traps[n]
+  if n == 2 and t == nil and R.oninterrupt and R.oninterrupt[S] then
+    R.oninterrupt[S]() -- KeyboardInterrupt (lib/rt/python.lua)
+    return
+  end
   if n == 2 and t == nil and S and S.wcehold then
     S.wceint = true
     return
@@ -1302,6 +1323,14 @@ function R.shbg(S, fn, text)
   if not ok then error(e, 0) end
   return e
 end
+local function drain(S, r)
+  local t = {}
+  while true do
+    local d = vp.read(r, 65536)
+    if d == "" then return concat(t) end
+    if d then t[#t + 1] = d else checksig(S) end
+  end
+end
 function R.csub(S, fn)
   -- (bash: a command substitution is still in the loop around it: break or continue ends it)
   local r, w = vp.pipe()
@@ -1329,22 +1358,12 @@ function R.csub(S, fn)
   end
   local td = S.trapdefer
   S.trapdefer = true
-  local t = {}
-  while true do
-    local d = vp.read(r, 65536)
-    if not d then
-      local okc, ec = pcall(checksig, S)
-      if not okc then
-        S.trapdefer = td
-        error(ec, 0)
-      end
-    elseif d == "" then
-      break
-    else
-      t[#t + 1] = d
-    end
-  end
+  local okr, o = pcall(drain, S, r)
   vp.close(r)
+  if not okr then -- (Ctrl-C at the prompt: the shell goes on, and the error may come from any instruction of drain)
+    S.trapdefer = td
+    error(o, 0)
+  end
   local okw, cst = pcall(R.waitfor, S, id)
   S.trapdefer = td
   if not okw then error(cst, 0) end
@@ -1352,7 +1371,6 @@ function R.csub(S, fn)
   if not (S.inasg and S.opts.posix) then S.st = cst end
   -- (bash, not interactive: a substitution SIGINT killed is as if the shell had it, its trap runs or it dies of it)
   if S.bash and not S.inter and S.wsig == 2 then __onsignal(2) end
-  local o = concat(t)
   -- bash drops a NUL and tells so, once for the substitution
   if not S.zsh and o:find("\0", 1, true) then
     if S.bash then R.bx.say(S, "warning: command substitution: ignored null byte in input") end

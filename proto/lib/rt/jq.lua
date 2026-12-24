@@ -998,14 +998,17 @@ local function resolve_names(ast, globals, imports)
   return all
 end
 -- "MSG at <top-level>, line N:\nLINE" + one space per byte before the location (locfile_locate)
-local function locate(src, pos, msg, len)
+-- at: where the search for the line begins, {ls, line} of an earlier error of the same text (kept up to date here)
+local function locate(src, pos, msg, len, at)
   if pos > #src then pos = math.max(#src, 1) end
   local ls, line = 1, 1
+  if at and at.ls and at.ls <= pos then ls, line = at.ls, at.line end
   while true do
     local nl = src:find("\n", ls, true)
     if not nl or nl >= pos then break end
     ls = nl + 1; line = line + 1
   end
+  if at then at.ls, at.line = ls, line end
   local le = src:find("\n", ls, true)
   local text = src:sub(ls, le and le - 1 or #src)
   text = text:match("^[^%z]*")
@@ -1039,8 +1042,8 @@ function M.compile(src, opts)
   elseif #meta.v.deps > 0 then unsupported("modules in embedded jq") end
   local errs = resolve_names(ast, globals, imports)
   if #errs > 0 then
-    local msgs = {}
-    for i, e in ipairs(errs) do msgs[i] = locate(src, e.pos, "jq: error: " .. e.msg, e.len) end
+    local msgs, at = {}, {}
+    for i, e in ipairs(errs) do msgs[i] = locate(src, e.pos, "jq: error: " .. e.msg, e.len, at) end
     error({ compile_errors = msgs }, 0)
   end
   local args = newobj()

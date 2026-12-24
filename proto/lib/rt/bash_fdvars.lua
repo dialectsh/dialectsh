@@ -72,7 +72,7 @@ return function(X)
             -- (a variable it cannot be assigned to: the descriptor is closed again and the redirection fails, bash)
             -- (an associative array's key that expands to nothing is a bad subscript, bash)
             local ok, e = pcall(function() if b then local ix = X.aindex(S, b, sb, nil, true)
-              if ix == "" and sb ~= "" and S.vars[deref(S, b)] and S.vars[deref(S, b)].A then say(S, n .. ": bad array subscript") error({k = "abort", n = 1}, 0) end
+              if sb ~= "" and X.emptykey(S, b, ix) then say(S, n .. ": bad array subscript") error({k = "abort", n = 1}, 0) end
               X.assign(S, b, ix, false, tostring(fd)) else X.assign(S, n, nil, false, tostring(fd)) end end)
             if not ok then
               if type(e) == "table" and e.k == "abort" then vp.close(fd) if l then l[#l] = nil end return false, n .. ": cannot assign fd to variable" end

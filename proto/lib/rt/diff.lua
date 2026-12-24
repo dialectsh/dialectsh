@@ -12,7 +12,7 @@ local function keys(o,t)
     if o.E then s = D.expand(s,o.tab) end
     if o.w then s = s:gsub("%s","")
     elseif o.b or o.Z then
-      s = s:gsub("[ \t]+(\n?)$","%1")
+      s = (s:match("^.*[^ \t\n]") or "")..(s:sub(-1) == "\n" and "\n" or "")
       if o.b then s = s:gsub("[ \t]+"," ") end
     end
     result[i] = s
@@ -20,12 +20,15 @@ local function keys(o,t)
   return result
 end
 
--- the time in a header: GNU's -c shows it as ctime does, -u with nanoseconds and the zone
-local function stamp(st,ctime)
-  local ns = st and st.mtns or 0
-  local sec = ns//1000000000
-  if ctime then return os.date("%a %b %e %H:%M:%S %Y",sec) end
-  return os.date("%Y-%m-%d %H:%M:%S",sec)..(".%09d "):format(ns%1000000000)..os.date("%z",sec)
+-- the time in a header: GNU's -c shows it as ctime does, -u with nanoseconds and the zone; both show the bare number of
+-- seconds when its year does not fit the C library's (os.date raises an error then). path: the file, "-" standard input
+local function stamp(st,path,o)
+  local exact = st and dfs.stat(path == "-" and "/dev/fd/0" or path,o.noderef)
+  local sec,ns = exact and exact.mtime_s or 0,(".%09d"):format(exact and exact.mtime_n or 0)
+  local known,zone = pcall(os.date,"%z",sec)
+  if not known then return sec..ns end
+  if o.c then return os.date("%a %b %e %H:%M:%S %Y",sec) end
+  return os.date("%Y-%m-%d %H:%M:%S",sec)..ns.." "..zone
 end
 
 -- -B and -I ignore a change whose lines (old and new) are all blank or all match. -> the changes left, and those to
@@ -52,7 +55,7 @@ end
 
 local function compare(o,path,stat,header)
   local function label(i)
-    return o.L[i] or path[i].."\t"..stamp(stat[i],o.c)
+    return o.L[i] or path[i].."\t"..stamp(stat[i],path[i],o)
   end
   local function read(i)
     if not stat[i] and path[i] ~= "-" then return "" end

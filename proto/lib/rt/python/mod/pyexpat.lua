@@ -1,5 +1,8 @@
 -- SPDX-License-Identifier: MIT
 -- Expat callbacks over ElementTree's incremental XML reader.
+local split = R.need("python/xml_split")
+-- What cannot be in a reference before its ";".
+local NO_REFERENCE = "[^#%w_:%.%-\128-\255]"
 local M = {}
 function M.init(P,G)
   local H=R.need("python/stdlib")(P)
@@ -26,12 +29,25 @@ function M.init(P,G)
   code(7,"TAG_MISMATCH","mismatched tag")
   code(8,"DUPLICATE_ATTRIBUTE","duplicate attribute")
   code(9,"JUNK_AFTER_DOC_ELEMENT","junk after document element")
+  code(10,"PARAM_ENTITY_REF","illegal parameter entity reference")
   code(11,"UNDEFINED_ENTITY","undefined entity")
+  code(12,"RECURSIVE_ENTITY_REF","recursive entity reference")
+  code(14,"BAD_CHAR_REF","reference to invalid character number")
+  code(15,"BINARY_ENTITY_REF","reference to binary entity")
+  code(16,"ATTRIBUTE_EXTERNAL_ENTITY_REF","reference to external entity in attribute")
+  code(17,"MISPLACED_XML_PI","XML or text declaration not at start of entity")
   code(18,"UNKNOWN_ENCODING","unknown encoding")
+  code(20,"UNCLOSED_CDATA_SECTION","unclosed CDATA section")
   code(21,"EXTERNAL_ENTITY_HANDLING","error in processing external entity reference")
   code(27,"UNBOUND_PREFIX","unbound prefix")
+  code(28,"UNDECLARING_PREFIX","must not undeclare prefix")
   code(30,"XML_DECL","XML declaration not well-formed")
+  code(32,"PUBLICID","illegal character(s) in public id")
   code(36,"FINISHED","parsing finished")
+  code(38,"RESERVED_PREFIX_XML","reserved prefix (xml) must not be undeclared or bound to another namespace name")
+  code(39,"RESERVED_PREFIX_XMLNS","reserved prefix (xmlns) must not be declared or undeclared")
+  code(40,"RESERVED_NAMESPACE_URI","prefix must not be bound to one of the reserved namespace names")
+  code(43,"AMPLIFICATION_LIMIT_BREACH","limit on input amplification factor (from DTD and entities) breached")
   local function fail(x,id)
     x.code=id
     local msg=P.get(errors.namespace.messages,id)..": line "..x.LineNumber..", column "..x.ColumnNumber
@@ -45,7 +61,7 @@ function M.init(P,G)
                   "ProcessingInstruction","Comment","XmlDecl","ExternalEntityRef","StartCdataSection","EndCdataSection"}
   local function create(enc,sep)
     local x=P.instance(G.XMLParserType)
-    x.state,x.pending,x.buffer={stack={},cdata=true},"",""
+    x.state,x.pending,x.buffer={stack={},cdata=true,skip=true},split.new(),""
     x.LineNumber,x.ColumnNumber,x.ByteIndex=1,0,-1
     x.encoding,x.sep=enc,sep
     x.size,x.buffering,x.ordered=8192,false,false
@@ -84,6 +100,11 @@ function M.init(P,G)
       x.buffer=""
       invoke(x,"CharacterData",text)
     end
+  end
+  -- An external entity: its handler says with 0 that it could not be read.
+  local function external(x,...)
+    flush(x)
+    if x.attrs.ExternalEntityRefHandler~=N and P.index(invoke(x,"ExternalEntityRef",...))==0 then fail(x,21) end
   end
   local function property(key,get,set)
     local getter=P.native(function(a) return get(a[1]) end)
@@ -144,11 +165,9 @@ function M.init(P,G)
     return N
   end)
   local function declaration(x,s)
-    local _,version,i=s:match([[^xml%s+version%s*=%s*(['"])([%w_.:-]+)%1()]])
-    if not version then fail(x,30) end
-    local _,enc,j=s:match([[^%s+encoding%s*=%s*(['"])([%a][%w_.-]*)%1()]],i)
-    local _,stand,last=s:match([[^%s+standalone%s*=%s*(['"])(%a+)%1()]],j or i)
-    if not s:match("^%s*$",last or j or i) or (stand and stand~="yes" and stand~="no") then fail(x,30) end
+    local _,version=s:match([[%sversion%s*=%s*(['"])([^'"]*)]])
+    local _,enc=s:match([[%sencoding%s*=%s*(['"])([^'"]*)]])
+    local _,stand=s:match([[%sstandalone%s*=%s*(['"])([^'"]*)]])
     invoke(x,"XmlDecl",version,enc or N,stand=="yes" and 1 or stand=="no" and 0 or -1)
   end
   local function event(x,key,v)
@@ -185,8 +204,11 @@ function M.init(P,G)
     elseif key=="comment" then send("Comment",v)
     elseif key=="pi" then
       local name,data=v:match("^(%S+)%s*(.*)$")
-      if name=="xml" then declaration(x,v)
+      if name=="xml" then
+        if x.attrs.XmlDeclHandler~=N then declaration(x,v) end
       else send("ProcessingInstruction",name,data) end
+    elseif key=="external" then
+      external(x,v.context,x.base,v.system,v.public)
     elseif key=="doctype" and x.param and x.param~=0 and v.data[3]~=N then
       local result=send("ExternalEntityRef",N,x.base,v.data[3],v.data[2])
       if result~=nil then
@@ -251,17 +273,30 @@ function M.init(P,G)
       if P.is_exception(s) and P.matches(s,B.UnicodeDecodeError) then fail(x,4) end
       error(s,0)
     end
-    s=x.pending..s
-    local stop=final and #s or P.xml_boundary(s)
-    if not final then
+    local pending,stop=x.pending,nil
+    if final then
+      pending:hold(s)
+      s=pending:text()
+      stop=#s
+    elseif x.reference and not s:find(NO_REFERENCE) then
+      pending:hold(s)
+      return 1
+    else
+      s,stop=pending:add(s)
+      if not s then return 1 end
       -- A decoder has already held back incomplete code units. Deliver complete
       -- text now, leaving a split reference or CRLF for the following feed.
-      local nextMarkup=s:find("<",stop+1,true)
-      local tail=s:sub(stop+1,nextMarkup and nextMarkup-1 or -1)
-      local partial=tail:match("&[^;]*$") or tail:match("\r$") or ""
+      local markup=s:find("<",stop+1,true)
+      local tail=s:sub(stop+1,markup and markup-1)
+      local reference=tail:match("^.*()&")
+      if reference and tail:find("^&[^;]*;",reference) then reference=nil end
+      local whole=reference and tail:find(NO_REFERENCE,reference+1)
+      local partial=reference and not whole and tail:sub(reference) or ""
+      if not reference and not markup then partial=tail:match("\r$") or tail:sub(-2):match("%]%]?$") or "" end
       stop=stop+#tail-#partial
+      x.reference=reference and not whole and not markup
+      pending:keep(s:sub(stop+1))
     end
-    x.pending=s:sub(stop+1)
     s=s:sub(1,stop):gsub("^\239\187\191",""):gsub("\r\n?","\n")
     local cursor=1
     x.state.position=function(pos)
@@ -275,6 +310,7 @@ function M.init(P,G)
       x.ColumnNumber=x.ColumnNumber+utf8.len(s,cursor,pos-1)
       cursor=pos
     end
+    x.state.plain=not x.sep
     local success,result=pcall(P.xml_parse,s,x.callback,x.state,final)
     x.state.position=nil
     if not success then

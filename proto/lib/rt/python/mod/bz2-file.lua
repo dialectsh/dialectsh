@@ -1,11 +1,29 @@
 -- SPDX-License-Identifier: MIT
 -- bz2.BZ2File and bz2.open (installed by bz2.lua). Reading follows CPython's _compression.DecompressReader: one
--- stream after another, bad data after the first stream taken as trailing junk and ignored, a refill of
+-- stream after another, what follows them and is none ignored, a refill of
 -- _compression.BUFFER_SIZE raw bytes, a seek backwards by decompressing again from the start. libbzip2 runs in process
 -- (core/mod_bz2.c); at most CHUNK decompressed bytes are made per refill, so a small bomb never fills memory.
 local dbz2 = require("dbz2")
+local skip = R.need("python/stream_skip")
 local CHUNK = 65536
 local M = {}
+-- What follows a stream: DATA from the next one on, or "" when there is none. READ gives more, "" at the end. Zero bytes
+-- are padding. Other bytes are ignored, as CPython does, but not a stream with damage in its first bytes, which it
+-- ignores too, so that the data is lost: one has "BZh", a digit and then the mark of a block or of its end. The mark
+-- may stand further ahead, when bytes before it became zero.
+function M.following(data,read)
+  while true do
+    if data:byte() == 0 then data = data:sub(data:find("[^%z]") or #data+1) end
+    if #data >= 10 then break end
+    local more = read()
+    if more == "" then break end
+    data = data..more
+  end
+  local head = data:sub(1,10)
+  if data:find("^BZh[1-9]") or #data < 4 and ("BZh"):sub(1,#data) == data
+    or head:find("1AY&SY",1,true) or head:find("\x17rE8P\x90",1,true) then return data end
+  return ""
+end
 function M.install(P,G,H)
   local io = P.import_module("io",0)
   local compression = P.import_module("_compression",0)
@@ -116,12 +134,10 @@ function M.install(P,G,H)
         local eof,needs,unused = d:state()
         local data
         if eof then
-          local block = unused ~= "" and unused or raw()
+          local block = M.following(unused,raw)
           if block == "" then break end
           d = checked(dbz2.decompressor())
-          local out,kind,msg = d:decompress(block,CHUNK)
-          if out == nil and kind == "OSError" then break end
-          data = checked(out,kind,msg)
+          data = checked(d:decompress(block,CHUNK))
         else
           local block = ""
           if needs then
@@ -149,15 +165,7 @@ function M.install(P,G,H)
         H.method(fp,"seek",0)
         d,pos,done,s.buf,s.at = checked(dbz2.decompressor()),0,false,"",1
       end
-      while s.tell() < offset do
-        if s.at > #s.buf then
-          local chunk = s.pull()
-          if chunk == "" then break end
-          s.buf,s.at = chunk,1
-        end
-        s.at = s.at+math.min(#s.buf-s.at+1,offset-s.tell())
-      end
-      return s.tell()
+      return skip(s,offset)
     end
   end
   local function install_writer(s,level)

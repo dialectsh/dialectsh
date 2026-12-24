@@ -57,7 +57,7 @@ local function parse(a)
     local sv=x=="-S" and a[i+1] or x:match("^%-%-split%-string=(.*)$") or x:match("^%-S(.+)$")
     if x=="--split-string" then sv=a[i+1] end
     if sv then
-      local w,e=split(sv) if not w then return nil,e end
+      local w,e=split(sv) if not w then return {err=e,bare=true} end
       local skip=(x=="-S" or x=="--split-string") and 2 or 1
       -- (a word split from an inserted string was inserted)
       local given=ins and ins[i+skip-1]
@@ -91,7 +91,7 @@ return {unsupported_status=125,accepts=function(a) return parse(a)~=nil end,
   run=function(S,a)
     local o,perr=parse(a)
     if not o then vp.write(2,"env: "..(perr or "unsupported option").."\n") return 125 end
-    if o.err then vp.write(2,"env: "..o.err.."\nTry 'env --help' for more information.\n") return 125 end
+    if o.err then vp.write(2,"env: "..o.err.."\n"..(o.bare and "" or "Try 'env --help' for more information.\n")) return 125 end
     if o.chdir and #o.cmd==0 then
       vp.write(2,"env: must specify command with --chdir (-C)\nTry 'env --help' for more information.\n") return 125
     end

@@ -121,5 +121,45 @@ test "$(cat out)" = '2 1
 alive'
 rc=0
 "$dsh" --dialect sh -c 'timeout 1 awk "BEGIN { s = sprintf(\"%90000s\", \"\"); gsub(/ /, \"a?\", s); print \"x\" ~ s }"' >out 2>err || rc=$?
-test "$rc" = 124 && test ! -s out
+test "$rc" = 124
+test ! -s out
 echo 'ok awk too deep for the stack'
+# nested intervals multiply: what they write out is limited, at once and with a message, as one count is (a{1000}), and so
+# is the memory for what may follow each character. A bracket expression counts as one character and an operator as none,
+# so that a host name, base64 lines, a list of words and a line of CSV stay far enough off
+toobig() { # PATTERN MESSAGE
+  rc=0
+  "$dsh" --dialect sh -c "timeout 5 awk 'BEGIN { print \"a\" ~ \"$1\" }'" >out 2>err || rc=$?
+  test "$rc" = 2
+  test ! -s out
+  grep -q "too big: its repetitions $2" err
+}
+for repeat in '((a{100}){100}){100}' '((a{100}){100}){10}'; do
+  toobig "$repeat" 'write out more than 65536 characters'
+done
+for repeat in '(a{0,255}){0,255}' '((()){255}){255}'; do
+  toobig "$repeat" 'take too much memory'
+done
+test "$(run 'BEGIN { print sprintf("%2000s", "") ~ /^(( {10}){20}){10}$/, "a.b." ~ /^([[:alnum:]_-]{1,63}[.]){1,20}$/ }')" = '1 1'
+echo 'ok awk nested intervals'
+test "$(run 'BEGIN {
+  host = "^([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\\.){1,127}[a-z]{2,63}$"
+  print "www.example-1.org" ~ host, "www.-example.org" ~ host
+  line = sprintf("%76s", ""); gsub(/ /, "Q", line); line = line "\n"
+  print (line line) ~ /^([A-Za-z0-9+\/]{76}\n){1,64}$/, (line "Q" line) ~ /^([A-Za-z0-9+\/]{76}\n){1,64}$/
+  for (i = 0; i < 40; i++) words = words (i ? "|" : "") "wd" (100 + i)
+  print "wd101wd139" ~ ("^(" words "){1,255}$"), "wd101wd140" ~ ("^(" words "){1,255}$")
+}')" = '1 0
+1 0
+1 0'
+test "$(run 'BEGIN {
+  csv = "^([^,]{0,255},){0,127}[^,]{0,255}$"
+  print "a,bc,,d" ~ csv, (sprintf("%256s", "") ",b") ~ csv
+  csv = "^([^,]{1,200},){1,255}$"
+  print "a,bc," ~ csv, "a,,bc," ~ csv
+  collating = "^([[.a.]b-z0-9]{100}){150}$"
+  print "a" ~ collating
+}')" = '1 0
+1 0
+0'
+echo 'ok awk repetitions of ordinary patterns'
