@@ -96,16 +96,41 @@ void vp_sfbinit(void) {
     setvbuf(sfb[i], 0, _IONBF, 0);
   }
 }
+// musl keeps the first 8 bytes of a stream's buffer for ungetc, and takes no buffer of fewer
+#if defined(__GLIBC__) || defined(__BIONIC__)
+#define UNGETROOM 0
+#else
+#define UNGETROOM 8
+#endif
+// what stdbuf asks for a utility's standard output or error (i 1 or 2): _STDBUF_O and _STDBUF_E hold L, or a size with
+// 0 for no buffer, and the utilities that a shell of ours starts inherit them. -> 1: the buffering is set
+int vp_stdbuf(FILE *f, int i) {
+  const char *s = vp_getenv(i == 1 ? "_STDBUF_O" : "_STDBUF_E");
+  if (!s || !*s)
+    return 0;
+  if (!strcmp(s, "L"))
+    return !setvbuf(f, 0, _IOLBF, 0);
+  if (strspn(s, "0123456789") != strlen(s))
+    return 0;
+  unsigned long n = strtoul(s, 0, 10);
+  if (!n)
+    return !setvbuf(f, 0, _IONBF, 0);
+  // (a buffer of ours: glibc does not use the size without one. It ends with the utility, as toybox's own in main.c)
+  char *b = n <= 1 << 24 ? vp_malloc(n + UNGETROOM) : 0;
+  return b && !setvbuf(f, b, _IOFBF, n + UNGETROOM);
+}
 static FILE *sf(int i) {
   Vp *v = vp_cur;
   if (!v->f[i] && !(vp_sfnomem && v->kind == K_APPLET)) {
     v->f[i] = fdopen(i, i ? "w" : "r");
-    if (!v->f[i] && i)
-      v->f[i] = cookiew(0, 1);
-    if (!v->f[i])
-      v->f[i] = fopen("/dev/null", "w"); /* unreadable standard input: reading must fail, not look empty */
+    /* (no memory is not a closed stream: that is said below. An unreadable standard input: reading must fail, not look
+       empty; the output never goes there, where it would be lost without a word) */
+    if (!v->f[i] && errno != ENOMEM)
+      v->f[i] = i ? cookiew(0, 1) : fopen("/dev/null", "w");
     if (v->f[i] && i == 2)
       setvbuf(v->f[i], 0, _IONBF, 0);
+    if (v->f[i] && i && v->kind == K_APPLET)
+      vp_stdbuf(v->f[i], i);
   }
   if (!v->f[i]) {
     if (v->kind == K_APPLET && !v->closing && v->argv && v->argv[0]) {
@@ -266,6 +291,65 @@ ssize_t vp_read(int f, void *b, size_t n) {
       return r;
     }
   }
+}
+void vp_wrnote(int fd, int e) {
+  if (!vp_cur)
+    return;
+  if (fd == 1 && e && !vp_cur->wrerr) {
+    vp_cur->wrerr = e;
+    vp_cur->wrtold = 0;
+  } else if (fd == 2 && !e)
+    vp_cur->wrtold = 1;
+}
+// outfail([errno, told]) -> errno (0: every write to standard output succeeded), told (something was written to
+// standard error since), message; the record becomes what is given, by default empty
+int vpl_outfail(lua_State *L) {
+  int e = vp_cur ? vp_cur->wrerr : 0, told = vp_cur ? vp_cur->wrtold : 0;
+  if (vp_cur) {
+    vp_cur->wrerr = (int)luaL_optinteger(L, 1, 0);
+    vp_cur->wrtold = lua_toboolean(L, 2);
+  }
+  lua_pushinteger(L, e);
+  lua_pushboolean(L, told);
+  lua_pushstring(L, e ? strerror(e) : "");
+  return 3;
+}
+// a builtin's write (printf, echo) is cut short only by a signal that ends the strand: a trapped one (trap : CHLD,
+// USR1) runs its trap once the whole text is written, as in bash (else the output after the first pipe buffer was lost)
+static int wrstop(void) {
+  Vp *v = vp_cur;
+  return !v->mask && (atomic_load(&v->pend) & ~atomic_load(&v->trapmask));
+}
+static int wrall(int fd, const char *s, size_t n) {
+  while (n) {
+    ssize_t r = write(fd, s, n);
+    if (r < 0) {
+      if (errno == EPIPE && !(atomic_load(&vp_cur->ignmask) & BIT(SIGPIPE)))
+        vp_post(vp_cur, SIGPIPE); /* an ignored PIPE (inherited or trap '') is not posted, as the kernel drops it */
+      if (errno == EINTR && !wrstop())
+        continue;
+      return -1;
+    }
+    s += r;
+    n -= r;
+    if (n && wrstop()) { // it came as a part was written: nobody may be left to interrupt the write of the rest
+      errno = EINTR;
+      return -1;
+    }
+  }
+  return 0;
+}
+int vpl_write(lua_State *L) {
+  size_t n;
+  int fd = ckint(L, 1);
+  const char *s = luaL_checklstring(L, 2, &n);
+  int r = wrall(fd, s, n);
+  if (fd == 1 || fd == 2) {
+    int e = errno;
+    vp_wrnote(fd, r < 0 ? e : 0);
+    errno = e;
+  }
+  return ok(L, r);
 }
 ssize_t vp_write(int f, const void *b, size_t n) {
   for (;;) {

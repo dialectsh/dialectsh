@@ -53,7 +53,10 @@ function M.install(P)
 
   ns.__new__ = P.native(function(args, kw)
     local cls = args[1]
-    if #kw ~= 0 or not P.issubclass(cls, BaseGroup) then fail("TypeError") end
+    if #kw ~= 0 or not P.issubclass(cls, BaseGroup) then
+      if #kw ~= 0 then P.bad_call(args, kw, 3, 3) end
+      fail("TypeError", P.bad_allocation("BaseExceptionGroup", cls))
+    end
     if #args ~= 3 then fail("TypeError", "BaseExceptionGroup.__new__() takes exactly 2 arguments") end
     return make(cls, args[2], args[3])
   end)

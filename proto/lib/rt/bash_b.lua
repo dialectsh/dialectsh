@@ -341,7 +341,7 @@ function X.args(S, argv)
   if sub(a0, 1, 1) ~= "/" then
     a0 = (S.cwd or vp.getcwd()) .. "/" .. a0
   end
-  S.vars.BASH = {v = a0}
+  S.vars.BASH = {v = a0, x = S.vars.BASH and S.vars.BASH.x or nil}
   local i, dashc, stdin = 1, false, false
   -- (a short option seen: no long one after it; -O and +O, applied after the others, bash)
   local short, shopts = false, {}
@@ -654,6 +654,7 @@ function X.main(S)
   if not S.wantinter and not S.zsh and not S.sub and not S.script and not S.file and vp.isatty(0) and vp.isatty(2) then
     S.wantinter = true
   end
+  if not S.wantinter and not S.zsh then R.need("inherited").noprompts(S) end
   -- -i: interactive. Input from a pipe or a file (or -c): PS1, PS2 and the line echoed as bash's editor would. From a
   -- terminal: its own line editing (the terminal's: erase, kill, word erase), job control as bash's
   if S.wantinter then

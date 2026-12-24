@@ -69,13 +69,13 @@ function M.init(P,G)
     end
   end
   local function open(a,k,public)
-    if #a>2 then fail("TypeError") end
+    if #a>2 then P.bad_call(a, nil, 0, 2) end
     local fields = {"filename","mode","format","check","preset","filters"}
     if public then fields[7],fields[8],fields[9] = "encoding","errors","newline" end
     local v = H.bind(a,k,fields)
-    if v.filename == nil then fail("TypeError") end
+    if v.filename == nil then P.missing_arguments(v, {"filename"}, 1) end
     local mode = H.optional(v.mode,"rb")
-    if type(mode) ~= "string" then fail("TypeError") end
+    if type(mode) ~= "string" then fail("TypeError", "invalid mode: "..P.repr(mode)) end
     local base,flag = mode:match("^([rwax])([bt]?)$")
     if not base or flag=="t" and not public then fail("ValueError","Invalid mode") end
     local text = {H.optional(v.encoding,N),H.optional(v.errors,N),H.optional(v.newline,N)}

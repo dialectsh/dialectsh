@@ -11,7 +11,7 @@ function M.init(P, G)
   G.pi,G.e,G.tau,G.inf,G.nan = pi,math.exp(1),2*pi,inf,0/0
   G.infj,G.nanj = C(0.0,inf),C(0.0,G.nan)
   local function convert(v,cls)
-    if type(P.payload(v))=="string" then P.fail("TypeError") end
+    if type(P.payload(v))=="string" then P.fail("TypeError", "must be real number, not str") end
     return H.call(cls or P.builtins.complex,v)
   end
   local function unary(name,fn)
@@ -47,7 +47,7 @@ function M.init(P, G)
   unary("exp",function(x,y) return rect(f.exp(x),y) end)
   unary("log10",function(x,y) return P.bin("Div",log(x,y),math.log(10)) end)
   G.log = P.native(function(a,k)
-    if #a<1 or #a>2 or #k>0 then P.fail("TypeError") end
+    if #a<1 or #a>2 or #k>0 then P.bad_call(a, k, 1, 2) end
     local z = convert(a[1])
     local result = log(z.real,z.imag)
     if #a==1 then return result end
@@ -82,14 +82,14 @@ function M.init(P, G)
     end)
   end
   G.isclose = P.native(function(a,k)
-    if #a~=2 then P.fail("TypeError") end
+    if #a~=2 then P.bad_call(a, nil, 2, 2) end
     local z,w = convert(a[1]),convert(a[2])
     local opts = {rel_tol=1e-9,abs_tol=0}
     for _,pair in ipairs(k) do
-      if not opts[pair[1]] then P.fail("TypeError") end
+      if not opts[pair[1]] then P.bad_keyword(pair[1]) end
       opts[pair[1]] = convert(pair[2],P.builtins.float)
     end
-    if opts.rel_tol<0 or opts.abs_tol<0 then P.fail("ValueError") end
+    if opts.rel_tol<0 or opts.abs_tol<0 then P.fail("ValueError", "tolerances must be non-negative") end
     if z.real==w.real and z.imag==w.imag then return true end
     local r = math.max(hypot(z.real,z.imag),hypot(w.real,w.imag))
     return r<inf and hypot(z.real-w.real,z.imag-w.imag)<=math.max(opts.abs_tol,opts.rel_tol*r)

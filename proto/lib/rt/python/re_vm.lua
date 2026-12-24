@@ -1,13 +1,18 @@
 -- SPDX-License-Identifier: MIT
 -- Execute compiled patterns for the re module.
 local C = R.need("python/re_chars")
+local T = R.need("python/textindex")
 local M = {}
 
 -- Positions are zero-based code point indices. Only non-ASCII text needs
--- a separate byte offset table.
+-- a separate byte offset table. It is kept for the texts used last, as a
+-- tokenizer matches the same text again and again.
 function M.subject(s,bytes)
+  local memo=not bytes and T.memo(s)
+  if memo and memo.subject then return memo.subject end
   local x={s=s,n=#s}
-  if not bytes and s:find("[\128-\255]") then
+  if memo then memo.subject=x end
+  if not bytes and (memo and memo.n~=#s or not memo and s:find("[\128-\255]")) then
     local offsets,codes={},{}
     local n=0
     for i,c in utf8.codes(s,true) do

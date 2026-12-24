@@ -11,26 +11,28 @@ return function(P)
   function S.args(args, kw, names, required, max_positional)
     local values, indexes = {}, {}
     for i, name in ipairs(names) do indexes[name] = i end
-    if #args > (max_positional or #names) then P.fail("TypeError") end
+    if #args > (max_positional or #names) then P.too_many(#args, required or 0, max_positional or #names) end
     for i, v in ipairs(args) do values[i] = v end
     fill_keywords(values, kw, function(name) return indexes[name] end)
     for i = 1, required or 0 do
-      if values[i] == nil then P.fail("TypeError") end
+      if values[i] == nil then P.missing_arguments(values, names, required) end
     end
     return table.unpack(values, 1, #names)
   end
 
   function S.unary(body)
     return P.native_method(function(args, kw)
-      if #args ~= 1 or #kw ~= 0 then P.fail("TypeError") end
+      if #args ~= 1 or #kw ~= 0 then P.bad_call(args, kw, 1, 1) end
       return body(args)
     end)
   end
 
   function S.deadline(seconds)
     if seconds == nil or seconds == N then return math.huge end
-    if type(seconds) ~= "number" then P.fail("TypeError") end
-    if seconds ~= seconds then P.fail("ValueError") end
+    if type(seconds) ~= "number" then
+      P.fail("TypeError", "unsupported operand type(s) for +: 'float' and '" .. P.type_name(seconds) .. "'")
+    end
+    if seconds ~= seconds then P.fail("ValueError", "Invalid delay: NaN (not a number)") end
     return vp.now()+seconds
   end
 

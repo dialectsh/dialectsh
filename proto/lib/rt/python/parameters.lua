@@ -13,14 +13,16 @@ function M.install(P)
     cls.constructor = P.native(function() fail("TypeError", "direct construction is unsupported") end)
     return cls
   end
-  local function unary(cls, fn)
+  local function unary(cls, fn, name)
     return P.native_method(function(args, kw)
-      if #kw ~= 0 or #args ~= 1 or not P.isinstance(args[1], cls) then fail("TypeError") end
+      if #kw ~= 0 or #args ~= 1 or not P.isinstance(args[1], cls) then
+        P.bad_method_call(name or "__repr__", cls.name, args, kw, 1, 1)
+      end
       return fn(args[1])
     end)
   end
   local function prop(cls, name, fn)
-    cls.namespace[name] = P.call(B.property, {unary(cls, fn)}, {})
+    cls.namespace[name] = P.call(B.property, {unary(cls, fn, name)}, {})
   end
 
   function P.annotation_name(ns, cells, globals, outer, name)
@@ -28,7 +30,7 @@ function M.install(P)
     if cells.__classdict__ then value = P.lookup(cells.__classdict__, name)
     else value = ns[name] end
     if value ~= nil then return value end
-    if outer then return P.local_read(outer[name], true) end
+    if outer then return P.local_read(outer[name], true, name) end
     return P.global(globals, name)
   end
 
@@ -60,7 +62,7 @@ function M.install(P)
   local function named(obj) return obj.attrs.__name__ end
   local function forbid_base(cls)
     cls.namespace.__mro_entries__ = P.native_method(function(args,kw)
-      if #args ~= 2 or #kw ~= 0 then fail("TypeError") end
+      if #args ~= 2 or #kw ~= 0 then P.bad_call(args, kw, 2, 2) end
       fail("TypeError", "Cannot subclass an instance of "..cls.name)
     end)
   end
@@ -77,7 +79,7 @@ function M.install(P)
   local unpack = typ("_UnpackGenericAlias")
   unpack.typing_internal = true
   unpack.namespace.__mro_entries__ = P.native_method(function(args,kw)
-    if #args ~= 2 or #kw ~= 0 then fail("TypeError") end
+    if #args ~= 2 or #kw ~= 0 then P.bad_call(args, kw, 2, 2) end
     fail("TypeError","Cannot subclass "..P.repr(args[1]))
   end)
   unpack.namespace.__repr__ = unary(unpack, function(obj) return "typing.Unpack[" .. named(obj.param) .. "]" end)
@@ -101,7 +103,9 @@ function M.install(P)
       return P.tuple({B.getattr, P.tuple({obj.origin, suffix})})
     end)
     pcls.namespace.__eq__ = P.native_method(function(args, kw)
-      if #kw ~= 0 or #args ~= 2 or not P.isinstance(args[1], pcls) then fail("TypeError") end
+      if #kw ~= 0 or #args ~= 2 or not P.isinstance(args[1], pcls) then
+        P.bad_method_call("__eq__", pcls.name, args, kw, 2, 2)
+      end
       if not P.isinstance(args[2], pcls) then return P.notimpl end
       return P.eq(args[1].origin, args[2].origin)
     end)
@@ -132,7 +136,9 @@ function M.install(P)
   Alias.namespace.__repr__ = unary(Alias, named)
   prop(Alias, "__value__", function(obj) return compute(obj, "expression", N) end)
   Alias.namespace.__getitem__ = P.native_method(function(args, kw)
-    if #kw ~= 0 or #args ~= 2 or not P.isinstance(args[1], Alias) then fail("TypeError") end
+    if #kw ~= 0 or #args ~= 2 or not P.isinstance(args[1], Alias) then
+      P.bad_method_call("__getitem__", "TypeAliasType", args, kw, 2, 2)
+    end
     if args[1].params.n == 0 then fail("TypeError", "Only generic type aliases are subscriptable") end
     return P.alias(args[1], args[2])
   end)

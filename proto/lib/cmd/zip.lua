@@ -42,10 +42,7 @@ return {accepts=function(a) return parse(a)~=nil end,
     local function flush()
       if #out>0 then
         local d=table.concat(out) out={}
-        local ok=vp.write(1,d)
-        if not ok then
-          error({k="exit",n=141},0)
-        end
+        vp.write(1,d) -- (a failure is told when the archive is done: lib/rt/utilout.lua)
       end
     end
     local function warn(s) flush() vp.write(2,s) end
@@ -203,6 +200,11 @@ return {accepts=function(a) return parse(a)~=nil end,
       end pos=pos+(1<<20)
     end
     local um=vp.umask(0) vp.umask(um) dfs.fchmod(fd,438&~(um or 18))
-    vp.close(fd)
+    -- (a failed close is a failed write: the old archive stays)
+    if not vp.close(fd) then
+      rmtmp()
+      warn("zip error: Output file write failure (write error on zip file)\n")
+      return 14
+    end
     local r=dfs.renameh(tmp,dst) if not r then rmtmp() warn("zip error: Could not replace archive\n") return 15 end
     flush() return rc end}

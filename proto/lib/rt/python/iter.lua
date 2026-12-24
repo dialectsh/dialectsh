@@ -13,7 +13,7 @@ function M.install(P)
   end
 
   local function positional(args, keywords, min, max)
-    if #keywords > 0 or #args < min or #args > max then fail("TypeError") end
+    if #keywords > 0 or #args < min or #args > max then P.bad_call(args, keywords, min, max) end
   end
 
   local function index_value(value)
@@ -22,8 +22,12 @@ function M.install(P)
       return integer(value)
     end
     local method = P.special(value, "__index__")
-    if not method then fail("TypeError", "object cannot be interpreted as an integer") end
-    return integer(P.call(method, {}, {}))
+    if not method then fail("TypeError", "'" .. P.type_name(value) .. "' object cannot be interpreted as an integer") end
+    local result = P.call(method, {}, {})
+    if not I.isint(P.payload(result)) and type(result) ~= "boolean" then
+      fail("TypeError", "__index__ returned non-int (type " .. P.type_name(result) .. ")")
+    end
+    return integer(result)
   end
 
   -- Python indices can be unbounded. Only narrow for builtins taking
@@ -31,7 +35,7 @@ function M.install(P)
   P.wide_index = index_value
   function P.index(value)
     local i = index_value(value)
-    if type(i) == "table" then fail("OverflowError", "cannot fit integer into an index-sized integer") end
+    if type(i) == "table" then fail("OverflowError", "cannot fit '" .. P.type_name(value) .. "' into an index-sized integer") end
     return i
   end
   function P.clip_index(i)
@@ -60,6 +64,14 @@ function M.install(P)
     return P.special(obj, "__next__")
   end
 
+  function P.iterable(obj)
+    local tag = kind(obj)
+    if tag == "instance" or tag == "class" or tag == "number" or tag == "boolean" or tag == "none" or tag == "function" then
+      return P.special_raw(obj, "__iter__") ~= nil or P.special_raw(obj, "__getitem__") ~= nil
+    end
+    return true
+  end
+
   function P.has_next(obj)
     local tag = kind(obj)
     return tag == "generator" or tag == "iterator" or P.special_raw(obj, "__next__") ~= nil
@@ -67,7 +79,7 @@ function M.install(P)
 
   local function advance(obj)
     local method = next_method(obj)
-    if method == nil then fail("TypeError", "object is not an iterator") end
+    if method == nil then fail("TypeError", "'" .. P.type_name(obj) .. "' object is not an iterator") end
     return P.call(method, {}, {})
   end
 
@@ -172,7 +184,7 @@ function M.install(P)
       return result
     end
     if unpacking then fail("TypeError","cannot unpack non-iterable "..P.typeof(obj).name.." object") end
-    fail("TypeError", "object is not iterable")
+    fail("TypeError", "'" .. P.type_name(obj) .. "' object is not iterable")
   end
 
   local function iter_object(obj,unpacking)
@@ -255,10 +267,10 @@ function M.install(P)
       return result
     end
     local method = P.special(obj, "__iter__")
-    if method==P.none then fail("TypeError","object is not iterable") end
+    if method==P.none then fail("TypeError", "'" .. P.type_name(obj) .. "' object is not iterable") end
     if method then
       local returned = P.call(method, {}, {})
-      if not P.has_next(returned) then fail("TypeError", "iter() returned non-iterator") end
+      if not P.has_next(returned) then fail("TypeError", "iter() returned non-iterator of type '" .. P.type_name(returned) .. "'") end
       return returned
     end
 
@@ -411,8 +423,10 @@ function M.install(P)
     end
     if value == P.notimpl then return end
     local raw = P.payload(value)
-    if not I.isint(raw) and type(raw) ~= "boolean" then fail("TypeError") end
-    if P.index(raw) < 0 then fail("ValueError") end
+    if not I.isint(raw) and type(raw) ~= "boolean" then
+      fail("TypeError", "__length_hint__ must be an integer, not " .. P.type_name(raw))
+    end
+    if I.negative(raw) then fail("ValueError", "__length_hint__() should return >= 0") end
   end
 
   function P.extend(values, source)
@@ -434,11 +448,15 @@ function M.install(P)
     local fixed = star < 0 and count or star
     for i = 1, fixed do
       local value = next_item()
-      if value == nil then fail("ValueError", "not enough values to unpack") end
+      if value == nil then
+        local least = star < 0 and "" or "at least "
+        local wanted = star < 0 and count or count - 1
+        fail("ValueError", "not enough values to unpack (expected " .. least .. wanted .. ", got " .. i - 1 .. ")")
+      end
       values[i] = value
     end
     if star < 0 then
-      if next_item() ~= nil then fail("ValueError", "too many values to unpack") end
+      if next_item() ~= nil then fail("ValueError", "too many values to unpack (expected " .. count .. ")") end
       return values
     end
 
@@ -446,7 +464,9 @@ function M.install(P)
     P.extend(rest, source)
     local trailing = count - star - 1
     local starred = #rest - trailing
-    if starred < 0 then fail("ValueError", "not enough values to unpack") end
+    if starred < 0 then
+      fail("ValueError", "not enough values to unpack (expected at least " .. count - 1 .. ", got " .. fixed + #rest .. ")")
+    end
     local middle = {}
     for i = 1, starred do middle[i] = rest[i] end
     values[star + 1] = P.list(middle)
@@ -459,7 +479,7 @@ function M.install(P)
     if method then return P.truth(P.call(method, {item}, {})) end
     if type(obj) == "string" then
       item = P.payload(item)
-      if type(item) ~= "string" then fail("TypeError", "string membership requires a string") end
+      if type(item) ~= "string" then fail("TypeError", "'in <string>' requires string as left operand, not " .. P.type_name(item)) end
       return obj:find(item, 1, true) ~= nil
     end
     local tag = kind(obj)
@@ -484,6 +504,7 @@ function M.install(P)
       end
       return I.mod(I.sub(item, obj.start), obj.step) == 0
     end
+    if not P.iterable(obj) then fail("TypeError", "argument of type '" .. P.type_name(obj) .. "' is not iterable") end
     for value in P.iter(obj) do
       if P.identical(value, item) or P.truth(P.eq(value, item)) then return true end
     end
@@ -554,7 +575,7 @@ function M.install(P)
   P.builtins.enumerate = P.native(function(args, kw)
     local values = P.bind_slots(args, kw, 2, enumerate_slots)
     local obj, start = values[1], values[2]
-    if obj == nil then fail("TypeError") end
+    if obj == nil then fail("TypeError", "enumerate() missing required argument 'iterable'") end
     local i = start == nil and 0 or index_value(start)
     local next_item = forwarding_step(obj)
     local first = true
@@ -566,6 +587,10 @@ function M.install(P)
     end, P.builtins.enumerate)
   end)
 
+  local function uneven(i, how)
+    fail("ValueError", "zip() argument " .. i .. " is " .. how .. " than argument" .. (i == 2 and " 1" or "s 1-" .. i - 1))
+  end
+
   local function next_row(sources, strict)
     if #sources == 0 then return nil end
     local row = {}
@@ -573,9 +598,9 @@ function M.install(P)
       local value = next_item()
       if value == nil then
         if strict then
-          if i ~= 1 then fail("ValueError", "zip() argument is shorter") end
+          if i ~= 1 then uneven(i, "shorter") end
           for j = 2, #sources do
-            if sources[j]() ~= nil then fail("ValueError", "zip() argument is longer") end
+            if sources[j]() ~= nil then uneven(j, "longer") end
           end
         end
         return nil
@@ -586,7 +611,9 @@ function M.install(P)
   end
 
   P.builtins.zip = P.native(function(args, keywords)
-    if #keywords > 1 or (#keywords == 1 and keywords[1][1] ~= "strict") then fail("TypeError") end
+    if #keywords > 1 or (#keywords == 1 and keywords[1][1] ~= "strict") then
+      fail("TypeError", "zip() got an unexpected keyword argument " .. P.repr(keywords[#keywords][1]))
+    end
     local strict = #keywords == 1 and P.truth(keywords[1][2])
     local inputs,sources={},{}
     for i,arg in ipairs(args) do inputs[i]=iter_object(arg) end
@@ -653,17 +680,26 @@ function M.install(P)
   end
 
   P.builtins.sum = P.native(function(args, keywords)
-    if #args < 1 or #args > 2 or #keywords > 1 then fail("TypeError") end
+    if #args < 1 or #args > 2 or #keywords > 1 then
+      fail("TypeError",
+        #args < 1 and "sum() takes at least 1 positional argument (0 given)" or "sum() takes at most 2 arguments (" .. #args + #keywords .. " given)")
+    end
     local total = 0
     if #keywords == 1 then
-      if #args == 2 or keywords[1][1] ~= "start" then fail("TypeError") end
+      if #args == 2 or keywords[1][1] ~= "start" then
+        fail("TypeError",
+          #args == 2 and "sum() takes at most 2 arguments (3 given)" or "sum() got an unexpected keyword argument " .. P.repr(keywords[1][1]))
+      end
       total = keywords[1][2]
     elseif #args == 2 then
       total = args[2]
     end
     local next_item = P.iter(args[1])
-    if type(P.payload(total)) == "string" then fail("TypeError", "sum() can't sum strings") end
-    if P.byte_kind(kind(P.payload(total))) then fail("TypeError", "sum() can't sum bytes or bytearray") end
+    if type(P.payload(total)) == "string" then fail("TypeError", "sum() can't sum strings [use ''.join(seq) instead]") end
+    if P.byte_kind(kind(P.payload(total))) then
+      local name = kind(P.payload(total))
+      fail("TypeError", "sum() can't sum " .. name .. " [use b''.join(seq) instead]")
+    end
     return accumulate(next_item, total)
   end)
 
@@ -717,7 +753,7 @@ function M.install(P)
     if tag == "dict" or tag == "view" then return P.reversed_dict(obj) end
     if tag ~= "list" and tag ~= "tuple" and tag ~= "range" and type(obj) ~= "string"
       and not P.byte_kind(tag)
-      and not P.special(obj, "__getitem__") then fail("TypeError", "object is not reversible") end
+      and not P.special(obj, "__getitem__") then fail("TypeError", "'" .. P.type_name(obj) .. "' object is not reversible") end
     if tag == "range" then
       local stop = I.sub(obj.start,obj.step)
       local start = I.add(stop,I.mul(obj.n,obj.step))

@@ -188,8 +188,12 @@ function M.init(P, G)
   G.get_close_matches=P.native(function(a,k)
     local o=bindOptions(a,k,"word possibilities n cutoff",2)
     local n,cut=P.index(H.optional(o.n,3)),H.optional(o.cutoff,0.6)
-    if type(cut)~="number" then P.fail("TypeError") end
-    if n<=0 or not (cut>=0 and cut<=1) then P.fail("ValueError") end
+    if type(cut)~="number" then
+      P.fail("TypeError", "'<=' not supported between instances of 'float' and '"..P.type_name(cut).."'")
+    end
+    if n<=0 or not (cut>=0 and cut<=1) then
+      P.fail("ValueError", n<=0 and "n must be > 0: "..P.repr(n) or "cutoff must be in [0.0, 1.0]: "..P.repr(cut))
+    end
     local scores={}
     for v in P.iter(o.possibilities) do
       local score=matcher(v,o.word,nil,true).ratio()
@@ -225,7 +229,9 @@ function M.init(P, G)
         step=P.iter(o.delta)
       end
       for line in step do
-        if type(line)~="string" then P.fail("TypeError") end
+        if type(line)~="string" then
+          P.fail("TypeError", "'"..P.type_name(line).."' object is not a line of text")
+        end
         local mark=line:sub(1,2)
         if mark=="  " or mark==prefix then return line:sub(3) end
       end

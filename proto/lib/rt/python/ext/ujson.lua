@@ -10,7 +10,7 @@ function M.init(P, G)
   local options = " ensure_ascii encode_html_chars escape_forward_slashes sort_keys indent allow_nan"
   local function encode(obj,ascii,html,slashes,sort,indent,nan)
     indent = P.index(H.optional(indent,0))
-    if indent > MAX_INDENT then P.fail("OverflowError") end
+    if indent > MAX_INDENT then P.fail("OverflowError", "indent is too large") end
     local pretty = indent > 0
     local escape,entities = H.enabled(slashes),P.truth(H.optional(html,false))
     local kw = {

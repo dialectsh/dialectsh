@@ -100,6 +100,7 @@ int vpl_fnmatch(lua_State *L), vpl_regex(lua_State *L), vpl_glob(lua_State *L);
 #endif
 // a close-on-exec duplicate of fd where runtime descriptors live, above a script's (core/vp.c)
 int vp_dupfd(int fd);
+#define VP_FDBASE 512 // where they start
 // vp_dupfd's duplicate of fd, which it closes, held by the calling strand as one of its runtime descriptors (closed
 // when the strand ends, or by vp.close) (core/vp.c)
 int vp_hi(int fd);
@@ -159,12 +160,16 @@ int vpl_crashtag(lua_State *L), vpl_xcrash(lua_State *L);
 int vpl_homedir(lua_State *L), vpl_environ(lua_State *L);
 // the processes descended from the nr pids of r, not those (core/vp_proc.c); *out is malloc'd, the count returned
 int vp_descend(const pid_t *r, int nr, pid_t **out);
+void vp_killtree(const pid_t *r, int nr);
+void vp_jobsput(const int *rec, int n);
+int vp_jobsneed(void), vp_jobskept(void), vp_jobsmove(int *fd, int move);
 // vp.execfn: the path execve was given, when it names this binary (core/vp_proc.c, table F in core/vp.c)
-int vpl_execfn(lua_State *L);
+int vpl_execfn(lua_State *L), vpl_getcwd(lua_State *L), vpl_umask(lua_State *L);
 // the byte form of plain Lua data between a strand and its process when unshare is refused (core/vp_wire.c): a Buf
-// grows as vp_bput and vp_bstr write (bad: out of memory), vp_bval writes a value at depth d; an Rd is read by vp_rget,
-// vp_rlen, vp_rint and vp_rval (bad: short or malformed). vp_bfile puts a Buf in an anonymous file (a pipe past the
-// file size limit), vp_rfile reads one back (*n: its length; malloc'd)
+// grows as vp_bput and vp_bstr write (bad: BUF_NOMEM, no memory; BUF_NOCROSS, vp_bval met a value that cannot cross,
+// the first of them stays), vp_bval writes a value at depth d; an Rd is read by vp_rget,
+// vp_rlen, vp_rint and vp_rval (bad: short or malformed)
+enum { BUF_NOCROSS = 1, BUF_NOMEM };
 typedef struct {
   char *p;
   size_t n, c;
@@ -177,29 +182,45 @@ typedef struct {
 // a copy of A's value i, or of what r holds, pushed on B in a protected call: 0 when there is no memory for it
 int vp_xsafe(lua_State *A, int i, Rd *r, lua_State *B);
 lua_State *vp_xerrstate(const char *m);
-lua_State *vp_xlast(lua_State *A, int i, Rd *r, size_t n);
+lua_State *vp_xlast(lua_State *A, int i, Rd *r, size_t n, int *lost);
 void vp_bput(Buf *b, const void *s, size_t n), vp_bstr(Buf *b, const char *s, size_t n);
 void vp_bval(Buf *b, lua_State *L, int i, int d);
 const void *vp_rget(Rd *r, size_t n);
 size_t vp_rlen(Rd *r);
-int vp_rint(Rd *r), vp_rval(Rd *r, lua_State *L);
+int vp_rint(Rd *r);
+void vp_rval(Rd *r, lua_State *L);
+// the runtime's own anonymous files, not under the script's file size limit (core/vp_memfd.c): vp_memsize sets the size
+// of fd, vp_memput writes p at its start, whole (0; -1: errno, EFBIG past the hard limit), vp_memseal adds seals.
+// vp_bfile puts a Buf in such a file (in a pipe when it is past the hard limit), vp_rfile reads one back (*n: its
+// length; malloc'd)
+int vp_memsize(int fd, size_t n), vp_memput(int fd, const void *p, size_t n), vp_memseal(int fd, int seals);
+// a file of n bytes is past the soft file size limit: writing it would end the process (SIGXFSZ)
+int vp_pastlimit(size_t n);
 int vp_bfile(const Buf *b);
+extern _Thread_local const char *vp_memstep; // the system call that failed in one of these, for the message
 char *vp_rfile(int fd, size_t *n);
-// our own writes to our memfds, not under the script's file size limit (core/vp_wire.c): between vp_fszon and
-// vp_fszoff SIGXFSZ is ignored and the soft limit raised; strands share one window
-typedef struct {
-  int on;
-} Fsz;
-void vp_fszon(Fsz *g), vp_fszoff(Fsz *g);
+// the result of a strand that is a process (core/vp_result.c): vp_resfile makes the file (-1: errno), vp_respass writes
+// what is on top of rs to it (rs 0: no result) and marks it whole (NULL, or why it could not), vp_resleave says that a
+// command takes the strand's place, which gives none. vp_resread reads and closes it (0: no result; sig: the signal that
+// ended the strand); *why: the result is lost, and what comes back is {__xerr = a message}, or 0 without memory for it
+int vp_resfile(void);
+const char *vp_respass(int fd, lua_State *rs);
+void vp_resleave(int fd);
+lua_State *vp_resread(int fd, int sig, const char **why);
 // the memory functions of the vp module (core/vp_mem.c), registered by l_open in core/vp.c (table F)
 int vpl_memforce(lua_State *L), vpl_memwhy(lua_State *L), vpl_membudget(lua_State *L), vpl_memheld(lua_State *L);
-int vpl_memlimit(lua_State *L);
+int vpl_memlimit(lua_State *L), vpl_address(lua_State *L);
 // the run account's limit (core/vp_mem.c): vp_memfixed, it is fixed; vp_memchild, a child that took DSH_MEMLIM (the
 // limit only goes down)
 extern atomic_int vp_memfixed, vp_memchild;
 // a strand's environment and standard streams (core/vp_stdio.c): vp_sfbinit at start makes the streams of last resort;
 // vp_sfnomem and vp_nomemtrack (DSH_TESTNOMEM=stream, =track; tests only) refuse a utility its stream or its slot
 void vp_sfbinit(void);
+// what a write to descriptor fd came to (e: its errno, 0: written), and vp.outfail, which the runner of the utilities
+// in Lua asks (lib/rt/resolve.lua): a utility that did not look at the result still fails
+void vp_wrnote(int fd, int e);
+int vpl_outfail(lua_State *L);
+int vpl_write(lua_State *L);
 extern int vp_sfnomem, vp_nomemtrack;
 // a stream the current utility opened, closed when it ends (NULL, ENOMEM: no slot, f closed); vp_trackroom makes a
 // slot first (0: none)
@@ -226,13 +247,32 @@ extern const char *vp_policy, *vp_policypath;
 extern size_t vp_policylen;
 int vp_askopen(const char *path, const char *real, const char *mode, int excl);
 int vp_vcmdline(const char *p, int fl);
-// a runtime descriptor of the current strand: vp_addint records fd, vp_delint forgets it (core/vp.c)
-void vp_addint(int fd), vp_delint(int fd);
+// the Lua states of strands (core/vp_pool.c): vp_getstate takes one for account a (force: never refused; 0: no memory),
+// vp_putstate resets it and gives it back, vp_poolmax how many are kept; vp_sigerr, the signal that the error value on
+// top of L stands for (0: none). core/vp.c: vp_mkstate makes a state with the runtime loaded, vp_hook takes a signal
+// in strand code, vp_post leaves one for v
+struct Vp;
+struct Acct;
+lua_State *vp_getstate(struct Acct *a, int force), *vp_mkstate(void);
+void vp_putstate(lua_State *L), vp_hook(lua_State *L, lua_Debug *a), vp_post(struct Vp *v, int s);
+int vp_sigerr(lua_State *L);
+extern int vp_poolmax;
+// a runtime descriptor of the current strand: vp_addint records fd (0; -1: no memory, errno ENOMEM: the caller gives the
+// descriptor up, since a script could reach it), vp_delint forgets it, vp_introom makes sure of room for one more
+// (core/vp.c)
+int vp_introom(void);
+int vp_addint(int fd) __attribute__((warn_unused_result));
+void vp_delint(int fd);
+// those that a strand's result comes in (core/vp_result.c), this strand's own or one's that it waits for, last until then:
+// vp_resfirst puts them first in the list and says how many; vp_resmove, whether fd is one, moved away with `move` when a
+// script takes the number (a low descriptor limit); -1: it is one, and there is no other number for it (errno). So the
+// number is read from the record (rfd) when it is used, never kept
+int vp_resfirst(void), vp_resmove(int fd, int move);
 // the descriptors of the vp module (core/vp_fds.c), registered by l_open in core/vp.c (table F); vp_chdir: chdir
 // through the strand's own table
 int vpl_outputlock(lua_State *L);
 int vpl_pipe(lua_State *L), vpl_save(lua_State *L), vpl_dup2(lua_State *L), vpl_hide(lua_State *L);
-int vpl_close(lua_State *L), vpl_adopt(lua_State *L), vpl_openf(lua_State *L), vpl_openrec(lua_State *L);
+int vpl_close(lua_State *L), vpl_dropstd(lua_State *L), vpl_adopt(lua_State *L), vpl_openf(lua_State *L), vpl_openrec(lua_State *L);
 int vpl_lexreal(lua_State *L), vpl_openheld(lua_State *L), vpl_inet(lua_State *L), vpl_openat(lua_State *L);
 int vpl_tmpopen(lua_State *L), vpl_execrec(lua_State *L), vpl_reopen(lua_State *L);
 int vp_chdir(const char *p);
@@ -247,7 +287,8 @@ static inline void freelist(char **v) {
 }
 // what a child gets in its environment (core/vp_env.c): UNTENV, untrusted whatever the script set; vp_childenv,
 // the environment ev of a child launched from path (arguments as vp.spawn's), with the session's policy and trust for
-// our own binary; vp_policyfd, the session's sealed policy copy (core/vp.c; -1: none)
+// our own binary (0: no memory, ev is freed: the launch is refused); vp_rladd, ev with the limits v set for our own
+// binary (0: the same), vp_rlentry, that entry alone (0: no memory); vp_policyfd, the session's sealed policy copy (core/vp.c; -1: none)
 #define UNTENV "DSH_UNTRUSTED=1"
 char **vp_childenv(lua_State *L, const char **pathp, char **ev, char *fp, int *passpfdp, int *samep);
 int vpl_startonly(lua_State *L), vpl_childenv(lua_State *L);

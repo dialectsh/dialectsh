@@ -41,24 +41,26 @@ under about 3% are noise).
 
 | Measure | Default | `DSH_HARDEN=1` | Change |
 | --- | --- | --- | --- |
-| Shell loop (`bench/b_loop.sh`, 100,000 iterations of arithmetic) | 0.387 s | 0.413 s | +6.7% (+5.9% in a second round of 9) |
-| Pipelines (`bench/b_pipe.sh`) | 0.237 s | 0.231 s | noise |
-| Subshells, command substitutions, external commands (`b_sub`, `b_csub`, `b_ext`) | | | -1.4% to +1.5%: noise |
+| Shell loop (`i=$((i+1))` 100,000 times) | 0.387 s | 0.413 s | +6.7% (+5.9% in a second round of 9) |
+| Pipelines (`echo \| awk \| wc` 500 times) | 0.237 s | 0.231 s | noise |
+| Subshells, command substitutions, external commands | | | -1.4% to +1.5%: noise |
 | Utilities (sort, grep, awk, sed, cut, tr, md5sum over a 200,000-line file) | 1.541 s | 1.551 s | +0.7% |
 | Start-up (`dialectsh-sh -c :`, median of 300) | 3.25 ms | 3.40 ms | +0.15 ms (`-z now` binds every symbol at start) |
 | Resident memory (loop / utilities) | 12.8 / 94.4 MB | 12.9 / 94.7 MB | +0.3% |
 | Native text (`core/gate.lua --text`) | 4,929,088 B | 5,289,722 B | +7.3% |
 | Stripped binary | 12,314,672 B | 12,739,904 B | +3.5% |
 
-Repeated on a later tree, after main's loop speed-up (`b_loop` twice as fast in both builds), on a less loaded host:
+Repeated on a later tree, after a change that made the shell loop twice as fast in both builds, on a less loaded host:
 loop 0.198 s against 0.208 s (+5.2%), utilities 0.887 s against 0.904 s (+1.9%), pipelines, subshells, command
 substitutions and external commands -1% to +7% on 35-140 ms runs (noise at that size).
 
 ## `DSH_SANITIZE=LIST`: crash-test build
 
     DSH_SANITIZE=address,undefined ./build.sh   # build-san/dsh (V picks another directory)
-    sh t/sancheck.sh                            # builds it and runs check, regress and bash under it
+    sh t/sancheck.sh                            # builds it and runs its suites under it
     sh t/sancheck.sh check                      # one suite; SAN_BUILD=0 reuses build-san/
+
+The suites are `check` (`t/check.sh`), and in the development tree also `regress` and `bash`, which are not published.
 
 `-fsanitize=LIST` goes to every object. AddressSanitizer reports out-of-bounds accesses, use after free and double
 frees; UndefinedBehaviorSanitizer reports signed overflow, bad shifts, null and misaligned pointers. `t/sancheck.sh`
@@ -79,7 +81,7 @@ What differs in a sanitizer build:
   a cleared environment (`env -i`, as several suites do). `ASAN_OPTIONS` and `UBSAN_OPTIONS` override them.
 - Some suite cases fail under the sanitizers without a report, and `t/sancheck.sh` does not count them (its status
   follows the reports; `SAN_STRICT=1` counts failed suites too): the ones that set their own `ulimit -v`
-  (`strand-nomem-*` in `untrusted`, and in `regress.sh` `zip-declared`, `util-sort-lowmem`, `exec-applet-limited`,
+  (`strand-nomem-*` in `untrusted`, and in `regress` `zip-declared`, `util-sort-lowmem`, `exec-applet-limited`,
   `lowmem-start`), a resident-memory growth check (`regex-iconv-leak`) and timing-bound terminal cases
   (`bg-tty-restop-bash`).
 - Leaks are not reported (the shell exits without freeing).

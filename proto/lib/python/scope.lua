@@ -482,7 +482,7 @@ local function resolve_slot(current, name, writing)
         capture(current, scope, name)
         local cell = scope.env .. "cells." .. name
         if writing then return cell, "class_cell" end
-        return "P.local_read(" .. cell .. ", true)"
+        return "P.local_read(" .. cell .. ", true, " .. quoted_name .. ")"
       end
     elseif scope.globals[name] then
       break

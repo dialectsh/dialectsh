@@ -70,11 +70,13 @@ function M.install(P)
     module("builtins", P.default_builtins())
   end
   ns.__dict__ = P.call(B.property, {P.native(function(args)
-    if kind(args[1]) ~= "instance" or args[1].cls ~= Module then fail("TypeError") end
+    if kind(args[1]) ~= "instance" or args[1].cls ~= Module then
+      fail("TypeError", P.wrong_receiver("__dict__", "module", args[1]))
+    end
     return args[1].attributes
   end)}, {})
   ns.__getattr__ = P.native_method(function(args, kw)
-    if #args ~= 2 or #kw ~= 0 then fail("TypeError") end
+    if #args ~= 2 or #kw ~= 0 then P.bad_call(args, kw, 2, 2) end
     local obj, name = args[1], args[2]
     if not P.isinstance(obj, Module) then fail("AttributeError", name) end
     local hook = P.read_attribute(obj, "__getattr__")
@@ -87,7 +89,9 @@ function M.install(P)
   end)
   ns.__repr__ = P.native_method(function(args)
     local obj = args[1]
-    if kind(obj) ~= "instance" or obj.cls ~= Module then fail("TypeError") end
+    if kind(obj) ~= "instance" or obj.cls ~= Module then
+      fail("TypeError", P.wrong_receiver("__repr__", "module", obj))
+    end
     if obj.origin then return "<module '" .. obj.module_name .. "' from '" .. obj.origin .. "'>" end
     local source = (obj.module_name == "builtins" or obj.module_name == "sys") and "built-in" or "frozen"
     return "<module '" .. obj.module_name .. "' (" .. source .. ")>"
@@ -239,27 +243,43 @@ function M.install(P)
     return obj
   end
 
+  -- The module -m NAME runs: its record, its whole name and its package. Loading a package needs a frame to run in.
+  local function find_command(name)
+    local mapping = cache.__main__.attributes
+    local context = {globals=mapping, locals=mapping, filename="<"..name..">", builtins=P.default_builtins()}
+    local frame <close> = P.frame(P.code("<module>",1,{},{},{},context), context, {}, mapping)
+    local asked, parent, key = name, split_module_name(name)
+    local record = find(name, parent and load_module(parent), key)
+    if record and record.package then
+      parent, name = name, name .. ".__main__"
+      record = find(name, load_module(parent), "__main__")
+    end
+    -- Of the native modules those run that have a command: M.entry, or M.command where main() is it, as in CPython.
+    if record and record.entry then return nil, record.entry(P) end
+    if record and record.command then
+      P.set(P.attr(load_module("sys"),"argv"), 0, name:gsub("%.","/")..".py")
+      return nil, P.call(P.attr(load_module(name),"main"), {}, {})
+    end
+    local function refuse(message) P.raise(P.call(B.SystemExit, {"dialectsh-python: " .. message}, {})) end
+    if native(asked) then
+      refuse("-m " .. asked .. " is not supported; docs/frontends/python.md names the modules -m runs")
+    end
+    if not record and name ~= asked then
+      refuse("No module named " .. name .. "; '" .. asked .. "' is a package and cannot be directly executed")
+    end
+    if not record then refuse("No module named " .. name) end
+    if record.package or not record.filename then missing(name, "No executable source for " .. name) end
+    return record, name, parent
+  end
+
   function P.run_module(name)
     local sys = load_module("sys")
     P.set(P.path, 0, vp.getcwd())
     P.set(P.attr(sys,"argv"), 0, "-m")
-    local parent, key = split_module_name(name)
-    local record = find(name, parent and load_module(parent), key)
-    if record and record.package then
-      parent = name
-      name = name .. ".__main__"
-      record = find(name, load_module(parent), "__main__")
-    end
-    if not record then missing(name) end
-    if record.entry then
-      local mapping=cache.__main__.attributes
-      local context={globals=mapping,locals=mapping,filename="<"..name..">",builtins=P.default_builtins()}
-      local frame <close> = P.frame(P.code("<module>",1,{},{},{},context),context,{},mapping)
-      return record.entry(P)
-    end
-    if record.package or not record.filename then missing(name, "No executable source for " .. name) end
+    local record, full, parent = find_command(name)
+    if not record then return end
     P.set(P.attr(sys,"argv"), 0, record.filename)
-    initialize(cache.__main__, record, name, parent, true)
+    initialize(cache.__main__, record, full, parent, true)
   end
 
   local function resolve(name, level, globals)
@@ -276,7 +296,7 @@ function M.install(P)
       if package == nil then fail("KeyError", "'__name__' not in globals") end
       if type(package) == "string" and not P.has(mapping, "__path__") then package = package:match("^(.*)%.") or "" end
     end
-    if type(package) ~= "string" then fail("TypeError") end
+    if type(package) ~= "string" then fail("TypeError", "package must be a string") end
     if package == "" then missing(N, "attempted relative import with no known parent package", B.ImportError) end
     for i = 2, level do
       package = package:match("^(.*)%.")
@@ -318,7 +338,9 @@ function M.install(P)
     if kind(obj) ~= "instance" or not obj.package then return end
     for key in P.iter(names) do
       key = P.payload(key)
-      if type(key) ~= "string" then fail("TypeError") end
+      if type(key) ~= "string" then
+        fail("TypeError", "Item in ``from list'' must be str, not " .. P.type_name(key))
+      end
       if key == "*" and not nested then
         local all = optional(obj, "__all__")
         if all ~= nil then preload(obj, all, true) end
@@ -331,14 +353,17 @@ function M.install(P)
 
   local positions = {name=1, globals=2, locals=3, fromlist=4, level=5}
   B.__import__ = P.native(function(args, kw)
-    if #args > 5 then fail("TypeError") end
+    if #args > 5 then P.bad_call(args, nil, 0, 5) end
     for _, pair in ipairs(kw) do
       local pos = positions[pair[1]]
-      if not pos or args[pos] ~= nil then fail("TypeError") end
+      if not pos or args[pos] ~= nil then P.bad_keyword(pair[1], pos ~= nil) end
       args[pos] = pair[2]
     end
     local name = P.payload(args[1])
-    if type(name) ~= "string" then fail("TypeError") end
+    if type(name) ~= "string" then
+      fail("TypeError",
+        name == nil and "__import__() missing required argument 'name' (pos 1)" or "module name must be a string")
+    end
     local level = args[5] ~= nil and P.index(args[5]) or 0
     local full = resolve(name, level, args[2])
     local obj = load_module(full)
@@ -392,7 +417,10 @@ function M.install(P)
     if implicit then names = P.attr(obj, "__dict__") end
     for key in P.iter(names) do
       local raw = P.payload(key)
-      if type(raw) ~= "string" then fail("TypeError") end
+      if type(raw) ~= "string" then
+        fail("TypeError",
+          (implicit and "Key in " or "Item in ") .. P.show(P.attr(obj, "__name__")) .. (implicit and ".__dict__" or ".__all__") .. " must be str, not " .. P.type_name(key))
+      end
       if not implicit or raw:sub(1,1) ~= "_" then env[raw] = P.attr(obj, raw) end
     end
   end

@@ -59,18 +59,27 @@ function M.install(P)
       local got = actual == N and "None" or P.typeof(actual).name
       fail("TypeError", "function() argument '" .. argument .. "' must be " .. expected .. ", not " .. got)
     end
-    if code == nil or globals == nil then fail("TypeError") end
+    if code == nil or globals == nil then
+      fail("TypeError",
+        "function() missing required argument '" .. (code == nil and "code' (pos 1)" or "globals' (pos 2)"))
+    end
     if kind(code) ~= "code" then invalid("code", "code", code) end
     if kind(P.payload(globals)) ~= "dict" then invalid("globals", "dict", globals) end
     if not code.template then fail("TypeError", "expected function code") end
     if name == N or name == nil then name = code.name end
-    if type(P.payload(name)) ~= "string" then fail("TypeError") end
+    if type(P.payload(name)) ~= "string" then fail("TypeError", "arg 3 (name) must be None or string") end
     if defaults == N then defaults = nil end
     if kwdefaults == N then kwdefaults = nil end
     if closure == N then closure = nil end
-    if defaults ~= nil and kind(P.payload(defaults)) ~= "tuple" then fail("TypeError") end
-    if kwdefaults ~= nil and kind(P.payload(kwdefaults)) ~= "dict" then fail("TypeError") end
-    if closure ~= nil and kind(P.payload(closure)) ~= "tuple" then fail("TypeError") end
+    if defaults ~= nil and kind(P.payload(defaults)) ~= "tuple" then
+      fail("TypeError", "arg 4 (defaults) must be None or tuple")
+    end
+    if kwdefaults ~= nil and kind(P.payload(kwdefaults)) ~= "dict" then
+      fail("TypeError", "arg 6 (kwdefaults) must be None or dict")
+    end
+    if closure ~= nil and kind(P.payload(closure)) ~= "tuple" then
+      fail("TypeError", "arg 5 (closure) must be None or tuple")
+    end
     if closure == nil and code.free.n > 0 then fail("TypeError", "closure required") end
     local module = P.lookup(P.payload(globals), "__name__")
     if module == nil then module = N end
@@ -84,7 +93,7 @@ function M.install(P)
   local fill_keywords = P.fill_keywords
   local slots = {code=1, globals=2, name=3, argdefs=4, closure=5, kwdefaults=6}
   P.function_type = P.native(function(args, kw)
-    if #args > 5 then fail("TypeError") end
+    if #args > 5 then P.bad_call(args, nil, 0, 5) end
     local values = table.move(args, 1, #args, 1, {})
     fill_keywords(values, kw, function(name) return slots[name] end)
     return make(table.unpack(values, 1, 6))

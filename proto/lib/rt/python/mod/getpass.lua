@@ -39,7 +39,7 @@ function M.init(P, G)
     H.method(stream,"write",a[1] or opts.prompt or "Password: ")
     H.method(stream,"flush")
     local line = H.method(P.attr(sys,"stdin"),"readline")
-    if line == "" then P.fail("EOFError") end
+    if line == "" then P.fail("EOFError", "EOF when reading a line") end
     H.method(stream,"write","\n")
     return (line:gsub("\n$",""))
   end)

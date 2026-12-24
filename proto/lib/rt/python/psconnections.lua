@@ -14,7 +14,10 @@ return function(P,H,descriptors)
   local kinds = {inet=true,inet4=true,inet6=true,all=true,unix=true,tcp=true,tcp4=true,tcp6=true,udp=true,udp4=true,udp6=true}
   return function(p,kind)
     kind = H.optional(kind,"inet")
-    if not kinds[kind] then P.fail("ValueError") end
+    if not kinds[kind] then
+      P.fail("ValueError",
+        "invalid "..P.repr(kind).." kind argument; valid kinds are: 'all', 'inet', 'inet4', 'inet6', 'tcp', 'tcp4', 'tcp6', 'udp', 'udp4', 'udp6', 'unix'")
+    end
     local sockets,t = {},{}
     for _,row in ipairs(descriptors(p)) do
       local link = H.fs.readlink(p.base.."fd/"..row[1])

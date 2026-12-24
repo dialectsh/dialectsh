@@ -47,7 +47,7 @@ function M.init(P, G)
     if d~=nil then attributes(d) end
     for _,pair in ipairs(k or {}) do
       if pair[1]=="attrib" then
-        if d~=nil then P.fail("TypeError") end
+        if d~=nil then P.fail("TypeError", "got multiple values for argument 'attrib'") end
         attributes(pair[2])
       end
     end
@@ -172,7 +172,9 @@ function M.init(P, G)
       elseif s.raw:match("^\255\254") or s.raw:match("^\254\255") then enc="utf-16" end
       s=H.method(P.import_module("codecs",0),"decode",s,enc)
     end
-    if type(s)~="string" then P.fail("TypeError") end
+    if type(s)~="string" then
+      P.fail("TypeError", "a bytes-like object is required, not '"..P.type_name(s).."'")
+    end
     s=s:gsub("^\239\187\191",""):gsub("\r\n?","\n")
     return s
   end
@@ -252,7 +254,7 @@ function M.init(P, G)
       elseif root then raiseParseError("junk after document element")
       else root=e end
       stack[#stack+1],last=e,nil
-      if #stack>MAX_TREE_DEPTH then P.fail("RecursionError") end
+      if #stack>MAX_TREE_DEPTH then P.fail("RecursionError", "maximum recursion depth exceeded") end
       if emit then emit("start",e) end
       if s:sub(i,i)=="/" then
         mark(i+2)
@@ -349,18 +351,18 @@ function M.init(P, G)
   G.indent=P.native(function(a,k)
     local opts=H.bind(a,k,{"tree","space","level"})
     local root=opts.tree
-    if root==nil then P.fail("TypeError") end
+    if root==nil then P.missing_arguments(opts,{"tree"},1) end
     local level=P.index(H.optional(opts.level,0))
     if level<0 then P.fail("ValueError","Initial indentation level must be >= 0, got "..level) end
     local space=P.payload(H.optional(opts.space,"  "))
-    if type(space)~="string" then P.fail("TypeError") end
+    if type(space)~="string" then P.fail("TypeError", P.must_be("space","str",space)) end
     if H.call(B.isinstance,root,G.ElementTree) then root=H.method(root,"getroot") end
     local function fill(el,key,pad)
       local value=P.attr(el,key)
       if value==N or H.method(value,"strip"," \t\r\n")=="" then P.setattr(el,key,pad) end
     end
     local function visit(el,pad,depth)
-      if depth>MAX_TREE_DEPTH then P.fail("RecursionError") end
+      if depth>MAX_TREE_DEPTH then P.fail("RecursionError", "maximum recursion depth exceeded") end
       local count=P.length(el)
       if count==0 then return end
       local inner=pad..space
@@ -449,7 +451,10 @@ function M.init(P, G)
     _namespace_map=namespaces,
     __call__=nativeMethod(function(a,k)
       local o=H.bind(a,k,{"self","prefix","uri"})
-      if type(o.prefix)~="string" or type(o.uri)~="string" then P.fail("TypeError") end
+      if type(o.prefix)~="string" or type(o.uri)~="string" then
+        P.fail("TypeError",
+          "expected string or bytes-like object, got '"..P.type_name(type(o.prefix)~="string" and o.prefix or o.uri).."'")
+      end
       if o.prefix:match("^ns%d+$") then P.fail("ValueError","Prefix format reserved for internal use") end
       for _,uri in ipairs(H.array(namespaces)) do
         if P.get(namespaces,uri)==o.prefix then H.method(namespaces,"pop",uri) end
@@ -486,7 +491,7 @@ function M.init(P, G)
       uris[#uris+1]=uri
     end
     if default~=nil and default~=N and P.truth(default) then
-      if type(default)~="string" then P.fail("TypeError") end
+      if type(default)~="string" then P.fail("TypeError", P.must_be("default_namespace","str",default)) end
       register(default,"")
     else default=nil end
     local function qualify(key)
@@ -504,7 +509,7 @@ function M.init(P, G)
     end
     local declaration
     local function render(el,depth)
-      if depth>MAX_TREE_DEPTH then P.fail("RecursionError") end
+      if depth>MAX_TREE_DEPTH then P.fail("RecursionError", "maximum recursion depth exceeded") end
       local tag,d,t=P.attr(el,"tag"),P.attr(el,"attrib"),P.attr(el,"text")
       if tag==N then
         if t~=N then put(escape(t)) end
@@ -585,7 +590,9 @@ function M.init(P, G)
   tree.write=nativeMethod(function(a,k)
     local names={false,"file","encoding","xml_declaration","default_namespace","method","short_empty_elements"}
     bindArgs(a,k,names,0,6)
-    if a[3]~=nil and a[3]~=N and type(a[3])~="string" then P.fail("TypeError") end
+    if a[3]~=nil and a[3]~=N and type(a[3])~="string" then
+      P.fail("TypeError", P.must_be("encoding","str or None",a[3]))
+    end
     local data=serialize(a[1].root,a[3],a[4],H.enabled(a[7]),a[6],a[5])
     if H.get(a[2],"write")~=N then H.method(a[2],"write",data)
     else

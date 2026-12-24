@@ -11,7 +11,7 @@ function M.init(P,G)
     })
   end
   G.main = P.native(function(a,k)
-    if #a+#k ~= 0 then P.fail("TypeError") end
+    if #a+#k ~= 0 then P.bad_call(a,k,0,0) end
     P.call(P.builtins.print,{"Hello world!"},{})
     return P.none
   end)

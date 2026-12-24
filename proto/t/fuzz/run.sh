@@ -176,7 +176,7 @@ build_libs() {
       cc $O/cu/${o%.c}.o $f $SAN $COV -w -std=gnu11 $CUF
     done
   fi
-  for m in gz gzc zstd pcre sqlite sqlite_cb; do
+  for m in gz gzc zstd pcre sqlite sqlite_cb sqlite_vfs sqlite_run; do
     cc $O/mod_$m.o core/mod_$m.c $SAN $COV -Wall -Wno-misleading-indentation -Wno-unused-result $GL
   done
 }
@@ -225,7 +225,7 @@ link_libs() {
   has regex && { lk ${L}regex $O/fuzz_regex.o $O/rx/*.o || return 1; }
   has tz && { lk ${L}tz $O/fuzz_tz.o || return 1; }
   has sqlite && { lk ${L}sqlite $O/fuzz_sqlite.o $O/fz_lua.o $O/acct.o $O/mod_sqlite.o $O/mod_sqlite_cb.o \
-    $O/sq/*.o $O/lua/*.o || return 1; }
+    $O/mod_sqlite_vfs.o $O/mod_sqlite_run.o $O/sq/*.o $O/lua/*.o || return 1; }
   has http && { lk ${L}http $O/fuzz_http.o $O/cu/*.o $O/mb/*.o $O/z/*.o $O/zs/*.o || return 1; }
   return 0
 }

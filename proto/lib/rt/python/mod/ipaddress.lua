@@ -309,7 +309,10 @@ function M.init(P, G)
   for _,op in ipairs({"subnet_of","supernet_of","overlaps"}) do
     net[op]=nativeMethod(function(a)
       local x,y=a[1],a[2]
-      if type(y)~="table" or not y.last or x.bits~=y.bits then P.fail("TypeError") end
+      if type(y)~="table" or not y.last or x.bits~=y.bits then
+        P.fail("TypeError",
+          type(y)=="table" and y.last and P.show(x).." and "..P.show(y).." are not of the same version" or P.show(y).." is not a network")
+      end
       if op=="overlaps" then return I.cmp(x.n,y.last)<=0 and I.cmp(y.n,x.last)<=0 end
       if op=="supernet_of" then x,y=y,x end
       return I.cmp(x.n,y.n)>=0 and I.cmp(x.last,y.last)<=0
@@ -322,9 +325,11 @@ function M.init(P, G)
     local diff=P.index(a[2] or o.prefixlen_diff or 1)
     local prefix=a[3] or o.new_prefix
     if prefix==nil or prefix==N then prefix=old-diff
-    elseif diff~=1 then P.fail("ValueError") end
+    elseif diff~=1 then P.fail("ValueError", "cannot set prefixlen_diff and new_prefix") end
     prefix=P.index(prefix)
-    if prefix<0 or prefix>old then P.fail("ValueError") end
+    if prefix<0 or prefix>old then
+      P.fail("ValueError", "current prefixlen is "..old..", cannot have a prefixlen_diff of "..diff)
+    end
     local size=pow(obj.bits-prefix)
     return network(obj.attrs.version,I.sub(obj.n,I.mod(obj.n,size)),prefix)
   end)
@@ -347,12 +352,16 @@ function M.init(P, G)
   end
   net.compare_networks=nativeMethod(function(a)
     local result=compare(a[1],a[2])
-    if not result then P.fail("TypeError") end
+    if not result then
+      P.fail("TypeError", P.show(a[1]).." and "..P.show(a[2]).." are not of the same type")
+    end
     return result<0 and -1 or result>0 and 1 or 0
   end)
   G.get_mixed_type_key=P.native(function(a,k)
     local x=H.bind(a,k,{"obj"}).obj
-    if x==nil then P.fail("TypeError") end
+    if x==nil then
+      P.fail("TypeError", "get_mixed_type_key() missing 1 required positional argument: 'obj'")
+    end
     if type(x)~="table" or not x.bits then return P.notimpl end
     local d=x.attrs
     if x.last then return P.tuple({d.version,d.network_address,d.netmask}) end
@@ -385,7 +394,9 @@ function M.init(P, G)
         G["IPV"..ver.."LENGTH"]=bits
         G["v"..ver.."_int_to_packed"]=P.native(function(a,k)
           local n=H.bind(a,k,{"address"}).address
-          if not I.isint(n) then P.fail("TypeError") end
+          if not I.isint(n) then
+            P.fail("TypeError", "'"..P.type_name(n).."' object has no attribute 'to_bytes'")
+          end
           return P.bytes(pack(n,bits))
         end)
       end

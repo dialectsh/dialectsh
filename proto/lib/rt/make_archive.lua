@@ -43,9 +43,10 @@ function M.words(split, text)
   end
 end
 
+-- -> the times of the members by name, and where the headers with them are
 local function scan(fd, size)
   if vp.read(fd, 8) ~= "!<arch>\n" then return end
-  local members, strings, offset = {}, nil, 8
+  local members, places, strings, offset = {}, {}, nil, 8
   while offset < size do
     if not vp.seek(fd, offset) then return end
     local h = vp.read(fd, 60)
@@ -70,10 +71,10 @@ local function scan(fd, size)
     elseif key ~= "/" and key ~= "/SYM64/" then
       name = key:gsub("/$", "")
     end
-    if name and not members[name] then members[name] = stamp end
+    if name and not members[name] then members[name], places[name] = stamp, offset end
     offset = offset + 60 + n + n%2
   end
-  return members
+  return members, places
 end
 
 function M.bind(S, links)
@@ -110,7 +111,28 @@ function M.bind(S, links)
     end
     return names
   end
-  return {time = membertime, exists = exists, glob = glob}
+  -- make -t: the time of a member is in its archive, that of a file its own. A failure is told -> whether it was set
+  local function touch(E, path, who, errw)
+    local file, member = M.parts(path)
+    if not file then return E.sh.cmd("touch", "--", path):status() == 0 end
+    local fd = vp.stat(file) and R.open(S, file, "rw")
+    local why = "Archive '" .. file .. "' does not exist"
+    if fd then
+      local _, places = scan(fd, vp.stat(file).size)
+      local at = places and places[member:match("[^/]+$")]
+      why = places and "Member '" .. member .. "' does not exist in '" .. file .. "'" or "'" .. file .. "' is not a valid archive"
+      if at then
+        local ok, e = vp.seek(fd, at + 16)
+        if ok then ok, e = vp.write(fd, ("%-12d"):format(os.time())) end
+        why = not ok and file .. ": " .. tostring(e) or nil
+      end
+      vp.close(fd)
+      cache[file] = nil
+    end
+    if why then errw(who .. ": touch: " .. why .. "\n") end
+    return why == nil
+  end
+  return {time = membertime, exists = exists, glob = glob, touch = touch}
 end
 
 function M.builtin(rules)

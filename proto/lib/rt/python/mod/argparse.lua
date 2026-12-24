@@ -77,11 +77,11 @@ function M.init(P, G)
   defineClass("FileType",{
     __init__=nativeMethod(function(a,kw)
       local o = H.options(kw)
-      if #a > 5 then P.fail("TypeError") end
+      if #a > 5 then P.bad_call(a, nil, 0, 5) end
       local fields = {mode=2,bufsize=3,encoding=4,errors=5}
       for key,v in pairs(o) do
         local index = fields[key]
-        if not index or a[index] ~= nil then P.fail("TypeError") end
+        if not index or a[index] ~= nil then P.bad_keyword(key,index~=nil) end
         a[index] = v
       end
       a[1].mode = H.optional(a[2],"r")
@@ -101,10 +101,12 @@ function M.init(P, G)
     __call__=nativeMethod(function(a,k)
       local o=H.bind(a,k,{"self","string"})
       local file,path=a[1],o.string
-      if path==nil then P.fail("TypeError") end
+      if path==nil then P.missing_arguments(o,{"self","string"},2) end
       if path=="-" then
         local mode=P.payload(file.mode)
-        if type(mode)~="string" then P.fail("TypeError") end
+        if type(mode)~="string" then
+          P.fail("TypeError", "argument of type '"..P.type_name(mode).."' is not iterable")
+        end
         local name=mode:find("r") and "stdin" or mode:find("[wax]") and "stdout"
         if not name then P.fail("ValueError","argument '-' with mode "..P.repr(mode)) end
         local io=stream(name)
@@ -127,7 +129,7 @@ function M.init(P, G)
   local Action = defineClass("Action",{
     __init__=nativeMethod(function(a,k)
       local opts=H.bind(a,k,fields)
-      if opts.option_strings==nil or opts.dest==nil then P.fail("TypeError") end
+      if opts.option_strings==nil or opts.dest==nil then P.missing_arguments(opts, {"option_strings", "dest"}, 2) end
       for i=2,#fields do
         local key=fields[i]
         local value=opts[key]
@@ -144,7 +146,7 @@ function M.init(P, G)
       end
       return P.typeof(a[1]).name.."("..table.concat(parts,", ")..")"
     end),
-    __call__=nativeMethod(function() P.fail("NotImplementedError") end)
+    __call__=nativeMethod(function() P.fail("NotImplementedError", ".__call__() not defined") end)
   })
   local format = R.need("python/arghelp")(P,G,H)
   local function section(p,title,description)
@@ -374,7 +376,7 @@ function M.init(P, G)
       .."argument_default conflict_handler add_help allow_abbrev exit_on_error"
     local p,o = a[1],bindOptions(a,kw,keys,1)
     if o.fromfile_prefix_chars~=nil and o.fromfile_prefix_chars~=N and type(o.fromfile_prefix_chars)~="string" then
-      P.fail("TypeError")
+      P.fail("TypeError", P.must_be("fromfile_prefix_chars","str or None",o.fromfile_prefix_chars))
     end
     put(p,"fromfile_prefix_chars",H.optional(o.fromfile_prefix_chars,N))
     local conflict=H.optional(o.conflict_handler,"error")
@@ -462,9 +464,15 @@ function M.init(P, G)
   end)
   sub.add_parser = nativeMethod(function(a,kw)
     local d,name,o = a[1].data,a[2],H.options(kw)
-    if #a>2 or (name~=nil and o.name~=nil) then P.fail("TypeError") end
+    if #a>2 or (name~=nil and o.name~=nil) then
+      P.fail("TypeError",
+        #a>2 and "add_parser() takes 2 positional arguments but "..#a.." were given" or "add_parser() got multiple values for argument 'name'")
+    end
     name=name or o.name
-    if type(name)~="string" then P.fail("TypeError") end
+    if type(name)~="string" then
+      P.fail("TypeError",
+        name==nil and "add_parser() missing 1 required positional argument: 'name'" or P.must_be("the name of a parser","str",name))
+    end
     local options={}
     for _,pair in ipairs(kw) do
       local key=pair[1]
@@ -473,7 +481,7 @@ function M.init(P, G)
     local aliases=o.aliases~=nil and H.array(o.aliases) or {}
     if d.children[name] then raiseConstructed(P,H,G.ArgumentError,a[1],"conflicting subparser: "..name) end
     for _,alias in ipairs(aliases) do
-      if type(alias)~="string" then P.fail("TypeError") end
+      if type(alias)~="string" then P.fail("TypeError", P.must_be("an alias","str",alias)) end
       if d.children[alias] then raiseConstructed(P,H,G.ArgumentError,a[1],"conflicting subparser alias: "..alias) end
     end
     if not o.prog then table.insert(options,{"prog",d.prog.." "..name}) end

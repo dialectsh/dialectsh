@@ -33,6 +33,9 @@ struct Vp {
   FILE *f[3];
   int sigd;  /* died from this signal (a status of 128+n alone may be a plain exit) */
   int rderr; // rderr: errno of a failed read of standard input, see vmain
+  // wrerr: errno of the first failed write to standard output by a utility in Lua; wrtold: something went to standard
+  // error after it (vp.outfail)
+  int wrerr, wrtold;
   Blk heap;
   jmp_buf jb;
   AppletFn fn;
@@ -49,7 +52,7 @@ struct Vp {
   int untrusted;           /* runs untrusted code (--untrusted, or a policy); inherited, never taken back */
   int jctl;                /* a strand: its terminal, +1. A process: in a group of its own */
   int again;               /* keep what was passed: it is tried another way */
-  int rfd;                 /* a strand as a process: its result */
+  int rfd;                 /* a strand as a process: the file of its result, on both sides (core/vp_result.c) */
   char isstrand;           /* a process: a strand of ours, which ends what it started when a signal ends it */
   int stopped, stopsig;
   lua_Integer stopseq;
@@ -67,6 +70,7 @@ struct Vp {
   int err, orphan, daemon, mask, scope, newscope;
   // wce: group signals held until the foreground children are done (mask)
   unsigned long long wce, wcehit;
+  int nohold; // a group's INT is not held for foreground children (vp.nohold)
   unsigned long long coproc; // hidden pipe ends (R.hifd, up to 63) available to command substitutions
   int *drop;
   int ndrop;
@@ -108,4 +112,7 @@ void vp_ownrelease(Vp *v);
 // account without room refuses the launch (status 126) instead of a utility that starts and then dies for want of
 // memory (t/policy.sh memory-strand-sweep); what is left goes back once it has started (vp_startdone, core/vp_heap.c)
 #define APPLET_START(argc) ((16LL << 10) + ((long long)(argc) + 1) * 2 * (long long)sizeof(char *))
+// ev with the limits v set, and that entry alone (core/vp_env.c, described in vp_int.h)
+char **vp_rladd(char **ev, const Vp *v);
+char *vp_rlentry(const Vp *v);
 #endif

@@ -58,8 +58,13 @@ function M.init(P,G)
     local sep,enc=o.namespace_separator,o.encoding
     if sep==N then sep=nil end
     if enc==N then enc=nil end
-    if sep~=nil and (type(sep)~="string" or #sep>1) then P.fail("TypeError") end
-    if enc~=nil and type(enc)~="string" then P.fail("TypeError") end
+    if sep~=nil and (type(sep)~="string" or #sep>1) then
+      P.fail("TypeError",
+        type(sep)~="string" and P.must_be("ParserCreate() argument 'namespace_separator'","str or None",sep) or "namespace_separator must be at most one character, omitted, or None")
+    end
+    if enc~=nil and type(enc)~="string" then
+      P.fail("TypeError", P.must_be("ParserCreate() argument 'encoding'","str or None",enc))
+    end
     return create(enc,sep)
   end)
   local function invoke(x,key,...)
@@ -95,7 +100,10 @@ function M.init(P,G)
   property("buffer_size",function(x) return x.size end,function(x,v)
     if not H.call(B.isinstance,v,B.int) then P.fail("TypeError","buffer_size must be an integer") end
     v=P.index(v)
-    if math.type(v)~="integer" or v<=0 or v>2147483647 then P.fail("ValueError") end
+    if math.type(v)~="integer" or v<=0 or v>2147483647 then
+      P.fail("ValueError",
+        v>2147483647 and "buffer_size must not be greater than 2147483647" or "buffer_size must be greater than zero")
+    end
     if v~=x.size then flush(x); x.size,x.buffering=v,true end
   end)
   property("buffer_text",function(x) return x.buffering end,function(x,v)
@@ -113,7 +121,7 @@ function M.init(P,G)
   ns.ExternalEntityParserCreate=P.native_method(function(a,k)
     local o=H.bind(a,k,{"self","context","encoding"})
     local x=o.self
-    if o.context==nil then P.fail("TypeError") end
+    if o.context==nil then P.missing_arguments(o, {"context"}, 1) end
     local child=create(o.encoding or x.encoding,x.sep)
     child.size,child.buffering,child.ordered=x.size,x.buffering,x.ordered
     child.base,child.param=x.base,x.param
@@ -122,14 +130,16 @@ function M.init(P,G)
   end)
   ns.SetParamEntityParsing=P.native_method(function(a)
     local mode=P.index(a[2])
-    if math.type(mode)~="integer" or mode< -2147483648 or mode>2147483647 then P.fail("OverflowError") end
+    if math.type(mode)~="integer" or mode< -2147483648 or mode>2147483647 then
+      P.fail("OverflowError", "Python int too large to convert to C int")
+    end
     if a[1].started then return 0 end
     a[1].param=mode
     return 1
   end)
   ns.GetBase=P.native_method(function(a) return a[1].base end)
   ns.SetBase=P.native_method(function(a)
-    if type(a[2])~="string" then P.fail("TypeError") end
+    if type(a[2])~="string" then P.fail("TypeError", P.must_be("SetBase() argument","str",a[2])) end
     a[1].base=a[2]
     return N
   end)

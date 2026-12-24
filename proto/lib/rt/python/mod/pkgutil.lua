@@ -11,8 +11,10 @@ function M.init(P, G)
     if paths == nil or paths == N then paths = search() end
     if type(paths) == "string" then P.fail("ValueError","path must be None or list of paths to look for modules in") end
     if prefix == nil then prefix = "" end
-    if type(prefix) ~= "string" then P.fail("TypeError") end
-    if onerror ~= nil and onerror ~= N and not H.call(B.callable,onerror) then P.fail("TypeError") end
+    if type(prefix) ~= "string" then P.fail("TypeError", P.must_be("prefix","str",prefix)) end
+    if onerror ~= nil and onerror ~= N and not H.call(B.callable,onerror) then
+      P.fail("TypeError", "'"..P.type_name(onerror).."' object is not callable")
+    end
     local result,seen,visited = {},{},{}
     local function scan(dir,base)
       if type(dir) ~= "string" then return end
@@ -46,7 +48,9 @@ function M.init(P, G)
   G.walk_packages = fn({"path","prefix","onerror"},0,function(paths,prefix,err) return modules(paths,prefix,true,err) end)
   G.extend_path = fn({"path","name"},2,function(paths,name)
     if P.kind(paths) ~= "list" then return paths end
-    if type(name) ~= "string" or name:find("%z") then P.fail("TypeError") end
+    if type(name) ~= "string" or name:find("%z") then
+      P.fail("TypeError", type(name) ~= "string" and P.must_be("name","str",name) or "embedded null character")
+    end
     local result = H.array(paths)
     local parent,leaf = name:match("^(.+)%.([^.]+)$")
     local dirs = search()
@@ -61,7 +65,10 @@ function M.init(P, G)
     return P.list(result)
   end)
   G.get_data = fn({"package","resource"},2,function(name,file)
-    if type(name) ~= "string" or type(file) ~= "string" then P.fail("TypeError") end
+    if type(name) ~= "string" or type(file) ~= "string" then
+      P.fail("TypeError",
+        P.must_be(type(name) ~= "string" and "package" or "resource","str",type(name) ~= "string" and name or file))
+    end
     if file:find("%z") then P.fail("ValueError","embedded null byte") end
     local ok,mod = pcall(P.import_module,name,0)
     if not ok then
@@ -79,7 +86,9 @@ function M.init(P, G)
     return true
   end
   G.resolve_name = fn({"name"},1,function(name)
-    if type(name) ~= "string" then P.fail("TypeError") end
+    if type(name) ~= "string" then
+      P.fail("TypeError", "expected string or bytes-like object, got '"..P.type_name(name).."'")
+    end
     local left,right = name:match("^([^:]+):(.*)$")
     local text = left or name
     if not valid(text) or (right and right ~= "" and not valid(right)) then

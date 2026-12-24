@@ -1,0 +1,22 @@
+delete	true	cursors left	0	in a transaction	false	15	15
+	in the file	15	15
+delete	false	cursors left	0	in a transaction	false	15	15
+	in the file	15	15
+truncate	true	cursors left	0	in a transaction	false	15	15
+	in the file	15	15
+truncate	false	cursors left	0	in a transaction	false	15	15
+	in the file	15	15
+wal	true	cursors left	0	in a transaction	false	15	15
+	in the file	15	15
+wal	false	cursors left	0	in a transaction	false	15	15
+	in the file	15	15
+memory	true	cursors left	0	in a transaction	false	15	15
+memory	false	cursors left	0	in a transaction	false	15	15
+failed	cursors left	0	5	5
+	in the file	5	5
+failed	cursors left	0	5	5
+	in the file	5	5
+failed	cursors left	0	5	5
+	in the file	5	5
+dropped connections	10	10
+asked	true

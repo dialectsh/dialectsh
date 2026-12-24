@@ -3,7 +3,7 @@
 -- separate from traversal so each search sees the caller's current mapping.
 local M={}
 function M.tokens(P,path,namespaces)
-  if type(path)~="string" then P.fail("TypeError") end
+  if type(path)~="string" then P.fail("TypeError", P.must_be("path","str",path)) end
   local tokens,i,attribute={},1,false
   local function expand(name)
     if name:sub(1,1)=="{" then return name end
@@ -135,7 +135,7 @@ end
 function M.search(P,H,paths)
   return function(root,path,namespaces)
     path=P.payload(path)
-    if type(path)~="string" then P.fail("TypeError") end
+    if type(path)~="string" then P.fail("TypeError", P.must_be("path","str",path)) end
     if path:sub(1,1)=="/" then P.fail("SyntaxError","cannot use absolute path on element") end
     if path:sub(-1)=="/" then path=path.."*" end
     local cache=P.attr(paths,"_cache")

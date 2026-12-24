@@ -99,8 +99,14 @@ return function(P,G,H,member,find,meta,flags)
   end)
   flags.__bool__ = P.native_method(function(a) return P.truth(a[1].value) end)
   flags.__contains__ = P.native_method(function(a)
-    if not P.isinstance(a[2],a[1].cls) then P.fail("TypeError") end
-    if a[1].value==N or a[2].value==N then P.fail("TypeError") end
+    if not P.isinstance(a[2],a[1].cls) then
+      P.fail("TypeError",
+        "unsupported operand type(s) for 'in': "..P.repr(P.type_name(a[2])).." and "..P.repr(P.type_name(a[1])))
+    end
+    if a[1].value==N or a[2].value==N then
+      P.fail("TypeError",
+        "unsupported operand type(s) for &: '"..P.type_name(a[2].value).."' and '"..P.type_name(a[1].value).."'")
+    end
     return I.cmp(both(a[1].value,a[2].value),a[2].value)==0
   end)
   flags.__iter__ = P.native_method(function(a) return P.iter_object(P.list(components(a[1].cls,a[1].value))) end)

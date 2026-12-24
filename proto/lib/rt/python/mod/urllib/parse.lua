@@ -12,7 +12,7 @@ function M.init(P, G)
     return escapes[n]
   end
   G.clear_cache=P.native(function(a,k)
-    if #a+#k~=0 then P.fail("TypeError") end
+    if #a+#k~=0 then P.bad_call(a,k,0,0) end
     escapes={}
     return N
   end)
@@ -40,7 +40,9 @@ function M.init(P, G)
     return G._Quoter
   end)
   local function quote(s,safe,plus)
-    if type(s) ~= "string" or type(safe) ~= "string" then P.fail("TypeError") end
+    if type(s) ~= "string" or type(safe) ~= "string" then
+      P.fail("TypeError", type(s)~="string" and "quote_from_bytes() expected bytes" or P.must_be("safe","str",safe))
+    end
     return (s:gsub("[^a-zA-Z0-9._~-]",function(c)
       if plus and c == " " then return "+" end
       if c:byte() < 128 and safe:find(c,1,true) then return c end
@@ -65,7 +67,11 @@ function M.init(P, G)
         if errors==nil or errors==N then errors="strict" end
         s=H.method(s,"encode",encoding,errors).raw
       else
-        if o.encoding~=nil and o.encoding~=N or o.errors~=nil and o.errors~=N then P.fail("TypeError") end
+        if o.encoding~=nil and o.encoding~=N or o.errors~=nil and o.errors~=N then
+          P.fail("TypeError",
+            o.encoding~=nil and o.encoding~=N and "quote() doesn't support 'encoding' for bytes" or "quote() doesn't support 'errors' for bytes")
+        end
+        if not P.byte_kind(P.kind(s)) then P.fail("TypeError","quote_from_bytes() expected bytes") end
         s=P.buffer(s)
       end
       return quote(s,safe,plus)
@@ -75,7 +81,7 @@ function M.init(P, G)
   R.need("python/url_legacy")(P,G,H)
   G.urlencode = P.native(function(a,k)
     local o=H.bind(a,k,{"query","doseq","safe","encoding","errors","quote_via"})
-    if o.query==nil then P.fail("TypeError") end
+    if o.query==nil then P.missing_arguments(o, {"query"}, 1) end
     local safe=H.optional(o.safe,"")
     local doseq=P.truth(H.optional(o.doseq,false))
     local via=H.optional(o.quote_via,G.quote_plus)

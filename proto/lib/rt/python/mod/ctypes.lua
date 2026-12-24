@@ -5,7 +5,7 @@ function M.init(P,G)
   local H = R.need("python/stdlib")(P)
   local B,N,fail = P.builtins,P.none,P.fail
   local function check(a,k,n,m)
-    if #k>0 or #a<n or #a>(m or n) then fail("TypeError") end
+    if #k>0 or #a<n or #a>(m or n) then P.bad_call(a,k,n,m or n) end
   end
   local function property(read,write)
     return H.call(B.property,P.native(function(a) return read(a[1]) end),
@@ -23,7 +23,7 @@ function M.init(P,G)
       end,
       __newindex=function(t,key,v)
         if key~="raw" then rawset(t,key,v); return end
-        if #v~=n then fail("BufferError") end
+        if #v~=n then fail("BufferError", "byte string has the wrong length") end
         local raw = owner.raw
         owner.raw = raw:sub(1,i-1)..v..raw:sub(i+n)
       end
@@ -86,7 +86,9 @@ function M.init(P,G)
     obj.storage.raw = s:sub(1,at)..raw..s:sub(at+#raw+1)
   end
   local function set_string(obj,value,terminated)
-    if terminated and P.kind(P.payload(value))~="bytes" then fail("TypeError") end
+    if terminated and P.kind(P.payload(value))~="bytes" then
+      fail("TypeError", "bytes expected instead of "..P.type_name(value).." instance")
+    end
     local raw,size = P.buffer(value),obj.cls.bytes
     if #raw>size then fail("ValueError","byte string too long") end
     if terminated and #raw<size then raw=raw.."\0" end
@@ -126,7 +128,7 @@ function M.init(P,G)
   G.Array.constructor = P.native(function() fail("TypeError","abstract class") end)
   local function install(cls,code,count)
     cls.code,cls.count,cls.width = code,count,code=="c" and 1 or 4
-    if count>math.maxinteger//cls.width then fail("OverflowError") end
+    if count>math.maxinteger//cls.width then fail("OverflowError", "array too large") end
     cls.bytes = cls.width*count
     cls.constructor = P.native(function(a,k)
       if #a>count then fail(cls.arrays and "TypeError" or "IndexError","too many initializers") end
@@ -174,7 +176,7 @@ function M.init(P,G)
   end)
   G.create_string_buffer = P.native(function(a,k)
     local v = H.bind(a,k,{"init","size"})
-    if v.init==nil then fail("TypeError") end
+    if v.init==nil then P.missing_arguments(v, {"init"}, 1) end
     local data = P.kind(P.payload(v.init))=="bytes"
     local n = v.size
     if not data then n=v.init elseif n==nil or n==N then n=#P.buffer(v.init)+1 end

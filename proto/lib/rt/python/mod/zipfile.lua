@@ -162,7 +162,7 @@ function M.init(P, G)
     return append(a[1],dir and name.."/" or name,data,v.compress_type,v.compresslevel)
   end)
   ns.read=P.native_method(function(a)
-    if a[1].closed then P.fail("ValueError") end
+    if a[1].closed then P.fail("ValueError", "Attempt to use ZIP archive that was already closed") end
     local entries=a[1].entries
     for i=#entries,1,-1 do
       if entries[i].name==a[2] then return P.bytes(entries[i].data) end
@@ -171,7 +171,7 @@ function M.init(P, G)
   end)
   ns.extractall=P.native_method(function(a,k)
     local v=H.bind(a,k,{"self","path"})
-    if a[1].closed then P.fail("ValueError") end
+    if a[1].closed then P.fail("ValueError", "Attempt to use ZIP archive that was already closed") end
     return A.extract(a[1].entries,v.path or ".")
   end)
   G.is_zipfile=P.native(function(a,k)

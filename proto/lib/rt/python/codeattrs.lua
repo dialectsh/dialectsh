@@ -45,7 +45,9 @@ local function replace(P, code)
         result.info.constants, result.info.const_tuple = constants.data, value
         R.need("python/constant_body")(P, result)
       elseif name == "co_name" or name == "co_qualname" or name == "co_filename" then
-        if type(P.payload(value)) ~= "string" then P.fail("TypeError") end
+        if type(P.payload(value)) ~= "string" then
+          P.fail("TypeError", P.must_be("replace() argument '" .. name .. "'", "str", value))
+        end
         result[name:sub(4)] = P.payload(value)
       else
         P.fail("TypeError", "unsupported code field: " .. name)

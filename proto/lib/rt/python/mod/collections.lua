@@ -87,7 +87,9 @@ function M.init(P, G)
       local left,right = a[1],a[2]
       if name == "__ror__" then left,right = right,left end
       local result = H.call(a[1].cls,P.attr(a[1],"default_factory"),left)
-      if P.kind(P.payload(result)) ~= "dict" then P.fail("SystemError") end
+      if P.kind(P.payload(result)) ~= "dict" then
+        P.fail("SystemError", "defaultdict.__ror__() did not make a dict")
+      end
       P.update(P.payload(result),P.payload(right))
       return result
     end)
@@ -140,7 +142,7 @@ function M.init(P, G)
   local function change(op)
     return nativeMethod(function(a,kw)
       local d,src = a[1],a[2]
-      if #a<1 or #a>2 or not P.isinstance(d,G.Counter) then P.fail("TypeError") end
+      if #a<1 or #a>2 or not P.isinstance(d,G.Counter) then P.bad_method_call(op,"Counter",a,kw,1,2) end
       local function add(k,v)
         if op=="Add" and not P.has(d.storage,k) then P.set(d,k,v)
         else P.set(d,k,P.bin(op,P.get(d,k),v)) end

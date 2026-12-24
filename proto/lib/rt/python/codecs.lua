@@ -96,7 +96,7 @@ function M.new(P)
     local obj = value
     value = P.payload(value)
     if type(value) ~= "string" then
-      if not method then fail("TypeError") end
+      if not method then fail("TypeError", P.must_be("argument", "str", obj)) end
       local actual = obj == P.none and "None" or P.typeof(obj).name
       fail("TypeError", method .. "() argument '" .. argument .. "' must be str, not " .. actual)
     end

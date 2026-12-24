@@ -115,7 +115,7 @@ return function(P,G,H,parse,fail)
   ns.feed=m(function(a,k)
     local o=H.bind(a,k,{"self","data"})
     local x=a[1]
-    if o.data==nil then P.fail("TypeError") end
+    if o.data==nil then P.missing_arguments(o, {"data"}, 1) end
     if x.closed then P.fail("ValueError","feed() called after end of stream") end
     local s=type(o.data)=="string" and o.data or P.buffer(o.data)
     x.pending=x.pending..s

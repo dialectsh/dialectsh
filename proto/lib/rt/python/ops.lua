@@ -131,14 +131,17 @@ function M.install(P)
       if not I.negative(b) then return I.pow(a, b) end
     end
     if op == "LShift" or op == "RShift" or op == "BitAnd" or op == "BitOr" or op == "BitXor" then
-      fail("TypeError")
+      fail("TypeError", "unsupported operand type(s) for " .. symbol[op] .. ": '" .. P.type_name(a) .. "' and '" .. P.type_name(b) .. "'")
     end
     a, b = I.float(a), I.float(b)
     if op == "Add" then return a + b end
     if op == "Sub" then return a - b end
     if op == "Mult" then return a * b end
     if op == "Div" or op == "FloorDiv" or op == "Mod" then
-      if b == 0 then fail("ZeroDivisionError", "division by zero") end
+      if b == 0 then
+        local what = op == "Mod" and "float modulo" or op == "FloorDiv" and "float floor division" or "float division"
+        fail("ZeroDivisionError", what .. " by zero")
+      end
       if op == "Div" then return a / b end
       local quotient, remainder = floating_divmod(a, b)
       if op == "FloorDiv" then return quotient end
@@ -151,7 +154,9 @@ function M.install(P)
         return P.bin("Pow", P.complex(a, 0.0), b)
       end
       local result = a ^ b
-      if math.abs(result) == math.huge then fail("OverflowError") end
+      if math.abs(result) == math.huge then
+        P.raise(P.make_exception(P.builtins.OverflowError, {34, "Numerical result out of range"}))
+      end
       return result
     end
     unsupported("numeric operator " .. op)
@@ -184,7 +189,10 @@ function M.install(P)
     local result = dispatch(a, b, "__divmod__", "__rdivmod__", false)
     if result ~= P.notimpl then return result end
     local x, y = number(a), number(b)
-    if x == nil or y == nil then fail("TypeError") end
+    if x == nil or y == nil then
+      fail("TypeError",
+        "unsupported operand type(s) for divmod(): '" .. P.type_name(a) .. "' and '" .. P.type_name(b) .. "'")
+    end
     if I.isint(x) and I.isint(y) then return P.tuple({I.divmod(x, y)}) end
     x, y = I.float(x), I.float(y)
     if y == 0 then fail("ZeroDivisionError", "float divmod()") end
@@ -197,7 +205,26 @@ function M.install(P)
     return type(a) == "number" and type(b) == "number" and op ~= "MatMult"
   end
 
-  function P.bin(op, a, b)
+  local function unsupported_operands(op, a, b, assigning)
+    local left, right = P.type_name(a), P.type_name(b)
+    if op == "Add" and sequence(kind(P.payload(a))) then
+      local raw = P.typeof(P.payload(a)).name
+      if P.byte_kind(raw) then fail("TypeError", "can't concat " .. right .. " to " .. left) end
+      fail("TypeError", "can only concatenate " .. raw .. ' (not "' .. right .. '") to ' .. raw)
+    end
+    local sign = symbol[op] .. (assigning and "=" or "")
+    if sign == "**" then sign = "** or pow()" end
+    fail("TypeError", "unsupported operand type(s) for " .. sign .. ": '" .. left .. "' and '" .. right .. "'")
+  end
+
+  local function repeat_count(value)
+    if not I.isint(P.payload(value)) and type(value) ~= "boolean" and not P.special_raw(value, "__index__") then
+      fail("TypeError", "can't multiply sequence by non-int of type '" .. P.type_name(value) .. "'")
+    end
+    return P.index(value)
+  end
+
+  function P.bin(op, a, b, assigning)
     if exact_pair(op, a, b) then return numeric(op, a, b) end
     if op == "Mod" then
       local ak = kind(a)
@@ -214,7 +241,7 @@ function M.install(P)
     local method = suffix[op]
     local result = dispatch(a, b, "__" .. method .. "__", "__r" .. method .. "__", false)
     if result ~= P.notimpl then return result end
-    if op == "MatMult" then fail("TypeError", "unsupported operands for @") end
+    if op == "MatMult" then unsupported_operands(op, a, b, assigning) end
     local ak, bk = kind(a), kind(b)
     local x, y = number(a), number(b)
     if x ~= nil and y ~= nil then
@@ -242,7 +269,10 @@ function M.install(P)
         return P[ak](a.raw .. P.buffer(b, "TypeError"))
       end
     end
-    if op == "BitOr" then return P.make_union(a, b) end
+    if op == "BitOr" then
+      local union = P.make_union(a, b)
+      if union ~= P.notimpl then return union end
+    end
     if op == "Add" and ak == bk and sequence(ak) then
       if ak == "string" then return a .. b end
       local out = {}
@@ -253,15 +283,14 @@ function M.install(P)
     if op == "Mult" then
       if builtin_repeat(a, "__mul__") then
         local raw = P.payload(a)
-        return repeat_sequence(raw, P.index(b), kind(raw))
+        return repeat_sequence(raw, repeat_count(b), kind(raw))
       end
       if builtin_repeat(b, "__rmul__") then
         local raw = P.payload(b)
-        return repeat_sequence(raw, P.index(a), kind(raw))
+        return repeat_sequence(raw, repeat_count(a), kind(raw))
       end
     end
-    fail("TypeError", "unsupported operand type(s) for " .. symbol[op] ..
-      ": '" .. P.typeof(a).name .. "' and '" .. P.typeof(b).name .. "'")
+    unsupported_operands(op, a, b, assigning)
   end
 
   function P.inplace(op, a, b)
@@ -282,7 +311,7 @@ function M.install(P)
       if result ~= P.notimpl then return result end
       if kind(a) == "bytearray" then
         if op == "Mult" then
-          local count = P.index(b)
+          local count = repeat_count(b)
           if count ~= 1 and #a.raw > 0 then P.require_resizable(a) end
           a.raw = repeat_sequence(a, count, "bytearray").raw
         else
@@ -295,7 +324,7 @@ function M.install(P)
         return a
       end
       if op == "Mult" then
-        local count = P.index(b)
+        local count = repeat_count(b)
         if count <= 0 then
           a.data, a.n = {}, 0
         elseif count > 1 and a.n > 0 then
@@ -319,7 +348,7 @@ function M.install(P)
       end
       return a
     end
-    return P.bin(op, a, b)
+    return P.bin(op, a, b, true)
   end
 
   local unary = {USub="__neg__", UAdd="__pos__", Invert="__invert__"}
@@ -379,7 +408,7 @@ function M.install(P)
     local value = number(a)
     if value == nil or (op == "Invert" and not I.isint(value)) then
       local symbol = ({USub="-", UAdd="+", Invert="~"})[op]
-      fail("TypeError", "bad operand type for unary "..symbol..": "..P.repr(P.typeof(a).name))
+      fail("TypeError", "bad operand type for unary "..symbol..": "..P.repr(P.type_name(a)))
     end
     if op == "USub" then
       if I.isint(value) then return I.neg(value) end
@@ -481,7 +510,7 @@ function M.install(P)
       end
     end
     fail("TypeError", "'" .. methods[3] .. "' not supported between instances of '"
-      .. P.typeof(a).name .. "' and '" .. P.typeof(b).name .. "'")
+      .. P.type_name(a) .. "' and '" .. P.type_name(b) .. "'")
   end
 end
 

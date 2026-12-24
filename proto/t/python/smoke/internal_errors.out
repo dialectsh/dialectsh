@@ -1,0 +1,44 @@
+index
+finally SystemError True
+finally still running
+ended
+library
+finally SystemError True
+finally still running
+ended
+inside C
+finally SystemError True
+finally still running
+ended
+refusal
+finally stopped by exit
+refusal
+finally stopped by exit
+refusal
+finally stopped by exit
+refusal
+finally stopped by exit
+refusal
+finally stopped by exit
+refusal
+finally stopped by exit
+refusal
+finally stopped by exit
+refusal
+finally stopped by exit
+host
+finally stopped by exit
+host
+finally stopped by exit
+['SystemError']
+SystemError
+thread SystemError
+2 1
+generator
+exit SystemError SystemError
+callback SystemError
+callback SystemError
+user-defined function raised exception
+callback SystemError
+not authorized
+ended

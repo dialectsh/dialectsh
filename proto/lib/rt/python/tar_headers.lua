@@ -28,14 +28,16 @@ return function(P,G,H,info,POSIX_MAGIC,GNU_MAGIC,BLOCK_SIZE,CHECKSUM_SPACES)
   end
   G.itn=P.native(function(a,k)
     local v=H.bind(a,k,{"n","digits","format"},{})
-    if v.n==nil then P.fail("TypeError") end
+    if v.n==nil then P.missing_arguments(v, {"n"}, 1) end
     local len=P.index(H.optional(v.digits,8))
-    if math.type(len)~="integer" then P.fail("OverflowError") end
+    if math.type(len)~="integer" then
+      P.fail("OverflowError", "cannot fit 'int' into an index-sized integer")
+    end
     return P.bytes(numberField(v.n,len,v.format))
   end)
   G.nti=P.native(function(a,k)
     local v=H.bind(a,k,{"s"},{})
-    if v.s==nil then P.fail("TypeError") end
+    if v.s==nil then P.missing_arguments(v, {"s"}, 1) end
     local raw=P.buffer(v.s)
     local first=raw:byte()
     if first==128 or first==255 then
@@ -84,7 +86,9 @@ return function(P,G,H,info,POSIX_MAGIC,GNU_MAGIC,BLOCK_SIZE,CHECKSUM_SPACES)
     return header(name,attrs,#raw,false,tag~="L" and tag~="K" and PAX_FORMAT or GNU_FORMAT)..raw..string.rep("\0",(-#raw)%BLOCK_SIZE)
   end
   local function record(records,k,v)
-    if type(k)~="string" or type(v)~="string" then P.fail("TypeError") end
+    if type(k)~="string" or type(v)~="string" then
+      P.fail("TypeError", P.must_be("a pax header's key and value","str",type(k)~="string" and k or v))
+    end
     records[#records+1]={k,v}
   end
   -- Values that hold escaped bytes make the whole header binary, in the archive's encoding, as in CPython.
@@ -111,14 +115,14 @@ return function(P,G,H,info,POSIX_MAGIC,GNU_MAGIC,BLOCK_SIZE,CHECKSUM_SPACES)
   end
   info.create_pax_global_header=P.native(function(a,k)
     local v=H.bind(a,k,{"pax_headers"})
-    if not v.pax_headers then P.fail("TypeError") end
+    if not v.pax_headers then P.missing_arguments(v, {"pax_headers"}, 1) end
     return P.bytes(global(v.pax_headers))
   end)
   local function encode(name,attrs,size,dir,format,encoding,errors)
     for _,key in ipairs({"name","mode","uid","gid","mtime","uname","gname","linkname","size"}) do
       if attrs[key]==P.none then P.fail("ValueError",key.." may not be None") end
     end
-    if type(name)~="string" then P.fail("TypeError") end
+    if type(name)~="string" then P.fail("TypeError", P.must_be("name","str",name)) end
     local st={}
     for k,v in pairs(attrs) do st[k]=v end
     local prefix=""
@@ -128,7 +132,7 @@ return function(P,G,H,info,POSIX_MAGIC,GNU_MAGIC,BLOCK_SIZE,CHECKSUM_SPACES)
       for _,k in ipairs(H.array(pax)) do record(records,k,P.get(pax,k)) end
     end
     local function stringfield(key,s,n)
-      if type(s)~="string" then P.fail("TypeError") end
+      if type(s)~="string" then P.fail("TypeError", P.must_be(key,"str",s)) end
       if format~=PAX_FORMAT then s=P.codec.encode(s,encoding or "utf-8",errors or "surrogateescape") end
       if format==PAX_FORMAT and (#s>n or s:find("[\128-\255]")) then
         if P.lookup(pax,key)==nil then record(records,key,s) end
@@ -164,7 +168,7 @@ return function(P,G,H,info,POSIX_MAGIC,GNU_MAGIC,BLOCK_SIZE,CHECKSUM_SPACES)
   end
   local fn=R.need("python/nativeargs")(P)
   G.stn=fn({"s","length","encoding","errors"},4,function(s,length,encoding,errors)
-    if type(s)~="string" then P.fail("TypeError") end
+    if type(s)~="string" then P.fail("TypeError", P.must_be("argument","str",s)) end
     local n=P.index(length)
     local data=P.codec.encode(s,encoding,errors)
     if n<0 then return P.bytes(data:sub(1,n-1)) end
@@ -176,7 +180,10 @@ return function(P,G,H,info,POSIX_MAGIC,GNU_MAGIC,BLOCK_SIZE,CHECKSUM_SPACES)
   end)
   info.create_pax_header=P.native_method(function(a,k)
     local args=H.bind(a,k,{"self","info","encoding"})
-    if not args.info or type(args.encoding)~="string" then P.fail("TypeError") end
+    if not args.info or type(args.encoding)~="string" then
+      P.fail("TypeError",
+        not args.info and "create_pax_header() needs info" or P.must_be("encoding","str",args.encoding))
+    end
     local attrs={pax_headers=args.self.attrs.pax_headers}
     for key in P.iter(args.info) do attrs[key]=P.get(args.info,key) end
     local raw,stored=encode(attrs.name,attrs,attrs.size,P.buffer(attrs.type)=="5",PAX_FORMAT,args.encoding)

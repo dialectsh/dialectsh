@@ -5,7 +5,9 @@ function M.init(P, G)
   local nativeMethod=P.native_method
   G.ParserBase=P.class("ParserBase",{},{
     __init__=nativeMethod(function(a)
-      if P.typeof(a[1])==G.ParserBase then P.fail("RuntimeError") end
+      if P.typeof(a[1])==G.ParserBase then
+        P.fail("RuntimeError", "_markupbase.ParserBase must be subclassed")
+      end
       return P.none
     end),
     reset=nativeMethod(function(a)

@@ -211,9 +211,13 @@ int mkpathat(int atfd, char *dir, mode_t lastmode, int flags)
     if (mkdirat(atfd, dir, mode)) {
       if (!(flags&MKPATHAT_MAKE) || errno != EEXIST) return 1;
       // dialectsh: a component in the way that is no directory is the error,
-      // named as far as it goes (the path is left cut there), as coreutils
-      if (save && (fstatat(atfd, dir, &buf, 0) || !S_ISDIR(buf.st_mode))) {
-        if (!errno || errno == EEXIST) errno = ENOTDIR;
+      // named as far as it goes (the path is left cut there), as coreutils;
+      // so is a link that leads nowhere, also as the last one
+      if (fstatat(atfd, dir, &buf, 0)) {
+        errno = EEXIST;
+        return 1;
+      } else if (!S_ISDIR(buf.st_mode)) {
+        errno = save ? ENOTDIR : EEXIST;
         return 1;
       }
     } else {

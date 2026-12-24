@@ -139,9 +139,14 @@ function M.init(P, G)
     end
     return table.concat(out)
   end)
-  G.dedent = P.native(function(a)
+  G.dedent = P.native(function(a,k)
+    local text = P.payload(P.bind_slots(a,k,1,{text=1})[1])
+    if text==nil then P.missing_arguments({}, {"text"}, 1) end
+    if type(text)~="string" then
+      P.fail("TypeError","expected string or bytes-like object, got '"..P.type_name(text).."'")
+    end
     local lines,margin = {},nil
-    for line in (a[1].."\n"):gmatch("(.-)\n") do
+    for line in (text.."\n"):gmatch("(.-)\n") do
       local leading = line:match("^[ \t]*")
       if leading == line then line = ""
       else

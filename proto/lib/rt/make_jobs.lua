@@ -15,7 +15,11 @@ local function tokens(reader, writer, auth)
   local function release()
     vp.write(writer, table.remove(borrowed))
   end
-  return {acquire = acquire, release = release, auth = auth, writer = writer}
+  -- what a make that a signal ends still holds goes back to the makes beside it
+  local function giveback()
+    while borrowed[1] do release() end
+  end
+  return {acquire = acquire, release = release, giveback = giveback, auth = auth, reader = reader, writer = writer}
 end
 
 local function fifo(S, path)
@@ -50,9 +54,8 @@ function M.show(pair)
   vp.adopt(pair[2])
 end
 
-local function hide(pair)
-  vp.hide(pair[1])
-  vp.hide(pair[2])
+local function hide(pair) -- false: no memory to keep them from other strands
+  return vp.hide(pair[1]) and vp.hide(pair[2])
 end
 
 local function inherited(S, auth, warn)
@@ -67,7 +70,11 @@ local function inherited(S, auth, warn)
   if not vp.pipepair or not r or r > 2147483647 or w > 2147483647 or not vp.pipepair(r, w) then return end
   local gate = pipe(S, r, w)
   if gate then
-    hide(gate.pair)
+    if not hide(gate.pair) then
+      M.show(gate.pair)
+      vp.close(gate.reader)
+      return
+    end
     gate.pair.inherited = true
   end
   return gate
@@ -79,8 +86,9 @@ function M.call(opt, recursive, fn, cmd)
   if not gate or not recursive then return fn(cmd) end
   M.show(gate)
   local ok, a, b = pcall(fn, cmd)
-  hide(gate)
+  local hidden = hide(gate)
   if not ok then error(a, 0) end
+  if not hidden then error("jobserver: not enough memory", 0) end
   return a, b
 end
 

@@ -103,7 +103,8 @@ A nested `sh -c` without a command string returns 2. In `DESTDIR=stage/ exec mak
 If `exec` cannot find a command, the shell runs
 its exit trap before exiting with status 127. For command lookup, `command -v -- name` ends option
 processing at `--` and `command -p -v name` searches the default path. A missing name gives
-status 1 with `command -v` or `command -V`. Running a command with
+status 127 with `command -v`, as in dash and BusyBox ash (bash gives 1), and status 1 with `command -V`. Test for a
+nonzero status in a portable script. Running a command with
 `command -p` uses that path for lookup and preserves the caller's `PATH` in the environment.
 When looking for an external command, sh skips directories and non-executable files
 and tries later entries in `PATH`. If it finds only such candidates, execution returns 126.

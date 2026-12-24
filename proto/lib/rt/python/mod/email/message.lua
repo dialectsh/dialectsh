@@ -54,7 +54,9 @@ function M.init(P, G)
   ns.__contains__=nativeMethod(function(a) return #matches(a[1],a[2])>0 end)
   ns.__len__=nativeMethod(function(a) return #P.attr(a[1],"_headers").data end)
   ns.__setitem__=nativeMethod(function(a)
-    if type(a[2])~="string" then P.fail("TypeError") end
+    if type(a[2])~="string" then
+      P.fail("TypeError", "'"..P.type_name(a[2]).."' object has no attribute 'lower'")
+    end
     if P.isinstance(P.attr(a[1],"policy"),P.attr(policy,"EmailPolicy")) and P.show(a[3]):find("[\r\n]") then
       P.fail("ValueError","Header values may not contain linefeed or carriage return characters")
     end
@@ -98,14 +100,16 @@ function M.init(P, G)
     return (s:match("^%s*([^%s;/]+/[^%s;]+)") or "text/plain"):lower()
   end)
   local function parameter(name,value,quote)
-    if type(name)~="string" then P.fail("TypeError") end
+    if type(name)~="string" then P.fail("TypeError", P.must_be("the name of a parameter","str",name)) end
     if value==N or value=="" then return name end
     local charset,language
     if P.kind(value)=="tuple" then
-      if value.n~=3 then P.fail("ValueError") end
+      if value.n~=3 then
+        P.fail("ValueError", "a parameter must be a triple of character set, language and value")
+      end
       charset,language,value=table.unpack(value.data)
     end
-    if type(value)~="string" then P.fail("TypeError") end
+    if type(value)~="string" then P.fail("TypeError", P.must_be("the value of a parameter","str",value)) end
     if charset or value:find("[\128-\255]") then
       if charset==nil or charset==N then charset="utf-8" end
       if language==nil or language==N then language="" end
@@ -118,7 +122,10 @@ function M.init(P, G)
     return name.."="..value
   end
   ns.add_header=nativeMethod(function(a,k)
-    if #a~=3 or type(a[2])~="string" then P.fail("TypeError") end
+    if #a~=3 or type(a[2])~="string" then
+      P.fail("TypeError",
+        #a~=3 and "add_header() takes 3 positional arguments but "..#a.." were given" or P.must_be("the name of a header","str",a[2]))
+    end
     local parts={}
     if a[3]~=N then parts[1]=P.show(a[3]) end
     for _,pair in ipairs(k) do
@@ -150,7 +157,10 @@ function M.init(P, G)
   ns.set_param=nativeMethod(function(a,k)
     local o=H.bind(a,k,{"self","param","value","header","requote","charset","language","replace"})
     local header=H.optional(o.header,"Content-Type")
-    if type(header)~="string" or type(o.param)~="string" then P.fail("TypeError") end
+    if type(header)~="string" or type(o.param)~="string" then
+      P.fail("TypeError",
+        P.must_be(type(header)~="string" and "header" or "param","str",type(header)~="string" and header or o.param))
+    end
     local value=H.optional(o.value,N)
     if o.charset~=nil and o.charset~=N then value=P.tuple({o.charset,H.optional(o.language,""),value}) end
     local item=parameter(o.param,value,H.enabled(o.requote))
@@ -201,7 +211,9 @@ function M.init(P, G)
   ns.attach=nativeMethod(function(a)
     local x=a[1]
     if P.attr(x,"_payload")==N then P.setattr(x,"_payload",P.list({})) end
-    if P.kind(P.attr(x,"_payload"))~="list" then P.fail("TypeError") end
+    if P.kind(P.attr(x,"_payload"))~="list" then
+      P.fail("TypeError", "Attach is not valid on a message with a non-multipart payload")
+    end
     H.method(P.attr(x,"_payload"),"append",a[2])
     return N
   end)
@@ -218,7 +230,7 @@ function M.init(P, G)
     if P.kind(P.attr(x,"_payload"))=="list" then
       if decode then return N end
       if i~=N then return P.get(P.attr(x,"_payload"),i) end
-    elseif i~=N then P.fail("TypeError")
+    elseif i~=N then P.fail("TypeError", "Expected list, got "..P.repr(P.typeof(P.attr(x,"_payload"))))
     elseif decode and P.attr(x,"_payload")~=N then
       local text=P.attr(x,"_payload")
       local bytes=type(text)=="string" and payloadBytes(text) or P.buffer(text)
@@ -243,7 +255,7 @@ function M.init(P, G)
   ns.set_content=nativeMethod(function(a,k)
     local x,s=a[1],a[2]
     local charset=H.options(k).charset or "utf-8"
-    if type(s)~="string" then P.fail("TypeError") end
+    if type(s)~="string" then P.fail("KeyError", P.type_name(s)) end
     s=s:gsub("\r\n","\n"):gsub("\r","\n")
     if s:sub(-1)~="\n" then s=s.."\n" end
     s=P.codec.encode(s,charset,"strict")
@@ -255,7 +267,7 @@ function M.init(P, G)
     return N
   end)
   ns.set_unixfrom=nativeMethod(function(a)
-    if #a~=2 then P.fail("TypeError") end
+    if #a~=2 then P.bad_call(a, nil, 2, 2) end
     P.setattr(a[1],"_unixfrom",a[2])
     return N
   end)

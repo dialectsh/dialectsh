@@ -1,68 +1,13 @@
 // SPDX-License-Identifier: MIT
 // vp_wire.c - how core/vp.c's strands pass plain Lua data as bytes when unshare is refused and a strand is a child
 // process of our own binary: the byte form (vp_bval writes it, vp_rval reads it back, same record rules as the deep
-// copy of core/vp_xcopy.c), the anonymous files it crosses in (vp_bfile, vp_rfile), and the window in which our own
-// writes to them are not under the script's file size limit (vp_fszon, vp_fszoff). A move out of core/vp.c. MIT
-#include <errno.h>
-#include <fcntl.h>
-#include <limits.h>
-#include <pthread.h>
-#include <signal.h>
+// copy of core/vp_xcopy.c). The anonymous files it crosses in: core/vp_memfd.c. A move out of core/vp.c. MIT
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
-#include <sys/mman.h>
-#include <sys/resource.h>
-#include <sys/stat.h>
 #include "lua.h"
 #include "lauxlib.h"
 #include "vp_int.h"
-// our own memfds (the strand table, the policy copy, a strand's state for its process) are not the user's
-// files: a file size limit the shell was started under must not kill it over them. Around such a write SIGXFSZ is
-// ignored and the soft limit raised as far as the hard one goes; past the hard one the write fails (EFBIG) and the
-// caller copes The limit and the signal's action are the process's: strands that do this at once share one window
-// (counted under fszmu), the first saves what was there and the last puts it back, so that no strand restores another's
-// raised limit
-static pthread_mutex_t fszmu = PTHREAD_MUTEX_INITIALIZER;
-static int fszn, fszraised, fszsaved;
-static struct sigaction fszsa;
-static struct rlimit fszrl;
-void vp_fszon(Fsz *g) {
-  int e = errno;
-  pthread_mutex_lock(&fszmu);
-  g->on = 1;
-  if (!fszn++) {
-    fszsaved = fszraised = 0;
-    if (!getrlimit(RLIMIT_FSIZE, &fszrl) && fszrl.rlim_cur != RLIM_INFINITY) {
-      fszsaved = 1;
-      struct sigaction ig = {0};
-      ig.sa_handler = SIG_IGN;
-      sigaction(SIGXFSZ, &ig, &fszsa);
-      if (fszrl.rlim_cur != fszrl.rlim_max) {
-        struct rlimit r = {fszrl.rlim_max, fszrl.rlim_max};
-        fszraised = !setrlimit(RLIMIT_FSIZE, &r);
-      }
-    }
-  }
-  pthread_mutex_unlock(&fszmu);
-  errno = e;
-}
-void vp_fszoff(Fsz *g) {
-  if (!g->on)
-    return;
-  g->on = 0;
-  int e = errno;
-  pthread_mutex_lock(&fszmu);
-  if (!--fszn && fszsaved) {
-    if (fszraised)
-      setrlimit(RLIMIT_FSIZE, &fszrl);
-    sigaction(SIGXFSZ, &fszsa, 0);
-    fszsaved = fszraised = 0;
-  }
-  pthread_mutex_unlock(&fszmu);
-  errno = e;
-}
 void vp_bput(Buf *b, const void *s, size_t n) {
   if (!n || b->bad)
     return;
@@ -70,7 +15,7 @@ void vp_bput(Buf *b, const void *s, size_t n) {
     size_t c = (b->n + n) * 2 + 256;
     char *q = realloc(b->p, c);
     if (!q) {
-      b->bad = 1;
+      b->bad = BUF_NOMEM;
       return;
     }
     b->p = q;
@@ -134,11 +79,18 @@ static int pmput(Pm *m, const void *p, int v) {
 }
 static _Thread_local Pm *bseen;
 static _Thread_local int bnext;
+static void refuse(Buf *b, int why) {
+  if (!b->bad)
+    b->bad = why;
+}
 static void bvalr(Buf *b, lua_State *L, int i, int d) {
   i = lua_absindex(L, i);
   char t = (char)lua_type(L, i);
-  if (d >= 60 || !lua_checkstack(L, 6)) {
-    b->bad = 1;
+  if (d >= 60) {
+    refuse(b, BUF_NOCROSS);
+    t = LUA_TNIL;
+  } else if (!lua_checkstack(L, 6)) {
+    refuse(b, BUF_NOMEM);
     t = LUA_TNIL;
   }
   switch (t) {
@@ -176,7 +128,7 @@ static void bvalr(Buf *b, lua_State *L, int i, int d) {
       t = 104;
       vp_bput(b, &t, 1);
     } else {
-      b->bad = 1;
+      refuse(b, BUF_NOCROSS);
       t = LUA_TNIL;
       vp_bput(b, &t, 1);
     }
@@ -198,13 +150,13 @@ static void bvalr(Buf *b, lua_State *L, int i, int d) {
       }
       int xt = vp_xtof(L, i);
       if (xt == 2) {
-        b->bad = 1;
+        refuse(b, BUF_NOCROSS);
         t = LUA_TNIL;
         vp_bput(b, &t, 1);
         break;
       }
       if (pmput(bseen, p, ++bnext))
-        b->bad = 1;
+        refuse(b, BUF_NOMEM);
       // a registered type (105): its name, then the table as any other
       if (xt == 1) {
         size_t n;
@@ -226,7 +178,7 @@ static void bvalr(Buf *b, lua_State *L, int i, int d) {
     vp_bput(b, &t, 1);
     break;
   default:
-    b->bad = 1;
+    refuse(b, BUF_NOCROSS);
     t = LUA_TNIL;
     vp_bput(b, &t, 1);
   }
@@ -278,6 +230,9 @@ static int rvalr(Rd *r, lua_State *L) {
   switch (*t) {
   case 101:
     return 0;
+  case LUA_TNIL:
+    lua_pushnil(L);
+    break;
   case LUA_TBOOLEAN:
     q = vp_rget(r, 1);
     lua_pushboolean(L, q && *(const char *)q);
@@ -376,134 +331,28 @@ static int rvalr(Rd *r, lua_State *L) {
         lua_rawset(L, -3);
     }
     break;
-  default:
+  default: // no byte of ours
+    r->bad = 1;
     lua_pushnil(L);
   }
   return 1;
 }
 // L must be in a protected call (xsafe): a failed allocation raises there
-int vp_rval(Rd *r, lua_State *L) {
+void vp_rval(Rd *r, lua_State *L) {
   int o = rseen, on = rnext;
   if (!lua_checkstack(L, 8)) {
     r->bad = 1;
     lua_pushnil(L);
-    return 1;
+    return;
   }
   lua_newtable(L);
   rseen = lua_gettop(L);
   rnext = 0;
-  int k = rvalr(r, L);
+  if (!rvalr(r, L)) { // the end of a table, and no table
+    r->bad = 1;
+    lua_pushnil(L);
+  }
   lua_remove(L, rseen);
   rseen = o;
   rnext = on;
-  return k;
-}
-// past a file size limit (vp_bfile): a pipe made big enough holds it, its writer closed (the reader takes it to EOF)
-static int bpipe(const Buf *b) {
-  int p[2];
-  if (pipe2(p, O_CLOEXEC))
-    return -1;
-  if (fcntl(p[1], F_SETPIPE_SZ, (int)(b->n < 4096 ? 4096 : b->n > INT_MAX / 2 ? INT_MAX / 2 : b->n)) < (long)b->n) {
-    close(p[0]);
-    close(p[1]);
-    errno = EFBIG;
-    return -1;
-  }
-  size_t o = 0;
-  while (o < b->n) {
-    ssize_t k = write(p[1], b->p + o, b->n - o);
-    if (k < 0 && errno == EINTR)
-      continue;
-    if (k <= 0) {
-      close(p[0]);
-      close(p[1]);
-      errno = EFBIG;
-      return -1;
-    }
-    o += k;
-  }
-  close(p[1]);
-  int h = vp_dupfd(p[0]);
-  close(p[0]);
-  return h;
-}
-int vp_bfile(const Buf *b) {
-  int fd = memfd_create("dsh", MFD_CLOEXEC);
-  if (fd < 0)
-    return -1;
-  int h = vp_dupfd(fd);
-  close(fd);
-  if (h < 0)
-    return -1;
-  size_t o = 0;
-  Fsz g = {0};
-  struct rlimit rl; /* the window only when the text is past the soft limit */
-  if (!getrlimit(RLIMIT_FSIZE, &rl) && rl.rlim_cur != RLIM_INFINITY && b->n > rl.rlim_cur)
-    vp_fszon(&g);
-  while (o < b->n) {
-    ssize_t k = write(h, b->p + o, b->n - o);
-    if (k < 0 && errno == EINTR)
-      continue;
-    if (k <= 0) {
-      vp_fszoff(&g);
-      if (!k)
-        errno = EFBIG;
-      close(h);
-      return k < 0 && errno == EFBIG ? bpipe(b) : -1;
-    }
-    o += k;
-  }
-  vp_fszoff(&g);
-  lseek(h, 0, SEEK_SET);
-  return h;
-}
-char *vp_rfile(int fd, size_t *n) {
-  struct stat s;
-  if (fstat(fd, &s))
-    return 0;
-  if (S_ISFIFO(s.st_mode)) {
-    size_t c = 65536, o = 0;
-    char *p = malloc(c + 1);
-    while (p) {
-      if (o == c) {
-        char *q = realloc(p, 2 * c + 1);
-        if (!q) {
-          free(p);
-          return 0;
-        }
-        p = q;
-        c *= 2;
-      }
-      ssize_t k = read(fd, p + o, c - o);
-      if (k < 0 && errno == EINTR)
-        continue;
-      if (k < 0) {
-        free(p);
-        return 0;
-      }
-      if (!k)
-        break;
-      o += k;
-    }
-    if (p)
-      *n = o;
-    return p;
-  } /* (bpipe) */
-  char *p = malloc(s.st_size + 1);
-  size_t o = 0;
-  while (p && o < (size_t)s.st_size) {
-    ssize_t k = pread(fd, p + o, s.st_size - o, o);
-    if (k < 0 && errno == EINTR)
-      continue;
-    if (k < 0) {
-      free(p);
-      return 0;
-    }
-    if (!k)
-      break;
-    o += k;
-  }
-  if (p)
-    *n = o;
-  return p;
 }

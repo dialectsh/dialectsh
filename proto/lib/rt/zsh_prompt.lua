@@ -1,6 +1,8 @@
 -- SPDX-License-Identifier: MIT
 -- Script prompt escapes shared by print -P and parameter expansion.
 local J = R.need("zsh_opts")
+-- (J.Z has what lib/rt/zsh.lua adds to it: in a new strand the trace of its first command is what asks for this file)
+R.need("zsh")
 -- The directory hook can trigger another prompt through tracing.
 local function lookup(S, mode, text)
   local name = "zsh_directory_name"

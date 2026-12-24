@@ -73,7 +73,7 @@ return function(P, G, T)
   end)
   dt.fromtimestamp = T.func("timestamp tz", from)
   dt.utcfromtimestamp = T.func("timestamp", function(t)
-    if t == nil then P.fail("TypeError") end
+    if t == nil then P.fail("TypeError", "utcfromtimestamp() takes exactly one argument (0 given)") end
     deprecated("utcfromtimestamp", "fromtimestamp(timestamp, datetime.UTC)")
     return from(t, nil, true)
   end)

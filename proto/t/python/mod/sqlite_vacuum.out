@@ -1,0 +1,6 @@
+cannot VACUUM from within a transaction
+(22, 'BEGIN') [(2,)] [(2,)]
+authorization denied
+cannot VACUUM from within a transaction
+(22, 'BEGIN') [(2,)] [(2,)]
+authorization denied

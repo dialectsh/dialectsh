@@ -76,4 +76,7 @@ Also refused: `dyndep`, `-l`, the other `-d` and `-w` modes, the other tools (`b
 - With `-j` above 1, edges that finish at the same moment may be reported in a different order.
 - Loading a manifest is slower than in ninja, because the parser is Lua. How much slower on large manifests has
   not been measured for 0.1.
-- Ctrl-C cancels the running commands, but ninja's "interrupted by user" message is not printed.
+- An interrupted build deletes only the outputs that its commands have changed. ninja also deletes unchanged outputs of
+  a running command that has a `depfile`.
+- When lines of dialectsh-ninja itself cannot be written to standard output, it says so at its end and exits with 1.
+  ninja exits with 0.

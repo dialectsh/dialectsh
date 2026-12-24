@@ -231,12 +231,13 @@ function R.sv(S, n)
   end
   return v
 end
+-- extra: name -> value, over the variable of that name; false: the command does not get it
 local function environ(S, extra)
   local e, i = {}, 0
   -- (not a global variable a function's reference to its own name holds meanwhile, hidden by that local: bx.upref)
   for k, v in pairs(S.vars) do
     if k:sub(1, 1) == "\0" then v = {} end
-    if v.x and not v.items and v.v ~= nil and not (extra and extra[k]) and not (k == "_" and S.bash) then
+    if v.x and not v.items and v.v ~= nil and not (extra and extra[k] ~= nil) and not (k == "_" and S.bash) then
       local t = v.s or (type(v.v) ~= "table" and tostring(v.v))
       if t then
         if S.zsh and (v.uc or v.lc) then t = R.bx.casefold(S, v, t) end
@@ -252,7 +253,7 @@ local function environ(S, extra)
       return o.v ~= nil or (o.a and (next(o.a) or not o.decl)) or (o.A and (next(o.A) or not o.decl))
     end
     for k, v in pairs(S.vars) do
-      if not (v.x and isset(v)) and not (extra and extra[k]) and not (k == "_") then
+      if not (v.x and isset(v)) and not (extra and extra[k] ~= nil) and not (k == "_") then
         for f = #S.frames, 1, -1 do
           local o = S.frames[f][k]
           if o ~= nil then
@@ -273,7 +274,7 @@ local function environ(S, extra)
   end
   if S.bash and S.dynx then
     for k, on in pairs(S.dynx) do
-      if on and not S.vars[k] and not (extra and extra[k]) then
+      if on and on ~= "given" and not S.vars[k] and not (extra and extra[k] ~= nil) then
         local t = R.bx.dynv(S, k)
         if t then
           i = i + 1
@@ -284,9 +285,13 @@ local function environ(S, extra)
   end
   if extra then
     for k, v in pairs(extra) do
-      i = i + 1
-      e[i] = k .. "=" .. v
+      if v then
+        i = i + 1
+        e[i] = k .. "=" .. v
+      end
     end
+    -- (the core adds the start-only names: for a host's program behind a call of ours few of them, core/vp_env.c)
+    if extra["BASH_FUNC_*"] == false then e[0] = true end
   end
   -- bash: a utility of ours that runs now has its own path as _ (over a variable or assignment named _); what it
   -- starts gets its own (extra._, from R.launch)
@@ -324,7 +329,7 @@ local function environ(S, extra)
   if S.envraw then
     for _, kv in ipairs(S.envraw) do
       local k = kv:match("^([^=]*)")
-      if not (extra and extra[k]) then
+      if not (extra and extra[k] ~= nil) then
         i = i + 1
         e[i] = kv
       end
@@ -332,18 +337,29 @@ local function environ(S, extra)
   end
   return e
 end
--- Only our own dispatchers receive this entry. Without an '=' it cannot be
--- a variable assignment and is never exported to the command they start.
+-- the environment of a program the shell starts or becomes: after exec -c it is empty. (The host's program behind a
+-- call of ours has the system's PATH then too, and the mark: with neither, a sh it starts may look in "." and has the
+-- session's start values. lib/rt/hostenv.lua)
+function R.execenv(S, extra)
+  if not (S.execopt and S.execopt.c) then return environ(S, extra) end
+  if extra and extra["BASH_FUNC_*"] == false then return {[0] = true, "PATH=" .. extra.PATH} end
+  return {}
+end
+-- In a bash or zsh session the command name bash is this program's bash, also where a utility of ours starts it
+-- (nohup bash, find -exec bash). A utility that runs as a process of its own learns that from this entry of its
+-- environment. Every utility gets it, not a list of those known to start commands: one left out of such a list
+-- would start the host's bash, without the policy or the untrusted mode. Without an '=' the entry cannot be a
+-- variable assignment, and it is never exported to the command a utility starts.
 local bashpath = "@dialectsh:bash-path"
-local dispatches = {env = true, timeout = true, xargs = true, find = true, taskset = true}
 local function hasbashpath(list)
   for _, e in ipairs(list) do
     if e == bashpath then return true end
   end
 end
+-- the environment of the utility (or shell of ours) name, started by S as a process or an applet thread
 local function utilenv(S, name, extra)
   local e = environ(S, extra)
-  if (S.bash or S.bashpath) and dispatches[name] then e[#e + 1] = bashpath end
+  if (S.bash or S.bashpath) and name ~= "sh" and name ~= "bash" then e[#e + 1] = bashpath end
   return e
 end
 -- an environment taken in by a fresh state: variables, exported; functions passed as BASH_FUNC_name%%; what names
@@ -557,7 +573,7 @@ R.need("loops")
 
 -- strands, signal delivery, waiting, pipelines, processes, background jobs and substitutions (R.strand, R.waitfor,
 -- R.pipeline, R.bg, R.csub, __strand, __onsignal ...): lib/rt/strands.lua, loaded here
-R.dispatches, R.hasbashpath, R.utilenv = dispatches, hasbashpath, utilenv
+R.hasbashpath, R.utilenv = hasbashpath, utilenv
 R.need("strands")
 
 -- eval / source in any dialect -------------------------------------------------
@@ -1189,7 +1205,7 @@ R.need("utilbuiltins")
 -- the version (spec/00-naming.md): dialectsh first, then what it is compatible with. DIALECTSH_VERSION holds it in
 -- every
 -- dialect; BASH_VERSION, BASH_VERSINFO and MAKE_VERSION keep the values scripts test
-R.VERSION="0.1.3"
+R.VERSION="0.1.4"
 local COMPAT = {
   sh = "POSIX sh", ["dsh-sh"] = "POSIX sh", nu = "nu 0.117 compatible subset", bash = "GNU bash 5.3 compatible",
   make = "GNU make 4.4.1 compatible", just = "just 1.59.0 compatible subset", task = "go-task 3.55.0 compatible subset",

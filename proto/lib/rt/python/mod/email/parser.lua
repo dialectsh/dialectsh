@@ -93,7 +93,7 @@ function M.init(P, G)
     for _,key in ipairs({"parse",bytes and "parsebytes" or "parsestr"}) do
       ns[key]=nativeMethod(function(a,k)
         local s=key=="parse" and H.method(a[2],"read") or a[2]
-        if bytes then s=P.buffer(s) elseif type(s)~="string" then P.fail("TypeError") end
+        if bytes then s=P.buffer(s) elseif type(s)~="string" then P.fail("TypeError", "initial_value must be str or None, not "..P.type_name(s)) end
         return parse(a[1],s,name:find("Header") or P.truth(H.optional(a[3],H.options(k).headersonly or false)))
       end)
     end

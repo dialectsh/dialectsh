@@ -21,25 +21,31 @@ return function(P,G,D)
     local key="ROUND_"..name
     G[key],modes[key]=key,true
   end
-  local function check(ok,err)
-    if not ok then P.fail(err or "TypeError") end
+  local function check(ok,err,message)
+    if not ok then P.fail(err,message) end
   end
+  local BAD_ROUNDING="valid values for rounding are:\n  [ROUND_CEILING, ROUND_FLOOR, ROUND_UP, ROUND_DOWN,\n"
+    .."   ROUND_HALF_UP, ROUND_HALF_DOWN, ROUND_HALF_EVEN,\n   ROUND_05UP]"
+  local BAD_SIGNAL="valid values for signals are:\n  [InvalidOperation, FloatOperation, DivisionByZero,\n"
+    .."   Overflow, Underflow, Subnormal, Inexact, Rounded,\n   Clamped]"
   D.check=check
   function D.mode(v)
-    check(modes[v])
+    check(modes[v],"TypeError",BAD_ROUNDING)
     return v
   end
   function D.bind(a,k,names,required)
     local result,index={},{}
     for i,name in ipairs(names) do index[name]=i end
-    check(#a<=#names)
+    if #a>#names then P.too_many(#a,required or 0,#names) end
     for i,v in ipairs(a) do result[i]=v end
     for _,pair in ipairs(k) do
       local i=index[pair[1]]
-      check(i and result[i]==nil)
+      if not i or result[i]~=nil then P.bad_keyword(pair[1],i~=nil) end
       result[i]=pair[2]
     end
-    for i=1,required or 0 do check(result[i]~=nil) end
+    for i=1,required or 0 do
+      if result[i]==nil then P.missing_arguments(result,names,required) end
+    end
     return table.unpack(result,1,#names)
   end
   local ns={__module__="decimal"}
@@ -53,7 +59,7 @@ return function(P,G,D)
   local SignalDict=P.class("SignalDict",{B.dict},slots)
   slots.__setitem__=m(function(a)
     local data,key=a[1].storage,a[2]
-    check(P.has(data,key),"KeyError")
+    check(P.has(data,key),"KeyError",BAD_SIGNAL)
     local enabled=P.truth(a[3])
     if key==G.InvalidOperation then a[1].position=nil end
     P.set(data,key,enabled)
@@ -66,12 +72,12 @@ return function(P,G,D)
     local t=P.dict()
     for _,key in ipairs(signals) do P.set(t,G[key],false) end
     if P.kind(v)=="dict" then
-      check(P.length(v)==#signals,"KeyError")
+      check(P.length(v)==#signals,"KeyError","invalid signal dict")
       for _,key in ipairs(signals) do P.set(t,G[key],P.truth(P.get(v,G[key]))) end
     else
-      check(P.kind(v)=="list")
+      check(P.kind(v)=="list","TypeError","argument must be a signal dict")
       for _,key in ipairs(H.array(v)) do
-        check(P.has(t,key),"KeyError")
+        check(P.has(t,key),"KeyError",BAD_SIGNAL)
         P.set(t,key,true)
       end
     end
@@ -81,21 +87,26 @@ return function(P,G,D)
   end
   G.MAX_PREC,G.MAX_EMAX,G.MIN_EMIN=999999999999999999,999999999999999999,-999999999999999999
   G.MIN_ETINY=G.MIN_EMIN-G.MAX_PREC+1
+  local function out_of_range(key)
+    if key=="clamp" or key=="capitals" then return "valid values for "..key.." are 0 or 1" end
+    return "valid range for "..key.." is "..({prec="[1, MAX_PREC]",Emin="[MIN_EMIN, 0]",Emax="[0, MAX_EMAX]"})[key]
+  end
   local function assign(c,key,v)
     if key=="flags" or key=="traps" then v=mapping(v)
     elseif key=="rounding" then D.mode(v)
     else
+      check(P.ints.isint(P.payload(v)) or type(v)=="boolean","TypeError","an integer is required")
       v=P.index(v)
       local lo=key=="prec" and 1 or key=="Emin" and G.MIN_EMIN or 0
       local hi=key=="Emin" and 0 or (key=="clamp" or key=="capitals") and 1 or G.MAX_PREC
-      check(v>=lo and v<=hi,"ValueError")
+      check(v>=lo and v<=hi,"ValueError",out_of_range(key))
     end
     c[key]=v
   end
   for _,name in ipairs(names) do
     ns[name]=H.call(B.property,P.native(function(a) return a[1][name] end),
       P.native(function(a)
-        if name=="traps" or name=="flags" then check(P.kind(P.payload(a[2]))=="dict") end
+        if name=="traps" or name=="flags" then check(P.kind(P.payload(a[2]))=="dict","TypeError","argument must be a signal dict") end
         assign(a[1],name,a[2])
         return N
       end))
@@ -143,7 +154,7 @@ return function(P,G,D)
       end
       return D.current
     end
-    check(P.isinstance(c,C))
+    check(P.isinstance(c,C),"TypeError","optional argument must be a context")
     return c
   end
   function D.signal(c,list,detail)
@@ -204,7 +215,8 @@ return function(P,G,D)
     return D.context()
   end)
   G.setcontext=P.native(function(a,k)
-    check(#a==1 and #k==0 and P.isinstance(a[1],C))
+    if #a~=1 or #k>0 then P.bad_call(a, k, 1, 1) end
+    check(P.isinstance(a[1],C),"TypeError","argument must be a context")
     local c=a[1]
     if c==G.DefaultContext or c==G.BasicContext or c==G.ExtendedContext then
       c=create(c,{},{})
@@ -225,7 +237,7 @@ return function(P,G,D)
   G.localcontext=P.native(function(a,k)
     local opts={"ctx",table.unpack(names)}
     local base=D.bind(a,k,opts)
-    check(#a<=1)
+    if #a>1 then P.bad_call(a, nil, 0, 1) end
     local rest={}
     for _,p in ipairs(k) do
       if p[1]~="ctx" then rest[#rest+1]=p end

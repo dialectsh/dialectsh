@@ -79,7 +79,10 @@ local M = {}
 function M.init(P, G)
   local function point(c)
     c = P.payload(c)
-    if type(c) ~= "string" or utf8.len(c,1,-1,true) ~= 1 then P.fail("TypeError") end
+    if type(c) ~= "string" or utf8.len(c,1,-1,true) ~= 1 then
+      P.fail("TypeError",
+        type(c) ~= "string" and P.must_be("argument","a unicode character",c) or "need a single Unicode character as parameter")
+    end
     return utf8.codepoint(c,1,1,true)
   end
   local function install(target,legacy)
@@ -89,7 +92,9 @@ function M.init(P, G)
     target.unidata_version = legacy and "3.2.0" or "15.1.0"
     local function method(name,count,fn,optional)
       target[name] = P.native(function(a,k)
-        if #k > 0 or #a < count or #a > count + (optional and 1 or 0) then P.fail("TypeError") end
+        if #k > 0 or #a < count or #a > count + (optional and 1 or 0) then
+          P.bad_call(a,k,count,count + (optional and 1 or 0))
+        end
         return fn(a)
       end)
       target[name].name = name
@@ -118,7 +123,7 @@ function M.init(P, G)
     end)
     method("lookup",1,function(a)
       local name = P.payload(a[1])
-      if type(name) ~= "string" then P.fail("TypeError") end
+      if type(name) ~= "string" then P.fail("TypeError", P.must_be("lookup() argument","str",a[1])) end
       local result = ucd.lookup(name,legacy)
       if not result then P.fail("KeyError","undefined character name "..P.repr(name)) end
       return result
@@ -133,7 +138,10 @@ function M.init(P, G)
     end,true)
     local function normalized(a)
       local form,text = P.payload(a[1]),P.payload(a[2])
-      if type(text) ~= "string" or type(form) ~= "string" then P.fail("TypeError") end
+      if type(text) ~= "string" or type(form) ~= "string" then
+        P.fail("TypeError",
+          P.must_be("normalize() argument "..(type(form) ~= "string" and 1 or 2),"str",type(form) ~= "string" and form or text))
+      end
       if text == "" then return "" end
       local compat = form == "NFKC" or form == "NFKD"
       if form ~= "NFC" and form ~= "NFD" and not compat then P.fail("ValueError","invalid normalization form") end

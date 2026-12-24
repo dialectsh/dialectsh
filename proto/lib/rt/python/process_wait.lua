@@ -26,7 +26,9 @@ local function new(P,G,H)
   end
   local function wait(p,timeout,communicate)
     local t = p.attrs
-    if timeout and timeout ~= N and type(timeout) ~= "number" then P.fail("TypeError") end
+    if timeout and timeout ~= N and type(timeout) ~= "number" then
+      P.fail("TypeError", "unsupported operand type(s) for +: 'float' and '"..P.type_name(timeout).."'")
+    end
     local deadline = timeout and timeout ~= N and vp.now()+timeout
     local function expired()
       local e = P.make_exception(G.TimeoutExpired,{t.args,timeout})
@@ -62,7 +64,7 @@ local function new(P,G,H)
       end
       local ready,_,why = vp.waitset{fds=fds,jobs=jobs,ms=ms}
       if why == "timeout" then expired() end
-      if not ready then P.fail("OSError") end
+      if not ready then P.fail("OSError", 5, "Input/output error") end
       for i in pairs(ready) do
         local f = fds[i]
         if f.w then
@@ -84,7 +86,9 @@ local function new(P,G,H)
     if input and input ~= N then
       if p.data then P.fail("ValueError","Cannot send input after starting communication") end
       if t.stdin ~= N then
-        if o.text and type(input) ~= "string" then P.fail("TypeError") end
+        if o.text and type(input) ~= "string" then
+          P.fail("TypeError", "a string is required, not '"..P.type_name(input).."'")
+        end
         p.data = o.text and P.codec.encode(input,o.encoding,o.errors) or P.buffer(input)
       end
     end
@@ -117,7 +121,9 @@ local function new(P,G,H)
     for k,v in pairs(o) do
       if v == N then o[k] = nil end
     end
-    if o.bufsize ~= nil and not P.isinstance(o.bufsize,P.builtins.int) then P.fail("TypeError") end
+    if o.bufsize ~= nil and not P.isinstance(o.bufsize,P.builtins.int) then
+      P.fail("TypeError", "bufsize must be an integer")
+    end
     if o.text ~= nil and o.universal_newlines ~= nil and P.truth(o.text) ~= P.truth(o.universal_newlines) then
       P.raise(P.make_exception(G.SubprocessError,{"Cannot disambiguate when both text and universal_newlines are supplied but different."}))
     end
@@ -125,7 +131,10 @@ local function new(P,G,H)
       or P.truth(o.encoding or false) or P.truth(o.errors or false)
     o.shell = P.truth(o.shell or false)
     o.encoding,o.errors = o.encoding or "utf-8",o.errors or "strict"
-    if type(o.encoding) ~= "string" or type(o.errors) ~= "string" then P.fail("TypeError") end
+    if type(o.encoding) ~= "string" or type(o.errors) ~= "string" then
+      P.fail("TypeError",
+        P.must_be(type(o.encoding) ~= "string" and "encoding" or "errors", "str or None", type(o.encoding) ~= "string" and o.encoding or o.errors))
+    end
     p.attrs.args,p.attrs.returncode = o.args,N
     p.attrs.text_mode = o.text
     p.attrs.encoding,p.attrs.errors = o.text and o.encoding or N,o.text and o.errors or N
@@ -137,7 +146,10 @@ local function new(P,G,H)
   end
   ns.__init__ = m(function(a,k)
     local o = H.options(k)
-    if #a > 2 or (#a == 2 and o.args ~= nil) then P.fail("TypeError") end
+    if #a > 2 or (#a == 2 and o.args ~= nil) then
+      P.fail("TypeError",
+        #a > 2 and "Popen.__init__() takes 2 positional arguments but " .. #a .. " were given" or "Popen.__init__() got multiple values for argument 'args'")
+    end
     o.args = a[2] or o.args
     start(a[1],o)
     return N
@@ -157,6 +169,7 @@ local function new(P,G,H)
     local p = P.instance(G.Popen)
     start(p,o)
     local function cleanup(_,err)
+      if R.hungup then return end -- (CPython ends at once, and leaves the process)
       if err then signal(p,9) end
       finish(p)
     end

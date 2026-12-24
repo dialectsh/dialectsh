@@ -46,7 +46,16 @@ function M.install(P)
     return kind(obj) == "instance" and obj.python == true
   end
 
+  -- OSError(number, text) is one of its subclasses for the numbers that have one
+  local BY_ERRNO = {
+    [1] = "PermissionError", [2] = "FileNotFoundError", [3] = "ProcessLookupError", [4] = "InterruptedError",
+    [10] = "ChildProcessError", [11] = "BlockingIOError", [13] = "PermissionError", [17] = "FileExistsError",
+    [20] = "NotADirectoryError", [21] = "IsADirectoryError", [32] = "BrokenPipeError",
+    [103] = "ConnectionAbortedError", [104] = "ConnectionResetError", [108] = "BrokenPipeError", [110] = "TimeoutError",
+    [111] = "ConnectionRefusedError", [114] = "BlockingIOError", [115] = "BlockingIOError",
+  }
   function P.make_exception(cls, values)
+    if cls == B.OSError and #values >= 2 and #values <= 5 then cls = B[BY_ERRNO[values[1]] or "OSError"] end
     local obj = P.instance(cls)
     obj.python, obj.name = true, cls.name
     obj.context, obj.cause = N, N
@@ -78,7 +87,7 @@ function M.install(P)
     return P.make_exception(args[1], table.move(args, 2, #args, 1, {}))
   end)
   ns.__init__ = P.native_method(function(args, kw)
-    if #kw > 0 then fail("TypeError") end
+    if #kw > 0 then P.bad_call(args, kw, 0) end
     local obj = check(args[1])
     obj.args = P.tuple(table.move(args, 2, #args, 1, {}))
     return N
@@ -116,7 +125,7 @@ function M.install(P)
   end, function(obj, value) obj.errno = value end, function(obj) obj.errno = nil end)
 
   B.OSError.namespace.__init__ = P.native_method(function(args,kw)
-    if #kw > 0 then fail("TypeError") end
+    if #kw > 0 then P.bad_call(args, kw, 0) end
     check(args[1])
     return N
   end)
@@ -144,7 +153,9 @@ function M.install(P)
     end
   end)
   local function set_trace(obj, trace)
-    if trace ~= N and kind(trace) ~= "traceback" then fail("TypeError") end
+    if trace ~= N and kind(trace) ~= "traceback" then
+      fail("TypeError", "__traceback__ must be a traceback or None")
+    end
     if trace == N then trace = nil end
     obj.trace = trace
   end
@@ -154,7 +165,7 @@ function M.install(P)
     return obj
   end)
   ns.__suppress_context__ = property(function(obj) return obj.suppressed == true end, function(obj, value)
-    if type(value) ~= "boolean" then fail("TypeError") end
+    if type(value) ~= "boolean" then fail("TypeError", "attribute value type must be bool") end
     obj.suppressed = value
   end)
   for _, name in ipairs({"cause", "context"}) do
@@ -186,14 +197,16 @@ function M.install(P)
     return N
   end)
   ns.add_note = method(2, function(obj, text)
-    if type(P.payload(text)) ~= "string" then fail("TypeError") end
+    if type(P.payload(text)) ~= "string" then
+      fail("TypeError", "note must be a str, not '" .. P.type_name(text) .. "'")
+    end
     local ok, notes = pcall(P.attr, obj, "__notes__")
     if not ok then
       if not (P.is_exception(notes) and P.matches(notes, B.AttributeError)) then error(notes, 0) end
       notes = P.list({})
       P.setattr(obj, "__notes__", notes)
     end
-    if kind(P.payload(notes)) ~= "list" then fail("TypeError") end
+    if kind(P.payload(notes)) ~= "list" then fail("TypeError", "Cannot add note: __notes__ is not a list") end
     P.call(P.attr(notes, "append"), {text}, {})
     return N
   end)

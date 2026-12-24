@@ -133,7 +133,7 @@ function M.pscmd(S, a, ext)
     -- (a column ours lacks: -o=COLUMNS, the list it was in)
     if why:match("^%-[Ae]?o$") then for i = 2, #a do if a[i] == why then why = "-o=" .. (a[i + 1] or "") break end end end
     if ext and R.fbgate(S, "ps", a, why) then return 2 end
-    if ext then return R.exec(S, a, nil, "util", {"external", ext}) end -- authorized as the system's ps, held
+    if ext then return R.exec(S, a, nil, "util", {"external", ext, handed = true}) end -- authorized as the system's ps, held
     vp.write(2, "ps: option not supported by the built-in ps (and no external ps found)\n") return 2
   end
   -- as procps: control characters in a command line show as ?, one process per line

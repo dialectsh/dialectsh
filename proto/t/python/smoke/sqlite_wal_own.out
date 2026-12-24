@@ -1,0 +1,17 @@
+[(0,)] [(20, 't', ''), (21, None, None), (31, None, 'count')] ['select count(*) from t']
+[(0,)] True
+[(6,)]
+True
+[(7,)]
+True
+[(7,)]
+database is locked True
+database is locked True
+source is in transaction
+[('delete',)]
+[(8,)] [('normal',)]
+[(8,)] [('delete',)]
+[(9,)]
+Cannot operate on a closed database.
+Cannot operate on a closed database.
+Cannot operate on a closed database.

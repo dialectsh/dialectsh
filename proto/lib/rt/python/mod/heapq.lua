@@ -30,7 +30,10 @@ function M.init(P, G)
     G[key] = P.native(function(a,k)
       checkPositional(P, a, k, arity)
       local h,x = P.payload(a[1]),a[2]
-      if P.kind(h) ~= "list" then P.fail("TypeError") end
+      if P.kind(h) ~= "list" then
+        P.fail("TypeError",
+          arity==1 and P.must_be(key.."() argument","list",a[1]) or P.must_be(key.."() argument 1","list",a[1]))
+      end
       local d = h.data
       local function before(left,right)
         local size=h.n

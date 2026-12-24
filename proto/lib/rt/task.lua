@@ -142,14 +142,18 @@ local BASH = R.worker([[
 local DEADLINE
 local function timedout() terr("[" .. DEADLINE.task .. "] command timeout exceeded (" .. DEADLINE.text .. ")", 208, {timeout = DEADLINE}) end
 -- The launcher can exit before bash and its jobs. Signal the whole recipe once,
--- then allow the shell's usual two seconds for traps before forcing survivors out.
+-- then allow the shell's usual two seconds for traps before forcing survivors out. After a hangup it gets HUP, and
+-- what survives that is left (R.reap, lib/rt/strands.lua).
 local function stoprecipe(scope, id)
   local mask = vp.mask(1)
   local stop = math.min(vp.now() + 2, DEADLINE and DEADLINE.cleanup or math.huge)
-  vp.scopekill(scope, 15)
+  vp.scopekill(scope, R.hungup and 1 or 15)
   -- A zero signal includes background jobs and adopted process groups.
   while vp.scopekill(scope, 0) > 0 do
-    if vp.now() >= stop then vp.scopekill(scope, 9) end
+    if vp.now() >= stop then
+      if R.hungup then break end
+      vp.scopekill(scope, 9)
+    end
     vp.sleep(0.005) end
   if id then vp.wait(id) end
   vp.mask(mask) end

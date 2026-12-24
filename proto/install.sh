@@ -2,14 +2,28 @@
 # SPDX-License-Identifier: MIT
 # Install a release binary and its prefixed frontend links. No plain command names.
 set -efu
-case $0 in */*) cd "${0%/*}";; esac
+# BINARY and DESTDIR are the caller's paths; only the default binary is beside this script.
+case $0 in */*) here=${0%/*};; *) here=.;; esac
 [ "$#" -le 1 ] || { echo 'usage: PREFIX=/usr/local DESTDIR= sh install.sh [BINARY]' >&2; exit 2; }
-binary=${1:-build/dialectsh}
+binary=${1:-$here/build/dialectsh}
 case $binary in /*) ;; *) binary=$PWD/$binary;; esac
+[ -f "$binary" ] && [ -x "$binary" ] || { echo "install: $binary: no such program" >&2; exit 1; }
 prefix=${PREFIX:-/usr/local}
 case $prefix in /*) ;; *) echo 'install: PREFIX must be absolute' >&2; exit 2;; esac
 dir=${DESTDIR:-}$prefix/bin
-names=$("$binary" --list-frontends) || exit 1
+# It acts by the name it is started by: ask it as dialectsh, whatever the file is called.
+ask=$(mktemp -d) || exit 1
+trap 'rm -f "$ask/dialectsh"; rmdir "$ask"' 0
+trap 'exit 130' INT
+trap 'exit 143' TERM
+ln -s "$binary" "$ask/dialectsh"
+case $("$ask/dialectsh" --help 2>&1) in
+  *'Its Lua library is read from $DSH_LIB'*)
+    echo "install: $binary is a development build, which runs only beside its lib/ directory;" \
+      'make a release build first: DSH_RELEASE=1 ./build.sh' >&2
+    exit 1;;
+esac
+names=$("$ask/dialectsh" --list-frontends) || exit 1
 [ -n "$names" ] || { echo 'install: no frontends reported' >&2; exit 1; }
 # Validate the reported names before using them as path components.
 for name in $names; do

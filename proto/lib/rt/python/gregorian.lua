@@ -38,7 +38,7 @@ function D.week1(y)
   return jan4-(jan4-1)%7
 end
 function D.index(P,v)
-  if v==nil then P.fail("TypeError") end
+  if v==nil then P.fail("TypeError", "function missing a required argument") end
   if type(v)~="boolean" and not P.ints.isint(P.payload(v)) and not P.special(v,"__index__") then
     P.fail("TypeError", "'"..P.typeof(v).name.."' object cannot be interpreted as an integer")
   end

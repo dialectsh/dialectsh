@@ -5,7 +5,7 @@ return function(P,G,H)
   local ns=G.MappingView.namespace
   ns.__init__=m(function(a,k)
     local v=H.bind(a,k,{"self","mapping"})
-    if v.mapping==nil then P.fail("TypeError") end
+    if v.mapping==nil then P.missing_arguments(v, {"mapping"}, 1) end
     v.self.mapping=v.mapping
     return N
   end)

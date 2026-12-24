@@ -72,7 +72,8 @@ $F rm $O/pm.c $O/pm.o; CF="$CF$PM" XF="$XF$PM"
 # onetrue-awk: its parser (awkgram.tab.[ch]) is committed Bison output (core/regen-awkgram.sh); maketab makes proctab.c
 $F rm $O/awk; $F cp $T/onetrue-awk $O/awk; $HOSTCC -w -o $O/awk/maketab $O/awk/maketab.c; (cd $O/awk && ./maketab awkgram.tab.h > proctab.c)
 $HL core/mkawk.lua $O/awk
-$F rm $O/failed
+# the link takes every object in $O: none may be left from another branch or version
+$F rm $O/failed $O/*.o
 # CORE-MATH (third_party/core-math, MIT): correctly rounded exp log log2 log10 sin cos tan asin acos atan atan2 pow cbrt
 # for Lua (every frontend, dialectsh script) and awk, so their digits are the same on every C library (core/crmath.h).
 # It needs __int128 and __builtin_fma (a C library call without hardware FMA: exact either way); a compiler without them
@@ -121,7 +122,7 @@ WCO=; WCW=; [ "$DSH_WCTAB" = 0 ] || {
   $CC $CF -Wall -Wextra -Wno-type-limits -I$O/wc -I$T/pcre2-10.45/src -c core/wctab.c -o $WCO || : > $O/failed &
 }
 printf '%s\n' "$VPF" > $O/vp.flags
-for f in vp vp_locale vp_wire vp_mem vp_stdio vp_heap vp_own vp_pathmap vp_open vp_fds vp_env vp_xcopy vp_lib vp_match vp_time vp_ccache vp_fsinfo vp_path vp_popw vp_hook vp_crash vp_proc vp_sock vp_dgram applets tz pmatch pmatch_cc compat sanopts; do $CC $VPF -c core/$f.c -o $O/$f.o || : > $O/failed & done
+for f in vp vp_locale vp_wire vp_memfd vp_result vp_pool vp_mem vp_stdio vp_heap vp_own vp_pathmap vp_open vp_fds vp_env vp_xcopy vp_lib vp_match vp_time vp_ccache vp_fsinfo vp_path vp_popw vp_hook vp_crash vp_proc vp_sock vp_dgram applets tz pmatch pmatch_cc compat sanopts; do $CC $VPF -c core/$f.c -o $O/$f.o || : > $O/failed & done
 # the embedded library (core/mkembed.lua: trains the dictionary and compresses, some seconds) beside the other compiles
 $F rm $O/libembed.c $O/libembed.o; if [ $REL != 0 ]; then { $HL core/mkembed.lua core/embed.lst $O/libembed.c && $CC $CF -w -c $O/libembed.c -o $O/libembed.o; } || : > $O/failed & fi
 # CLI libraries (PCRE2 BSD, zlib, zstd BSD): no shim; their malloc family is renamed to libc wrappers kept in core/mods.c
@@ -152,7 +153,7 @@ for b in $MSRC; do $CC $MBF -c $MT/library/$b.c -o $O/lib/mb_$b.o || : > $O/fail
 CUF="$HOPT -w -std=gnu11 -fvisibility=hidden -D_GNU_SOURCE -Dmalloc=dsh_xmalloc -Dfree=dsh_xfree -Dcalloc=dsh_xcalloc -Drealloc=dsh_xrealloc -Dstrdup=dsh_xstrdup -DHAVE_CONFIG_H -DBUILDING_LIBCURL -DCURL_STATICLIB -DMBEDTLS_CONFIG_FILE=<mbedtls_config.h> -Icore -I$CU/include -I$CU/lib -I$MT/include -I$T/zlib-1.3.1 -I$T/zstd-1.5.7/lib$XF"
 if [ $HT = 1 ]; then n=0; for f in $CU/lib/*.c $CU/lib/*/*.c; do o=${f#$CU/lib/}; case $o in */*) o=${o%%/*}_${o#*/};; esac
   $CC $CUF -c $f -o $O/lib/cu_${o%.c}.o || : > $O/failed & n=$((n + 1)); [ $((n % 32)) != 0 ] || wait; done; fi
-for f in mods acct mod_pcre mod_jqm mod_fs mod_fs_held mod_tty mod_gz mod_gzc mod_bz2 mod_zstd mod_sqlite mod_sqlite_cb mod_sort mod_hash mod_http translit iconv; do case $f$ZS$SQ$HT in mod_zstd0??|mod_sqlite?0?|mod_sqlite_cb?0?|mod_http??0) continue;; esac; [ ! -f core/$f.c ] || $CC $CF -Wall -Wno-misleading-indentation -Wno-unused-result -DDSH_ZSTD=$ZS -DDSH_SQLITE=$SQ -DDSH_HTTP=$HT -DDSH_CRMATH=$CR '-DMBEDTLS_CONFIG_FILE=<mbedtls_config.h>' -DDSH_TLS=$HT -DCURL_STATICLIB -DDSH_CHILD=${DSH_CHILD:-1} -DDSH_EMBED=${DSH_EMBED:-1} -DHAVE_UNISTD_H -DHAVE_STDARG_H -Icore -I$LS -I$T/pcre2-10.45/src -I$T/zlib-1.3.1 -I$T/zstd-1.5.7/lib -I$T/bzip2-1.0.8 -I$T/sqlite-3.54.1 -I$MT/include -I$CU/include -c core/$f.c -o $O/$f.o || : > $O/failed & done
+for f in mods acct mod_pcre mod_jqm mod_fs mod_fs_held mod_tty mod_gz mod_gzc mod_bz2 mod_zstd mod_sqlite mod_sqlite_cb mod_sqlite_vfs mod_sqlite_run mod_sort mod_hash mod_http translit iconv; do case $f$ZS$SQ$HT in mod_zstd0??|mod_sqlite?0?|mod_sqlite_cb?0?|mod_sqlite_vfs?0?|mod_sqlite_run?0?|mod_http??0) continue;; esac; [ ! -f core/$f.c ] || $CC $CF -Wall -Wno-misleading-indentation -Wno-unused-result -DDSH_ZSTD=$ZS -DDSH_SQLITE=$SQ -DDSH_HTTP=$HT -DDSH_CRMATH=$CR '-DMBEDTLS_CONFIG_FILE=<mbedtls_config.h>' -DDSH_TLS=$HT -DCURL_STATICLIB -DDSH_CHILD=${DSH_CHILD:-1} -DDSH_EMBED=${DSH_EMBED:-1} -DHAVE_UNISTD_H -DHAVE_STDARG_H -Icore -I$LS -I$T/pcre2-10.45/src -I$T/zlib-1.3.1 -I$T/zstd-1.5.7/lib -I$T/bzip2-1.0.8 -I$T/sqlite-3.54.1 -I$MT/include -I$CU/include -c core/$f.c -o $O/$f.o || : > $O/failed & done
 wait
 [ ! -e $O/failed ] || { echo "build: a compile step failed" >&2; exit 1; }
 # the symbol gates (core/gate.lua reads the objects itself): no writable process-global data and no imports that act on

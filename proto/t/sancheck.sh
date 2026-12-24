@@ -3,7 +3,7 @@
 # Crash-test harness: builds dialectsh with sanitizers (build.sh DSH_SANITIZE, default address,undefined, into
 # build-san/) and runs the core suites under it, so a memory error or undefined behaviour aborts loudly.
 # Usage from proto/: t/sancheck.sh [suite...]; suites: check (t/check.sh), regress (t/regress.sh), bash (t/bash/run.sh);
-# default all three. SAN=list picks the sanitizers, SAN_BUILD=0 reuses build-san/, SAN_REL=1 makes a release build.
+# default all three (the public tree has only check). SAN=list picks the sanitizers, SAN_BUILD=0 reuses build-san/, SAN_REL=1 makes a release build.
 # Every report is fatal (-fno-sanitize-recover=all) and is written to build-san/san-logs/run.N/ (log_path), so a
 # report from a child process or a suite that hides stderr is still counted. Exit 1 on a report (SAN_STRICT=1: or a
 # failed suite).
@@ -13,7 +13,11 @@
 set -u
 case $0 in */*) cd "${0%/*}/.." || exit 2;; esac
 SAN=${SAN:-address,undefined}; B=build-san
-[ $# -gt 0 ] || set -- check regress bash
+if [ $# = 0 ]; then
+  set -- check
+  [ ! -f t/regress.sh ] || set -- "$@" regress
+  [ ! -f t/bash/run.sh ] || set -- "$@" bash
+fi
 if [ "${SAN_BUILD:-1}" != 0 ]; then
   echo "sancheck: building $B/ with -fsanitize=$SAN (a minute or more)" >&2
   mkdir -p $B || exit 2

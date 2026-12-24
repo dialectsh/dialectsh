@@ -12,7 +12,7 @@ function M.init(P,G)
   local fields={"encode","decode","streamreader","streamwriter","incrementalencoder","incrementaldecoder","name","_is_text_encoding"}
   local function info(a,k)
     local opts=H.bind(a,k,fields)
-    if not opts.encode or not opts.decode then P.fail("TypeError") end
+    if not opts.encode or not opts.decode then P.missing_arguments(opts, {"encode", "decode"}, 2) end
     local obj=P.instance(Info)
     local items={}
     for i,key in ipairs(fields) do
@@ -60,13 +60,15 @@ function M.init(P,G)
   end
   local function builtin(name)
     local function encode(a,k)
-      if type(a[1])~="string" then P.fail("TypeError") end
+      if type(a[1])~="string" then P.fail("TypeError", P.must_be(name.."_encode() argument 1","str",a[1])) end
       local raw=P.codec.encode(a[1],name,a[2] or H.options(k).errors)
       return P.tuple({P.bytes(raw),P.length(a[1])})
     end
     local function decode(a,k)
       local raw=P.buffer(a[1])
-      if not raw then P.fail("TypeError") end
+      if not raw then
+        P.fail("TypeError", "a bytes-like object is required, not '"..P.type_name(a[1]).."'")
+      end
       return P.tuple({P.codec.decode(raw,name,a[2] or H.options(k).errors),#raw})
     end
     local encoder,decoder=classes(name)
@@ -74,7 +76,7 @@ function M.init(P,G)
     return info({P.native(encode),P.native(decode),reader,writer,encoder,decoder,name},{})
   end
   local function lookup(name)
-    if type(name)~="string" then P.fail("TypeError") end
+    if type(name)~="string" then P.fail("TypeError", P.must_be("lookup() argument","str",name)) end
     if name:find("%z") then P.fail("ValueError","embedded null character") end
     local key=name:lower():gsub("[^a-z0-9.]+","_"):gsub("^_+",""):gsub("_+$","")
     local canonical=R.need("python/codec_names")[key]
@@ -127,14 +129,14 @@ function M.init(P,G)
     end
   end
   G.namereplace_errors=P.native(function(a,k)
-    if #a~=1 or #k>0 then P.fail("TypeError") end
+    if #a~=1 or #k>0 then P.bad_call(a, k, 1, 1) end
     local exc=a[1]
     if not P.isinstance(exc,B.UnicodeEncodeError) then
       P.fail("TypeError","don't know how to handle " .. P.typeof(exc).name .. " in error callback")
     end
     P.codec.acquire(false)
     local obj=P.payload(P.attr(exc,"object"))
-    if type(obj)~="string" then P.fail("TypeError") end
+    if type(obj)~="string" then P.fail("TypeError", "object attribute must be str") end
     local size=P.length(obj)
     local first=math.min(size-1,math.max(0,P.index(P.attr(exc,"start"))))
     local last=math.min(size,math.max(1,P.index(P.attr(exc,"end"))))
@@ -158,11 +160,11 @@ function M.init(P,G)
   G.BOM32_LE,G.BOM32_BE=G.BOM_LE,G.BOM_BE
   G.BOM64_LE,G.BOM64_BE=G.BOM_UTF32_LE,G.BOM_UTF32_BE
   G.utf_7_encode=P.native(function(a,k)
-    if #k>0 or #a<1 or #a>2 then P.fail("TypeError") end
+    if #k>0 or #a<1 or #a>2 then P.bad_call(a, k, 1, 2) end
     return P.call(H.call(G.getencoder,"utf-7"),a,k)
   end)
   G.utf_7_decode=P.native(function(a,k)
-    if #k>0 or #a<1 or #a>3 then P.fail("TypeError") end
+    if #k>0 or #a<1 or #a>3 then P.bad_call(a, k, 1, 3) end
     return partial("utf-7",P.buffer(a[1]),a[2] or "strict",P.truth(a[3] or false))
   end)
   G.utf_8_decode=P.native(function(a)

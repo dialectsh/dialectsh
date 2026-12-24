@@ -39,7 +39,7 @@ function M.entry(P)
 end
 function M.init(P,G)
   G.main=P.native(function(a,k)
-    if #a>0 or #k>0 then P.fail("TypeError") end
+    if #a>0 or #k>0 then P.bad_call(a, k, 0, 0) end
     return M.entry(P)
   end)
 end

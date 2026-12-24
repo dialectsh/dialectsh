@@ -6,7 +6,7 @@ return function(P,H)
     if v==P.none then return {} end
     local out=H.array(v)
     for _,item in ipairs(out) do
-      if type(item)~="string" then P.fail("TypeError") end
+      if type(item)~="string" then P.fail("TypeError", P.must_be("a delimiter or prefix","str",item)) end
       if item=="" then P.fail("ValueError","empty separator") end
     end
     return out
@@ -15,7 +15,7 @@ return function(P,H)
     p.delimiters=prefixes(o.delimiters,{"=",":"})
     p.comments=prefixes(o.comment_prefixes,{";","#"})
     p.inline=prefixes(o.inline_comment_prefixes,{})
-    if #p.delimiters==0 then P.fail("ValueError") end
+    if #p.delimiters==0 then P.fail("ValueError", "there must be a delimiter") end
   end
   local function uncomment(p,t)
     for _,prefix in ipairs(p.comments) do

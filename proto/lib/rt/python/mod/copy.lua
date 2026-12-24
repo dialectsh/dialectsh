@@ -125,9 +125,9 @@ function M.init(P, G)
     return out
   end
   G.replace = P.native(function(a,k)
-    if #a ~= 1 then P.fail("TypeError") end
+    if #a ~= 1 then P.bad_call(a, nil, 1, 1) end
     local hook = P.special(a[1],"__replace__")
-    if not hook then P.fail("TypeError","object does not support replacement") end
+    if not hook then P.fail("TypeError","replace() does not support "..P.type_name(a[1]).." objects") end
     return P.call(hook,{},k)
   end)
   G.copy = P.native(function(a) return clone(a[1]) end)

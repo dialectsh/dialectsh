@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: MIT
 -- Install Python values and ordered key storage for the runtime. iter.lua walks the keys.
 local M = {}
+local T = R.need("python/textindex")
 
 function M.install(P)
   local kind, integer, fail = P.kind, P.integer, P.fail
@@ -24,7 +25,10 @@ function M.install(P)
     if v ~= nil and v == P.ascii_line then return #v end
     local tag = kind(v)
     if tag=="view" then return v.source.n end
-    if tag=="string" then return (utf8.len(v,1,-1,true)) end
+    if tag=="string" then
+      if #v<=T.SHORT then return (utf8.len(v,1,-1,true)) end
+      return T.length(v)
+    end
     if P.byte_kind(tag) then return #v.raw end
     if tag=="range" and type(v.n)=="table" then fail("OverflowError", "range is too large") end
     if tag=="list" or tag=="tuple" or tag=="dict" or tag=="set" or tag=="frozenset" or tag=="range" then return v.n end
@@ -32,10 +36,10 @@ function M.install(P)
     if f then
       local n = P.wide_index(P.call(f,{},{}))
       if I.negative(n) then fail("ValueError","__len__() should return >= 0") end
-      if type(n)=="table" then fail("OverflowError") end
+      if type(n)=="table" then fail("OverflowError", "cannot fit 'int' into an index-sized integer") end
       return n
     end
-    fail("TypeError")
+    fail("TypeError", "object of type '" .. P.type_name(v) .. "' has no len()")
   end
   function P.truth(v)
     if v==N or v==false or v==0 or v=="" then return false end
@@ -47,7 +51,9 @@ function M.install(P)
       local test=P.special(v,"__bool__")
       if test then
         local answer=P.call(test,{},{})
-        if type(answer)~="boolean" then fail("TypeError") end
+        if type(answer)~="boolean" then
+          fail("TypeError", "__bool__ should return bool, returned " .. P.type_name(answer))
+        end
         return answer
       end
       if P.special_raw(v,"__len__")~=nil then return P.length(v)>0 end
@@ -234,7 +240,10 @@ function M.install(P)
       local h
       if receiver then h = P.positional(f, receiver)
       else h = P.call(f, {}, {}) end
-      if math.type(h) ~= "integer" then h = integer(h) end
+      if math.type(h) ~= "integer" then
+        if not I.isint(P.payload(h)) and type(h) ~= "boolean" then fail("TypeError", "__hash__ method should return an integer") end
+        h = integer(h)
+      end
       if type(h)=="table" then return int_hash(h) end
       if h==-1 then return -2 end
       return h
@@ -277,7 +286,7 @@ function M.install(P)
     return h
   end
   B.hash=P.native(function(args,kw)
-    if #args~=1 or #kw~=0 then fail("TypeError") end
+    if #args~=1 or #kw~=0 then P.bad_call(args, kw, 1, 1) end
     return value_hash(args[1])
   end)
   -- The ordered vector serves iteration. Once a key needs Python hashing,
@@ -444,7 +453,7 @@ function M.install(P)
     for i,key in ipairs(d.keys) do
       if normalize(key)==id then return remove_entry(d, id, i) end
     end
-    error("dict or set lost stored key")
+    fail("SystemError","dict or set lost stored key")
   end
   function P.dict_popitem(d)
     local i = d.n
@@ -501,14 +510,22 @@ function M.install(P)
       local start,stop,step=bounds(v.n,unpack_slice(k))
       return P.call(B.range,{at(start),at(stop),I.mul(step,v.step)},{})
     end
+    if math.type(k)~="integer" and not I.isint(P.payload(k)) and type(k)~="boolean" and not P.special_raw(k,"__index__") then
+      fail("TypeError","range indices must be integers or slices, not "..P.type_name(k))
+    end
     local i=P.wide_index(k)
     if I.negative(i) then i=I.add(i,v.n) end
     if I.negative(i) or I.cmp(i,v.n)>=0 then fail("IndexError","range object index out of range") end
     return at(i)
   end
   local function position(v,k,message)
+    if math.type(k)~="integer" and not I.isint(P.payload(k)) and type(k)~="boolean" and not P.special_raw(k,"__index__") then
+      if type(P.payload(v))=="string" then fail("TypeError","string indices must be integers, not '"..P.type_name(k).."'") end
+      local name=P.type_name(v)
+      fail("TypeError",(name=="bytes" and "byte" or name).." indices must be integers or slices, not "..P.type_name(k))
+    end
     k=P.wide_index(k)
-    if type(k)=="table" then fail("IndexError",message) end
+    if type(k)=="table" then fail("IndexError","cannot fit 'int' into an index-sized integer") end
     local n=P.length(v)
     if k<0 then k=k+n end
     if k<0 or k>=n then fail("IndexError",message) end
@@ -524,6 +541,7 @@ function M.install(P)
       return P[tag](value.raw:sub(start+1,stop))
     end
     step=P.clip_index(step)
+    if tag=="string" then return T.slice(value,start,stop,step) end
     local limit = stop - (step > 0 and 1 or -1)
     local data={}
     if P.byte_kind(tag) then
@@ -531,7 +549,6 @@ function M.install(P)
       return P[tag](table.concat(data))
     end
     for i=start,limit,step do data[#data+1]=P.get(value,i) end
-    if tag=="string" then return table.concat(data) end
     return P[tag](data)
   end
 
@@ -540,6 +557,9 @@ function M.install(P)
     if (tag=="list" or tag=="tuple") and math.type(k)=="integer" then
       local at=k<0 and k+v.n or k
       if at>=0 and at<v.n then return v.data[at+1] end
+    end
+    if tag=="string" and math.type(k)=="integer" then
+      return T.char(v,k) or fail("IndexError","string index out of range")
     end
     if tag=="dict" then
       -- Before hash buckets exist, only plain scalar storage keys can hit.
@@ -562,18 +582,20 @@ function M.install(P)
       if kind(k)=="slice" then return sequence_slice(v, tag, k) end
       local at=position(v,k,tag.." index out of range")
       if P.byte_kind(tag) then return v.raw:byte(at) end
-      if tag=="string" then
-        local start=utf8.offset(v,at)
-        return v:sub(start,utf8.offset(v,2,start)-1)
-      end
+      if tag=="string" then return T.char(v,at-1) end
       return v.data[at]
     end
-    fail("TypeError")
+    fail("TypeError", "'" .. P.type_name(v) .. "' object is not subscriptable")
   end
   local function replace(v,k,x)
     local start,stop,step=unpack_slice(k)
     local values={}
-    if x~=nil then P.extend(values,x) end
+    if x~=nil then
+      if not P.iterable(x) then
+        fail("TypeError","must assign iterable to extended slice")
+      end
+      P.extend(values,x)
+    end
     local lo,hi=bounds(v.n,start,stop,step)
     step=P.clip_index(step)
     if step==1 then
@@ -591,7 +613,10 @@ function M.install(P)
         for _,i in ipairs(indexes) do table.remove(v.data,i) end
         v.n=#v.data
       else
-        if #indexes~=#values then fail("ValueError") end
+        if #indexes~=#values then
+          fail("ValueError",
+            "attempt to assign sequence of size " .. #values .. " to extended slice of size " .. #indexes)
+        end
         for i,j in ipairs(indexes) do v.data[j]=values[i] end
       end
     end

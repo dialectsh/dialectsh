@@ -13,8 +13,10 @@ end
 local function newline(P,value,default)
   if value == nil then return default end
   if value == P.none then return nil end
-  if type(value) ~= "string" then P.fail("TypeError") end
-  if value ~= "" and value ~= "\n" and value ~= "\r" and value ~= "\r\n" then P.fail("ValueError") end
+  if type(value) ~= "string" then P.fail("TypeError", "illegal newline type: "..P.type_name(value)) end
+  if value ~= "" and value ~= "\n" and value ~= "\r" and value ~= "\r\n" then
+    P.fail("ValueError", "illegal newline value: "..P.repr(value))
+  end
   return value
 end
 
@@ -25,6 +27,7 @@ function M.open(P,args,kw,create)
     return P.call(P.attr(P.import_module("os",0),"fdopen"),args,kw)
   end
   local a = bindStreamArgs(P,args,kw,{"file","mode","buffering","encoding","errors","newline"})
+  if a[1]==nil then P.missing_arguments({},{"file"},1) end
   local name,mode = P.payload(a[1]),P.payload(a[2])
   local filename
   if type(name)~="string" then
@@ -32,37 +35,49 @@ function M.open(P,args,kw,create)
     name,filename=path,obj
   end
   if mode == nil then mode = "r" end
-  if type(name) ~= "string" or type(mode) ~= "string" then P.fail("TypeError") end
+  if type(name) ~= "string" or type(mode) ~= "string" then
+    P.fail("TypeError",
+      type(name) ~= "string" and "expected str, bytes or os.PathLike object, not "..P.type_name(a[1]) or P.must_be("open() argument 'mode'","str",mode))
+  end
   if name:find("\0",1,true) then P.fail("ValueError","embedded null character") end
   if a[3] ~= nil then
     a[3] = P.index(a[3])
-    if a[3] < -2147483648 or a[3] > 2147483647 then P.fail("OverflowError") end
+    if a[3] < -2147483648 or a[3] > 2147483647 then
+      P.fail("OverflowError", "Python int too large to convert to C int")
+    end
   end
   local flags,base = {}
   for c in mode:gmatch(".") do
-    if flags[c] or not c:match("[rwaxbt+]") then P.fail("ValueError","invalid mode") end
+    if flags[c] or not c:match("[rwaxbt+]") then P.fail("ValueError","invalid mode: "..P.repr(mode)) end
     if c:match("[rwax]") then
-      if base then P.fail("ValueError","invalid mode") end
+      if base then P.fail("ValueError","must have exactly one of create/read/write/append mode") end
       base = c
     end
     flags[c] = true
   end
-  if not base or (flags.b and flags.t) then P.fail("ValueError","invalid mode") end
+  if flags.b and flags.t then P.fail("ValueError","can't have text and binary mode at once") end
+  if not base then P.fail("ValueError","Must have exactly one of create/read/write/append mode and at most one plus") end
   local plus = flags["+"]
   local s = {name=name,filename=filename,mode=mode,binary=flags.b,readable=base=="r" or plus,writable=base~="r" or plus}
   for i=4,6 do
     if a[i] ~= nil and a[i] ~= P.none then
-      if type(a[i]) ~= "string" then P.fail("TypeError") end
+      if type(a[i]) ~= "string" then
+        P.fail("TypeError",
+          P.must_be("open() argument '"..({[4]="encoding",[5]="errors",[6]="newline"})[i].."'","str or None",a[i]))
+      end
       if a[i]:find("%z") then P.fail("ValueError","embedded null character") end
     end
   end
   if flags.b then
     for i=4,6 do
-      if a[i] ~= nil and a[i] ~= P.none then P.fail("ValueError") end
+      if a[i] ~= nil and a[i] ~= P.none then
+        P.fail("ValueError",
+          "binary mode doesn't take "..({[4]="an encoding",[5]="an errors",[6]="a newline"})[i].." argument")
+      end
     end
     s.mode = base.."b"..(plus and "+" or "")
   else
-    if a[3] == 0 then P.fail("ValueError") end
+    if a[3] == 0 then P.fail("ValueError", "can't have unbuffered text I/O") end
     if a[4] ~= nil and a[4] ~= P.none then
       if a[4]:lower() == "ascii" then
         s.encoding = "ascii"
@@ -166,12 +181,16 @@ end
 local function stringMethods(P)
   local ns,N = P.StringIO.namespace,P.none
   ns.__new__ = P.native(function(a)
-    if P.kind(a[1]) ~= "class" or not P.issubclass(a[1],P.StringIO) then P.fail("TypeError") end
+    if P.kind(a[1]) ~= "class" or not P.issubclass(a[1],P.StringIO) then
+      P.fail("TypeError", P.bad_allocation("_io.StringIO",a[1]))
+    end
     return P.stream({uninitialized=true,memory=true},a[1])
   end)
   local function init(a,k)
     local obj = table.remove(a,1)
-    if not P.isinstance(obj,P.StringIO) then P.fail("TypeError") end
+    if not P.isinstance(obj,P.StringIO) then
+      P.fail("TypeError", P.wrong_receiver("__init__","_io.StringIO",obj))
+    end
     local buf = memory(P,false,a,k)
     obj.stream = buf.stream
     obj.stream.obj = obj
@@ -179,7 +198,9 @@ local function stringMethods(P)
   end
   ns.__init__ = P.native_method(init)
   ns.__getstate__ = P.native_method(function(a,k)
-    if #a~=1 or #k~=0 or not P.isinstance(a[1],P.StringIO) then P.fail("TypeError") end
+    if #a~=1 or #k~=0 or not P.isinstance(a[1],P.StringIO) then
+      P.bad_method_call("__getstate__","_io.StringIO",a,k,1,1)
+    end
     local obj=a[1]
     local text=P.call(P.attr(obj,"getvalue"),{},{})
     local attrs=obj.attributes
@@ -187,14 +208,19 @@ local function stringMethods(P)
     return P.tuple({text,obj.stream.newline or N,obj.stream.tell(),attrs or N})
   end)
   ns.__setstate__ = P.native_method(function(a,k)
-    if #a ~= 2 or #k ~= 0 then P.fail("TypeError") end
+    if #a ~= 2 or #k ~= 0 then P.bad_call(a, k, 2, 2) end
     local obj,state = a[1],a[2]
-    if P.kind(state) ~= "tuple" or #state.data < 4 then P.fail("TypeError") end
+    if P.kind(state) ~= "tuple" or #state.data < 4 then
+      P.fail("TypeError", "_io.StringIO.__setstate__ argument should be 4-tuple, got "..P.type_name(state))
+    end
     local text,nl,pos,attrs = table.unpack(state.data)
     text = P.payload(text)
-    if type(text) ~= "string" or (attrs ~= N and P.kind(P.payload(attrs)) ~= "dict") then P.fail("TypeError") end
+    if type(text) ~= "string" or (attrs ~= N and P.kind(P.payload(attrs)) ~= "dict") then
+      P.fail("TypeError",
+        type(text) ~= "string" and "first item of state must be a string, not "..P.type_name(text) or "fourth item of state should be a dict, got a "..P.type_name(attrs))
+    end
     pos = P.index(pos)
-    if pos < 0 then P.fail("ValueError") end
+    if pos < 0 then P.fail("ValueError", "position value cannot be negative") end
     init({obj,text,nl},{})
     obj.stream.storage.raw = text
     obj.stream.seek(pos)
@@ -202,7 +228,9 @@ local function stringMethods(P)
     return N
   end)
   ns.flush = P.native_method(function(a,k)
-    if #a ~= 1 or #k ~= 0 or not P.isinstance(a[1],P.StringIO) then P.fail("TypeError") end
+    if #a ~= 1 or #k ~= 0 or not P.isinstance(a[1],P.StringIO) then
+      P.bad_method_call("flush","_io.StringIO",a,k,1,1)
+    end
     return N
   end)
   for _,name in ipairs({"closed","line_buffering","newlines"}) do
@@ -210,7 +238,7 @@ local function stringMethods(P)
       local s = a[1].stream
       if s.uninitialized then P.fail("ValueError","I/O operation on uninitialized object") end
       if name == "closed" then return s.closed == true end
-      if s.closed then P.fail("ValueError","I/O operation on closed file") end
+      if s.closed then P.fail("ValueError","I/O operation on closed file.") end
       if name == "newlines" then return s.newlines end
       return false
     end)},{})
@@ -222,7 +250,7 @@ local function extras(P)
   local N,nativeMethod = P.none,P.native_method
   local function state(obj)
     local s = obj.stream
-    if s.closed then P.fail("ValueError","I/O operation on closed file") end
+    if s.closed then P.fail("ValueError","I/O operation on closed file.") end
     return s
   end
   for _,cls in ipairs({P.StringIO,P.BytesIO,P.Text,P.Binary}) do
@@ -240,7 +268,9 @@ local function extras(P)
   end
   local ns = P.BytesIO.namespace
   local function bytesStream(a,k,max)
-    if #k>0 or #a<1 or #a>max or not P.isinstance(a[1],P.BytesIO) then P.fail("TypeError") end
+    if #k>0 or #a<1 or #a>max or not P.isinstance(a[1],P.BytesIO) then
+      P.bad_method_call("read","_io.BytesIO",a,k,1,max)
+    end
     local s=a[1].stream
     if s.closed then P.fail("ValueError","I/O operation on closed file.") end
     return s
@@ -282,7 +312,9 @@ local function extras(P)
   ns.read1 = nativeMethod(function(a) return H.method(a[1],"read",a[2] or -1) end)
   ns.readinto = nativeMethod(function(a)
     local target = P.payload(a[2])
-    if P.kind(target) ~= "bytearray" and not P.is_memoryview(target) then P.fail("TypeError") end
+    if P.kind(target) ~= "bytearray" and not P.is_memoryview(target) then
+      P.fail("TypeError", "readinto() argument must be read-write bytes-like object, not "..P.type_name(target))
+    end
     local raw = P.buffer(H.method(a[1],"read",H.call(P.builtins.len,target)))
     for i=1,#raw do P.set(target,i-1,raw:byte(i)) end
     return #raw
@@ -296,11 +328,15 @@ local function extras(P)
     local buffer,encoding,errors = a[1],a[2],a[3]
     if not encoding or encoding == N then encoding = "UTF-8" end
     if not errors or errors == N then errors = "strict" end
-    if type(encoding) ~= "string" then P.fail("TypeError") end
+    if type(encoding) ~= "string" then
+      P.fail("TypeError", P.must_be("TextIOWrapper() argument 'encoding'","str or None",encoding))
+    end
     local codecs=P.import_module("codecs",0)
     local decoder=H.call(H.method(codecs,"getincrementaldecoder",encoding),errors)
     local encoder=H.call(H.method(codecs,"getincrementalencoder",encoding),errors)
-    if type(buffer) ~= "table" or not buffer.stream or not buffer.stream.binary then P.fail("TypeError") end
+    if type(buffer) ~= "table" or not buffer.stream or not buffer.stream.binary then
+      P.fail("AttributeError", "'"..P.type_name(buffer).."' object has no attribute 'readable'")
+    end
     local base = state(buffer)
     local s = {readable=base.readable,writable=base.writable,errors=errors,newline=newline(P,a[4])}
     s.decoded=true
@@ -375,9 +411,11 @@ function M.init(P, G)
   G.FileIO.constructor=P.native(function(a,k)
     bindStreamArgs(P,a,k,{"name","mode","closefd","opener"})
     local mode=a[2] or "r"
-    if type(mode)~="string" then P.fail("TypeError") end
-    if a[3]~=nil and not P.truth(a[3]) then P.fail("ValueError") end
-    if a[4]~=nil and a[4]~=P.none then P.fail("NotImplementedError") end
+    if type(mode)~="string" then P.fail("TypeError", P.must_be("FileIO() argument 'mode'","str",mode)) end
+    if a[3]~=nil and not P.truth(a[3]) then
+      P.fail("ValueError", "Cannot use closefd=False with file name")
+    end
+    if a[4]~=nil and a[4]~=P.none then P.fail("NotImplementedError", "opener is not supported") end
     if not mode:find("b") then mode=mode.."b" end
     local obj=M.open(P,{a[1],mode,0},{})
     obj.cls=G.FileIO
@@ -398,8 +436,10 @@ function M.init(P, G)
   G.BufferedWriter.constructor=P.native(function(a,k)
     bindStreamArgs(P,a,k,{"raw","buffer_size"})
     local raw=a[1]
-    if type(raw)~="table" or not raw.stream or not raw.stream.binary then P.fail("TypeError") end
-    if a[2]~=nil and P.integer(a[2])<=0 then P.fail("ValueError") end
+    if type(raw)~="table" or not raw.stream or not raw.stream.binary then
+      P.fail("AttributeError", "'"..P.type_name(raw).."' object has no attribute 'writable'")
+    end
+    if a[2]~=nil and P.integer(a[2])<=0 then P.fail("ValueError", "buffer size must be strictly positive") end
     if not raw.stream.writable then raiseConstructed(P, H, P.UnsupportedOperation) end
     local s={binary=true,writable=true}
     function s.push(bytes) H.method(raw,"write",P.bytes(bytes)) end

@@ -39,7 +39,7 @@ function M.install(P)
     if P.pickle_buffer and kind(obj) == "instance" and obj.cls == P.pickle_buffer then obj = obj.view end
     if P.is_memoryview(obj) then return P.view_bytes(obj, exception or "BufferError") end
     local data = P.payload(obj)
-    if not P.byte_kind(kind(data)) then fail("TypeError", "a bytes-like object is required") end
+    if not P.byte_kind(kind(data)) then fail("TypeError", "a bytes-like object is required, not '" .. P.type_name(obj) .. "'") end
     return data.raw
   end
   P.buffer = buffer
@@ -49,22 +49,25 @@ function M.install(P)
     if v.tag == "bytes" then return text end
     return (name or "bytearray") .. "(" .. text .. ")"
   end
-  local function byte(value)
+  local function byte(value, one)
     local n = P.clip_index(P.wide_index(value))
-    if n < 0 or n > 255 then fail("ValueError", "byte must be in range(0, 256)") end
+    if n < 0 or n > 255 then fail("ValueError", (one or "byte") .. " must be in range(0, 256)") end
     return string.char(n)
   end
   function P.byte_needle(value)
     if P.byte_kind(kind(P.payload(value))) or P.is_memoryview(value) then return buffer(value) end
+    if math.type(value) ~= "integer" and type(value) ~= "boolean" and not P.ints.isint(P.payload(value)) and not P.special_raw(value, "__index__") then
+      fail("TypeError", "a bytes-like object is required, not '" .. P.type_name(value) .. "'")
+    end
     return byte(value)
   end
-  local function collect(source)
+  local function collect(source, one)
     if P.pickle_buffer and kind(source) == "instance" and source.cls == P.pickle_buffer then return buffer(source) end
     if P.is_memoryview(source) then return P.view_bytes(source) end
     if P.byte_kind(kind(P.payload(source))) then return buffer(source) end
     P.check_materialize(source)
     local parts = {}
-    for value in P.iter(source) do parts[#parts + 1] = byte(value) end
+    for value in P.iter(source) do parts[#parts + 1] = byte(value, one) end
     return table.concat(parts)
   end
   P.collect_bytes = collect
@@ -84,7 +87,10 @@ function M.install(P)
     local source, encoding, errors = values[1], values[2], values[3]
     local value = P.payload(source)
     if encoding ~= nil or errors ~= nil then
-      if type(value) ~= "string" or encoding == nil then fail("TypeError") end
+      if type(value) ~= "string" or encoding == nil then
+        fail("TypeError",
+          type(value) ~= "string" and "encoding without a string argument" or "string argument without an encoding")
+      end
       return P[tag](codec.encode(value, encoding, errors))
     end
     if source == nil then return P[tag]("") end
@@ -100,7 +106,10 @@ function M.install(P)
       return P[tag](string.rep("\0", size))
     end
     if type(value) == "string" then fail("TypeError", "string argument without an encoding") end
-    return P[tag](collect(source))
+    if not P.iterable(source) and not (P.pickle_buffer and P.isinstance(source, P.pickle_buffer)) then
+      fail("TypeError", "cannot convert '" .. P.type_name(source) .. "' object to " .. tag)
+    end
+    return P[tag](collect(source, tag == "bytes" and "bytes" or nil))
   end
   B.bytes = P.native(function(args, kw) return construct("bytes", args, kw) end)
   B.bytearray = P.native(function(args, kw) return construct("bytearray", args, kw) end)
@@ -145,14 +154,16 @@ function M.install(P)
   function P.replace_bytes(obj, key, value)
     if kind(key) ~= "slice" then
       local index = P.wide_index(key)
-      if type(index) == "table" then fail("IndexError") end
+      if type(index) == "table" then fail("IndexError", "cannot fit 'int' into an index-sized integer") end
       local replacement = value == nil and "" or byte(value)
       local pos = P.position(obj, index, "bytearray index out of range")
       update(obj, obj.raw:sub(1, pos - 1) .. replacement .. obj.raw:sub(pos + 1))
       return
     end
     local start, stop, step = P.unpack_slice(key)
-    if type(P.payload(value)) == "string" then fail("TypeError") end
+    if type(P.payload(value)) == "string" then
+      fail("TypeError", "can assign only bytes, buffers, or iterables of ints in range(0, 256)")
+    end
     local replacement = value == nil and "" or collect(value)
     local raw = obj.raw
     local lo, hi = P.slice_bounds(#raw, start, stop, step)
@@ -166,7 +177,9 @@ function M.install(P)
       size = size + 1
       positions[i + 1] = replacement:sub(size, size)
     end
-    if #replacement ~= 0 and size ~= #replacement then fail("ValueError") end
+    if #replacement ~= 0 and size ~= #replacement then
+      fail("ValueError", "attempt to assign bytes of size " .. #replacement .. " to extended slice of size " .. size)
+    end
     local result = {}
     for i = 1, #raw do result[i] = positions[i] or raw:sub(i, i) end
     update(obj, table.concat(result))
@@ -191,7 +204,7 @@ function M.install(P)
     return N
   end)
   mutable.pop = fixed(0, 1, function(obj, index)
-    local pos = P.position(obj, index == nil and -1 or P.index(index), "pop index out of range")
+    local pos = P.position(obj, index == nil and -1 or P.index(index), #obj.raw == 0 and "pop from empty bytearray" or "pop index out of range")
     local value = obj.raw:byte(pos)
     update(obj, obj.raw:sub(1, pos - 1) .. obj.raw:sub(pos + 1))
     return value
@@ -232,7 +245,7 @@ function M.install(P)
     sequence(array)
     simple(bytes,"__str__",0,P.repr)
     array.namespace.__str__=P.native_method(function(a,k)
-      if #a~=1 or #k~=0 then fail("TypeError") end
+      if #a~=1 or #k~=0 then P.bad_call(a, k, 1, 1) end
       local raw=unwrap(array,a[1])
       return P.bytes_repr(raw,P.typeof(a[1]).name)
     end)
@@ -242,7 +255,7 @@ function M.install(P)
     array.namespace.__hash__ = N
     for op, key in pairs({Add="__iadd__", Mult="__imul__"}) do
       array.namespace[key] = P.native_method(function(args, kw)
-        if #args ~= 2 or #kw ~= 0 then fail("TypeError") end
+        if #args ~= 2 or #kw ~= 0 then P.bad_call(args, kw, 2, 2) end
         local obj = unwrap(array, args[1])
         P.inplace(op, obj, args[2])
         return args[1]

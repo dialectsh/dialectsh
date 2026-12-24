@@ -42,7 +42,9 @@ function M.init(P, G)
   G.encode=fn({"string","charset","encoding","lang"},1,function(text,charset,enc,lang)
     charset=H.optional(charset,"utf-8")
     lang=H.optional(lang,"")
-    if type(text)~="string" or type(charset)~="string" or type(lang)~="string" then P.fail("TypeError") end
+    if type(text)~="string" or type(charset)~="string" or type(lang)~="string" then
+      P.fail("TypeError", "the text, the character set and the language must be strings")
+    end
     local bytes
     if charset=="unknown-8bit" then bytes=H.method(text,"encode","ascii","surrogateescape")
     else bytes=H.method(text,"encode",charset) end
@@ -57,7 +59,7 @@ function M.init(P, G)
   end)
   G.decode=P.native(function(a)
     local cs,enc,data=a[1]:match("^=%?([^?]+)%?([^?]+)%?(.-)%?=$")
-    if not cs then P.fail("ValueError") end
+    if not cs then P.fail("ValueError", "not enough values to unpack (expected 5, got 1)") end
     local charset,lang=cs:match("^([^*]+)%*?(.*)$")
     local fn=G["decode_"..enc:lower()]
     if not fn then P.fail("KeyError",enc:lower()) end

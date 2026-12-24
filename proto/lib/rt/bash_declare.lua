@@ -1317,7 +1317,7 @@ BB.unset = function(S, a)
         if X.isro(S, nn) then
           say(S, "unset: " .. nn .. ": cannot unset: readonly variable")
           st = pf(S, 1)
-        elseif NOUNSET[nn] then
+        elseif NOUNSET[nn] and not r then
           say(S, "unset: " .. nn .. ": cannot unset")
           st = pf(S, 1)
         elseif r then
@@ -1374,7 +1374,7 @@ BB.unset = function(S, a)
       elseif mode ~= "f" and not S.vars[n] and (S.rodyn or X.RODYN)[n] then
         say(S, "unset: " .. n .. ": cannot unset: readonly variable")
         st = pf(S, 1)
-      elseif mode ~= "f" and NOUNSET[n] then
+      elseif mode ~= "f" and NOUNSET[n] and not S.vars[n] then
         say(S, "unset: " .. n .. ": cannot unset")
         st = pf(S, 1)
       else

@@ -26,7 +26,7 @@ local function helpers(P)
     return opts
   end
   function H.bind(args, kw, names, extra)
-    if #args > #names then P.fail("TypeError") end
+    if #args > #names then P.too_many(#args, 0, #names) end
     local opts = {}
     for i, v in ipairs(args) do opts[names[i]] = v end
     for _, pair in ipairs(kw) do
@@ -35,7 +35,7 @@ local function helpers(P)
       for _, name in ipairs(names) do
         if key == name then valid = true end
       end
-      if not valid or opts[key] ~= nil then P.fail("TypeError") end
+      if not valid or opts[key] ~= nil then P.bad_keyword(key, valid) end
       opts[key] = pair[2]
     end
     return opts

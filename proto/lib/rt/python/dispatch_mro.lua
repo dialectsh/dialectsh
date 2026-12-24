@@ -55,12 +55,12 @@ return function(P,G,H)
   end
   G._c3_mro=P.native(function(a,k)
     local types=H.bind(a,k,{"cls","abcs"})
-    if not types.cls then P.fail("TypeError") end
+    if not types.cls then P.missing_arguments(types, {"cls"}, 1) end
     local bases=types.abcs or N
     return P.list(extend(types.cls,bases==N and {} or H.array(bases)))
   end)
   G._compose_mro=P.native(function(a,k)
-    if #a~=2 or #k>0 then P.fail("TypeError") end
+    if #a~=2 or #k>0 then P.bad_call(a, k, 2, 2) end
     return P.list(compose(a[1],a[2]))
   end)
   local function find(cls,registry)
@@ -81,7 +81,7 @@ return function(P,G,H)
     return best and P.get(registry,best) or N
   end
   G._find_impl=P.native(function(a,k)
-    if #a~=2 or #k>0 then P.fail("TypeError") end
+    if #a~=2 or #k>0 then P.bad_call(a, k, 2, 2) end
     return find(a[1],H.call(B.dict,a[2]))
   end)
   return find

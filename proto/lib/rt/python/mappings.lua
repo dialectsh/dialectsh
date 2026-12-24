@@ -21,11 +21,20 @@ function M.install(P)
     end
     local get_keys = P.optional_attr(source, "keys")
     if get_keys == nil then
-      if not pairs_allowed then fail("TypeError", "expected a mapping") end
+      if not pairs_allowed then fail("TypeError", "'" .. P.type_name(source) .. "' object is not a mapping") end
+      local index = -1
       for pair in P.iter(source) do
+        index = index + 1
         local parts = {}
-        P.extend(parts, pair)
-        if #parts ~= 2 then fail("ValueError") end
+        local ok, err = pcall(P.extend, parts, pair)
+        if not ok then
+          if not P.is_exception(err, "TypeError") then error(err, 0) end
+          fail("TypeError", "cannot convert dictionary update sequence element #" .. index .. " to a sequence")
+        end
+        if #parts ~= 2 then
+          fail("ValueError",
+            "dictionary update sequence element #" .. index .. " has length " .. #parts .. "; 2 is required")
+        end
         put(parts[1], parts[2])
       end
       return
@@ -44,22 +53,31 @@ function M.install(P)
     end, nil, pairs_allowed)
   end
 
+  local function call_name(callable)
+    local fn = kind(callable) == "bound" and callable.fn or callable
+    if kind(fn) == "function" then
+      local module = type(fn.module) == "string" and fn.module .. "." or ""
+      return module .. P.payload(fn.qualname or fn.name) .. "() "
+    end
+    local label = kind(fn) == "native" and (fn.function_name or fn.method or fn.name)
+    return label and label .. "() " or ""
+  end
+
+  -- f(*value)
+  function P.spread(args, value, callable)
+    if not P.iterable(value) then
+      fail("TypeError", call_name(callable) .. "argument after * must be an iterable, not " .. P.type_name(value))
+    end
+    P.extend(args, value)
+  end
+
   -- Each keyword is {text, value, original_key_if_distinct}.
   function P.keyword(kw, name, value, callable)
     local function check(key)
       for _, entry in ipairs(kw) do
         local first = entry[3] or entry[1]
         if rawequal(first, key) or P.truth(P.eq(first, key)) then
-          local fn = kind(callable) == "bound" and callable.fn or callable
-          local owner = ""
-          if kind(fn) == "function" then
-            local module = type(fn.module) == "string" and fn.module .. "." or ""
-            owner = module .. P.payload(fn.qualname or fn.name) .. "() "
-          elseif kind(fn) == "native" then
-            local label = fn.function_name or fn.method or fn.name
-            if label then owner = label .. "() " end
-          end
-          fail("TypeError", owner .. "got multiple values for keyword argument '" .. P.show(key) .. "'")
+          fail("TypeError", call_name(callable) .. "got multiple values for keyword argument '" .. P.show(key) .. "'")
         end
       end
     end
@@ -69,7 +87,12 @@ function M.install(P)
       -- Keep the original key for Python binding and **kwargs forwarding.
       kw[#kw+1] = {text, item, key ~= text and key or nil}
     end
-    if name == nil then return P.merge_mapping(value, put, check) end
+    if name == nil then
+      if kind(P.payload(value)) ~= "dict" and P.optional_attr(value, "keys") == nil then
+        fail("TypeError", call_name(callable) .. "argument after ** must be a mapping, not " .. P.type_name(value))
+      end
+      return P.merge_mapping(value, put, check)
+    end
     check(name)
     put(name, value)
   end
@@ -88,7 +111,7 @@ function M.install(P)
     ns.__hash__ = P.none
     ns.__init__ = P.native_method(function(args, kw) return P.call(ns.update, args, kw) end)
     ns.__getitem__ = P.native_method(function(args, kw)
-      if #args ~= 2 or #kw ~= 0 then fail("TypeError") end
+      if #args ~= 2 or #kw ~= 0 then P.bad_call(args, kw, 2, 2) end
       local obj, key = args[1], args[2]
       local result = P.lookup(unwrap(base, obj), key)
       if result ~= nil then return result end
@@ -97,7 +120,7 @@ function M.install(P)
       fail("KeyError", key)
     end)
     ns.fromkeys = P.call(B.classmethod, {P.native(function(args, kw)
-      if #args < 2 or #args > 3 or #kw ~= 0 then fail("TypeError") end
+      if #args < 2 or #args > 3 or #kw ~= 0 then P.bad_call(args, kw, 2, 3) end
       local result = P.call(args[1], {}, {})
       local value = args[3]
       if value == nil then value = P.none end
@@ -119,7 +142,7 @@ function M.install(P)
     simple(base, "__or__", 1, P.dict_union)
     simple(base, "__ror__", 1, function(x, y) return P.dict_union(y, x) end)
     ns.__ior__ = P.native_method(function(args, kw)
-      if #args ~= 2 or #kw ~= 0 then fail("TypeError") end
+      if #args ~= 2 or #kw ~= 0 then P.bad_call(args, kw, 2, 2) end
       P.update(unwrap(base, args[1]), args[2], true)
       return args[1]
     end)

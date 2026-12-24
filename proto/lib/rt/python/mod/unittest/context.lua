@@ -23,7 +23,7 @@ function M.install(P, G, H, bindOptions, methods)
     return P.attr(owner,"_cleanups")
   end
   local function push(a,k)
-    if #a<2 then P.fail("TypeError") end
+    if #a<2 then P.bad_call(a, nil, 2) end
     local entry=P.tuple({a[2],P.tuple({table.unpack(a,3)}),P.call(B.dict,{},k)})
     return H.method(queue(a[1]),"append",entry)
   end
@@ -36,7 +36,7 @@ function M.install(P, G, H, bindOptions, methods)
   local function drain(owner)
     local q,errors=queue(owner),{}
     while P.truth(q) do
-      local ok,e=pcall(pop,q)
+      local ok,e=P.pcall(pop,q)
       if not ok then
         if not P.is_exception(e) or P.matches(e,B.KeyboardInterrupt) then error(e,0) end
         table.insert(errors,P.tuple({P.typeof(e),e,H.get(e,"__traceback__")}))
@@ -75,7 +75,7 @@ function M.install(P, G, H, bindOptions, methods)
   end
   local function enter(a,k,async)
     local cm=bindOptions(a,k,"owner cm",2,2).cm
-    if #a~=2 then P.fail("TypeError") end
+    if #a~=2 then P.bad_call(a, nil, 2, 2) end
     local cls=P.typeof(cm)
     local start=H.get(cls,async and "__aenter__" or "__enter__")
     local stop=H.get(cls,async and "__aexit__" or "__exit__")

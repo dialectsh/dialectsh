@@ -82,7 +82,7 @@ function M.init(P, G)
   G.reset_tzpath=P.native(function(a,k)
     local to=a[1]
     for _,pair in ipairs(k) do
-      if pair[1]~="to" or to~=nil then P.fail("TypeError") end
+      if pair[1]~="to" or to~=nil then P.bad_keyword(pair[1],pair[1]=="to") end
       to=pair[2]
     end
     local list={}
@@ -112,13 +112,13 @@ function M.init(P, G)
   end
   ns.from_file=H.call(P.builtins.classmethod,P.native(function(a,k)
     local v=P.bind_slots(a,k,3,{key=3})
-    if not v[2] then P.fail("TypeError") end
+    if not v[2] then P.fail("TypeError", "from_file() missing required argument 'file_obj' (pos 1)") end
     local z=parse(v[1],H.method(v[2],"read"),H.optional(v[3],P.none))
     z.description="zoneinfo.ZoneInfo.from_file("..P.repr(v[2])..")"
     return z
   end))
   ns.clear_cache=H.call(P.builtins.classmethod,P.native(function(a,k)
-    if #a~=1 then P.fail("TypeError") end
+    if #a~=1 then P.bad_call(a, nil, 1, 1) end
     local only=P.bind_slots(a,k,2,{only_keys=2})[2]
     if only==nil or only==P.none then cache={}
     else
@@ -127,7 +127,9 @@ function M.init(P, G)
     return P.none
   end))
   local function load(key,bypass)
-    if type(key)~="string" then P.fail("TypeError") end
+    if type(key)~="string" then
+      P.fail("TypeError", "expected str, bytes or os.PathLike object, not "..P.type_name(key))
+    end
     if not bypass and cache[key] then return cache[key] end
     if key:sub(1,1)=="/" then P.fail("ValueError","ZoneInfo keys may not be absolute paths, got: "..key) end
     for part in (key.."/"):gmatch("([^/]*)/") do
@@ -161,7 +163,9 @@ function M.init(P, G)
         if #z.rows>0 or z.rows.rule and z.rows.rule.lookup then return P.none end
         r=z.rows[0].record
       else
-        if not P.isinstance(x,P.attr(dt,"datetime")) then P.fail("TypeError") end
+        if not P.isinstance(x,P.attr(dt,"datetime")) then
+          P.fail("TypeError", "fromutc: argument must be a datetime instance")
+        end
         r=lookup(z,x,false)
       end
       if k=="tzname" then return r.name end

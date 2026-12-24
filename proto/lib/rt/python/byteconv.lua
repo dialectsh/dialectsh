@@ -17,11 +17,15 @@ function M.install(P)
     local values = bind_slots(args, kw, 2, {sep=1, bytes_per_sep=2})
     local sep = P.payload(values[1])
     local span = values[2] == nil and 1 or P.index(values[2])
-    if span < -2147483648 or span > 2147483647 then fail("OverflowError") end
+    if span < -2147483648 or span > 2147483647 then
+      fail("OverflowError", "Python int too large to convert to C int")
+    end
     if sep == nil then return (obj.raw:gsub(".", hex)) end
     if kind(sep) == "bytes" then sep = sep.raw end
-    if type(sep) ~= "string" then fail("TypeError") end
-    if #sep ~= 1 or sep:byte() > 127 then fail("ValueError") end
+    if type(sep) ~= "string" then fail("TypeError", "sep must be str or bytes.") end
+    if #sep ~= 1 or sep:byte() > 127 then
+      fail("ValueError", #sep ~= 1 and utf8.len(sep) ~= 1 and "sep must be length 1." or "sep must be ASCII.")
+    end
     local raw, out = obj.raw, {}
     if span == 0 then return (raw:gsub(".", hex)) end
     for i = 1, #raw do
@@ -33,9 +37,9 @@ function M.install(P)
   end
 
   local function fromhex(args, kw)
-    if #args ~= 2 or #kw ~= 0 then fail("TypeError") end
+    if #args ~= 2 or #kw ~= 0 then P.bad_call(args, kw, 2, 2) end
     local cls, text = args[1], P.payload(args[2])
-    if type(text) ~= "string" then fail("TypeError") end
+    if type(text) ~= "string" then fail("TypeError", P.must_be("fromhex() argument", "str", text)) end
     local out, pos = {}, 1
     while pos <= #text do
       local ch = text:sub(pos, pos)
@@ -54,10 +58,12 @@ function M.install(P)
     return P.call(cls, {P.bytes(table.concat(out))}, {})
   end
 
-  local function options(values)
+  local function options(values, name)
     local order = P.payload(values[2])
-    if order ~= nil and type(order) ~= "string" then fail("TypeError") end
-    if order ~= nil and order ~= "big" and order ~= "little" then fail("ValueError", "invalid byteorder") end
+    if order ~= nil and type(order) ~= "string" then
+      fail("TypeError", P.must_be(name .. "() argument 'byteorder'", "str", order))
+    end
+    if order ~= nil and order ~= "big" and order ~= "little" then fail("ValueError", "byteorder must be either 'little' or 'big'") end
     return order == "little", values[3] ~= nil and P.truth(values[3])
   end
   -- Invert one's-complement magnitudes before packing negative values. This
@@ -65,7 +71,7 @@ function M.install(P)
   P.method_tables.int.to_bytes = function(obj, args, kw)
     local values = bind_slots(args, kw, 2, {length=1, byteorder=2, signed=3})
     local size = values[1] == nil and 1 or P.index(values[1])
-    local little, signed = options(values)
+    local little, signed = options(values, "to_bytes")
     if size < 0 then fail("ValueError", "length argument must be non-negative") end
     if size > P.MAX_OUTPUT_BYTES then fail("MemoryError") end
     local value = P.integer(obj)
@@ -87,11 +93,11 @@ function M.install(P)
 
   local function from_bytes(cls, args, kw)
     local values = bind_slots(args, kw, 2, {bytes=1, byteorder=2, signed=3})
-    local little, signed = options(values)
+    local little, signed = options(values, "from_bytes")
     local source = values[1]
-    if source == nil then fail("TypeError") end
+    if source == nil then fail("TypeError", "from_bytes() missing required argument 'bytes' (pos 1)") end
     source = P.bytes_hook(source) or source
-    if type(P.payload(source)) == "string" then fail("TypeError") end
+    if type(P.payload(source)) == "string" then fail("TypeError", "cannot convert 'str' object to bytes") end
     local raw = P.collect_bytes(source)
     if little then raw = raw:reverse() end
     local negative = signed and #raw ~= 0 and raw:byte() >= 128

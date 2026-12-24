@@ -126,7 +126,10 @@ function M.init(P, G)
   jar.clear=nativeMethod(function(a,k)
     local o=H.options(k)
     local d,p,n=a[2] or o.domain or N,a[3] or o.path or N,a[4] or o.name or N
-    if n~=N and p==N or p~=N and d==N then P.fail("ValueError") end
+    if n~=N and p==N or p~=N and d==N then
+      P.fail("ValueError",
+        n~=N and "domain and path must be given to remove a cookie by name" or "domain must be given to remove cookies by path")
+    end
     return remove(a[1],function(x)
       local v=x.attrs
       return (d==N or d==v.domain) and (p==N or p==v.path) and (n==N or n==v.name)
@@ -192,7 +195,9 @@ function M.init(P, G)
     moz[mode]=bindExtension("self filename ignore_discard ignore_expires",1,function(x,filename,ignore_discard,ignore_expires)
       local file=H.optional(filename,N)
       if file==N then file=x.attrs.filename end
-      if file==N then P.fail("ValueError") end
+      if file==N then
+        P.fail("ValueError", "a filename was not supplied (nor was the CookieJar instance initialised with one)")
+      end
       local discard=P.truth(ignore_discard or false)
       local expired=P.truth(ignore_expires or false)
       local function keep(c)
@@ -207,7 +212,9 @@ function M.init(P, G)
             local row={domain,c.domain:sub(1,1)=="." and "TRUE" or "FALSE",c.path,P.truth(c.secure) and "TRUE" or "FALSE",
               c.expires==N and "" or tostring(c.expires),c.name,c.value}
             for _,v in ipairs(row) do
-              if v:find("[\t\r\n]") then P.fail("ValueError") end
+              if v:find("[\t\r\n]") then
+                P.fail("ValueError", "a cookie must not contain a tab or a line break")
+              end
             end
             out[#out+1]=table.concat(row,"\t").."\n"
           end

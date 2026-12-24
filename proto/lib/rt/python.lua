@@ -53,7 +53,9 @@ function M.new_state(S, args, parent)
   P.set(globals, "__spec__", P.none)
   if S.file and not parent then P.set(globals, "__file__", S.file) end
   P.builtins.open = P.native(function(a,kw)
-    return R.need("python/mod/io").open(P,a,kw)
+    -- not a tail call: messages about its arguments look for this function on the stack
+    local stream=R.need("python/mod/io").open(P,a,kw)
+    return stream
   end)
   P.setup_modules(globals)
   return P, globals
@@ -106,7 +108,7 @@ function M.environment(S, args)
     elseif S.python_module then
       init = function() P.run_module(S.python_module) end
     end
-    local ok, err = pcall(P.run_unit, init, globals, globals, P.filename)
+    local ok, err = P.pcall(P.run_unit, init, globals, globals, P.filename)
     if P.scheduler and (ok or P.is_exception(err)) then P.scheduler.finish() end
     if ok or P.is_exception(err) then
       if P.run_exit then P.run_exit() end

@@ -89,7 +89,7 @@ function M.init(P, G)
   base.send_response_only=nativeMethod(function(a)
     local msg=a[3] or N
     if msg==N then msg=reason(a[2]) end
-    if msg:find("[\r\n]") then P.fail("ValueError") end
+    if msg:find("[\r\n]") then P.fail("ValueError", "a header must not contain a line break") end
     a[1].lines={P.attr(a[1],"protocol_version").." "..a[2].." "..msg}
     return N
   end)
@@ -103,7 +103,7 @@ function M.init(P, G)
   end)
   base.send_header=nativeMethod(function(a)
     local s=a[2]..": "..P.show(a[3])
-    if s:find("[\r\n]") then P.fail("ValueError") end
+    if s:find("[\r\n]") then P.fail("ValueError", "a header must not contain a line break") end
     table.insert(a[1].lines,s)
     return N
   end)

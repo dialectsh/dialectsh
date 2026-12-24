@@ -19,7 +19,7 @@ return function(P,G,H,ns)
   end)
   local fields={"tag","attrib","text","tail"}
   ns.__copy__=nativeMethod(function(a,k)
-    if #a~=1 or #k>0 then P.fail("TypeError") end
+    if #a~=1 or #k>0 then P.bad_call(a, k, 1, 1) end
     local obj=a[1]
     local result=P.instance(obj.cls)
     for _,key in ipairs(fields) do P.setattr(result,key,P.attr(obj,key)) end
@@ -27,7 +27,7 @@ return function(P,G,H,ns)
     return result
   end)
   ns.__deepcopy__=nativeMethod(function(a,k)
-    if #a~=2 or #k>0 then P.fail("TypeError") end
+    if #a~=2 or #k>0 then P.bad_call(a, k, 2, 2) end
     local obj,memo=a[1],a[2]
     local result=P.instance(obj.cls)
     P.set(memo,H.call(B.id,obj),result)
@@ -39,19 +39,21 @@ return function(P,G,H,ns)
     return result
   end)
   ns.__getstate__=nativeMethod(function(a,k)
-    if #a~=1 or #k>0 then P.fail("TypeError") end
+    if #a~=1 or #k>0 then P.bad_call(a, k, 1, 1) end
     local state=P.dict()
     for _,key in ipairs(fields) do P.set(state,key,P.attr(a[1],key)) end
     P.set(state,"_children",a[1].children)
     return state
   end)
   ns.__setstate__=nativeMethod(function(a,k)
-    if #a~=2 or #k>0 then P.fail("TypeError") end
+    if #a~=2 or #k>0 then P.bad_call(a, k, 2, 2) end
     local obj,state=a[1],a[2]
-    if P.kind(state)~="dict" then P.fail("TypeError") end
+    if P.kind(state)~="dict" then P.fail("TypeError", "Expected a mapping, got "..P.repr(state)) end
     local tag=P.get(state,"tag")
     local children=H.optional(P.lookup(state,"_children"),P.list({}))
-    if P.kind(children)~="list" then P.fail("TypeError") end
+    if P.kind(children)~="list" then
+      P.fail("TypeError", "Expected a list of children, got "..P.repr(children))
+    end
     obj.children=validate(children)
     P.setattr(obj,"tag",tag)
     P.setattr(obj,"attrib",H.optional(P.lookup(state,"attrib"),P.dict()))
@@ -73,7 +75,9 @@ return function(P,G,H,ns)
   end)
   for _,key in ipairs({"append","extend","insert","remove"}) do
     ns[key]=nativeMethod(function(a,k)
-      if #k>0 or #a~=(key=="insert" and 3 or 2) then P.fail("TypeError") end
+      if #k>0 or #a~=(key=="insert" and 3 or 2) then
+        P.bad_call(a,k,key=="insert" and 3 or 2,key=="insert" and 3 or 2)
+      end
       if key=="extend" then a[2]=validate(H.call(B.list,a[2]))
       elseif key~="remove" then check(a[#a]) end
       return H.method(a[1].children,key,table.unpack(a,2))
@@ -82,7 +86,7 @@ return function(P,G,H,ns)
   for _,key in ipairs({"get","keys","items"}) do
     ns[key]=nativeMethod(function(a,k)
       if key=="get" then bindArgs(a,k,{false,"key","default"},2)
-      elseif #k>0 then P.fail("TypeError") end
+      elseif #k>0 then P.bad_call(a,k,1,1) end
       local v=H.method(P.attr(a[1],"attrib"),key,table.unpack(a,2))
       if key=="get" then return v end
       return H.call(B.list,v)
@@ -150,7 +154,7 @@ return function(P,G,H,ns)
     return iterate(a[1],a[2],false)
   end)
   ns.itertext=nativeMethod(function(a,k)
-    if #a~=1 or #k>0 then P.fail("TypeError") end
+    if #a~=1 or #k>0 then P.bad_call(a, k, 1, 1) end
     return iterate(a[1],nil,true)
   end)
 end

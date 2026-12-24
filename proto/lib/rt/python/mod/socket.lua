@@ -40,7 +40,9 @@ function M.init(P, G)
   local default=N
   local function seconds(v)
     if v==N then return N end
-    if type(v)~="number" then P.fail("TypeError") end
+    if type(v)~="number" then
+      P.fail("TypeError", "'"..P.type_name(v).."' object cannot be interpreted as an integer")
+    end
     if v~=v then P.fail("ValueError","Invalid value NaN (not a number)") end
     if v<0 then P.fail("ValueError","Timeout value out of range") end
     return v+0.0
@@ -52,7 +54,10 @@ function M.init(P, G)
   end)
   G.getaddrinfo=P.native(function(a)
     local host,port=a[1],a[2]
-    if type(host)~="string" or not tonumber(port) then P.fail("TypeError") end
+    if type(host)~="string" or not tonumber(port) then
+      P.fail("TypeError",
+        type(host)~="string" and "getaddrinfo() argument 1 must be string or None" or "Int or String expected")
+    end
     return P.list({P.tuple({host:find(":") and 10 or 2,1,6,"",P.tuple({host,tonumber(port)})})})
   end)
   G.getfqdn=P.native(function(a)
@@ -62,9 +67,9 @@ function M.init(P, G)
   end)
   G.inet_aton=P.native(function(a)
     local b={a[1]:match("^(%d+)%.(%d+)%.(%d+)%.(%d+)$")}
-    if #b~=4 then P.fail("OSError") end
+    if #b~=4 then P.fail("OSError", "illegal IP address string passed to inet_aton") end
     for _,v in ipairs(b) do
-      if tonumber(v)>255 then P.fail("OSError") end
+      if tonumber(v)>255 then P.fail("OSError", "illegal IP address string passed to inet_aton") end
     end
     return P.bytes(string.char(table.unpack(b)))
   end)
@@ -112,7 +117,10 @@ function M.init(P, G)
     local family,kind=H.optional(o.family,AF_INET),H.optional(o.type,1)
     if family==-1 then family=2 end
     if kind==-1 then kind=1 end
-    if math.type(family)~="integer" or math.type(kind)~="integer" then P.fail("TypeError") end
+    if math.type(family)~="integer" or math.type(kind)~="integer" then
+      P.fail("TypeError",
+        "'"..P.type_name(math.type(family)~="integer" and family or kind).."' object cannot be interpreted as an integer")
+    end
     new(a[1],family,kind & ~(G.SOCK_NONBLOCK|G.SOCK_CLOEXEC))
     if kind & G.SOCK_NONBLOCK~=0 then a[1].timeout=0.0 end
     return N
@@ -165,7 +173,9 @@ function M.init(P, G)
   end)
   ns.listen=nativeMethod(function(a)
     local backlog=H.optional(a[2],128)
-    if math.type(backlog)~="integer" then P.fail("TypeError") end
+    if math.type(backlog)~="integer" then
+      P.fail("TypeError", "'"..P.type_name(backlog).."' object cannot be interpreted as an integer")
+    end
     check(nil,nil,vp.listen(own(a[1]),math.max(0,math.min(backlog,G.SOMAXCONN))))
     a[1].listening=true
     return N
@@ -314,7 +324,7 @@ function M.init(P, G)
   end)
   ns.shutdown=nativeMethod(function(a)
     local how=({[0]="r",[1]="w",[2]="rw"})[a[2]]
-    if not how then P.fail("ValueError") end
+    if not how then P.fail("ValueError", "[Errno 22] Invalid argument") end
     check(nil,nil,vp.shutdown(open(a[1]),how))
     return N
   end)

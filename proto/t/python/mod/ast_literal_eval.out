@@ -1,0 +1,74 @@
+'007' -> SyntaxError
+'08' -> SyntaxError
+'999999999999999999999999999999999999999 -> SyntaxError
+'[1, 2]' -> [1, 2] list
+'(1, 2)' -> (1, 2) tuple
+"'a'" -> 'a' str
+'{3: 4}' -> {3: 4} dict
+'- 1' -> -1 int
+'+1' -> 1 int
+'--1' -> ValueError: malformed node or string on line 1: <ast.UnaryOp object
+'1+2j' -> (1+2j) complex
+'-1-2j' -> (-1-2j) complex
+'1j+1' -> ValueError: malformed node or string on line 1: <ast.BinOp object
+'1+2' -> ValueError: malformed node or string on line 1: <ast.BinOp object
+'2j-1j' -> ValueError: malformed node or string on line 1: <ast.BinOp object
+"b'x'" -> b'x' bytes
+"b'a' b'b'" -> b'ab' bytes
+"'a' 'b'" -> 'ab' str
+'{1,2}' -> {1, 2} set
+'set()' -> set() set
+'set([])' -> ValueError: malformed node or string on line 1: <ast.Call object
+'{}' -> {} dict
+'()' -> () tuple
+'(1,)' -> (1,) tuple
+'[[],[{}]]' -> [[], [{}]] list
+'None' -> None NoneType
+'True' -> True bool
+'...' -> Ellipsis ellipsis
+'  1' -> 1 int
+' \t[1]' -> [1] list
+'\n1' -> 1 int
+'1\n' -> 1 int
+'1 # c' -> 1 int
+'x' -> ValueError: malformed node or string on line 1: <ast.Name object
+'f()' -> ValueError: malformed node or string on line 1: <ast.Call object
+"f'x'" -> ValueError: malformed node or string on line 1: <ast.JoinedStr object
+'[1,' -> SyntaxError
+'1 2' -> SyntaxError
+'' -> SyntaxError
+"'\\ud800'" -> '\ud800' str
+'0x10' -> 16 int
+'0b11' -> 3 int
+'1_000' -> 1000 int
+'1.5e3' -> 1500.0 float
+'1e400' -> inf float
+'{**{}}' -> ValueError: malformed node or string: None
+'{1:2,1:3}' -> {1: 3} dict
+'{[]:1}' -> TypeError
+'{[]}' -> TypeError
+'not True' -> ValueError: malformed node or string on line 1: <ast.UnaryOp object
+'-True' -> ValueError: malformed node or string on line 1: <ast.Constant object
+'1 if 1 else 2' -> ValueError: malformed node or string on line 1: <ast.IfExp object
+'lambda: 1' -> ValueError: malformed node or string on line 1: <ast.Lambda object
+'[x for x in y]' -> ValueError: malformed node or string on line 1: <ast.ListComp object
+"'a'%1" -> ValueError: malformed node or string on line 1: <ast.BinOp object
+'1;2' -> SyntaxError
+'a=1' -> SyntaxError
+'\x00' -> SyntaxError
+"__import__('os')" -> ValueError: malformed node or string on line 1: <ast.Call object
+'[*[1]]' -> ValueError: malformed node or string on line 1: <ast.Starred object
+"-'a'" -> ValueError: malformed node or string on line 1: <ast.Constant object
+"'\xe9'" -> '\xe9' str
+'1\\\n+2j' -> (1+2j) complex
+'[\n1,\n x]' -> ValueError: malformed node or string on line 3: <ast.Name object
+'((((((((((((((((((((((((((((((((((((((( -> SyntaxError
+5
+[1]
+ValueError: malformed node or string: 5
+ValueError: malformed node or string: b'1'
+ValueError: malformed node or string: None
+[1]
+ValueError: malformed node or string: <ast.Dict
+-3
+RecursionError

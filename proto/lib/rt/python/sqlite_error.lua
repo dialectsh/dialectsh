@@ -16,7 +16,8 @@ return function(P,G,H)
     ["UNIQUE constraint failed"]="CONSTRAINT_UNIQUE",
   }
   return function(cls,message)
-    local code=codes[message] or codes[message:match("^(.- constraint failed):")]
+    -- a remark of the host's follows SQLite's own words in parentheses
+    local code=codes[message] or codes[message:match("^(.- constraint failed):") or message:match("^(.-) %(")]
     if message:match("^no such ") or message:match("syntax error$") then code="ERROR" end
     local exc=H.call(cls,message)
     if code then

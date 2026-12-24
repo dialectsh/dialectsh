@@ -114,28 +114,34 @@ static int errtext1(lua_State *L) {
   luaL_tolstring(L, 1, 0);
   return 1;
 }
-const char *vp_errtext(lua_State *L) {
-  int t = lua_type(L, -1);
-  if (t == LUA_TSTRING || t == LUA_TNUMBER)
-    return lua_tostring(L, -1);
-  // (raw: an __index of the value would run unprotected here, where a report is being made)
+// arg 1: the error value -> its text
+static int errtext(lua_State *L) {
+  int t = lua_type(L, 1);
+  if (t == LUA_TNUMBER)
+    return errtext1(L);
+  // (raw: an __index of the value has no place in a report)
   if (t == LUA_TTABLE) {
     lua_pushliteral(L, "msg");
-    lua_rawget(L, -2);
+    if (lua_rawget(L, 1) == LUA_TSTRING)
+      return 1;
   }
-  if (t == LUA_TTABLE && lua_type(L, -1) == LUA_TSTRING) {
-    lua_remove(L, -2);
-    return lua_tostring(L, -1);
-  }
-  if (t == LUA_TTABLE)
-    lua_pop(L, 1);
-  if (luaL_getmetafield(L, -1, "__tostring") != LUA_TNIL) {
-    lua_pop(L, 1);
+  if (luaL_getmetafield(L, 1, "__tostring") != LUA_TNIL) {
     lua_pushcfunction(L, errtext1);
-    lua_insert(L, -2);
+    lua_pushvalue(L, 1);
     if (!lua_pcall(L, 1, 1, 0) && lua_type(L, -1) == LUA_TSTRING)
+      return 1;
+  }
+  lua_pushfstring(L, "a %s error value", lua_typename(L, t));
+  return 1;
+}
+const char *vp_errtext(lua_State *L) {
+  if (lua_type(L, -1) == LUA_TSTRING)
+    return lua_tostring(L, -1);
+  if (lua_checkstack(L, 1)) {
+    lua_pushcfunction(L, errtext);
+    lua_insert(L, -2);
+    if (!lua_pcall(L, 1, 1, 0) || lua_type(L, -1) == LUA_TSTRING)
       return lua_tostring(L, -1);
   }
-  lua_pop(L, 1);
-  return lua_pushfstring(L, "a %s error value", lua_typename(L, t));
+  return "not enough memory";
 }

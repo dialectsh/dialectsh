@@ -264,7 +264,14 @@ void dd_main()
   } else iname = "stdin";
   // GNU dd truncates a named output on open when the seek covers
   // less than one output block. Leave inherited output untruncated.
-  if (oname) ofd = xcreate(oname, oflags|(seek<obs ? trunc : 0), 0666);
+  // (dialectsh: a file that is cut below, at the seek, is not opened for
+  // appending yet: a policy is told ">>" only when what is there stays)
+  if (oname) {
+    int cut = trunc && seek>=obs;
+
+    ofd = xcreate(oname, (oflags & ~(cut ? O_APPEND : 0))|(cut ? 0 : trunc),
+      0666);
+  }
   else {
     oname = "stdout";
     trunc = 0;
@@ -301,6 +308,9 @@ void dd_main()
     if (trunc && seek>=obs && !fstat(ofd, &st) && S_ISREG(st.st_mode)
         && ftruncate(ofd,seek))
       perror_exit("truncate");
+    if (trunc && seek>=obs && (oflags&O_APPEND)
+        && fcntl(ofd, F_SETFL, fcntl(ofd, F_GETFL)|O_APPEND))
+      perror_exit("append");
   }
 
   // output start position, output bytes available
@@ -423,9 +433,10 @@ void dd_main()
   }
   if ((conv & _DD_conv_fsync) && fsync(ofd)) perror_exit("%s: fsync", oname);
 
+  // dialectsh: a failed close is a failed write, as GNU dd
+  if (ofd != 1 && close(ofd)) perror_exit("closing output file '%s'", oname);
   if (CFG_TOYBOX_FREE) {
     close(ifd);
-    close(ofd);
     free(base);
   }
 }

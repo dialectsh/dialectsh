@@ -8,7 +8,7 @@ return function(P,G,H)
   local function invalid() P.fail("ValueError","invalid format string") end
   fmt.parse=m(function(a)
     local text,pos=a[2],1
-    if type(text)~="string" then P.fail("TypeError") end
+    if type(text)~="string" then P.fail("TypeError", P.must_be("argument","str",text)) end
     return P.iterator(function()
       if pos>#text then return end
       local mark=text:find("[{}]",pos) or #text+1
@@ -97,7 +97,9 @@ return function(P,G,H)
         local nested=method(obj,"_vformat",spec,args,kw,used,depth-1,index)
         index=P.get(nested,1)
         local formatted=method(obj,"format_field",value,P.get(nested,0))
-        if type(formatted)~="string" then P.fail("TypeError") end
+        if type(formatted)~="string" then
+          P.fail("TypeError", "sequence item 0: expected str instance, "..P.type_name(formatted).." found")
+        end
         table.insert(parts,formatted)
       end
     end

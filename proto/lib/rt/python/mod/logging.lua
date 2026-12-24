@@ -12,7 +12,9 @@ function M.init(P, G)
   local function bindMethodOptions(a,k,names)
     local opts,keys={},{}
     for key in names:gmatch("[%w_]+") do keys[#keys+1]=key end
-    if #a>#keys+1 then P.fail("TypeError") end
+    if #a>#keys+1 then
+      P.fail("TypeError", "too many positional arguments: "..#a-1 .." for at most "..#keys)
+    end
     for i=2,#a do opts[keys[i-1]]=a[i] end
     for _,pair in ipairs(k) do
       local key=pair[1]
@@ -184,7 +186,9 @@ function M.init(P, G)
     if f.style~="%" and f.style~="{" then P.fail("ValueError","Style must be one of: %,{,$") end
     f.pattern=H.optional(o.fmt,N)
     if f.pattern==N or f.pattern=="" then f.pattern=f.style=="%" and "%(message)s" or "{message}" end
-    if type(f.pattern)~="string" or o.datefmt~=nil and o.datefmt~=N and type(o.datefmt)~="string" then P.fail("TypeError") end
+    if type(f.pattern)~="string" or o.datefmt~=nil and o.datefmt~=N and type(o.datefmt)~="string" then
+      P.fail("TypeError", "the format and the date format must be strings")
+    end
     if H.enabled(o.validate) and not f.pattern:find(f.style=="%" and "%%%([%w_]+%)[#0 +%.%d%-]*%a" or "{[%w_]+[^}]*}") then
       P.fail("ValueError","Invalid format "..P.repr(f.pattern).." for '"..f.style.."' style")
     end
@@ -234,7 +238,9 @@ function M.init(P, G)
   buffering.formatFooter=buffering.formatHeader
   buffering.format=nativeMethod(function(a,k)
     local records=bindMethodOptions(a,k,"records").records
-    if records==nil then P.fail("TypeError") end
+    if records==nil then
+      P.fail("TypeError", "BufferingFormatter.format() missing 1 required positional argument: 'records'")
+    end
     if P.length(records)==0 then return "" end
     local out={H.method(a[1],"formatHeader",records)}
     for r in P.iter(records) do
@@ -323,7 +329,7 @@ function M.init(P, G)
   function P.logging_emit(emit)
     return nativeMethod(function(a,k)
       checkPositional(P, a, k, 2)
-      local ok,err=pcall(emit,a[1],a[2])
+      local ok,err=P.pcall(emit,a[1],a[2])
       if not ok then
         if not P.is_exception(err) or not P.matches(err,B.Exception) or P.matches(err,B.RecursionError) then error(err,0) end
         H.method(a[1],"handleError",a[2])
@@ -344,9 +350,13 @@ function M.init(P, G)
     local d=h.attrs
     d.baseFilename=H.method(P.import_module("posixpath",0),"abspath",o.filename)
     d.mode,d.encoding,d.errors=H.optional(o.mode,"a"),H.optional(o.encoding,N),H.optional(o.errors,N)
-    if d.mode~="w" and d.mode~="a" and d.mode~="x" then P.fail("ValueError","invalid mode") end
-    if d.encoding~=N and (type(d.encoding)~="string" or not d.encoding:lower():match("^utf[-_]?8$")) then P.fail("LookupError") end
-    if d.errors~=N and type(d.errors)~="string" then P.fail("TypeError") end
+    if d.mode~="w" and d.mode~="a" and d.mode~="x" then P.fail("ValueError","invalid mode: "..P.repr(d.mode)) end
+    if d.encoding~=N and (type(d.encoding)~="string" or not d.encoding:lower():match("^utf[-_]?8$")) then
+      P.fail("LookupError", "unknown encoding: "..P.show(d.encoding))
+    end
+    if d.errors~=N and type(d.errors)~="string" then
+      P.fail("TypeError", P.must_be("errors","str or None",d.errors))
+    end
     if d.errors~=N and d.errors:find("%z") then P.fail("ValueError","embedded null character") end
     d.delay=P.truth(H.optional(o.delay,false))
     P.setattr(h,"terminator","\n")
@@ -491,7 +501,9 @@ function M.init(P, G)
     if o.handlers~=nil and o.handlers~=N then
       list=H.array(o.handlers)
       for _,handler in ipairs(list) do
-        if not P.isinstance(handler,G.Handler) then P.fail("TypeError") end
+        if not P.isinstance(handler,G.Handler) then
+          P.fail("TypeError", P.must_be("a handler","a logging.Handler",handler))
+        end
       end
     elseif o.filename~=nil and o.filename~=N then
       list={H.call(G.FileHandler,o.filename,
@@ -507,7 +519,7 @@ function M.init(P, G)
     return N
   end
   G.basicConfig=P.native(function(a,k)
-    if #a>0 then P.fail("TypeError") end
+    if #a>0 then P.bad_call(a, nil, 0, 0) end
     return basic(H.options(k))
   end)
   local function log(currentLogger,levelNumber,msg,args,o)
@@ -528,11 +540,16 @@ function M.init(P, G)
       local levelNumber=defaultLevel
       if key=="log" then levelNumber,messageIndex=a[messageIndex],messageIndex+1 end
       local o=bindMethodOptions({currentLogger},k,"msg exc_info stacklevel stack_info extra")
-      if o.msg~=nil and a[messageIndex]~=nil then P.fail("TypeError") end
+      if o.msg~=nil and a[messageIndex]~=nil then
+        P.fail("TypeError", "got multiple values for argument 'msg'")
+      end
       if o.stacklevel~=nil then o.stacklevel=P.index(o.stacklevel) end
       if o.stack_info~=nil then o.stack_info=P.truth(o.stack_info) end
       local msg=H.optional(a[messageIndex],o.msg)
-      if math.type(levelNumber)~="integer" or msg==nil then P.fail("TypeError") end
+      if math.type(levelNumber)~="integer" or msg==nil then
+        P.fail("TypeError",
+          msg==nil and "Logger."..key.."() missing 1 required positional argument: 'msg'" or "level must be an integer")
+      end
       if key=="exception" and o.exc_info==nil then o.exc_info=true end
       if isModuleCall and not P.truth(root.attrs.handlers) then basic({}) end
       return log(currentLogger,levelNumber,msg,{table.unpack(a,messageIndex+1)},o)

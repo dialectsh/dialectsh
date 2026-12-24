@@ -35,8 +35,10 @@ return function(P,G,H)
   abstractDefault("Generator","send",function() P.fail("StopIteration") end)
   abstractDefault("Generator","throw",function(a,k)
     local v=H.bind(a,k,{"self","typ","val","tb"})
-    if v.typ==nil then P.fail("TypeError") end
-    if v.tb~=nil and v.tb~=N and P.kind(v.tb)~="traceback" then P.fail("TypeError") end
+    if v.typ==nil then P.missing_arguments(v, {"typ"}, 1) end
+    if v.tb~=nil and v.tb~=N and P.kind(v.tb)~="traceback" then
+      P.fail("TypeError", "throw() third argument must be a traceback object")
+    end
     local err=v.val~=nil and v.val~=N and v.val or v.typ
     if P.exception_class(err) then err=P.call(err,{},{}) end
     if v.tb~=nil and v.tb~=N then

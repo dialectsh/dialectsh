@@ -5,7 +5,7 @@ return function(P,G,conn,class,m,db,check,programming)
   local ns=class("Blob")
   local function operational(msg) P.raise(H.call(G.OperationalError,msg)) end
   local function ident(name)
-    if type(name)~="string" then P.fail("TypeError") end
+    if type(name)~="string" then P.fail("TypeError", P.must_be("argument","str",name)) end
     if name:find("\0") then P.fail("ValueError","embedded null character") end
     return '"'..name:gsub('"','""')..'"'
   end
@@ -22,7 +22,7 @@ return function(P,G,conn,class,m,db,check,programming)
     return raw
   end
   conn.blobopen=P.native_method(function(a,k)
-    if #a~=4 then P.fail("TypeError") end
+    if #a~=4 then P.bad_call(a, nil, 4, 4) end
     local opts=H.bind({},k,{},{name=true,readonly=true})
     local name=H.optional(opts.name,"main")
     local tbl,col=ident(name).."."..ident(a[2]),ident(a[3])

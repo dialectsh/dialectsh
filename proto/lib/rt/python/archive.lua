@@ -24,7 +24,7 @@ return function(P)
   end
   function A.extract(entries,root,overwrite)
     root=H.method(os,"fspath",root)
-    if type(root)~="string" then P.fail("TypeError") end
+    if type(root)~="string" then P.fail("TypeError", P.must_be("the directory","str",root)) end
     local dirs,files={},{}
     local function directory(path)
       if dirs[path] then return end

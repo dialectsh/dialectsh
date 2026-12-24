@@ -37,38 +37,7 @@ local function reader(P,H,reg,fail)
       for key in P.iter(slots) do P.setattr(x,key,P.get(slots,key)) end
     end
   end
-  local function unicode(s)
-    local raw = s:gsub("[\128-\255]",function(c) return utf8.char(c:byte()) end)
-    raw = raw:gsub("\\U(%x%x%x%x%x%x%x%x)",function(h) return utf8.char(tonumber(h,16)) end)
-    return (raw:gsub("\\u(%x%x%x%x)",function(h) return utf8.char(tonumber(h,16)) end))
-  end
-  local function quoted(s, legacy)
-    local quote=s:sub(1,1)
-    if #s<2 or quote~="'" and quote~='"' or s:sub(-1)~=quote then fail("unquoted STRING") end
-    local escapes={n="\n",r="\r",t="\t",a="\a",b="\b",f="\f",v="\v",["\\"]="\\",["'"]="'",['"']='"'}
-    local out,i={},2
-    while i<#s do
-      local c=s:sub(i,i)
-      if c=="\\" then
-        i=i+1
-        if i==#s then P.fail("ValueError","Trailing \\ in string") end
-        c=s:sub(i,i)
-        if c=="x" then
-          local digits=s:match("^x(%x%x)",i)
-          if not digits then P.fail("ValueError","invalid hex escape") end
-          c=string.char(tonumber(digits,16))
-          i=i+2
-        elseif c:match("[0-7]") then
-          local digits=s:match("^[0-7][0-7]?[0-7]?",i)
-          c=string.char(tonumber(digits,8)%256)
-          i=i+#digits-1
-        else c=escapes[c] or "\\"..c end
-      end
-      out[#out+1]=c
-      i=i+1
-    end
-    return legacy(table.concat(out))
-  end
+  local text = R.need("python/pickle_text")(P,H,fail)
 
   local function input(file)
     local frame,pos="",1
@@ -207,27 +176,27 @@ local function reader(P,H,reg,fail)
       elseif c == op.NONE then push(N)
       elseif c == op.NEWTRUE then push(true)
       elseif c == op.NEWFALSE then push(false)
-      elseif c == op.INT or c == op.LONG then
-        local s = line()
-        if s == "01" or s == "00" then push(s == "01")
-        else push(H.call(B.int,(s:gsub("L$","")))) end
+      elseif c == op.INT then push(text.int(line(),state.pure))
+      elseif c == op.LONG then push(text.long(line(),state.pure))
       elseif c == op.BININT1 then push(uint(1))
       elseif c == op.BININT2 then push(uint(2))
       elseif c == op.BININT then push(string.unpack("<i4",read(4)))
       elseif c == op.LONG1 or c == op.LONG4 then
-        local raw = read(uint(c == op.LONG1 and 1 or 4))
+        local size = uint(c == op.LONG1 and 1 or 4)
+        if size > 0x7fffffff then fail("LONG pickle has negative byte count") end
+        local raw = read(size)
         push(P.call(P.attr(B.int,"from_bytes"),{P.bytes(raw),"little"},{{"signed",true}}))
-      elseif c == op.FLOAT then push(H.call(B.float,line()))
+      elseif c == op.FLOAT then push(text.float(line(),state.pure))
       elseif c == op.BINFLOAT then push(P.read_float(string.unpack(">d",read(8))))
-      elseif c == op.STRING then push(quoted(line(), legacy))
+      elseif c == op.STRING then push(text.quoted(line(),legacy))
       elseif c == op.BINSTRING or c == op.SHORT_BINSTRING then
         local count=c==op.BINSTRING and string.unpack("<i4",read(4)) or uint(1)
         if count<0 then fail("BINSTRING pickle has negative byte count") end
         push(legacy(read(count)))
-      elseif c == op.UNICODE then push(unicode(line()))
+      elseif c == op.UNICODE then push(text.unicode(line()))
       elseif c == op.BINUNICODE or c == op.SHORT_BINUNICODE or c == op.BINUNICODE8 then
-        local text=read(uint(c == op.BINUNICODE and 4 or c == op.SHORT_BINUNICODE and 1 or 8,"BINUNICODE"))
-        push(P.codec.decode(text,"utf-8","surrogatepass"))
+        local raw=read(uint(c == op.BINUNICODE and 4 or c == op.SHORT_BINUNICODE and 1 or 8,"BINUNICODE"))
+        push(P.codec.decode(raw,"utf-8","surrogatepass"))
       elseif c == op.BINBYTES or c == op.SHORT_BINBYTES or c == op.BINBYTES8 then
         push(P.bytes(read(uint(c == op.BINBYTES and 4 or c == op.SHORT_BINBYTES and 1 or 8,"BINBYTES"))))
       elseif c == op.BYTEARRAY8 then push(P.bytearray(read(uint(8,"BYTEARRAY8"))))
@@ -274,18 +243,26 @@ local function reader(P,H,reg,fail)
       elseif c == op.TUPLE then push(P.tuple(take()))
       elseif tuple_arity[c] then push(P.tuple(take(tuple_arity[c])))
       elseif c == op.PUT or c == op.BINPUT or c == op.LONG_BINPUT or c == op.MEMOIZE then
-        local i = c == op.MEMOIZE and count or c == op.PUT and tonumber(line()) or uint(c == op.BINPUT and 1 or 4)
-        if i<0 then P.fail("ValueError","negative PUT argument") end
+        local i
+        if c == op.MEMOIZE then i = count
+        elseif c == op.PUT then i = text.key(line(),state.pure)
+        else i = uint(c == op.BINPUT and 1 or 4) end
+        if type(i)=="number" and i<0 then P.fail("ValueError","negative PUT argument") end
         if memo[i] == nil then count = count+1 end
         memo[i] = top()
       elseif c == op.GET or c == op.BINGET or c == op.LONG_BINGET then
-        local i = c == op.GET and tonumber(line()) or uint(c == op.BINGET and 1 or 4)
+        local i
+        if c == op.GET then i = text.key(line(),state.pure)
+        else i = uint(c == op.BINGET and 1 or 4) end
         if memo[i] == nil then fail("Memo value not found at index "..i) end
         push(memo[i])
       elseif extension_width[c] then load_extension(uint(extension_width[c]))
       elseif c==op.INST or c==op.OBJ then
         local cls
-        if c==op.INST then cls=resolve(line(),line()) end
+        if c==op.INST then
+          local module = P.codec.decode(line(),"ascii","strict")
+          cls=resolve(module,P.codec.decode(line(),"ascii","strict"))
+        end
         local args=take()
         if c==op.OBJ then
           if #args==0 then underflow("unpickling stack underflow") end

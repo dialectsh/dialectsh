@@ -75,7 +75,7 @@ function M.install(P, globals, sys, terminal)
   end
 
   helper("help", "_Helper", "Type help() for interactive help, or help(object) for help about object.", function(args, kw)
-    if #kw > 0 or #args > 1 then P.fail("TypeError") end
+    if #kw > 0 or #args > 1 then P.bad_call(args, kw, 0, 1) end
     if #args == 1 then
       query(P, globals, builtins, args[1])
     else

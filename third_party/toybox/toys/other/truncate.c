@@ -34,8 +34,6 @@ static void do_truncate(int fd, char *name)
 {
   long long size, grow = 0;
 
-  if (fd<0) return;
-
   if (TT.type == -1) size = TT.size;
   else {
     // (dialectsh: with -r the relative size works from the reference's)
@@ -63,6 +61,7 @@ static void do_truncate(int fd, char *name)
 
 void truncate_main(void)
 {
+  char **names = toys.optargs;
   int cr = !FLAG(c);
   struct stat st;
 
@@ -85,6 +84,19 @@ void truncate_main(void)
 
   // Create files with mask rwrwrw.
   // Nonexistent files are only an error if we're supposed to create them.
-  loopfiles_rw(toys.optargs, O_WRONLY|O_CLOEXEC|(cr ? O_CREAT|WARN_ONLY : 0),
-    0666, do_truncate);
+  // (dialectsh: every other reason is one with -c too, "-" is a file of that
+  // name, as GNU, and a failed close is told. A FIFO without a reader is
+  // refused at once, not waited for)
+  for (; *names; names++) {
+    int fd = xnotstdio(open(*names,
+      O_WRONLY|O_CLOEXEC|O_NONBLOCK|(cr ? O_CREAT : 0), 0666));
+
+    if (fd<0) {
+      if (cr || errno != ENOENT)
+        perror_msg("cannot open '%s' for writing", *names);
+      continue;
+    }
+    do_truncate(fd, *names);
+    if (close(fd)) perror_msg("failed to close '%s'", *names);
+  }
 }

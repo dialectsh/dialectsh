@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: MIT
 -- Python imports random for MT19937 state, seeding and the shared generator used by random_distributions.
 local defineDictClass = R.need("python/mod/native-helpers").defineDictClass
+local libm = require("jqmath").f1
 local M = {}
 -- MT19937 uses zero-based words. Python tuple storage starts at one.
 local STATE_WORDS = 624
@@ -73,7 +74,7 @@ function M.init(P, G)
         if v>>32==0 then return {v} end
         return {v&mask,v>>32}
       end
-      if version~=nil and version~=2 then fail("TypeError") end
+      if version~=nil and version~=2 then fail("TypeError", "seed() got an unsupported version") end
       if text then raw=P.buffer(H.method(n,"encode")) end
       local hash=H.method(P.import_module("hashlib",0),"sha512",P.bytes(raw))
       raw=raw..P.buffer(H.method(hash,"digest"))
@@ -84,6 +85,9 @@ function M.init(P, G)
       return key
     end
     if math.type(n)=="float" then n=H.call(P.builtins.hash,n) end
+    if not I.isint(n) and type(n)~="boolean" then
+      fail("TypeError","The only supported seed types are:\nNone, int, float, str, bytes, and bytearray.")
+    end
     n=I.abs(P.wide_index(n))
     local key={}
     repeat
@@ -106,7 +110,7 @@ function M.init(P, G)
     public[#public+1]=name
     local count=params[1]
     local function run(s,a,k)
-      if #a>count then fail("TypeError") end
+      if #a>count then P.bad_call(a,nil,0,count) end
       if not s.pos and not s.entropy and name~="seed" and name~="setstate" then fail("ValueError","generator is not initialized") end
       P.fill_keywords(a,k,function(key) return params[key] end)
       return f(s,table.unpack(a,1,count))
@@ -131,12 +135,12 @@ function M.init(P, G)
     local version=P.get(state,0)
     if version~=2 and version~=3 then fail("ValueError","unsupported state version") end
     local words,spare=P.get(state,1),P.get(state,2)
-    if P.kind(words)~="tuple" then fail("TypeError") end
+    if P.kind(words)~="tuple" then fail("TypeError", "state vector must be a tuple") end
     if words.n~=STATE_WORDS + 1 then fail("ValueError","state vector is the wrong size") end
     local values={}
     for i=0,STATE_WORDS - 1 do
       local x=P.index(words.data[i+1])
-      if version==3 and x<0 then fail("OverflowError") end
+      if version==3 and x<0 then fail("OverflowError", "can't convert negative value to unsigned int") end
       values[i]=x&mask
     end
     local pos=P.index(words.data[STATE_WORDS + 1])
@@ -200,14 +204,20 @@ function M.init(P, G)
       if I.cmp(v,n)<0 then return v end
     until false
   end
+  local function empty_range(a,b,d)
+    local step=d and d~=1 and ", "..P.repr(d) or ""
+    fail("ValueError","empty range in randrange("..P.repr(a)..", "..P.repr(b)..step..")")
+  end
   bindMethod("randint",{2,a=1,b=2},function(s,a,b)
     a,b=P.wide_index(a),P.wide_index(b)
+    if I.cmp(b,a)<0 then empty_range(a,I.add(b,1)) end
     return I.add(a,below(s,I.add(I.sub(b,a),1)))
   end)
   bindMethod("randrange",{3,start=1,stop=2,step=3},function(s,a,b,d)
     a=P.wide_index(a)
     d=P.wide_index(H.optional(d,1))
-    if b==nil or b==N then
+    local single=b==nil or b==N
+    if single then
       if d~=1 then fail("TypeError","Missing a non-None stop argument") end
       a,b=0,a
     else
@@ -215,6 +225,7 @@ function M.init(P, G)
     end
     if d==0 then fail("ValueError","zero step for randrange()") end
     local count=I.neg(I.divmod(I.sub(a,b),d))
+    if I.cmp(count,0)<=0 and not single then empty_range(a,b,d) end
     return I.add(a,I.mul(d,below(s,count)))
   end)
   bindMethod("choice",{1,seq=1},function(s,x)
@@ -260,7 +271,7 @@ function M.init(P, G)
     return P.list(out)
   end)
   bindMethod("sample",{3,population=1,k=2,counts=3},function(s,x,k,counts)
-    if P.kind(x)=="dict" or P.kind(x)=="set" then fail("TypeError","Population must be a sequence") end
+    if P.kind(x)=="dict" or P.kind(x)=="set" then fail("TypeError","Population must be a sequence.  For dicts or sets, use sorted(d).") end
     local n=P.length(x)
     local sums={}
     if counts~=nil and counts~=N then
@@ -307,7 +318,9 @@ function M.init(P, G)
     return P.call(P.attr(s,"random"),{},{})
   end
   R.need("python/random_distributions")(P,G,bindMethod,draw)
-  bindMethod("uniform",{2,a=1,b=2},function(s,a,b) return a+(b-a)*draw(s) end)
+  bindMethod("uniform",{2,a=1,b=2},function(s,a,b)
+    return P.bin("Add",a,P.bin("Mult",P.bin("Sub",b,a),draw(s)))
+  end)
   bindMethod("gauss",{2,mu=1,sigma=2},function(s,m,d)
     local z=s.spare
     if s.attrs then z=s.attrs.gauss_next end
@@ -315,11 +328,11 @@ function M.init(P, G)
     s.spare=nil
     if not z then
       local t=draw(s)*2*math.pi
-      local r=math.sqrt(-2*math.log(1-draw(s)))
-      z,s.spare=math.cos(t)*r,math.sin(t)*r
+      local r=math.sqrt(-2*libm.log(1-draw(s)))
+      z,s.spare=libm.cos(t)*r,libm.sin(t)*r
     end
     if s.attrs then s.attrs.gauss_next=s.spare or N end
-    return (m or 0)+(d or 1)*z
+    return P.bin("Add",m or 0.0,P.bin("Mult",z,d or 1.0))
   end)
   G.__all__=P.list(public)
 end

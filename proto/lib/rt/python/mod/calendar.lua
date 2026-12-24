@@ -5,7 +5,7 @@ local checkPositional = helpers.checkPositional
 local defineDictClass = helpers.defineDictClass
 local raiseConstructed = helpers.raiseConstructed
 local UNIX_EPOCH_ORDINAL = 719163
-local M = {}
+local M = {command = true}
 function M.init(P, G)
   local D=R.need("python/gregorian")
   local H=R.need("python/stdlib")(P)
@@ -191,7 +191,7 @@ function M.init(P, G)
       bindMethod(base,"year"..kind.."calendar","year width",function(self,y,width)
         local rows={}
         width=P.index(width or 3)
-        if width<=0 then P.fail("ValueError") end
+        if width<=0 then P.fail("ValueError", "range() arg 3 must not be zero") end
         for i=1,12,width do
           local group={}
           for j=i,i+math.min(width,13-i)-1 do group[#group+1]=grid(self,y,j,kind) end
@@ -339,7 +339,7 @@ function M.init(P, G)
   end)
   bindMethod(html,"formatyearpage","theyear width css encoding",function(self,y,width,css,encoding)
     local enc=encoding and encoding~=P.none and encoding or "utf-8"
-    if type(enc)~="string" then P.fail("TypeError") end
+    if type(enc)~="string" then P.fail("TypeError", P.must_be("encoding","str",enc)) end
     local out={'<?xml version="1.0" encoding="'..enc..'"?>',
       '<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">',
       '<html>','<head>','<meta http-equiv="Content-Type" content="text/html; charset='..enc..'" />'}

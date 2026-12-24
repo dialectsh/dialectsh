@@ -15,7 +15,7 @@ return function(P,G,H)
     return hint,total,readonly
   end
   local function build(meta,name,bases,body,total)
-    if type(name)~="string" then P.fail("TypeError") end
+    if type(name)~="string" then P.fail("TypeError", P.must_be("type.__new__() argument 1","str",name)) end
     local ns,annotations,required,readonly={},P.dict(),{},{}
     for key in P.iter(body) do ns[key]=P.get(body,key) end
     local generic=false
@@ -82,7 +82,7 @@ return function(P,G,H)
     end),
     __call__=P.native_method(function(a,k)
       if a[1]~=G.TypedDict then return P.call(B.dict,{table.unpack(a,2)},k) end
-      if #a<2 or #a>3 then P.fail("TypeError") end
+      if #a<2 or #a>3 then P.bad_call(a, nil, 2, 3) end
       local fields=H.optional(a[3],P.dict())
       if fields==P.none then fields=P.dict() end
       local opts=H.bind({},k,{}, {total=true})

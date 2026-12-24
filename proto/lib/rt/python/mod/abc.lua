@@ -51,11 +51,11 @@ function M.init(P, G)
   end
   local generation = 0
   G.get_cache_token = P.native(function(a,k)
-    if #a+#k>0 then P.fail("TypeError") end
+    if #a+#k>0 then P.bad_call(a,k,0,0) end
     return generation
   end)
   ns._abc_registry_clear = nativeMethod(function(a,k)
-    if #a~=1 or #k>0 then P.fail("TypeError") end
+    if #a~=1 or #k>0 then P.bad_call(a, k, 1, 1) end
     if registry[a[1]] then
       registry[a[1]]=nil
       generation=generation+1
@@ -63,7 +63,7 @@ function M.init(P, G)
     return N
   end)
   ns._abc_caches_clear = nativeMethod(function(a,k)
-    if #a~=1 or #k>0 then P.fail("TypeError") end
+    if #a~=1 or #k>0 then P.bad_call(a, k, 1, 1) end
     protocols[a[1]]=nil
     return N
   end)

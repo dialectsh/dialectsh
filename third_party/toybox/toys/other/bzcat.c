@@ -214,8 +214,10 @@ static int read_block_header(struct bunzip_data *bd, struct bwdata *bw)
   for (ii=0; ii<bd->nSelectors; ii++) {
 
     // Get next value
-    for(jj=0;get_bits(bd,1);jj++)
-      if (jj>=bd->groupCount) return RETVAL_DATA_ERROR;
+    // (dialectsh: the count is checked after the step; before it, the index
+    // could be groupCount, a table this block does not have)
+    for(jj=0;get_bits(bd,1);)
+      if (++jj>=bd->groupCount) return RETVAL_DATA_ERROR;
 
     // Decode MTF to get the next selector, and move it to the front.
     uc = bd->mtfSymbol[jj];
@@ -362,8 +364,8 @@ static int read_huffman_data(struct bunzip_data *bd, struct bwdata *bw)
     ii = hufGroup->minLen;
     jj = get_bits(bd, ii);
     while (jj > limit[ii]) {
-      // if (ii > hufGroup->maxLen) return RETVAL_DATA_ERROR;
-      ii++;
+      // dialectsh: checked here too, so that no table can lead past limit[]
+      if (++ii > hufGroup->maxLen) return RETVAL_DATA_ERROR;
 
       // Unroll get_bits() to avoid a function call when the data's in
       // the buffer already.

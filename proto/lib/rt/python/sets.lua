@@ -194,7 +194,7 @@ function M.install(P)
   end
 
   local function check(args, kw, n)
-    if #kw ~= 0 or (n and #args ~= n) then fail("TypeError") end
+    if #kw ~= 0 or (n and #args ~= n) then P.bad_call(args, kw, n or 0, n) end
   end
   local function disjoint(obj, args, kw)
     if #kw ~= 0 then fail("TypeError", "isdisjoint() takes no keyword arguments") end
@@ -302,12 +302,12 @@ function M.install(P)
     add_methods(methods.set, false)
     add_methods(methods.frozenset, true)
     B.set = P.native(function(args, kw)
-      if #args > 1 or #kw ~= 0 then fail("TypeError") end
+      if #args > 1 or #kw ~= 0 then P.bad_call(args, kw, 0, 1) end
       if #args == 0 then return P.setof({}) end
       return copy(args[1], false)
     end)
     B.frozenset = P.native(function(args, kw)
-      if #args > 1 or #kw ~= 0 then fail("TypeError") end
+      if #args > 1 or #kw ~= 0 then P.bad_call(args, kw, 0, 1) end
       if kind(args[1]) == "frozenset" then return args[1] end
       return copy(args[1] == nil and P.setof({}) or args[1], true)
     end)
@@ -318,7 +318,7 @@ function M.install(P)
       if mutable then
         ns.__hash__ = N
         ns.__init__ = P.native_method(function(args, kw)
-          if #args < 1 or #args > 2 or #kw ~= 0 then fail("TypeError") end
+          if #args < 1 or #args > 2 or #kw ~= 0 then P.bad_call(args, kw, 1, 2) end
           local obj = unwrap(base, args[1])
           P.dict_clear(obj)
           if #args == 2 then insert_all(obj, args[2]) end

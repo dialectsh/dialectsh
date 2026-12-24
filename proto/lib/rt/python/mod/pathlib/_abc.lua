@@ -59,10 +59,12 @@ function M.init(P, G)
       if P.typeof(P.attr(v.self,"parser"))==G.ParserBase then unsupported() end
       local pat=v.pattern
       if type(pat)~="string" then
-        if not pat or not H.call(P.builtins.isinstance,pat,G.PurePathBase) then P.fail("TypeError") end
+        if not pat or not H.call(P.builtins.isinstance,pat,G.PurePathBase) then
+          P.fail("TypeError", P.must_be("pattern","str",pat))
+        end
         pat=P.show(pat)
       end
-      if pat:sub(1,1)=="/" then P.fail("NotImplementedError") end
+      if pat:sub(1,1)=="/" then P.fail("NotImplementedError", "Non-relative patterns are unsupported") end
       if key=="rglob" then pat="**/"..pat end
       local function wrap(path,result)
         if path=="" and not (result and (pat:sub(-1)=="/" or pat:sub(-2)=="**")) then return v.self end
@@ -145,7 +147,7 @@ function M.init(P, G)
   base.samefile=nativeMethod(function(a,k)
     local v=H.bind(a,k,{"self","other_path"})
     local other=v.other_path
-    if other==nil then P.fail("TypeError") end
+    if other==nil then P.missing_arguments(v,{"self","other_path"},2) end
     if H.get(other,"stat")==P.none then other=H.method(v.self,"with_segments",other) end
     local left,right=H.method(v.self,"stat"),H.method(other,"stat")
     return P.eq(P.attr(left,"st_dev"),P.attr(right,"st_dev")) and P.eq(P.attr(left,"st_ino"),P.attr(right,"st_ino"))
@@ -197,7 +199,9 @@ function M.init(P, G)
       local v=H.bind(a,k,names)
       if write then
         if binary then P.buffer(v.data)
-        elseif type(v.data)~="string" then P.fail("TypeError") end
+        elseif type(v.data)~="string" then
+          P.fail("TypeError", "data must be str, not "..P.type_name(v.data))
+        end
       end
       local mode=(write and "w" or "r")..(binary and "b" or "")
       local file=H.method(a[1],"open",mode,-1,v.encoding or P.none,v.errors or P.none,v.newline or P.none)

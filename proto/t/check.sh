@@ -300,6 +300,7 @@ fi
 # checks: the default suites, on the binary $D
 checks() {
   suite cliberrno sh "$P"/t/cliberrno.sh "$D"  # errno left behind by a C library call that did not fail (Bionic)
+  suite failalloc sh "$P"/t/failalloc.sh "$D"  # a launch without memory is refused: policy, trust level and limits are never lost
   suite wctab sh "$P"/t/wctab.sh "$D"  # character classes and case outside ASCII: core/wctab.c and the binary
   suite entrymatrix sh "$P"/t/entrymatrix.sh "$D"
   suite utility-options sh "$P"/t/utility-options.sh "$D"
@@ -313,6 +314,8 @@ checks() {
   suite hookdemand sh "$P"/t/hookdemand.sh "$D"  # signals reach Lua busy loops (the VM poll, core/vp_hook.c)
   suite loopfast sh "$P"/t/loopfast.sh "$D"  # the loop runners and command short cuts keep loop semantics
   suite bashfast sh "$P"/t/bashfast.sh "$D"  # the bash command and arithmetic short cuts keep bash semantics
+  # bash behind every utility that starts a command is ours, under a policy and untrusted
+  suite policy-wrappers sh "$P"/t/policy-wrappers.sh "$D"
   suite policy-writers sh "$P"/t/policy-writers.sh "$D"  # every utility against a policy that denies all writes
   suite expandfast sh "$P"/t/expandfast.sh "$D"  # expansions with constant parts made once keep sh and bash semantics
   suite values sh "$P"/t/dsh/values.sh "$D"

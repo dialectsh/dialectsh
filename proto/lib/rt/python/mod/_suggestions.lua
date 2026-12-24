@@ -4,7 +4,7 @@ local M = {}
 function M.init(P,G)
   local closest = R.need("python/suggestions").closest
   G._generate_suggestions = P.native(function(a,k)
-    if #k > 0 or #a ~= 2 then P.fail("TypeError") end
+    if #k > 0 or #a ~= 2 then P.bad_call(a, k, 2, 2) end
     local candidates,key = P.payload(a[1]),P.payload(a[2])
     if type(key) ~= "string" then P.fail("TypeError","_generate_suggestions() argument 2 must be str, not "..P.typeof(a[2]).name) end
     if P.kind(candidates) ~= "list" then P.fail("TypeError","candidates must be a list") end

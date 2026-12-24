@@ -269,7 +269,7 @@ return function(P,G,H,ns,os,A)
   end
   ns.extract=P.native_method(function(a,k)
     local v=H.bind(a,k,{"self","member","path","set_attrs"},{numeric_owner=true,filter=true})
-    if v.member==nil then P.fail("TypeError") end
+    if v.member==nil then P.missing_arguments(v, {"member"}, 1) end
     local filter=selectfilter(v.self,v.filter)
     local root=H.optional(v.path,"")
     local member=prepare(v.self,v.member,filter,root)

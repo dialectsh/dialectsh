@@ -35,7 +35,7 @@ return function(P,G,H)
     return P.tuple({o.msg,o.kwargs})
   end)
   ns.log=m(function(a,k)
-    if #a<3 then P.fail("TypeError") end
+    if #a<3 then P.bad_call(a, nil, 3) end
     if not P.truth(H.method(a[1],"isEnabledFor",a[2])) then return N end
     local opts=P.dict()
     for _,pair in ipairs(k) do P.set(opts,pair[1],pair[2]) end

@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: MIT
 -- Python imports sqlite3.__main__ for the sqlite3 command-line entry point.
 local raiseConstructed = R.need("python/mod/native-helpers").raiseConstructed
-local M = {}
+local M = {command = true}
 function M.init(P, G)
   local H=R.need("python/stdlib")(P)
   local B,call,method=P.builtins,H.call,H.method
@@ -47,13 +47,13 @@ function M.init(P, G)
     end
   end
   G.main=P.native(function(a,k)
-    if #k>0 or #a>1 then P.fail("TypeError") end
+    if #k>0 or #a>1 then P.bad_call(a, k, 0, 1) end
     local args=H.array(H.optional(a[1],P.attr(sys,"argv")))
     if #a==0 then table.remove(args,1) end
     local status=0
     local path=args[1] or ":memory:"
     for _,v in ipairs(args) do
-      if type(v)~="string" then P.fail("TypeError") end
+      if type(v)~="string" then P.fail("TypeError", P.must_be("arguments","str",v)) end
     end
     if path=="--version" or path=="-v" then call(B.print,"SQLite version "..version)
     elseif path=="--help" or path=="-h" then call(B.print,"usage: python -m sqlite3 [-h] [-v] [database] [sql]")

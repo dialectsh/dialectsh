@@ -11,7 +11,7 @@ function M.init(P, G)
   local B,N,nativeMethod=P.builtins,P.none,P.native_method
   local socket=P.import_module("socket",0)
   local function try(f,...)
-    local ok,err=pcall(f,...)
+    local ok,err=P.pcall(f,...)
     if ok or P.is_exception(err) then return ok,err end
     error(err,0)
   end
@@ -19,7 +19,7 @@ function M.init(P, G)
   G.BaseServer=H.class("BaseServer",base)
   base.__init__=nativeMethod(function(a,k)
     local o=H.bind({table.unpack(a,2)},k,{"server_address","RequestHandlerClass"})
-    if o.server_address==nil or o.RequestHandlerClass==nil then P.fail("TypeError") end
+    if o.server_address==nil or o.RequestHandlerClass==nil then P.missing_arguments(o, {"server_address", "RequestHandlerClass"}, 2) end
     local t=a[1].attrs
     t.server_address,t.RequestHandlerClass=o.server_address,o.RequestHandlerClass
     a[1].shut,a[1].stopping=true,false

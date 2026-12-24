@@ -1,0 +1,104 @@
+# SPDX-License-Identifier: MIT
+# t/policy-wrappers.sh reads this table: which utilities of ours start a command that their arguments name.
+#   c NAME : COMMAND   it does. In COMMAND, @ stands for the command it starts, with that command's arguments
+#   p NAME : COMMAND   it starts a program by its name alone: @ stands for that name
+#   w NAME : COMMAND   as c, and it runs until its standard input ends (so it is no case for a job, which has none)
+#   h NAME : COMMAND   it does not support this call, and the host's program of its name, which would start @ (a script),
+#                      is not run in its place under a policy or untrusted
+#   k NAME : COMMAND   it does not support this call either, but the host's starts nothing there: untrusted it is run
+#   s NAME : COMMAND   as k, but the host's starts a program by its own choice of name: the system's, not the script's
+#   + NAMES : WHY      it has no such call
+#   = NAMES : WHY      it starts something, but no command its arguments name: what
+#   - NAMES :          it starts nothing; the test looks for a start in its source
+# Every utility of the binary needs a row: a new one that starts commands cannot be left out unnoticed.
+
+# (awk's system() and pipes give a text to sh, where bash is the host's: docs/architecture.md, "Command lookup")
+
+c env : env @
+c env : env -i PATH="$PATH" @
+c find : find one -exec @ \;
+c nice : nice @
+c nohup : nohup @
+c nohup : nohup -- @
+c stdbuf : stdbuf -o0 @
+c taskset : taskset 1 @
+c time : \time @
+c timeout : timeout 9 @
+c toybox : toybox nohup @
+c toybox : toybox nice @
+w watch : watch -tx -n9 @
+c xargs : xargs -a one @
+p sdiff : EDITOR=@ sdiff -o merged one two < edit
+p tar : tar -cf - -I @ one
+
+h env : env --block-signal=USR1 @
+h env : env --ignore-signal=USR1 @
+h env : env -a name @
+h nice : nice --none @
+h taskset : taskset --none 1 @
+h time : \time -v @
+h time : \time -a -o list @
+h timeout : timeout -p 9 @
+h watch : watch -x -g @
+h watch : watch -x -c @
+h xargs : xargs -a one -p @
+h xargs : xargs -a one --show-limits @
+h find : find one -fprint list -exec @ \;
+k find : find one -fprint list
+k find : find -O3 one -fls list
+h tar : tar --posix -cf list -I @ one
+h tar : tar --acls --xattrs -cf list -I @ one
+h tar : tar --totals -cf list --use-c=@ one
+h tar : tar cfI list @ one --totals
+h tar : tar --totals --checkpoint=1 --checkpoint-act=exec=@ -cf list one
+h tar : TAR_OPTIONS=--use-compress-program=@ tar --totals -cf list one
+h tar : tar --totals -cf 'a=b:x' one
+h tar : tar --totals -c --file -h:x one
+s tar : PATH=$PWD/fake:$PATH tar --totals --posix -zcf list one
+s tar : PATH=fake:$PATH tar --totals --checkpoint=1 -czf list one
+k tar : tar --totals --posix --xattrs -cf list one
+k tar : tar --totals --checkpoint=1 -zcf list one
+h rg : rg --pre @ . one
+h rg : RIPGREP_CONFIG_PATH=config rg --stats one one
+s rg : PATH=$PWD/fake:$PATH rg --stats -nz one one.gz
+k rg : rg --json one one
+k rg : rg --column -U one one
+h cpio : cpio --rsh-command=@ -o -F host:list
+h cpio : cpio --rsh=@ -o -O host:list
+k cpio : cpio -o -0 -O list
+h zip : zip -T -TT @ list one
+h zip : ZIPOPT=-T zip -sf list one
+k zip : zip -sf list one
+s file : PATH=$PWD/fake:$PATH file -kz one.gz
+s file : file -k one
+h httpd : httpd -f @
+h sort : sort --compress-program=@ one
+h sort : sort --co=@ one
+h sort : sort --co @ one
+h sort : sort -t -- --compress-prog=@ one
+k sort : sort -S 1M one -- one
+h install : install -s --strip-program=@ one two
+h install : install --strip-=@ --debug one two
+k install : install --debug one two
+h awk : awk -n 'BEGIN { system("@") }'
+h awk : awk -e 'BEGIN { system("@") }'
+h awk : awk -P 'BEGIN { system("@") }'
+h man : man -H@ sh
+h man : man --html=@ sh
+h man : BROWSER=@ man -H sh
+h man : man -P @ -w sh
+k man : man -w
++ nohup sdiff stdbuf : ours takes every call or says that it is wrong
++ toybox : the host has none
+
+= cp egrep fgrep grep hexdump iconv patch ps sed : itself, as the C utility, or the system's program of its own name
+= gzexe zcmp zdiff zegrep zfgrep zforce zgrep zless zmore znew : programs whose names it has itself
+
+- : [ ascii b2sum base32 base64 basename bc blkid bunzip2 bzcat bzip2 cal cat chgrp chmod chown cksum cmp column :
+- comm count crc32 csplit cut date dd df dialectsh-jq diff diff3 dirname dos2unix du echo envsubst expand expr :
+- factor fallocate false file fmt fold free fstype getconf getent getopt groups gunzip gzip head hostname id :
+- join jq link ln locale logname ls lsattr mcookie md5sum mkdir mkfifo mktemp more mv nl nproc numfmt od :
+- paste pathchk pgrep pidof pkill pr printenv printf pwdx readelf readlink realpath rev rm rmdir seq sha1sum :
+- sha224sum sha256sum sha384sum sha3sum sha512sum shred shuf sleep split stat strings sum sync tac tail tee :
+- test top touch tput tr true truncate tsort tty uname uncompress unexpand unicode uniq unix2dos unlink unzip :
+- unzstd uptime usleep uudecode uuencode uuidgen wc which who whoami xxd xzcat yes zcat zstd zstdcat :

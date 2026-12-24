@@ -346,7 +346,12 @@ do
     N=N+1
     local status=C.readall("/proc/"..it.text.."/status")
     local own=C.readall("/proc/self/status")
-    if status and status:match("Uid:%s*(%d+)")~=own:match("Uid:%s*(%d+)") then bad("pid owner",it.text) end
+    if status and status:match("Uid:%s*(%d+)")~=own:match("Uid:%s*(%d+)") then
+      -- (it may have changed its user, or its number may be another's, since it was listed: then it is no longer)
+      for _,again in ipairs(C.kind("pid",{}, {})) do
+        if again.text==it.text then bad("pid owner",it.text) end
+      end
+    end
     if it.kind~="pid" or not it.desc or it.desc=="" or it.started>last then bad("pid description/order",it.text) end
     last=it.started
   end

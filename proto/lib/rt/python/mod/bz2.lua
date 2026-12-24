@@ -9,14 +9,14 @@ function M.init(P,G)
   local fail,B = P.fail,P.builtins
   G.compress = P.native(function(a,k)
     local v = H.bind(a,k,{"data","compresslevel"})
-    if v.data == nil then fail("TypeError") end
+    if v.data == nil then P.missing_arguments(v, {"data"}, 1) end
     local c = H.call(G.BZ2Compressor,H.optional(v.compresslevel,9))
     local out = P.buffer(H.method(c,"compress",v.data))
     return P.bytes(out..P.buffer(H.method(c,"flush")))
   end)
   G.decompress = P.native(function(a,k)
     local v = H.bind(a,k,{"data"})
-    if v.data == nil then fail("TypeError") end
+    if v.data == nil then P.missing_arguments(v, {"data"}, 1) end
     local data,out = P.buffer(v.data),{}
     while #data > 0 do
       local d = H.call(G.BZ2Decompressor)

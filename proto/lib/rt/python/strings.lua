@@ -2,15 +2,16 @@
 -- Register str methods through the builtin method installer.
 local unicode = R.need("python/unicode")
 local literal_search = R.need("python/literal_search")
+local textindex = R.need("python/textindex")
 local M = {}
 
 function M.install(P, methods, fixed, bounded_index)
   local kind, fail, N = P.kind, P.fail, P.none
 
-  local function text(value)
-    value = P.payload(value)
-    if type(value) ~= "string" then fail("TypeError") end
-    return value
+  local function text(value, name, place)
+    local raw = P.payload(value)
+    if type(raw) == "string" then return raw end
+    fail("TypeError", P.must_be(name and name .. "() argument " .. (place or 1) or "argument", "str", value))
   end
 
   methods.string.join = fixed(1, 1, function(separator, iterable)
@@ -21,8 +22,15 @@ function M.install(P, methods, fixed, bounded_index)
       if i > n then return table.concat(data, separator, 1, n) end
     end
     local parts = {}
+    if not P.iterable(iterable) then fail("TypeError", "can only join an iterable") end
     P.extend(parts, P.iter_object(iterable))
-    for i, value in ipairs(parts) do parts[i] = text(value) end
+    for i, value in ipairs(parts) do
+      local raw = P.payload(value)
+      if type(raw) ~= "string" then
+        fail("TypeError", "sequence item " .. i - 1 .. ": expected str instance, " .. P.type_name(value) .. " found")
+      end
+      parts[i] = raw
+    end
     return table.concat(parts, separator)
   end)
 
@@ -34,39 +42,45 @@ function M.install(P, methods, fixed, bounded_index)
     methods.string[name] = fixed(0, 0, body)
   end
 
+  -- The first and last byte of the part to search, which stays where it is: a loop with s.find(x, i) or
+  -- s.startswith(x, i) would copy the rest of a long text each time.
   -- Unlike a slice, a start past the end cannot match even an empty string.
   local function segment(obj, start, stop)
-    if (start == nil or start == N) and (stop == nil or stop == N) then return obj, 0 end
+    if (start == nil or start == N) and (stop == nil or stop == N) then return 1, #obj, true end
     local n = P.length(obj)
     start = (start == nil or start == N) and 0 or P.clip_index(P.wide_index(start))
     stop = (stop == nil or stop == N) and n or bounded_index(stop, n)
     if start < 0 then start = math.max(0, start + n) end
     if start > stop then return nil end
-    return obj:sub(utf8.offset(obj, start + 1), utf8.offset(obj, stop + 1) - 1), start
+    return textindex.place(obj, start + 1), textindex.place(obj, stop + 1) - 1
   end
 
   for _, name in ipairs({"find", "rfind", "index", "rindex"}) do
     local right = name == "rfind" or name == "rindex"
     methods.string[name] = fixed(1, 3, function(obj, needle, start, stop)
-      needle = text(needle)
-      local part, offset = segment(obj, start, stop)
-      local pos = part and literal_search.locate(part, needle, right)
-      if pos then return offset + utf8.len(part, 1, pos - 1, true) end
+      needle = text(needle, name)
+      local first, last, whole = segment(obj, start, stop)
+      local pos = first and literal_search.locate_between(obj, needle, right, first, last)
+      if pos then
+        if whole then return (utf8.len(obj, 1, pos - 1, true)) end
+        return textindex.count(obj, pos)
+      end
       if name == "index" or name == "rindex" then fail("ValueError", "substring not found") end
       return -1
     end)
   end
 
   methods.string.count = fixed(1, 3, function(obj, needle, start, stop)
-    needle = text(needle)
-    local part = segment(obj, start, stop)
-    if not part then return 0 end
+    needle = text(needle, "count")
+    local first, last, whole = segment(obj, start, stop)
+    if not first then return 0 end
+    local part = whole and obj or obj:sub(first, last)
     if needle == "" then return P.length(part) + 1 end
     return literal_search.count_nonempty(part, needle)
   end)
 
-  local function delimiter(value)
-    local sep = text(value)
+  local function delimiter(value, name)
+    local sep = text(value, name)
     if sep == "" then fail("ValueError", "empty separator") end
     return sep
   end
@@ -74,7 +88,7 @@ function M.install(P, methods, fixed, bounded_index)
   for _, name in ipairs({"partition", "rpartition"}) do
     local right = name == "rpartition"
     methods.string[name] = fixed(1, 1, function(obj, value)
-      local sep = delimiter(value)
+      local sep = delimiter(value, name)
       local pos = literal_search.locate(obj, sep, right)
       if not pos then return P.tuple(right and {"", "", obj} or {obj, "", ""}) end
       return P.tuple({obj:sub(1, pos - 1), value, obj:sub(pos + #sep)})
@@ -82,9 +96,13 @@ function M.install(P, methods, fixed, bounded_index)
   end
 
   methods.string.replace = function(obj, args, kw)
-    if #args < 2 or #args + #kw > 3 or (#kw == 1 and kw[1][1] ~= "count") then fail("TypeError") end
+    if #kw > 0 and kw[1][1] ~= "count" then
+      fail("TypeError", "replace() got an unexpected keyword argument " .. P.repr(kw[1][1]))
+    end
+    if #args < 2 then fail("TypeError", "replace() takes at least 2 positional arguments (" .. #args .. " given)") end
+    if #args + #kw > 3 then fail("TypeError", "replace() takes at most 3 arguments (" .. #args + #kw .. " given)") end
     local old, new, count = args[1], args[2], args[3]
-    old, new = text(old), text(new)
+    old, new = text(old, "replace"), text(new, "replace", 2)
     if #kw == 1 then count = kw[1][2] end
     count = count == nil and -1 or P.index(count)
     local out, pos = {}, 1
@@ -131,12 +149,18 @@ function M.install(P, methods, fixed, bounded_index)
     return pos
   end
 
+  local function strip_set(value, name)
+    local raw = P.payload(value)
+    if type(raw) ~= "string" then fail("TypeError", name .. " arg must be None or str") end
+    return raw
+  end
+
   for _, name in ipairs({"strip", "lstrip", "rstrip"}) do
     methods.string[name] = fixed(0, 1, function(obj, chars)
       local removable = whitespace
       if chars ~= nil and chars ~= N then
         local points = {}
-        for _, code in utf8.codes(text(chars), true) do points[code] = true end
+        for _, code in utf8.codes(strip_set(chars, name), true) do points[code] = true end
         removable = function(code) return points[code] end
       end
       if removable == whitespace and obj == P.ascii_line then
@@ -182,6 +206,11 @@ function M.install(P, methods, fixed, bounded_index)
     return parts
   end
 
+  local function split_text(value)
+    if type(P.payload(value)) ~= "string" then fail("TypeError", P.must_be("", "str or None", value):sub(2)) end
+    return value
+  end
+
   for _, name in ipairs({"split", "rsplit"}) do
     local right = name == "rsplit"
     methods.string[name] = function(obj, args, kw)
@@ -191,7 +220,7 @@ function M.install(P, methods, fixed, bounded_index)
       if supplied[1] == nil or supplied[1] == N then
         parts = split_space(obj, limit, right)
       else
-        parts = split_literal(obj, delimiter(supplied[1]), limit, right)
+        parts = split_literal(obj, delimiter(split_text(supplied[1])), limit, right)
       end
       if right then
         for i = 1, #parts // 2 do
@@ -223,8 +252,11 @@ function M.install(P, methods, fixed, bounded_index)
   for _, name in ipairs({"ljust", "rjust", "center", "zfill"}) do
     methods.string[name] = fixed(1, name == "zfill" and 1 or 2, function(obj, width, value)
       width = P.index(width)
-      local fill = value == nil and " " or text(value)
-      if P.length(fill) ~= 1 then fail("TypeError", "fill character must be exactly one character long") end
+      local fill = value == nil and " " or P.payload(value)
+      if type(fill) ~= "string" then
+        fail("TypeError", P.must_be("The fill character", "a unicode character", value))
+      end
+      if P.length(fill) ~= 1 then fail("TypeError", "The fill character must be exactly one character long") end
       local size = P.length(obj)
       if width <= size then return obj end
       local pad = width - size
@@ -241,7 +273,9 @@ function M.install(P, methods, fixed, bounded_index)
   methods.string.expandtabs = function(obj, args, kw)
     local width = P.bind_slots(args, kw, 1, {tabsize = 1})[1]
     width = width == nil and 8 or P.index(width)
-    if width > P.MAX_TABSIZE or width < P.MIN_TABSIZE then fail("OverflowError") end
+    if width > P.MAX_TABSIZE or width < P.MIN_TABSIZE then
+      fail("OverflowError", "Python int too large to convert to C int")
+    end
     local out, start, column = {}, 1, 0
     for pos, code in utf8.codes(obj, true) do
       if code == 9 then
@@ -256,16 +290,26 @@ function M.install(P, methods, fixed, bounded_index)
     return table.concat(out)
   end
 
+  local function affix_text(value, whole, suffix)
+    local raw = P.payload(value)
+    if type(raw) == "string" then return raw end
+    local name = suffix and "endswith" or "startswith"
+    if whole then fail("TypeError", P.must_be(name .. " first arg", "str or a tuple of str", value)) end
+    fail("TypeError", "tuple for " .. name .. " must only contain str, not " .. P.type_name(value))
+  end
+
   local function affix(obj, target, start, stop, suffix)
-    local part = segment(obj, start, stop)
+    local first, last = segment(obj, start, stop)
     target = P.payload(target)
     if kind(target) == "tuple" then
       for i = 1, target.n do
-        if literal_search.matches_affix(part, text(target.data[i]), suffix) then return true end
+        local value = affix_text(target.data[i], false, suffix)
+        if first and literal_search.matches_between(obj, first, last, value, suffix) then return true end
       end
       return false
     end
-    return literal_search.matches_affix(part, text(target), suffix)
+    local value = affix_text(target, true, suffix)
+    return first ~= nil and literal_search.matches_between(obj, first, last, value, suffix)
   end
 
   methods.string.startswith = fixed(1, 3, function(obj, target, start, stop)
@@ -275,12 +319,12 @@ function M.install(P, methods, fixed, bounded_index)
     return affix(obj, target, start, stop, true)
   end)
   methods.string.removeprefix = fixed(1, 1, function(obj, prefix)
-    prefix = text(prefix)
+    prefix = text(prefix, "removeprefix")
     if literal_search.matches_affix(obj, prefix, false) then return obj:sub(#prefix + 1) end
     return obj
   end)
   methods.string.removesuffix = fixed(1, 1, function(obj, suffix)
-    suffix = text(suffix)
+    suffix = text(suffix, "removesuffix")
     if literal_search.matches_affix(obj, suffix, true) then return obj:sub(1, #obj - #suffix) end
     return obj
   end)
@@ -298,7 +342,7 @@ function M.install(P, methods, fixed, bounded_index)
   end
 
   function P.str_maketrans(args, kw)
-    if #kw ~= 0 or #args < 1 or #args > 3 then fail("TypeError") end
+    if #kw ~= 0 or #args < 1 or #args > 3 then P.bad_call(args, kw, 1, 3) end
     local result = P.dict()
     if #args == 1 then
       local mapping = args[1]

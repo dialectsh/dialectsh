@@ -2,10 +2,6 @@
 -- Hold descriptors throughout, including when reopening for update or
 -- truncation. Never resolve a user path a second time.
 local M = {}
-local classes = {
-  [1]="PermissionError", [2]="FileNotFoundError", [13]="PermissionError",
-  [17]="FileExistsError", [20]="NotADirectoryError", [21]="IsADirectoryError",
-}
 local function path(fd)
   return "/proc/thread-self/fd/" .. fd
 end
@@ -29,13 +25,25 @@ function M.track(P,cleanup)
   return h
 end
 
+-- A policy was told ">>" for a descriptor that only appends: nothing that was there changes. Cutting or extending the
+-- file is more than that, so it is asked as a write of its own. Every other writer was told as ">" or "<>" at its open
+local function asktruncate(s,fd,check)
+  if R.eventmode("open") == "allow" then return end
+  local info <close> = check(io.open("/proc/thread-self/fdinfo/"..fd,"r"))
+  local flags = tonumber(info:read("*a"):match("flags:%s*(%d+)"),8)
+  if flags & 1024 == 0 or flags & 3 ~= 1 then return end
+  local real = check(require("dfs").readlink(path(fd)))
+  local name = type(s.name) == "string" and s.name or real
+  local denied = R.fileask(R.cur,{kind="open",path=name,real=real,mode=">"})
+  if denied then check(nil,denied,13) end
+end
+
 function M.attach(P,s,mode,plus,create)
   local function check(value,msg,num)
     if value then return value end
     num = num or 13
     if type(msg) ~= "string" then msg = "Permission denied" end
-    local cls = P.builtins[classes[num] or "OSError"]
-    local e = P.make_exception(cls,{num,msg})
+    local e = P.make_exception(P.builtins.OSError,{num,msg})
     e.attrs.errno, e.attrs.filename, e.attrs.strerror = num,s.filename or s.name,msg
     e.file_error = true
     P.raise(e)
@@ -62,6 +70,7 @@ function M.attach(P,s,mode,plus,create)
     local flags = {r="rw",w="rwct",a="rac",x="rwx"}
     local plain = R.eventmode("open") == "allow"
     local entry <close> = check(require("dfs").hold(name,mode~="x",plain))
+    -- (every mode with a + reads and writes)
     local denied = R.fileask(R.cur,{kind="open",path=name,real=entry:info(),mode="<>",excl=mode=="x" or nil})
     if denied then check(nil,denied,13) end
     h.fd = check(entry:open(flags[mode]))
@@ -101,11 +110,12 @@ function M.attach(P,s,mode,plus,create)
   function s.close() release(s.owner or h) end
 
   function s.truncate(n)
-    if not st or st.type ~= "f" then P.fail("OSError") end
+    if not st or st.type ~= "f" then P.fail("OSError", 22, "Invalid argument") end
     local pos = (s.buffer_position or s.tell)()
     local size = check(vp.seek(descriptor(),0,"end"))
     if s.binary then s.seek(pos,"set") else check(vp.seek(descriptor(),pos,"set")) end
     if size == n then return n end
+    asktruncate(s,h.fd,check)
     local tmp <close> = setmetatable({},guard)
     local file = path(h.fd)
     if n > size then

@@ -55,7 +55,9 @@ function M.init(P, G)
   local expand=R.need("python/pprint_objects")(P,H)
   local function format(value,opts,context,initial)
     local width,indent = opts.width or 80,opts.indent or 1
-    if width == 0 or indent < 0 then P.fail("ValueError") end
+    if width == 0 or indent < 0 then
+      P.fail("ValueError", width==0 and "width must be != 0" or "indent must be >= 0")
+    end
     local active,recursive,readable = {},false,true
     local printer=opts.printer
     local custom=printer and P.special_raw(printer,"format")~=G.PrettyPrinter.namespace.format
@@ -188,11 +190,15 @@ function M.init(P, G)
     if stream then table.insert(names,2,"stream")
     elseif printer then table.insert(names,"stream") end
     local opts=H.bind(a,k,names,{compact=true,sort_dicts=true,underscore_numbers=true})
-    if opts.object==nil then P.fail("TypeError") end
+    if opts.object==nil then P.missing_arguments(opts, {"object"}, 1) end
     opts.indent=P.index(H.optional(opts.indent,1))
     opts.width=P.index(H.optional(opts.width,80))
-    if opts.indent<0 or opts.width==0 then P.fail("ValueError") end
-    if opts.depth~=nil and opts.depth~=N and P.index(opts.depth)<=0 then P.fail("ValueError") end
+    if opts.indent<0 or opts.width==0 then
+      P.fail("ValueError", opts.indent<0 and "indent must be >= 0" or "width must be != 0")
+    end
+    if opts.depth~=nil and opts.depth~=N and P.index(opts.depth)<=0 then
+      P.fail("ValueError", "depth must be > 0")
+    end
     return opts
   end
   local function output(obj,opts)

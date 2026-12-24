@@ -3,7 +3,9 @@
 return function(P,G,H,bind)
   local N=P.none
   G.IS_LINE_JUNK=P.native(function(a)
-    if type(a[1])~="string" then P.fail("TypeError") end
+    if type(a[1])~="string" then
+      P.fail("TypeError", "expected string or bytes-like object, got '"..P.type_name(a[1]).."'")
+    end
     local text=H.method(a[1],"strip")
     return text=="" or text=="#"
   end)

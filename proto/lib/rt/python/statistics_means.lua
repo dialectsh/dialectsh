@@ -16,7 +16,9 @@ return function(P,G,H,invalid)
     end)
   end)
   local function number(x)
-    if type(x)=="string" or P.kind(x)=="bytes" then P.fail("TypeError") end
+    if type(x)=="string" or P.kind(x)=="bytes" then
+      P.fail("TypeError", "can't convert type '"..P.type_name(x).."' to numerator/denominator")
+    end
     return H.call(B.float,x)
   end
   G.median_grouped=P.native(function(a,k)

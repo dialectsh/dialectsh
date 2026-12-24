@@ -30,7 +30,7 @@ return function(P,G,H,ns,os)
     local cls=P.class(key,{G.FilterError},{__module__="tarfile"},{})
     cls.namespace.__init__=P.native_method(function(a)
       local e,member,where=a[1],a[2],a[3]
-      if member==nil then P.fail("TypeError") end
+      if member==nil then P.missing_arguments({e}, {"self", "tarinfo"}, 2) end
       P.setattr(e,"tarinfo",member)
       if where~=nil then P.setattr(e,"_path",where) end
       P.call(P.attr(P.builtins.Exception,"__init__"),{e,text(member,where)},{})
@@ -111,7 +111,7 @@ return function(P,G,H,ns,os)
   for _,name in ipairs({"fully_trusted","tar","data"}) do
     local fn=P.native(function(a,k)
       local v=H.bind(a,k,{"member","dest_path"})
-      if v.member==nil or v.dest_path==nil then P.fail("TypeError") end
+      if v.member==nil or v.dest_path==nil then P.missing_arguments(v, {"member", "dest_path"}, 2) end
       if name=="fully_trusted" then return v.member end
       return filtered(v.member,v.dest_path,name=="data")
     end)

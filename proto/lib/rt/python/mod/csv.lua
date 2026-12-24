@@ -37,11 +37,13 @@ function M.init(P, G)
   local function raiseCsvError(msg) raiseConstructed(P,H,G.Error,msg) end
   local limit=131072
   G.field_size_limit=P.native(function(a,k)
-    if #k>0 or #a>1 then P.fail("TypeError") end
+    if #k>0 or #a>1 then P.bad_call(a, k, 0, 1) end
     local old=limit
     if #a==1 then
       if P.typeof(a[1])~=P.builtins.int then P.fail("TypeError","limit must be an integer") end
-      if math.type(a[1])~="integer" then P.fail("OverflowError") end
+      if math.type(a[1])~="integer" then
+        P.fail("OverflowError", "Python int too large to convert to C long")
+      end
       limit=a[1]
     end
     return old
@@ -56,7 +58,7 @@ function M.init(P, G)
     __reduce__=P.native_method(unpicklable),__reduce_ex__=P.native_method(unpicklable)})
   local function dialect(kw,extra,base)
     local opts = {}
-    if base~=nil and H.options(kw).dialect~=nil then P.fail("TypeError") end
+    if base~=nil and H.options(kw).dialect~=nil then P.bad_keyword("dialect",true) end
     base=base or H.options(kw).dialect
     if type(base)=="string" then base=registry[base] or raiseCsvError("unknown dialect") end
     if base and base~=P.none then
@@ -116,7 +118,7 @@ function M.init(P, G)
     return P.none
   end)
   local function register(name,d)
-    if type(name)~="string" then P.fail("TypeError") end
+    if type(name)~="string" then P.fail("TypeError", "dialect name must be a string") end
     if not registry[name] then names[#names+1]=name end
     registry[name]=d.obj
     return P.none
@@ -128,7 +130,10 @@ function M.init(P, G)
   G.excel_tab=P.class("excel_tab",{G.excel},{delimiter="\t"})
   G.unix_dialect=P.class("unix_dialect",{G.Dialect},registry.unix.attrs)
   G.register_dialect=P.native(function(a,k)
-    if #a>2 or type(a[1])~="string" then P.fail("TypeError") end
+    if #a>2 or type(a[1])~="string" then
+      if #a>2 then P.bad_call(a,nil,1,2) end
+      P.fail("TypeError","dialect name must be a string")
+    end
     return register(a[1],dialect(k,nil,a[2]))
   end)
   G.list_dialects=P.native(function(a,k)
@@ -219,14 +224,16 @@ function M.init(P, G)
   local function sniff(a,k)
     local o=H.bind(a,k,{"self","sample","delimiters"})
     local sample,choices=o.sample,o.delimiters
-    if type(sample)~="string" then P.fail("TypeError") end
+    if type(sample)~="string" then
+      P.fail("TypeError", "expected string or bytes-like object, got '"..P.type_name(sample).."'")
+    end
     if choices==nil or choices==P.none then
       choices=",\t;:| "
       for sep in (sample:match("[^\r\n]+") or ""):gmatch("[%p%z]") do
         if sep~="'" and sep~='"' and not choices:find(sep,1,true) then choices=choices..sep end
       end
     end
-    if type(choices)~="string" then P.fail("TypeError") end
+    if type(choices)~="string" then P.fail("TypeError", P.must_be("delimiters","str",choices)) end
     local best,score,quote,double,skip
     for sep in choices:gmatch(utf8.charpattern) do
       for _,q in ipairs({'"', "'"}) do
@@ -324,7 +331,7 @@ function M.init(P, G)
     end)
   })
   G.reader=P.native(function(a,k)
-    if #a<1 or #a>2 then P.fail("TypeError") end
+    if #a<1 or #a>2 then P.bad_call(a, nil, 1, 2) end
     local obj=H.call(Reader)
     obj.record=records(a[1],dialect(k,nil,a[2]),obj)
     return obj
@@ -370,7 +377,7 @@ function M.init(P, G)
   R.need("python/csv_dict_writer")(P,G,H)
   local Writer = H.class("writer",{})
   G.writer = P.native(function(a,k)
-    if #a<1 or #a>2 then P.fail("TypeError") end
+    if #a<1 or #a>2 then P.bad_call(a, nil, 1, 2) end
     local d = dialect(k,nil,a[2])
     local ending,sep,quote = d.lineterminator,d.delimiter,d.quotechar
     local mode=d.quoting

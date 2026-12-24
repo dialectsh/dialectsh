@@ -62,10 +62,14 @@ function M.bind(S, d, E, file, args, embedded)
   local auth
   -- GNU says "Entering directory" only before its first output or command: pendingdir holds the line until then
   local pendingdir, sync
-  local function flushdir() if not sync and pendingdir then local p = pendingdir pendingdir = nil E.io.stdout:write(p) end end
+  -- (a line that is lost does not stop the build: M.wrap tells it at the end)
+  local function put(s)
+    if embedded then E.io.stdout:write(s) elseif not vp.write(1, s) then R.checksig(S) end
+  end
+  local function flushdir() if not sync and pendingdir then local p = pendingdir pendingdir = nil put(p) end end
   local function out(s)
     if sync then return sync.write(1, s) end
-    flushdir() E.io.stdout:write(s)
+    flushdir() put(s)
   end
   local function errw(s)
     if sync then return sync.write(2, s) end
@@ -1099,23 +1103,9 @@ function M.bind(S, d, E, file, args, embedded)
   -- st: the exit status, or the description of the signal that killed the line (Terminated)
   local function failmsg(s, name, st, ignored)
     return who .. ": " .. (ignored and "" or "*** ") .. "[" .. (s.file == "builtin" and "<builtin>" or s.file .. ":" .. s.line) .. ": " .. name .. "] " .. (type(st) == "number" and "Error " .. st or st) .. (ignored and " (ignored)" or "") .. "\n" end
-  -- the time of each target as its recipe started (false: missing); a group's members, by member
-  local premt, alsomake = {}, {}
-  local function deleteone(name, by)
-    -- (a pattern in .PRECIOUS keeps only files a pattern rule makes; a target with its own recipe needs its name, GNU)
-    local F = files[name] local own = F and (F.recipe or F.dcrules and F.dcrules[1])
-    if deleteonerror and not special.phony[name] and not (own and special.precious[name] or not own and marked("precious", name)) then local st = vp.stat(name)
-      -- (only a file the recipe changed: its time is not the one it had as the recipe started, GNU)
-      if st and st.type == "f" and (premt[name] == nil or premt[name] ~= st.mtns) then
-        -- (under a policy, as a write of the name: one it denies stays, and says so)
-        local held <close>, er = R.dfs().hold(name, false)
-        local okr = held
-        if okr then okr, er = held:claim() end
-        if not okr then errw(who .. ": *** " .. (by and "[" .. by .. "] " or "") .. "Not deleting file '" .. name .. "': " .. tostring(er) .. "\n") return end
-        errw(who .. ": *** " .. (by and "[" .. by .. "] " or "") .. "Deleting file '" .. name .. "'\n") held:unlink() end end end
-  local function deletetarget(name)
-    deleteone(name)
-    for _, m in ipairs(alsomake[name] or {}) do if m ~= name then deleteone(m, name) end end end
+  -- what recipes that failed or were interrupted leave
+  local unfinished = R.need("make_unfinished").new{files = files, special = special, marked = marked, who = who, errw = errw,
+    failmsg = failmsg, always = function() return deleteonerror end, sync = function() return sync end}
   -- makefiles being remade: true (an -include: its failure is quiet) or a text to write before the failure
   local quietfail, waiting = {}, false
   -- remaking an optional makefile (-include): a missing rule or a failure for what it needs says nothing
@@ -1130,6 +1120,7 @@ function M.bind(S, d, E, file, args, embedded)
   local function runsteps(F, name, list, ctx)
     for _, s in ipairs(list) do
       if sync then sync.step(nil, s.plus) end
+      unfinished.step(name, s)
       if not s.silent or dry or opt.trace or opt.db.p then out(s.text .. "\n") end
       if not dry or s.plus then
         local why = cannotrun(s.text, ctx) local st, sig
@@ -1146,21 +1137,33 @@ function M.bind(S, d, E, file, args, embedded)
           if s.ignore then errw(failmsg(s, name, st, true))
           -- (-q: a + line's make that answered "out of date": the same answer, GNU)
           elseif opt.q and st == 1 then error(QUESTION, 0)
-          else if not quietfail[name] and not optrun then note() errw(failmsg(s, name, st)) end deletetarget(name) error(MAKEFAIL, 0) end end end end end
+          else if not quietfail[name] and not optrun then note() errw(failmsg(s, name, st)) end
+            unfinished.done(name)
+            unfinished.failed(name, sig)
+            error(MAKEFAIL, 0) end end end end
+    unfinished.done(name) end
   -- a recipe's lines for target name (key: its task); -t and -q run only its + lines ($(MAKE) ones too), then -t
   -- touches the target and -q ends the run with status 1 when there were others. A recipe that expands to nothing
   -- runs nothing: GNU still says the goal "is up to date"
   local function runrecipe(F, name, key, list, ctx)
     if opt.q or opt.t then
-      local plus = {} for _, s in ipairs(list) do if s.plus then plus[#plus + 1] = s end end
+      local plus, written = {}, false
+      for _, s in ipairs(list) do
+        if s.plus then plus[#plus + 1] = s end
+        written = written or s.written
+      end
+      -- (-t looks for the + and $(MAKE) in the makefile's own lines: without one it only touches, GNU)
+      if opt.t and not written then plus = {} end
       if plus[1] then recipes = recipes + 1 lined[key] = true end
       runsteps(F, name, plus, ctx)
       if opt.q and #plus < #list then error(QUESTION, 0) end
-      if opt.t and not special.phony[name] then
+      -- (a recipe with nothing but + lines has run: it made the file, or did not mean to, GNU)
+      if opt.t and not special.phony[name] and (not plus[1] or #plus < #list) then
         if not silentall then out("touch " .. name .. "\n") end
         if not dry then
           flushdir()
-          E.sh.cmd("touch", name):status()
+          -- (a touch that fails is a failed recipe, also with -i, GNU)
+          if not archive.touch(E, name, who, errw) then error(MAKEFAIL, 0) end
         end
         recipes = recipes + 1
         lined[key] = true
@@ -1168,14 +1171,7 @@ function M.bind(S, d, E, file, args, embedded)
       return end
     if list[1] then recipes = recipes + 1 lined[key] = true end
     runsteps(F, name, list, ctx) end
-  -- a parallel job's failure note (see scripts): a file of its own, made here first (O_EXCL, 0600), so that a name
-  -- someone put in a shared TMPDIR before (a link, a FIFO, a file) is never written through; it goes when the job
-  -- ends, and what is left when the jobs have ended
-  local marks = {}
-  local function newmark()
-    for _ = 1, 8 do local mk = (env0.TMPDIR or "/tmp") .. "/dsh-make-l" .. vp.self() .. "-" .. math.random(1 << 30)
-      local fd = R.open(S, mk, "p") if fd then vp.close(fd) marks[mk] = true return mk end end end
-  local function dropmark(mk) if mk and marks[mk] then marks[mk] = nil premove(S, mk) end end
+  local marks = R.need("make_marks").new(S, env0.TMPDIR or "/tmp", premove)
   local define
   -- auto variables of a target about to be remade
   -- GPATH keeps the found directory for both implicit rule search and the recipe.
@@ -1286,8 +1282,7 @@ function M.bind(S, d, E, file, args, embedded)
           body = function(t)
             if r.recipe.grouped then r.recipe.ran = true end
             made[name] = true
-            local st0 = vp.stat(name)
-            premt[name] = st0 and st0.mtns or false
+            unfinished.begin{name}
             local ctx = context(name, F, autos(name, F, rps, ords, r.stem, tm0 and tm0[1]))
             runrecipe(F, name, name, steps(r.recipe, ctx, F), ctx) end}
       end
@@ -1405,7 +1400,7 @@ function M.bind(S, d, E, file, args, embedded)
     end
     -- the target the recipe runs for: in a group, the first member found out of date
     local tg = name
-    local function madeall() for _, m in ipairs(members or {name}) do local st = vp.stat(m) premt[m] = st and st.mtns or false alsomake[m] = members end
+    local function madeall() unfinished.begin(members or {name})
       for _, m in ipairs(members or {name}) do if not made[m] then made[m] = true if not exists(m) then created[m] = true
           end end end made[name] = true if members then groupran[tname] = true end end
     -- GNU warns when a pattern recipe updated the target it ran for and left another target of the rule missing
@@ -1452,13 +1447,16 @@ function M.bind(S, d, E, file, args, embedded)
         -- a recipe that expands to nothing runs nothing: GNU still says the goal "is up to date"
         local okr, er = pcall(runrecipe, F, tg, name, steps(rc, ctx, F), ctx)
         if sync then sync.flush() end
+        -- (make { } in a script has no main to end it)
+        if embedded and not okr and type(er) == "table" and er.k == "sig" then m.interrupted(er.n) end
         if not okr then if optrun then optfailed[tname] = true end error(er, 0) end
         peercheck()
         if intermediates[name] then intermediates[name].made = true end end,
       done = function(t)
         if sync then sync.flush(t) end
         if stdin.owner == t then stdin.owner = nil end
-        dropmark(t.mark) peercheck()
+        marks.drop(t.mark) peercheck()
+        unfinished.done(tg)
       end,
       start = (function() if not (T.jobs and T.jobs > 1) or opt.q or opt.t then return nil end
         return function(t)
@@ -1468,19 +1466,23 @@ function M.bind(S, d, E, file, args, embedded)
           local ctx = context(tg, F, autos(tg, F, ps, ords, stem, tgtime))
           if sync then sync.select(t) end
           local list = steps(rc, ctx, F) if list[1] then recipes = recipes + 1 lined[name] = true end
-          t.mark = newmark()
+          t.mark = marks.new()
           if intermediates[name] then intermediates[name].made = true end
           recipeLines.scripts(tg, list, t.mark or "/dev/null", ctx, shellargv, dry, failmsg, cannotrun, who)
-          return recipeLines.parallel(t, list, shellenv(ctx), stdin, dry, opt, out, flushdir, E, sync) end end)(),
+          return recipeLines.parallel(t, list, shellenv(ctx), stdin, dry, opt, out, flushdir, E, sync,
+            function(...) unfinished.step(tg, ...) end) end end)(),
       failed = function(e, t, others)
         if sync then sync.select(t) end
         if stdin.owner == t then stdin.owner = nil end
         local mk = t and t.mark and R.source(S, t.mark) if mk == "" then mk = nil end
-        if t then dropmark(t.mark) end
+        if t then marks.drop(t.mark) end
         local st = type(e) == "table" and e.status or "?"
+        local how = mk and match(mk, "^%d+\n([^\n]*)")
+        unfinished.done(tg)
         if mk and not quietfail[tg] and not optrun then local l, how, f = match(mk, "^(%d+)\n([^\n]*)\n(.-)\n?$") note()
           errw(failmsg({file = f, line = l}, tg, math.tointeger(tonumber(how)) or how or st)) end
-        deletetarget(tg) if optrun then optfailed[tname] = true end
+        unfinished.failed(tg, how and not tonumber(how) or type(e) == "table" and e.signal)
+        if optrun then optfailed[tname] = true end
         if others and others > 0 and not T.keep and not waiting then
           waiting = true
           errw(who .. ": *** Waiting for unfinished jobs....\n")
@@ -1506,7 +1508,9 @@ function M.bind(S, d, E, file, args, embedded)
   -- one changed, make starts again from the beginning (MAKE_RESTARTS). A missing -include that cannot be made is
   -- dropped quietly, and so is the failure of its own recipe
   -- intermediate files made in this run go
-  local function dropintermediates()
+  local function dropintermediates(signal)
+    -- (-t keeps the ones it touched, GNU)
+    if opt.t then return end
     local gone, requested = {}, {}
     for _, goal in ipairs(opt.goals) do requested[goal] = true end
     for n, x in pairs(intermediates) do
@@ -1515,7 +1519,12 @@ function M.bind(S, d, E, file, args, embedded)
       end
     end
     patternRules.cleanupOrder(gone)
-    if #gone > 0 then if not silentall then out("rm " .. join(gone) .. "\n") end if not dry then for _, n in ipairs(gone) do premove(S, n) end end end
+    if signal then
+      for _, n in ipairs(gone) do
+        errw(who .. ": *** Deleting intermediate file '" .. n .. "'\n")
+        premove(S, n)
+      end
+    elseif #gone > 0 then if not silentall then out("rm " .. join(gone) .. "\n") end if not dry then for _, n in ipairs(gone) do premove(S, n) end end end
     intermediates = {} end
   -- set below: what goes before a restart (the jobserver fifo)
   local onrestart
@@ -1556,7 +1565,7 @@ function M.bind(S, d, E, file, args, embedded)
       if jobs > 1 then
         T.jobs = jobs
         ok, e = pcall(T.runpar, names, jobs, M.loadgate(S, opt.l, M.gate))
-        for mk in pairs(marks) do dropmark(mk) end
+        marks.dropall(ok, e)
       else
         ok, e = runmakefile(x.name)
       end
@@ -1616,7 +1625,7 @@ function M.bind(S, d, E, file, args, embedded)
       -- (the copy of standard input is the new run's to remove: not at this one's exit)
       opt.owner = nil
       local _, e = vp.execve("/proc/self/exe", av, env)
-      opt.owner = vp.self()
+      opt.owner = M.me()
       -- The output spool was already closed before exec. Write directly
       -- and propagate the restart failure through the normal exit cleanup.
       vp.write(2, who .. ": " .. av[1] .. ": " .. tostring(e) .. "\n")
@@ -1665,7 +1674,7 @@ function M.bind(S, d, E, file, args, embedded)
     if jobs > 1 then
       T.jobs = jobs
       local ok, e = pcall(T.runpar, goals, jobs, M.loadgate(S, opt.l, M.gate))
-      for mk in pairs(marks) do dropmark(mk) end
+      marks.dropall(ok, e)
       if not ok then if not failed_(e) then error(e, 0) end failed = true end
       for _, g in ipairs(goals) do if T.failed(g) then failed = true if keep and not opt.q and T.depfailed(g) then errw(who .. ": Target '" .. g .. "' not remade because of errors.\n") end end end
       -- a goal is reported when nothing under it ran a line
@@ -1681,6 +1690,14 @@ function M.bind(S, d, E, file, args, embedded)
         else report(g, before) end end end
     dropintermediates()
     if failed then error(MAKEFAIL, 0) end end
+
+  -- a signal ends this make
+  function m.interrupted(n)
+    unfinished.interrupted(n)
+    if M.gate then M.gate.giveback() end
+    marks.dropall(true)
+    if not dry then dropintermediates(true) end
+  end
 
   local setupJobs, printdir
   local function refreshDirectory()

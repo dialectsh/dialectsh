@@ -39,6 +39,10 @@ Acct *vp_acct(void) {
 void vp_fdgone(int fd) {
   (void)fd;
 }
+// core/mod_fs.c: a descriptor moved above the low ones
+int dfs_high(int fd) {
+  return fd;
+}
 // mod_gz.c's file functions (open, create, rename) are not fuzzed: no files
 int vp_sopen(const char *p, int fl, int m) {
   (void)p;

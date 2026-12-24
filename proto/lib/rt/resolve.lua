@@ -79,8 +79,8 @@ local function sortok(a)
   return true
 end
 -- the command's TZ (an assignment before it, or the shell's) is the process's: awk's time functions see that one
-local function sametz(as)
-  local tz = R.get(R.cur, "TZ")
+local function sametz(S, as)
+  local tz = R.get(S, "TZ")
   if as then
     for i = 1, #as do
       if as[i][1] == "TZ" then tz = as[i][2] end
@@ -125,7 +125,7 @@ do
   end
   local awkinfo = names("-version --version --help --usage")
   R.accepts.awk = function(a, as)
-    if not sametz(as) then return false end
+    if not DSH_CHILD and not sametz(R.cur, as) then return false end
     local i = 2
     while a[i] do
       local x = a[i]
@@ -200,6 +200,9 @@ setmetatable(R.accepts, {__index = function() return tbaccepts end})
 R.ownok = {sort = tbaccepts}
 -- not as threads
 R.never = {sh = true, nohup = true, watch = true, chroot = true}
+-- always a process of its own: nohup's command outlives the shell, which would take a strand along. Or for some calls:
+-- awk with another TZ than this process's
+R.ownproc = {nohup = function() return true end, awk = function(S, as) return not sametz(S, as) end}
 -- with a policy, utilities written in Lua open files through the open record
 -- (io.open by the open record: the file is opened with the mode's first letter, asked as a read and write when the
 -- mode has +, then reopened through its descriptor with the mode itself)
@@ -369,6 +372,7 @@ do
         end
         error(r, 0)
       end
+      run = R.need("utilout").checked(k, run)
       rawset(t, k, run)
       return run
     end
@@ -458,6 +462,41 @@ function R.lquote(S, s)
   local l = (R.get(S, "LC_ALL") or R.get(S, "LC_MESSAGES") or R.get(S, "LANG") or ""):upper()
   if l:match("UTF%-?8") then return "\u{2018}" .. s .. "\u{2019}" end
   return "'" .. s .. "'"
+end
+-- why the system would not run the command c for a utility that starts one: the reason in its words and the status,
+-- 126 for a file found that will not run and 127 for none; nil when it runs
+function R.cannotrun(S, c)
+  local kind, path = R.resolve(S, c, "util")
+  if kind and kind ~= "external" then return nil end
+  if kind then
+    if type(path) ~= "string" then path = c end
+    local st = vp.stat(path)
+    if st and st.type == "f" and (vp.access(path, "x") or #hooks == 0 and R.need("noexec").script(path)) then
+      local fd, _, _, _, head = vp.execrec(path)
+      if fd then vp.close(fd) end
+      local interp = head and head:match("^#![ \t]*([^%s%z]+)")
+      if not interp or vp.stat(interp) or R.shebang(path, head, S) ~= "other" then return nil end
+      return "No such file or directory", 127
+    end
+  end
+  if c == "" then
+    return "No such file or directory", 127
+  elseif c:find("/", 1, true) then
+    if vp.stat(c) then return "Permission denied", 126 end
+    -- (a path through a file that is no directory)
+    local q = c:sub(1, 1) == "/" and "" or "."
+    for x in c:gmatch("[^/]+") do
+      q = q .. "/" .. x
+      local t = vp.stat(q)
+      if not t then break end
+      if t.type ~= "d" then return "Not a directory", 126 end
+    end
+  else
+    for d in ((R.get(S, "PATH") or "") .. ":"):gmatch("([^:]*):") do
+      if vp.stat((d == "" and "." or d) .. "/" .. c) then return "Permission denied", 126 end
+    end
+  end
+  return "No such file or directory", 127
 end
 local function sysp(p) return p:match("^/usr/s?bin/+[^/]+$") ~= nil or p:match("^/s?bin/+[^/]+$") ~= nil end
 -- (spec/01, "Finding a shipped utility on PATH") a name we ship a utility for: the first file of that name on PATH ->

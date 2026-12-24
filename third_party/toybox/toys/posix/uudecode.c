@@ -111,9 +111,9 @@ line_done:
     xwrite(ofd, line, out-line);
   }
 
+  if (ofd != 1) xclose(ofd);
   if (CFG_TOYBOX_FREE) {
     if (ifp != stdin) fclose(ifp);
-    close(ofd);
     free(line);
   }
 }

@@ -80,7 +80,7 @@ function M.init(P, G)
   Pattern.final,Match.final=true,true
   local Error=P.class("PatternError",{B.Exception},{__module__="re"})
   G.Pattern,G.Match,G.PatternError,G.error=Pattern,Match,Error,Error
-  local function forbidden() fail("TypeError") end
+  local function forbidden() fail("TypeError", "cannot create this 're' object") end
   Pattern.constructor,Match.constructor=P.native(forbidden),P.native(forbidden)
   patternMethods.__new__,matchMethods.__new__=Pattern.constructor,Match.constructor
   local _,bindArgs = R.need("python/nativeargs")(P)
@@ -300,7 +300,7 @@ function M.init(P, G)
     return P.tuple(out)
   end)},{})
   matchMethods.group=P.native_method(function(a,kw)
-    if #kw>0 then fail("TypeError") end
+    if #kw>0 then P.bad_call(a, kw, 0) end
     if #a<=2 then return group(a[1],a[2]) end
     local out={}
     for i=2,#a do out[i-1]=group(a[1],a[i]) end

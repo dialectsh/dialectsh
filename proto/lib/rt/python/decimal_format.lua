@@ -53,9 +53,9 @@ return function(P,G,D)
   end)
   for _,name in ipairs({"to_eng_string","to_sci_string"}) do
     D.ctx[name]=m(function(a,k)
-      D.check(#a==2 and #k==0)
+      if #a~=2 or #k>0 then P.bad_call(a, k, 2, 2) end
       local x=D.coerce(a[2])
-      D.check(x)
+      D.check(x,"TypeError","conversion from "..P.type_name(a[2]).." to Decimal is not supported")
       return text(a[1],x,name=="to_eng_string")
     end)
   end
@@ -68,7 +68,8 @@ return function(P,G,D)
     return left:reverse():gsub("(%d%d%d)","%1,"):reverse():gsub("^,","")..right
   end
   ns.__format__=m(function(a)
-    local x,f,c=a[1],a[2],D.context()
+    local x,f,c=a[1],P.payload(a[2]),D.context()
+    if type(f)~="string" then P.fail("TypeError","format arg must be str") end
     local fill,align=f:match("^(.[\128-\191]*)([<>=^])")
     if align then f=f:sub(#fill+2)
     else

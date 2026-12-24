@@ -330,6 +330,10 @@ Tasks take turns in one thread: a task runs until it waits (a command, a request
 - `sql { }`, `sql(db) { }`: SQLite, in memory by default; `sqlite.open(path)`, `sqlite.memory()`; `.one()`, `.scalar()`.
   If two columns share a name, you can still check `rows.size`, but reading or exporting a row raises an error.
   Give the columns distinct names with `AS`, as in `select a.id as a_id, b.id as b_id from a, b`.
+  `attach` and `vacuum into` are refused, because they open files on their own (`vacuum into ''` writes a copy in
+  memory and drops it). `vacuum` works; it needs about as much memory as the database is large. A database in WAL mode
+  is opened alone: while another program or connection has it open, the query fails with `database is locked`, and
+  others wait until you close yours. It cannot be opened with the mode `"r"`.
   See [SQLite callbacks and backup](#sqlite-callbacks-and-backup).
 - `re { }`: a PCRE2 regex value (there is no `regex { }`).
 - `json { }`: a JSON literal, checked when the script compiles.
@@ -382,3 +386,11 @@ db.close()
 
 Use a second connection for SQL inside a callback. A callback cannot use or close its own
 connection. The built-in authorizer runs first, so your authorizer can only restrict access further.
+If a collation throws, the statement changes nothing, and an open transaction stays as it was before the statement.
+In a transaction, a long statement first runs to its end.
+
+On a connection with a collation, a statement with `returning` that is read only in part does not wait: before the next
+statement that writes, the rows it has left are read into memory. Outside a transaction it also commits then.
+
+A signal that interrupts a statement in a transaction undoes the whole transaction. The rest of it cannot be committed
+by mistake: every statement that writes, and `commit`, is an error until `rollback`. Statements that read still work.

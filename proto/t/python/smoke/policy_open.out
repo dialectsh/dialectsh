@@ -1,0 +1,72 @@
+f <
+read done
+f <
+read nofollow done
+f <
+read append done
+f <>
+read create done
+f >
+write done
+f >
+write create done
+f >>
+append done
+f >>
+append create done
+f >
+append truncate done
+f <>
+both done
+f <>
+both append done
+f <>
+read truncate done
+fn > excl
+new done
+fn >
+fn <> excl
+new both done
+fn >
+fn <> excl
+new read done
+f <
+f >
+f >>
+f <>
+f <>
+f <>
+fr <
+denied read [Errno 13] denied by policy: 'fr'
+fr >
+allowed write done
+fw <
+allowed read done
+fw >
+denied write [Errno 13] denied by policy: 'fw'
+fw >>
+denied write [Errno 13] denied by policy: 'fw'
+fw <>
+denied write [Errno 13] denied by policy: 'fw'
+fw <>
+denied write [Errno 13] denied by policy: 'fw'
+fw <>
+denied write [Errno 13] denied by policy: 'fw'
+4
+fa >>
+append only done
+fa >
+append only, emptied [Errno 13] denied by policy: 'fa'
+fa >>
+fa >
+cut denied by policy
+fa >>
+fa >
+extended denied by policy
+fa >>
+fa >
+cut a descriptor denied by policy
+fa >
+os.truncate Permission denied
+fa <
+data+++

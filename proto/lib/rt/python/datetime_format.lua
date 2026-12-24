@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: MIT
 -- Install ISO and format-string conversions for the datetime module.
+local expand = R.need("python/strftime").expand
 return function(P, G, T)
   local D = T.D
   local JAN_1_1900 = 693596
@@ -96,28 +97,27 @@ return function(P, G, T)
     return T.make(cls,y,m,d,parseclock(rest:sub(utf8.offset(rest,2) or #rest+1),bad))
   end
   local function format(x,f)
-    if type(f)~="string" then P.fail("TypeError","format must be str, not "..P.typeof(f).name) end
-    local s = ((x.ord or JAN_1_1900) - D.UNIX_EPOCH_ORDINAL) * D.SECONDS_PER_DAY + (x.us or 0) // D.US_PER_SECOND
-    return (f:gsub("%%([:4]?.)",function(k)
-      if k=="4Y" then return fmt("%04d",x.year or 1900) end
-      if k=="%" then return "%" end
-      if k=="f" then return fmt("%06d",x.microsecond or 0) end
-      if k=="z" or k==":z" then
-        local off=T.off(x)
-        return off and T.offsetstr(off,k==":z" and ":" or "") or ""
-      end
-      if k=="Z" then
-        if not x.us then return "" end
-        local name=T.H.method(x,"tzname")
-        if name~=P.none and type(name)~="string" then P.fail("TypeError","tzname must return a string or None") end
-        return name~=P.none and name or ""
-      end
-      if k=="e" then return fmt("%2d",x.day or 1) end
-      if k=="F" then return os.date("!%Y-%m-%d",s) end
-      if k=="T" then return os.date("!%H:%M:%S",s) end
-      local ok,r=pcall(os.date,"!%"..k,s)
-      return ok and r or "%"..k
-    end))
+    if type(f)~="string" then P.fail("TypeError",P.must_be("strftime() argument 1","str",f)) end
+    local ordinal = x.ord or JAN_1_1900
+    local v = {year=x.year or 1900, month=x.month or 1, day=x.day or 1, hour=x.hour or 0, min=x.minute or 0,
+      sec=x.second or 0, wday=ordinal % 7, yday=ordinal - D.ordinal(x.year or 1900, 1, 1) + 1}
+    function v.epoch()
+      local ok,t=pcall(os.time,{year=v.year,month=v.month,day=v.day,hour=v.hour,min=v.min,sec=v.sec})
+      return ok and t or -1
+    end
+    local own = {f=function() return fmt("%06d",x.microsecond or 0) end}
+    own.z = function(sep)
+      local off=T.off(x)
+      return off and T.offsetstr(off,sep or "") or ""
+    end
+    own[":z"] = function() return own.z(":") end
+    function own.Z()
+      if not x.us then return "" end
+      local name=T.H.method(x,"tzname")
+      if name~=P.none and type(name)~="string" then P.fail("TypeError","tzname must return a string or None") end
+      return name~=P.none and name or ""
+    end
+    return expand(f,v,own)
   end
   date.ctime=method("self",function(x) return format(x,"%a %b %e %H:%M:%S ")..fmt("%04d",x.year) end)
   for ns,cls in pairs({[date]=G.date,[time]=G.time,[dt]=G.datetime}) do
@@ -129,7 +129,10 @@ return function(P, G, T)
   patterns.f="%d%d?%d?%d?%d?%d?"
   patterns.z="[Z+-][%d:.]*"
   dt.strptime=T.func("date_string format",function(s,f)
-    if type(s)~="string" or type(f)~="string" then P.fail("TypeError") end
+    if type(s)~="string" or type(f)~="string" then
+      P.fail("TypeError",
+        P.must_be("strptime() argument "..(type(s)~="string" and 1 or 2),"str",type(s)~="string" and s or f))
+    end
     local function bad() value_error("time data "..P.repr(s).." does not match format "..P.repr(f)) end
     local keys,pat={},{"^"}
     local composites={c="%a %b %d %H:%M:%S %Y",x="%m/%d/%y",X="%H:%M:%S"}

@@ -48,7 +48,10 @@ return function(P)
   end
   return P.native_method(function(a,k)
     local x,s=a[1],a[2]
-    if #a~=2 or #k>0 or type(s)~="string" then P.fail("TypeError") end
+    if #a~=2 or #k>0 or type(s)~="string" then
+      if #a~=2 or #k>0 then P.bad_call(a,k,2,2) end
+      P.fail("TypeError",P.must_be("__format__() argument","str",s))
+    end
     local function invalid() P.fail("ValueError","Invalid format specifier "..P.repr(a[2]).." for object of type 'Fraction'") end
     local fill,align,rest=s:match("^("..utf8.charpattern..")([<>=^])(.*)$")
     if align then s=rest else
@@ -64,7 +67,7 @@ return function(P)
       fill,align="0","="
     end
     local width,p=tonumber(w) or 0,tonumber(prec:sub(2)) or 6
-    if width>1000000 or p>100000 then P.fail("OverflowError") end
+    if width>1000000 or p>100000 then P.fail("OverflowError", "Too many decimal digits in format string") end
     local function group(v)
       if sep=="" then return v end
       return (v:reverse():gsub("(%d%d%d)","%1"..sep):reverse():gsub("^"..sep,""))

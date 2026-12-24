@@ -906,7 +906,8 @@ void grep_main(void)
 {
   char **ss = toys.optargs;
 
-  if (FLAG(o) && !FLAG(line_buffered)) {
+  // (dialectsh: not over what stdbuf asks for)
+  if (FLAG(o) && !FLAG(line_buffered) && !getenv("_STDBUF_O")) {
     struct stat st;
 
     if (!fstat(1, &st) && S_ISREG(st.st_mode)) setvbuf(stdout, 0, _IOFBF, BUFSIZ);

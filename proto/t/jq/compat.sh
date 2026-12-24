@@ -65,3 +65,30 @@ echo 'ok jq caught regex failure prefix'
 [ "$("$jq" -nc '"é中" | [match(""; "g").offset]')" = '[0,1,2]' ]
 [ "$("$jq" -nc '1 | try ltrimstr("a") catch .')" = '"startswith() requires string inputs"' ]
 echo 'ok jq codepoint offsets and strict trim inputs'
+
+# many keys deleted, or many paths set, in time that grows with their number (it was with its square: minutes here)
+timeout 60 "$jq" -nr '
+  (reduce range(40000) as $i ({}; .[$i | tostring] = {a:$i, b:1})) as $o |
+  ($o | del(.[]) | length),
+  ($o | del(.[].a) | [.["0"], .["39999"]] | tojson),
+  ($o | delpaths([keys_unsorted[] | select(tonumber % 2 == 0) | [.]]) | keys_unsorted | [length, .[0], .[-1]] | tojson),
+  ($o | [.[]] | del(.[].b) | [length, .[0], .[-1]] | tojson),
+  ($o | pick(.[].a) | [length, .["39999"]] | tojson),
+  ($o | [length, .["0"]] | tojson)' >"$tmp/many"
+[ "$(cat "$tmp/many")" = '0
+[{"b":1},{"b":1}]
+[20000,"1","39999"]
+[40000,{"a":0},{"a":39999}]
+[40000,{"a":39999}]
+[40000,{"a":0,"b":1}]' ]
+[ "$("$jq" -nc '{a:[1,2,{x:1,y:2}],b:{c:1,d:2},e:null} | . as $x |
+    [del(.a[0],.a[2].x,.b.c,.b.zz,.e.f), . == $x, ([[1,2],[3,4],[5,6]] | del(.[1:3][0],.[0][1],.[1][0]))]')" = \
+  '[{"a":[2,{"y":2}],"b":{"d":2},"e":null},true,[[1],[5,6]]]' ]
+[ "$("$jq" -nc '[foreach (1,2,3) as $i ({a:[]}; setpath(["b"];.a) | setpath(["a",0];$i))],
+    (def setpath(a;b): 7; reduce (1,2) as $i ([]; setpath([0];1)))')" = '[{"a":[1],"b":[]},{"a":[2],"b":[1]},{"a":[3],"b":[2]}]
+7' ]
+echo 'ok jq many deletions and paths'
+
+[ "$("$jq" -nc '[null, true, "a", [1], {}, 0, 1, nan, infinite, 1e-310 | [isnan, isinfinite, isnormal]] | map(map(if . then 1 else 0 end) | join(""))')" = \
+  '["000","000","000","000","000","000","001","100","010","000"]' ]
+echo 'ok jq number tests of other types'

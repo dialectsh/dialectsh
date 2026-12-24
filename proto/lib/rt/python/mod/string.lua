@@ -44,7 +44,9 @@ function M.init(P, G)
   local function expand(mode)
     return nativeMethod(function(a,kw)
       local replace=mode=="substitute" or mode=="safe_substitute"
-      if #a<1 or #a>(replace and 2 or 1) or not replace and #kw>0 then P.fail("TypeError") end
+      if #a<1 or #a>(replace and 2 or 1) or not replace and #kw>0 then
+        P.bad_call(a,kw,1,replace and 2 or 1)
+      end
       local obj,opts=a[1],H.options(kw)
       local s,delimiter=P.attr(obj,"template"),P.attr(obj,"delimiter")
       local ids,seen,valid={},{},true

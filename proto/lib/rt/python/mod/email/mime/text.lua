@@ -9,7 +9,9 @@ function M.init(P, G)
   ns.__init__=P.native_method(function(a,k)
     local x,o=a[1],H.options(k)
     local text=a[2] or o._text
-    if type(text)~="string" then P.fail("TypeError") end
+    if type(text)~="string" then
+      P.fail("TypeError", "'"..P.type_name(text).."' object has no attribute 'encode'")
+    end
     local charset=a[4] or o._charset or P.none
     if charset==P.none then charset=text:find("[\128-\255]") and "utf-8" or "us-ascii" end
     H.method(base,"__init__",x,o.policy)

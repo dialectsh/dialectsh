@@ -5,7 +5,9 @@ function M.init(P, G)
   local H = R.need("python/stdlib")(P)
   local N,nativeMethod = P.none,P.native_method
   local function quote(s)
-    if type(s) ~= "string" then P.fail("TypeError") end
+    if type(s) ~= "string" then
+      P.fail("TypeError", "expected string or bytes-like object, got '"..P.type_name(s).."'")
+    end
     if s == "" then return "''" end
     if not s:find("[^a-zA-Z0-9_@%%+=:,./%-]") then return s end
     return "'"..s:gsub("'","'\"'\"'").."'"
@@ -110,7 +112,7 @@ function M.init(P, G)
     local p=H.optional(v[5],"")
     if not P.truth(p) then p="" end
     if p==true then p="();<>|&" end
-    if type(p)~="string" then P.fail("TypeError") end
+    if type(p)~="string" then P.fail("TypeError", P.must_be("punctuation_chars","a str or a flag",p)) end
     local t,s=state(self),H.optional(v[2],N)
     if s == N then
       R.need("python/streams").install(P)
@@ -155,7 +157,7 @@ function M.init(P, G)
   end)
   ns.push_source=nativeMethod(function(a,k)
     local v=P.bind_slots(a,k,3,{newstream=2,newfile=3})
-    if v[2]==nil then P.fail("TypeError") end
+    if v[2]==nil then P.bad_call(v, nil, 2) end
     local self,stream,file=a[1],v[2],H.optional(v[3],N)
     if type(stream)=="string" then stream=H.method(P.import_module("io",0),"StringIO",stream) end
     local input=H.method(stream,"read")
@@ -169,7 +171,7 @@ function M.init(P, G)
   end)
   ns.pop_source=nativeMethod(function(a)
     local self,t=a[1],state(a[1])
-    if #self.sources==0 then P.fail("IndexError") end
+    if #self.sources==0 then P.fail("IndexError", "pop from an empty deque") end
     H.method(t.instream,"close")
     self.input,self.at,t.instream,t.infile,t.lineno=table.unpack(table.remove(self.sources))
     if P.truth(t.debug) then trace(t,1,"popping to "..H.call(P.builtins.str,t.instream)..", line "..t.lineno) end

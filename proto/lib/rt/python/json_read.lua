@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: MIT
 -- Decode JSON text for the json module.
+local textindex = R.need("python/textindex")
 local function reader(P,G,H)
   local N,B = P.none,P.builtins
   G.JSONDecodeError = P.class("JSONDecodeError",{B.ValueError},{})
@@ -19,7 +20,9 @@ local function reader(P,G,H)
   return function(s,o,index,scan)
     local scope <close> = o.memo and setmetatable({memo=o.memo},cleanup)
     s = P.payload(s)
-    if type(s) ~= "string" then P.fail("TypeError") end
+    if type(s) ~= "string" then
+      P.fail("TypeError", "the JSON object must be str, bytes or bytearray, not " .. P.type_name(s))
+    end
     local i = 1
     local function bad(msg,pos)
       P.raise(exception(msg,s,P.length(s:sub(1,(pos or i)-1)),o.error_class))
@@ -74,7 +77,10 @@ local function reader(P,G,H)
       if c == "[" or c == "{" then
         local object = c == "{"
         depth=depth+1
-        if depth>1000 then P.fail("RecursionError") end
+        if depth>1000 then
+          P.fail("RecursionError",
+            "maximum recursion depth exceeded while decoding a JSON " .. (object and "object" or "array") .. " from a unicode string")
+        end
         local close = object and "}" or "]"
         local out,d = P.list({}),P.dict()
         i = i+1
@@ -122,17 +128,17 @@ local function reader(P,G,H)
     end
     if scan then
       if index < 0 or index > P.length(s) then P.fail("ValueError","end is out of bounds") end
-      i = utf8.offset(s,index+1)
-      local result = quoted(index > 0 and utf8.offset(s,index) or 1)
-      return P.tuple({result,P.length(s:sub(1,i-1))})
+      i = textindex.place(s,index+1)
+      local result = quoted(index > 0 and textindex.place(s,index) or 1)
+      return P.tuple({result,textindex.count(s,i)})
     end
     if index ~= nil then
       if index < 0 then P.fail("ValueError","idx cannot be negative") end
       if index >= P.length(s) then bad("Expecting value",#s+1) end
-      i = utf8.offset(s,index+1)
+      i = textindex.place(s,index+1)
       if s:sub(i,i):match("%s") then bad("Expecting value") end
       local x = value()
-      return P.tuple({x,P.length(s:sub(1,i-1))})
+      return P.tuple({x,textindex.count(s,i)})
     end
     if s:sub(1,3) == "\u{feff}" then bad("Unexpected UTF-8 BOM (decode using utf-8-sig)") end
     local result = value()

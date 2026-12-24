@@ -32,7 +32,9 @@ function M.write(path,s)
   local fd,e=vp.open(path,"w")
   if not fd then return nil,e end
   local ok,err=vp.write(fd,s)
-  vp.close(fd)
+  -- some file systems tell a failed write only when the file is closed
+  local closed,why=vp.close(fd)
+  if ok and not closed then return nil,why end
   return ok,err
 end
 

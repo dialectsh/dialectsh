@@ -18,7 +18,7 @@ function M.init(P, G)
   local names = {"stdlib","platstdlib","purelib","platlib","include","scripts","data"}
   G.get_config_var = fn({"name"},1,function(key) return H.optional(P.lookup(vars,key),P.none) end)
   G.get_config_vars = P.native(function(a,k)
-    if #k > 0 then P.fail("TypeError") end
+    if #k > 0 then P.bad_call(a, k, 0) end
     if #a == 0 then return vars end
     local out = {}
     for i,key in ipairs(a) do out[i] = H.call(G.get_config_var,key) end

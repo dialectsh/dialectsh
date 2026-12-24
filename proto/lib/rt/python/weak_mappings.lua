@@ -21,12 +21,12 @@ return function(P,G,H)
       return d
     end
     ns.__init__=m(function(a,k)
-      if #a>2 then P.fail("TypeError") end
+      if #a>2 then P.bad_call(a, nil, 0, 2) end
       a[1].entries=P.dict()
       return P.call(P.attr(a[1],"update"),{a[2]},k)
     end)
     ns.clear=m(function(a,k)
-      if #a~=1 or #k>0 then P.fail("TypeError") end
+      if #a~=1 or #k>0 then P.bad_call(a, k, 1, 1) end
       a[1].entries=P.dict()
       return N
     end)

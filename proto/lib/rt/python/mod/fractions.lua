@@ -36,7 +36,7 @@ function M.init(P, G)
     local sign,left,right = (mantissa or text):match("^([+-]?)(%d*)%.?(%d*)$")
     if not sign or left..right == "" then P.fail("ValueError","Invalid literal for Fraction: "..P.repr(s)) end
     local power = #right-tonumber(exp or 0)
-    if math.abs(power)>100000 then P.fail("OverflowError") end
+    if math.abs(power)>100000 then P.fail("OverflowError", "the exponent is too large") end
     n = H.call(B.int,sign..left..right)
     if power < 0 then return make(I.mul(n,I.pow(10,-power)),1) end
     return make(n,I.pow(10,power))
@@ -64,12 +64,17 @@ function M.init(P, G)
     end
     local n,d = parts(x,true)
     local p,q = parts(y,true)
-    if not n or not p then P.fail("TypeError") end
+    if not n or not p then
+      P.fail("TypeError",
+        y==1 and "argument should be a string or a Rational instance" or "both arguments should be Rational instances")
+    end
     return make(I.mul(n,q),I.mul(d,p))
   end)
   ns.__new__=P.native(function(a,k)
     local cls=a[1]
-    if P.kind(cls)~="class" or not P.issubclass(cls,F) then P.fail("TypeError") end
+    if P.kind(cls)~="class" or not P.issubclass(cls,F) then
+      P.fail("TypeError", P.bad_allocation("Fraction",cls))
+    end
     local x=P.call(F.constructor,{table.unpack(a,2)},k)
     x.cls=cls
     return x
@@ -90,7 +95,10 @@ function M.init(P, G)
       local o=H.bind(a,k,{"cls",param})
       local x=o[param]
       local cls=name=="from_float" and B.float or P.attr(P.import_module("decimal",0),"Decimal")
-      if x==nil or not (H.call(B.isinstance,x,cls) or H.call(B.isinstance,x,B.int)) then P.fail("TypeError") end
+      if x==nil or not (H.call(B.isinstance,x,cls) or H.call(B.isinstance,x,B.int)) then
+        P.fail("TypeError",
+          x==nil and "Fraction."..name.."() missing 1 required positional argument: '"..param.."'" or "Fraction."..name.."() only takes "..(name=="from_float" and "floats" or "Decimals")..", not "..P.repr(x).." ("..P.type_name(x)..")")
+      end
       return H.call(o.cls,x)
     end))
   end

@@ -9,12 +9,12 @@ return function(P,H,ns,proxy,key,section)
   end
   ns.remove_option=m(function(a,k)
     local o=H.bind(a,k,{"self","section","option"})
-    if o.section==nil or o.option==nil then P.fail("TypeError") end
+    if o.section==nil or o.option==nil then P.missing_arguments(o, {"section", "option"}, 2) end
     return remove(section(o.self,o.section),key(o.self,o.option))
   end)
   ns.remove_section=m(function(a,k)
     local o=H.bind(a,k,{"self","section"})
-    if o.section==nil then P.fail("TypeError") end
+    if o.section==nil then P.missing_arguments(o, {"section"}, 1) end
     return o.section~=o.self.default and remove(o.self.data,o.section)
   end)
   ns.__delitem__=m(function(a)
@@ -28,14 +28,14 @@ return function(P,H,ns,proxy,key,section)
     return P.none
   end)
   ns.clear=m(function(a,k)
-    if #a~=1 or #k>0 then P.fail("TypeError") end
+    if #a~=1 or #k>0 then P.bad_call(a, k, 1, 1) end
     for _,s in ipairs(H.array(a[1].data)) do
       if s~=a[1].default then P.delete(a[1].data,s) end
     end
     return P.none
   end)
   proxy.clear=m(function(a,k)
-    if #a~=1 or #k>0 then P.fail("TypeError") end
+    if #a~=1 or #k>0 then P.bad_call(a, k, 1, 1) end
     return H.method(section(a[1].parser,a[1].section),"clear")
   end)
   proxy.__eq__=m(function(a)

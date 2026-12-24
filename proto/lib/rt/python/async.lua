@@ -20,13 +20,15 @@ function M.install(P)
   local checked_method = P.checked_method
   local function install_method(cls, name, count, fn)
     cls.namespace[name] = checked_method(count + 1, fn, function(receiver)
-      if not P.isinstance(receiver, cls) then fail("TypeError") end
+      if not P.isinstance(receiver, cls) then
+        fail("TypeError", P.wrong_receiver(name, cls.name, receiver))
+      end
     end)
   end
 
   local function property(cls, name, read)
     local get = P.native(function(args)
-      if not P.isinstance(args[1], cls) then fail("TypeError") end
+      if not P.isinstance(args[1], cls) then fail("TypeError", P.wrong_receiver(name, cls.name, args[1])) end
       return read(args[1].driver)
     end)
     cls.namespace[name] = P.call(B.property, {get}, {})
@@ -109,7 +111,7 @@ function M.install(P)
       return P.delegate(obj, obj)
     end
     local await = P.special(obj, "__await__")
-    if not await then fail("TypeError", "object cannot be used in await expression") end
+    if not await then fail("TypeError", "object " .. P.type_name(obj) .. " can't be used in 'await' expression") end
     local iterator = P.call(await, {}, {})
     if P.isinstance(iterator, Coroutine) then fail("TypeError", "__await__ returned a coroutine") end
     if P.isinstance(obj, Coroutine) then
@@ -121,15 +123,15 @@ function M.install(P)
 
   function P.aiter(obj)
     local method = P.special(obj, "__aiter__")
-    if not method then fail("TypeError", "object is not an async iterable") end
+    if not method then fail("TypeError", "'async for' requires an object with __aiter__ method, got " .. P.type_name(obj)) end
     local result = P.call(method, {}, {})
-    if not P.special_raw(result, "__anext__") then fail("TypeError", "__aiter__ returned a non-async-iterator") end
+    if not P.special_raw(result, "__anext__") then fail("TypeError", "'async for' received an object from __aiter__ that does not implement __anext__: " .. P.type_name(result)) end
     return result
   end
 
   local function anext(obj)
     local method = P.special(obj, "__anext__")
-    if not method then fail("TypeError", "object is not an async iterator") end
+    if not method then fail("TypeError", "'" .. P.type_name(obj) .. "' object is not an async iterator") end
     return P.call(method, {}, {})
   end
 
@@ -145,11 +147,11 @@ function M.install(P)
   function P.async_iter(obj) return P.aconsume(P.aiter(obj)) end
 
   B.aiter = P.native(function(args, kw)
-    if #kw ~= 0 or #args ~= 1 then fail("TypeError") end
+    if #kw ~= 0 or #args ~= 1 then P.bad_call(args, kw, 1, 1) end
     return P.aiter(args[1])
   end)
   B.anext = P.native(function(args, kw)
-    if #kw ~= 0 or #args < 1 or #args > 2 then fail("TypeError") end
+    if #kw ~= 0 or #args < 1 or #args > 2 then P.bad_call(args, kw, 1, 2) end
     local awaitable = anext(args[1])
     if #args == 1 then return awaitable end
     -- __anext__ runs immediately. The default applies only to exhaustion

@@ -432,4 +432,22 @@ check '12 1024 125. 7' '
     size_limit=7
     print $(( 0b10_10 + 2 )) $(( 1_024 )) $(( 1_2.5e1 )) $(( size_limit ))'
 
+# the trace of the first command of a subshell, a pipeline, a job and a command substitution (sorted: what runs at the
+# same time is traced in any order; zsh 5.9 prints the same, t/zsh/cases/xtrace_strands.zsh)
+for form in '(print a)' 'print a | cat' 'print a & wait' 'print $(print a)'; do
+    case $form in
+        '(print a)') want='+1> print a';;
+        *cat) want='+1> cat
++1> print a';;
+        *wait) want='+1> print a
++1> wait';;
+        *) want='+1> print a
++1> print a';;
+    esac
+    check "$want
+a" "(set -x; $form) 2>&1 | sed 's/^+.*:1>/+1>/' | LC_ALL=C sort"
+done
+[ "$(env SHELLOPTS=xtrace "$z" --dialect zsh -c '(print a)' 2>&1 | sed 's/^+.*:1>/+1>/')" = '+1> print a
+a' ] || { echo 'the trace of a subshell with SHELLOPTS=xtrace' >&2; exit 1; }
+
 echo "ok zsh script compatibility"

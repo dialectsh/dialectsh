@@ -60,9 +60,7 @@ int vp_copipe(const char *cmd, FILE **reader, FILE **writer) {
     return -1;
   }
   vp_fflush(NULL);
-  vp_addint(in[1]);
-  vp_addint(out[0]);
-  FILE *r = vp_fdopen(out[0], "r");
+  FILE *r = vp_addint(in[1]) || vp_addint(out[0]) ? NULL : vp_fdopen(out[0], "r");
   FILE *w = r && vp_trackroom() ? vp_track(vp_popw(in[1])) : NULL;
   if (w)
     id = vp_shpipe(cmd, in[0], out[1]);

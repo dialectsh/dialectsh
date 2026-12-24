@@ -62,7 +62,7 @@ function M.init(P, G)
     end,false)
   end
   G.length_hint=P.native(function(a,k)
-    if #a<1 or #a>2 or #k>0 then P.fail("TypeError") end
+    if #a<1 or #a>2 or #k>0 then P.bad_call(a, k, 1, 2) end
     if a[2]~=nil and not P.ints.isint(a[2]) and type(a[2])~="boolean" and not P.special(a[2],"__index__") then
       local name=P.attr(P.typeof(a[2]),"__name__")
       P.fail("TypeError","'"..name.."' object cannot be interpreted as an integer")
@@ -99,7 +99,7 @@ function M.init(P, G)
     return default
   end)
   G.call=P.native(function(a,k)
-    if #a==0 then P.fail("TypeError") end
+    if #a==0 then P.bad_call(a, nil, 1) end
     return P.call(a[1],{table.unpack(a,2)},k)
   end)
   local H=R.need("python/stdlib")(P)
@@ -115,10 +115,13 @@ function M.init(P, G)
     local cls=H.class(name,ns)
     G[name]=cls
     cls.constructor=P.native(function(a,k)
-      if #a==0 or (#k>0 and name~="methodcaller") then P.fail("TypeError") end
+      if #a==0 or (#k>0 and name~="methodcaller") then
+        P.fail("TypeError",
+          #a==0 and (name=="methodcaller" and "methodcaller needs at least one argument, the method name" or name.." expected at least 1 argument, got 0") or name.."() takes no keyword arguments")
+      end
       for i,key in ipairs(a) do
         if (name=="attrgetter" or name=="methodcaller" and i==1) and type(key)~="string" then
-          P.fail("TypeError","name must be a string")
+          P.fail("TypeError","attribute name must be a string")
         end
       end
       local obj=P.instance(cls)

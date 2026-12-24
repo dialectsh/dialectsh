@@ -5,7 +5,7 @@ return function(P,G,H)
   local base=G.Error.namespace
   base.__init__=m(function(a,k)
     local o=H.bind(a,k,{"self","msg"})
-    if o.msg==nil then P.fail("TypeError") end
+    if o.msg==nil then P.missing_arguments(o, {"msg"}, 1) end
     o.self.attrs.message=o.msg
     o.self.args=P.tuple({o.msg})
     return P.none
@@ -25,7 +25,7 @@ return function(P,G,H)
   local parsing=G.ParsingError.namespace
   parsing.__init__=m(function(a,k)
     local o=H.bind(a,k,{"self","source"})
-    if o.source==nil then P.fail("TypeError") end
+    if o.source==nil then P.missing_arguments(o, {"source"}, 1) end
     local d=o.self.attrs
     d.source,d.errors=o.source,P.list({})
     d.message="Source contains parsing errors: "..P.repr(o.source)
@@ -37,7 +37,7 @@ return function(P,G,H)
   end
   parsing.append=m(function(a,k)
     local o=H.bind(a,k,{"self","lineno","line"})
-    if o.lineno==nil or o.line==nil then P.fail("TypeError") end
+    if o.lineno==nil or o.line==nil then P.missing_arguments(o, {"lineno", "line"}, 2) end
     local d=o.self.attrs
     d.message=d.message..line(P.index(o.lineno),o.line)
     P.push(d.errors,P.tuple({o.lineno,o.line}))
@@ -46,7 +46,7 @@ return function(P,G,H)
   local function lineError(title)
     return m(function(a,k)
       local o=H.bind(a,k,{"self","filename","lineno","line"})
-      if o.filename==nil or o.lineno==nil or o.line==nil then P.fail("TypeError") end
+      if o.filename==nil or o.lineno==nil or o.line==nil then P.missing_arguments(o, {"filename", "lineno", "line"}, 3) end
       local d=o.self.attrs
       d.source,d.lineno,d.line=o.filename,o.lineno,o.line
       d.message=title.."\nfile: "..P.repr(o.filename)..", line: "..P.show(o.lineno).."\n"..P.repr(o.line)
@@ -61,7 +61,7 @@ return function(P,G,H)
       local o=H.bind(a,k,fields)
       local args={}
       for i=2,#fields do
-        if o[fields[i]]==nil then P.fail("TypeError") end
+        if o[fields[i]]==nil then P.missing_arguments(o,fields,#fields) end
         args[i-1]=o[fields[i]]
       end
       local d=o.self.attrs

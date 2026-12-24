@@ -44,7 +44,7 @@ void shred_main(void)
 
   for (try = toys.optargs; *try; try++) {
     off_t pos = 0, len = TT.s;
-    int fd = open(*try, O_RDWR), iter = 0, throw;
+    int fd = open(*try, O_RDWR), iter = 0, throw, bad = 0;
 
     // do -f chmod if necessary
     if (fd == -1 && FLAG(f)) {
@@ -96,9 +96,18 @@ void shred_main(void)
       if ((FLAG(x) || FLAG(s)) && len-pos < throw) throw = len-pos;
 
       if (iter != TT.n) xgetrandom(toybuf, throw);
-      if (throw != writeall(fd, toybuf, throw)) perror_msg_raw(*try);
+      if (throw != writeall(fd, toybuf, throw)) {
+        perror_msg_raw(*try);
+        bad = 1;
+      }
       pos += throw;
     }
-    if (FLAG(u) && (vp_askreplace(*try) || unlink(*try))) perror_msg("unlink '%s'", *try);
+    // dialectsh: a file that was not overwritten is not removed, as GNU: its
+    // data would stay on the disk without a name
+    if (close(fd)) {
+      perror_msg_raw(*try);
+      bad = 1;
+    }
+    if (FLAG(u) && !bad && (vp_askreplace(*try) || unlink(*try))) perror_msg("unlink '%s'", *try);
   }
 }

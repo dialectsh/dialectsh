@@ -267,7 +267,9 @@ function M.init(P, G)
     local path=H.method(os,"fspath",v.name)
     local arc=H.optional(v.arcname,P.none)
     arc=arc==P.none and path or H.method(os,"fspath",arc)
-    if type(arc)~="string" then P.fail("TypeError") end
+    if type(arc)~="string" then
+      P.fail("TypeError", "expected str, bytes or os.PathLike object, not "..P.type_name(arc))
+    end
     local deref=P.truth(P.attr(v.self,"dereference"))
     local st=H.method(os,deref and "stat" or "lstat",path)
     local mode=P.attr(st,"st_mode")
@@ -302,9 +304,11 @@ function M.init(P, G)
   ns.add = P.native_method(function(a,k)
     local opts = H.bind(a,k,{"self","name","arcname","recursive"}, {filter=true})
     local t,path = a[1],opts.name
-    if path==nil then P.fail("TypeError") end
+    if path==nil then P.missing_arguments(opts,{"self","name"},2) end
     local filter=H.optional(opts.filter,P.none)
-    if filter~=P.none and not H.call(P.builtins.callable,filter) then P.fail("TypeError") end
+    if filter~=P.none and not H.call(P.builtins.callable,filter) then
+      P.fail("TypeError", "'"..P.type_name(filter).."' object is not callable")
+    end
     if not t.output then P.fail("OSError","archive is closed") end
     local arc = opts.arcname
     if arc==nil or arc==P.none then arc=path end
@@ -315,7 +319,9 @@ function M.init(P, G)
     if filter~=P.none then
       member=H.call(filter,member)
       if member==P.none then return P.none end
-      if not H.call(P.builtins.isinstance,member,G.TarInfo) then P.fail("TypeError") end
+      if not H.call(P.builtins.isinstance,member,G.TarInfo) then
+        P.fail("TypeError", "the filter must return a TarInfo or None, not "..P.type_name(member))
+      end
       if P.buffer(original)~=P.buffer(member.attrs.type) then P.fail("ValueError","cannot change member type") end
     end
     local dir=H.method(member,"isdir")
@@ -350,14 +356,16 @@ function M.init(P, G)
   ns.addfile=P.native_method(function(a,k)
     local v=H.bind(a,k,{"self","tarinfo","fileobj"})
     local t,member=v.self,v.tarinfo
-    if not H.call(P.builtins.isinstance,member,G.TarInfo) then P.fail("TypeError") end
+    if not H.call(P.builtins.isinstance,member,G.TarInfo) then
+      P.fail("TypeError", P.must_be("tarinfo","a TarInfo",member))
+    end
     if not t.output then P.fail("OSError","archive is closed") end
     member=P.call(P.attr(member,"replace"),{},{{"deep",false}})
     local size=P.index(member.attrs.size)
     if size>0 and H.method(member,"isfile") and (v.fileobj==nil or v.fileobj==P.none) then
       P.fail("ValueError","fileobj not provided for non zero size regular file")
     end
-    if size<0 then P.fail("ValueError") end
+    if size<0 then P.fail("ValueError", "the size of a member must not be negative") end
     if size>0 and (v.fileobj==nil or v.fileobj==P.none) and H.method(member,"isreg") then
       P.fail("ValueError","fileobj required for non zero-size regular files")
     end
@@ -449,16 +457,24 @@ function M.init(P, G)
   local function initialize(t,opts)
     local supplied=opts.fileobj~=nil and opts.fileobj~=P.none
     local mode=H.optional(opts.mode,"r")
-    if opts.encoding~=nil and type(opts.encoding)~="string" then P.fail("TypeError") end
-    if opts.errors~=nil and type(opts.errors)~="string" then P.fail("TypeError") end
+    if opts.encoding~=nil and type(opts.encoding)~="string" then
+      P.fail("TypeError", P.must_be("encoding","str",opts.encoding))
+    end
+    if opts.errors~=nil and type(opts.errors)~="string" then
+      P.fail("TypeError", P.must_be("errors","str",opts.errors))
+    end
     local stream=opts.stream~=nil and P.truth(opts.stream)
-    if type(mode)~="string" then P.fail("TypeError") end
+    if type(mode)~="string" then P.fail("TypeError", P.must_be("mode","str",mode)) end
     if not supplied and (opts.name==nil or opts.name==P.none) then P.fail("ValueError","nothing to open") end
     local op,sep,codec=mode:match("^([rwxa])([:|]?)(.*)$")
     if not op or sep=="" and codec~="" or sep=="|" and op~="r" and op~="w" then P.fail("ValueError","mode must be a supported tar mode") end
     if codec~="" and codec~="gz" and codec~="xz" and codec~="bz2" and not (op=="r" and codec=="*") then raiseConstructed(P,H,G.CompressionError,"unsupported mode") end
-    if opts.compresslevel~=nil and codec~="gz" and codec~="bz2" then P.fail("TypeError") end
-    if opts.preset~=nil and (codec~="xz" or sep=="|") then P.fail("TypeError") end
+    if opts.compresslevel~=nil and codec~="gz" and codec~="bz2" then
+      P.fail("TypeError", "open() got an unexpected keyword argument 'compresslevel'")
+    end
+    if opts.preset~=nil and (codec~="xz" or sep=="|") then
+      P.fail("TypeError", "open() got an unexpected keyword argument 'preset'")
+    end
     if op=="a" and (codec=="xz" or codec=="bz2" or codec=="gz") then P.fail("ValueError", "mode must be 'r', 'w' or 'x'") end
     if op=="r" and codec=="xz" and opts.preset~=nil then P.fail("ValueError","Cannot specify a preset compression level when opening a file for reading") end
     local format=H.optional(opts.format,G.DEFAULT_FORMAT)
@@ -485,7 +501,7 @@ function M.init(P, G)
     t.attrs.pax_headers=P.dict()
     local first
     if format==PAX_FORMAT and op~="r" and pax~=nil and pax~=P.none then
-      if P.kind(P.payload(pax))~="dict" then P.fail("TypeError") end
+      if P.kind(P.payload(pax))~="dict" then P.fail("TypeError", "pax_headers must be a dict") end
       t.attrs.pax_headers=P.dict_copy(P.payload(pax))
       if t.attrs.pax_headers.n>0 then first=global(t.attrs.pax_headers) end
     end
@@ -544,7 +560,7 @@ function M.init(P, G)
   end)
   G.is_tarfile=P.native(function(a,k)
     local src=H.bind(a,k,{"name"}).name
-    if src==nil then P.fail("TypeError") end
+    if src==nil then P.fail("TypeError", "is_tarfile() missing 1 required positional argument: 'name'") end
     local file=H.get(src,"read")~=P.none
     local pos=file and H.method(src,"tell")
     local ok,err=pcall(H.call,G.open,file and P.none or src,"r",file and src or P.none)

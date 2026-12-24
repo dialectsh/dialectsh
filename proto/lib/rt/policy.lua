@@ -124,6 +124,14 @@ function R.nohost(S, name, a, why, assigns)
       .. name .. " is not run in its place; run it by its path if the policy allows that)\n")
     return true
   end
+  -- untrusted without a policy: the host's nohup or find would start the host's bash and utilities for the command it is
+  -- given, where the restricted mode does not reach (lib/rt/starts.lua). R.hostfallback does not change that
+  local starts = vp.untrusted() and R.need("starts")[name]
+  if starts and (starts == true or starts(S, a, assigns)) then
+    vp.write(2, name .. ": option or input not supported by the built-in " .. name .. " (untrusted: the host's "
+      .. name .. ", which starts commands itself, is not run in its place)\n")
+    return true
+  end
   return R.fbgate(S, name, a, why, assigns)
 end
 -- the gate alone (a hand-over the policy has authorized already). -> true after the message: the caller fails, status 2
@@ -240,7 +248,7 @@ local function lazy(S, extra, rec)
         if rec then
           local kind = rec.unread and "elf" or R.shebang(t.path, rec.head, S)
           if kind ~= "sh" and kind ~= "bash" and kind ~= "text" then
-            rec.env = rec.env or (S.execopt and S.execopt.c and {} or environ(S, extra))
+            rec.env = rec.env or R.execenv(S, extra)
             v = vp.childenv(rec.ipath or t.path, nil, rec.env, rec.ifd or rec.fd)
           end
         end
@@ -633,9 +641,10 @@ local function redir1(S, r, undo)
       end
       return true
     end
-    if not vp.dup2(n, fd) then
+    local ok, _, no = vp.dup2(n, fd)
+    if not ok then
       S.rdst = 1
-      return nil, bad() .. ": Bad file descriptor"
+      return nil, bad() .. (no == 24 and ": Too many open files" or ": Bad file descriptor")
     end
     return true
   end
@@ -711,8 +720,10 @@ local function redir1(S, r, undo)
     vp.adopt(fd)
     return true
   end
-  vp.dup2(h, fd)
+  local ok
+  ok, e = vp.dup2(h, fd)
   vp.close(h)
+  if not ok then return nil, fd .. ": " .. tostring(e) end
   return true
 end
 R.redir1 = redir1

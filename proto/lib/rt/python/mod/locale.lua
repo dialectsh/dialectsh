@@ -37,7 +37,9 @@ function M.init(P, G)
     local c,name=P.index(o.category),o.locale
     local previous=query(c)
     if name==nil or name==N then return previous end
-    if type(name)~="string" then P.fail("TypeError") end
+    if type(name)~="string" then
+      P.fail("TypeError", "'"..P.type_name(name).."' object is not a locale name")
+    end
     if c==G.LC_ALL and name:find("=",1,true) then
       local updates={}
       for part in (name..";"):gmatch("([^;]*);") do

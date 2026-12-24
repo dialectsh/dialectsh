@@ -16,7 +16,7 @@ function M.init(P,G)
   local function fail(cls,msg) P.raise(P.make_exception(cls,{msg})) end
   local function lookup(value)
     local id = P.index(value)
-    if id<0 then P.fail("ValueError") end
+    if id<0 then P.fail("ValueError", "interpreter ID must be a non-negative int, got "..id) end
     if not group[id] then fail(G.InterpreterNotFoundError,"unrecognized interpreter ID "..id) end
     return group[id],id
   end
@@ -34,8 +34,10 @@ function M.init(P,G)
     return lookup(a[1]).running
   end)
   G.create = P.native(function(a,k)
-    if #k>0 or #a>1 then P.fail("TypeError") end
-    if a[1]~=nil and a[1]~=N and a[1]~="isolated" then P.fail("NotImplementedError") end
+    if #k>0 or #a>1 then P.bad_call(a, k, 0, 1) end
+    if a[1]~=nil and a[1]~=N and a[1]~="isolated" then
+      P.fail("NotImplementedError", "only isolated interpreters are supported")
+    end
     if group.closing then fail(G.InterpreterError,"interpreter is shutting down") end
     local child,globals = R.need("python").new_state(P.shell,{},P)
     local id = group.last+1
@@ -93,23 +95,30 @@ function M.init(P,G)
   end
   G.run_string = P.native(function(a,k)
     local v=P.bind_slots(a,k,3,{id=1,script=2,shared=3})
-    if type(v[2])~="string" or v[1]==nil then P.fail("TypeError") end
+    if type(v[2])~="string" or v[1]==nil then
+      P.fail("TypeError",
+        v[1]==nil and "run_string() missing required argument 'id' (pos 1)" or P.must_be("run_string() argument 2","a string",v[2]))
+    end
     local entry = lookup(v[1])
     if entry.running then fail(G.InterpreterError,"interpreter already running") end
     local child,globals = entry.state,entry.globals
     local shared = v[3]
     if shared~=nil and shared~=N then
-      if P.kind(shared)~="dict" then P.fail("TypeError") end
+      if P.kind(shared)~="dict" then
+        P.fail("TypeError", P.must_be("run_string() argument 'shared'","dict",shared))
+      end
       local items = {}
       for key in P.iter(shared) do
-        if type(key)~="string" then P.fail("TypeError") end
+        if type(key)~="string" then
+          P.fail("TypeError", "a key of shared must be a string, not "..P.type_name(key))
+        end
         items[#items+1]={key,copy(child,P.lookup(shared,key))}
       end
       for _,item in ipairs(items) do child.set(globals,item[1],item[2]) end
     end
     entry.running = true
     local guard <close> = setmetatable({},{__close=function() entry.running=false end})
-    local ok,err = pcall(function()
+    local ok,err = child.pcall(function()
       local code = child.compile_source(v[2],"<string>","exec",false,0)
       child.run_unit(code.init,globals,globals,"<string>",nil,code)
     end)

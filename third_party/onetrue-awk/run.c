@@ -2723,6 +2723,9 @@ void closeall(void)
 			stat = pclose(files[i].fp) == -1;
 		else
 			stat = fclose(files[i].fp) == EOF;
+		/* dialectsh: a file whose close fails was not written whole: an error, as a failed write is above */
+		if (stat && files[i].mode == GT)
+			FATAL("write error on %s", files[i].fname);
 		if (stat)
 			WARNING("i/o error occurred while closing %s", files[i].fname);
 	}

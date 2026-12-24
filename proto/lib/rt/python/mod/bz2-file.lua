@@ -19,7 +19,7 @@ function M.install(P,G,H)
   G.BZ2File = P.class("BZ2File",{P.Binary},ns)
   local function stream(obj)
     local s = type(obj) == "table" and obj.stream
-    if not s then fail("TypeError") end
+    if not s then fail("TypeError", P.wrong_receiver("close","BZ2File",obj)) end
     if s.closed then fail("ValueError","I/O operation on closed file") end
     return s
   end
@@ -76,7 +76,9 @@ function M.install(P,G,H)
   local function readinto(a,k)
     local v = H.bind(a,k,{"self","b"})
     local target = P.payload(v.b)
-    if P.kind(target) ~= "bytearray" and not P.is_memoryview(target) then fail("TypeError") end
+    if P.kind(target) ~= "bytearray" and not P.is_memoryview(target) then
+      fail("TypeError", "a read-write bytes-like object is required, not '"..P.type_name(target).."'")
+    end
     local raw = P.buffer(H.method(a[1],"read",H.call(B.len,target)))
     for i = 1,#raw do P.set(target,i-1,raw:byte(i)) end
     return #raw
@@ -93,7 +95,7 @@ function M.install(P,G,H)
   end
   ns.seek = P.native_method(function(a,k)
     local v = H.bind(a,k,{"self","offset","whence"})
-    if v.offset == nil then fail("TypeError") end
+    if v.offset == nil then P.missing_arguments(v, {"offset"}, 1) end
     local s = stream(v.self)
     local offset,whence = P.index(v.offset),v.whence == nil and 0 or P.index(v.whence)
     if not s.readable then unsupported("Seeking is only supported on files open for reading") end
@@ -172,7 +174,7 @@ function M.install(P,G,H)
   local function make(a,k)
     if #a > 2 then fail("TypeError","BZ2File.__init__() takes from 2 to 3 positional arguments but "..(#a+1).." were given") end
     local v = H.bind(a,k,{"filename","mode","compresslevel"})
-    if v.filename == nil then fail("TypeError") end
+    if v.filename == nil then P.missing_arguments(v, {"filename"}, 1) end
     local level = v.compresslevel == nil and 9 or P.index(v.compresslevel)
     if level < 1 or level > 9 then fail("ValueError","compresslevel must be between 1 and 9") end
     local mode = H.optional(v.mode,"r")
@@ -198,7 +200,7 @@ function M.install(P,G,H)
   G.open = P.native(function(a,k)
     local v = H.bind(a,k,{"filename","mode","compresslevel","encoding","errors","newline"})
     local mode = H.optional(v.mode,"rb")
-    if type(mode) ~= "string" then fail("TypeError") end
+    if type(mode) ~= "string" then fail("TypeError", P.must_be("open() argument 'mode'","str",mode)) end
     local text = {H.optional(v.encoding,N),H.optional(v.errors,N),H.optional(v.newline,N)}
     if mode:find("t",1,true) then
       if mode:find("b",1,true) then fail("ValueError","Invalid mode: "..P.repr(mode)) end

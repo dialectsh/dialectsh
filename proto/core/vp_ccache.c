@@ -244,6 +244,8 @@ int vpl_ccwrite(lua_State *L) {
   const char *v = luaL_checklstring(L, 3, &n);
   lua_Integer cap = luaL_checkinteger(L, 4);
   char tmp[PATH_MAX], fin[PATH_MAX];
+  if (vp_pastlimit(n))
+    return 0; // the cache is not worth the shell's end
   snprintf(fin, sizeof fin, "%s/%s", d, nm);
   snprintf(tmp, sizeof tmp, "%s/.tmp.%ld.%s", d, (long)syscall(SYS_gettid), nm);
   int f = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);

@@ -109,7 +109,7 @@ function M.cli(S, argv)
   local ok, o = pcall(cli, args)
   if not ok then if type(o) == "table" and o.k == "exit" then return o.n end error(o, 0) end
   if o.help then vp.write(2, USAGE) return 1 end
-  -- the bare number, as ninja prints it: cmake reads the whole line as a version ("dialectsh 0.1.3 (ninja 1.13.2 compatible)" fails its check; spec/13-ninja.md)
+  -- the bare number, as ninja prints it: cmake reads the whole line as a version ("dialectsh 0.1.4 (ninja 1.13.2 compatible)" fails its check; spec/13-ninja.md)
   if o.version then vp.write(1, VERSION .. "\n") return 0 end
   for _, d in ipairs(o.C) do
     if not vp.chdir(d) then eout("ninja: fatal: chdir to '" .. d .. "' - No such file or directory\n") return 1 end end
@@ -237,7 +237,10 @@ function M.bind(S, d, E, args)
   local T = d.B.task
   local fe = R.frontend("ninja")
   local n = {}
-  local out = function(s) E.io.stdout:write(s) end
+  -- (a line that is lost does not stop the build: n.main tells it at the end)
+  local function out(s)
+    if not vp.write(1, s) then R.checksig(S) end
+  end
   local explain = opt.d.explain and function(s) eout("ninja explain: " .. s .. "\n") end or function() end
   local stats = opt.d.stats and {nodes = 0, stattime = 0, commands = 0, cmdtime = 0, manifests = 0, manifest = 0}
   if stats then
@@ -788,6 +791,7 @@ function M.bind(S, d, E, args)
     local now = vp.now()
     if stats and not opt.n then stats.commands = stats.commands + 1 stats.cmdtime = stats.cmdtime + (now - tstart) end
     if e.pool then e.pool.running = e.pool.running - 1 end
+    e.job = nil
     -- the outputs' times before the command, for restat (the deps record stats the first one)
     local before = {} for i, o in ipairs(e.outs) do before[i] = o.mtime end
     local logerr
@@ -865,12 +869,14 @@ function M.bind(S, d, E, args)
         local cmd = command(e)
         if e.console then
           local j = E.sh.cmd("sh", "-c", cmd, E.sh.redir(0, "<&", "0")):start()
+          e.job = j
           return {ended = function() return j:ended() end, wait = function()
             local ok, er = pcall(j.wait, j)
             local code = ok and 0 or (type(er) == "table" and (er.status or (er.signal and 128 + er.signal)) or 1)
             if not ok and type(er) == "table" and er.k ~= "cmd" then error(er, 0) end
             finish(e, ok, code, "", tstart) end} end
         local j = E.sh.cmd("sh", "-c", cmd, E.sh.redir(0, "<", "/dev/null"), E.sh.redir(2, ">&", 1)):capture():start()
+        e.job = j
         return {ended = function() return j:ended() end, wait = function()
           local ok, r = pcall(j.result, j)
           if not ok then
@@ -897,6 +903,29 @@ function M.bind(S, d, E, args)
         return {ended = function() return true end, wait = function() finish(e, false, 1, tostring(j), tstart) end} end end
     T.add(t) end
 
+  -- a signal ends the build: the commands are ended, and the outputs they have changed so far are deleted, or the next
+  -- build could take them for finished (ninja). INT, TERM and HUP end it with status 130, as ninja's own handler does; it dies from QUIT and PIPE
+  local function interrupted(e)
+    local mask = vp.mask(1)
+    local jobs = {}
+    for _, edge in ipairs(planned) do jobs[#jobs + 1] = edge.job end
+    pcall(R.need("sh").endjobs, jobs)
+    for _, edge in ipairs(planned) do
+      if edge.job then
+        for _, o in ipairs(edge.outs) do
+          local st = vp.stat(o.path)
+          if st and st.type == "f" and st.mtns ~= mtime(o) then pcall(remove, o.path) end
+        end
+        local df = unescaped(edge, "depfile")
+        if df ~= "" and vp.stat(df) then pcall(remove, df) end
+      end
+    end
+    vp.mask(mask)
+    if e.n == 3 or e.n == 13 then error(e, 0) end
+    pcall(out, "ninja: build stopped: interrupted by user.\n")
+    error({k = "exit", n = 130, err = true}, 0)
+  end
+
   -- build the targets (nodes): -> true, or false after failures
   local carried = opt.carried or 0
   local function build(targets)
@@ -922,7 +951,10 @@ function M.bind(S, d, E, args)
     local goals = {}
     for _, e in ipairs(planned) do goals[#goals + 1] = taskname(e) end
     local ok, err = pcall(T.runpar, goals, opt.n and 1 or opt.j, nil)
+    if type(err) == "table" and err.k == "sig" then interrupted(err) end
     if not ok and err ~= NFAIL then error(err, 0) end
+    -- (kept by the engine, as T.keep asks: anything but an edge that failed is a failure of ninja itself)
+    if T.err and T.err ~= NFAIL then error(T.err, 0) end
     return failures == 0 and not stopwhy, total - carried end
 
   local function closelogs()
@@ -1136,7 +1168,7 @@ function M.bind(S, d, E, args)
     return cleanstatus end
 
   -- the run ----------------------------------------------------------------------------------------------------
-  function n.main(stmts)
+  local function main(stmts)
     local start = stats and vp.now()
     sources[manifest] = readfile(manifest) or ""
     process(stmts, root, manifest, 0, manifestkey(manifest))
@@ -1203,5 +1235,6 @@ function M.bind(S, d, E, args)
       reportstats()
       error({k = "exit", n = lastcode ~= 0 and lastcode or 1, err = true}, 0) end
     reportstats() end
+  n.main = R.need("utilout").main("ninja", main)
   return n end
 return M

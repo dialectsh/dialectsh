@@ -56,7 +56,9 @@ function M.init(P, G)
   caseMethods.__init__=nativeMethod(function(a,k)
     local o=bindOptions(a,k,"self methodName",1)
     local t,key=a[1],H.optional(o.methodName,"runTest")
-    if type(key)~="string" then P.fail("TypeError") end
+    if type(key)~="string" then
+      P.fail("TypeError", "attribute name must be string, not '"..P.type_name(key).."'")
+    end
     if key~="runTest" and not call(B.hasattr,t,key) then P.fail("ValueError","no such test method: "..key) end
     t.attrs._subtest=N
     P.write_attribute(t,"_testMethodName",key)
@@ -309,7 +311,7 @@ function M.init(P, G)
   local stopSubtests=P.class("_ShouldStop",{B.Exception},{})
   R.need("python/unittest_subtests")(P,caseMethods,sub,classify,stopSubtests)
   local function attempt(t,f,...)
-    local ok,e=pcall(invoke,t,f,...)
+    local ok,e=P.pcall(invoke,t,f,...)
     if ok then return true end
     if not t.result then error(e,0) end
     if P.is_exception(e) and P.matches(e,stopSubtests) then return false end
@@ -332,7 +334,7 @@ function M.init(P, G)
     local result=H.get(outcome,"result")
     local success=true
     while P.truth(q) do
-      local ok,e=pcall(invoke,t,pop,q)
+      local ok,e=P.pcall(invoke,t,pop,q)
       if not ok then
         local key,detail=classify(t,e)
         success=false
@@ -405,14 +407,20 @@ function M.init(P, G)
   end)
   baseSuiteMethods.addTest=nativeMethod(function(a,k)
     local o=bindOptions(a,k,"self test",2)
-    if not call(B.callable,o.test) or P.kind(o.test)=="class" then P.fail("TypeError") end
+    if not call(B.callable,o.test) or P.kind(o.test)=="class" then
+      P.fail("TypeError",
+        not call(B.callable,o.test) and P.repr(o.test).." is not callable" or "TestCases and TestSuites must be instantiated before passing them to addTest()")
+    end
     return method(P.attr(o.self,"_tests"),"append",o.test)
   end)
   baseSuiteMethods.addTests=nativeMethod(function(a,k)
     local o=bindOptions(a,k,"self tests",2)
     local tests=H.array(o.tests)
     for _,t in ipairs(tests) do
-      if not call(B.callable,t) or P.kind(t)=="class" then P.fail("TypeError") end
+      if not call(B.callable,t) or P.kind(t)=="class" then
+        P.fail("TypeError",
+          not call(B.callable,t) and P.repr(t).." is not callable" or "TestCases and TestSuites must be instantiated before passing them to addTest()")
+      end
     end
     for _,t in ipairs(tests) do method(o.self,"addTest",t) end
     return N
@@ -490,7 +498,7 @@ function M.init(P, G)
       local fn=mod and H.get(mod,key)
       if cleanup then fn=G.doModuleCleanups end
       if not fn or fn==N then return true end
-      local ok,e=pcall(call,fn)
+      local ok,e=P.pcall(call,fn)
       if ok then return true end
       if debug or not P.is_exception(e) or P.matches(e,B.KeyboardInterrupt) then error(e,0) end
       local skip=P.matches(e,G.SkipTest)

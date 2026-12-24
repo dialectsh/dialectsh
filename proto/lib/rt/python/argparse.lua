@@ -115,7 +115,7 @@ local function install(P,G,H,parser,stream,prefix,label)
   local function expand_files(p,args,prefixes,out,depth)
     if depth>P.recursion_limit then P.fail("RecursionError","maximum recursion depth exceeded") end
     for _,arg in ipairs(args) do
-      if type(arg)~="string" then P.fail("TypeError") end
+      if type(arg)~="string" then P.fail("TypeError", P.must_be("arguments","str",arg)) end
       if arg~="" and prefixes:find(arg:match(utf8.charpattern),1,true) then
         local path=arg:sub((utf8.offset(arg,2) or #arg+1))
         local ok,file=pcall(P.call,B.open,{path},{{"encoding","utf-8"},{"errors","surrogateescape"}})

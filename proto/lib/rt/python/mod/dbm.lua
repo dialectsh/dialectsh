@@ -8,7 +8,7 @@ function M.init(P, G)
   G.error=P.tuple({P.builtins.OSError})
   G.open=P.native(function(a,k)
     local opts=H.bind(a,k,{"file","flag","mode"})
-    if opts.file==nil then P.fail("TypeError") end
+    if opts.file==nil then P.missing_arguments(opts, {"file"}, 1) end
     return H.method(dumb,"open",opts.file,H.optional(opts.flag,"r"),H.optional(opts.mode,438))
   end)
   G.whichdb=P.native(function(a,k)

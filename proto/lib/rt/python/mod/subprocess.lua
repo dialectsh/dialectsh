@@ -57,7 +57,10 @@ function M.init(P, G)
   for _,name in ipairs({"run","call","check_call","check_output"}) do
     G[name] = P.native(function(a,k)
       local o = H.options(k)
-      if #a > 1 or (#a == 1 and o.args ~= nil) then P.fail("TypeError") end
+      if #a > 1 or (#a == 1 and o.args ~= nil) then
+        P.fail("TypeError",
+          #a>1 and "Popen.__init__() takes 2 positional arguments but "..#a+1 .." were given" or "Popen.__init__() got multiple values for argument 'args'")
+      end
       o.args = a[1] or o.args
       if name == "check_output" then
         for _,key in ipairs({"stdout","check"}) do

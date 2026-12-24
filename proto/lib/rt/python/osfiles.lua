@@ -36,9 +36,15 @@ local function install(P,G,H)
   G.stat_result=P.class("stat_result",{P.builtins.tuple},stat)
   G.stat_result.constructor=P.native(function(a,k)
     local v=U.bind(a,k,{"sequence","dict"})
-    if v.sequence==nil or v.dict~=nil and P.kind(v.dict)~="dict" then P.fail("TypeError") end
+    if v.sequence==nil or v.dict~=nil and P.kind(v.dict)~="dict" then
+      P.fail("TypeError",
+        v.sequence==nil and "stat_result() missing required argument 'iterable' (pos 1)" or "os.stat_result() takes a dict as second arg, if any")
+    end
     local values=U.array(v.sequence)
-    if #values<10 or #values>19 then P.fail("TypeError") end
+    if #values<10 or #values>19 then
+      P.fail("TypeError",
+        "os.stat_result() takes an at "..(#values<10 and "least 10" or "most 19").."-sequence ("..#values.."-sequence given)")
+    end
     local obj=P.instance(G.stat_result)
     obj.storage=P.tuple({table.unpack(values,1,10)})
     for i,key in ipairs({"mode","ino","dev","nlink","uid","gid","size"}) do
@@ -114,18 +120,25 @@ local function install(P,G,H)
     local nf = a[4] ~= nil and not P.truth(a[4])
     local sec,ns = vp.wall()
     ns = 0
-    if a[3] ~= nil and a[2] ~= nil and a[2] ~= N then P.fail("ValueError") end
+    if a[3] ~= nil and a[2] ~= nil and a[2] ~= N then
+      P.fail("ValueError", "utime: you may specify either 'times' or 'ns' but not both")
+    end
     local times = a[3] or a[2]
     local first
     if times ~= nil and times ~= N then
       local pair = P.payload(times)
-      if P.kind(pair) ~= "tuple" or pair.n ~= 2 then P.fail("TypeError") end
+      if P.kind(pair) ~= "tuple" or pair.n ~= 2 then
+        P.fail("TypeError",
+          a[3] and "utime: 'ns' must be a tuple of two ints" or "utime: 'times' must be either a tuple of two ints or None")
+      end
       first,sec = P.payload(pair.data[1]),P.payload(pair.data[2])
       if a[3] then
         local n = P.index(sec)
         first,sec,ns = P.index(first)//1000000000,n//1000000000,n%1000000000
       else
-        if type(first) ~= "number" or type(sec) ~= "number" then P.fail("TypeError") end
+        if type(first) ~= "number" or type(sec) ~= "number" then
+          P.fail("TypeError", "utime: 'times' must be either a tuple of two ints or None")
+        end
         ns = math.floor((sec-math.floor(sec))*1e9)
         sec = math.floor(sec)
       end

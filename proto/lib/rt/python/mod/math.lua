@@ -126,7 +126,7 @@ function M.init(P, G)
     if #a~=2 then fail("TypeError","nextafter() takes exactly 2 positional arguments ("..#a.." given)") end
     local x,y=num(a[1]),num(a[2])
     if #k==0 then return lm.f2.nextafter(x,y) end
-    if #k~=1 or k[1][1]~="steps" then fail("TypeError") end
+    if #k~=1 or k[1][1]~="steps" then P.bad_keyword(k[1][1]~="steps" and k[1][1] or k[2][1]) end
     local n=index(k[1][2])
     if I.negative(n) then fail("ValueError","steps must be a non-negative integer") end
     if n==0 then return x end
@@ -149,10 +149,10 @@ function M.init(P, G)
     for _,p in ipairs(k) do
       if p[1]=="a" or p[1]=="b" then
         local i=p[1]=="a" and 1 or 2
-        if a[i]~=nil then fail("TypeError") end
+        if a[i]~=nil then P.bad_keyword(p[1],true) end
         a[i]=p[2]
       elseif opt[p[1]] then opt[p[1]]=num(p[2])
-      else fail("TypeError") end
+      else P.bad_keyword(p[1]) end
     end
     if a[1]==nil then fail("TypeError","isclose() missing required argument 'a' (pos 1)") end
     if a[2]==nil then fail("TypeError","isclose() missing required argument 'b' (pos 2)") end
@@ -211,7 +211,7 @@ function M.init(P, G)
     if #a~=1 then fail("TypeError","prod() takes exactly 1 positional argument ("..#a.." given)") end
     local r=1
     if #k>0 then
-      if #k~=1 or k[1][1]~="start" then fail("TypeError") end
+      if #k~=1 or k[1][1]~="start" then P.bad_keyword(k[1][1]~="start" and k[1][1] or k[2][1]) end
       r=k[1][2]
     end
     for v in P.iter(a[1]) do r=P.bin("Mult",r,v) end

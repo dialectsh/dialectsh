@@ -680,7 +680,7 @@ R.luacmd.sh = function(S, a)
   if stdin then
     N.arg0 = a[1]
     N.pos = table.move(a, i, #a, 1, {})
-    return waited(R.strand(N, R.worker("local S=... S.pid=vp.self() R.main(S)", {"fe"})))
+    return waited(R.strand(N, R.worker("local S=... S.pid=select(4,vp.self()) R.main(S)", {"fe"})))
   end
   if a[i] == "-c" and not dd then
     if a[i + 1] == "-" or a[i + 1] == "--" then i = i + 1 end
@@ -693,13 +693,13 @@ R.luacmd.sh = function(S, a)
     N.pos = table.move(a, i + 3, #a, 1, {})
     N.ctail = true
     return waited(
-      R.strand(N, R.worker("local S=... if not S.keeppid then S.pid=vp.self() end R.eval(S,S.script)", {"fe"}))
+      R.strand(N, R.worker("local S=... if not S.keeppid then S.pid=select(4,vp.self()) end R.eval(S,S.script)", {"fe"}))
     )
   end
   N.file = a[i]
   N.arg0 = a[i] or "sh"
   N.pos = table.move(a, i + 1, #a, 1, {})
-  return waited(R.strand(N, R.worker("local S=... S.pid=vp.self() R.main(S)", {"fe"})))
+  return waited(R.strand(N, R.worker("local S=... S.pid=select(4,vp.self()) R.main(S)", {"fe"})))
 end
 -- a login sh (-l, or a name that starts with '-') first reads /etc/profile, then $HOME/.profile, as dash does; one not
 -- there or not readable is passed over (B4 wave 6: su -, sudo -i, sshd)

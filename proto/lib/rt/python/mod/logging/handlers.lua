@@ -14,7 +14,7 @@ function M.init(P, G)
   G.QueueListener=H.class("QueueListener",listener)
   listener.__init__=nativeMethod(function(a,k)
     local opts=H.bind({a[2]},k,{"queue"},{respect_handler_level=true})
-    if opts.queue==nil then P.fail("TypeError") end
+    if opts.queue==nil then P.missing_arguments(opts, {"queue"}, 1) end
     local d=a[1].attrs
     d.queue=opts.queue
     d.handlers=P.tuple({table.unpack(a,3)})
@@ -67,7 +67,7 @@ function M.init(P, G)
   G.QueueHandler=defineDictClass(P, "QueueHandler",{handler},queue)
   queue.__init__=nativeMethod(function(a,k)
     local opts=H.bind(a,k,{"self","queue"})
-    if opts.queue==nil then P.fail("TypeError") end
+    if opts.queue==nil then P.missing_arguments(opts, {"queue"}, 1) end
     H.call(P.attr(handler,"__init__"),a[1])
     a[1].attrs.queue=opts.queue
     return N
@@ -130,7 +130,7 @@ function M.init(P, G)
     ns.__init__=nativeMethod(function(a,k)
       local keys=timed and {"filename","when","interval","backupCount","encoding","delay","utc","atTime","errors"}
         or {"filename","mode","maxBytes","backupCount","encoding","delay","errors"}
-      if #a>#keys+1 then P.fail("TypeError") end
+      if #a>#keys+1 then P.bad_call(a,nil,2,#keys+1) end
       local o=H.bind({table.unpack(a,2)},k,keys)
       local h,d=a[1],a[1].attrs
       h.timed,h.files=timed,{}
@@ -140,7 +140,7 @@ function M.init(P, G)
         d.when=H.method(H.optional(o.when,"h"),"upper")
         local unit=units[d.when] or P.fail("ValueError","Invalid rollover interval specified: "..d.when)
         d.interval=unit*P.index(H.optional(o.interval,1))
-        if d.interval<=0 then P.fail("ValueError") end
+        if d.interval<=0 then P.fail("ValueError", "the interval must be positive") end
         d.utc=P.truth(H.optional(o.utc,false))
         d.suffix=("%Y-%m-%d_%H-%M-%S"):sub(1,unit==1 and 17 or unit==60 and 14 or unit==3600 and 11 or 8)
         d.rolloverAt=now()+d.interval

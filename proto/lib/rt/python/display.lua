@@ -4,6 +4,10 @@ local numeric_ascii = R.need("python/unicode").numeric_ascii
 local printable = R.need("python/unicode").printable
 local M = {}
 
+local function unknown_code(code, name)
+  return "Unknown format code '" .. code .. "' for object of type '" .. name .. "'"
+end
+
 function M.install(P)
   local kind, integer, fail = P.kind, P.integer, P.fail
   local N, B = P.none, P.builtins
@@ -74,7 +78,8 @@ function M.install(P)
     if method == nil then return nil end
     local text = P.call(method, args or {}, {})
     local raw = P.payload(text)
-    if type(raw) ~= "string" then fail("TypeError", name .. " returned non-string") end
+    if type(raw) ~= "string" then fail("TypeError", name == "__format__" and "__format__ must return a str, not " .. P.type_name(text)
+      or name .. " returned non-string (type " .. P.type_name(text) .. ")") end
     return preserve and text or raw
   end
 
@@ -410,14 +415,15 @@ function M.install(P)
     local bases = {b=2, o=8, d=10, x=16, X=16}
     local base = bases[typ]
     if base then
-      if not I.isint(v) or precision ~= nil then fail("ValueError", "Invalid integer format") end
+      if not I.isint(v) then fail("ValueError", unknown_code(typ, "float")) end
+      if precision ~= nil then fail("ValueError", "Precision not allowed in integer format specifier") end
       if alternate == "#" and typ ~= "d" then prefix = prefix .. "0" .. typ end
       return prefix, I.digits(v, base, typ == "X")
     end
     local actual = typ == "%" and "f" or typ:lower()
     if actual ~= "e" and actual ~= "f" and actual ~= "g" then
       local name = I.isint(v) and "int" or "float"
-      fail("ValueError", "Unknown format code '" .. typ .. "' for object of type '" .. name .. "'")
+      fail("ValueError", unknown_code(typ, name))
     end
     local magnitude = math.abs(I.float(v))
     if typ == "%" then magnitude = magnitude * 100 end
@@ -490,7 +496,7 @@ function M.install(P)
       end
     end
     local raw_spec = P.payload(spec)
-    if type(raw_spec) ~= "string" then fail("TypeError", "format() argument 2 must be str") end
+    if type(raw_spec) ~= "string" then fail("TypeError", P.must_be("format() argument 2", "str", spec)) end
     if conversion ~= -1 then v = P.convert_field(v, conversion) end
     local custom = special_text(v, "__format__", {spec}, preserve)
     if custom ~= nil then return custom end
@@ -504,7 +510,10 @@ function M.install(P)
       prefix, text = number_format(tag == "boolean" and integer(v) or v, sign, alternate, precision, typ)
       if align == nil then align = zero == "0" and "=" or ">" end
       if normalize == "z" then
-        if typ == "c" or ((tag == "boolean" or I.isint(v)) and not typ:match("[eEfFgG%%]")) then fail("ValueError") end
+        if typ == "c" or ((tag == "boolean" or I.isint(v)) and not typ:match("[eEfFgG%%]")) then
+          fail("ValueError",
+            "Negative zero coercion (z) not allowed in format specifier with integer presentation type")
+        end
         if prefix == "-" and text:match("^0%.?0*[eE%%]?[%+%-]?0*$") then prefix = sign == "-" and "" or sign end
       end
       if grouping ~= "" then
@@ -513,9 +522,12 @@ function M.install(P)
         text = group(text, grouping, size, pad and width - #prefix or 0)
       end
     elseif tag == "string" then
-      if grouping ~= "" or normalize ~= "" then fail("ValueError") end
-      if (typ ~= "" and typ ~= "s") or align == "=" or sign ~= "" or alternate ~= "" then
-        fail("ValueError", "Invalid string format")
+      if grouping ~= "" then fail("ValueError", "Cannot specify '" .. grouping .. "' with 's'.") end
+      if typ ~= "" and typ ~= "s" then fail("ValueError", unknown_code(typ, "str")) end
+      local refused = sign == " " and "Space" or sign ~= "" and "Sign" or normalize ~= "" and "Negative zero coercion (z)"
+        or alternate ~= "" and "Alternate form (#)" or align == "=" and "'=' alignment"
+      if refused then
+        fail("ValueError", refused .. " not allowed in string format specifier")
       end
       align, prefix, text = align or "<", "", v
       if precision and precision <= #text then
@@ -523,7 +535,7 @@ function M.install(P)
         if limit then text = text:sub(1, limit - 1) end
       end
     else
-      fail("TypeError", "unsupported format string")
+      fail("TypeError", "unsupported format string passed to " .. P.type_name(v) .. ".__format__")
     end
     if zero == "0" and not explicit_fill then fill = "0" end
     local pad = math.max(0, width - #prefix - utf8.len(text, 1, -1, true))
@@ -534,6 +546,14 @@ function M.install(P)
       return string.rep(fill, half) .. prefix .. text .. string.rep(fill, pad - half)
     end
     return string.rep(fill, pad) .. prefix .. text
+  end
+
+  -- what follows the exclamation mark at pos is not one of s, r and a
+  local function conversion_error(template, pos)
+    local word = template:match("^[^:}]*", pos + 1)
+    if pos + #word >= #template then return "expected '}' before end of string" end
+    if word == "" then return "end of string while looking for conversion specifier" end
+    return "Unknown conversion specifier " .. word
   end
 
   local function field_number(key)
@@ -548,7 +568,9 @@ function M.install(P)
   -- brace, dot or exclamation mark there is part of the key.
   local function resolve_field(template, start, argument)
     local last = template:find("[{}!:%.%[]", start)
-    if not last then fail("ValueError", "invalid field") end
+    if not last then
+      fail("ValueError", start > #template and "Single '{' encountered in format string" or "expected '}' before end of string")
+    end
     local value = argument(template:sub(start, last-1))
     while last <= #template do
       local c = template:sub(last, last)
@@ -594,7 +616,7 @@ function M.install(P)
       numbering = auto
       local i = auto and index or pos
       if auto then index = index + 1 end
-      if i >= #args then fail("IndexError", "missing positional argument") end
+      if i >= #args then fail("IndexError", "Replacement index " .. i .. " out of range for positional args tuple") end
       return args[i + 1]
     end
     local pos = 1
@@ -611,20 +633,20 @@ function M.install(P)
           out[#out + 1] = brace
           pos = pos + 1
         elseif brace == "}" then
-          fail("ValueError", "single closing brace")
+          fail("ValueError", "Single '}' encountered in format string")
         else
           if depth > 1 then fail("ValueError", "format fields nested too deeply") end
           local value, conv = nil, -1
           value, pos = resolve_field(template, pos, argument)
           if template:sub(pos, pos) == "!" then
             local c = template:sub(pos + 1, pos + 1)
-            if not c:match("^[sra]$") then fail("ValueError", "invalid conversion") end
+            if not c:match("^[sra]$") then fail("ValueError", conversion_error(template, pos)) end
             conv = c:byte()
             pos = pos + 2
           end
           local delimiter = template:sub(pos, pos)
           pos = pos + 1
-          if delimiter ~= "}" and delimiter ~= ":" then fail("ValueError", "invalid field") end
+          if delimiter ~= "}" and delimiter ~= ":" then fail("ValueError", "expected ':' after conversion specifier") end
           local spec = delimiter == ":" and expand(depth + 1) or ""
           out[#out + 1] = P.format(value, conv, spec)
         end
@@ -643,7 +665,7 @@ function M.install(P)
       if name == "sep" or name == "end" then
         if value ~= N then
           local raw = P.payload(value)
-          if type(raw) ~= "string" then fail("TypeError", name .. " must be a string") end
+          if type(raw) ~= "string" then fail("TypeError", P.must_be(name, "None or a string", value)) end
           if name == "sep" then sep = raw else ending = raw end
         end
       elseif name == "file" and value ~= N then
@@ -651,7 +673,7 @@ function M.install(P)
       elseif name == "flush" then
         flush = P.truth(value)
       elseif name ~= "file" then
-        fail("TypeError", "invalid print keyword")
+        fail("TypeError", "print() got an unexpected keyword argument " .. P.repr(name))
       end
     end
     file = file or (P.sys and P.lookup(P.sys, "stdout"))

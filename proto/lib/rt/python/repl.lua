@@ -47,7 +47,7 @@ function M.run(P, globals, report)
     check_signals()
   end
   local function attempt(...)
-    local ok, err = pcall(submit, ...)
+    local ok, err = P.pcall(submit, ...)
     if not ok then
       if not P.is_exception(err) or P.matches(err, P.builtins.SystemExit) then error(err, 0) end
       report(P.diagnostic(err) .. "\n")

@@ -69,7 +69,7 @@ function M.init(P, G)
       local names=stream and {"obj","file","protocol"} or {"obj","protocol"}
       local opts=H.bind(a,k,names,{fix_imports=true,buffer_callback=true})
       local obj,file,proto=opts.obj,opts.file,H.optional(opts.protocol,N)
-      if obj==nil or (stream and file==nil) then P.fail("TypeError") end
+      if obj==nil or (stream and file==nil) then P.missing_arguments(opts,names,stream and 2 or 1) end
       if stream and H.get(file,"write")==N then P.fail("TypeError","file must have a write attribute") end
       if proto == N then proto = G.DEFAULT_PROTOCOL end
       proto = P.index(proto)
@@ -83,7 +83,10 @@ function M.init(P, G)
       local key=stream and "file" or "data"
       local opts=H.bind(a,k,{key},{fix_imports=true,encoding=true,errors=true,buffers=true})
       local file=opts[key]
-      if file == nil or #a > 1 then P.fail("TypeError") end
+      if file == nil or #a > 1 then
+        if #a > 1 then P.bad_call(a,nil,1,1) end
+        P.missing_arguments(opts,{key},1)
+      end
       opts.next_buffer=buffers(opts.buffers)
       if not stream then file = H.call(P.attr(P.import_module("io",0),"BytesIO"),file) end
       return decode(file,opts)
@@ -101,7 +104,7 @@ function M.init(P, G)
       G._Unpickler.has_dict=true
     end
     local function enter(x)
-      if not P.isinstance(x,cls) then P.fail("TypeError") end
+      if not P.isinstance(x,cls) then P.fail("TypeError", P.must_be("argument","a "..name,x)) end
       if x.busy then P.fail("RuntimeError",name.." is already in use") end
       x.busy=true
       return setmetatable({}, {__close=function() x.busy=nil end})
@@ -160,7 +163,10 @@ function M.init(P, G)
         raiseConstructed(P,H,G.UnpicklingError,"unsupported persistent id encountered")
       end)
       ns.find_class=P.native_method(function(a,k)
-        if #a~=3 or #k>0 or type(a[2])~="string" or type(a[3])~="string" then P.fail("TypeError") end
+        if #a~=3 or #k>0 or type(a[2])~="string" or type(a[3])~="string" then
+          if #a~=3 or #k>0 then P.bad_call(a,k,3,3) end
+          P.fail("TypeError","module and name must be strings")
+        end
         local state=a[1].memo or {}
         local protocol=state.protocol or 0
         return find(a[2],a[3],protocol<3 and H.enabled(state.fix_imports),protocol)

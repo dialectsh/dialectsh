@@ -152,7 +152,7 @@ function M.init(P, G)
     local v=P.bind_slots(a,k,3,{wbits=2,bufsize=3})
     local w=P.index(v[2] or 15)
     if not valid(w,true) then raiseZlibError("invalid window size") end
-    if P.index(v[3] or 16384)<0 then P.fail("ValueError") end
+    if P.index(v[3] or 16384)<0 then P.fail("ValueError", "bufsize must be non-negative") end
     local data=decode(P.buffer(v[1]),w)
     if not data then raiseZlibError("Error -5 while decompressing data: incomplete or truncated stream") end
     return P.bytes(data)
@@ -230,7 +230,7 @@ function M.init(P, G)
   d.decompress=P.native_method(function(a,k)
     local v=P.bind_slots(a,k,3,{max_length=3})
     local obj,s,n=a[1],P.buffer(v[2]),P.index(v[3] or 0)
-    if n<0 then P.fail("ValueError") end
+    if n<0 then P.fail("ValueError", "max_length must be non-negative") end
     if not obj.input or obj.done then raiseZlibError("inconsistent stream state") end
     if obj.complete then
       obj.attrs.unused_data=P.bytes(P.buffer(obj.attrs.unused_data)..s)
@@ -266,8 +266,10 @@ function M.init(P, G)
   end)
   d.flush=P.native_method(function(a,k)
     local obj=a[1]
-    if P.index(P.bind_slots(a,k,2,{length=2})[2] or 16384)<=0 then P.fail("ValueError") end
-    if not obj.pending then P.fail("TypeError") end
+    if P.index(P.bind_slots(a,k,2,{length=2})[2] or 16384)<=0 then
+      P.fail("ValueError", "length must be greater than zero")
+    end
+    if not obj.pending then P.missing_arguments(obj, {"pending"}, 1) end
     local result=obj.pending
     local tail=obj.attrs.unconsumed_tail
     if #P.buffer(tail)>0 then result=P.buffer(H.method(obj,"decompress",tail)) end
@@ -301,7 +303,9 @@ function M.init(P, G)
     local v=H.bind(a,k,{"self","data","max_length"})
     local obj=v.self
     local limit=P.index(H.optional(v.max_length,-1))
-    if v.data==nil or not P.buffer(v.data) then P.fail("TypeError") end
+    if v.data==nil or not P.buffer(v.data) then
+      P.fail("TypeError", "decompress() missing required argument 'data' (pos 1)")
+    end
     if obj.attrs.eof then P.fail("EOFError","End of stream already reached") end
     local inner=obj.inner
     local out=H.method(inner,"decompress",v.data,math.max(0,limit))

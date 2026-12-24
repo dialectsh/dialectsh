@@ -9,6 +9,9 @@ Why: several files have grown to 2,000-11,000 lines, and some were packed (whole
 lines, which leaves less room for the actual problem and leads to more mistakes. A person can no longer review the
 code. The gate stops it from getting worse. The backlog below makes it better, one file at a time.
 
+Comments that cite `spec/NN` mean the language and design specs, which are not in the public repository yet; the comment
+itself must say what the code needs a reader to know.
+
 ## The gate
 
     sh proto/t/shape.sh                    # every change; t/check.sh runs it too (suite "shape")
@@ -155,10 +158,11 @@ Measured after the clang-format pass; `proto/t/shape.baseline` has the numbers f
 1. **A quick sweep.** Done: `core/mod_fs.c` (1,672 lines: the methods of a held path moved to `mod_fs_held.c`),
    clang-format of the small dense C files, and `lib/rt/vconfig.lua`'s 6,940-byte line (nu's default config,
    parsed by `from nuon`, which ignores the layout, now pretty-printed).
-2. **`core/vp.c`** (10,948 lines): the thread, signal and futex core, the most dangerous code and the hardest to
-   review. Split it along its `// ----------` seams (heap accounting, owned resources, env and stdio, the strand
-   table, the strand count, the deep copy, the Lua API, the process strands), starting with a bounded extraction
-   such as the locale code, with an internal header (`core/vp_int.h`).
+2. **`core/vp.c`** (6,277 lines, once 10,948): the thread, signal and futex core, the most dangerous code and the
+   hardest to review. Moved out so far, with the internal headers `core/vp_int.h` and `core/vp_strand.h`: heap
+   accounting, owned resources, the child environment, stdio, opening and file queries, the pool of Lua states, the
+   byte form of a strand, its result and the runtime's own anonymous files.
+   Left, along its `// ----------` seams: the strand table, the strand count, the Lua API, the process strands.
 3. **The dsh language**. Done. The runtime parts live in `lib/rt/` and the shared script library in `lib/pure/`.
    `lib/fe_dsh.lua` loads the parser, resolver and emitter from `lib/dsh/` through the frontend's `require`.
    Each module receives the locals it uses for one compilation.
@@ -187,7 +191,7 @@ A gap in the policy hooks or in `--untrusted` is an ordinary bug (`SECURITY.md`)
 file is next changed. It needs no private report, attack round or second reviewer by itself. It blocks a merge only
 when the change **introduces** it and it is one of these four:
 
-1. A command starts without an `exec` event (the exec cases of `proto/t/policy.sh`).
+1. A command starts without an `exec` event (the exec cases of the development tree's `proto/t/policy.sh`, which is not published).
 2. A utility is missing from the shared guard (`proto/lib/rt/cmdguard.lua`) or from `proto/t/policy-writers.tab`
    (`proto/t/policy-writers.sh` checks both).
 3. A refused operation loses data: a file that existed before the command is gone, shorter or changed after a utility
@@ -236,4 +240,4 @@ corruption from an input file or network data.
   job `shape` runs `fallback.sh --against` the base commit, and an added entry fails. To fix a gap, implement the
   option in the built-in, or make it a clear error, and then delete its entry. `fallback.sh --unused LOG` lists
   entries that no run used. To check other suites by hand, run them with `DSH_NOFALLBACK=1
-  DSH_FALLBACK_ALLOW=$PWD/t/fallback.allow` (regress.sh, bash/run.sh).
+  DSH_FALLBACK_ALLOW=$PWD/t/fallback.allow` (in the development tree: regress, bash).

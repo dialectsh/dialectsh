@@ -122,7 +122,7 @@ return function(P,G,H,limits)
 
   limits.info.frombuf=P.native(function(a,k)
     local v=H.bind(a,k,{"buf","encoding","errors"})
-    if v.buf==nil or v.encoding==nil or v.errors==nil then P.fail("TypeError") end
+    if v.buf==nil or v.encoding==nil or v.errors==nil then P.missing_arguments(v, {"buf", "encoding", "errors"}, 3) end
     local block=P.buffer(v.buf)
     if #block==0 then raiseConstructed(P,H,G.EmptyHeaderError,"empty header") end
     if #block~=BLOCK_SIZE then raiseConstructed(P,H,G.TruncatedHeaderError,"truncated header") end

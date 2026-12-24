@@ -18,7 +18,7 @@ function M.init(P,G)
   end
   local function property(get)
     return P.call(P.builtins.property,{P.native(function(a)
-      if #a ~= 1 then fail("TypeError") end
+      if #a ~= 1 then P.bad_call(a, nil, 1, 1) end
       return get(a[1])
     end)},{})
   end
@@ -39,7 +39,7 @@ function M.init(P,G)
   end
   cn.compress = P.native_method(function(a,k)
     local v = H.bind(a,k,{"self","data"})
-    if v.data == nil then fail("TypeError") end
+    if v.data == nil then P.missing_arguments(v, {"data"}, 1) end
     return P.bytes(checked(compressor(v.self):compress(P.buffer(v.data))))
   end)
   cn.flush = P.native_method(function(a,k)
@@ -64,7 +64,7 @@ function M.init(P,G)
   end
   dn.decompress = P.native_method(function(a,k)
     local v = H.bind(a,k,{"self","data","max_length"})
-    if v.data == nil then fail("TypeError") end
+    if v.data == nil then P.missing_arguments(v, {"data"}, 1) end
     local limit = v.max_length == nil and -1 or P.index(v.max_length)
     if limit < 0 then limit = -1 end
     return P.bytes(checked(decompressor(v.self):decompress(P.buffer(v.data),limit)))

@@ -8,7 +8,9 @@ function M.init(P, G)
   local ns={__module__="_struct"}
   G.Struct=P.class("Struct",{},ns)
   local function initialized(x)
-    if not P.isinstance(x,G.Struct) then P.fail("TypeError") end
+    if not P.isinstance(x,G.Struct) then
+      P.fail("TypeError", P.wrong_receiver("__init__","_struct.Struct",x))
+    end
     if not x.size then P.fail("RuntimeError","Struct object is not initialized") end
     return x
   end
@@ -192,7 +194,7 @@ function M.init(P, G)
   for name,fn in pairs(methods) do
     local function bindFormatArgs(a,k)
       if name=="unpack_from" then return P.bind_slots(a,k,3,{buffer=2,offset=3}) end
-      if #k>0 then P.fail("TypeError") end
+      if #k>0 then P.bad_call(a, k, 0) end
       if (name=="unpack" or name=="iter_unpack") and #a~=2 then
         P.fail("TypeError",name.." expected 2 arguments, got "..#a)
       end

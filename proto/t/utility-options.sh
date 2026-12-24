@@ -230,6 +230,24 @@ grep -qx 'i1,1' assist
 grep -qx 'c1,1' assist
 test "$("$D" -c 'stdbuf -oL false; echo survived')" = survived
 echo 'ok DXM2 sdiff merge and stdbuf continuation'
+# what stdbuf asks for reaches the utilities that a shell of ours starts: the second line is not written before the
+# first has come out (or has not, within 10 s). Our bash looks for stdbuf on PATH, where not every machine has one
+mkdir named
+ln -s "$D" named/stdbuf
+for asked in '-oL awk {print}' '-oL cut -c1-3' '-o0 cut -c1-3' '-o2 cut -c1-3' '-oL tr a a' '-oL uniq'; do
+  : >early
+  { echo one; echo two
+    n=0; while [ ! -s early ] && [ $n -lt 100 ]; do sleep 0.1; n=$((n+1)); done
+    [ ! -s early ] || echo three; } |
+    PATH=$PATH:$PWD/named "$D" --dialect bash -c "stdbuf ${asked%% *} sh -c '${asked#* }; :'" >early
+  sed -n 3p early | grep -q "^thr" || { echo "BAD stdbuf $asked: written only at the end"; exit 1; }
+done
+: >early
+{ n=0; while [ ! -s early ] && [ $n -lt 5 ]; do sleep 0.1; n=$((n+1)); done; [ ! -s early ] || echo early; } |
+  PATH=$PATH:$PWD/named "$D" --dialect bash -c "stdbuf -e200 sh -c 'cut -c1-3 nofile -; :'" 2>early | cat >late
+test -z "$(cat late)" || { echo "BAD stdbuf -e200: standard error was written at once"; exit 1; }
+grep -q nofile early
+echo 'ok stdbuf reaches the utilities of a shell of ours'
 for utility in patch diff sdiff cmp iconv ps getent tput locale envsubst csplit pr b2sum who stdbuf file; do
   "$D" --applet "$utility" --version | grep -Eq "^$utility \(dialectsh\) [0-9]+\.[0-9]+"
 done
@@ -375,3 +393,90 @@ mkdir versions
 (cd versions; for f in a1 a01 a001 a10 a9 file1.2 file1.10 file1.02; do : >"$f"; done)
 test "$("$D" --applet ls -v versions | tr '\n' ' ')" = 'a001 a01 a1 a9 a10 file1.02 file1.2 file1.10 '
 echo 'ok ls -v version order'
+# A line that spans two reads stays in its part, from a file and from a slow pipe.
+mkdir parts
+(
+  cd parts
+  awk 'BEGIN { for (i = 1; i <= 400; i++) printf "%0" (400 + i % 7) "d\n", i }' >../numbers
+  "$D" --applet split -l 1 ../numbers
+  test "$(ls | wc -l)" -eq 400
+  cat x* | cmp - ../numbers
+  { printf ab; sleep 0.3; printf 'c\nd\n'; sleep 0.3; printf 'e\n'; } | "$D" --applet split -l 2 - p
+  test "$(cat paa)" = 'abc
+d'
+  test "$(cat pab)" = e
+)
+echo 'ok split -l at the borders of its reads'
+# Every utility written in Lua says so and fails when its standard output cannot be written (lib/rt/utilout.lua). The
+# three that take neither option are left out; the gzip scripts are run by sh.
+if [ -c /dev/full ]; then
+  names=$(cd "$LIBROOT/cmd" && ls | sed -n 's/^\([^_].*\)\.lua$/\1/p')
+  test "$(echo "$names" | wc -l)" -ge 70
+  for name in $names; do
+    case $name in httpd | more) continue ;; esac
+    rc=0
+    "$D" --applet "$name" --version >/dev/full 2>said || rc=$?
+    if [ "$rc" = 0 ] || ! [ -s said ]; then echo "$name --version: status $rc: $(cat said)"; exit 1; fi
+  done
+  echo 'ok version texts report a failed write'
+  printf 'Name\tValue\na\tb\n' >table
+  while read -r want command; do
+    rc=0
+    # shellcheck disable=SC2086
+    "$D" --applet $command <table >/dev/full 2>said || rc=$?
+    if [ "$rc" != "$want" ] || ! grep -q 'No space left on device' said || [ "$(wc -l <said)" != 1 ]; then
+      echo "$command: status $rc: $(cat said)"
+      exit 1
+    fi
+  done <<'LIST'
+1 sum table
+1 split -n 1/2 table
+1 split --verbose -l 1 table full-
+1 column table
+1 column -t table
+1 column -J -N a table
+1 csplit table 2
+1 getent hosts localhost
+1 getopt ab -- -a
+1 locale charmap
+1 b2sum table
+1 tac table
+1 nl table
+1 fmt table
+1 fold table
+1 shuf table
+2 printenv PATH
+2 cmp -l table sample.zip
+4 sed p table
+2 diff -q table sample.zip
+125 env
+LIST
+  echo 'ok a lost write to standard output is an error'
+  rc=0
+  "$D" --applet zip lost.zip table >/dev/full 2>said || rc=$?
+  test "$rc" = 14
+  grep -q 'zip: write error: No space left on device' said
+  "$D" --applet unzip -p lost.zip | cmp - table
+  "$D" -c 'echo a >f1; echo b >f2; sum f1 >/dev/full 2>/dev/null; sum f1 f2 >out; echo $?' >said
+  test "$(cat said)" = 0
+  # nor is it that of the shell's own command before it
+  "$D" -c 'echo x >/dev/full; sum f1 >out; echo $?' >said 2>/dev/null
+  test "$(cat said)" = 0
+  # a closed pipe is told by its signal, or by a message when that is ignored
+  "$D" --dialect bash -c '{ sleep 0.2; sum f1; } 2>said | true; echo ${PIPESTATUS[0]} $(cat said)' >pipe
+  # (this test may itself have been started with the signal ignored, as in GitHub's CI, and no shell can undo that)
+  died=141
+  [ "$(sh -c 'kill -PIPE $$; echo ignored')" != ignored ] || died='1 sum: write error: Broken pipe'
+  test "$(cat pipe)" = "$died"
+  "$D" --dialect bash -c 'trap "" PIPE; { sleep 0.2; sum f1; } 2>said | true; echo ${PIPESTATUS[0]} $(cat said)' >pipe
+  test "$(cat pipe)" = '1 sum: write error: Broken pipe'
+  echo 'ok a later write, an archive and a closed pipe'
+  for front in make just ninja task zsh nu; do
+    rc=0
+    "$D" --dialect "$front" --version >/dev/full 2>said || rc=$?
+    if [ "$rc" = 0 ] || ! [ -s said ]; then echo "$front --version: status $rc: $(cat said)"; exit 1; fi
+  done
+  echo 'ok a frontend reports the lost text of --version'
+else
+  for n in 1 2 3 4; do echo "skip lost writes $n: no /dev/full"; done
+fi

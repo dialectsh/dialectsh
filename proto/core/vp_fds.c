@@ -57,24 +57,47 @@ int vpl_pipe(lua_State *L) {
   lua_pushinteger(L, b);
   return 2;
 }
+// a strand's result has a number that a script may name, under a low descriptor limit. To the script none is open there:
+// it cannot copy or close it (EBADF), and it is moved away when the script takes the number
+static int resbad(lua_State *L) {
+  errno = EBADF;
+  return err(L);
+}
 int vpl_save(lua_State *L) {
-  int n = vp_dupfd(ckint(L, 1));
-  if (n >= 0)
-    vp_addint(n);
+  int f = ckint(L, 1);
+  if (vp_resmove(f, 0))
+    return resbad(L);
+  int n = vp_dupfd(f);
+  if (n >= 0 && vp_addint(n)) {
+    close(n);
+    errno = ENOMEM;
+    return err(L);
+  }
   return ok(L, n);
 }
 int vpl_dup2(lua_State *L) {
   int a = ckint(L, 1), b = ckint(L, 2);
-  if (a != b)
-    vp_delint(b);
-  return ok(L, dup2(a, b));
+  if (a == b)
+    return ok(L, dup2(a, b));
+  if (vp_resmove(a, 0))
+    return resbad(L);
+  int moved = vp_resmove(b, 1);
+  if (moved < 0)
+    return err(L);
+  vp_delint(b);
+  int r = dup2(a, b);
+  if (r < 0 && moved) { // (a is not open: neither is b, for the script)
+    int e = errno;
+    close(b);
+    errno = e;
+  }
+  return ok(L, r);
 }
 // A command substitution can redirect from these ends. Its own commands still drop them.
 int vpl_hide(lua_State *L) {
   int f = ckint(L, 1);
-  if (fcntl(f, F_SETFD, FD_CLOEXEC))
+  if (fcntl(f, F_SETFD, FD_CLOEXEC) || vp_addint(f))
     return err(L);
-  vp_addint(f);
   if (f < 64)
     vp_cur->coproc |= BIT(f);
   lua_pushboolean(L, 1);
@@ -82,6 +105,8 @@ int vpl_hide(lua_State *L) {
 }
 int vpl_close(lua_State *L) {
   int f = ckint(L, 1);
+  if (vp_resmove(f, 0))
+    return resbad(L);
   vp_delint(f);
   return ok(L, close(f));
 }
@@ -89,6 +114,31 @@ int vpl_close(lua_State *L) {
 void vp_fdgone(int fd) {
   if (vp_cur)
     vp_delint(fd);
+}
+// the last command of a strand runs: the strand only waits, and must hold no end of a pipe meanwhile. Its standard
+// descriptors become /dev/null, every other one is closed but the files of results still to come (vp_resfirst)
+int vpl_dropstd(lua_State *L) {
+  (void)L;
+  int n = open("/dev/null", O_RDWR | O_CLOEXEC);
+  if (n >= 0) {
+    for (int i = 0; i < 3; i++)
+      dup2(n, i);
+    close(n);
+  }
+  Vp *v = vp_cur;
+  int res = vp_resfirst();
+  for (int i = 3; i < VP_FDBASE; i++) {
+    int k = 0; // (below a low descriptor limit the runtime's are among them)
+    while (k < res && v->internal[k] != i)
+      k++;
+    if (k == res)
+      close(i);
+  }
+  for (int i = res; i < v->nint; i++)
+    close(v->internal[i]);
+  v->nint = res;
+  v->coproc = 0;
+  return 0;
 }
 int vpl_adopt(lua_State *L) {
   int f = ckint(L, 1);
@@ -242,12 +292,13 @@ int vpl_openheld(lua_State *L) {
     return err(L);
   return ok(L, vp_hi(fd));
 }
-// inet(host, port, udp): a socket connected to it, for bash's /dev/tcp/HOST/PORT and /dev/udp/HOST/PORT; never in
-// an untrusted session. Each address getaddrinfo gives is tried in turn
+// inet(host, port, udp): a socket connected to it, for bash's /dev/tcp/HOST/PORT and /dev/udp/HOST/PORT and Python's TCP
+// client. Refused untrusted and under a policy, as every socket of core/vp_sock.c: no policy event sees the connection
+// (the shell refuses /dev/tcp under a policy before it comes here). Each address getaddrinfo gives is tried in turn
 int vpl_inet(lua_State *L) {
   const char *h = ckstr(L, 1), *p = ckstr(L, 2);
   int udp = lua_toboolean(L, 3);
-  if (vp_cur && vp_cur->untrusted) {
+  if (vp_restricted()) {
     errno = EACCES;
     return err(L);
   }

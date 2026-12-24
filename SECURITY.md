@@ -7,6 +7,15 @@ Policy hooks (`DSH_POLICY`) log and refuse commands that dialectsh itself starts
 makes. They catch mistakes; they do not contain code that tries to get around them. They do not see what an external
 program does, and they are not a dry run: a redirection has already opened its file.
 
+- The host's `bash` is such an outside program. In `dialectsh-bash` and `dialectsh-zsh` the command `bash` is
+  dialectsh's own, but in `dialectsh-sh`, dialectsh script's `run { }`, Python's `subprocess`, nu, make, just and ninja
+  it is the host's (under a policy `sh` is dialectsh's in all of them). By path, `/bin/bash` and `/bin/sh` are the
+  host's everywhere, also in `dialectsh-bash`, and so is the interpreter of a just recipe that starts with `#!`. Use a
+  rule on `cmd == "external"`.
+- Between the question about a `#!` script of an outside interpreter and its start, another process can exchange the
+  file. `R.strictinterp = true` in the policy refuses such scripts.
+- Python's sockets are refused under a policy, `http:` requests included.
+
 `--untrusted`, which a policy without `R.cooperative = true` also turns on, is a restricted mode for scripts you
 trust: a reduced dialectsh script language, no Lua or Python, and some refused operations and limits in every
 language. It still runs any external program.

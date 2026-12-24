@@ -59,7 +59,7 @@ void dsh_mods_open(lua_State *);
 int toybox_run(int, char **);
 const char *toybox_opts(const char *);
 const char *toybox_name(int);
-#define FDBASE 512
+#define FDBASE VP_FDBASE
 #define VPID0 (1 << 23) // above Linux pid_max (2^22): an outside kill(2) on it gives ESRCH
 #define SIGWAKE (SIGRTMIN + 3)
 #ifndef DSH_CHILD
@@ -120,7 +120,7 @@ _Noreturn void vp_exit(int s) {
 #define HARMLESS(s)                                                                                                    \
   ((s) == SIGCHLD || (s) == SIGCONT || (s) == SIGWINCH || (s) == SIGURG || (s) == SIGSTOP || (s) == SIGTSTP ||         \
    (s) == SIGTTIN || (s) == SIGTTOU) // do not end a strand
-static void post(Vp *v, int s) {
+void vp_post(Vp *v, int s) {
   atomic_fetch_or(&v->pend, BIT(s));
 }
 // lowest set bit of x (not 0); plain C, so compilers without __builtin_ctzll build it
@@ -548,11 +548,7 @@ static int vtinit(void) {
     fcntl(f, F_SETFD, FD_CLOEXEC);
   } else {
     f = memfd_create("dsh-strands", MFD_CLOEXEC | MFD_ALLOW_SEALING);
-    Fsz g;
-    vp_fszon(&g);
-    int tr = f < 0 || ftruncate(f, sizeof(VtTab));
-    vp_fszoff(&g);
-    if (tr || fcntl(f, F_ADD_SEALS, seals)) {
+    if (f < 0 || vp_memsize(f, sizeof(VtTab)) || fcntl(f, F_ADD_SEALS, seals)) {
       if (f >= 0)
         close(f);
       return 0;
@@ -626,31 +622,7 @@ static void applyrl(const Vp *v) {
       if (v->rlset & (1u << k))
         setrlimit(k, &v->rl[k]);
 }
-// our own binary is not limited at its exec (the runtime writes its own files, starts threads): it gets the limits as
-// DSH_RLIM=res:cur:max,... and a utility takes them for real once it is about to run (rlapply); a shell keeps them
-// for what it starts. ev: a malloc'd list (freelist), returned grown
-static char **rladd(char **ev, const Vp *v) {
-  if (!v->rlset)
-    return ev;
-  int k = 0, z = 0;
-  while (ev[k])
-    k++;
-  ev = realloc(ev, (k + 2) * sizeof *ev);
-  for (int i = 0; i < k; i++)
-    if (strncmp(ev[i], "DSH_RLIM=", 9))
-      ev[z++] = ev[i];
-    else
-      free(ev[i]);
-  char *b = malloc(16 + RLIM_NLIMITS * 48), *q = b;
-  q += sprintf(q, "DSH_RLIM=");
-  for (int r = 0; r < RLIM_NLIMITS; r++)
-    if (v->rlset & (1u << r))
-      q += sprintf(q, "%s%d:%llu:%llu", q[-1] == '=' ? "" : ",", r, (unsigned long long)v->rl[r].rlim_cur,
-                   (unsigned long long)v->rl[r].rlim_max);
-  ev[z++] = b;
-  ev[z] = 0;
-  return ev;
-}
+// (the limits for our own binary, DSH_RLIM: vp_rladd, vp_rlentry, core/vp_env.c)
 static void rlenv(Vp *m) {
   const char *e = getenv("DSH_RLIM");
   if (!e)
@@ -1023,19 +995,19 @@ static void vcinherit(void) {
 }
 // as the process starts (no strand yet): the page, made unless inherited, and a cell of this process's own unless it
 // came with one. 0: no page
-static int vcerr; // why the page could not be made (memfd_create refused by a sandbox): named when a process strand is
-                  // refused for it
+static const char *vcstep;
+static int vcerr; // why the page could not be made, and by which call (vcstep): named when a process strand is refused
+                  // for it
 static int vcshare(void) {
   if (atomic_load(&vc) == &vclocal) {
     int seals = F_SEAL_SHRINK | F_SEAL_GROW, f = memfd_create("dsh-count", MFD_CLOEXEC | MFD_ALLOW_SEALING);
-    if (f < 0)
+    vp_memstep = "memfd_create(2)";
+    int bad = f < 0 || vp_memsize(f, sizeof(VcTab)) || vp_memseal(f, seals);
+    if (bad) {
       vcerr = errno;
-    Fsz g;
-    vp_fszon(&g);
-    int bad = f < 0 || ftruncate(f, sizeof(VcTab));
-    vp_fszoff(&g);
-    VcTab *t = bad || fcntl(f, F_ADD_SEALS, seals) ? MAP_FAILED
-                                                   : mmap(0, sizeof(VcTab), PROT_READ | PROT_WRITE, MAP_SHARED, f, 0);
+      vcstep = vp_memstep;
+    }
+    VcTab *t = bad ? MAP_FAILED : mmap(0, sizeof(VcTab), PROT_READ | PROT_WRITE, MAP_SHARED, f, 0);
     if (t == MAP_FAILED) {
       if (f >= 0)
         close(f);
@@ -1279,9 +1251,7 @@ static void *vrun(Vp *v) {
   // fork-like: the parent is parked until we own our copy; drop only runtime-internal fds
   for (int i = 0; i < v->ndrop; i++) {
     int fd = v->drop[i];
-    if (coprocfd(v, fd))
-      vp_addint(fd);
-    else
+    if (!coprocfd(v, fd) || vp_addint(fd))
       close(fd);
   }
   // a utility with a closed standard descriptor (cmd >&-) finds it unusable, as a process would: /dev/null opened the
@@ -1325,11 +1295,8 @@ static void *vrun(Vp *v) {
       if (!v->rderr && v->f[0] && ferror(v->f[0]))
         v->rderr = EIO;
       if (v->rderr) {
-        const char *n = v->argv[0];
-        int told = v->status;
-        v->status = !strcmp(n, "sort") || !strcmp(n, "awk") || strstr(n, "grep") ? 2 : !strcmp(n, "sed") ? 4 : 1;
-        if (!told)
-          dprintf(2, "%s: read error: %s\n", n, strerror(v->rderr));
+        v->status = vp_errstat(v->argv[0]);
+        dprintf(2, "%s: read error: %s\n", v->argv[0], strerror(v->rderr));
       }
     }
     // a lost final write is a failure: report it while the descriptors still exist
@@ -1413,21 +1380,8 @@ static void sealpolicy(void) {
   if (!vp_policy || vp_policyfd >= 0)
     return;
   int f = memfd_create("dsh-policy", MFD_CLOEXEC | MFD_ALLOW_SEALING);
-  size_t o = 0;
-  Fsz g;
-  vp_fszon(&g);
-  while (f >= 0 && o < vp_policylen) {
-    ssize_t k = write(f, vp_policy + o, vp_policylen - o);
-    if (k < 0 && errno == EINTR)
-      continue;
-    if (k <= 0) {
-      close(f);
-      f = -1;
-    } else
-      o += k;
-  }
-  vp_fszoff(&g);
-  if (f >= 0 && !fcntl(f, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE | F_SEAL_SEAL)) {
+  if (f >= 0 && !vp_memput(f, vp_policy, vp_policylen) &&
+      !fcntl(f, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE | F_SEAL_SEAL)) {
     vp_policyfd = vp_dupfd(f);
   }
   if (f >= 0)
@@ -1618,7 +1572,7 @@ int vp_vcmdline(const char *p, int fl) {
   for (size_t i = 0; i < l; i++)
     if (nm[i] == ' ')
       nm[i] = 0;
-  if (write(fd, nm, l + 1) != (ssize_t)(l + 1) || lseek(fd, 0, SEEK_SET)) {
+  if (vp_memput(fd, nm, l + 1)) {
     close(fd);
     return -1;
   }
@@ -1706,7 +1660,9 @@ static int cancel1(Vp *v, int sig) { // mu held. v alone; 1: its children are to
   if (v->kind == K_PROC) {
     if (!v->done) {
       if (v->ready) {
-        if (kill(v->jctl ? -v->id : v->id, sig))
+        if (sig == SIGKILL && v->isstrand && !v->bg && !v->jctl)
+          vp_killtree(&v->id, 1);
+        else if (kill(v->jctl ? -v->id : v->id, sig))
           killerr = errno;
         if (v->stopped && (sig == SIGCONT ||
                            (!HARMLESS(sig) && (!contmode || (contmode == 2 && (sig == SIGTERM || sig == SIGHUP)))))) {
@@ -1715,7 +1671,7 @@ static int cancel1(Vp *v, int sig) { // mu held. v alone; 1: its children are to
             kill(-v->id, SIGCONT);
         }
       } else
-        post(v, sig);
+        vp_post(v, sig);
     }
     return 0;
   } // not reaped while mu is held: the pid is this process
@@ -1723,7 +1679,7 @@ static int cancel1(Vp *v, int sig) { // mu held. v alone; 1: its children are to
     return 0;
   if (HARMLESS(sig) && !(atomic_load(&v->trapmask) >> sig & 1))
     return 0;
-  post(v, sig);
+  vp_post(v, sig);
   poke(v);
   return !(sig < 64 && (atomic_load(&v->trapmask) >> sig & 1));
 }
@@ -1755,7 +1711,7 @@ static void groupsig(Vp *v, int sig) {
     v->told |= BIT(sig);
     return;
   }
-  if (v->kind != K_PROC && !v->done && fgkids(v) && sig < 64 && !(atomic_load(&v->ignmask) >> sig & 1) &&
+  if (v->kind != K_PROC && !v->nohold && !v->done && fgkids(v) && sig < 64 && !(atomic_load(&v->ignmask) >> sig & 1) &&
       !HARMLESS(sig) && (sig == SIGINT || (atomic_load(&v->trapmask) >> sig & 1))) {
     v->wce |= BIT(sig);
     v->wcehit &= ~BIT(sig);
@@ -1779,7 +1735,7 @@ static void wcedone(Vp *w) {
     int any = 0;
     for (int s = 1; s < 64; s++)
       if (m & BIT(s) && (h & BIT(s) || (atomic_load(&p->trapmask) >> s & 1))) {
-        post(p, s);
+        vp_post(p, s);
         any = 1;
       }
     if (any) {
@@ -1960,7 +1916,6 @@ static long long nsnow(void) {
   clock_gettime(CLOCK_MONOTONIC, &t);
   return t.tv_sec * 1000000000LL + t.tv_nsec;
 }
-static lua_State *result(int fd);
 static void letgo(int id) {
   pthread_mutex_lock(&mu);
   Vp *v = find(id);
@@ -2018,13 +1973,18 @@ static int vwait(int id, int nohang) {
       reap_locked(v);
   }
   pthread_mutex_unlock(&mu);
+  const char *why = 0;
   if (fd)
-    got = result(fd);
+    got = vp_resread(fd, gotsig, &why);
+  if (why && !r) { // who looks only at the status must see it too
+    dprintf(2, "strand: %s\n", why);
+    r = 125;
+  }
   return r;
 }
 // ---------- (the deep copy of plain data between states, and vp.xtype: core/vp_xcopy.c)
 // set by Lua's VM only while a signal the strand may take is pending (core/vp_hook.c), and cleared after it
-static void hook(lua_State *L, lua_Debug *a) {
+void vp_hook(lua_State *L, lua_Debug *a) {
   (void)a;
   int took = 0;
   if (hk_mine(L) && atomic_load(&vp_cur->pend) && (!vp_cur->mask || (atomic_load(&vp_cur->pend) & BIT(9)))) {
@@ -2037,7 +1997,7 @@ static void hook(lua_State *L, lua_Debug *a) {
     } else
       lua_pop(L, 1);
   }
-  hk_done(L, hook, took);
+  hk_done(L, vp_hook, took);
 }
 static void needboot(void);
 // a state's libraries, runtime and policy, run protected: a failed allocation is an error here, not a panic.
@@ -2081,7 +2041,7 @@ static int mkinit(lua_State *L) {
   }
   return 0;
 }
-static lua_State *mkstate(void) {
+lua_State *vp_mkstate(void) {
   needboot();
   lua_State *L = acct_newstate(0);
   if (!L)
@@ -2099,82 +2059,7 @@ int vp_pending_sig(void) {
 // for C Lua modules: cancellation point that raises the runtime's error
 void vp_checkint(lua_State *L) {
   if (atomic_load(&vp_cur->pend))
-    hook(L, 0);
-}
-// a state made for the pool (a strand's, or the one a utility's open asks the policy in) passes on the bytecode of
-// the library files it compiled (R.chunkflush), so the next one loads them without compiling them again: under a
-// policy no state goes back to the pool, and each open a utility makes boots a new one (spec/06 "Policy")
-static lua_State *newpooled(void) {
-  lua_State *L = mkstate();
-  if (!L)
-    return 0;
-  lua_getglobal(L, "R");
-  if (lua_istable(L, -1)) {
-    lua_getfield(L, -1, "chunkflush");
-    if (lua_isfunction(L, -1))
-      lua_pcall(L, 0, 0, 0);
-  }
-  lua_settop(L, 0);
-  return L;
-}
-static lua_State *pool[16];
-static int npool;
-static int poolmax = 8;
-// a state for strand code, taken on for account a (all it holds is charged while it is used; force: a policy hook's,
-// charged but never refused). 0: no memory, or a cannot hold it (acct_hit says which)
-// cancellation hook only while strand code runs: never during boot or reset
-static lua_State *getstate(Acct *a, int force) {
-  lua_State *L = 0;
-  pthread_mutex_lock(&mu);
-  if (npool)
-    L = pool[--npool];
-  pthread_mutex_unlock(&mu);
-  if (!L)
-    L = newpooled();
-  if (!L)
-    return 0;
-  if (!acct_lattach(acct_lof(L), a, force)) {
-    lua_settop(L, 0);
-    pthread_mutex_lock(&mu);
-    if (npool < poolmax) {
-      pool[npool++] = L;
-      L = 0;
-    }
-    pthread_mutex_unlock(&mu);
-    if (L)
-      lua_close(L);
-    return 0;
-  }
-  return L;
-}
-// the reset runs charged and is never refused for memory; then the account is given back what the state holds
-static void putstate(lua_State *L) {
-  AcctL *s = acct_lof(L);
-  hk_leave(L);
-  lua_sethook(L, 0, 0, 0);
-  lua_settop(L, 0);
-  acct_lforce(s);
-  lua_getglobal(L, "__reset");
-  int clean = !lua_pcall(L, 0, 1, 0) && lua_toboolean(L, -1); /* a reset that fails: the state is closed */
-  lua_settop(L, 0);
-  acct_ldetach(s);
-  pthread_mutex_lock(&mu);
-  if (clean && npool < poolmax) {
-    pool[npool++] = L;
-    L = 0;
-  }
-  pthread_mutex_unlock(&mu);
-  if (L)
-    lua_close(L);
-}
-// a value read from a result or state file into a fresh state (0: no memory for it)
-static lua_State *rvalstate(Rd *r) {
-  lua_State *B = acct_newstate(vp_acct());
-  if (B && !vp_xsafe(0, 0, r, B)) {
-    lua_close(B);
-    B = 0;
-  }
-  return B;
+    vp_hook(L, 0);
 }
 // what the new strand starts with: its runtime entry, its code, and copies of the launcher's state and arguments
 static int strandargs(lua_State *L) {
@@ -2207,30 +2092,15 @@ static int nostart(Vp *v, lua_State *L, int err) {
   pthread_mutex_unlock(&mu);
   return 1;
 }
-// the signal an error stands for ({k="sig",n=N}: cancelled outside the body), else 0
-static int sigerr(lua_State *L) {
-  int n = 0;
-  if (lua_istable(L, -1)) {
-    lua_getfield(L, -1, "k");
-    const char *k = lua_tostring(L, -1);
-    if (k && !strcmp(k, "sig")) {
-      lua_getfield(L, -2, "n");
-      n = (int)lua_tointeger(L, -1);
-      lua_pop(L, 1);
-    }
-    lua_pop(L, 1);
-  }
-  return n;
-}
 static int strand_main(Vp *v) {
   acct_hit = 0;
-  lua_State *L = v->L = getstate(v->acct, 0);
+  lua_State *L = v->L = vp_getstate(v->acct, 0);
   // the stacks grow charged too: a refusal there is the account's, as one for the state is
   if (!L || !lua_checkstack(v->PL, 200) || !lua_checkstack(L, 200)) {
     v->memhit = acct_hit != 0;
     return nostart(v, L, ENOMEM);
   }
-  hk_enter(L, &v->pend, &v->mask, hook);
+  hk_enter(L, &v->pend, &v->mask, vp_hook);
   vp_xbad = 0;
   vp_xmsg[0] = 0;
   lua_pushcfunction(L, strandargs);
@@ -2245,7 +2115,7 @@ static int strand_main(Vp *v) {
     dprintf(2, "strand: %s\n", vp_xmsg[0] ? vp_xmsg : "state or arguments hold a value that cannot cross");
     v->status = 125;
     lua_settop(L, 0);
-    putstate(L);
+    vp_putstate(L);
     return 0;
   }
   // its set-up, __strand(code,S,args) -> the function that runs it: the libraries its code needs, the code itself.
@@ -2256,7 +2126,7 @@ static int strand_main(Vp *v) {
   v->mask--;
   if (e)
     acct_lforce(acct_lof(L));
-  int n = e ? sigerr(L) : 0;
+  int n = e ? vp_sigerr(L) : 0;
   if (e && !n) {
     const char *m = lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : 0;
     if (e == LUA_ERRMEM || (m && strstr(m, "not enough memory"))) {
@@ -2275,12 +2145,14 @@ static int strand_main(Vp *v) {
   if (n || lua_pcall(L, 0, 2, 0)) {
     acct_lforce(acct_lof(L)); // what failed is read and told outside a protected call
     if (!n)
-      n = sigerr(L); // cancelled outside the body
+      n = vp_sigerr(L); // cancelled outside the body
     if (n) {
       v->status = (128 + n) & 255;
       v->sigd = n;
     } else {
-      dprintf(2, "strand: %s\n", vp_errtext(L));
+      const char *what = vp_errtext(L);
+      char m[320]; // no memory: whose limit it was
+      dprintf(2, "strand: %s\n", acct_hit && !strcmp(what, "not enough memory") ? acct_msg(m, sizeof m, acct_hit) : what);
       v->status = 125;
     }
   } else {
@@ -2293,56 +2165,40 @@ static int strand_main(Vp *v) {
         lua_close(rs);
         rs = 0;
       }
-      if (!rs)
-        v->rs = vp_xlast(L, -1, 0, 0);
-      else if (vp_xbad) {
+      int lost = 0;
+      if (!rs) {
+        v->rs = vp_xlast(L, -1, 0, 0, &lost);
+        if (lost && !v->status)
+          v->status = 125; // who looks only at the status must see it too
+      } else if (vp_xbad) {
         lua_close(rs);
         v->rs = vp_xerrstate(vp_xmsg[0] ? vp_xmsg : "value cannot cross strands");
       } else
         v->rs = rs;
     }
   }
-  putstate(L);
+  vp_putstate(L);
   return 0;
 }
-int vp_askopen(const char *path, const char *real, const char *mode, int excl) {
-  lua_State *L = getstate(vp_cur->acct, 1);
-  if (!L)
-    return 1; /* no state to ask in: denied */
-  lua_getglobal(L, "__openhook");
-  lua_pushstring(L, path);
-  lua_pushstring(L, real);
-  lua_pushstring(L, mode);
-  lua_pushboolean(L, excl);
-  int m = vp_cur->mask;
-  vp_cur->mask = m + 1; /* signals wait until the answer is there, KILL excepted */
-  hk_enter(L, &vp_cur->pend, &vp_cur->mask, hook);
-  int bad = lua_pcall(L, 4, 1, 0), deny = bad || !lua_isboolean(L, -1) || lua_toboolean(L, -1);
-  vp_cur->mask = m;
-  if (bad && lua_istable(L, -1)) {
-    lua_getfield(L, -1, "k");
-    const char *k = lua_tostring(L, -1);
-    int sig = k && !strcmp(k, "sig");
-    lua_pop(L, 1);
-    if (sig) {
-      lua_getfield(L, -1, "n");
-      post(vp_cur, (int)lua_tointeger(L, -1));
-    }
-  } // not the hook's: back to the utility
-  putstate(L);
-  if (vp_cur->kind == K_APPLET)
-    vp_poll();
-  return deny;
-}
+// ---------- (the pool of Lua states, vp_getstate and vp_putstate, and vp_askopen: core/vp_pool.c)
 // ---------- Lua API
 // text that C will read as a name: a NUL would make the name that runs differ from the name that was checked
-void vp_addint(int fd) {
+int vp_introom(void) {
   Vp *v = vp_cur;
-  if (v->nint == v->cint) {
-    v->cint = v->cint ? v->cint * 2 : 16;
-    v->internal = realloc(v->internal, v->cint * sizeof(int));
-  }
-  v->internal[v->nint++] = fd;
+  if (v->nint < v->cint)
+    return 0;
+  int c = v->cint ? v->cint * 2 : 16, *q = realloc(v->internal, c * sizeof *q);
+  if (!q)
+    return -1;
+  v->internal = q;
+  v->cint = c;
+  return 0;
+}
+int vp_addint(int fd) {
+  if (vp_introom())
+    return -1;
+  vp_cur->internal[vp_cur->nint++] = fd;
+  return 0;
 }
 void vp_delint(int fd) {
   Vp *v = vp_cur;
@@ -2372,8 +2228,11 @@ static int hi(int fd) {
     close(fd);
     errno = e;
   }
-  if (n >= 0)
-    vp_addint(n);
+  if (n >= 0 && vp_addint(n)) {
+    close(n);
+    errno = ENOMEM;
+    n = -1;
+  }
   return n;
 }
 int vp_hi(int fd) {
@@ -2499,33 +2358,6 @@ static int l_readdelim(lua_State *L) {
     luaL_addlstring(&b, buf, r);
   }
 }
-// a builtin's write (printf, echo) is cut short only by a signal that ends the strand: a trapped one (trap : CHLD,
-// USR1) runs its trap once the whole text is written, as in bash (else the output after the first pipe buffer was lost)
-static int wrstop(void) {
-  Vp *v = vp_cur;
-  return !v->mask && (atomic_load(&v->pend) & ~atomic_load(&v->trapmask));
-}
-static int wr(int fd, const char *s, size_t n) {
-  while (n) {
-    ssize_t r = write(fd, s, n);
-    if (r < 0) {
-      if (errno == EPIPE && !(atomic_load(&vp_cur->ignmask) & BIT(SIGPIPE)))
-        post(vp_cur, SIGPIPE); /* an ignored PIPE (inherited or trap '') is not posted, as the kernel drops it */
-      if (errno == EINTR && !wrstop())
-        continue;
-      return -1;
-    }
-    s += r;
-    n -= r;
-  }
-  return 0;
-}
-static int l_write(lua_State *L) {
-  size_t n;
-  int fd = ckint(L, 1);
-  const char *s = luaL_checklstring(L, 2, &n);
-  return ok(L, wr(fd, s, n));
-}
 static int l_writesome(lua_State *L) {
   size_t n;
   int fd = ckint(L, 1);
@@ -2568,7 +2400,7 @@ static int l_ignored(lua_State *L) {
 // waitany({ids}): index of one that has finished (not reaped); nil when interrupted or no id is known
 static int l_waitany(lua_State *L) {
   int n = luaL_len(L, 1);
-  int *id = malloc((n + 1) * sizeof *id);
+  int *id = lua_newuserdatauv(L, (n + 1) * sizeof *id, 0); // raises when there is no memory
   for (int i = 0; i < n; i++) {
     lua_rawgeti(L, 1, i + 1);
     id[i] = lua_tointeger(L, -1);
@@ -2590,7 +2422,6 @@ static int l_waitany(lua_State *L) {
       condwait();
   }
   pthread_mutex_unlock(&mu);
-  free(id);
   if (!r)
     return 0;
   lua_pushinteger(L, r);
@@ -2663,22 +2494,41 @@ static int l_code(lua_State *L) {
   lua_pushlstring(L, p, n);
   return 1;
 }
-static int l_dropstd(lua_State *L) {
-  (void)L;
-  int n = open("/dev/null", O_RDWR | O_CLOEXEC);
-  if (n >= 0) {
-    for (int i = 0; i < 3; i++)
-      dup2(n, i);
-    close(n);
-  }
-  for (int i = 3; i < FDBASE; i++)
-    close(i);
-  Vp *v = vp_cur;
-  for (int i = 0; i < v->nint; i++)
-    close(v->internal[i]);
-  v->nint = 0;
-  v->coproc = 0;
+// the record whose result comes in runtime descriptor fd of this strand: its own, when it is a process, or that of a
+// strand it launched and has not waited for (0: none). mu held; only this strand changes what it finds
+static Vp *resof(int fd) {
+  for (Vp *w = all; w; w = w->next)
+    if (fd && w->rfd == fd && (w == vp_cur || w->parent == vp_cur->id))
+      return w;
   return 0;
+}
+int vp_resfirst(void) {
+  Vp *v = vp_cur;
+  int n = 0;
+  pthread_mutex_lock(&mu);
+  for (int i = 0; i < v->nint; i++)
+    if (resof(v->internal[i]) || vp_jobsmove(v->internal + i, 0)) {
+      int f = v->internal[n];
+      v->internal[n++] = v->internal[i];
+      v->internal[i] = f;
+    }
+  pthread_mutex_unlock(&mu);
+  return n;
+}
+int vp_resmove(int fd, int move) {
+  Vp *v = vp_cur, *w = 0;
+  int i = 0;
+  while (i < v->nint && v->internal[i] != fd)
+    i++;
+  int j = i == v->nint ? 0 : vp_jobsmove(v->internal + i, move);
+  if (i == v->nint || j)
+    return j;
+  pthread_mutex_lock(&mu);
+  int n = (w = resof(fd)) && move ? vp_dupfd(fd) : -1;
+  if (n >= 0)
+    w->rfd = v->internal[i] = n;
+  pthread_mutex_unlock(&mu);
+  return w && move && n < 0 ? -1 : w != 0;
 }
 static int l_tbopts(lua_State *L) {
   const char *o = toybox_opts(ckstr(L, 1));
@@ -2701,27 +2551,10 @@ static int l_cwdfd(lua_State *L) {
 static int l_fchdir(lua_State *L) {
   return ok(L, fchdir(ckint(L, 1)));
 }
-static int l_getcwd(lua_State *L) {
-  char b[4096];
-  if (!getcwd(b, sizeof b))
-    return err(L);
-  lua_pushstring(L, b);
-  return 1;
-}
-static int l_umask(lua_State *L) {
-  mode_t o;
-  if (lua_isnone(L, 1)) {
-    o = umask(0);
-    umask(o);
-  } else
-    o = umask(luaL_checkinteger(L, 1));
-  lua_pushinteger(L, o);
-  return 1;
-}
 // (the argument and variable lists, vp_strlist and vp_tolist: core/vp_env.c)
 
 // ---------- unshare refused: a strand is a child process of our own binary. State, code and result cross as bytes in
-// anonymous files; same record rules (the byte form, vp_bval and vp_rval, and its files: core/vp_wire.c)
+// anonymous files; same record rules (the byte form, vp_bval and vp_rval: core/vp_wire.c; its files: core/vp_memfd.c)
 static atomic_int nounshare;
 // a text as a descriptor to read from: a memfd written in full (our own write, not under the script's file size limit)
 static int l_textfd(lua_State *L) {
@@ -2731,29 +2564,14 @@ static int l_textfd(lua_State *L) {
   int h = vp_bfile(&b);
   if (h < 0)
     return err(L);
-  vp_addint(h);
+  if (vp_addint(h)) {
+    close(h);
+    errno = ENOMEM;
+    return err(L);
+  }
   return ok(L, h);
 }
-static lua_State *result(int fd) {
-  size_t n = 0;
-  char *p = vp_rfile(fd, &n);
-  vp_delint(fd);
-  close(fd);
-  if (!p)
-    return 0;
-  if (!n) {
-    free(p);
-    return 0;
-  }
-  Rd r = {p, p + n, 0};
-  lua_State *L = rvalstate(&r);
-  if (!L) {
-    r = (Rd){p, p + n, 0};
-    L = vp_xlast(0, 0, &r, n);
-  }
-  free(p);
-  return L;
-}
+// (a process strand's result: core/vp_result.c)
 // compiled library chunks of this process, by path (vp.chunk): a child strand gets them with its state, with the
 // runtime's own (boot), and so does not compile what its parent compiled. Only the runtime fills it, from files it
 // loaded as text; the child's copy comes over the authenticated channel, as its code does
@@ -2881,6 +2699,18 @@ static void sysmsg(const char *what, int e) {
   snprintf(lastmsg, sizeof lastmsg, "%s: %s (a strand as a process needs it%s)", what, strerror(e),
            e == EPERM || e == ENOSYS || e == EACCES || e == ENOENT ? "; refused by a sandbox?" : "");
 }
+#if DSH_CHILD
+// a launch of childstrand's that ends before the process: what it holds goes (a descriptor below 0: none). Returns e
+static int childdrop(char **ev, char *rl, int *keep, const int fd[6], int e) {
+  free(ev);
+  free(rl);
+  free(keep);
+  for (int i = 0; i < 6; i++)
+    if (fd[i] >= 0)
+      close(fd[i]);
+  return e;
+}
+#endif
 static int childstrand(Vp *v) { // v: not started, ours; becomes the record of a process
 #if DSH_CHILD
   lua_State *L = v->PL;
@@ -2965,21 +2795,20 @@ static int childstrand(Vp *v) { // v: not started, ours; becomes the record of a
   if (b.bad) {
     free(b.p);
     free(keep);
-    xcross = 1;
-    return EINVAL;
+    xcross = b.bad == BUF_NOCROSS;
+    return xcross ? EINVAL : ENOMEM;
   }
   int in = vp_bfile(&b);
   free(b.p);
   if (in < 0) {
     int e = errno;
     free(keep);
-    sysmsg("memfd_create(2)", e);
+    sysmsg(vp_memstep, e);
     return e;
   }
   int out = -1;
   if (!v->bg) {
-    Buf none = {0};
-    out = vp_bfile(&none);
+    out = vp_resfile();
     if (out < 0) {
       int e = errno;
       close(in);
@@ -3005,7 +2834,9 @@ static int childstrand(Vp *v) { // v: not started, ours; becomes the record of a
   int n = 0;
   while (environ[n])
     n++;
-  char **ev = malloc((n + 8) * sizeof *ev);
+  char **ev = malloc((n + 8) * sizeof *ev), *e5 = v->rlset ? vp_rlentry(v) : 0;
+  if (!ev || (v->rlset && !e5) || vp_introom())
+    return childdrop(ev, e5, keep, (int[6]){in, out, sp[0], sp[1], -1, -1}, ENOMEM); // room: for its result (below)
   int z = 0;
   for (int i = 0; i < n; i++)
     if (strncmp(environ[i], "DSH_LIB=", 8) && strncmp(environ[i], "DSH_RLIM=", 9) &&
@@ -3037,50 +2868,22 @@ static int childstrand(Vp *v) { // v: not started, ours; becomes the record of a
     snprintf(e6, sizeof e6, "DSH_VPCNT=%d", vcp);
     ev[z++] = e6;
   }
-  char *e5 = 0;
-  if (v->rlset) {
-    char **t = calloc(1, sizeof *t);
-    t = rladd(t, v);
-    e5 = t[0];
-    free(t);
+  if (e5)
     ev[z++] = e5;
-  }
   ev[z] = 0; // the session's strand table: not to an untrusted job
-  if (vcp < 0 && v->ccell) {
-    free(ev);
-    free(e5);
-    close(in);
-    close(out);
-    close(sp[0]);
-    close(sp[1]);
-    if (vtp >= 0)
-      close(vtp);
-    if (vcp >= 0)
-      close(vcp);
-    free(keep);
+  int uncounted = vcp < 0 && v->ccell; // its cell would be counted nowhere
+  if (uncounted)
     snprintf(lastmsg, sizeof lastmsg, "the session's strand count is not open here (R.limits.strands)");
-    return EAGAIN;
-  } // its cell would be counted nowhere
-  if (!startreaper()) {
-    free(ev);
-    free(e5);
-    close(in);
-    close(out);
-    close(sp[0]);
-    close(sp[1]);
-    if (vtp >= 0)
-      close(vtp);
-    if (vcp >= 0)
-      close(vcp);
-    free(keep);
-    return EAGAIN;
-  }
+  if (uncounted || !startreaper())
+    return childdrop(ev, e5, keep, (int[6]){in, out, sp[0], sp[1], vtp, vcp}, EAGAIN);
   sigset_t full, old, nos;
   sigfillset(&full);
   sigemptyset(&nos);
   volatile int er = 0;
   pthread_mutex_lock(&mu);
   v->kind = K_PROC;
+  if (v->bg)
+    jobsrec(1);
   pthread_mutex_unlock(&mu);
   atomic_fetch_add(&starting, 1);
   pthread_sigmask(SIG_SETMASK, &full, &old);
@@ -3192,7 +2995,8 @@ static int childstrand(Vp *v) { // v: not started, ours; becomes the record of a
     v->id = pid;
     if (out >= 0) {
       v->rfd = out;
-      vp_addint(out);
+      if (vp_addint(out))
+        abort(); // never: vp_introom, before the launch
     }
     v->isstrand = 1;
     free(v->code);
@@ -3205,6 +3009,8 @@ static int childstrand(Vp *v) { // v: not started, ours; becomes the record of a
       kill(v->pg ? -pid : pid, s); /* its own group: the whole group, as cancel1 */
     lastid = pid;
   }
+  if (v->bg)
+    jobsrec(0);
   atomic_fetch_sub(&starting, 1);
   pthread_cond_broadcast(&rcv);
   pthread_mutex_unlock(&mu);
@@ -3239,8 +3045,8 @@ static int countproc(Vp *v) {
     if (atomic_load(&vc) == &vclocal && vcerr)
       snprintf(
           lastmsg, sizeof lastmsg,
-          "no shared strand count in this session (R.limits.strands): memfd_create(2): %s (a strand as a process needs it%s)",
-          strerror(vcerr), refused(vcerr) ? "; refused by a sandbox?" : "");
+          "no shared strand count in this session (R.limits.strands): %s: %s (a strand as a process needs it%s)",
+          vcstep, strerror(vcerr), refused(vcerr) ? "; refused by a sandbox?" : "");
     else
       snprintf(lastmsg, sizeof lastmsg, "%s",
                atomic_load(&vc) == &vclocal
@@ -3457,12 +3263,16 @@ static int strandrefused(const char *why) {
 static int strandnomem(void) {
   return strandrefused(strerror(ENOMEM));
 }
+static const char badstate[] = "the state it was given is damaged";
 static int strandmain(int in, int out, Vp *m) {
   size_t n;
   char *p = vp_rfile(in, &n);
+  if (!p) {
+    char b[160];
+    snprintf(b, sizeof b, "its state cannot be read: %s", strerror(errno));
+    return strandrefused(b);
+  }
   close(in);
-  if (!p)
-    return 125;
   Rd r = {p, p + n, 0};
   unsigned long long ign = 0;
   const void *q = vp_rget(&r, sizeof ign);
@@ -3490,8 +3300,10 @@ static int strandmain(int in, int out, Vp *m) {
   }
   if (out >= 0) {
     fcntl(out, F_SETFD, FD_CLOEXEC);
-    vp_addint(out);
-  } /* kept to the end: not among what a tail drops, nor what the script sees */
+    if (vp_addint(out))
+      return strandnomem();
+    m->rfd = out;
+  } /* kept to the end (vpl_dropstd): not among what a tail drops, nor what the script sees */
   {
     size_t pl = vp_rlen(&r);
     const char *pq = vp_rget(&r, pl);
@@ -3508,14 +3320,16 @@ static int strandmain(int in, int out, Vp *m) {
     }
     if (qq && ql) {
       vp_policypath = strndup(qq, ql);
+      if (!vp_policypath)
+        return strandnomem();
     }
     sealpolicy();
   }
   if (vp_policy || m->untrusted)
     vp_runacct(m);
   int k = vp_rint(&r);
-  if (k < 0)
-    return 125;
+  if (k < 0 || r.bad)
+    return strandrefused(badstate);
   cs = calloc(k + 1, sizeof *cs);
   if (!cs)
     return strandnomem();
@@ -3529,7 +3343,7 @@ static int strandmain(int in, int out, Vp *m) {
   m->codelen = vp_rlen(&r);
   q = vp_rget(&r, m->codelen);
   if (!q)
-    return 125;
+    return strandrefused(badstate);
   m->code = malloc(m->codelen ? m->codelen : 1);
   if (!m->code)
     return strandnomem();
@@ -3582,8 +3396,8 @@ static int strandmain(int in, int out, Vp *m) {
   for (int i = 0; i < k && !r.bad; i++) {
     int fd = vp_rint(&r);
     fcntl(fd, F_SETFD, FD_CLOEXEC);
-    if (coprocfd(m, fd))
-      vp_addint(fd);
+    if (coprocfd(m, fd) && vp_addint(fd))
+      return strandnomem();
   }
   lua_State *P = luaL_newstate();
   int mem = !P || !vp_xsafe(0, 0, &r, P);
@@ -3596,10 +3410,8 @@ static int strandmain(int in, int out, Vp *m) {
   free(p);
   if (mem)
     return strandnomem();
-  if (r.bad) {
-    dprintf(2, "strand: bad state\n");
-    return 125;
-  }
+  if (r.bad)
+    return strandrefused(badstate);
   for (int s = 1; s < 32; s++)
     if (s != SIGKILL && s != SIGPIPE && s != SIGSEGV && s != SIGBUS && s != SIGFPE && s != SIGILL && s != SIGABRT &&
         !HARMLESS(s) && !(ign & BIT(s))) {
@@ -3616,18 +3428,10 @@ static int strandmain(int in, int out, Vp *m) {
                                                        : strerror(m->err));
   }
   fflush(stdout);
-  if (m->rs && out >= 0) {
-    Buf b = {0};
-    vp_bval(&b, m->rs, lua_gettop(m->rs), 0);
-    size_t o = 0;
-    while (o < b.n) {
-      ssize_t w = write(out, b.p + o, b.n - o);
-      if (w < 0 && errno == EINTR)
-        continue;
-      if (w <= 0)
-        break;
-      o += w;
-    }
+  const char *lost = out >= 0 ? vp_respass(m->rfd, m->rs) : 0;
+  if (lost) {
+    dprintf(2, "strand: its result cannot be passed on: %s\n", lost);
+    m->status = 125;
   }
   int sd = m->sigd, st = m->status;
   if (sd && sd < 32 && sd != SIGCHLD) { // what it started and still runs ends with it
@@ -3957,18 +3761,7 @@ static int l_wait(lua_State *L) {
   lua_pushboolean(L, gotsig && gotcore);
   return 4;
 }
-// Ctrl-C at a prompt: tell the strands and utilities this strand waits for; background ones keep running
-static int l_cancelkids(lua_State *L) {
-  int sig = ckint(L, 1);
-  pthread_mutex_lock(&mu);
-  for (Vp *w = all; w; w = w->next)
-    if (w->parent == vp_cur->id && !w->bg && !w->done)
-      cancel(w, sig);
-  pthread_cond_broadcast(&cv);
-  kickmon();
-  pthread_mutex_unlock(&mu);
-  return 0;
-}
+#include "vp_kids.h"
 // scopes: membership is set at launch and kept through adoption. A scope lies in the one its opener launched into
 static struct {
   int up, recipe;
@@ -4309,6 +4102,11 @@ static int l_mask(lua_State *L) {
   vp_cur->mask = ckint(L, 1);
   return 1;
 }
+// a group's INT ends this strand at once, whatever its foreground children do with theirs (make, ninja)
+static int l_nohold(lua_State *L) {
+  vp_cur->nohold = lua_toboolean(L, 1);
+  return 0;
+}
 static int l_died(lua_State *L) {
   vp_cur->sigd = ckint(L, 1);
   return 0;
@@ -4395,6 +4193,7 @@ static int l_termfg(lua_State *L) {
   }
   // Once the shell takes the terminal back, this job is outside foreground cancellation, including after bg.
   v->bg = !give;
+  jobsrec(0);
   if (give) {
     if (v->tio)
       tcsetattr(tf, TCSADRAIN, v->tio);
@@ -4469,14 +4268,18 @@ static int l_strandlimit(lua_State *L) {
 // our own binary started or exec'd into while untrusted or under a policy (childenv's *samep): it joins the session's
 // strand count in cell (the one its launcher took for it, or on exec this process's own), so it does not start a
 // count of its own (spec/16 §1). DSH_VPCNT=FD,CELL,TOKEN goes into *evp and the page's descriptor, *fdp, is
-// inheritable in this strand's table until the caller closes it. 0: no page or no cell: the launch is refused
+// inheritable in this strand's table until the caller closes it. 0: no page or no cell (errno EAGAIN: vcnopass) or no
+// memory (ENOMEM): the launch is refused
 static int vcpass(char ***evp, int cell, unsigned tok, int *fdp) {
   *fdp = -1;
+  errno = EAGAIN;
   if (cell < 0)
     return 0;
   int f = vcopen();
-  if (f < 0)
+  if (f < 0) {
+    errno = EAGAIN;
     return 0;
+  }
   char s[64];
   snprintf(s, sizeof s, "DSH_VPCNT=%d,%d,%u", f, cell, tok);
   int n = 0;
@@ -4489,6 +4292,7 @@ static int vcpass(char ***evp, int cell, unsigned tok, int *fdp) {
   if (!q || fcntl(f, F_SETFD, 0)) {
     free(d);
     close(f);
+    errno = q ? EAGAIN : ENOMEM;
     return 0;
   }
   q[n] = d;
@@ -4497,6 +4301,17 @@ static int vcpass(char ***evp, int cell, unsigned tok, int *fdp) {
   return 1;
 }
 static const char vcnopass[] = "the session's strand count cannot be passed on to it (R.limits.strands)";
+// a command that is not started: its lists go (0: none), then nil, message, errno for the script
+static int notrun(lua_State *L, char **av, char **ev, const char *why, int e) {
+  if (av)
+    freelist(av);
+  if (ev)
+    freelist(ev);
+  lua_pushnil(L);
+  lua_pushstring(L, why);
+  lua_pushinteger(L, e);
+  return 3;
+}
 // a process is no strand: a stage's reservation goes (launched or not, what it held is for no other command)
 static int l_spawn(lua_State *L) {
   unreserve(vp_cur, acct_lof(L));
@@ -4507,16 +4322,8 @@ static int l_spawn(lua_State *L) {
   if (!lua_isnoneornil(L, 4))
     ckint(L, 4);
   char **av = vp_tolist(L, 2, na), **ev = vp_tolist(L, 3, n);
-  if (!av || !ev) {
-    if (av)
-      freelist(av);
-    if (ev)
-      freelist(ev);
-    lua_pushnil(L);
-    lua_pushstring(L, strerror(ENOMEM));
-    lua_pushinteger(L, ENOMEM);
-    return 3;
-  }
+  if (!av || !ev)
+    return notrun(L, av, ev, strerror(ENOMEM), ENOMEM);
   pid_t pid;
   posix_spawnattr_t at;
   posix_spawnattr_init(&at);
@@ -4539,81 +4346,54 @@ static int l_spawn(lua_State *L) {
   char fp[64];
   int own = !strcmp(ckstr(L, 1), "/proc/self/exe"), same = 0;
   ev = vp_childenv(L, &path, ev, fp, &passpfd, &same);
+  const char *why = ev ? 0 : strerror(ENOMEM); // set: it is not started
+  int e = ENOMEM;
   int vcf = -1, vcell = -1;
   unsigned vctk = 0;
-  if (same) {
+  if (!why && same) {
     vcell = cellnew(&vctk);
     if (!vcpass(&ev, vcell, vctk, &vcf)) {
-      if (vcell >= 0)
-        cellfree(vcell, vctk);
-      freelist(av);
-      freelist(ev);
-      posix_spawnattr_destroy(&at);
-      lua_pushnil(L);
-      lua_pushstring(L, vcnopass);
-      lua_pushinteger(L, EAGAIN);
-      return 3;
+      e = errno;
+      why = e == ENOMEM ? strerror(e) : vcnopass;
     }
   }
   const Vp *lim = vp_cur->rlset && !own ? vp_cur : 0;
-  if (own)
-    ev = rladd(ev, vp_cur);
-  if (passpfd && (vp_policyfd < 0 || fcntl(vp_policyfd, F_SETFD, 0))) {
-    if (vcf >= 0)
-      close(vcf);
-    if (vcell >= 0)
-      cellfree(vcell, vctk);
-    freelist(av);
-    freelist(ev);
-    posix_spawnattr_destroy(&at);
-    lua_pushnil(L);
-    lua_pushliteral(L, "the session's policy copy is not open here");
-    lua_pushinteger(L, EBADF);
-    return 3;
-  } // in this strand's own table only
+  if (!why && own && !(ev = vp_rladd(ev, vp_cur)))
+    why = strerror(ENOMEM);
+  int pfd = !why && passpfd && vp_policyfd >= 0 && !fcntl(vp_policyfd, F_SETFD, 0); // in this strand's own table only
+  if (!why && passpfd && !pfd) {
+    why = "the session's policy copy is not open here";
+    e = EBADF;
+  }
   // the record exists before the process: a signal that comes meanwhile is delivered when it runs
-  if (!startreaper()) {
-    if (passpfd)
+  if (!why && !startreaper()) {
+    const char *c3 = clone3why();
+    snprintf(vb, sizeof vb, "cannot create a thread%s%s", c3 ? ": " : "", c3 ? c3 : ""); // (no Lua call: cleanup first)
+    why = vb;
+    e = EAGAIN;
+  }
+  // A directly launched & job is background from registration, independently of monitor mode.
+  Vp *w = why ? 0 : vnewbg(K_PROC, lua_toboolean(L, 8));
+  if (!w) {
+    if (pfd)
       fcntl(vp_policyfd, F_SETFD, FD_CLOEXEC);
     if (vcf >= 0)
       close(vcf);
     if (vcell >= 0)
       cellfree(vcell, vctk);
-    freelist(av);
-    freelist(ev);
     posix_spawnattr_destroy(&at);
-    lua_pushnil(L);
-    {
-      const char *c3 = clone3why();
-      if (c3)
-        lua_pushfstring(L, "cannot create a thread: %s", c3);
-      else
-        lua_pushliteral(L, "cannot create a thread");
-    }
-    lua_pushinteger(L, EAGAIN);
-    return 3;
+    return notrun(L, av, ev, why ? why : strerror(ENOMEM), why ? e : ENOMEM);
   }
-  // A directly launched & job is background from registration, independently of monitor mode.
-  Vp *w = vnewbg(K_PROC, lua_toboolean(L, 8));
-  if (w && vcell >= 0) {
+  if (vcell >= 0) {
     w->ccell = vcell + 1;
     w->ctok = vctk;
   } /* its cell goes when it is reaped */
-  if (!w) {
-    if (passpfd)
-      fcntl(vp_policyfd, F_SETFD, FD_CLOEXEC);
-    if (vcf >= 0)
-      close(vcf);
-    if (vcell >= 0)
-      cellfree(vcell, vctk);
-    freelist(av);
-    freelist(ev);
-    posix_spawnattr_destroy(&at);
-    lua_pushnil(L);
-    lua_pushstring(L, strerror(ENOMEM));
-    lua_pushinteger(L, ENOMEM);
-    return 3;
+  if (w->bg) {
+    pthread_mutex_lock(&mu);
+    jobsrec(1);
+    pthread_mutex_unlock(&mu);
   }
+  int bg = w->bg;
   atomic_fetch_add(&starting, 1);
   int r;
   if (vp_cur->jctl && lua_toboolean(L, 5) &&
@@ -4678,6 +4458,8 @@ static int l_spawn(lua_State *L) {
     while ((s = takesig(w, ~0ull)))
       kill(w->jctl ? -pid : pid, s);
   }
+  if (bg)
+    jobsrec(0);
   atomic_fetch_sub(&starting, 1);
   pthread_cond_broadcast(&rcv);
   pthread_mutex_unlock(&mu);
@@ -4698,10 +4480,13 @@ static int l_spawn(lua_State *L) {
 // Only from the main strand while no other strand or utility runs (a busy shell gets nil, "busy": the caller
 // runs it as a child and relays). On failure everything is as it was and nil, message, errno come back.
 static int l_execve(lua_State *L) {
+  int own = !strcmp(ckstr(L, 1), "/proc/self/exe");
   pthread_mutex_lock(&mu);
   int busy = vp_cur != mainvp || atomic_load(&starting) > 0;
+  // (an image of ours that takes over would not know which of its children are jobs)
+  int jobs = own && mainvp->rfd && vp_jobskept();
   for (Vp *w = all; w && !busy; w = w->next)
-    if (w != mainvp && w->kind != K_PROC && !w->done && w->id > 0)
+    if (w != mainvp && !w->done && w->id > 0 && (w->kind != K_PROC || (jobs && w->bg)))
       busy = 1;
   pthread_mutex_unlock(&mu);
   if (busy) {
@@ -4712,43 +4497,25 @@ static int l_execve(lua_State *L) {
   }
   int passpfd = 0;
   char vb[PATH_MAX], fp[64];
-  int own = !strcmp(ckstr(L, 1), "/proc/self/exe");
   const char *path = vp_vproc(ckstr(L, 1), vb, 0);
   int na = vp_strlist(L, 2), n = vp_strlist(L, 3);
   if (!lua_isnoneornil(L, 4))
     ckint(L, 4);
   char **av = vp_tolist(L, 2, na), **ev = vp_tolist(L, 3, n);
-  if (!av || !ev) {
-    if (av)
-      freelist(av);
-    if (ev)
-      freelist(ev);
-    lua_pushnil(L);
-    lua_pushstring(L, strerror(ENOMEM));
-    lua_pushinteger(L, ENOMEM);
-    return 3;
-  }
+  if (!av || !ev)
+    return notrun(L, av, ev, strerror(ENOMEM), ENOMEM);
   int same = 0, vcf = -1;
   ev = vp_childenv(L, &path, ev, fp, &passpfd, &same);
-  if (own)
-    ev = rladd(ev, vp_cur);
-  if (same && !vcpass(&ev, vcme, vctok, &vcf)) {
-    freelist(av);
-    freelist(ev);
-    lua_pushnil(L);
-    lua_pushstring(L, vcnopass);
-    lua_pushinteger(L, EAGAIN);
-    return 3;
-  } // the new image keeps this process's cell
+  if (ev && own)
+    ev = vp_rladd(ev, vp_cur);
+  if (!ev)
+    return notrun(L, av, 0, strerror(ENOMEM), ENOMEM);
+  if (same && !vcpass(&ev, vcme, vctok, &vcf)) // the new image keeps this process's cell
+    return errno == ENOMEM ? notrun(L, av, ev, strerror(ENOMEM), ENOMEM) : notrun(L, av, ev, vcnopass, EAGAIN);
   if (passpfd && (vp_policyfd < 0 || fcntl(vp_policyfd, F_SETFD, 0))) {
     if (vcf >= 0)
       close(vcf);
-    freelist(av);
-    freelist(ev);
-    lua_pushnil(L);
-    lua_pushliteral(L, "the session's policy copy is not open here");
-    lua_pushinteger(L, EBADF);
-    return 3;
+    return notrun(L, av, ev, "the session's policy copy is not open here", EBADF);
   }
   pthread_mutex_lock(&mu);
   startprune(2000);
@@ -4829,6 +4596,8 @@ static int l_execve(lua_State *L) {
     if (lim && (lim->rlset & (1u << k)))
       getrlimit(k, &rlold[k]);
   applyrl(lim); // the command gets the limits ulimit set
+  if (vp_cur->rfd)
+    vp_resleave(vp_cur->rfd); // it stands for this strand, and gives no result
   pthread_sigmask(SIG_SETMASK, &none, 0);
   execve(path, av, ev);
   int e = errno;
@@ -4974,7 +4743,7 @@ static int l_kill(lua_State *L) {
   if (id == getpid() && sig == SIGPIPE && !lua_toboolean(L, 3)) {
     pthread_mutex_lock(&mu);
     if (!(atomic_load(&mainvp->ignmask) & BIT(SIGPIPE)))
-      post(mainvp, sig);
+      vp_post(mainvp, sig);
     poke(mainvp);
     pthread_cond_broadcast(&cv);
     pthread_mutex_unlock(&mu);
@@ -4989,7 +4758,7 @@ static int l_kill(lua_State *L) {
       return err(L);
     pthread_mutex_lock(&mu);
     if (!(atomic_load(&mainvp->ignmask) & BIT(SIGPIPE)))
-      post(mainvp, sig);
+      vp_post(mainvp, sig);
     poke(mainvp);
     pthread_cond_broadcast(&cv);
     pthread_mutex_unlock(&mu);
@@ -5035,7 +4804,7 @@ static void onreal(int s, siginfo_t *si, void *u) {
   } else {
     if (s == SIGINT)
       atomic_store(&intgrp, f == -1 && !atomic_load(&swon));
-    post(mainvp, s);
+    vp_post(mainvp, s);
   } /* from ourselves: the shell's alone, at once (kill -USR1 $$ runs its trap before the next command); SIGCHLD (a
        child of the process ended or stopped) is the shell's too, whoever its sender */
   if (s == SIGINT) {
@@ -5165,7 +4934,7 @@ static void *sigwake(void *a) {
         groupsig(mainvp, sg[i]);
         gskipproc = 0;
       } else
-        post(mainvp, sg[i]);
+        vp_post(mainvp, sg[i]);
     } // the group's: as bash waiting for its command (it goes only if the command went); ours: the shell's alone
     pthread_cond_broadcast(&cv);
     kickmon();
@@ -5606,7 +5375,7 @@ static const luaL_Reg F[] = {{"settle", l_settle},
                              {"intern", l_intern},
                              {"code", l_code},
                              {"tbopts", l_tbopts},
-                             {"dropstd", l_dropstd},
+                             {"dropstd", vpl_dropstd},
                              {"open", vpl_openf},
                              {"adopt", vpl_adopt},
                              {"writesome", l_writesome},
@@ -5618,13 +5387,14 @@ static const luaL_Reg F[] = {{"settle", l_settle},
                              {"seek", l_seek},
                              {"readline", l_readline},
                              {"readdelim", l_readdelim},
-                             {"write", l_write},
+                             {"write", vpl_write},
+                             {"outfail", vpl_outfail},
                              {"chdir", l_chdir},
                              {"textfd", l_textfd},
                              {"cwdfd", l_cwdfd},
                              {"fchdir", l_fchdir},
-                             {"getcwd", l_getcwd},
-                             {"umask", l_umask},
+                             {"getcwd", vpl_getcwd},
+                             {"umask", vpl_umask},
                              {"strand", l_strand},
                              {"unreserve", l_unreserve},
                              {"applet", l_applet},
@@ -5679,8 +5449,10 @@ static const luaL_Reg F[] = {{"settle", l_settle},
                              {"startign", l_startign},
                              {"scope", l_scope},
                              {"scopekill", l_scopekill},
+                             {"killkid", l_killkid},
                              {"scopelive", l_scopelive},
                              {"mask", l_mask},
+                             {"nohold", l_nohold},
                              {"jobctl", l_jobctl},
                              {"nounshare", l_nounshare},
                              {"inttime", l_inttime},
@@ -5697,6 +5469,7 @@ static const luaL_Reg F[] = {{"settle", l_settle},
                              {"strandlimit", l_strandlimit},
                              {"strandcount", l_strandcount},
                              {"memlimit", vpl_memlimit},
+                             {"address", vpl_address},
                              {"memforce", vpl_memforce},
                              {"memwhy", vpl_memwhy},
                              {"membudget", vpl_membudget},
@@ -5831,11 +5604,11 @@ int vp_spawnv(char **a, int in, int out) {
 // as vp_spawnv, with the caller's own ends of its pipes kept from the strand (as vp_popen does): a utility's child
 // (tar -z's gzip) must not hold the write end of its own input, or it never sees the end
 int vp_spawnv_keep(char **a, int in, int out, int k1, int k2) {
-  if (k1 >= 0)
-    vp_addint(k1);
-  if (k2 >= 0)
-    vp_addint(k2);
-  int id = vp_spawnv(a, in, out);
+  int full = (k1 < 0 || !vp_addint(k1)) && (k2 < 0 || !vp_addint(k2)), id = -1;
+  if (full)
+    id = vp_spawnv(a, in, out);
+  else
+    lasterr = errno = ENOMEM;
   if (k1 >= 0)
     vp_delint(k1);
   if (k2 >= 0)
@@ -5866,7 +5639,12 @@ FILE *vp_popen(const char *c, const char *m) {
   vp_fflush(0);
   int rd = *m == 'r';
   int mine = p[!rd], their = p[rd];
-  vp_addint(mine);
+  if (vp_addint(mine)) {
+    close(mine);
+    close(their);
+    errno = ENOMEM;
+    return 0;
+  }
   int id = sub(c, their, rd ? 1 : 0);
   close(their);
   // mine stays internal while the stream is open: a second popen's strand must not hold it, or the first command never
@@ -5925,12 +5703,12 @@ static void onpipe(int s, siginfo_t *si, void *u) {
   errno = e;
 }
 // no memory while the shell starts (the runtime compiled, the first state made): said plainly, status 2 (bash's
-// xmalloc failure), never a crash or an internal error (W7-43: ulimit -v about 20 MiB)
-static _Noreturn void startnomem(void) {
+// xmalloc failure; 126 for a utility as a process, 125 for a policy not taken over), never a crash or an internal error (W7-43: ulimit -v about 20 MiB)
+static _Noreturn void startnomem(int st) {
   static const char e[] = "dialectsh: not enough memory\n";
   ssize_t w = write(2, e, sizeof e - 1);
   (void)w;
-  _exit(2);
+  _exit(st);
 }
 static char *dbuf;
 static size_t dcap;
@@ -5975,11 +5753,11 @@ static void loadboot(void) {
     return; /* a release build's own bytecode, as compiling and dumping it would give */
   lua_State *T = luaL_newstate();
   if (!T)
-    startnomem();
+    startnomem(2);
   int e = vp_libcompile(T, pb, "@runtime.lua");
   if (e == LUA_ERRFILE) {
     if (errno == ENOMEM)
-      startnomem();
+      startnomem(2);
     int en = errno;
     fprintf(stderr, "dialectsh: %s: %s\n", pb, strerror(en)); /* (the library is missing: DSH_LIB) */
     if (!DSH_RELEASE && (en == ENOENT || en == ENOTDIR))
@@ -5987,14 +5765,14 @@ static void loadboot(void) {
     _exit(2);
   }
   if (e == LUA_ERRMEM)
-    startnomem();
+    startnomem(2);
   if (e) {
     fprintf(stderr, "%s\n", lua_tostring(T, -1));
     _exit(2);
   }
   bootlen = 0;
   if (lua_dump(T, dumper, 0, 0))
-    startnomem();
+    startnomem(2);
   boot = dbuf;
   lua_close(T);
 }
@@ -6104,6 +5882,29 @@ static void precompile(void) {
     pthread_attr_destroy(&at);
   }
 }
+// the call of the runtime's __main with our arguments, made in a protected call. asked: the utility of this process
+// passed the hook where it was started
+typedef struct {
+  int c, asked;
+  char **v;
+} Start;
+static int startargs(lua_State *L) {
+  const Start *s = lua_touserdata(L, 1);
+  const char *as = getenv("DSH_AS");
+  if (as && *as && strlen(as) < 256 && !strchr(as, '/')) { // which frontend, when argv[0] is a name `exec -a` gave
+    lua_pushstring(L, as);
+    lua_setglobal(L, "__as");
+  }
+  lua_pushboolean(L, s->asked);
+  lua_setglobal(L, "__asked");
+  lua_getglobal(L, "__main");
+  lua_createtable(L, s->c, 0);
+  for (int i = 0; i < s->c; i++) {
+    lua_pushstring(L, s->v[i]);
+    lua_rawseti(L, -2, i);
+  }
+  return 2;
+}
 int main(int c, char **v) {
   vp_arenasfit();
 #if defined(__ANDROID__)
@@ -6164,12 +5965,8 @@ int main(int c, char **v) {
   vtinit();
   vcinherit();
   Vp *m = vnew(K_STRAND);
-  if (!m) {
-    static const char e[] = "dialectsh: not enough memory\n";
-    ssize_t w = write(2, e, sizeof e - 1);
-    (void)w;
-    _exit(2);
-  }
+  if (!m)
+    startnomem(2);
 #if !DSH_RELEASE
   {
     const char *t = getenv("DSH_TESTNOMEM");
@@ -6234,9 +6031,9 @@ int main(int c, char **v) {
   }
   libdir = dir;
   if (getenv("DSH_POOL")) {
-    poolmax = atoi(getenv("DSH_POOL"));
-    if (poolmax < 0 || poolmax > 16)
-      poolmax = 16;
+    vp_poolmax = atoi(getenv("DSH_POOL"));
+    if (vp_poolmax < 0 || vp_poolmax > 16)
+      vp_poolmax = 16;
   }
   rlenv(m);
   margv = v;
@@ -6288,6 +6085,8 @@ int main(int c, char **v) {
       }
       const char *p = getenv("DSH_POLICY");
       vp_policypath = p && *p ? strdup(p) : "(inherited)";
+      if (!vp_policypath)
+        startnomem(125);
       unsetenv("DSH_POLICY_FD");
     }
   }
@@ -6340,27 +6139,22 @@ int main(int c, char **v) {
     if (a && (!vp_libhas(lp) || (o && v[1][8]))) {
       utilproc = 1;
       Vp *k = vnew(K_APPLET);
-      if (!k) {
-        static const char e[] = "dialectsh: not enough memory\n";
-        ssize_t w = write(2, e, sizeof e - 1);
-        (void)w;
-        _exit(126);
-      }
+      if (!k)
+        startnomem(126);
       k->fn = a->fn;
       k->nocount = 1;
       k->argc = c - o;
       k->argv = calloc(c + 1, sizeof *v);
       for (int i = o; i < c; i++)
-        k->argv[i - o] = strdup(v[i]);
-      if (!o) {
-        free(k->argv[0]);
-        k->argv[0] = strdup(bn);
-      }
+        if (!k->argv || !(k->argv[i - o] = strdup(i || o ? v[i] : bn)))
+          startnomem(126);
       {
         int n = 0;
         while (environ[n])
           n++;
         k->env = k->envx = malloc((n + 1) * sizeof(char *));
+        if (!k->env)
+          startnomem(126);
         memcpy(k->env, environ, (n + 1) * sizeof(char *));
       } // isolated applet: same code, own process
       applyrl(m);
@@ -6411,31 +6205,28 @@ int main(int c, char **v) {
                          (as && (!strcmp(as, "bash") || !strcmp(as, "dialectsh-bash")))))
       precompile();
   } /* bash only: plain sh never loads the bash runtime; a release build has the bytecode, nothing to compile */
-  lua_State *L = m->L = mkstate();
+  lua_State *L = m->L = vp_mkstate();
   if (!L)
-    startnomem();
-  hk_enter(L, &m->pend, &m->mask, hook);
-  {
-    const char *as = getenv("DSH_AS");
-    if (as && *as && strlen(as) < 256 && !strchr(as, '/')) {
-      lua_pushstring(L, as);
-      lua_setglobal(L, "__as");
-    }
-    unsetenv("DSH_AS");
-  } // which frontend, when argv[0] is a name `exec -a` gave
-  lua_pushboolean(L, applok);
-  lua_setglobal(L, "__asked"); // the utility of this process passed the hook where it was started
-  lua_getglobal(L, "__main");
-  lua_createtable(L, c, 0);
-  for (int i = 0; i < c; i++) {
-    lua_pushstring(L, v[i]);
-    lua_rawseti(L, -2, i);
+    startnomem(2);
+  // a process of ours that stands for a strand (a job, a utility or a shell with &, nohup): what its first state holds
+  // is charged as a strand's is. Only the session's first process has a main state without a limit
+  acct_hit = 0;
+  if (atomic_load(&vp_memchild) && !acct_lattach(acct_lof(L), &acct_run, 0)) {
+    char mm[320];
+    fprintf(stderr, "dialectsh: cannot start: %s\n", acct_msg(mm, sizeof mm, acct_hit ? acct_hit : &acct_run));
+    _exit(126);
   }
+  hk_enter(L, &m->pend, &m->mask, vp_hook);
+  lua_pushcfunction(L, startargs);
+  lua_pushlightuserdata(L, &(Start){c, applok, v});
+  if (lua_pcall(L, 1, 2, 0))
+    startnomem(2);
+  unsetenv("DSH_AS");
   int st = 0, sg = 0;
-  if (lua_pcall(L, 1, 1, 0) && !(sg = sigerr(L))) {
+  if (lua_pcall(L, 1, 1, 0) && !(sg = vp_sigerr(L))) {
     const char *em = vp_errtext(L);
     if (strstr(em, "not enough memory") || strstr(em, strerror(ENOMEM)))
-      startnomem();
+      startnomem(2);
     fprintf(stderr, "main: %s\n", em);
     return 125;
   }

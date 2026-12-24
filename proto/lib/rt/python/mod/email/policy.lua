@@ -18,27 +18,29 @@ function M.init(P, G)
       return P.attr(P.get(P.attr(a[1],"header_factory"),a[2]),"max_count")
     end)
     ns.register_defect=P.native_method(function(a)
-      if #a~=3 then P.fail("TypeError") end
+      if #a~=3 then P.bad_call(a, nil, 3, 3) end
       return H.method(P.attr(a[2],"defects"),"append",a[3])
     end)
     ns.handle_defect=P.native_method(function(a)
-      if #a~=3 then P.fail("TypeError") end
+      if #a~=3 then P.bad_call(a, nil, 3, 3) end
       if P.truth(P.attr(a[1],"raise_on_defect")) then P.raise(a[3]) end
       return H.method(a[1],"register_defect",a[2],a[3])
     end)
     local function configure(x,k)
       for _,pair in ipairs(k) do
-        if not H.call(P.builtins.hasattr,x.cls,pair[1]) then P.fail("TypeError") end
+        if not H.call(P.builtins.hasattr,x.cls,pair[1]) then
+          P.fail("TypeError", P.repr(pair[1]).." is an invalid keyword argument for "..x.cls.name)
+        end
       end
       for _,pair in ipairs(k) do P.setattr(x,pair[1],pair[2]) end
     end
     ns.__init__=P.native_method(function(a,k)
-      if #a~=1 then P.fail("TypeError") end
+      if #a~=1 then P.bad_call(a, nil, 1, 1) end
       configure(a[1],k)
       return P.none
     end)
     ns.clone=P.native_method(function(a,k)
-      if #a~=1 then P.fail("TypeError") end
+      if #a~=1 then P.bad_call(a, nil, 1, 1) end
       local x=P.instance(a[1].cls)
       P.update(P.attr(x,"__dict__"),P.attr(a[1],"__dict__"))
       configure(x,k)

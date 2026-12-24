@@ -54,7 +54,7 @@ return function(P)
     local batch = ready
     ready = {}
     for _,obj in ipairs(batch) do
-      local ok,err = pcall(invoke, obj)
+      local ok,err = P.pcall(invoke, obj)
       if not ok then
         if not P.is_exception(err) then error(err, 0) end
         P.unraisable(err, P.special_raw(obj, "__del__"))

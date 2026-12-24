@@ -34,7 +34,7 @@ function M.init(P, G)
     end
     ns.__init__=nativeMethod(function(a,k)
       local o=H.bind(a,k,fields)
-      if o.section==nil or option and o.option==nil then P.fail("TypeError") end
+      if o.section==nil or option and o.option==nil then P.missing_arguments(o,fields,option and 3 or 2) end
       local args={}
       for i=2,#fields do
         local key=fields[i]
@@ -254,12 +254,14 @@ function M.init(P, G)
   end)
   ns.read_file=nativeMethod(function(a,k)
     local o=H.bind(a,k,{"self","f","source"})
-    if o.f==nil then P.fail("TypeError") end
+    if o.f==nil then P.missing_arguments(o, {"f"}, 1) end
     local source=o.source
     if source==nil or source==N then source=H.call(B.getattr,o.f,"name","<???>") end
     local lines={}
     for line in P.iter(o.f) do
-      if type(line)~="string" then P.fail("TypeError") end
+      if type(line)~="string" then
+        P.fail("TypeError", "'"..P.type_name(line).."' object is not a line of text")
+      end
       if #lines>0 and lines[#lines]:sub(-1)~="\n" then table.insert(lines,"\n") end
       table.insert(lines,line)
     end
@@ -268,7 +270,7 @@ function M.init(P, G)
   ns.read=nativeMethod(function(a,k)
     local o=H.bind(a,k,{"self","filenames","encoding"})
     local files,done=o.filenames,{}
-    if files==nil then P.fail("TypeError") end
+    if files==nil then P.missing_arguments(o,{"self","filenames"},2) end
     local os=P.import_module("os",0)
     if type(files)=="string" or P.kind(files)=="bytes" or H.get(files,"__fspath__")~=N then files=P.list({files}) end
     for item in P.iter(files) do
@@ -400,7 +402,10 @@ function M.init(P, G)
     return P.list(result)
   end)
   ns.write=nativeMethod(function(a,k)
-    if #a>3 or #k>1 or #k==1 and (#a>2 or k[1][1]~="space_around_delimiters") then P.fail("TypeError") end
+    if #a>3 or #k>1 or #k==1 and (#a>2 or k[1][1]~="space_around_delimiters") then
+      if #a>3 then P.bad_call(a,nil,2,3) end
+      P.bad_keyword(k[1][1],k[1][1]=="space_around_delimiters")
+    end
     local sep=a[1].delimiters[1]
     if H.enabled(H.optional(a[3],H.options(k).space_around_delimiters)) then sep=" "..sep.." " end
     for sectionName in P.iter(a[1].data) do

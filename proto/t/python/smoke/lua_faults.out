@@ -1,0 +1,22 @@
+56	faults	0	missed
+true	lib/policy.lua:7: attempt to index a nil value (field 'policy')
+true	lib/x.lua:7: attempt to index a nil value (field 'limit exceeded')
+true	attempt to index a nil value (local 'out of memory')
+false	lib/rt/strands.lua:12: cannot create scope: Cannot allocate memory
+false	lib/rt/strands.lua:12: cannot create strand: Resource temporarily unavailable
+false	cannot create strand: out of memory
+false	lib/rt/resolve.lua:271: secret: Permission denied
+false	secret:1: Permission denied
+false	lib/rt/resolve.lua:271: denied: secret
+false	denied by policy: secret
+false	127.0.0.1:80: denied: none
+false	lib/x.lua:1: zstd: Frame requires too much memory for decoding
+false	lib/x.lua:1: pcre: out of memory: the limit is 1 MiB (R.limits.memory in the policy)
+false	lib/x.lua:1: out of memory
+false	lib/x.lua:1: not enough memory
+false	lib/x.lua:1: matching limit exceeded
+false	lib/x.lua:1: os.tmpname makes a name no policy was asked about; use R.opentmp
+false	policy hook failed: p.lua:1: attempt to index a nil value
+false	lib/x.lua:1: policy hook failed: p.lua:1: attempt to index a nil value
+false	attempt to write a readonly database
+false	the database is closed

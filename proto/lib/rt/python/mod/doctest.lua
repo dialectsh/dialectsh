@@ -36,7 +36,7 @@ function M.init(P, G)
     return method(out,"getvalue")
   end
   local function run(test,flags)
-    if not P.isinstance(test,G.DocTest) then P.fail("TypeError") end
+    if not P.isinstance(test,G.DocTest) then P.fail("TypeError", P.must_be("test","a DocTest",test)) end
     flags = P.index(flags)
     local globals = method(test.attrs.globs,"copy")
     local failed,total = 0,0
@@ -44,7 +44,7 @@ function M.init(P, G)
     local function finish()
       if source and flags & G.SKIP==0 and not source:match("#%s*doctest:%s*%+SKIP") then
         total = total+1
-        local ok,result = pcall(example,source,globals)
+        local ok,result = P.pcall(example,source,globals)
         if not ok and not P.is_exception(result) then error(result,0) end
         if not ok and want:match("^Traceback %(most recent call last%):") then
           want = want:match("([^\n]+)\n$") or want
@@ -105,7 +105,7 @@ function M.init(P, G)
     return P.list(tests)
   end
   G.DocTestFinder = H.class("DocTestFinder",{find=P.native_method(function(a)
-    if #a<2 then P.fail("TypeError") end
+    if #a<2 then P.bad_call(a, nil, 2) end
     return find(a[2],type(a[2])=="table" and a[2].attributes or P.current_context().globals)
   end)})
   local function discover(obj,o)
@@ -114,7 +114,7 @@ function M.init(P, G)
     if o.test_finder and o.test_finder~=N then return H.array(method(o.test_finder,"find",obj)) end
     local globals = o.globs
     if globals==nil or globals==N then globals = P.attr(obj,"__dict__") end
-    if P.kind(globals)~="dict" then P.fail("TypeError") end
+    if P.kind(globals)~="dict" then P.fail("TypeError", P.must_be("globs","a dict",globals)) end
     return H.array(find(obj,globals))
   end
   local function suite(tests,o)
@@ -134,19 +134,19 @@ function M.init(P, G)
   end
   G.DocTestSuite = P.native(function(a,k)
     local o = H.options(k)
-    if #a>1 or (#a==1 and o.module~=nil) then P.fail("TypeError") end
+    if #a>1 or (#a==1 and o.module~=nil) then P.bad_keyword("module",true) end
     return suite(discover(H.optional(a[1],o.module),o),o)
   end)
   G.DocFileSuite = P.native(function(a,k)
     local o,tests = H.options(k),{}
     for _,path in ipairs(a) do
-      if type(path)~="string" then P.fail("TypeError") end
+      if type(path)~="string" then P.fail("TypeError", P.must_be("a path","str",path)) end
     end
     local relative = H.enabled(o.module_relative)
     for _,path in ipairs(a) do
       if relative then
         local file = P.lookup(P.current_context().globals,"__file__") or ""
-        if type(file)~="string" then P.fail("ValueError") end
+        if type(file)~="string" then P.fail("ValueError", "Can't resolve paths relative to the module") end
         path = (file:match("^.*/") or "")..path
       end
       local f = call(B.open,path)
@@ -157,7 +157,7 @@ function M.init(P, G)
   end)
   G.testmod = P.native(function(a,k)
     local o,failed,total = H.options(k),0,0
-    if #a>1 or (#a==1 and o.m~=nil) then P.fail("TypeError") end
+    if #a>1 or (#a==1 and o.m~=nil) then P.bad_keyword("m",true) end
     for _,test in ipairs(discover(H.optional(a[1],o.m),o)) do
       local f,t = run(test,H.optional(o.optionflags,0))
       failed,total = failed+f,total+t

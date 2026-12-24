@@ -12,7 +12,7 @@ function M.install(P)
   -- type.__or__ and type.__ror__ build int | str; an operand that is not a type gives NotImplemented.
   for _, name in ipairs({"__or__", "__ror__"}) do
     ns[name] = P.native_method(function(args, kw)
-      if #args ~= 2 or #kw ~= 0 then fail("TypeError") end
+      if #args ~= 2 or #kw ~= 0 then P.bad_call(args, kw, 2, 2) end
       local left, right = args[1], args[2]
       if name == "__ror__" then left, right = right, left end
       -- Generic aliases and typing forms answer through their own __or__/__ror__.
@@ -81,7 +81,10 @@ function M.install(P)
   end
 
   local default_builder = P.native(function(a,k)
-    if kind(a[1]) ~= "native" or not a[1].class_body or type(a[2]) ~= "string" then fail("TypeError") end
+    if kind(a[1]) ~= "native" or not a[1].class_body or type(a[2]) ~= "string" then
+      fail("TypeError",
+        #a < 2 and "__build_class__: not enough arguments" or type(a[2]) ~= "string" and "__build_class__: name is not a string" or "__build_class__: func must be a function")
+    end
     return build(a[1].class_body,a[2],table.move(a,3,#a,1,{}),k)
   end)
   B.__build_class__ = default_builder
@@ -114,7 +117,7 @@ function M.install(P)
     local values, order = {}, {}
     for _, key in ipairs(storage.keys) do
       local raw_key = P.payload(key)
-      if type(raw_key) ~= "string" then fail("TypeError", "attribute name must be string") end
+      if type(raw_key) ~= "string" then fail("TypeError", P.bad_attribute_name(raw_key)) end
       order[#order + 1] = raw_key
       values[raw_key] = P.stored(storage, key)
     end
@@ -134,7 +137,8 @@ function M.install(P)
   local function new_class(meta, name, bases, mapping, kw)
     if kind(meta) ~= "class" or not P.issubclass(meta, Type) then fail("TypeError", "expected metaclass") end
     local raw_name, raw_bases = P.payload(name), P.payload(bases)
-    if type(raw_name) ~= "string" or kind(raw_bases) ~= "tuple" then fail("TypeError", "invalid class arguments") end
+    if type(raw_name) ~= "string" then fail("TypeError", P.must_be("type.__new__() argument 1", "str", name)) end
+    if kind(raw_bases) ~= "tuple" then fail("TypeError", P.must_be("type.__new__() argument 2", "tuple", bases)) end
     local winner = select_meta(meta, raw_bases.data)
     if winner ~= meta then
       local make = P.attr(winner, "__new__")
@@ -163,7 +167,7 @@ function M.install(P)
       if kind(cls) == "class" and cls.meta and cls.meta ~= Type then
         local init = P.special(cls, "__init__")
         if init ~= nil then
-          if P.call(init, {args[1], args[2], args[3]}, kw) ~= N then fail("TypeError", "__init__ must return None") end
+          P.check_init(P.call(init, {args[1], args[2], args[3]}, kw))
         end
       end
       return cls
@@ -172,21 +176,24 @@ function M.install(P)
   end)
   ns.__prepare__ = P.native(function() return P.dict() end)
   ns.__new__ = P.native(function(args, kw)
-    if #args ~= 4 then fail("TypeError") end
+    if #args ~= 4 then P.bad_call(args, nil, 4, 4) end
     return new_class(args[1], args[2], args[3], args[4], kw)
   end)
   ns.__init__ = P.native_method(function(args)
-    if #args ~= 4 and #args ~= 2 then fail("TypeError") end
+    if #args ~= 4 and #args ~= 2 then fail("TypeError", "type.__init__() takes 1 or 3 arguments") end
     return N
   end)
   ns.__call__ = P.native_method(function(args, kw)
-    if kind(args[1]) ~= "class" then fail("TypeError") end
+    if kind(args[1]) ~= "class" then fail("TypeError", P.wrong_receiver("__call__", "type", args[1])) end
     return P.instantiate(args[1], table.move(args, 2, #args, 1, {}), kw)
   end)
 
   local function descriptor(arity, fn)
     return P.native_method(function(args, kw)
-      if #args ~= arity or #kw ~= 0 or kind(args[1]) ~= "class" then fail("TypeError") end
+      if #args ~= arity or #kw ~= 0 or kind(args[1]) ~= "class" then
+        if #args ~= arity or #kw ~= 0 then P.bad_call(args, kw, arity, arity) end
+        fail("TypeError", "descriptor for 'type' objects doesn't apply to a '" .. P.type_name(args[1]) .. "' object")
+      end
       return fn(table.unpack(args))
     end)
   end

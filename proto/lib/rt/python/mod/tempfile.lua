@@ -17,7 +17,7 @@ function M.init(P, G)
   G._text_openflags= P.attr(os,"O_RDWR") | P.attr(os,"O_CREAT") | P.attr(os,"O_EXCL")
   G._bin_openflags=G._text_openflags
   G._infer_return_type=P.native(function(a,k)
-    if #k>0 then P.fail("TypeError") end
+    if #k>0 then P.bad_call(a, k, 0) end
     local kind
     for _,v in ipairs(a) do
       if v~=N then
@@ -91,24 +91,28 @@ function M.init(P, G)
   define("_get_candidate_names",0,0,function() return names end)
   define("mktemp",0,3,function(a)
     local pre,post=stdlib.optional(a[2],"tmp"),stdlib.optional(a[1],"")
-    if type(pre)~="string" or type(post)~="string" then P.fail("TypeError") end
+    if type(pre)~="string" or type(post)~="string" then
+      P.fail("TypeError", "the prefix and the suffix must be strings")
+    end
     local dir=a[3]
     if dir==nil or dir==N then dir=tempdir() end
     local root,b=H.path(dir)
-    if b then P.fail("TypeError") end
+    if b then P.fail("TypeError", "Can't mix bytes and non-bytes in path components") end
     local seq=P.call(G._get_candidate_names,{},{})
     for _=1,G.TMP_MAX do
       local path=paths.join(root,pre..candidate(seq)..post)
       if not stdlib.method(P.attr(os,"path"),"lexists",path) then return path end
     end
-    P.fail("FileExistsError")
+    P.fail("FileExistsError", 17,"No usable temporary filename found")
   end,{suffix=1,prefix=2,dir=3})
   local function create(suffix,prefix,dir,directory)
     local bytes
     local function arg(x,fallback)
       if x==nil or x==N then return fallback end
       local s,b=H.path(x)
-      if bytes~=nil and bytes~=b then P.fail("TypeError") end
+      if bytes~=nil and bytes~=b then
+        P.fail("TypeError", "Can't mix bytes and non-bytes in path components")
+      end
       bytes=b
       return s
     end
@@ -132,7 +136,7 @@ function M.init(P, G)
       h:close()
       if n~=17 then check(path,nil,value,msg,n) end
     end
-    P.fail("FileExistsError")
+    P.fail("FileExistsError", 17,"No usable temporary file name found")
   end
   define("mkstemp",0,4,function(a)
     local path,fd=create(a[1],a[2],a[3])
@@ -145,7 +149,7 @@ function M.init(P, G)
   define("_mkstemp_inner",5,5,function(a)
     if P.index(a[4])~=G._bin_openflags then P.fail("ValueError","unsupported flags") end
     local kind=P.call(G._infer_return_type,{a[1],a[2],a[3]},{})
-    if kind~=a[5] then P.fail("TypeError") end
+    if kind~=a[5] then P.fail("TypeError", "the return type does not fit the arguments") end
     return P.call(G.mkstemp,{a[3],a[2],a[1]},{})
   end)
   define("mkdtemp",0,3,function(a)
@@ -256,7 +260,7 @@ function M.init(P, G)
     end)
     if obj.attrs.mode=="wb+" then obj.attrs.mode="rb+" end
     obj.attrs.fileno=P.native(function()
-      if obj.stream.closed then P.fail("ValueError") end
+      if obj.stream.closed then P.fail("ValueError", "I/O operation on closed file") end
       return obj.stream.fd
     end)
     if named then obj.attrs.delete=delete end

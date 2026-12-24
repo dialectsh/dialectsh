@@ -393,7 +393,12 @@ defv("min/0", function(v) return minmax(v, -1) end)
 defv("max/0", function(v) return minmax(v, 1) end)
 defv("reverse_native/0", function(v)
   local kv = kind(v)
-  if kv == "string" then local cs = {}; for _, c in utf8.codes(v) do table.insert(cs, 1, utf8.char(c)) end; return concat(cs) end
+  if kv == "string" then
+    local cs, n = {}, 0
+    for _, c in utf8.codes(v) do n = n + 1; cs[n] = utf8.char(c) end
+    for i = 1, n // 2 do cs[i], cs[n + 1 - i] = cs[n + 1 - i], cs[i] end
+    return concat(cs)
+  end
   if kv == "null" then return newarr() end
   if kv ~= "array" then err("Cannot reverse " .. tdesc(v)) end
   local r = newarr(); for i = #v, 1, -1 do r[#r + 1] = v[i] end; return r
@@ -505,9 +510,14 @@ local function pair(f) return function(v) local a, b = f(numarg(v)); return newa
 defv("frexp/0", pair(LM.frexp)); defv("modf/0", pair(LM.modf)); defv("lgamma_r/0", pair(LM.lgamma_r))
 defv("infinite/0", function() return huge end)
 defv("nan/0", function() return 0 / 0 end)
-defv("isinfinite/0", function(v) if kind(v) ~= "number" then err(tdesc(v) .. " number required") end local x = num(v); return x == huge or x == -huge end)
-defv("isnan/0", function(v) if kind(v) ~= "number" then err(tdesc(v) .. " number required") end local x = num(v); return x ~= x end)
-defv("isnormal/0", function(v) if kind(v) ~= "number" then err(tdesc(v) .. " number required") end local x = math.abs(num(v)); return x == x and x ~= huge and x >= 2.2250738585072014e-308 end)
+-- (jq 1.8: false for what is not a number)
+local function numtest(name, f) defv(name, function(v) return kind(v) == "number" and f(num(v)) end) end
+numtest("isinfinite/0", function(x) return x == huge or x == -huge end)
+numtest("isnan/0", function(x) return x ~= x end)
+numtest("isnormal/0", function(x)
+  x = math.abs(x)
+  return x ~= huge and x >= 2.2250738585072014e-308
+end)
 defv("now/0", function() local sec, _, us = vp.wall() return sec + us / 1000000 end)
 defv("input_filename/0", function() local f = ctx().filename; if type(f) == "function" then f = f() end return f or NULL end)
 defv("builtins/0", function() local r = newarr(); for key in pairs(M.JQ18) do r[#r + 1] = key end; return r end)

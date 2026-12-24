@@ -34,19 +34,21 @@ function M.init(P, G)
   define("write",2,2,function(a)
     local fd=H.descriptor(a[1],true)
     local data=P.buffer(a[2])
-    if not data then P.fail("TypeError") end
+    if not data then P.fail("TypeError", "a bytes-like object is required, not '"..P.type_name(a[2]).."'") end
     return check(nil,nil,vp.writesome(fd,data))
   end)
   define("read",2,2,function(a)
     local n=P.index(a[2])
-    if n<0 or n>67108864 then P.fail("ValueError") end
+    if n<0 or n>67108864 then P.fail("OSError", 22,"Invalid argument") end
     return P.bytes(check(nil,nil,vp.read(H.descriptor(a[1],true),n)))
   end)
   G.name,G.sep,G.linesep,G.pathsep,G.devnull = "posix","/","\n",":","/dev/null"
   G.defpath="/bin:/usr/bin"
   define("umask",1,1,function(a)
     local mask = P.index(a[1])
-    if mask < -2147483648 or mask > 2147483647 then P.fail("OverflowError") end
+    if mask < -2147483648 or mask > 2147483647 then
+      P.fail("OverflowError", "Python int too "..(mask<0 and "small" or "large").." to convert to C int")
+    end
     return vp.umask(mask)
   end)
   define("getcwdb",0,0,function() return P.bytes(H.cwd()) end)
@@ -131,7 +133,7 @@ function M.init(P, G)
   define("strerror",1,1,function(a) return vp.strerror(P.index(a[1])) end)
   define("urandom",1,1,function(a)
     local left = P.index(a[1])
-    if left < 0 then P.fail("ValueError") end
+    if left < 0 then P.fail("ValueError", "negative argument not allowed") end
     local fd = check(nil,nil,vp.open("/dev/urandom","r"))
     local chunks = {}
     while left > 0 do

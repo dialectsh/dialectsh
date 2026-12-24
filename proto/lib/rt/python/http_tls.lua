@@ -16,7 +16,7 @@ return function(P,G,H,x,req)
   for i,pair in ipairs(req.lines) do h[i]=pair[1]..": "..pair[2] end
   local timeout=P.attr(x,"timeout")
   if timeout==P.none then timeout=nil end
-  if timeout and type(timeout)~="number" then P.fail("TypeError") end
+  if timeout and type(timeout)~="number" then P.fail("TypeError", P.must_be("timeout","a number",timeout)) end
   local r={method=req.method,url=url,headers=h,timeout=timeout,follow=false,compressed=false,body=req.data}
   local keys={"method","url","headers","timeout","follow","compressed","body"}
   local status,lines,final,body,reason=send("send",{k=keys,v=r})

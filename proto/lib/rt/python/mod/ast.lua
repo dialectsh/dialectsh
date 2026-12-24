@@ -10,7 +10,9 @@ function M.init(P, G)
   G.PyCF_ONLY_AST = 0x400
   G.parse = fn({"source", "filename", "mode", "type_comments", "feature_version", "optimize"}, 1,
     function(source, filename, mode, comments, version, optimize)
-      if comments ~= nil and P.truth(comments) or version and version ~= N then P.fail("NotImplementedError") end
+      if comments ~= nil and P.truth(comments) or version and version ~= N then
+        P.fail("NotImplementedError", "type comments and feature_version are not supported")
+      end
       return P.call(B.compile, {source, filename or "<unknown>", mode or "exec", G.PyCF_ONLY_AST, true, optimize or -1}, {})
     end, 3)
 
@@ -56,7 +58,9 @@ function M.init(P, G)
   end)
   G.dump = fn({"node", "annotate_fields", "include_attributes", "indent", "show_empty"}, 1,
     function(node, annotate, attrs, indent, show_empty)
-      if attrs and P.truth(attrs) or indent ~= nil and indent ~= N then P.fail("NotImplementedError") end
+      if attrs and P.truth(attrs) or indent ~= nil and indent ~= N then
+        P.fail("NotImplementedError", "attributes and indentation are not supported")
+      end
       if not isnode(node) then P.fail("TypeError", "expected AST node") end
       local active = {}
       local function render(value)
@@ -85,20 +89,6 @@ function M.init(P, G)
       end
       return render(node)
     end, 3)
-  G.literal_eval = P.native(function(a)
-    local s = a[1]
-    if type(s) == "string" then
-      s = s:match("^%s*(.-)%s*$")
-      if s == "True" then return true end
-      if s == "False" then return false end
-      if s == "None" then return P.none end
-      if s:match("^[+-]?%d[%w_]*$") then
-        local ok,value = pcall(H.call,B.int,s,0)
-        if ok then return value end
-      end
-      if s:match("^[%d_eE.+%-]+$") then return H.call(B.float,s) end
-    end
-    P.fail("ValueError","malformed node or string")
-  end)
+  G.literal_eval = fn({"node_or_string"}, 1, R.need("python/literal_eval")(P, G))
 end
 return M

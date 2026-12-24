@@ -45,13 +45,18 @@ function M.init(P, G, mapping, context)
   local fn=R.need("python/nativeargs")(P)
   G.set_int_max_str_digits=fn({"maxdigits"},1,function(n)
     n=P.index(n)
-    if n>2147483647 or n< -2147483648 then P.fail("OverflowError") end
+    if n>2147483647 or n< -2147483648 then
+      P.fail("OverflowError", "Python int too "..(n<0 and "small" or "large").." to convert to C int")
+    end
     if n~=0 and n<640 then P.fail("ValueError","maxdigits must be 0 or larger than 640") end
     P.ints.digit_limit=n
     return N
   end)
   G.audit=P.native(function(a)
-    if type(a[1])~="string" then P.fail("TypeError") end
+    if type(a[1])~="string" then
+      P.fail("TypeError",
+        a[1]==nil and "audit expected at least 1 argument, got 0" or "expected str for argument 'event', not "..P.type_name(a[1]))
+    end
     return N
   end)
   G.modules, G.argv, G.path = P.modules, P.list(P.argv), P.path
@@ -61,7 +66,10 @@ function M.init(P, G, mapping, context)
   G.platform, G.maxsize = "linux", math.maxinteger
   G.maxunicode=0x10ffff
   G.intern = P.native(function(a)
-    if type(a[1]) ~= "string" then P.fail("TypeError") end
+    if type(a[1]) ~= "string" then
+      P.fail("TypeError",
+        #a==0 and "sys.intern() takes exactly one argument (0 given)" or P.must_be("intern() argument","str",a[1]))
+    end
     return a[1]
   end)
   G.byteorder = string.pack("I2", 1):byte() == 1 and "little" or "big"
@@ -100,7 +108,7 @@ function M.init(P, G, mapping, context)
   G.implementation = implementation
   local function define(name, low, high, fn)
     G[name] = P.native(function(a, kw)
-      if #kw > 0 or #a < low or #a > high then P.fail("TypeError") end
+      if #kw > 0 or #a < low or #a > high then P.bad_call(a,kw,low,high) end
       return fn(a[1])
     end)
   end

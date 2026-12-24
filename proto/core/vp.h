@@ -13,7 +13,7 @@ extern _Thread_local Vp *vp_cur;
 void *vp_malloc(size_t), *vp_calloc(size_t,size_t), *vp_realloc(void*,size_t); void vp_free(void*);
 char *vp_strdup(const char*);
 char *vp_getenv(const char*); char **vp_environ(void);
-FILE *vp_stdin(void),*vp_stdout(void),*vp_stderr(void);
+FILE *vp_stdin(void),*vp_stdout(void),*vp_stderr(void); int vp_stdbuf(FILE*,int);
 FILE *vp_fopen(const char*,const char*); FILE *vp_popen(const char*,const char*);
 int vp_copipe(const char *cmd, FILE **reader, FILE **writer);
 int vp_coclose(FILE *stream), vp_waitid(int id);

@@ -16,7 +16,7 @@ return function(P)
   end
   function P.reduce_attr(value)
     return P.native(function(a,k)
-      if #a+#k~=0 then P.fail("TypeError") end
+      if #a+#k~=0 then P.bad_call(a, k, 0, 0) end
       if P.kind(value)=="bound" then
         local fn=value.fn
         local name=P.attr(fn,"__name__")

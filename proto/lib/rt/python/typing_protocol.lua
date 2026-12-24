@@ -104,15 +104,18 @@ return function(P,G,H)
     return P.call(abc.namespace.__call__,a,k)
   end)
   G.is_protocol=P.native(function(a,k)
-    if #a~=1 or #k>0 then P.fail("TypeError") end
+    if #a~=1 or #k>0 then P.bad_call(a, k, 1, 1) end
     return protocol(a[1])
   end)
   G._get_protocol_attrs=P.native(function(a,k)
-    if #a~=1 or #k>0 or P.kind(a[1])~="class" then P.fail("TypeError") end
+    if #a~=1 or #k>0 or P.kind(a[1])~="class" then
+      if #a~=1 or #k>0 then P.bad_call(a,k,1,1) end
+      P.fail("TypeError",P.must_be("argument","a type",a[1]))
+    end
     return members(a[1])
   end)
   G.get_protocol_members=P.native(function(a,k)
-    if #a~=1 or #k>0 then P.fail("TypeError") end
+    if #a~=1 or #k>0 then P.bad_call(a, k, 1, 1) end
     local cls=a[1]
     if not protocol(cls) then P.fail("TypeError",P.repr(cls).." is not a Protocol") end
     return H.call(B.frozenset,cls.namespace.__protocol_attrs__)

@@ -3,6 +3,12 @@
 -- widths count bytes. Binary %s uses %b and never encodes arbitrary text.
 local M = {}
 local bases = {o=8, x=16, X=16, d=10, i=10, u=10}
+local place = 0 -- of the conversion character being looked at, for messages
+
+local function unsupported(code)
+  return "unsupported format character '" .. (code:byte() < 32 and "?" or code) .. "' (0x"
+    .. string.format("%x", utf8.codepoint(code, 1, 1, true)) .. ") at index " .. place
+end
 
 function M.install(P)
   local kind, fail, I = P.kind, P.fail, P.ints
@@ -28,7 +34,7 @@ function M.install(P)
       fail("TypeError", "%b requires a bytes-like object, or an object that implements __bytes__, not '" ..
         P.typeof(value).name .. "'")
     end
-    fail("ValueError", "unsupported format character")
+    fail("ValueError", unsupported(code))
   end
 
   local function numeric(code, value, precision, alternate)
@@ -36,9 +42,16 @@ function M.install(P)
     if base then
       local number
       if base == 10 then
-        if P.is_memoryview(value) or P.byte_kind(kind(P.payload(value))) or type(P.payload(value)) == "string" then fail("TypeError") end
+        if type(value) ~= "number" and type(value) ~= "boolean" and not P.special_raw(value, "__int__")
+            and not P.special_raw(value, "__index__") and not I.isint(P.payload(value)) then
+          fail("TypeError", "%" .. code .. " format: a real number is required, not " .. P.type_name(value))
+        end
         number = P.call(P.builtins.int, {value}, {})
       else
+        if math.type(value) ~= "integer" and not I.isint(P.payload(value)) and type(value) ~= "boolean"
+            and not P.special_raw(value, "__index__") then
+          fail("TypeError", "%" .. code .. " format: an integer is required, not " .. P.type_name(value))
+        end
         number = P.wide_index(value)
       end
       local body = I.digits(number, base, code == "X")
@@ -48,7 +61,7 @@ function M.install(P)
     end
     if kind(P.payload(value)) ~= "number" and type(value) ~= "boolean"
         and not P.special_raw(value, "__float__") and not P.special_raw(value, "__index__") then
-      fail("TypeError", "float argument required, not " .. P.typeof(value).name)
+      fail("TypeError", "must be real number, not " .. P.type_name(value))
     end
     local spec = (alternate and "#" or "") .. (precision and "." .. precision or "") .. code
     local body = P.format(P.call(P.builtins.float, {value}, {}), -1, spec)
@@ -59,6 +72,9 @@ function M.install(P)
   local function character(value)
     local raw = P.payload(value)
     if type(raw) == "string" and P.length(raw) == 1 then return raw end
+    if not I.isint(raw) and type(raw) ~= "boolean" and not P.special_raw(value, "__index__") then
+      fail("TypeError", "%c requires int or char")
+    end
     local n = P.clip_index(P.wide_index(value))
     if n < 0 or n > 0x10ffff then fail("OverflowError", "%c arg not in range(0x110000)") end
     return utf8.char(n)
@@ -69,7 +85,7 @@ function M.install(P)
     if code == "s" then return P.show(value) end
     if code == "r" then return P.repr(value) end
     if code == "a" then return P.format(value, string.byte("a"), "") end
-    fail("ValueError", "unsupported format character")
+    fail("ValueError", unsupported(code))
   end
 
   local function convert(code, value, flags, width, precision, binary)
@@ -112,7 +128,7 @@ function M.install(P)
       local n
       if raw:sub(pos, pos) == "*" then
         n = P.integer(take())
-        if type(n) == "table" then fail("OverflowError") end
+        if type(n) == "table" then fail("OverflowError", "Python int too large to convert to C ssize_t") end
         pos = pos + 1
         if n < -0x7fffffff or n > 0x7fffffff then fail("MemoryError") end
       else
@@ -155,6 +171,12 @@ function M.install(P)
         if raw:sub(pos, pos):match("[hlL]") then pos = pos + 1 end
         local code = raw:sub(pos, pos)
         if code == "" then fail("ValueError", "incomplete format") end
+        if not code:match("[%a%%]") then
+          if not binary then code = raw:sub(pos, (utf8.offset(raw, 2, pos) or pos + 1) - 1) end
+        end
+        if not code:match("^[diouxXeEfFgGcrsab%%]$") then
+          place = binary and pos - 1 or P.length(raw:sub(1, pos - 1))
+        end
         if value == nil then value = take() end
         out[#out + 1] = convert(code, value, flags, width, precision, binary)
         pos = pos + 1

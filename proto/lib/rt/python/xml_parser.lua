@@ -5,7 +5,7 @@ return function(P,G,H)
   local ns={version="Expat 2.5.0 (Lua subset)"}
   G.XMLParser=H.class("XMLParser",ns)
   ns.__init__=P.native_method(function(a,k)
-    if #a~=1 then P.fail("TypeError") end
+    if #a~=1 then P.bad_call(a, nil, 1, 1) end
     local opts=H.bind({},k,{"target","encoding"})
     local obj=a[1]
     local expat=P.import_module("pyexpat",0)

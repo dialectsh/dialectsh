@@ -30,7 +30,9 @@ function M.init(P, G)
     local name = P.show(H.method(path(dir),"absolute"))
     local paths = search()
     local reset = known == nil or known == P.none
-    if not reset and P.kind(known) ~= "set" then P.fail("TypeError") end
+    if not reset and P.kind(known) ~= "set" then
+      P.fail("TypeError", P.must_be("known_paths","a set or None",known))
+    end
     local function present(entry)
       if reset then return vp.stat(entry) and H.method(paths,"count",entry) > 0 end
       return P.set_contains(known,entry)

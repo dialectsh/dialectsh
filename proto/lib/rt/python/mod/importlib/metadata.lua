@@ -50,7 +50,7 @@ function M.init(P, G)
     return obj
   end
   local function lookup(obj,key,default,all)
-    if type(key) ~= "string" then P.fail("TypeError") end
+    if type(key) ~= "string" then P.fail("TypeError", P.must_be("the name of a header","str",key)) end
     local values = obj.fields[key:lower()]
     if values then return all and P.list({table.unpack(values)}) or values[1] end
     return H.optional(default,N)
@@ -65,7 +65,9 @@ function M.init(P, G)
   headers.__contains__ = nativeMethod(function(a) return lookup(a[1],a[2]) ~= N end)
   headers.keys = nativeMethod(function(a) return P.list({table.unpack(a[1].keys)}) end)
   local function point(name,value,group,owner)
-    if type(name) ~= "string" or type(value) ~= "string" or type(group) ~= "string" then P.fail("TypeError") end
+    if type(name) ~= "string" or type(value) ~= "string" or type(group) ~= "string" then
+      P.fail("TypeError", "the name, value and group of an entry point must be strings")
+    end
     local obj = P.instance(G.EntryPoint)
     obj.name,obj.value,obj.group,obj.dist = name,value,group,owner or N
     obj.module = value:match("^%s*([%w_.]+)") or ""
@@ -109,7 +111,7 @@ function M.init(P, G)
     return sequence(result)
   end
   eps.select = nativeMethod(function(a,k)
-    if #a ~= 1 then P.fail("TypeError") end
+    if #a ~= 1 then P.bad_call(a, nil, 1, 1) end
     return selected(a[1].storage.data,k)
   end)
   eps.__getitem__ = nativeMethod(function(a)
@@ -145,7 +147,9 @@ function M.init(P, G)
   for _,key in ipairs({"name","version","metadata"}) do field(dist,key) end
   dist.read_text = nativeMethod(function(a,k)
     local obj,file = bindArgs(a,k,{"self","filename"},2)
-    if type(file) ~= "string" or file:find("%z") then P.fail("TypeError") end
+    if type(file) ~= "string" or file:find("%z") then
+      P.fail("TypeError", type(file) ~= "string" and P.must_be("filename","str",file) or "embedded null character")
+    end
     return read(obj.dir,file)
   end)
   dist.locate_file = nativeMethod(function(a,k)
@@ -177,7 +181,7 @@ function M.init(P, G)
     return result
   end
   local function distribution(name)
-    if type(name) ~= "string" then P.fail("TypeError") end
+    if type(name) ~= "string" then P.fail("TypeError", P.must_be("the name of a distribution","str",name)) end
     if name == "" then P.fail("ValueError","A distribution name is required.") end
     local obj = discover(search(),normalized(name))[1]
     if not obj then
@@ -193,11 +197,11 @@ function M.init(P, G)
   G.requires = fn({"distribution_name"},1,function(name) return P.attr(distribution(name),"requires") end)
   G.distributions = fn({"path","name"},0,function(paths,name)
     if name == N then name = nil end
-    if name ~= nil and type(name) ~= "string" then P.fail("TypeError") end
+    if name ~= nil and type(name) ~= "string" then P.fail("TypeError", P.must_be("name","str",name)) end
     return P.iter_object(P.list(discover(H.optional(paths,search()),name and normalized(name))))
   end,0)
   G.entry_points = P.native(function(a,k)
-    if #a ~= 0 then P.fail("TypeError") end
+    if #a ~= 0 then P.bad_call(a, nil, 0, 0) end
     local values,seen = {},{}
     for _,obj in ipairs(discover(search())) do
       local key = normalized(obj.name)

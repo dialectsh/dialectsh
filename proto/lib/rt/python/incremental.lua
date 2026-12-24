@@ -136,7 +136,9 @@ return function(P,G)
       [hook]=method(abstract),
       [mode]=method(function(a,k)
         local self,input=a[1],a[2] or H.options(k).input
-        if enc and type(input)~="string" then P.fail("TypeError") end
+        if enc and type(input)~="string" then
+          P.fail("TypeError", P.must_be("encode() argument 1","str",input))
+        end
         local t=self.attrs
         local raw=enc and t.buffer..input or P.buffer(t.buffer)..P.buffer(input)
         local final=a[3] or H.options(k).final or false
@@ -174,7 +176,7 @@ return function(P,G)
         local codec=name
         if self.flag==0 and initial(name)>0 then codec=name=="utf-8-sig" and "utf-8" or name.."-le" end
         local input=a[2] or H.options(k).input
-        if type(input)~="string" then P.fail("TypeError") end
+        if type(input)~="string" then P.fail("TypeError", P.must_be("encode() argument 1","str",input)) end
         if name=="iso2022_jp" then
           local final=P.truth(a[3] or H.options(k).final or false)
           local raw,state=R.need("python/cjk").encode(P,name,input,self.attrs.errors,final,self.flag)

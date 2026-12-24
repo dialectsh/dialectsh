@@ -7,7 +7,7 @@ function M.init(P,G)
   local getter = {__module__="collections"}
   G._tuplegetter = P.class("_tuplegetter",{},getter)
   G._tuplegetter.constructor = P.native(function(a,k)
-    if #a ~= 2 or #k > 0 then P.fail("TypeError") end
+    if #a ~= 2 or #k > 0 then P.bad_call(a, k, 2, 2) end
     local obj = P.instance(G._tuplegetter)
     obj.field_index,obj.doc = P.index(a[1]),a[2]
     return obj
@@ -16,13 +16,16 @@ function M.init(P,G)
     P.native(function(a) return a[1].doc end),
     P.native(function(a) a[1].doc = a[2]; return N end))
   getter.__get__ = m(function(a,k)
-    if #a < 2 or #a > 3 or #k > 0 then P.fail("TypeError") end
+    if #a < 2 or #a > 3 or #k > 0 then P.bad_call(a, k, 2, 3) end
     if a[2] == N then
       if a[3] == nil or a[3] == N then P.fail("TypeError","__get__(None, None) is invalid") end
       return a[1]
     end
     local value,index = P.payload(a[2]),a[1].field_index
-    if P.kind(value) ~= "tuple" then P.fail("TypeError") end
+    if P.kind(value) ~= "tuple" then
+      P.fail("TypeError",
+        "descriptor for index '" .. index .. "' for tuple subclasses doesn't apply to '" .. P.type_name(value) .. "' object")
+    end
     if index < 0 or index >= value.n then P.fail("IndexError","tuple index out of range") end
     return value.data[index+1]
   end)
@@ -34,14 +37,23 @@ function M.init(P,G)
   getter.__reduce__ = m(function(a)
     return P.tuple({G._tuplegetter,P.tuple({a[1].field_index,P.attr(a[1],"__doc__")})})
   end)
+  local function bad_field(name,twice)
+    local shown=P.repr(name)
+    if not H.method(name,"isidentifier") then return "Type names and field names must be valid identifiers: "..shown end
+    if name:sub(1,1)=="_" then return "Field names cannot start with an underscore: "..shown end
+    if twice then return "Encountered duplicate field name: "..shown end
+    return "Type names and field names cannot be a keyword: "..shown
+  end
   local bind=R.need("python/testargs")(P)
   function P.create_namedtuple(a,kw,bases)
     local opts=bind(a,kw,"typename field_names rename defaults module",2,2)
     local name,fields=opts.typename,opts.field_names
     local keyword=P.attr(P.import_module("keyword",0),"iskeyword")
-    if type(name)~="string" then P.fail("TypeError") end
+    if type(name)~="string" then
+      P.fail("ValueError", "Type names and field names must be valid identifiers: " .. P.repr(P.show(name)))
+    end
     if not H.method(name,"isidentifier") or H.call(keyword,name) then
-      P.fail("ValueError","Invalid type name: "..P.repr(name))
+      P.fail("ValueError",bad_field(name))
     end
     local rename=opts.rename~=nil and P.truth(opts.rename)
     if type(fields) == "string" then fields = H.method((fields:gsub(","," ")),"split") end
@@ -54,9 +66,11 @@ function M.init(P,G)
     end
     ns.__module__=module
     for i,k in ipairs(fields) do
-      if type(k) ~= "string" then P.fail("TypeError") end
+      if type(k) ~= "string" then
+        P.fail("ValueError", "Type names and field names must be valid identifiers: " .. P.repr(P.show(k)))
+      end
       if indices[k] or k:sub(1,1) == "_" or not H.method(k,"isidentifier") or H.call(keyword,k) then
-        if not rename then P.fail("ValueError","Invalid field name: "..k) end
+        if not rename then P.fail("ValueError",bad_field(k,indices[k])) end
         k = "_"..(i-1)
         fields[i] = k
       end
@@ -65,7 +79,7 @@ function M.init(P,G)
     end
     if opts.defaults~=nil and opts.defaults ~= N then
       local values = H.array(opts.defaults)
-      if #values > #fields then P.fail("TypeError") end
+      if #values > #fields then P.fail("TypeError", "Got more default values than field names") end
       for i,v in ipairs(values) do P.set(defaults,fields[#fields-#values+i],v) end
     end
     ns.__slots__=P.tuple({})
@@ -73,8 +87,10 @@ function M.init(P,G)
     ns._fields,ns._field_defaults = P.tuple(fields),defaults
     ns.__match_args__ = ns._fields
     local function make(owner,data)
-      if P.kind(owner)~="class" or not P.issubclass(owner,B.tuple) then P.fail("TypeError") end
-      if #data ~= #fields then P.fail("TypeError") end
+      if P.kind(owner)~="class" or not P.issubclass(owner,B.tuple) then
+        P.fail("TypeError", P.bad_allocation("tuple", owner))
+      end
+      if #data ~= #fields then P.fail("TypeError", "Expected " .. #fields .. " arguments, got " .. #data) end
       local obj = P.instance(owner)
       obj.storage = P.tuple(data)
       return obj
@@ -97,7 +113,7 @@ function M.init(P,G)
     P.record_body(new,global_env,context,{})
     ns.__new__=new
     ns.__getnewargs__ = m(function(args,keys)
-      if #args~=1 or #keys>0 then P.fail("TypeError") end
+      if #args~=1 or #keys>0 then P.bad_call(args, keys, 1, 1) end
       return args[1].storage
     end)
     ns._make = H.call(B.classmethod,P.native(function(args) return make(args[1],H.array(args[2])) end))
@@ -191,13 +207,18 @@ function M.init(P,G)
   end
   ns.__iter__ = m(function(a) return deque_iterator(a[1],false) end)
   ns.__reversed__ = m(function(a) return deque_iterator(a[1],true) end)
-  ns.__getitem__ = m(function(a) return P.get(a[1].items,P.index(a[2])) end)
+  local function place(a)
+    local size,i = a[1].items.n,P.index(a[2])
+    if i < -size or i >= size then P.fail("IndexError","deque index out of range") end
+    return i
+  end
+  ns.__getitem__ = m(function(a) return P.get(a[1].items,place(a)) end)
   ns.__setitem__ = m(function(a)
-    P.set(a[1].items,P.index(a[2]),a[3])
+    P.set(a[1].items,place(a),a[3])
     return N
   end)
   ns.__delitem__ = m(function(a)
-    P.delete(a[1].items,P.index(a[2]))
+    P.delete(a[1].items,place(a))
     changed(a[1])
     return N
   end)
@@ -205,7 +226,13 @@ function M.init(P,G)
     ns[key] = m(function(a)
       if key == "insert" and a[1].limit == a[1].items.n then P.fail("IndexError","deque already at its maximum size") end
       local size = a[1].items.n
-      local value = H.method(a[1].items,key,table.unpack(a,2))
+      local ok,value = pcall(H.method,a[1].items,key,table.unpack(a,2))
+      if not ok then
+        if (key == "index" or key == "remove") and P.is_exception(value) and P.matches(value,B.ValueError) then
+          P.fail("ValueError",P.repr(a[2]).." is not in deque")
+        end
+        error(value,0)
+      end
       if size ~= a[1].items.n then changed(a[1]) end
       return value
     end)

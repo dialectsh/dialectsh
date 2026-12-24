@@ -17,11 +17,6 @@ local function oset(o, key, val)
   if o.v[key] == nil then o.k[#o.k + 1] = key end
   o.v[key] = val
 end
-local function odel(o, key)
-  if o.v[key] == nil then return end
-  o.v[key] = nil
-  for i, k in ipairs(o.k) do if k == key then table.remove(o.k, i) break end end
-end
 local function ocopy(o)
   local n = newobj()
   for i, k in ipairs(o.k) do n.k[i] = k; n.v[k] = o.v[k] end
@@ -195,6 +190,6 @@ local function numstr(v)
 end
 J.acopy, J.ARR, J.concat, J.err, J.floor, J.fmt, J.fmt_double = acopy, ARR, concat, err, floor, fmt, fmt_double
 J.huge, J.kind, J.LNUM, J.make_number, J.newarr, J.newobj = huge, kind, LNUM, make_number, newarr, newobj
-J.NULL, J.num, J.numstr, J.OBJ, J.ocopy, J.odel, J.oset = NULL, num, numstr, OBJ, ocopy, odel, oset
+J.NULL, J.num, J.numstr, J.OBJ, J.ocopy, J.oset = NULL, num, numstr, OBJ, ocopy, oset
 J.truthy, J.unpack, J.unsupported = truthy, unpack, unsupported
 return J

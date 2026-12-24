@@ -13,7 +13,9 @@ return function(P,G,H)
       local raw=opts.raw
       local size=P.index(H.optional(opts.buffer_size,G.DEFAULT_BUFFER_SIZE))
       if size<=0 then P.fail("ValueError","buffer size must be strictly positive") end
-      if type(raw)~="table" or not raw.stream or not raw.stream.binary then P.fail("TypeError") end
+      if type(raw)~="table" or not raw.stream or not raw.stream.binary then
+        P.fail("AttributeError", "'"..P.type_name(raw).."' object has no attribute 'readable'")
+      end
       local source=raw.stream
       if source.closed then P.fail("ValueError","I/O operation on closed file") end
       if random and not source.seek then unsupported("File or stream is not seekable.") end

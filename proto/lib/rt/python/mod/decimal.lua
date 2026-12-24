@@ -43,7 +43,7 @@ function M.init(P, G)
     return make(I.negative(n) and -1 or 1,str(n))
   end
   local function zeros(n)
-    check(n<=10000000,"OverflowError")
+    check(n<=10000000,"OverflowError","the number has too many digits")
     return ("0"):rep(math.max(0,n))
   end
   local function inf(s) return make(s,"0",0,"F") end
@@ -87,28 +87,31 @@ function M.init(P, G)
     if e<G.MIN_ETINY or e+#d-1>G.MAX_EMAX then return invalid(c) end
     return make(s,d,e)
   end
-  local function component(v)
-    check(I.isint(P.payload(v)) or type(v)=="boolean","ValueError")
+  local function component(v,message)
+    check(I.isint(P.payload(v)) or type(v)=="boolean","ValueError",message)
     return P.wide_index(v)
   end
   local function tuple(c,v)
     local a=H.array(v)
-    check(#a==3,"ValueError")
-    local s,e=component(a[1]),a[3]
-    check(s==0 or s==1,"ValueError")
+    check(#a==3,"ValueError","argument must be a sequence of length 3")
+    local bad_sign="sign must be an integer with the value 0 or 1"
+    local s,e=component(a[1],bad_sign),a[3]
+    check(s==0 or s==1,"ValueError",bad_sign)
     s=1-2*s
     local kind=P.kind(P.payload(a[2]))
-    check(kind=="tuple" or kind=="list","ValueError")
+    local bad_digits="coefficient must be a tuple of digits"
+    check(kind=="tuple" or kind=="list","ValueError",bad_digits)
     if e=="F" then return inf(s) end
     local d=H.array(a[2])
     for i,n in ipairs(d) do
-      n=component(n)
-      check(math.type(n)=="integer" and n>=0 and n<=9,"ValueError")
+      n=component(n,bad_digits)
+      check(math.type(n)=="integer" and n>=0 and n<=9,"ValueError",bad_digits)
       d[i]=n
     end
     d=table.concat(d)
     if e=="n" or e=="N" then return make(s,trim(d),0,e) end
-    e=component(e)
+    e=component(e,type(e)=="string" and "string argument in the third position must be 'F', 'n' or 'N'"
+      or "exponent must be an integer")
     if type(e)=="table" then return invalid(c) end
     if e<G.MIN_ETINY or e>G.MAX_EMAX then return invalid(c) end
     return make(s,digits(d),e)
@@ -128,7 +131,7 @@ function M.init(P, G)
     end
     if type(x)=="string" then return parse(c,x) end
     if P.kind(x)=="tuple" or P.kind(x)=="list" then return tuple(c,x) end
-    P.fail("TypeError","conversion to Decimal is not supported")
+    P.fail("TypeError","conversion from "..P.type_name(x).." to Decimal is not supported")
   end
   local function construct(cls,a,k)
     local x,c=D.bind(a,k,{"value","context"})
@@ -140,7 +143,7 @@ function M.init(P, G)
   end
   C.constructor=P.native(function(a,k) return construct(C,a,k) end)
   ns.__new__=P.native(function(a,k)
-    check(P.kind(a[1])=="class" and P.issubclass(a[1],C))
+    check(P.kind(a[1])=="class" and P.issubclass(a[1],C),"TypeError",P.bad_allocation("decimal.Decimal",a[1]))
     return construct(a[1],{table.unpack(a,2)},k)
   end)
   ns.__init__=nativeMethod(function() return P.none end)
@@ -151,9 +154,9 @@ function M.init(P, G)
   end)
   ns.__deepcopy__=ns.__copy__
   ns.from_float=H.call(B.classmethod,P.native(function(a,k)
-    check(#a==2 and #k==0)
+    if #a~=2 or #k>0 then P.bad_call(a, k, 2, 2) end
     local v=P.payload(a[2])
-    check(math.type(v) or I.isint(v) or type(v)=="boolean")
+    check(math.type(v) or I.isint(v) or type(v)=="boolean","TypeError","argument must be int or float")
     local value=convert(D.context(),v,true)
     if a[1]==C then return value end
     return H.call(a[1],value)
@@ -236,7 +239,7 @@ function M.init(P, G)
     if adj(y)>c.Emax then
       signal(c,{"Overflow","Inexact","Rounded"})
       if mode=="ROUND_DOWN" or mode=="ROUND_05UP" or mode=="ROUND_FLOOR" and s>0 or mode=="ROUND_CEILING" and s<0 then
-        check(p<=10000000,"OverflowError")
+        check(p<=10000000,"OverflowError","the precision is too large")
         return make(s,("9"):rep(p),top)
       end
       return inf(s)

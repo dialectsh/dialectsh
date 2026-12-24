@@ -26,7 +26,9 @@ function M.init(P, G)
   end)
   ms.__setstate__=nativeMethod(function(a,k)
     local o=bind(a,k,"self state",2)
-    if not P.isinstance(o.self,G.Morsel) then P.fail("TypeError") end
+    if not P.isinstance(o.self,G.Morsel) then
+      P.fail("TypeError", P.wrong_receiver("__setstate__","Morsel",o.self))
+    end
     local key,value,code=P.get(o.state,"key"),P.get(o.state,"value"),P.get(o.state,"coded_value")
     local t=o.self.attrs
     t.key,t.value,t.coded_value=key,value,code

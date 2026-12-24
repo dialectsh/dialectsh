@@ -119,7 +119,9 @@ function M.install(P,G,H,default,join)
     local old
     if own then old=P.get(attrs,key) else old=call(B.getattr,target,key,default) end
     if old==default and not p.create then P.fail("AttributeError",key) end
-    if old==default and (p.spec~=nil or p.autospec~=nil) then P.fail("TypeError") end
+    if old==default and (p.spec~=nil or p.autospec~=nil) then
+      P.fail("TypeError", "Can't use 'spec' with create=True")
+    end
     local replacement=makeReplacement(p,old)
     P.setattr(target,key,replacement)
     p.undo=function()
@@ -227,20 +229,29 @@ function M.install(P,G,H,default,join)
     local p=P.instance(Patch)
     p.target,p.key=o.target,o.attribute
     if not object then
-      if type(o.target)~="string" then P.fail("TypeError") end
+      if type(o.target)~="string" then
+        P.fail("TypeError", "Need a valid target to patch. You supplied: "..P.repr(o.target))
+      end
       p.target,p.key=o.target:match("^(.+)%.([^.]+)$")
       p.lookup=true
     end
-    if type(p.key)~="string" or object and type(p.target)=="string" then P.fail("TypeError") end
+    if type(p.key)~="string" or object and type(p.target)=="string" then
+      P.fail("TypeError",
+        object and type(p.target)=="string" and P.repr(p.target).." must be the actual object to be patched, not a str" or "Need a valid target to patch. You supplied: "..P.repr(object and p.key or o.target))
+    end
     p.create=o.create~=nil and P.truth(o.create)
     local function present(value) return value~=nil and value~=N and value~=false end
     if present(o.autospec) then
-      if present(o.spec) or present(o.spec_set) and o.spec_set~=true then P.fail("TypeError") end
+      if present(o.spec) or present(o.spec_set) and o.spec_set~=true then
+        P.fail("TypeError", "Can't specify spec and autospec")
+      end
       p.autospec,p.strict=o.autospec,o.spec_set==true
     end
     if present(o.spec) then p.spec=o.spec end
     if not p.autospec and present(o.spec_set) then
-      if p.spec~=nil and o.spec_set~=true then P.fail("TypeError") end
+      if p.spec~=nil and o.spec_set~=true then
+        P.fail("TypeError", "Can't provide explicit spec_set *and* spec or autospec")
+      end
       p.strict=true
       p.spec=H.optional(p.spec,o.spec_set)
     end
@@ -248,10 +259,18 @@ function M.install(P,G,H,default,join)
     p.new=H.optional(o.new,default)
     p.factory=H.optional(o.new_callable,N)
     if p.new~=default and p.factory~=N then P.fail("ValueError","Cannot use 'new' and 'new_callable' together") end
-    if p.new~=default and #extras>0 then P.fail("TypeError") end
-    if p.autospec~=nil and p.new~=default then P.fail("TypeError") end
-    if p.autospec~=nil and p.factory~=N then P.fail("ValueError") end
-    if p.factory~=N and not call(B.callable,p.factory) then P.fail("TypeError") end
+    if p.new~=default and #extras>0 then
+      P.fail("TypeError", "Can't pass kwargs to a mock we aren't creating")
+    end
+    if p.autospec~=nil and p.new~=default then
+      P.fail("TypeError", "autospec creates the mock for you. Can't specify autospec and new.")
+    end
+    if p.autospec~=nil and p.factory~=N then
+      P.fail("ValueError", "Cannot use 'autospec' and 'new_callable' together")
+    end
+    if p.factory~=N and not call(B.callable,p.factory) then
+      P.fail("TypeError", "'"..P.type_name(p.factory).."' object is not callable")
+    end
     p.kw=extras
     return p
   end

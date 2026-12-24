@@ -13,6 +13,11 @@ local function isint(x)
   return math.type(x) == "integer" or (type(x) == "table" and x.tag == "number")
 end
 
+function M.over_limit(limit, digits)
+  return "Exceeds the limit (" .. limit .. " digits) for integer string conversion"
+    .. (digits and ": value has " .. digits .. " digits" or "") .. "; use sys.set_int_max_str_digits() to increase the limit"
+end
+
 -- Below this point operands are already checked by the caller.
 local function negative(x)
   if type(x) == "table" then return x.negative end
@@ -258,6 +263,7 @@ function M.new(P)
   end
 
   function I.mod(a, b)
+    if b == 0 then fail("ZeroDivisionError", "integer modulo by zero") end
     local _, r = I.divmod(a, b)
     return r
   end
@@ -466,7 +472,7 @@ function M.new(P)
       end
       if packed ~= 0 then d[#d + 1] = packed end
     else
-      if I.digit_limit>0 and #text>I.digit_limit then fail("ValueError", "exceeds the limit of "..I.digit_limit.." digits") end
+      if I.digit_limit>0 and #text>I.digit_limit then fail("ValueError", M.over_limit(I.digit_limit, #text)) end
       local factor, chunk = 1, 0
       for i = 1, #text do
         chunk = chunk * base + digit(text, i, base, invalid)
@@ -490,7 +496,7 @@ function M.new(P)
     local parts = {}
     if base == 10 then
       if I.digit_limit>0 and bits(d)>math.ceil(I.digit_limit*math.log(10,2)) then
-        fail("ValueError", "exceeds the limit of "..I.digit_limit.." digits")
+        fail("ValueError", M.over_limit(I.digit_limit))
       end
       while #d > 0 do
         local q, r = short_div(d, 1000000000)
@@ -502,7 +508,7 @@ function M.new(P)
         parts[i], parts[j] = parts[j], parts[i]
       end
       local text = table.concat(parts)
-      if I.digit_limit>0 and #text>I.digit_limit then fail("ValueError", "exceeds the limit of "..I.digit_limit.." digits") end
+      if I.digit_limit>0 and #text>I.digit_limit then fail("ValueError", M.over_limit(I.digit_limit, #text)) end
       return text
     end
     local width = widths[base]

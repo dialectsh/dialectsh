@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: MIT
 -- Handle exceptions, cleanup and generator suspension for compiled Python code.
 local F = R.need("python/codeflags")
+local faults = R.need("python/lua_faults")
 local M = {}
 
 function M.install(P)
@@ -35,15 +36,33 @@ function M.install(P)
     return ok, result
   end
 
-  -- Lua raises these as strings where its stacks or memory run out (deep repr,
-  -- nested generators). A Python handler sees RecursionError or MemoryError.
-  local function lua_limit(err)
+  -- Lua raises these as strings where its stacks or memory run out (deep repr, nested generators), and where the
+  -- library itself is at fault: a native function that did not expect its input. A Python handler sees
+  -- RecursionError, MemoryError or SystemError, CPython's class for an internal error.
+  -- Everything else stays out of Python's reach: signals, exits and cancellation are tables; a limit, a refusal or a
+  -- failure of the system is a string that Lua itself does not write.
+  local function host_error(err)
     if type(err) ~= "string" then return err end
-    local cls = err:find("stack overflow$") and "RecursionError" or err == "not enough memory" and "MemoryError"
+    local cls, text
+    local body = faults.body(err)
+    if body == "stack overflow" or body == "C stack overflow" then
+      cls, text = "RecursionError", "maximum recursion depth exceeded"
+    elseif err == "not enough memory" then
+      cls = "MemoryError"
+    elseif faults.is(body) then
+      cls, text = "SystemError", "internal error: " .. err:gsub("^[^:\n]*/lib/", "")
+    end
     if not cls then return err end
-    local _, obj = pcall(fail, cls, cls == "RecursionError" and "maximum recursion depth exceeded" or nil)
+    local _, obj = pcall(fail, cls, text)
     return obj
   end
+
+  -- pcall for native code that hands every Python exception on (a test runner, a thread, a task)
+  local function settle(ok, ...)
+    if ok then return true, ... end
+    return false, host_error((...))
+  end
+  function P.pcall(body, ...) return settle(pcall(body, ...)) end
 
   local function dispatch_handlers(caught, handlers, starred)
     if starred then
@@ -64,7 +83,7 @@ function M.install(P)
   -- loop exit. A pending host error takes priority over cleanup results.
   function P.protect(body, handlers, otherwise, cleanup, starred)
     local ok, result = pcall(body)
-    if not ok then result = lua_limit(result) end
+    if not ok then result = host_error(result) end
     if ok then
       if result == nil and otherwise then ok, result = pcall(otherwise) end
     elseif python_error(result) and handlers then
@@ -90,7 +109,7 @@ function M.install(P)
     local enter = P.special(manager, async and "__aenter__" or "__enter__")
     local exit = P.special(manager, async and "__aexit__" or "__exit__")
     if not enter or not exit then
-      fail("TypeError", "object does not support the context manager protocol")
+      fail("TypeError", "'" .. P.type_name(manager) .. "' object does not support the " .. (async and "asynchronous " or "") .. "context manager protocol")
     end
     local function invoke(method, args)
       local value = P.call(method, args, {})
@@ -100,7 +119,7 @@ function M.install(P)
     local value = invoke(enter, {})
     local ok, result = pcall(body, value)
     frame.line = line
-    if not ok then result = lua_limit(result) end
+    if not ok then result = host_error(result) end
     if ok then
       invoke(exit, {P.none, P.none, P.none})
       return result
@@ -312,7 +331,7 @@ function M.install(P)
           " should have returned an instance of BaseException, not " .. P.typeof(value).name)
       end
     end
-    if not python_error(value) then fail("TypeError", "exceptions must derive from BaseException") end
+    if not python_error(value) then fail("TypeError", P.not_exception(value)) end
     return value
   end
 
@@ -329,10 +348,14 @@ function M.install(P)
   function P.throw_into(gen, arg, args)
     local function normalize()
       local value, trace = args and args[2], args and args[3]
-      if trace ~= nil and trace ~= P.none and kind(trace) ~= "traceback" then fail("TypeError") end
+      if trace ~= nil and trace ~= P.none and kind(trace) ~= "traceback" then
+        fail("TypeError", "throw() third argument must be a traceback object")
+      end
       local err = arg
       if value ~= nil and value ~= P.none then
-        if not P.exception_class(arg) then fail("TypeError") end
+        if not P.exception_class(arg) then
+          fail("TypeError", "instance exception may not have a separate value")
+        end
         if python_error(value) and P.issubclass(value.cls, arg) then
           err = value
         else

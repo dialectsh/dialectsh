@@ -31,9 +31,11 @@ return function(P, G, wait)
       G[name] = H.class(name, ns)
       ns.__init__ = native_method(function(args, kw)
         local lock_or_semaphore, v = P.scheduler.args(args, kw, {"self", "value"}, 1)
-        if name == "Lock" and v ~= nil then P.fail("TypeError") end
-        if v ~= nil and type(v) ~= "number" then P.fail("TypeError") end
-        if v and v < 0 then P.fail("ValueError") end
+        if name == "Lock" and v ~= nil then P.bad_call(args, kw, 1, 1) end
+        if v ~= nil and type(v) ~= "number" then
+          P.fail("TypeError", "'<' not supported between instances of '" .. P.type_name(v) .. "' and 'int'")
+        end
+        if v and v < 0 then P.fail("ValueError", "Semaphore initial value must be >= 0") end
         lock_or_semaphore.value = v or 1
         return N
       end)
@@ -66,7 +68,9 @@ return function(P, G, wait)
     G.QueueFull = P.class("QueueFull", {P.builtins.Exception}, {})
     queue_methods.__init__ = native_method(function(args, kw)
       local queue, size = P.scheduler.args(args, kw, {"self", "maxsize"}, 1)
-      if size ~= nil and type(size) ~= "number" then P.fail("TypeError") end
+      if size ~= nil and type(size) ~= "number" then
+        P.fail("TypeError", "'<=' not supported between instances of '" .. P.type_name(size) .. "' and 'int'")
+      end
       -- count tracks unfinished work. Only task_done decrements it.
       queue.items, queue.attrs.maxsize, queue.count = {}, size or 0, 0
       return N

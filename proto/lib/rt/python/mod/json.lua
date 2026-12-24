@@ -41,7 +41,9 @@ function M.init(P, G)
     if indent ~= nil and type(indent) ~= "string" then indent = (" "):rep(math.max(0,P.index(indent))) end
     local comma,colon = indent and "," or ", ",": "
     if o.separators and o.separators ~= N then comma,colon = table.unpack(H.array(o.separators)) end
-    if type(comma)~="string" or type(colon)~="string" then P.fail("TypeError") end
+    if type(comma)~="string" or type(colon)~="string" then
+      P.fail("TypeError", P.must_be("a separator","str",type(comma)~="string" and comma or colon))
+    end
     local function quote(s)
       if o.encoder~=nil then
         local text=P.payload(H.call(o.encoder,s))
@@ -85,13 +87,17 @@ function M.init(P, G)
       if text then return text end
       local id=markers and H.call(B.id,original)
       if active[x] or markers and P.has(markers,id) then
-        if o.check_circular == false then P.fail("RecursionError") end
+        if o.check_circular == false then
+          P.fail("RecursionError", "maximum recursion depth exceeded while encoding a JSON object")
+        end
         P.fail("ValueError","Circular reference detected")
       end
       if markers then P.set(markers,id,original) end
       active[x] = true
       depth=depth+1
-      if depth>1000 then P.fail("RecursionError") end
+      if depth>1000 then
+        P.fail("RecursionError", "maximum recursion depth exceeded while encoding a JSON object")
+      end
       local tag = P.kind(x)
       if tag == "dict" or tag == "list" or tag == "tuple" then
         local object = tag == "dict"
@@ -126,7 +132,7 @@ function M.init(P, G)
     end
     local pad=""
     if level and indent and #indent>0 and level>0 then
-      if level>math.maxinteger//#indent then P.fail("OverflowError") end
+      if level>math.maxinteger//#indent then P.fail("OverflowError", "the indentation is too long") end
       pad=indent:rep(level)
     end
     return encode(obj,pad)
@@ -137,7 +143,7 @@ function M.init(P, G)
     local cls = H.class(encoder and "JSONEncoder" or "JSONDecoder",ns)
     G[cls.name] = cls
     ns.__init__ = nativeMethod(function(a,kw)
-      if #a ~= 1 then P.fail("TypeError") end
+      if #a ~= 1 then P.bad_call(a, nil, 1, 1) end
       a[1].options = settings(encoder,kw)
       if not encoder then
         a[1].attrs.memo=P.dict()
@@ -162,18 +168,18 @@ function M.init(P, G)
     local names = encoder and {"obj","fp"} or {file and "fp" or "s"}
     local count = file and #names or 1
     return P.native(function(a,kw)
-      if #a > count then P.fail("TypeError") end
+      if #a > count then P.too_many(#a,count,count) end
       local options,cls = {},N
       for _,pair in ipairs(kw) do
         local key = pair[1]
         if key == "cls" then cls = pair[2]
         elseif key == names[1] or count == 2 and key == "fp" then
           local i = key == names[1] and 1 or 2
-          if a[i] ~= nil then P.fail("TypeError") end
+          if a[i] ~= nil then P.bad_keyword(key,true) end
           a[i] = pair[2]
         else options[#options+1] = pair end
       end
-      if a[1] == nil or count == 2 and a[2] == nil then P.fail("TypeError") end
+      if a[1] == nil or count == 2 and a[2] == nil then P.missing_arguments(a,names,count) end
       local x = a[1]
       if file and not encoder then x = H.method(x,"read") end
       if not encoder and type(P.payload(x))~="string" and P.kind(P.payload(x))~="bytes" and P.kind(P.payload(x))~="bytearray" then

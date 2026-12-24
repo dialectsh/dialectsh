@@ -60,7 +60,10 @@ function M.init(P, G)
   ns.__init__=nativeMethod(function(a,k)
     local x,o=a[1],H.options(k)
     local url=a[2] or o.url
-    if type(url)~="string" then P.fail("TypeError") end
+    if type(url)~="string" then
+      P.fail("TypeError",
+        url==nil and "Request.__init__() missing 1 required positional argument: 'url'" or "expected string or bytes-like object, got '"..P.type_name(url).."'")
+    end
     local u=H.method(parse,"urlsplit",url)
     if P.attr(u,"scheme")=="" then P.fail("ValueError","unknown url type: "..P.repr(url)) end
     local t=x.attrs
@@ -85,7 +88,9 @@ function M.init(P, G)
   ns.get_full_url=nativeMethod(function(a) return a[1].attrs.full_url end)
   for key,field in pairs({add_header="headers",add_unredirected_header="unredirected_hdrs"}) do
     ns[key]=nativeMethod(function(a)
-      if type(a[2])~="string" then P.fail("TypeError") end
+      if type(a[2])~="string" then
+        P.fail("TypeError", "'"..P.type_name(a[2]).."' object has no attribute 'capitalize'")
+      end
       P.set(a[1].attrs[field],a[2]:lower():gsub("^%l",string.upper),a[3])
       return N
     end)
@@ -185,8 +190,12 @@ function M.init(P, G)
     local data=H.optional(a[3],H.optional(o.data,N))
     local timeout=H.optional(a[4],H.optional(o.timeout,N))
     if timeout~=N then
-      if type(timeout)~="number" then P.fail("TypeError") end
-      if timeout<0 or timeout~=timeout then P.fail("ValueError") end
+      if type(timeout)~="number" then
+        P.fail("TypeError", "'"..P.type_name(timeout).."' object cannot be interpreted as an integer")
+      end
+      if timeout<0 or timeout~=timeout then
+        P.fail("ValueError", timeout<0 and "Timeout value out of range" or "Invalid value NaN (not a number)")
+      end
     end
     if type(req)=="string" then req=H.call(G.Request,req) end
     if data==N then data=P.attr(req,"data") end

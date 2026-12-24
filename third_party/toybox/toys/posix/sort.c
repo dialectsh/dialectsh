@@ -810,8 +810,12 @@ void sort_main(void)
   }
 
 exit_now:
+  // dialectsh: a failed close of -o's file is a failed write, status 2 as GNU
+  if (fd != 1 && close(fd)) {
+    toys.exitval = 2;
+    perror_exit("close failed: %s", TT.o->arg);
+  }
   if (CFG_TOYBOX_FREE) {
-    if (fd != 1) close(fd);
     free(TT.lines);
   }
 }

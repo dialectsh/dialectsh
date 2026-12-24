@@ -119,22 +119,25 @@ function M.install(P)
 
   View.constructor = P.native(function(args, kw)
     local source = bind_slots(args, kw, 1, {object=1})[1]
+    if source == nil then P.missing_arguments({}, {"object"}, 1) end
     if P.pickle_buffer and kind(source) == "instance" and source.cls == P.pickle_buffer then source = source.view end
     if P.is_memoryview(source) then return copy(source) end
     local data = P.payload(source)
-    if not P.byte_kind(kind(data)) then fail("TypeError", "memoryview requires a bytes-like object") end
+    if not P.byte_kind(kind(data)) then fail("TypeError", "memoryview: a bytes-like object is required, not '" .. P.type_name(source) .. "'") end
     if data.array_format then return make(source, 1, nil, #data.raw // data.width, data.array_format, false) end
     return make(source, 1, 1, #data.raw, "B", data.tag == "bytes")
   end)
   ns.__new__ = P.native(function(args, kw)
-    if args[1] ~= View then fail("TypeError") end
+    if args[1] ~= View then fail("TypeError", P.bad_allocation("memoryview", args[1])) end
     return P.call(View.constructor, table.move(args, 2, #args, 1, {}), kw)
   end)
   ns.__init_subclass__ = P.native(function() fail("TypeError", "memoryview is not an acceptable base type") end)
 
   local function method(name, body)
     ns[name] = P.native_method(function(args, kw)
-      if not P.is_memoryview(args[1]) then fail("TypeError") end
+      if not P.is_memoryview(args[1]) then
+        fail("TypeError", P.wrong_receiver(name, "memoryview", args[1]))
+      end
       return body(args[1], table.move(args, 2, #args, 1, {}), kw)
     end)
   end
@@ -143,13 +146,19 @@ function M.install(P)
   end
   local function attribute(name, body)
     local getter = P.native(function(args)
-      if not P.is_memoryview(args[1]) then fail("TypeError") end
+      if not P.is_memoryview(args[1]) then
+        fail("TypeError", P.wrong_receiver(name, "memoryview", args[1]))
+      end
       return body(check(args[1]))
     end)
     ns[name] = P.call(B.property, {getter}, {})
   end
-  register_fixed("__setattr__", 2, function() fail("AttributeError") end)
-  register_fixed("__delattr__", 1, function() fail("AttributeError") end)
+  local function read_only(_, name)
+    fail("AttributeError", "'memoryview' object has no attribute " .. P.repr(name)
+      .. " and no __dict__ for setting new attributes")
+  end
+  register_fixed("__setattr__", 2, read_only)
+  register_fixed("__delattr__", 1, read_only)
   register_fixed("release", 0, release)
   register_fixed("__enter__", 0, check)
   register_fixed("__exit__", 3, release)
@@ -178,7 +187,9 @@ function M.install(P)
   -- Consumers of a contiguous buffer can request the appropriate Python
   -- exception. Copying operations also accept strided views.
   function P.view_bytes(view, exception)
-    if exception == "TypeError" and not view.data then fail("TypeError") end
+    if exception == "TypeError" and not view.data then
+      fail("TypeError", "operation forbidden on released memoryview object")
+    end
     local raw = check(view).data.raw
     if exception and not contiguous(view) then fail(exception, "memoryview: underlying buffer is not C-contiguous") end
     -- A zero-length range has no valid byte address. Lua interprets
@@ -195,8 +206,12 @@ function M.install(P)
   method("tobytes", function(view, args, kw)
     local order = bind_slots(args, kw, 1, {order=1})[1]
     if order ~= nil and order ~= N then
-      if type(order) ~= "string" then fail("TypeError") end
-      if order ~= "C" and order ~= "F" and order ~= "A" then fail("ValueError") end
+      if type(order) ~= "string" then
+        fail("TypeError", P.must_be("tobytes() argument 'order'", "str or None", order))
+      end
+      if order ~= "C" and order ~= "F" and order ~= "A" then
+        fail("ValueError", "order must be 'C', 'F' or 'A'")
+      end
     end
     if order == "F" and #check(view).shape > 1 then
       local parts, raw = {}, view.data.raw
@@ -222,7 +237,10 @@ function M.install(P)
     local params = bind_slots(args, kw, 2, {format=1, shape=2})
     local format, shape = P.payload(params[1]), P.payload(params[2])
     if not contiguous(check(view)) then fail("TypeError", "casts are restricted to C-contiguous views") end
-    if type(format) ~= "string" then fail("TypeError") end
+    if type(format) ~= "string" then
+      fail("TypeError",
+        format == nil and "cast() missing required argument 'format' (pos 1)" or P.must_be("cast() argument 'format'", "str", format))
+    end
     local code = format:match("^@?([a-zA-Z?])$")
     if not formats[code] then fail("ValueError", "expected a native single character format") end
     if not byte(view.code) and not byte(code) then fail("TypeError", "cannot cast between two non-byte formats") end
@@ -230,20 +248,28 @@ function M.install(P)
     if view.nbytes % width ~= 0 then fail("TypeError", "length is not a multiple of itemsize") end
     local count = view.nbytes // width
     local dims = {count}
-    if count == 0 and (shape ~= nil or #view.shape ~= 1) then fail("TypeError") end
+    if count == 0 and (shape ~= nil or #view.shape ~= 1) then
+      fail("TypeError", "memoryview: cannot cast view with zeros in shape or strides")
+    end
     if shape ~= nil then
-      if kind(shape) ~= "list" and kind(shape) ~= "tuple" then fail("TypeError") end
+      if kind(shape) ~= "list" and kind(shape) ~= "tuple" then
+        fail("TypeError", "shape must be a list or a tuple")
+      end
       if shape.n > 64 then fail("ValueError", "too many dimensions") end
-      if #view.shape ~= 1 and shape.n ~= 1 then fail("TypeError") end
+      if #view.shape ~= 1 and shape.n ~= 1 then
+        fail("TypeError", "memoryview: cast must be 1D -> ND or ND -> 1D")
+      end
       dims = {}
       -- Divide to validate before multiplying dimensions or constructing
       -- strides. This also rejects products that would overflow a Lua int.
       local remaining = count
       for i = 1, shape.n do
         local value = P.payload(shape.data[i])
-        if not P.ints.isint(value) and type(value) ~= "boolean" then fail("TypeError") end
+        if not P.ints.isint(value) and type(value) ~= "boolean" then
+          fail("TypeError", "memoryview.cast(): elements of shape must be integers")
+        end
         local dim = P.index(value)
-        if dim <= 0 then fail("ValueError") end
+        if dim <= 0 then fail("ValueError", "memoryview.cast(): elements of shape must be integers > 0") end
         if remaining % dim ~= 0 then fail("TypeError", "shape does not match buffer size") end
         remaining, dims[i] = remaining // dim, dim
       end
@@ -269,7 +295,7 @@ function M.install(P)
   end
   local iterator_type = {tag="type", name="memory_iterator"}
   register_fixed("__iter__", 0, function(view)
-    if #check(view).shape == 0 then fail("TypeError") end
+    if #check(view).shape == 0 then fail("TypeError", "invalid indexing of 0-dim memory") end
     if #view.shape > 1 then fail("NotImplementedError", "multi-dimensional sub-views are not implemented") end
     local pos = 0
     local it = P.iterator(function()
@@ -325,11 +351,16 @@ function M.install(P)
     local slices = 0
     for _, index in ipairs(key.data) do
       if kind(index) == "slice" then slices = slices + 1
-      elseif not indexable(index) then fail("TypeError") end
+      elseif not indexable(index) then fail("TypeError", "memoryview: invalid slice key") end
     end
-    if slices > 0 and slices ~= key.n then fail("TypeError") end
-    if slices > 0 or key.n < dims then fail("NotImplementedError") end
-    if key.n > dims then fail("TypeError") end
+    if slices > 0 and slices ~= key.n then fail("TypeError", "memoryview: invalid slice key") end
+    if slices > 0 or key.n < dims then
+      fail("NotImplementedError",
+        slices > 0 and "multi-dimensional slicing is not implemented" or "sub-views are not implemented")
+    end
+    if key.n > dims then
+      fail("TypeError", "cannot index " .. dims .. "-dimension view with " .. key.n .. "-element tuple")
+    end
     local pos = view.offset
     for i, index in ipairs(key.data) do
       local k, n = P.clip_index(P.wide_index(index)), view.shape[i]
@@ -355,7 +386,7 @@ function M.install(P)
     local code = view.code
     if code == "c" then
       local data = P.payload(value)
-      if kind(data) ~= "bytes" then fail("TypeError") end
+      if kind(data) ~= "bytes" then fail("TypeError", "memoryview: invalid type for format 'c'") end
       if #data.raw ~= 1 then fail("ValueError", "invalid value for memoryview format") end
       return data.raw
     end
@@ -363,7 +394,7 @@ function M.install(P)
     if code == "?" then return P.truth(value) and "\1" or "\0" end
     if code == "d" or code == "f" or code == "e" then
       if math.type(value) ~= "float" and not indexable(value)
-        and P.special_raw(value, "__float__") == nil then fail("TypeError") end
+        and P.special_raw(value, "__float__") == nil then fail("TypeError", "memoryview: invalid type for format '" .. code .. "'") end
       local x = P.call(B.float, {value}, {})
       if code == "e" then return string.pack("H", pack_f16(x)) end
       return string.pack(formats[code], P.write_float(x))
@@ -384,11 +415,15 @@ function M.install(P)
     if check(view).readonly then fail("TypeError", "cannot modify read-only memory") end
     local offset, stride, size, bytes
     if kind(key) == "slice" and #view.shape > 0 then
-      if #view.shape ~= 1 then fail("NotImplementedError") end
+      if #view.shape ~= 1 then
+        fail("NotImplementedError", "memoryview slice assignments are currently restricted to ndim = 1")
+      end
       offset, stride, size = slice(view, key)
       local code = "B"
       if P.is_memoryview(value) then
-        if #check(value).shape ~= 1 then fail("ValueError") end
+        if #check(value).shape ~= 1 then
+          fail("ValueError", "memoryview assignment: lvalue and rvalue have different structures")
+        end
         bytes, code = P.view_bytes(value), value.code
       else
         bytes = P.buffer(value)
@@ -462,7 +497,10 @@ function M.install(P)
   end)
   register_fixed("__hash__", 0, function(view)
     if view.hash then return view.hash end
-    if not check(view).readonly or not byte(view.code) then fail("ValueError") end
+    if not check(view).readonly or not byte(view.code) then
+      fail("ValueError",
+        not check(view).readonly and "cannot hash writable memoryview object" or "memoryview: hashing is restricted to formats 'B', 'b' or 'c'")
+    end
     P.call(B.hash, {view.owner}, {})
     view.hash = P.call(B.hash, {P.bytes(P.view_bytes(view))}, {})
     return view.hash

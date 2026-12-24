@@ -5,7 +5,7 @@ function M.init(P, G)
   local H=R.need("python/stdlib")(P)
   local nativeMethod,N=P.native_method,P.none
   local function check(text)
-    if type(text)~="string" then P.fail("TypeError") end
+    if type(text)~="string" then P.fail("TypeError", P.must_be("argument","str",text)) end
     if text:find("[\r\n]") then P.fail("ValueError","invalid line break in address") end
     return text
   end
@@ -16,7 +16,9 @@ function M.init(P, G)
     local name=check(H.optional(o.display_name,""))
     local user,domain=check(H.optional(o.username,"")),check(H.optional(o.domain,""))
     if o.addr_spec and o.addr_spec~=N then
-      if user~="" or domain~="" then P.fail("TypeError") end
+      if user~="" or domain~="" then
+        P.fail("TypeError", "addrspec specified when username and/or domain also specified")
+      end
       user,domain=check(o.addr_spec):match("^(.+)@([^@%s]+)$")
       if not user then P.fail("ValueError","invalid addr_spec") end
       user=user:gsub('^"(.*)"$','%1')

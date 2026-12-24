@@ -17,7 +17,9 @@ local function install(P,G,H,method,make,derive,ns,os,posix)
   end))
   ns.from_uri=U.call(P.builtins.classmethod,P.native(function(a,k)
     local uri=U.bind(a,k,{"cls","uri"}).uri
-    if type(uri)~="string" then P.fail("TypeError") end
+    if type(uri)~="string" then
+      P.fail("TypeError", "from_uri() argument must be str, not "..P.type_name(uri))
+    end
     if uri:sub(1,5)~="file:" then P.fail("ValueError","URI does not start with 'file:'") end
     local s=uri:sub(6)
     if s:sub(1,3)=="///" then s=s:sub(3)
@@ -28,7 +30,9 @@ local function install(P,G,H,method,make,derive,ns,os,posix)
   end))
   local function expand(x)
     local s=call(posix,"expanduser",x.path)
-    if x.path:sub(1,1)=="~" and s==x.path then P.fail("RuntimeError") end
+    if x.path:sub(1,1)=="~" and s==x.path then
+      P.fail("RuntimeError", "Could not determine home directory.")
+    end
     return derive(x,s)
   end
   ns.home=P.native(function() return expand(make(G.PosixPath,"~")) end)
@@ -49,7 +53,9 @@ local function install(P,G,H,method,make,derive,ns,os,posix)
   def("is_mount",0,0,function(x) return call(posix,"ismount",x) end)
   def("is_junction",0,0,function(x) return call(posix,"isjunction",x) end)
   def("chmod",1,1,function(x,a)
-    if not U.enabled(a[2]) and call(posix,"islink",x) then P.fail("NotImplementedError") end
+    if not U.enabled(a[2]) and call(posix,"islink",x) then
+      P.fail("NotImplementedError", "chmod: follow_symlinks unavailable on this platform")
+    end
     return call(os,"chmod",x,a[1])
   end,{mode=2,follow_symlinks=3})
   def("symlink_to",1,2,function(x,a) return call(os,"symlink",a[1],x) end,{target=2,target_is_directory=3})
@@ -94,7 +100,9 @@ local function install(P,G,H,method,make,derive,ns,os,posix)
     if write then keys.data=2 end
     def(key,i,binary and i or i+3,function(x,a)
       if write and binary then a[1]=P.bytes(P.buffer(a[1])) end
-      if write and not binary and type(a[1])~="string" then P.fail("TypeError") end
+      if write and not binary and type(a[1])~="string" then
+        P.fail("TypeError", P.must_be("data","str",a[1]))
+      end
       local mode=(write and "w" or "r")..(binary and "b" or "")
       local file=P.call(P.builtins.open,{x.path,mode,-1,U.optional(a[i+1],N),U.optional(a[i+2],N),U.optional(a[i+3],N)},{})
       local ok,result=pcall(call,file,write and "write" or "read",a[1] and write and a[1] or nil)
@@ -114,8 +122,8 @@ local function install(P,G,H,method,make,derive,ns,os,posix)
     def(key,1,1,function(x,a)
       local pat,b=H.path(a[1],true)
       if pat:find("%z") then P.fail("ValueError","embedded null byte") end
-      if b then P.fail("TypeError") end
-      if pat:sub(1,1)=="/" then P.fail("NotImplementedError") end
+      if b then P.fail("TypeError", P.must_be("pattern","str",a[1])) end
+      if pat:sub(1,1)=="/" then P.fail("NotImplementedError", "Non-relative patterns are unsupported") end
       if key=="rglob" then pat="**/"..pat end
       if not pat:find("[^./]") and not pat:find("..",1,true) then
         P.fail("ValueError","Unacceptable pattern: "..P.repr(derive(x,pat)))

@@ -25,7 +25,10 @@ return function(P,module,name,fields)
   end
   cls.constructor=P.native(function(a,k)
     local v=U.bind(a,k,{"sequence","dict"})
-    if v.sequence==nil or v.dict~=nil and P.kind(v.dict)~="dict" then P.fail("TypeError") end
+    if v.sequence==nil or v.dict~=nil and P.kind(v.dict)~="dict" then
+      P.fail("TypeError",
+        v.sequence==nil and "structseq() missing required argument 'iterable' (pos 1)" or name.."() takes a dict as second arg, if any")
+    end
     local values=U.array(v.sequence)
     if #values~=#fields then P.fail("TypeError",qualified.."() takes a "..#fields.."-sequence") end
     return result(values)

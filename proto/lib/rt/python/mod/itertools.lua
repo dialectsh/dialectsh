@@ -24,7 +24,9 @@ function M.init(P, G)
     end)
     ns.__new__=P.native(function(a,k)
       local sub=table.remove(a,1)
-      if P.kind(sub)~="class" or not P.issubclass(sub,cls) then fail("TypeError") end
+      if P.kind(sub)~="class" or not P.issubclass(sub,cls) then
+        fail("TypeError", P.bad_allocation("itertools."..name,sub))
+      end
       if sub==cls then return P.call(cls.constructor,a,k) end
       local obj=P.instance(sub)
       if not accepts and P.special_raw(obj,"__init__")~=P.builtins.object.namespace.__init__ then k={} end
@@ -37,15 +39,24 @@ function M.init(P, G)
     end)
     G[name]=cls
   end
+  local function missing_argument(name,keys,low,given,place)
+    for key,i in pairs(keys) do
+      if i==place then fail("TypeError",name.."() missing required argument '"..key.."' (pos "..i..")") end
+    end
+    fail("TypeError",name.." expected "..low.." arguments, got "..given)
+  end
   local function def(name,low,high,keys,f,options)
     options=options or {}
     G[name]=P.native(function(a,k)
-      if options.maxPositional and #a>options.maxPositional then fail("TypeError") end
+      if options.maxPositional and #a>options.maxPositional then
+        fail("TypeError",
+          name.."() takes at most "..options.maxPositional.." positional argument"..(options.maxPositional==1 and "" or "s").." ("..#a.." given)")
+      end
       P.fill_keywords(a,k,function(name) return keys[name] end)
       for i=1,low do
-        if a[i]==nil then fail("TypeError") end
+        if a[i]==nil then missing_argument(name,keys,low,#a,i) end
       end
-      if #a>high then fail("TypeError") end
+      if #a>high then P.too_many(#a,low,high) end
       return f(table.unpack(a,1,high))
     end)
     if not options.asFunction then iterator_class(name,G[name],next(keys)~=nil) end
@@ -80,7 +91,9 @@ function M.init(P, G)
     G[name]=cls
     ns.__new__=P.native(function(a,k)
       local sub=table.remove(a,1)
-      if P.kind(sub)~="class" or not P.issubclass(sub,cls) then fail("TypeError") end
+      if P.kind(sub)~="class" or not P.issubclass(sub,cls) then
+        fail("TypeError", P.bad_allocation("itertools."..name,sub))
+      end
       local options=bindOptions(a,k,params,required)
       local obj=P.instance(sub)
       init(obj,options)
@@ -166,7 +179,9 @@ function M.init(P, G)
       end
       return {it},P.tuple({cache,replay})
     end,function(state)
-      if P.kind(state)~="tuple" or state.n~=2 or P.kind(state.data[1])~="list" then fail("TypeError") end
+      if P.kind(state)~="tuple" or state.n~=2 or P.kind(state.data[1])~="list" then
+        fail("TypeError", "state is not a pair of a list and a flag")
+      end
       replay=P.index(state.data[2])~=0
       cache,i=state.data[1],0
     end)
@@ -191,7 +206,9 @@ function M.init(P, G)
     return reducible(obj,function()
       return {},P.tuple({outer,inner})
     end,function(state)
-      if P.kind(state)~="tuple" or state.n<1 or state.n>2 then fail("TypeError") end
+      if P.kind(state)~="tuple" or state.n<1 or state.n>2 then
+        fail("TypeError", "argument must be a tuple of one or two iterators")
+      end
       for _,it in ipairs(state.data) do
         if not P.has_next(it) then fail("TypeError","Arguments must be iterators.") end
       end
@@ -201,11 +218,11 @@ function M.init(P, G)
     end)
   end
   iterator_class("chain",P.native(function(a,k)
-    if #k>0 then fail("TypeError") end
+    if #k>0 then P.bad_call(a, k, 0) end
     return chain(P.iter_object(P.tuple(a)))
   end),false)
   G.chain.namespace.from_iterable=P.native(function(a,k)
-    if #a~=1 or #k>0 then fail("TypeError") end
+    if #a~=1 or #k>0 then P.bad_call(a, k, 1, 1) end
     return chain(P.iter_object(a[1]))
   end)
   def("compress",2,2,{data=1,selectors=2},function(data,sel)
@@ -354,7 +371,7 @@ function M.init(P, G)
   iterator_class("zip_longest",P.native(function(a,k)
     local fill=N
     for _,p in ipairs(k) do
-      if p[1]~="fillvalue" then fail("TypeError") end
+      if p[1]~="fillvalue" then P.bad_keyword(p[1]) end
       fill=p[2]
     end
     local src,inputs={},{}
@@ -383,7 +400,9 @@ function M.init(P, G)
   R.need("python/iterator_tee")(P,G,H,def,lazy,reducible,source_of,deprecated)
   -- Advancing the outer iterator invalidates older groups.
   def("_grouper",2,2,{},function(parent,target)
-    if P.typeof(parent)~=G.groupby then fail("TypeError") end
+    if P.typeof(parent)~=G.groupby then
+      fail("TypeError", "_grouper() argument 1 must be itertools.groupby, not "..P.type_name(parent))
+    end
     return parent.group(target)
   end)
   def("groupby",1,2,{iterable=1,key=2},function(seq,key)
@@ -430,7 +449,7 @@ function M.init(P, G)
       if value==nil or previous==nil then return args end
       return args,P.tuple({current,value,previous})
     end,function(state)
-      if P.kind(state)~="tuple" or state.n~=3 then fail("TypeError") end
+      if P.kind(state)~="tuple" or state.n~=3 then fail("TypeError", "state must be a tuple of three") end
       current,value,previous=table.unpack(state.data)
     end)
   end)

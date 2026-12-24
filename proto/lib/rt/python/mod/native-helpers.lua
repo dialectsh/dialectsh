@@ -9,7 +9,7 @@ function M.defineDictClass(P, name, bases, namespace, orderedNames)
 end
 
 function M.checkPositional(P, args, keywords, count)
-  if #args ~= count or #keywords > 0 then P.fail("TypeError") end
+  if #args ~= count or #keywords > 0 then P.bad_call(args, keywords, count, count) end
 end
 
 function M.copyNonDunderNames(P, G, source)

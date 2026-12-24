@@ -58,3 +58,25 @@ static int vtkill(int id, int sig, int grp, const int *more, int n, int *sent) {
   }
   return 0;
 }
+// mu held: this process's children in the background are written down, for a KILL of what started it (vp_killtree,
+// core/vp_proc.c). starting: one more is about to start; it is written down when it has, or could not
+static Vp *mainvp;
+static atomic_int nounshare;
+static void jobsrec(int starting) {
+  int n = 2, c = 2, *r;
+  if (vp_cur != mainvp && !atomic_load(&nounshare)) // a thread has a descriptor table of its own
+    return;
+  if (!vp_jobsneed())
+    return;
+  for (Vp *w = all; w; w = w->next)
+    c++;
+  if (!(r = calloc(c, sizeof *r)))
+    return;
+  for (Vp *w = all; w; w = w->next)
+    if (w->bg && w->kind == K_PROC && w->ready && !w->done)
+      r[n++] = w->id;
+  r[0] = starting;
+  r[1] = n - 2;
+  vp_jobsput(r, n);
+  free(r);
+}

@@ -567,9 +567,10 @@ function Z.setup(S)
   S.vars.ZSH_VERSION = {v = "5.9"}
   S.vars.TRY_BLOCK_ERROR = {v = "-1"}
   S.vars.IFS = {v = " \t\n\0"}
-  S.vars.NULLCMD = {v = "cat"}
-  S.vars.READNULLCMD = {v = "more"}
-  S.vars.PS4 = {v = "+%N:%i> "}
+  -- (what the environment gives of these stays)
+  for n, v in pairs({NULLCMD = "cat", READNULLCMD = "more", PS4 = "+%N:%i> "}) do
+    if not (S.vars[n] and S.vars[n].x) then S.vars[n] = {v = v} end
+  end
   S.vars.ZSH_NAME = {v = "zsh"}
   S.vars.ZSH_PATCHLEVEL = {v = "dialectsh"}
   -- (zsh's two built-in aliases)

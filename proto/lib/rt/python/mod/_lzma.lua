@@ -16,7 +16,7 @@ function M.init(P,G)
   G.MODE_FAST,G.MODE_NORMAL = 1,2
   G.MF_HC3,G.MF_HC4,G.MF_BT2,G.MF_BT3,G.MF_BT4 = 3,4,18,19,20
   G.is_check_supported = P.native(function(a,k)
-    if #a ~= 1 or #k ~= 0 then fail("TypeError") end
+    if #a ~= 1 or #k ~= 0 then P.bad_call(a, k, 1, 1) end
     return xz.supported[P.index(a[1])] or false
   end)
   G.LZMAError = P.class("LZMAError",{P.builtins.Exception},{__module__="_lzma"})
@@ -104,12 +104,12 @@ function M.init(P,G)
     return writer(H.bind(a,k,{"format","check","preset","filters"}))
   end)
   compressor.compress = P.native_method(function(a,k)
-    if #a ~= 2 or #k ~= 0 then fail("TypeError") end
+    if #a ~= 2 or #k ~= 0 then P.bad_call(a, k, 2, 2) end
     if a[1].closed then fail("ValueError","Compressor has been flushed") end
     return P.bytes(write(a[1],P.buffer(a[2]),false))
   end)
   compressor.flush = P.native_method(function(a,k)
-    if #a ~= 1 or #k ~= 0 then fail("TypeError") end
+    if #a ~= 1 or #k ~= 0 then P.bad_call(a, k, 1, 1) end
     if a[1].closed then fail("ValueError","Repeated call to flush()") end
     return P.bytes(write(a[1],"",true))
   end)
@@ -129,7 +129,7 @@ function M.init(P,G)
       local limit
       if opts.memlimit ~= nil and opts.memlimit ~= N then
         limit = P.index(opts.memlimit)
-        if limit < 0 then fail("OverflowError") end
+        if limit < 0 then fail("OverflowError", "can't convert negative value to unsigned int") end
       end
       obj.attrs.check = G.CHECK_UNKNOWN
       obj.next_chunk = xz.decoder(obj.attrs,limit,invalid)
@@ -169,7 +169,7 @@ function M.init(P,G)
   end)
   decoder.decompress = P.native_method(function(a,k)
     local opts = H.bind(a,k,{"self","data","max_length"})
-    if opts.data == nil then fail("TypeError") end
+    if opts.data == nil then P.missing_arguments(opts, {"data"}, 1) end
     local limit = opts.max_length == nil and -1 or P.index(opts.max_length)
     return P.bytes(read(opts.self,P.buffer(opts.data),limit))
   end)

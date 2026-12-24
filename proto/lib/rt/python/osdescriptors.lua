@@ -74,6 +74,15 @@ return function(P,G,H)
   G.O_RDONLY,G.O_WRONLY,G.O_RDWR = 0,1,2
   G.O_CREAT,G.O_EXCL,G.O_TRUNC,G.O_APPEND = 64,128,512,1024
   G.O_NOFOLLOW = 0x20000
+  -- the mode a policy is told for these flags. O_RDONLY with O_CREAT or O_TRUNC reads and changes the file (it makes or
+  -- empties it), so it is told as "<>": a rule on writes must see it, and "<" alone means that nothing changes.
+  -- ">>" promises that what is there stays, so with O_TRUNC an append is ">"
+  local function opmode(flags)
+    local access = flags & 3
+    if access == 0 and flags & (G.O_CREAT | G.O_TRUNC) == 0 then return "<" end
+    if access ~= 1 then return "<>" end
+    return flags & (G.O_APPEND | G.O_TRUNC) == G.O_APPEND and ">>" or ">"
+  end
   define("open",2,3,function(a)
     H.dirfd(a[4])
     local path,_,obj = H.path(a[1])
@@ -89,7 +98,7 @@ return function(P,G,H)
     local nofollow = flags & 0x20000 ~= 0
     if nofollow then how = how.."N" end
     local h <close> = check(obj,nil,dfs.hold(path,not exclusive and not nofollow,R.eventmode("open")=="allow"))
-    local denied = R.fileask(R.cur,{kind="open",path=path,real=h:info(),mode="<>",excl=exclusive})
+    local denied = R.fileask(R.cur,{kind="open",path=path,real=h:info(),mode=opmode(flags),excl=exclusive})
     if denied then check(obj,nil,nil,denied,13) end
     return own(check(obj,nil,h:open(how,mode & 4095)))
   end,{path=1,flags=2,mode=3,dir_fd=4})

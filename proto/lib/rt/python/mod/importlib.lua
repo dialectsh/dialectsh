@@ -13,7 +13,9 @@ function M.init(P, G)
 
   expose("import_module", {"name", "package"}, function(name, package)
     name = P.payload(name)
-    if type(name) ~= "string" then P.fail("TypeError") end
+    if type(name) ~= "string" then
+      P.fail("TypeError", "'"..P.type_name(name).."' object has no attribute 'startswith'")
+    end
     local level = #name:match("^%.*")
     if level > 0 and (package == nil or not P.truth(package)) then
       P.fail("TypeError", "the 'package' argument is required to perform a relative import for " .. P.repr(name))

@@ -197,7 +197,13 @@ function M.new(d, E, DM, S)
           if state[dep] ~= "done" then return false end end end
       return true end
     -- a failure: with keep (make -k) it is kept for the end and the rest goes on
-    local function failure(t, e) state[t.name] = "failed" if o.keep and not fatal(e) then o.err = o.err or e else first = first or e end end
+    -- (a signal does not wait for the tasks that still run: whoever runs the tasks ends them)
+    local function signalled(e)
+      if type(e) == "table" and e.k == "sig" then error(e, 0) end
+    end
+    local function failure(t, e)
+      signalled(e)
+      state[t.name] = "failed" if o.keep and not fatal(e) then o.err = o.err or e else first = first or e end end
     while true do
       local started = false
       while need[lo] and (state[need[lo].name] == "done" or state[need[lo].name] == "failed") do lo = lo + 1 end
@@ -236,7 +242,7 @@ function M.new(d, E, DM, S)
       if not first then for _, p in ipairs(pending) do
         if passed(p[1], p[2], p[3]) then
           local ok, e = pcall(collect)
-          if not ok then first = e end
+          if not ok then signalled(e) first = e end
           lo, started = 1, true
           break end end end
       while need[lo] and (state[need[lo].name] == "done" or state[need[lo].name] == "failed") do lo = lo + 1 end
@@ -256,6 +262,8 @@ function M.new(d, E, DM, S)
       for i = #running, 1, -1 do local r = running[i]
         if r.j:ended() then table.remove(running, i) if r.token then gate.release() end
           local ok, e = pcall(r.j.wait, r.j)
+          -- (before t.failed, for which every error is a failure of its task)
+          if not ok then signalled(e) end
           if ok then state[r.t.name] = "done" if r.t.done then r.t.done(r.t) end else failure(r.t, r.t.failed and r.t.failed(e, r.t, #running) or e) end
           if r.t.mark then os.remove(r.t.mark) end end end
       if first and #running == 0 then error(first, 0) end

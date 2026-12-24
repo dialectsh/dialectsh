@@ -5,15 +5,21 @@ local M = {}
 function M.init(P, G)
   local fn, bindArgs = R.need("python/nativeargs")(P)
   local B,N = P.builtins,P.none
-  local function check(ok)
-    if not ok then P.fail("TypeError") end
+  local function check(ok,message)
+    if not ok then P.fail("TypeError",message) end
+  end
+  local function check_text(value,what)
+    check(type(value) == "string",P.must_be(what,"str",value))
+  end
+  local function check_callable(value,message)
+    check(P.call(B.callable,{value},{}),message or "'"..P.type_name(value).."' object is not callable")
   end
   G.FunctionType,G.LambdaType = P.function_type,P.function_type
   G.CoroutineType,G.AsyncGeneratorType = P.coroutine_type,P.async_generator_type
   G.MappingProxyType = P.typeof(P.attr(B.object,"__dict__"))
   G.ModuleType = P.typeof(P.lookup(P.modules,"__main__"))
   G.ModuleType.constructor = fn({"name","doc"},1,function(name,doc)
-    check(type(name) == "string")
+    check_text(name,"module() argument 'name'")
     local obj = P.instance(G.ModuleType)
     obj.module_name,obj.attributes = name,P.dict()
     P.set(obj.attributes,"__name__",name)
@@ -36,7 +42,8 @@ function M.init(P, G)
     G[name] = P.typeof({tag=tag})
   end
   G.MethodType.constructor = fn({"function","instance"},2,function(f,obj)
-    check(obj ~= N and P.call(B.callable,{f},{}))
+    check_callable(f,"first argument must be callable")
+    check(obj ~= N,"instance must not be None")
     return {tag="bound",fn=f,receiver=obj}
   end,2,2)
 
@@ -45,9 +52,9 @@ function M.init(P, G)
   ns.__dict__ = P.call(B.property,{P.native(function(a) return P.attribute_dict(a[1]) end)},{})
   G.SimpleNamespace = cls
   ns.__init__ = P.native_method(function(a,k)
-    check(#a <= 2)
+    if #a > 2 then P.bad_call(a,nil,1,2) end
     local d = P.call(B.dict,{a[2]},k)
-    for key in P.iter(d) do check(type(key) == "string") end
+    for key in P.iter(d) do check(type(key) == "string","keywords must be strings") end
     P.update(P.attr(a[1],"__dict__"),d)
     return N
   end)
@@ -72,7 +79,7 @@ function M.init(P, G)
     return P.eq(P.attr(a[1],"__dict__"),P.attr(a[2],"__dict__"))
   end)
   local function bases(t)
-    check(P.kind(t) == "tuple")
+    check(P.kind(t) == "tuple",P.must_be("bases","a tuple",t))
     return t.data
   end
   G.resolve_bases = fn({"bases"},1,function(t)
@@ -80,7 +87,7 @@ function M.init(P, G)
     return original and P.tuple(values) or t
   end)
   local function prepare(name,t,d)
-    check(type(name) == "string")
+    check_text(name,"type.__new__() argument 1")
     if t == nil then t = P.tuple({}) end
     local raw,kw = bases(t),{}
     if d ~= nil and d ~= N then
@@ -95,13 +102,13 @@ function M.init(P, G)
     return P.tuple({plan.meta,plan.mapping,d})
   end)
   G.new_class = fn({"name","bases","kwds","exec_body"},1,function(name,t,d,body)
-    if body ~= nil and body ~= N then check(P.call(B.callable,{body},{})) end
+    if body ~= nil and body ~= N then check_callable(body) end
     local plan = prepare(name,t,d)
     if body ~= nil and body ~= N then P.call(body,{plan.mapping},{}) end
     return P.finish_class(plan)
   end)
   G.coroutine = fn({"func"},1,function(f)
-    check(P.call(B.callable,{f},{}))
+    check_callable(f,"types.coroutine() expects a callable")
     if P.kind(f) == "function" and f.generator and not f.is_async then
       local code = {}
       for key,v in pairs(f.code) do code[key] = v end

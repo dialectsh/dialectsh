@@ -374,7 +374,7 @@ local function charbraces(S, fr)
         if first > pos then result[#result + 1] = {1, sub(text, pos, first - 1)} end
         local alts = charalts(body)
         count = count * #alts
-        if count > 100000 then J.X.bracemax(S, count) end
+        if count > R.need("../bash/brace").MAXARGS then J.X.bracemax(S, tostring(count)) end
         result[#result + 1] = {brace = alts}
         pos = last
       end
@@ -435,7 +435,8 @@ function Z.fields(S, out, fr, equal)
           if e2 then
             mid[#mid + 1] = sub(g[2], 1, e2 - 1)
             local text = concat(mid)
-            local range = R.need("../bash/brace").zsequence(text)
+            local range, big = R.need("../bash/brace").zsequence(text)
+            if big then J.X.bracemax(S, big) end
             if not range and not (ccl and #text > 0) then break end
             local one = table.move(fr, 1, k1 - 1, 1, {})
             one[k1] = {1, sub(f[2], 1, b1 - 1)}

@@ -393,11 +393,25 @@ function M.stage(S, a)
   S.wsig = nil
   local ok, st = pcall(R.exec, S, a.argv, a.env, true)
   if not ok then local pid = S.lsh.pid          -- cancelled: the command got TERM; stay until it is gone, at most the grace time
+    -- after a hangup it got HUP: one that ignores it lives on, R.reap; one that does something else has TERM too
+    if R.hungup then
+      local own = pid or S.lsh.util
+      if not own then error(st, 0) end
+      if R.need("exitjobs").ignoreshup(own) then   -- (the launcher is told which: the script may still kill it, J:kill)
+        S.st = 129 vp.died(1)
+        return {sig = 1, ext = true, left = own}
+      end
+      pid = own
+      vp.killkid(pid, 15)
+    end
     if pid then local stop = vp.now() + GRACE - 0.3
-      while vp.kill(pid, 0) do vp.wait(pid, true) if vp.now() > stop then vp.kill(pid, KILL) break end vp.pending() vp.sleep(0.01) end
+      while vp.killkid(pid, 0) do vp.wait(pid, true) if vp.now() > stop then vp.killkid(pid, KILL) break end vp.pending() vp.sleep(0.01) end
     -- the cancellation hook may throw between the launch and S.lsh.pid: what the stage started is waited for all the
     -- same, so the script never ends before its command is reaped
-    elseif vp.kids() > 0 then local stop, killed = vp.now() + GRACE - 0.3, false
+    elseif vp.kids() > 0 then
+      -- (a stage that is a process had the signal alone: a strand's reaches what it started, too)
+      if vp.nounshare() and type(st) == "table" and st.k == "sig" then vp.cancelkids(st.n) end
+      local stop, killed = vp.now() + GRACE - 0.3, false
       while vp.kids() > 0 do
         if vp.now() > stop then if killed then break end vp.cancelkids(KILL) killed, stop = true, vp.now() + 0.3 end
         vp.pending() vp.sleep(0.01) end end
@@ -414,6 +428,39 @@ function M.stage(S, a)
 end
 
 local function reapall(ids, sig) return R.reap(ids, sig, GRACE) end
+-- the commands that the stages of these jobs left after a hangup (M.stage): TERM, and KILL after the grace time
+local function endleft(jobs, got)
+  local pids = {}
+  for _, j in ipairs(jobs) do
+    for i, id in ipairs(j.P.ids) do
+      local r = j.P.res and j.P.res[i] or got[id]
+      if r and type(r[2]) == "table" and r[2].left then pids[#pids + 1] = r[2].left end
+    end
+  end
+  -- (one that has ended meanwhile is gone, and its number may be another program's: vp.killkid)
+  for _, pid in ipairs(pids) do vp.killkid(pid, 15, true) end
+  local stop = vp.now() + GRACE
+  for _, pid in ipairs(pids) do
+    while vp.killkid(pid, 0, true) do
+      if vp.now() > stop then vp.killkid(pid, KILL, true) break end
+      vp.sleep(0.01)
+    end
+  end
+end
+
+-- whether what ends a command now is the script's own clean-up (a time limit or a cancellation in its finally and
+-- onExit blocks), as its kill() is: it ends one that ignores HUP too. Else, after a hangup, it is the hangup, which
+-- leaves such a one. E: the error that ends the wait for it
+local function asked(e)
+  if type(e) == "table" and e.k == "sig" then return false end
+  return type(e) == "string" or M.cleanstate.n > 0
+end
+M.asked = asked
+-- ends the commands of the stages IDS of a running command (P0, as launch gives it)
+local function endstages(P0, ids, own)
+  local got = reapall(ids, own and 15 or nil)
+  if own then endleft({{P = P0}}, got) end
+end
 
 local function closeall(t) for _, f in pairs(t) do vp.close(f) end end
 -- starts all stages; opt: out, err (capture), job. Returns {ids, stages, out=fd, err=fd, w=fd}
@@ -541,7 +588,7 @@ local function finish(P0)
   if why then for i = 1, n do if not res[i] then local s, r = vp.wait(P0.ids[i], true) if s then res[i] = {s, r} end end
     local r = res[i] and res[i][2] if type(r) == "table" and (r.lfail or r.redir) then early = {i, res[i][1], r} end end end
   -- j.wait() cancelled or interrupted (P0.nokill) leaves the job to its owner
-  if why or not ok and not (P0.nokill and ctlc(e)) then reapall(left()) end
+  if why or not ok and not (P0.nokill and ctlc(e)) then endstages(P0, left(), why or asked(e)) end
   if not ok then error(e, 0) end
   local o = {stdout = P0.hasout and table.concat(buf.out) or nil, stderr = P0.haserr and table.concat(buf.err) or nil}
   if early then
@@ -556,7 +603,8 @@ local function finish(P0)
   local list = {}
   for i = 1, n do local s, r = res[i][1], res[i][2] r = type(r) == "table" and r or {}
     local sig = r.sig or res[i][3]
-    list[i] = {name = P0.stages[i].name, status = s, signal = sig, ext = r.ext, lfail = r.lfail, redir = r.redir} end
+    list[i] = {name = P0.stages[i].name, status = s, signal = sig, ext = r.ext,
+      lfail = r.lfail or r.__xerr, redir = r.redir} end -- (__xerr: how the stage ended could not be passed to us)
   o.stages = list
   -- what no verb can accept
   for i = n, 1, -1 do local x = list[i]
@@ -710,7 +758,7 @@ J.__gc = function(j) if unspool then unspool(j.P) end end   -- a captured job no
 function C:start()
   local c = ctx() latedetached(c) local P0 = launch(self, {job = true})
   local j = setmetatable({P = P0, where = where(), c = c}, J) c.jobs[#c.jobs + 1] = j
-  if FW and FW.infiber() then FW.own(function() if not j.detached then j:kill() end end) end
+  if FW and FW.infiber() then FW.own(function() if not j.detached then j:kill(not asked()) end end) end
   if P0.spool then c.caps = c.caps or setmetatable({}, {__mode = "k"}) c.caps[j] = true end return j end
 local function forget(j) local l = j.c.jobs for i = #l, 1, -1 do if l[i] == j then table.remove(l, i) end end end
 local checked                                   -- a captured job's answer (below)
@@ -734,11 +782,32 @@ function J:wait()
   local b = failure(self.P.cmd, o.stages) if b then local _, e = pcall(fail, self.P, o, b, true) self.werr = e error(e, 0) end end
 unspool = function(P0) if P0.spool then for _, fd in pairs(P0.spool) do vp.close(fd) end P0.spool = nil end end
 -- a captured job keeps what it wrote and how it ended: kill(), then text() raises for the signal, result() answers
-function J:kill() if self.done or self.detached then return end self.done = true forget(self)
-  local got = reapall(self.P.ids)
+-- ends the jobs of LIST together: each gets one TERM, all share the time until KILL. ENDING: not by the script's own
+-- kill() but as what started them ends; after a hangup a command that ignores HUP is left then (R.reap, M.stage)
+local function endjobs(list, ending)
+  local ids, live = {}, {}
+  for _, j in ipairs(list) do
+    if not j.done and not j.detached then
+      j.done = true
+      forget(j)
+      live[#live + 1] = j
+      table.move(j.P.ids, 1, #j.P.ids, #ids + 1, ids)
+    end
+  end
+  local got = reapall(ids, not ending and 15 or nil)
+  if not ending then endleft(live, got) end
   -- (into the table a waiter's finish looks at: it answers with how the stages ended)
-  if self.P.spool then local res = self.P.res or {} for i, id in ipairs(self.P.ids) do res[i] = res[i] or got and got[id] or {1} end self.P.res = res
-  end end
+  for _, j in ipairs(live) do
+    if j.P.spool then
+      local res = j.P.res or {}
+      for i, id in ipairs(j.P.ids) do res[i] = res[i] or got and got[id] or {1} end
+      j.P.res = res
+    end
+  end
+end
+-- (LIST: all of the script's or the prompt's when there is none)
+function M.endjobs(list) endjobs(list or {table.unpack(ctx().jobs)}, true) end
+function J:kill(ending) endjobs({self}, ending) end
 -- a detached job nobody waits for: a stage that could not launch its command after start() (no memory for its
 -- environment) says so on stderr, and the script's status stays as it is (spec/16 §1). Looked at without waiting, at
 -- detach(), at every start() and at the script's end; a job whose stages have all ended is dropped from the list
@@ -817,13 +886,14 @@ function C:stream(sep)
   local P0 = launch(self, {job = true, out = true})
   local buf, pos, eof, over = "", 1, false, false
   local limit = self.m.timeout and P0.started + self.m.timeout
-  local function stop() if over then return end over = true if P0.out then vp.close(P0.out) P0.out = nil end
-    local l = {} for i, id in ipairs(P0.ids) do if not (P0.res and P0.res[i]) then l[#l + 1] = id end end reapall(l) end
+  local function stop(own) if over then return end over = true if P0.out then vp.close(P0.out) P0.out = nil end
+    local l = {} for i, id in ipairs(P0.ids) do if not (P0.res and P0.res[i]) then l[#l + 1] = id end end
+    endstages(P0, l, own or asked()) end
   local function more()
     local ms
     if limit then ms = math.ceil((limit - vp.now()) * 1000)
       if ms <= 0 then
-        stop() raise{why = "timeout", name = P0.stages[#P0.stages].name, status = 124, msg = "timed out after " .. (self.m.tblock or self.m.timeout)
+        stop(true) raise{why = "timeout", name = P0.stages[#P0.stages].name, status = 124, msg = "timed out after " .. (self.m.tblock or self.m.timeout)
             .. " s" .. (self.m.tblock and ", the block's budget" or "")}
       end
     end
@@ -835,7 +905,7 @@ function C:stream(sep)
     elseif d == "" then eof = true
     else buf = buf:sub(pos) .. d pos = 1
       if #buf > P.capture_max and not buf:find(sep, 1, true) then
-        stop() raise{why = "limit", name = P0.stages[#P0.stages].name, status = 1, msg = "a line is larger than " .. P.capture_max .. " bytes"}
+        stop(true) raise{why = "limit", name = P0.stages[#P0.stages].name, status = 1, msg = "a line is larger than " .. P.capture_max .. " bytes"}
       end
     end
   end
@@ -1037,6 +1107,8 @@ function M.loaderr(e)
     return (e:match("^(.-:%d+: )") or "") .. "this expression is too large with the names around it; move part of it into a val or a function"
   end
   return e end
+-- the signals that the reference programs take although they were ignored as they started
+local TAKEN = {ninja = {[1] = true, [2] = true, [15] = true}, just = {[1] = true, [2] = true, [3] = true, [15] = true}}
 function M.main(S, code, name, args, envname)
   local c = ctx() c.chunk = "@" .. name R.dirty = true
   local f, e
@@ -1049,11 +1121,27 @@ function M.main(S, code, name, args, envname)
   local prevend = c.atend c.atend = {}
   f, e = load(code, c.chunk, "t", R.need(envname).environment(S, args, M))
   if not f then vp.write(2, M.loaderr(e) .. "\n") drainend(c, prevend) return 2 end
-  -- HUP, INT and TERM become Lua errors, so that <close> runs and commands are ended; afterwards the process dies from the signal
+  -- HUP, INT and TERM become Lua errors, so that <close> runs and commands are ended; afterwards the process dies from
+  -- the signal. QUIT too where files are made: the unfinished ones are deleted. One that was ignored as the program
+  -- started stays so (nohup); a script's INT is taken nevertheless, and what ninja and just take whatever they inherit
   local taken = {}
-  if not S.sub then for _, n in ipairs{1, 2, 15} do if S.traps[n] ~= "" then taken[#taken + 1] = n vp.realtrap(n, "h") end end end
+  local always = not S.sub and TAKEN[envname] or {}
+  local maker = envname == "make" or envname == "ninja"
+  S.cleansup = maker
+  vp.nohold(maker)
+  for n in pairs(always) do
+    S.traps[n] = nil
+    vp.trapmask(n, false, false)
+  end
+  for _, n in ipairs(S.sub and {} or (maker or always[3]) and {1, 2, 3, 15} or {1, 2, 15}) do
+    if S.traps[n] ~= "" and (always[n] or not R.startign(S, n) or n == 2 and not maker) then
+      taken[#taken + 1] = n
+      vp.realtrap(n, "h")
+    end
+  end
   local function restore(e)
     for _, n in ipairs(taken) do vp.realtrap(n, "d") end
+    vp.nohold(false)
     if #taken > 0 and type(e) == "table" and e.k == "sig" then vp.kill(S.pid, e.n) end end
   local dsh = envname == "dsh"
   local prevexit = c.onexit c.onexit = {}
@@ -1091,15 +1179,19 @@ function M.main(S, code, name, args, envname)
       local okm, text = pcall(tostring, shown) vp.write(2, (okm and text or "error") .. "\n")
       if envname == "dsh" then local okt, tr = pcall(tracelines, c, er, code, name) if okt and tr then vp.write(2, tr .. "\n") end end end end
   -- on exit(n), an error or a signal each job still running is ended and named, one line each
-  local function killall(say) for i = #c.jobs, 1, -1 do local j = c.jobs[i]
-    if j then
-      if say and not j.done then
-        local st = j.P.stages and j.P.stages[1] vp.write(2, (j.where or name) .. ": the job " .. (st and st.name and "'" .. st.name .. "' " or "")
+  local function killall(say)
+    local list = {}
+    for i = #c.jobs, 1, -1 do
+      local j = c.jobs[i]
+      list[#list + 1] = j
+      if say and not j.done and not R.hungup then   -- (after a hangup one that ignores it goes on)
+        local st = j.P.stages and j.P.stages[1]
+        vp.write(2, (j.where or name) .. ": the job " .. (st and st.name and "'" .. st.name .. "' " or "")
             .. "was still running and is ended, as the script ends\n")
-      end j:kill()
+      end
     end
+    endjobs(list, true)
   end
-end
   tell()
   local hs = c.onexit
   if #hs > 0 then runexit(c, hs, ok, er, name) end
@@ -1148,7 +1240,6 @@ function M.unit(S, code, name, E)
   return false, st ~= 0 and st or 1 end
 function M.builtin(n) return BUILTIN[n] end
 function M.jobcount() return #ctx().jobs end
-function M.endjobs() local c = ctx() for i = #c.jobs, 1, -1 do local j = c.jobs[i] if j then j:kill() end end end
 M.P = P
 M.types = {C = C, J = J, err = ErrMT, K = K}     -- for runtimes that hand these objects to their scripts (lib/rt/dsh.lua)
 return M

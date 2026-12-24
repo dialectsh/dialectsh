@@ -9,7 +9,10 @@ function M.init(P, G)
   G.EnumMeta = G.EnumType
   G.auto = H.class("auto",{})
   local lookup=P.native(function(a,k)
-    if #a~=2 or #k>0 or P.kind(a[1])~="class" or not a[1].members then P.fail("TypeError") end
+    if #a~=2 or #k>0 or P.kind(a[1])~="class" or not a[1].members then
+      if #a~=2 or #k>0 then P.bad_call(a,k,2,2) end
+      P.fail("TypeError",P.repr(a[1]).." is not an enumeration")
+    end
     if a[1].constructing then
       P.fail("TypeError","do not use `super().__new__; call the appropriate __new__ directly")
     end
@@ -53,7 +56,7 @@ function M.init(P, G)
   common.__copy__ = nativeMethod(function(a) return a[1] end)
   common.__deepcopy__ = common.__copy__
   common.__reduce_ex__ = nativeMethod(function(a,k)
-    if #a~=2 or #k>0 then P.fail("TypeError") end
+    if #a~=2 or #k>0 then P.bad_call(a, k, 2, 2) end
     return P.tuple({a[1].cls,P.tuple({a[1].value})})
   end)
   local function integer(name,parent)
@@ -77,7 +80,7 @@ function M.init(P, G)
     if cls.layout == B.tuple then obj.storage=P.payload(v) end
     if cls.layout == B.float then obj.storage = H.call(B.float,v) end
     if cls.layout == B.str then
-      if type(v)~="string" then P.fail("TypeError") end
+      if type(v)~="string" then P.fail("TypeError", P.repr(v).." is not a string") end
       obj.storage = v
     end
     return obj
@@ -127,7 +130,9 @@ function M.init(P, G)
   meta.__reversed__=nativeMethod(function(a) return H.call(B.reversed,a[1].canonical) end)
   local function write(a)
     local cls,key=a[1],a[2]
-    if cls.members and P.lookup(cls.members,key) then P.fail("AttributeError",key) end
+    if cls.members and P.lookup(cls.members,key) then
+      P.fail("AttributeError",(a[3]==nil and "cannot delete member " or "cannot reassign member ")..P.repr(key))
+    end
     return P.class_write(cls,key,a[3])
   end
   meta.__setattr__,meta.__delattr__=nativeMethod(write),nativeMethod(write)
@@ -166,7 +171,7 @@ function M.init(P, G)
   common._add_alias_=nativeMethod(function(a,k)
     local o=H.bind(a,k,{"self","name"})
     local cls,key=o.self.cls,o.name
-    if type(key)~="string" then P.fail("TypeError") end
+    if type(key)~="string" then P.fail("TypeError", P.must_be("name","str",key)) end
     local old=P.lookup(cls.members,key)
     if old and old~=o.self then P.fail("NameError",key.." is already bound") end
     if not old then
@@ -192,7 +197,10 @@ function M.init(P, G)
     if #a>2 and P.length(cls.members)>0 then
       v=P.tuple({table.unpack(a,2)})
     elseif P.length(cls.members)==0 and type(v) == "string" then
-      if #a>3 or a[3]~=nil and opts.names~=nil then P.fail("TypeError") end
+      if #a>3 or a[3]~=nil and opts.names~=nil then
+        P.fail("TypeError",
+          #a>3 and "too many arguments for the names of a new enumeration" or "got multiple values for argument 'names'")
+      end
       for key in pairs(opts) do
         if key~="names" and key~="type" and key~="module" and key~="qualname" and key~="boundary" and key~="start" then
           P.fail("TypeError","unexpected keyword argument "..P.repr(key))
@@ -224,7 +232,9 @@ function M.init(P, G)
       local keys=opts.boundary and {{"boundary",opts.boundary}} or {}
       return P.call(G.EnumType,{v,P.tuple(bases),values},keys)
     end
-    if v == nil then P.fail("TypeError") end
+    if v == nil then
+      P.fail("TypeError", "EnumType.__call__() missing 1 required positional argument: 'value'")
+    end
     if P.length(cls.members)==0 then P.fail("TypeError",P.repr(cls).." has no members") end
     local x = find(cls,v)
     if x then return x end
@@ -267,13 +277,18 @@ function M.init(P, G)
   for name,edge in pairs({_is_dunder="__",_is_sunder="_"}) do
     G[name]=P.native(function(a,k)
       local key=bind(a,k,"name",1).name
-      if type(key)~="string" then P.fail("TypeError") end
+      if type(key)~="string" then
+        P.fail("TypeError", "'"..P.type_name(key).."' object is not subscriptable")
+      end
       return wrapped(key,edge)
     end)
   end
   G._is_private=P.native(function(a,k)
     local o=bind(a,k,"cls_name name",2)
-    if type(o.cls_name)~="string" or type(o.name)~="string" then P.fail("TypeError") end
+    if type(o.cls_name)~="string" or type(o.name)~="string" then
+      P.fail("TypeError",
+        P.must_be(type(o.name)~="string" and "name" or "cls_name","str",type(o.name)~="string" and o.name or o.cls_name))
+    end
     return private(o.cls_name,o.name)
   end)
   G._is_descriptor=P.native(function(a,k) return descriptor(bind(a,k,"obj",1).obj) end)
@@ -417,7 +432,7 @@ function M.init(P, G)
   R.need("python/enum_verify")(P,G,H)
   for _,name in ipairs({"member","nonmember"}) do
     G[name]=H.class(name,{__init__=nativeMethod(function(a)
-      if #a~=2 then P.fail("TypeError") end
+      if #a~=2 then P.bad_call(a, nil, 2, 2) end
       a[1].attrs.value=a[2]
       return N
     end)})
@@ -439,12 +454,12 @@ function M.init(P, G)
     return N
   end)
   G.pickle_by_global_name=nativeMethod(function(a,k)
-    if #a~=2 or #k>0 then P.fail("TypeError") end
+    if #a~=2 or #k>0 then P.bad_call(a, k, 2, 2) end
     return P.attr(a[1],"_name_")
   end)
   G._reduce_ex_by_global_name=G.pickle_by_global_name
   G.pickle_by_enum_name=nativeMethod(function(a,k)
-    if #a~=2 or #k>0 then P.fail("TypeError") end
+    if #a~=2 or #k>0 then P.bad_call(a, k, 2, 2) end
     return P.tuple({B.getattr,P.tuple({P.typeof(a[1]),P.attr(a[1],"_name_")})})
   end)
   G._make_class_unpicklable=P.native(function(a,k)
@@ -497,7 +512,10 @@ function M.init(P, G)
   end)
   common._convert_=H.call(B.classmethod,P.native(function(a,k)
     local o=bind(a,k,"cls name module filter source boundary as_global",4,5)
-    if type(o.name)~="string" or type(o.module)~="string" or not H.call(B.callable,o.filter) then P.fail("TypeError") end
+    if type(o.name)~="string" or type(o.module)~="string" or not H.call(B.callable,o.filter) then
+      P.fail("TypeError",
+        type(o.name)~="string" and P.must_be("name","str",o.name) or type(o.module)~="string" and P.must_be("module","str",o.module) or "'"..P.type_name(o.filter).."' object is not callable")
+    end
     local global=o.as_global~=nil and P.truth(o.as_global)
     local mod=P.get(P.modules,o.module)
     local source=o.source

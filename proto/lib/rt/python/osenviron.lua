@@ -8,11 +8,14 @@ local function install(P,G,H)
   end
   local function string_arg(x)
     x = P.payload(x)
-    if type(x) ~= "string" then P.fail("TypeError","str expected") end
+    if type(x) ~= "string" then P.fail("TypeError","str expected, not " .. P.type_name(x)) end
     return x
   end
   local function export(key,value)
-    if key:find("%z") or key:find("=") or value and value:find("%z") then P.fail("ValueError") end
+    if key:find("%z") or key:find("=") or value and value:find("%z") then
+      P.fail("ValueError",
+        (key:find("=") or key == "") and "illegal environment variable name" or "embedded null byte")
+    end
     if key == "" then H.check(nil,nil,nil,vp.strerror(22),22) end
     if value then vars[key] = {v=value,x=true} else vars[key] = nil end
     return N
@@ -42,7 +45,7 @@ local function install(P,G,H)
   end
   local function method(name,min,max,fn)
     ns[name] = P.native_method(function(a,k)
-      if #a <= min or #a > max+1 or #k > 0 then P.fail("TypeError") end
+      if #a <= min or #a > max+1 or #k > 0 then P.bad_call(a, k, min + 1, max + 1) end
       return fn(a[2],a[3])
     end)
   end
@@ -107,7 +110,7 @@ local function install(P,G,H)
     return P.compare("Eq",data,result)
   end)
   ns.update = P.native_method(function(a,k)
-    if #a > 2 then P.fail("TypeError") end
+    if #a > 2 then P.bad_call(a, nil, 0, 2) end
     if a[2] ~= nil then P.merge_mapping(a[2],put,nil,true) end
     for _,pair in ipairs(k) do put(pair[1],pair[2]) end
     return N

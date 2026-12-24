@@ -19,17 +19,24 @@ function M.install(P)
   P.BytesIO = P.class("BytesIO", {P.BufferedIOBase}, {})
   P.StringIO.has_dict,P.BytesIO.has_dict=true,true
   P.UnsupportedOperation = P.class("UnsupportedOperation",{P.builtins.OSError,P.builtins.ValueError},{})
+  local function closed_message(obj, name)
+    if obj.cls == P.StringIO then return "I/O operation on closed file" end
+    if P.isinstance(obj, P.Binary) and (name == "read" or name == "write") then
+      return name .. (name == "read" and " of" or " to") .. " closed file"
+    end
+    return "I/O operation on closed file."
+  end
   local function method(name, min, max, body)
     ns[name] = P.native_method(function(args, kw)
-      if #kw > 0 or #args < min+1 or #args > max+1 then fail("TypeError") end
+      if #kw > 0 or #args < min+1 or #args > max+1 then P.bad_call(args, kw, min + 1, max + 1) end
       local obj = args[1]
       local s = type(obj) == "table" and obj.stream
       if s and s.uninitialized then
         if name == "close" then return N end
         fail("ValueError", "I/O operation on uninitialized object")
       end
-      if not s then fail("TypeError") end
-      if s.closed and name ~= "close" and name ~= "__exit__" then fail("ValueError", "I/O operation on closed file") end
+      if not s then fail("TypeError", P.wrong_receiver(name, "_io._IOBase", args[1])) end
+      if s.closed and name ~= "close" and name ~= "__exit__" then fail("ValueError", closed_message(obj, name)) end
       return body(s, table.unpack(args, 2))
     end)
   end
@@ -235,7 +242,10 @@ function M.install(P)
   local function write(s,item)
     if not s.writable then unsupported("not writable") end
     local raw = s.binary and P.buffer(item) or P.payload(item)
-    if type(raw) ~= "string" then fail("TypeError") end
+    if type(raw) ~= "string" then
+      fail("TypeError",
+        s.name == nil and "string argument expected, got '" .. P.type_name(item) .. "'" or P.must_be("write() argument", "str", item))
+    end
     local n = length(s,raw)
     if not s.binary then
       if s.newline and s.newline ~= "" and s.newline ~= "\n" then
@@ -260,16 +270,18 @@ function M.install(P)
     if not s.seek then unsupported("not seekable") end
     n = P.index(n)
     w = w == nil and 0 or P.index(w)
-    if w < 0 or w > 2 then fail("ValueError") end
+    if w < 0 or w > 2 then fail("ValueError", "invalid whence (" .. w .. ", should be 0, 1 or 2)") end
     if w ~= 0 and not s.binary and n ~= 0 then unsupported("nonzero relative seek") end
-    if w == 0 and n < 0 then fail("ValueError") end
+    if w == 0 and n < 0 then
+      fail("ValueError", (s.name == nil and "Negative seek position " or "negative seek position ") .. n)
+    end
     if w == 1 then n = s.tell()+n end
     return s.seek(n,w == 2 and "end" or "set")
   end)
   method("truncate",0,1,function(s,n)
     if not s.truncate or not s.writable then unsupported("not writable") end
     if n == nil or n == N then n = (s.buffer_position or s.tell)() else n = P.index(n) end
-    if n < 0 then fail("ValueError") end
+    if n < 0 then fail("ValueError", "Negative size value " .. n) end
     return s.truncate(n)
   end)
   method("fileno",0,0,function(s)
@@ -286,7 +298,7 @@ function M.install(P)
   method("__enter__",0,0,function(s) return s.obj end)
   method("__exit__",3,3,close)
   method("getvalue",0,0,function(s)
-    if not s.value then fail("TypeError") end
+    if not s.value then P.missing_arguments(s, {"value"}, 1) end
     return value(s,s.value())
   end)
   for _,cls in ipairs({P.StringIO,P.BytesIO}) do cls.namespace.getvalue = ns.getvalue end
@@ -303,7 +315,7 @@ function M.install(P)
     end
     function s.push(text)
       if fd == 1 then return P.write(text) end
-      if not vp.write(fd,text) then fail("OSError") end
+      if not vp.write(fd,text) then fail("OSError", 5, "Input/output error") end
     end
     local obj = P.stream(s)
     local raw = {fd=fd,name=s.name,mode=s.mode.."b",binary=true,readable=s.readable,writable=s.writable}

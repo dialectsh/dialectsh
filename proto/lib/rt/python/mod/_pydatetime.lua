@@ -139,7 +139,9 @@ function M.init(P, G)
     local base=G[name]
     ns.__new__=P.native(function(a,k)
       local cls=a[1]
-      if P.kind(cls)~="class" or not P.issubclass(cls,base) then fail("TypeError") end
+      if P.kind(cls)~="class" or not P.issubclass(cls,base) then
+        fail("TypeError", P.bad_allocation(name,cls))
+      end
       local x=P.call(base.constructor,{table.unpack(a,2)},k)
       x.cls=cls
       return x
@@ -300,12 +302,12 @@ function M.init(P, G)
         args[#args+1]=x[name]
         index[name]=#args
       end
-      if #a>#args+1 then fail("TypeError") end
+      if #a>#args+1 then P.too_many(#a-1,0,#args) end
       for i=2,#a do args[i-1]=a[i] end
       for _,pair in ipairs(k) do
         local i=index[pair[1]]
         if not i then fail("TypeError","replace() got an unexpected keyword argument '"..pair[1].."'") end
-        if i<#a then fail("TypeError") end
+        if i<#a then fail("TypeError", "replace() got multiple values for argument "..P.repr(pair[1])) end
         args[i]=pair[2]
       end
       if x.cls~=G.time and x.cls~=G.datetime and x.cls~=G.date then
@@ -363,7 +365,7 @@ function M.init(P, G)
     ns.fromordinal=T.func("n",function(n)
       n=D.index(P,n)
       if n<1 then value("ordinal must be >= 1") end
-      if n>2147483647 then fail("OverflowError") end
+      if n>2147483647 then fail("OverflowError", "signed integer is greater than maximum") end
       return make(cls,D.parts(n))
     end)
     ns.fromisocalendar=T.func("year week day",function(y,w,d) return make(cls,T.week(D.index(P,y),D.index(P,w),D.index(P,d))) end)
@@ -376,7 +378,9 @@ function M.init(P, G)
   dt.time=bindMethod("self",function(x) return tm(x.hour,x.minute,x.second,x.microsecond,N,x.fold) end)
   dt.timetz=bindMethod("self",function(x) return tm(x.hour,x.minute,x.second,x.microsecond,x.tzinfo,x.fold) end)
   dt.combine=T.func("date time tzinfo",function(d,t,z)
-    if d==nil or t==nil then fail("TypeError") end
+    if d==nil or t==nil then
+      fail("TypeError", "combine() missing required argument "..(d==nil and "'date' (pos 1)" or "'time' (pos 2)"))
+    end
     if not P.isinstance(d,G.date) then fail("TypeError","combine() argument 1 must be datetime.date, not "..P.typeof(d).name) end
     if not P.isinstance(t,G.time) then fail("TypeError","combine() argument 2 must be datetime.time, not "..P.typeof(t).name) end
     return make(G.datetime,d.year,d.month,d.day,t.hour,t.minute,t.second,t.microsecond,z==nil and t.tzinfo or z,t.fold)

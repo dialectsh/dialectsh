@@ -24,7 +24,7 @@ function M.install(P, G, H)
   G.DatagramHandler=defineDictClass(P, "DatagramHandler",{handler},dgram)
   dgram.__init__=nativeMethod(function(a,k)
     local o=H.bind(a,k,{"self","host","port"})
-    if o.host==nil or o.port==nil then P.fail("TypeError") end
+    if o.host==nil or o.port==nil then P.missing_arguments(o, {"host", "port"}, 2) end
     local h=a[1]
     H.call(P.attr(handler,"__init__"),h)
     h.attrs.host,h.attrs.port,h.attrs.sock=o.host,o.port,N

@@ -538,11 +538,12 @@ input_free = function(n)
   end
   return false
 end
--- update forms that ev_own runs with the state owned: assignments, `. + X`, pipes and ifs of them
+-- update forms that ev_own runs with the state owned: assignments, setpath, `. + X`, pipes and ifs of them
 own_ok = function(n)
   if n.own_ok ~= nil then return n.own_ok end
   local t, r = n.t, false
   if t == "assign" or t == "id" then r = true
+  elseif t == "call" then r = n.name == "setpath" and #n.args == 2
   elseif t == "arith" then r = n.op == "+" and n.a.t == "id"
   elseif t == "paren" then r = own_ok(n.e)
   elseif t == "pipe" then r = own_ok(n.a) and own_ok(n.b)
@@ -629,6 +630,22 @@ ev_own = function(n, input, env, k, own)
     for _, x in ipairs(xs) do
       if not free then disown_all(own, x) end
       k(arith_own(own, "+", input, x))
+    end
+    return
+  end
+  if t == "call" then
+    -- (setpath, unless the program defines its own)
+    if lookup_func(env, "setpath/2") then disown(own, input) return ev(n, input, env, k, nil) end
+    local ps, vs = collect(n.args[1], input, env), collect(n.args[2], input, env)
+    if #ps * #vs > 1 then disown(own, input) end
+    local free = input_free(n.args[2])
+    for _, p in ipairs(ps) do
+      if kind(p) ~= "array" then err("Path must be specified as an array") end
+      if #p > J.MAX_DEPTH then err("Path too deep") end
+      for _, v in ipairs(vs) do
+        if not free then disown_all(own, v) end
+        k(setpath_own(own, input, p, 1, v))
+      end
     end
     return
   end

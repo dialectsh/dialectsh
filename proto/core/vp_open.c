@@ -38,8 +38,10 @@ static int popen_(int at, const char *shown, const char *p, int fl, int m) {
       h = p ? vp_orec(at, p, excl ? O_NOFOLLOW : fl & O_NOFOLLOW, base, real) : -1;
   struct stat s;
   int fd = -1, e;
-  // (touch makes a file with O_RDONLY|O_CREAT: a write)
-  const char *md = acc == O_RDONLY ? (fl & O_CREAT ? ">" : "<") : fl & O_APPEND ? ">>" : acc == O_RDWR && !(fl & O_TRUNC) ? "<>" : ">";
+  // (touch makes a file with O_RDONLY|O_CREAT: a write; ">>" promises that what is there stays, so never with O_TRUNC)
+  const char *md = ">";
+  if (!(fl & O_TRUNC))
+    md = acc == O_RDONLY ? (fl & O_CREAT ? ">" : "<") : fl & O_APPEND ? ">>" : acc == O_RDWR ? "<>" : ">";
   // (it does not resolve: the policy answers first, about where it would lead)
   // (vp_lexreal -1: p names nothing, refused alike whatever exists; -2: where it leads cannot be told, refused)
   if (h < 0) {

@@ -93,7 +93,8 @@ end
 local function paxfields(data, opts)
   local fields, kept, invalid = {}, {}, nil
   local i = 1
-  while i <= #data do
+  -- Zeros after the last record are padding.
+  while i <= #data and data:byte(i) ~= 0 do
     local n, key, start = data:match("^(%d+) ([^=\n]+)=()",i)
     n = tonumber(n)
     if not n or n > #data-i+1 or i+n <= start then return end
@@ -136,6 +137,8 @@ local function normalize(S, fd, length, opts)
     if not h or #h ~= 512 then return end
     if h == zero then break end
     local kind = h:sub(157,157)
+    -- Solaris' old name for a PAX header.
+    if kind == "X" then kind = "x" end
     local size = octal(h:sub(125,136))
     if kind == "V" and h:sub(125,136) == zero:sub(1,12) then size = 0 end
     local expected = octal(h:sub(149,156):match("^[^%z]*"))
@@ -198,7 +201,7 @@ local function normalize(S, fd, length, opts)
         local member = vp.read(fd,512)
         if not member then return end
         -- Consecutive per-file headers replace each other as a unit.
-        if member:sub(157,157) == "x" then new, consumed, pending = "", nextpos, nil end
+        if member:sub(157,157):find("[xX]") then new, consumed, pending = "", nextpos, nil end
       end
     elseif kind == "A" and opts.listing and magic == "ustar\00000" and nextpos <= length then
       -- Solaris stores ACLs in separate records bearing the member name.

@@ -11,6 +11,7 @@ dialectsh is, how to build it and how to run its tests.
 | [behaviour.md](behaviour.md) | The rules the languages share, and where 0.1 does not keep them yet |
 | [architecture.md](architecture.md) | The one-process model, the runtime, the frontends, the hooks, and what the design costs |
 | [frontends/](frontends/README.md) | One page per frontend (sh, bash, zsh, nu, make, just, ninja, task, jq, python): what works, what is refused, what differs |
+| [awk.md](awk.md) | The bundled awk: the GNU awk extensions it has, and what differs |
 | [ENVIRONMENT.md](ENVIRONMENT.md) | The environment variables dialectsh reads |
 | [hardening.md](hardening.md) | Hardened builds (`DSH_HARDEN=1`: fortify, stack protection, CET or PAC/BTI, PIE) and the sanitizer crash-test build (`DSH_SANITIZE`, `t/sancheck.sh`), with their cost |
 

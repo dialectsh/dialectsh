@@ -31,7 +31,9 @@ local function install(P,G,H)
   -- glibc's packing: 12 low and 20 high bits of the major, 8 low and 24 high bits of the minor.
   define("makedev",2,2,function(a)
     local major,minor = P.index(a[1]),P.index(a[2])
-    if major < 0 or minor < 0 or major > 0xffffffff or minor > 0xffffffff then P.fail("OverflowError") end
+    if major < 0 or minor < 0 or major > 0xffffffff or minor > 0xffffffff then
+      P.fail("OverflowError", "Python int too large to convert to C unsigned int")
+    end
     return ((major & 0xfffff000) << 32) | ((major & 0xfff) << 8) | ((minor & 0xffffff00) << 12) | (minor & 0xff)
   end)
   define("major",1,1,function(a)
@@ -46,7 +48,10 @@ local function install(P,G,H)
     H.dirfd(a[4])
     local path,_,obj = H.path(a[1])
     local uid,gid = P.index(a[2]),P.index(a[3])
-    if uid < -1 or gid < -1 or uid > 0xffffffff or gid > 0xffffffff then P.fail("OverflowError") end
+    if uid < -1 or gid < -1 or uid > 0xffffffff or gid > 0xffffffff then
+      P.fail("OverflowError",
+        (uid < -1 and "uid" or gid < -1 and "gid" or uid > 0xffffffff and "uid" or "gid").." is "..((uid < -1 or gid < -1) and "less than minimum" or "greater than maximum"))
+    end
     check(obj,nil,dfs.chown(path,uid & 0xffffffff,gid & 0xffffffff,nofollow))
     return N
   end

@@ -23,6 +23,8 @@ static int wr(const char *b, int n) {
     }
     b += r;
     n -= r;
+    if (n)
+      vp_poll(); // (a signal that came as a part was written)
   }
   return 0;
 }

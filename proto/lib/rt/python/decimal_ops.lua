@@ -8,7 +8,7 @@ return function(P,G,D)
   local functions={}
   local function operand(v)
     local x=coerce(v)
-    check(x)
+    check(x,"TypeError","conversion from "..P.type_name(v).." to Decimal is not supported")
     return x
   end
   local plain={adjusted=true,copy_abs=true,copy_negate=true,canonical=true}
@@ -16,14 +16,14 @@ return function(P,G,D)
     local simple=plain[name] or name:match("^is_") and name~="is_normal" and name~="is_subnormal"
     ns[name]=m(function(a,k)
       if simple then
-        check(#a==1 and #k==0)
+        if #a~=1 or #k>0 then P.bad_call(a, k, 1, 1) end
         return f(D.context(),a[1])
       end
       local x,c=D.bind(a,k,{"self","context"},1)
       return f(D.context(c),x)
     end)
     ctx[name]=m(function(a,k)
-      check(#a==2 and #k==0)
+      if #a~=2 or #k>0 then P.bad_call(a, k, 2, 2) end
       return f(a[1],operand(a[2]))
     end)
   end
@@ -34,7 +34,7 @@ return function(P,G,D)
       return f(D.context(c),x,operand(y))
     end)
     ctx[name]=m(function(a,k)
-      check(#a==3 and #k==0)
+      if #a~=3 or #k>0 then P.bad_call(a, k, 3, 3) end
       return f(a[1],operand(a[2]),operand(a[3]))
     end)
   end
@@ -117,7 +117,7 @@ return function(P,G,D)
     return quant(c,x,operand(y),rounding(c,r))
   end)
   ctx.quantize=m(function(a,k)
-    check(#a==3 and #k==0)
+    if #a~=3 or #k>0 then P.bad_call(a, k, 3, 3) end
     return quant(a[1],operand(a[2]),operand(a[3]),a[1].rounding)
   end)
   for _,name in ipairs({"to_integral","to_integral_value","to_integral_exact"}) do
@@ -133,14 +133,16 @@ return function(P,G,D)
       return integral(c,x,rounding(c,r))
     end)
     ctx[name]=m(function(a,k)
-      check(#a==2 and #k==0)
+      if #a~=2 or #k>0 then P.bad_call(a, k, 2, 2) end
       return integral(a[1],operand(a[2]),a[1].rounding)
     end)
   end
   for name,mode in pairs({__floor__=G.ROUND_FLOOR,__ceil__=G.ROUND_CEILING,__round__=G.ROUND_HALF_EVEN}) do
     ns[name]=m(function(a,k)
-      check(#k==0 and #a>=1 and #a<=(name=="__round__" and 2 or 1))
+      local most=name=="__round__" and 2 or 1
+      if #k>0 or #a<1 or #a>most then P.bad_call(a, k, 1, most) end
       local x=a[1]
+      check(a[2]==nil or I.isint(P.payload(a[2])),"TypeError","optional arg must be an integer")
       if a[2]~=nil then return quant(D.context(),x,make(1,"1",-P.index(a[2])),D.context().rounding) end
       if not x.k and x.e<0 then x=D.rescale(x,0,mode) end
       return H.call(ns.__int__,x)
@@ -200,7 +202,7 @@ return function(P,G,D)
     return add(c,product(c,x,y),z)
   end)
   ctx.fma=m(function(a,k)
-    check(#a==4 and #k==0)
+    if #a~=4 or #k>0 then P.bad_call(a, k, 4, 4) end
     return H.call(ns.fma,operand(a[2]),a[3],a[4],a[1])
   end)
   local function divide(c,x,y)
@@ -306,7 +308,8 @@ return function(P,G,D)
   local ops={add="add",sub="subtract",mul="multiply",truediv="divide",floordiv="divide_int",mod="remainder",divmod="divmod",pow="power"}
   for op,name in pairs(ops) do
     for _,prefix in ipairs({"","r"}) do
-      ns["__"..prefix..op.."__"]=m(function(a)
+      ns["__"..prefix..op.."__"]=m(function(a,k)
+        if #a<2 then P.bad_call(a,k,2,op=="pow" and 3 or 2) end
         local x,y=a[1],coerce(a[2])
         if not y then return P.notimpl end
         if prefix=="r" then x,y=y,x end
@@ -316,7 +319,7 @@ return function(P,G,D)
     ns[name]=nil
   end
   ctx.create_decimal=m(function(a,k)
-    check(#a<=2 and #k==0)
+    if #a>2 or #k>0 then P.bad_call(a, k, 1, 2) end
     local v=H.optional(a[2],0)
     if type(v)=="string" and v:find("[%s_]") then return invalid(a[1],"ConversionSyntax") end
     local x=D.convert(a[1],v)
@@ -327,7 +330,7 @@ return function(P,G,D)
     return finish(a[1],x)
   end)
   ctx.create_decimal_from_float=m(function(a,k)
-    check(#a==2 and #k==0)
+    if #a~=2 or #k>0 then P.bad_call(a, k, 2, 2) end
     return finish(a[1],H.method(G.Decimal,"from_float",a[2]))
   end)
 end

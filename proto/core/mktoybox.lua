@@ -67,6 +67,8 @@ enable('top', 'posix', true)
 ed('toys/posix/ps.c', {'void top_main(void)\n{', [[void top_main(void)
 {
   if (!FLAG(b)) error_exit("only batch mode (-b) is supported");]]})
+-- toybox env shows variables: an entry without "=" (the runtime's note to its own utilities) is none.
+ed('toys/posix/env.c', {'*ev; ev++) xprintf(', "*ev; ev++) if (strchr(*ev, '=')) xprintf("})
 -- Accept util-linux hex prefixes. Never silently truncate a PID to pid_t
 -- or discard nonzero high bits when the mask exceeds toybuf.
 ed('toys/other/taskset.c',
@@ -283,22 +285,6 @@ ed('toys/posix/cp.c',
 ed('toys/posix/tar.c',
   {"xcreate(name, fd, 0700)", "xcreate(name, fd, ala & (geteuid() ? 0644 : 0600) & ~toys.old_umask)"})
 
--- A PAX extension is metadata even when the ustar signature is missing.
--- Treating its payload as an ordinary file can overwrite the header name.
-ed('toys/posix/tar.c',
-  {"&& (*tar.magic && tar.type)", "&& ((*tar.magic && tar.type) || tar.type=='g' || tar.type=='x')"})
-
--- Verbose creation displays one printable line per member. Sanitize only
--- ASCII controls in a display copy, preserving UTF-8 bytes and the actual name.
-ed('toys/posix/tar.c', {[=[if (FLAG(v)) dprintf(1+(TT.fd==1), "%s\n", hname);]=],
-  [=[if (FLAG(v)) {
-    char *display = xstrdup(hname);
-    for (unsigned char *p = (unsigned char *)display; *p; p++)
-      if (*p < 32 || *p == 127) *p = '?';
-    dprintf(1+(TT.fd==1), "%s\n", display);
-    free(display);
-  }]=]})
-
 -- Accept padding in the end marker after a zero checksum. A checked member with a blank
 -- name still consumes its data and may have a PAX override. Include actual
 -- blank names in listings, but skip them on extraction as before.
@@ -405,6 +391,12 @@ static unsigned compact_pax(char **result, long long left)
     for (;;) {
       if (n==sizeof(prefix)-1 || n>=left) error_exit("bad PAX length");
       xreadall(TT.fd, prefix+n, 1);
+      // Zeros after the last record are padding.
+      if (!n && !*prefix) {
+        skippy(left-1);
+        buf[used] = 0;
+        return used;
+      }
       if (prefix[n]<'0' || prefix[n]>'9') break;
       n++;
     }
@@ -477,10 +469,7 @@ ed('toys/posix/tar.c',
               if (!FLAG(t)) error_exit("bad PAX size");
               error_msg("bad PAX size");
               pax_size = -1;
-            }]=]},
-  -- Link lengths are metadata, never a stored payload or a sparse size.
-  {"        TT.hdr.size = 0;\n\n    // Files are seen",
-   "        TT.hdr.ssize = TT.hdr.size = 0;\n\n    // Files are seen"})
+            }]=]})
 
 -- dirtree reads through a duplicate of the directory descriptor. It closes
 -- that stream before statting any entries. In the current strand's own fd

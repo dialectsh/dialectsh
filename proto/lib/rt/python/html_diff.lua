@@ -10,7 +10,7 @@ return function(P,G,H,matcher,groups)
     a[1].tabs=P.index(o.tabsize or 8)
     if o.wrapcolumn and o.wrapcolumn~=P.none then
       a[1].width=P.index(o.wrapcolumn)
-      if a[1].width<1 then P.fail("ValueError") end
+      if a[1].width<1 then P.fail("ValueError", "wrapcolumn must be positive") end
     end
     a[1].junk=o.linejunk
     return P.none
@@ -70,7 +70,9 @@ return function(P,G,H,matcher,groups)
       local body=render(o)
       if name=="make_table" then return body end
       local charset=o.charset or "utf-8"
-      if not charset:match("^[%w._-]+$") then P.fail("ValueError") end
+      if not charset:match("^[%w._-]+$") then
+        P.fail("ValueError", "invalid character set: "..P.repr(charset))
+      end
       local css=".diff{font-family:monospace}.diff_add{background:#afa}.diff_sub{background:#faa}.diff_chg{background:#ffa}"
       local page='<!DOCTYPE html><html><head><meta http-equiv="Content-Type" content="text/html; charset='..charset..'"><style>'..css..'</style></head><body>'..body..'</body></html>'
       return H.method(H.method(page,"encode",charset,"xmlcharrefreplace"),"decode",charset)

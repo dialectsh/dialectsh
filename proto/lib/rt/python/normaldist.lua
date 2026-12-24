@@ -6,7 +6,7 @@ return function(P,G,H,invalid)
   local D=P.class("NormalDist",{},ns)
   G.NormalDist=D
   local function num(v)
-    if type(v)=="string" then P.fail("TypeError") end
+    if type(v)=="string" then P.fail("TypeError", P.must_be("argument","a real number",v)) end
     return call(B.float,v)
   end
   ns.__init__=P.native_method(function(a,k)
@@ -19,7 +19,7 @@ return function(P,G,H,invalid)
   local function method(name,arg,f)
     ns[name]=P.native_method(function(a,k)
       local o=H.bind(a,k,{"self",arg})
-      if arg and o[arg]==nil then P.fail("TypeError") end
+      if arg and o[arg]==nil then P.missing_arguments(o,{"self",arg},2) end
       local x=o.self
       return f(x.attrs._mu,x.attrs._sigma,o[arg],P.typeof(x))
     end)
@@ -33,7 +33,7 @@ return function(P,G,H,invalid)
   end
   ns.from_samples=call(B.classmethod,P.native(function(a,k)
     local o=H.bind(a,k,{"cls","data"})
-    if o.data==nil then P.fail("TypeError") end
+    if o.data==nil then P.missing_arguments(o, {"data"}, 1) end
     local data=P.list(H.array(o.data))
     return call(o.cls,call(G.fmean,data),call(G.stdev,data))
   end))
@@ -62,7 +62,7 @@ return function(P,G,H,invalid)
   end
   method("inv_cdf","p",inverse)
   G._normal_dist_inv_cdf=P.native(function(a,k)
-    if #k~=0 or #a~=3 then P.fail("TypeError") end
+    if #k~=0 or #a~=3 then P.bad_call(a, k, 3, 3) end
     return inverse(num(a[2]),num(a[3]),a[1])
   end)
   G._normal_dist_inv_cdf.function_module="statistics"
@@ -102,7 +102,7 @@ return function(P,G,H,invalid)
   end
   ns.__radd__,ns.__rmul__=ns.__add__,ns.__mul__
   method("overlap","other",function(m,s,y)
-    if not P.isinstance(y,D) then P.fail("TypeError") end
+    if not P.isinstance(y,D) then P.fail("TypeError", "Expected another NormalDist instance") end
     local b,t=y.attrs._mu,y.attrs._sigma
     if s>t then m,b,s,t=b,m,t,s end
     if s==0 then invalid("overlap() not defined when sigma is zero") end
@@ -116,7 +116,7 @@ return function(P,G,H,invalid)
   end)
   ns.samples=P.native_method(function(a,k)
     local o=H.bind(a,k,{"self","n"},{seed=true})
-    if o.n==nil then P.fail("TypeError") end
+    if o.n==nil then P.missing_arguments(o, {"n"}, 1) end
     local n,x,out=P.index(o.n),o.self.attrs,{}
     local rng=P.import_module("random",0)
     if o.seed~=nil and o.seed~=P.none then rng=call(P.attr(rng,"Random"),o.seed) end

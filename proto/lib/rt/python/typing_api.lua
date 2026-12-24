@@ -5,7 +5,7 @@ return function(P,G,H,param,dummy)
   local bind_named=R.need("python/testargs")(P)
   local function unary(fn)
     return f(function(a,k)
-      if #a~=1 or #k>0 then P.fail("TypeError") end
+      if #a~=1 or #k>0 then P.bad_call(a, k, 1, 1) end
       return fn(a[1])
     end)
   end
@@ -16,7 +16,10 @@ return function(P,G,H,param,dummy)
   G.TypeAliasType=P.type_alias("",P.tuple({}),nil,P.current_context().globals).cls
   G.TypeAliasType.constructor=f(function(a,k)
     local o=bind_named(a,k,"name value type_params",2,2)
-    if type(o.name)~="string" or o.type_params~=nil and P.kind(o.type_params)~="tuple" then P.fail("TypeError") end
+    if type(o.name)~="string" or o.type_params~=nil and P.kind(o.type_params)~="tuple" then
+      P.fail("TypeError",
+        type(o.name)~="string" and P.must_be("typealias() argument 'name'","str",o.name) or "type_params must be a tuple")
+    end
     return P.type_alias(o.name,o.type_params or P.tuple({}),function() return o.value end,P.current_context().globals)
   end)
   G.AnyStr=H.call(G.TypeVar,"AnyStr",B.bytes,B.str)
@@ -30,7 +33,7 @@ return function(P,G,H,param,dummy)
   G.BinaryIO=stream_type("BinaryIO",G.IO,B.bytes)
   G.TextIO=stream_type("TextIO",G.IO,B.str)
   G.assert_type=f(function(a,k)
-    if #a~=2 or #k>0 then P.fail("TypeError") end
+    if #a~=2 or #k>0 then P.bad_call(a, k, 2, 2) end
     return a[1]
   end)
   G._ASSERT_NEVER_REPR_MAX_LENGTH=100
@@ -52,7 +55,9 @@ return function(P,G,H,param,dummy)
   G.NewType=H.class("NewType",nt)
   nt.__init__=P.native_method(function(a,k)
     local o=bind_named(a,k,"self name tp",3)
-    if type(o.name)~="string" then P.fail("TypeError") end
+    if type(o.name)~="string" then
+      P.fail("TypeError", "'"..P.type_name(o.name).."' object has no attribute 'rpartition'")
+    end
     local t=a[1].attrs
     t.__name__,t.__qualname__,t.__supertype__=o.name:match("[^.]*$"),o.name,o.tp
     t.__module__=P.lookup(P.current_context().globals,"__name__") or N
@@ -66,7 +71,7 @@ return function(P,G,H,param,dummy)
   G._idfunc=unary(function(x) return x end)
   G._idfunc.function_name,G._idfunc.function_module="_idfunc","_typing"
   nt.__call__=P.native_method(function(a,k)
-    if #a~=2 or #k>0 then P.fail("TypeError") end
+    if #a~=2 or #k>0 then P.bad_call(a, k, 2, 2) end
     return a[2]
   end)
   for name,key in pairs({override="__override__",final="__final__"}) do
@@ -102,7 +107,7 @@ return function(P,G,H,param,dummy)
     return P.wrap_native(wrapper,deco)
   end)
   G.dataclass_transform=f(function(a,k)
-    if #a>0 then P.fail("TypeError") end
+    if #a>0 then P.bad_call(a, nil, 0, 0) end
     local opts=H.options(k)
     local defaults={eq_default=true,order_default=false,kw_only_default=false,frozen_default=false,field_specifiers=P.tuple({})}
     local data,extra=P.dict(),P.dict()
@@ -145,7 +150,7 @@ return function(P,G,H,param,dummy)
     return H.call(B.list,H.method(group,"values"))
   end)
   G.clear_overloads=f(function(a,k)
-    if #a+#k>0 then P.fail("TypeError") end
+    if #a+#k>0 then P.bad_call(a,k,0,0) end
     H.method(G._overload_registry,"clear")
     return N
   end)

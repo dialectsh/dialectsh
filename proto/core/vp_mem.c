@@ -167,3 +167,10 @@ int vpl_memheld(lua_State *L) {
   lua_pushinteger(L, s ? (lua_Integer)s->budget : 0);
   return 1;
 }
+// vp.address(string) -> its address, as a light userdata: what a string is known by, as long as somebody holds it, where
+// comparing two long ones byte by byte would take too long (lib/rt/python/textindex.lua)
+int vpl_address(lua_State *L) {
+  luaL_checktype(L, 1, LUA_TSTRING);
+  lua_pushlightuserdata(L, (void *)lua_topointer(L, 1));
+  return 1;
+}

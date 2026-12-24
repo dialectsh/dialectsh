@@ -39,7 +39,7 @@ function M.init(P,G)
   G.getpwnam=P.native(function(a,k)
     check(P,a,k,1)
     local name=P.payload(a[1])
-    if type(name)~="string" then P.fail("TypeError") end
+    if type(name)~="string" then P.fail("TypeError", P.must_be("getpwnam() argument","str",a[1])) end
     if name:find("\0",1,true) then P.fail("ValueError","embedded null byte") end
     return records(1,name)
   end)

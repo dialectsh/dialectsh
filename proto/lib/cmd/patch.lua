@@ -2,36 +2,18 @@
 local R = ...
 local dfs = require "dfs"
 local C = R.need("compare")
-local formats = R.need("patchformats")
 local H = R.need("hunks")
 local P = R.need("patchopts")
+local parts = R.need("patchparts")
+local quote = R.need("../clitools/clilib.quote")
 
--- Replay a single section for legacy unified syntax and directory-link resolution.
-local function native(S,a,input)
-  local tmp,saved
-  if input then
-    tmp = assert(R.opentmp(S,R.get(S,"TMPDIR") or "/tmp",true))
-    saved = vp.save(0)
-    if not saved or not vp.write(tmp,input) or not vp.seek(tmp,0) or not vp.dup2(tmp,0) then
-      vp.close(tmp)
-      if saved then vp.close(saved) end
-      return 2
-    end
-    vp.close(tmp)
-  end
-  local pid,e = vp.spawn("/proc/self/exe",{"dsh","--applet-c",table.unpack(a)},R.utilenv(S,"patch"),nil,nil,true)
-  if saved then
-    vp.dup2(saved,0)
-    vp.close(saved)
-  end
-  if not pid then error(e,0) end
-  return R.waitfor(S,pid)
-end
+local NULLDEV = "/dev/null"
 
+-- NAME without its first N directories (nil: the last component alone); nil when nothing is left or it holds a NUL
 local function strip(name,n)
-  if not name or name:find("%z") or name:sub(1,1) == '"' then return end
+  if not name or name == "" or name:find("%z") then return end
   if not n then return name:match("[^/]+$") end
-  for i=1,n do
+  for _=1,n do
     name = name:match("^[^/]*/+(.+)$")
     if not name then return end
   end
@@ -43,9 +25,20 @@ local function join(dir,name)
   return name:sub(1,1) == "/" and name or dir.."/"..name
 end
 
--- A name from the patch must stay below the directory; one given on the command line (trusted) may be absolute, climb
--- with ".." or lead through a linked directory, as GNU's patch takes it.
-local function entry(dir,name,create,trusted)
+-- The directory PART of PARENT is a symbolic link: the way below DIR it leads to, without links, or nil when it leads
+-- out of DIR. PATH: PARENT's own way below DIR
+local function linked(dir,path,part)
+  local top,real = vp.realpath(dir),vp.realpath(dir.."/"..path..part)
+  if not top or not real then return end
+  if top ~= "/" then top = top.."/" end
+  return real:sub(1,#top) == top and real:sub(#top+1) or nil
+end
+
+-- A name from the patch must stay below the directory, also one that a rename or copy gives beside a named file; one
+-- given on the command line (TRUSTED) may be absolute, climb with ".." or lead through a linked directory, as GNU's
+-- patch takes it.
+local entry
+function entry(dir,name,create,trusted)
   if not name then return end
   local outside = name:match("^/") or ("/"..name.."/"):find("/../",1,true)
   if trusted and name:find("/",1,true) then
@@ -59,9 +52,19 @@ local function entry(dir,name,create,trusted)
   local parent
   parent,e = top:dir()
   if not parent then return nil,e end
-  for part in name:gmatch("([^/]+)/") do
+  local path = ""
+  for part,rest in name:gmatch("([^/]+)/+()") do
     if part ~= "." then
       local sub,why = parent:sub(part)
+      if not sub then
+        local st = vp.stat(dir.."/"..path..part,true)
+        local real = st and st.type == "l" and linked(dir,path,part)
+        if real then
+          parent:close()
+          return entry(dir,real.."/"..name:sub(rest),create)
+        end
+      end
+      path = path..part.."/"
       if not sub and create then
         local child <close> = dfs.hold(part,false,false,parent)
         local made,no
@@ -81,19 +84,39 @@ local function entry(dir,name,create,trusted)
   return file
 end
 
+-- a file name as GNU's patch shows it: quoted for the shell when it has a space or another special character
+-- (a control character stays as it is)
+local function shown(name)
+  if name:find("%c") and not name:find("'",1,true) then return "'"..name.."'" end
+  return quote.quotef(name,true)
+end
+
 -- GNU's words for what cannot be opened, made or removed (WHAT: "open", "create", "remove"): status 2
 local function cannot(what,name,e)
-  vp.write(2,"patch: **** Can't "..what.." file "..name.." : "..tostring(e or "No such file or directory").."\n")
+  vp.write(2,"patch: **** Can't "..what.." file "..shown(name).." : "..tostring(e or "No such file or directory").."\n")
   return 2
 end
 
-local function install(dst,data,mode,exclusive)
-  local fd,file,dir = dst:temp(mode)
-  if not fd then return false,file end
-  local ok,e = vp.write(fd,data)
-  if ok then ok,e = dfs.fchmod(fd,mode) end
+-- DATA into the new FILE, open as FD; LINK: a symbolic link to DATA takes its place
+local function fill(fd,file,data,mode,link)
+  local ok,e = true,nil
+  if not link then
+    ok,e = vp.write(fd,data)
+    if ok then ok,e = dfs.fchmod(fd,mode) end
+  end
   local closed,why = dfs.closefd(fd)
   if ok and not closed then ok,e = closed,why end
+  if not ok or not link then return ok,e end
+  if data:find("%z") then return nil,"Invalid argument" end
+  ok,e = file:unlink()
+  if ok then ok,e = file:symlink(data) end
+  return ok,e
+end
+
+local function install(dst,data,mode,exclusive,link)
+  local fd,file,dir = dst:temp(mode)
+  if not fd then return false,file end
+  local ok,e = fill(fd,file,data,mode,link)
   if ok then ok,e = dfs.renameh(file,dst,exclusive) end
   if not ok then file:unlink() end
   dir:unlink(true)
@@ -103,28 +126,29 @@ local function install(dst,data,mode,exclusive)
 end
 
 -- DATA as the file NAME, held as DST (nil: E says why): true, or false once the reason is told. DST is asked about
--- first when a policy is set, and nothing is made beside it when that is refused
-local function store(name,dst,e,data,mode,exclusive)
+-- first when a policy is set, and nothing is made beside it when that is refused. LINK: a symbolic link to DATA
+local function store(name,dst,e,data,mode,exclusive,link)
   local ok = false
-  if dst then ok,e = install(dst,data,mode,exclusive) end
+  if dst then ok,e = install(dst,data,mode,exclusive,link) end
   if not ok then cannot("create",name,e) end
   return ok
 end
 
--- an ed script (-e, or found as one): applied to ORIGFILE, without a message, as GNU's patch has ed do it
-local function edscript(o,f,dir,data)
-  if not f[1] then
+-- an ed script (-e, or found as one): applied to the file NAME (TRUSTED: given on the command line), without a message,
+-- as GNU's patch has ed do it
+local function edscript(o,name,dir,data,trusted)
+  if not name then
     vp.write(2,"patch: **** ed scripts need a file name to patch\n")
     return 2
   end
-  local file <close> = entry(dir,f[1],false,true)
+  local file <close> = entry(dir,name,false,trusted)
   local st = file and file:stat(true)
   if not st then
-    vp.write(2,"patch: **** Can't open file "..f[1].." : No such file or directory\n")
+    vp.write(2,"patch: **** Can't open file "..name.." : No such file or directory\n")
     return 2
   end
   local fd,e = file:open("rN")
-  if not fd then return cannot("open",f[1],e) end
+  if not fd then return cannot("open",name,e) end
   local input = dfs.readall(fd,math.maxinteger)
   dfs.closefd(fd)
   local result = P.ed(data,input or "")
@@ -137,13 +161,16 @@ local function edscript(o,f,dir,data)
     vp.write(1,result)
     return 0
   end
-  local dst <close>,why = entry(dir,o.out or f[1],true,true)
-  return store(o.out or f[1],dst,why,result,st.mode & 511) and 0 or 2
+  local dst <close>,why = entry(dir,o.out or name,true,trusted or o.out ~= nil)
+  return store(o.out or name,dst,why,result,st.mode & 511) and 0 or 2
 end
 
+-- the identity of a file, for the ones already patched in this run
 local function identity(st)
   if st and st.dev then return st.dev..":"..st.ino end
 end
+
+local function counted(n) return n.." out of "..n..(n == 1 and " hunk" or " hunks") end
 
 -- GNU's report of a file it cannot find (no terminal to ask on: it skips the patch). LEAD: the lines before the
 -- first hunk, AT: that hunk's line in the whole patch
@@ -157,7 +184,7 @@ local function notfound(o,lead,at,count)
     C.out("--------------------------\n")
   end
   C.out("File to patch: \nSkip this patch? [y] \nSkipping patch.\n")
-  C.out(count.." out of "..count..(count == 1 and " hunk" or " hunks").." ignored\n")
+  if count > 0 then C.out(counted(count).." ignored\n") end
   return 1
 end
 
@@ -183,250 +210,370 @@ local function prune(dir,name)
   end
 end
 
--- whether a header's time is the epoch, in whatever zone the patch was made: diff -N writes it for a missing file
-local function epoch(stamp)
-  local day,h,m,s,sign,zh,zm = stamp:match("^(%d+%-%d+%-%d+) (%d%d):(%d%d):(%d%d)%.?0* ([-+])(%d%d)(%d%d)$")
-  local days = day == "1970-01-01" and 0 or day == "1969-12-31" and -1
-  if not days then return false end
-  local offset = (zh*60+zm)*60
-  return days*86400+(h*60+m)*60+s == (sign == "-" and -offset or offset)
+-- which of the names OLD and NEW a patch to one file means: the one that exists, else the shorter one
+local function choose(dir,old,new)
+  local a <close> = entry(dir,old)
+  local b <close> = entry(dir,new)
+  local function rank(name)
+    local _,depth = name:gsub("/","")
+    return ("%09d%09d%09d"):format(depth,#name:match("[^/]+$"),#name)
+  end
+  local first,second = a and a:stat(true),b and b:stat(true)
+  if not first == not second then return rank(new) < rank(old) and new or old end
+  return second and new or old
 end
 
-local function section(S,o,f,dir,data,base)
-  local function fallback(src)
-    local args = {"patch","-d",dir}
-    if o.p then args[#args+1] = "-p"..o.p end
-    if o.F then args[#args+1] = "-F"..o.F end
-    for _,flag in ipairs({"f","s","R","l","u"}) do
-      if o[flag] then args[#args+1] = "-"..flag end
-    end
-    if o.D then args[#args+1] = "--dry-run" end
-    if f[1] then
-      args[#args+1] = "--"
-      args[#args+1] = f[1]
-    end
-    local path = src and join(dir,src)
-    if o.V or path and o.seen[identity(vp.stat(path))] then
-      table.insert(args,2,"--no-backup-if-mismatch")
-    end
-    local status = native(S,args,data)
-    if path and status == 0 then
-      local key = identity(vp.stat(path))
-      if key then o.seen[key] = true end
-    end
-    return status
+-- NAME, or nil when it leads out of the directory
+local function harmless(name)
+  if not name or not name:match("^/") and not ("/"..name.."/"):find("/../",1,true) then return name end
+  C.out("Ignoring potentially dangerous file name "..shown(name).."\n")
+end
+
+-- the patch P the other way round
+local function turn(p)
+  p.creating,p.deleting = p.deleting,p.creating
+  p.mode,p.oldmode = p.oldmode,p.mode
+  p.old,p.new = p.new,p.old
+  p.hunks = H.reverse(p.hunks)
+end
+
+-- the type of a file that git's MODE names, "l" or "f" (a submodule is patched as a text file, as GNU does it)
+local function kind(mode)
+  return mode and (mode & 61440 == 40960 and "l" or "f")
+end
+-- the permissions in MODE | nil: it has none
+local function permissions(mode)
+  return mode and mode & 61440 == 32768 and mode & 511 or nil
+end
+
+-- the names of a patch that renames or copies, into P -> true | nil: it has no two that may be used
+local function pair(o,p,head,safe,named)
+  local from,to = p.old,p.new
+  if o.R then from,to = to,from end
+  from,to = named or safe(from),safe(to)
+  if not from or not to then return end
+  p.src,p.dest = from,to
+  p.old,p.new = (o.R and to or from),(o.R and from or to)
+  if from == to and p.action == "renamed" then
+    -- (the file given, or without -p the last part of both names, is the new name)
+    p.note = " (already renamed from "..shown(strip(o.R and head.new or head.old,o.p and C.number(o.p)) or named)..")"
+    p.action = nil
   end
-  local lines = C.lines(data)
-  local function filename(line)
-    if epoch(line:match("\t([^\n]+)") or "") then return "/dev/null" end
-    return line:match("^... ([^\t\n]+)\t") or line:match("^... (%S+)")
-  end
-  local old,new,first,action,from,to,gitold,gitnew,format
-  for i,line in ipairs(lines) do
-    if line:match("^diff %-%-git ") then
-      if from or old then return fallback() end
-      from,to = line:match("^diff %-%-git (%S+) (%S+)\n$")
-    elseif line:match("^rename from ") or line:match("^copy from ") then
-      local verb
-      verb,gitold = line:match("^(%a+) from (.+)\n$")
-      if not verb then return fallback() end
-      gitnew = (lines[i+1] or ""):match("^"..verb.." to (.+)\n$")
-      if not gitnew then return fallback() end
-      action = verb == "rename" and "renamed" or "copied"
-    elseif line:match("^%*%*%* ") and (lines[i+1] or ""):match("^%-%-%- ") then
-      old,new = filename(line),filename(lines[i+1])
-      first,format = i+2,"c"
-      break
-    elseif f[1] and line:match("^%*%*%*%*%*%*%*%*") then
-      old,new,first,format = f[1],f[1],i,"c"
-      break
-    elseif line:match(formats.command) then
-      if not f[1] then return fallback() end
-      old,new,first,format = f[1],f[1],i,"n"
-      break
-    elseif f[1] and line:match("^@@ %-") then
-      old,new,first,format = f[1],f[1],i,"u"
-      break
-    elseif line:match("^%d+,?%d*[acd]\n$") then
-      return edscript(o,f,dir,data)
-    elseif line:match("^%-%-%- ") and (lines[i+1] or ""):match("^%+%+%+ ") then
-      old,new = filename(line),filename(lines[i+1])
-      first,format = i+2,"u"
-      break
-    end
-  end
-  local lead = first and table.move(lines,1,first-1,1,{}) or {}
-  local at = (base or 0)+(first or 1)
-  if o.verbose and first then verbose(lead,format) end
-  if first then
-    if (o.c or o.u or o.n) and not o[format] then
-      vp.write(2,"patch: **** Only garbage was found in the patch input.\n")
-      return 2
-    end
-    if format ~= "u" then
-      lines = formats.convert(lines,first)
-      if not lines then
-        vp.write(2,"patch: **** malformed patch\n")
-        return 2
-      end
-      lines = C.lines(table.concat(lines))
-      first = 1
-    end
-  end
-  if not first and from and not action then
-    if data:match("\nnew file mode %d+") then old,new="/dev/null",to
-    elseif data:match("\ndeleted file mode %d+") then old,new=from,"/dev/null" end
-  end
+  return true
+end
+
+-- What the patch with HEAD and HUNKS is to do, as asked with the options O (-p, -R) and the operand NAMED
+-- -> {src, dest = the file it reads and the one it writes, given = src is the operand, old, new = the names for a reject
+--     file, hunks, creating, deleting, action = "renamed" or "copied", mode = the mode it sets,
+--     type = "l" for a symbolic link, "f" for a file or nil: any, retype = the modes of a change of type}
+-- | nil, "names" when a rename or copy lacks one: no name is left
+local function planned(o,named,dir,head,hunks)
+  local old,new = head.old,head.new
+  local p = {hunks = hunks, action = head.action, creating = head.creating, deleting = head.deleting, old = old,
+    new = new, mode = head.newmode or head.created, oldmode = head.oldmode or head.deleted,
+    given = named ~= nil, format = head.format, git = head.git, type = kind(head.created or head.deleted or head.oldmode or head.mode)}
+  if head.oldmode and head.newmode and kind(head.newmode) ~= kind(head.oldmode) then p.retype = {head.oldmode,head.newmode} end
   local n = o.p and C.number(o.p)
-  if action then
-    if not from or not to or f[1] then return fallback() end
-    if strip(from,1) ~= gitold or strip(to,1) ~= gitnew then return 1 end
-    old,new = from,to
-    n = n or 1
-  elseif not first and not old then
-    if from and data:match("\nnew mode %d+") then old,new=from,to
-    else return fallback() end
-  end
-  local newmode=data:match("\nnew mode ([0-7]+)\n")
-  newmode=newmode and tonumber(newmode,8)
-  local creating,deleting=old=="/dev/null",new=="/dev/null"
-  if creating then old=new end
-  if deleting then new=old end
-  local hunks = first and H.parse(lines,first)
-  if first and not hunks then
-    if format == "u" then return fallback() end
-    vp.write(2,"patch: **** malformed patch\n")
-    return 2
-  end
-  if old:sub(1,1) == '"' or new:sub(1,1) == '"' then return fallback() end
-  if not f[1] then old,new = strip(old,n),strip(new,n) end
-  if not old or not new then return notfound(o,lead,at,#(hunks or {})) end
-  if not action and not f[1] and old ~= new then
-    local a <close> = entry(dir,old)
-    local b <close> = entry(dir,new)
-    local function rank(name)
-      local _,depth = name:gsub("/","")
-      return ("%09d%09d%09d"):format(depth,#name:match("[^/]+$"),#name)
-    end
-    if b and b:stat(true) and (not a or not a:stat(true) or rank(new)<rank(old)) then old=new end
-  end
-  local src = f[1] or old
-  local dest = action and new or src
-  hunks = hunks or {}
-  if o.R then
-    creating,deleting = deleting,creating
-    hunks = H.reverse(hunks)
-  end
-  local named = f[1] ~= nil
-  local source <close> = entry(dir,src,false,named)
-  local st = source and source:stat(true)
-  if st and st.type ~= "f" then return 1 end
-  local choice
-  if creating and st and st.size ~= 0 then
-    choice = H.decision(o,"The next patch would create the file "..src..",\nwhich already exists!")
-  elseif deleting and not st then
-    choice = H.decision(o,"The next patch would delete the file "..src..",\nwhich does not exist!")
-  elseif not creating and not st then
-    local add = #hunks > 0
-    for _,h in ipairs(hunks) do add = add and h.start == 1 and #h.old == 0 end
-    -- (hunks that only add, at line 0, make the file; a named ORIGFILE is patched as empty and fails)
-    if add then creating = true
-    elseif vp.stat(join(dir,src),true) then return fallback(src)
-    elseif not f[1] then return notfound(o,lead,at,#hunks) end
-  end
-  if choice == "skip" then
-    C.out(#hunks.." out of "..#hunks..(#hunks == 1 and " hunk" or " hunks").." ignored\n")
-    return 1
-  elseif choice == "reverse" then
-    creating,deleting = deleting,creating
-    hunks = H.reverse(hunks)
-  end
-  local mode=data:match("new file mode (%d+)")
-  local exists = st ~= nil
-  st=st or {type="f",mode=mode and tonumber(mode,8) or 420}
-  local target <close>,refused = entry(dir,dest,(creating or action) and not o.D,named)
-  if not target and refused then return cannot("create",dest,refused) end
-  if not target and not (creating and o.D) or action and target:stat(true) then return 1 end
-  local input,e=""
-  if exists then
-    local fd,why = source:open("rN")
-    if not fd then return cannot("open",src,why) end
-    input,e = dfs.readall(fd,math.maxinteger)
-    dfs.closefd(fd)
-  end
-  if not input then error(e,0) end
-  local note = action and " ("..action.." from "..src..")" or ""
-  if o.out then note,dest = " (read from "..src..")",o.out end
-  if not o.s then C.out((o.D and "checking" or "patching").." file "..dest..note.."\n") end
-  local result,rejects,backup,ignored = H.apply(hunks,input,o,choice)
-  -- the reject file is held and asked about before anything changes, so a refusal costs nothing
-  local rejname = #rejects > 0 and not o.D and o.r ~= "-" and (o.r or dest..".rej")
-  local function rejectfile()
-    if rejname then return entry(dir,rejname,false,named or o.r ~= nil) end
-  end
-  local rej <close>,rejwhy = rejectfile()
-  if rejname then
-    local ok
-    if rej then ok,rejwhy = rej:claim() end
-    if not ok then return cannot("create",rejname,rejwhy) end
-  end
-  if o.out and not o.D then
-    -- -o: every result goes to OUT, one after the other ("-": standard output); the input stays as it is
-    if o.out == "-" then vp.write(1,result)
+  local function safe(name) return harmless(strip(name,n)) end
+  if p.action then
+    if not pair(o,p,head,safe,named) then return nil,"names" end
+  else
+    local before,after = old == NULLDEV and old,new == NULLDEV and new
+    if before then old = new end
+    if after then new = old end
+    local a,b
+    if named then a,b = strip(old,n) or named,strip(new,n) or named
     else
-      o.outdata = (o.outdata or "")..result
-      local file <close>,why = entry(dir,o.out,true,true)
-      if not store(o.out,file,why,o.outdata,st.mode & 511) then return 2 end
+      a = safe(old)
+      if new == old then b = a else b = safe(new) end
+      a,b = a or b,b or a
+      if not a then return end
     end
-  elseif not o.D then
-    local removing = (deleting or o.E and exists) and #rejects==0 and result==""
-    local writing = not removing
-      and (creating and not exists and #rejects == 0 or action or result ~= input or newmode)
-    -- the files this section changes are asked about before the first of them is (lib/rt/cmdguard.lua); the backup is
-    -- asked about as it is made, which is first. Missing directories of a new file are made, each asked about, above
-    if removing or action == "renamed" then
-      local ok,why = source:claim()
-      if not ok then return cannot("remove",src,why) end
-    end
-    if writing then
-      local ok,why = target:claim()
-      if not ok then return cannot("create",dest,why) end
-    end
-    if not ignored and not o.seen[identity(st)] and (o.b or backup and not o.V) then
-      if not exists then
-        if not o.s then C.out("Cannot stat file "..src..", skipping backup\n") end
-      else
-        local name = P.backupname(o,dir,src)
-        local orig <close>,why = entry(dir,name,true,named)
-        if not store(name,orig,why,input,st.mode & 511) then return 2 end
-      end
-    end
-    if writing and not store(dest,target,nil,result,(newmode or st.mode) & 511,action ~= nil) then return 2 end
-    if removing or action == "renamed" then
-      local ok,why = source:unlink()
-      if not ok then return cannot("remove",src,why) end
-      prune(dir,src)
-    end
-    if not ignored and target then
-      local key = identity(vp.stat(join(dir,dest)))
-      if key then o.seen[key] = true end
-    end
+    p.src = named or a ~= b and choose(dir,a,b) or a
+    p.dest = p.src
+    p.old,p.new = before or a,after or b
   end
-  if deleting and result ~= "" and not ignored then
-    if not o.s then C.out("Not deleting file "..src.." as content differs from patch\n") end
-    if #rejects == 0 then return 1 end
+  if o.R then turn(p) end
+  return p
+end
+
+-- the text of the held file SOURCE, where a LINK leads | nil, why
+local function content(source,link)
+  if link then return source:readlink() end
+  local fd,why = source:open("rN")
+  if not fd then return nil,why end
+  local data,e = dfs.readall(fd,math.maxinteger)
+  dfs.closefd(fd)
+  return data,e
+end
+
+-- whether the first of HUNKS says that nothing is left of the file ("+0,0"; a normal diff does not, GNU)
+local function emptying(p)
+  return p.hunks[1] and p.format ~= "n" and parts.empty(p.hunks[1],"new")
+end
+
+-- Whether the patch P is to be applied, by whether its file is there (ST: its stat)
+-- -> "skip", "reverse" (P is reversed then), "force" or nil: as it is; or "missing"
+local function decided(o,p,st)
+  local choice
+  local function ask(what,state)
+    local would = o.R and "The next patch, when reversed, would " or "The next patch would "
+    choice = H.decision(o,would..what.." the file "..shown(p.src)..",\nwhich "..state.."!")
   end
-  if #rejects == 0 then return 0 end
-  local message = #rejects.." out of "..#hunks..(#hunks == 1 and " hunk" or " hunks")..(ignored and " ignored" or " FAILED")
-  if rejname then
-    local umask = vp.umask(0)
-    vp.umask(umask)
-    local body = "--- "..old.."\n+++ "..new.."\n"..table.concat(rejects)
-    if not store(rejname,rej,nil,body,438&~umask) then return 2 end
-    message = message.." -- saving rejects to file "..rejname
+  -- (POSIX has no such questions: a file is made only where there is none, and none is removed)
+  local empties = p.deleting or emptying(p)
+  if o.posix and st and (p.creating and st.size ~= 0 or empties) then return p.creating and "force" or nil end
+  if p.creating and st and st.size ~= 0 then ask("create","already exists")
+  elseif empties and not st then ask("delete","does not exist")
+  elseif empties and st.size == 0 and #p.hunks > 0 then ask("empty out","is already empty")
+  elseif not p.creating and not st then
+    -- (a first hunk that only adds, at line 0, makes the file; a named ORIGFILE is patched as empty and fails)
+    local h = p.hunks[1]
+    if h and h.start == 1 and #h.old == 0 then p.creating = true
+    elseif not p.given then return "missing" end
+  end
+  if choice == "reverse" then turn(p) end
+  return choice
+end
+
+-- the permissions of a new file that no patch names
+local function newmode()
+  local umask = vp.umask(0)
+  vp.umask(umask)
+  return 438 & ~umask
+end
+
+-- The reject file of P is held and asked about before anything changes, so a refusal costs nothing.
+-- -> its name and the held file, false: none is to be written | nil once the reason is told
+local function rejectfile(o,p,dir)
+  if o.D or o.r == "-" then return false end
+  local name = o.r or (o.out or p.dest)..".rej"
+  local file,why = entry(dir,name,false,o.r or o.out or p.given and p.dest == p.src)
+  local ok
+  if file then ok,why = file:claim() end
+  if ok then return name,file end
+  if file then file:close() end
+  cannot("create",name,why)
+end
+
+-- the hunks REJECTS of P go to the file held as FILE, after those of the patches before that go to the same NAME, and
+-- the message says so. WHAT: "FAILED" or "ignored"
+local function rejected(o,p,rejects,what,name,file)
+  local message = #rejects.." out of "..counted(#p.hunks):match("%d+ hunks?$").." "..what
+  if name then
+    local body = (o.rejects[name] or "").."--- "..p.old.."\n+++ "..p.new.."\n"..table.concat(rejects)
+    if not store(name,file,nil,body,newmode()) then return 2 end
+    o.rejects[name] = body
+    message = message.." -- saving rejects to file "..shown(name)
   end
   C.out(message.."\n")
   return 1
+end
+
+-- all of the patch P is rejected, for the reason WHY -> status
+local function refused(o,p,dir,why)
+  C.out("File "..why.."\n")
+  if #p.hunks == 0 then return 1 end
+  local name,held = rejectfile(o,p,dir)
+  if name == nil then return 2 end
+  local file <close> = held
+  local rejects = {}
+  for i,h in ipairs(p.hunks) do rejects[i] = h.raw end
+  return rejected(o,p,rejects,"ignored",name,file)
+end
+
+-- the result of a patch with -o: every one goes to the same place, one after the other; the input stays as it is
+local function output(o,dir,result,mode)
+  if o.out == "-" then
+    vp.write(1,result)
+    return true
+  end
+  o.outdata = (o.outdata or "")..result
+  local file <close>,why = entry(dir,o.out,true,true)
+  return store(o.out,file,why,o.outdata,mode)
+end
+
+-- git's patches all speak of the files as they were before the first: "copy from A" after a change to A means the old A,
+-- and "rename from A" after another file was renamed to A too. O.old keeps the text and mode of every file that such a
+-- patch changed, O.made the names that a rename or copy has given to another file. Text between two patches (the next
+-- message of a series) starts anew.
+local function original(o,p)
+  local kept = p.git and o.old[p.src]
+  if kept and (p.action == "copied" or p.action and o.made[p.src]) then return kept end
+end
+local function remember(o,p,s)
+  if not p.git then return end
+  if s.st and not o.old[p.src] then o.old[p.src] = {type=s.st.type,size=#s.input,mode=s.st.mode,text=s.input} end
+  if p.action then o.made[p.dest] = true end
+end
+
+-- The backup of the file NAME (TRUSTED: the operand), which held TEXT and had MODE; LINK: a symbolic link to TEXT
+-- -> true | nil once the reason is told
+local function backup(o,dir,trusted,name,text,mode,link)
+  local copy = P.backupname(o,dir,name)
+  local file <close>,why = entry(dir,copy,true,trusted)
+  return store(copy,file,why,text,mode & 511,false,link) or nil
+end
+-- The backups that P asks for: of the file it changes and of the name a rename or copy makes. A file that P makes or
+-- removes and that is not there has an empty one, like GNU's
+local function backups(o,p,dir,s,made)
+  if p.action ~= "copied" then
+    if s.st or made or p.creating or p.deleting then
+      if not backup(o,dir,p.given,p.src,s.input,s.st and s.mode or 420,s.st and s.link) then return end
+    elseif not o.s then C.out("Cannot stat file "..shown(p.src)..", skipping backup\n") end
+  end
+  local there = p.action and o.old[p.dest]
+  return not p.action or backup(o,dir,false,p.dest,there and there.text or "",there and there.mode or 420,
+    there and there.type == "l")
+end
+
+-- The files of P get the result R of its hunks: {result, rejects = their number, backup = one is due}.
+-- S: {source, target = the held files, st = the stat of the first (nil: it is new), input = its text, link = they are
+-- symbolic links, mode} -> true | nil once the reason is told
+local function change(o,p,dir,s,r)
+  local removing = r.result == "" and (o.E or p.deleting and not o.posix)
+  local writing = not removing
+    and (p.creating and not s.st and r.rejects == 0 or p.action or r.result ~= s.input or p.mode)
+  local leaving = s.st and (removing or p.action == "renamed" and not o.made[p.src])
+  -- the files this section changes are asked about before the first of them is (lib/rt/cmdguard.lua); the backup is
+  -- asked about as it is made, which is first. Missing directories of a new file are made, each asked about, before
+  if leaving then
+    local ok,why = s.source:claim()
+    if not ok then return cannot("remove",p.src,why) and nil end
+  end
+  if writing then
+    local ok,why = s.target:claim()
+    if not ok then return cannot("create",p.dest,why) and nil end
+  end
+  if not o.seen[identity(s.st)] and (o.b or r.backup and not o.V) then
+    if not backups(o,p,dir,s,r.result ~= "") then return end
+  end
+  if writing and not store(p.dest,s.target,nil,r.result,permissions(p.mode) or s.mode & 511,s.fresh,s.link) then return end
+  if leaving then
+    local ok,why = s.source:unlink()
+    if not ok then return cannot("remove",p.src,why) and nil end
+    p.left = true
+  end
+  if s.target then
+    local key = identity(vp.stat(join(dir,p.dest),true))
+    if key then o.seen[key] = true end
+  end
+  return true
+end
+
+-- a rename that was made before: the file has its new name, and only the hunks are left to apply -> the file | nil
+local function renamedbefore(p,dir)
+  if p.action ~= "renamed" then return end
+  local file = entry(dir,p.dest)
+  if file and file:stat(true) then
+    p.note = " (already renamed from "..p.src..")"
+    p.src,p.action,p.given = p.dest,nil,false
+    return file
+  end
+  if file then file:close() end
+end
+
+-- a patch that makes something else of the file than it is: GNU's refusal
+local function retyped(p)
+  C.out(("File %s: can't change file type from 0%o to 0%o.\n"):format(shown(p.src),(p.retype[1] or 0)&61440,(p.retype[2] or 0)&61440))
+  if #p.hunks > 0 then C.out(counted(#p.hunks).." ignored\n") end
+  return 1
+end
+
+-- Apply the patch P -> status
+local function patch(o,p,dir,lead,at)
+  local first <close> = entry(dir,p.src,false,p.given)
+  local source = first
+  local kept = original(o,p)
+  local st = kept or source and source:stat(true)
+  local moved <close> = not st and renamedbefore(p,dir) or nil
+  if moved then source,st = moved,moved:stat(true) end
+  if p.retype and st then return retyped(p) end
+  if st and st.type ~= (p.type or "f") then return refused(o,p,dir,shown(p.src).." is not a "
+    ..(p.type == "l" and "symbolic link" or "regular file").." -- refusing to patch") end
+  local choice = decided(o,p,st)
+  if choice == "missing" then return notfound(o,lead,at,#p.hunks) end
+  if choice == "skip" then
+    if #p.hunks > 0 then C.out(counted(#p.hunks).." ignored\n") end
+    return 1
+  end
+  local target <close>,no = entry(dir,p.dest,(p.action or not st) and not o.D and not o.out,
+    p.given and p.dest == p.src)
+  if not target and not o.out and (no or not o.D) then return cannot("create",p.dest,no) end
+  local there = p.action and target and target:stat(true)
+  if there then
+    if there.type ~= (p.type or "f") or not o.leaving[p.dest] then
+      return refused(o,p,dir,shown(p.dest).." already exists -- refusing to replace it by "..shown(p.src))
+    end
+    if not o.old[p.dest] then o.old[p.dest] = {type=there.type,size=there.size,mode=there.mode,
+      text=content(target,there.type == "l")} end
+  end
+  local input,why = kept and kept.text or "",nil
+  if st and not kept then
+    input,why = content(source,st.type == "l")
+    if not input then return cannot("open",p.src,why) end
+  end
+  local note = p.note or o.out and " (read from "..p.src..")" or p.action and " ("..p.action.." from "..p.src..")" or ""
+  if not o.s then C.out((o.D and "checking" or "patching")..(p.type == "l" and " symbolic link " or " file ")
+    ..shown(o.out or p.dest)..note.."\n") end
+  local result,rejects,backup,ignored,turned = H.apply(p.hunks,input,o,choice,p.deleting)
+  if turned then turn(p) end
+  local rejname,held = false,nil
+  if #rejects > 0 then
+    rejname,held = rejectfile(o,p,dir)
+    if rejname == nil then return 2 end
+  end
+  local rejfile <close> = held
+  local mode = st and st.mode or newmode()
+  if o.out then
+    if not o.D and not output(o,dir,ignored and "" or result,mode & 511) then return 2 end
+  elseif not o.D and not ignored then
+    local files = {source=source,target=target,st=st,mode=mode,input=input,fresh=p.action and not there,
+      link=p.type == "l"}
+    local outcome = {result=result,rejects=#rejects,backup=backup}
+    if not change(o,p,dir,files,outcome) then return 2 end
+    remember(o,p,files)
+  end
+  if p.deleting and result ~= "" and not ignored and not o.posix then
+    if not o.s then C.out("Not deleting file "..shown(p.src).." as content differs from patch\n") end
+    if #rejects == 0 then return 1 end
+  end
+  local status = #rejects == 0 and 0 or rejected(o,p,rejects,ignored and "ignored" or "FAILED",rejname,rejfile)
+  if p.left then prune(dir,p.src) end
+  return status
+end
+
+-- one PART of the input LINES (see lib/rt/patchparts.lua) -> status
+local function section(o,named,dir,lines,part)
+  local head,hunks = part.head,part.hunks
+  if part.lost then
+    C.out("The hunk at input line "..part.lost.." belongs to no patch -- ignored\n")
+    return 1
+  end
+  if head.ed then
+    return edscript(o,named or harmless(strip(head.old,o.p and C.number(o.p))),dir,table.concat(lines,"",head.ed),named)
+  end
+  local lead = table.move(lines,part.from,head.first and head.first-1 or part.at,1,{})
+  if o.verbose and head.first then verbose(lead,head.format) end
+  if part.why then
+    vp.write(2,"patch: **** "..part.why.."\n")
+    return 2
+  end
+  if head.cr and not o.s then C.out("(Stripping trailing CRs from patch; use --binary to disable.)\n") end
+  local p,why = planned(o,named,dir,head,hunks)
+  if why then
+    C.out("Cannot "..(head.action == "renamed" and "rename" or "copy").." file without two valid file names\n")
+    if #hunks > 0 then C.out(counted(#hunks).." ignored\n") end
+    return 1
+  end
+  if not p then return notfound(o,lead,part.at,#hunks) end
+  if head.binary then
+    C.out("File "..shown(p.dest)..": git binary diffs are not supported.\n")
+    return 1
+  end
+  -- (text between two patches of git's: the next message of a series)
+  if head.apart then o.old,o.made = {},{} end
+  return patch(o,p,dir,lead,part.at)
 end
 
 local function run(S,a)
@@ -441,6 +588,7 @@ local function run(S,a)
   end
   o.seen = {}
   o.fuzz = math.tointeger(tonumber(o.F or "2"))
+  if o.posix and not o.B then o.V = true end
   local name = f[2] or o.i or "-"
   local path = name
   if path ~= "-" and path:sub(1,1) ~= "/" then path = dir.."/"..path end
@@ -449,36 +597,26 @@ local function run(S,a)
     vp.write(2,"patch: **** Can't open patch file "..name.." : "..tostring(data):gsub("^.-: ","").."\n")
     return 2
   end
-  if o.e then return edscript(o,f,dir,data) end
+  if o.e then return edscript(o,f[1],dir,data,true) end
   -- with -o -, what patch says goes to stderr: the patched text has stdout
   local out = C.out
   local restore <close> = setmetatable({},{__close = function() C.out = out end})
   if o.out == "-" then C.out = function(text) vp.write(2,text) end end
   local lines = C.lines(data)
-  local start,status,header = 1,0,false
-  local function finish(last)
-    local result = section(S,o,f,dir,table.concat(lines,"",start,last),start-1)
-    status = math.max(status,result)
-    start = last+1
+  o.old,o.made,o.rejects = {},{},{}
+  local list = parts.read(o,lines,f[1] ~= nil)
+  o.leaving = parts.renamed(list,o.R)
+  local status
+  for _,part in ipairs(list) do
+    status = math.max(status or 0,section(o,f[1],dir,lines,part))
+    -- (an error ends the program, as GNU's: what follows is not applied)
+    if status == 2 then return 2 end
   end
-  for i,line in ipairs(lines) do
-    local nextline,body = lines[i+1] or "",lines[i+2] or ""
-    if line:match("^Only in ") then
-      if header then finish(i-1) end
-      start,header = i+1,false
-    elseif line:match("^diff ") then
-      if header then finish(i-1) end
-      header = line:match("^diff %-%-git ") and "git"
-    elseif line:match("^%-%-%- ") and nextline:match("^%+%+%+ ") and body:match("^@@ ")
-        or line:match("^%*%*%* ") and nextline:match("^%-%-%- ") and body:match("^%*%*%*%*") then
-      if header == "file" then finish(i-1) end
-      header = "file"
-    elseif line:match(formats.command) then
-      header = "file"
-    end
+  if #lines > 0 and not status then
+    vp.write(2,"patch: **** Only garbage was found in the patch input.\n")
+    return 2
   end
-  if start <= #lines or start == 1 then finish(#lines) end
   if o.verbose then C.out("done\n") end
-  return status
+  return status or 0
 end
 return {run=run,accepts=function() return true end}

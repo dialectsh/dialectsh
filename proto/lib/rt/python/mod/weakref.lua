@@ -25,7 +25,7 @@ function M.init(P, G)
       local ref = item.ref
       local callback = ref.callback
       ref.callback = N
-      local ok,err = pcall(H.call,callback,ref)
+      local ok,err = P.pcall(H.call,callback,ref)
       if not ok then
         if not P.is_exception(err) then error(err,0) end
         P.unraisable(err,callback)
@@ -50,7 +50,7 @@ function M.init(P, G)
     return a[1].callback
   end))
   local function register(a,k,proxy)
-    if #k > 0 or #a < 1 or #a > 2 then P.fail("TypeError") end
+    if #k > 0 or #a < 1 or #a > 2 then P.bad_call(a, k, 1, 2) end
     local target,callback = a[1],H.optional(a[2],N)
     local instance = P.kind(target) == "instance"
     local unsupported = instance and target.cls.order and not target.cls.weakref
@@ -79,7 +79,7 @@ function M.init(P, G)
   -- handles from newest to oldest. Do not retain the handles in a strong index.
   for _,name in ipairs({"getweakrefs","getweakrefcount"}) do
     G[name] = P.native(function(a,k)
-      if #k ~= 0 or #a ~= 1 then P.fail("TypeError") end
+      if #k ~= 0 or #a ~= 1 then P.bad_call(a, k, 1, 1) end
       refresh()
       local value,items = a[1],{}
       items[1] = refs[value]
@@ -96,7 +96,7 @@ function M.init(P, G)
   end
   G.ref.constructor = P.native(register)
   ns.__call__ = nativeMethod(function(a,k)
-    if #a ~= 1 or #k > 0 then P.fail("TypeError") end
+    if #a ~= 1 or #k > 0 then P.bad_call(a, k, 1, 1) end
     refresh()
     return targets[a[1]] or N
   end)
@@ -141,7 +141,7 @@ function M.init(P, G)
     methods.__module__ = "weakref"
     methods.__qualname__ = name
     local cls=P.class(name,{},methods)
-    cls.constructor=P.native(function() P.fail("TypeError") end)
+    cls.constructor=P.native(function() P.fail("TypeError", "cannot create 'weakref."..name.."' instances") end)
     return cls
   end
   G.ProxyType=proxy_class("ProxyType",false)
@@ -152,7 +152,7 @@ function M.init(P, G)
   end
   G.ProxyTypes=P.tuple({G.ProxyType,G.CallableProxyType})
   G.proxy=P.native(function(a,k)
-    if #a == 0 then P.fail("TypeError") end
+    if #a == 0 then P.bad_call(a, nil, 1) end
     return register(a,k,H.call(B.callable,a[1]) and G.CallableProxyType or G.ProxyType)
   end)
   G.WeakSet = B.set

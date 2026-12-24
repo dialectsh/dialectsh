@@ -6,7 +6,7 @@
 local vp, R = vp, R
 local concat, tostring, type = table.concat, tostring, type
 local B = R.builtin
-local checksig, toplevel, dispatches, hasbashpath = R.checksig, R.toplevel, R.dispatches, R.hasbashpath
+local checksig, toplevel, hasbashpath = R.checksig, R.toplevel, R.hasbashpath
 -- each name this binary answers to that is another name of a frontend (the old dsh-NAME ones are kept as aliases)
 local NAMES = {
   ["dialectsh-sh"] = "dsh-sh", ["dialectsh-bash"] = "bash", ["dialectsh-make"] = "make", ["dsh-make"] = "make",
@@ -49,6 +49,21 @@ Runs dialectsh script only. With no file or command, reads standard input or sta
     return "Usage: " .. own
       .. " [option...] [-c COMMAND [ARG...] | FILE [ARG...]]\nthe ARGs go to the script's def main\n" .. R.version(base)
       .. "; dialectsh --help tells more\n"
+  end
+  if base == "dialectsh-python" then
+    return "Usage: " .. own .. " [option...] [-c COMMAND [ARG...] | -m MODULE [ARG...] | FILE [ARG...]]\n" .. [[
+Runs a subset of Python 3.13 (experimental). With no file or command, reads standard input or starts the prompt at
+a terminal.
+  -c COMMAND             run COMMAND
+  -m MODULE              run MODULE, one of your own or one of those docs/frontends/python.md names
+  -i                     prompt on standard input also when it is not a terminal
+  -E                     ignore PYTHONPATH and PYTHONINTMAXSTRDIGITS
+  -X int_max_str_digits=N
+                         the longest decimal text converted to or from an integer (0: any)
+  -q                     accepted: the prompt has no banner
+  --check FILE...        compile the files without running them
+  --version, --help
+]] .. R.version(base) .. "; dialectsh --help tells more\n"
   end
   if base == "dsh-sh" or base == "sh" then
     return "Usage: " .. own .. " [option...] [-c COMMAND [NAME [ARG...]] | FILE [ARG...]]\n" .. R.version(base)
@@ -119,6 +134,10 @@ function __main(argv)
   -- the names (spec/00-naming.md): dialectsh-NAME and the old dsh-NAME are the frontend NAME; dsh-sh and dsh-dsh stay
   -- one-language input modes; plain dialectsh is the dialectsh script mode, dsh (old) the sh mode
   local own = base
+  -- a text that is all of the program's output -> the exit status
+  local function info(text)
+    return R.need("utilout").checked(own, function() return vp.write(1, text) and 0 or 1 end)()
+  end
   base = NAMES[base] or base
   if base:match("^dialectsh%-%d+%.%d+$") or base:match("^dialectsh%-%d+%.%d+%.%d+$") then base = "dialectsh" end
   if not FRONTS[base] and not (R.luacmd[base] or vp.isapplet(base) or util[base]) then
@@ -178,43 +197,46 @@ function __main(argv)
       if name:match("^dialectsh%-") then names[#names + 1] = name end
     end
     table.sort(names)
-    vp.write(1, table.concat(names, "\n") .. "\n")
-    return 0
+    return info(table.concat(names, "\n") .. "\n")
   end
   if (base == "dialectsh" or base == "dsh") and argv[1] == "--install-links" then
     return R.need("install").run(table.move(argv, 2, #argv, 1, {}))
   end
+  -- a frontend's command line: what it prints itself (--version, a list) is checked as a utility's output is
+  local function cli(front, args, name)
+    return R.need("utilout").checked(own, function(S, a) return R.need(front).cli(S, a, name) end)(S, args)
+  end
   -- GNU make's command line (spec/11-make.md)
   if base == "make" then
-    local r = R.need("make").cli(S, argv)
+    local r = cli("make", argv)
     if type(r) == "number" then return r end
     argv = r
     base = "dsh"
   end
   -- just 1.59's command line (spec/12-just.md)
   if base == "just" then
-    local r = R.need("just").cli(S, argv)
+    local r = cli("just", argv)
     if type(r) == "number" then return r end
     argv = r
     base = "dsh"
   end
   -- ninja 1.13's command line (spec/13-ninja.md)
   if base == "ninja" then
-    local r = R.need("ninja").cli(S, argv)
+    local r = cli("ninja", argv)
     if type(r) == "number" then return r end
     argv = r
     base = "dsh"
   end
   -- go-task 3's command line (spec/15-task.md)
   if base == "task" then
-    local r = R.need("task").cli(S, argv)
+    local r = cli("task", argv)
     if type(r) == "number" then return r end
     argv = r
     base = "dsh"
   end
   -- zsh scripts (spec/17-zsh.md): the bash runtime with the zsh dialect
   if base == "zsh" then
-    local r = R.need("zsh").cli(S, argv)
+    local r = cli("zsh", argv)
     if type(r) == "number" then return r end
     argv = r
     base = "bash"
@@ -222,7 +244,7 @@ function __main(argv)
   -- nu 0.117's command line (lib/rt/nucli.lua): it sets the script, its arguments and the dialect itself
   local nucli
   if base == "nu" then
-    local r = R.need("nucli").cli(S, argv, own)
+    local r = cli("nucli", argv, own)
     if r then return r end
     nucli = true
   end
@@ -235,7 +257,7 @@ function __main(argv)
     local av = as == base and argv[1] ~= "--applet" and argv[1] ~= "--applet-c"
         and table.move(argv, 1, #argv, 2, {base})
       or table.move(argv, 2, #argv, 1, {})
-    if dispatches[as] then S.bashpath = hasbashpath(vp.environ()) end
+    S.bashpath = hasbashpath(vp.environ())
     -- we are the child already
     S.arg0 = as
     R.direct = true
@@ -275,8 +297,7 @@ function __main(argv)
   if base ~= "bash" and (argv[1] == "--version" or argv[1] == "--help") then
     local v = R.version(base)
     if v then
-      vp.write(1, argv[1] == "--help" and R.usage(own, base) or v .. "\n")
-      return 0
+      return info(argv[1] == "--help" and R.usage(own, base) or v .. "\n")
     end
   end
   R.dump = not vp.libembedded() and os.getenv("DSH_DUMP")
@@ -385,8 +406,7 @@ function __main(argv)
           __as = "dialectsh"
           return __main({[0] = argv[0], "--dialect", d, x})
         end
-        vp.write(1, x == "--help" and R.usage(own, base) or (R.version(base) or R.version("dialectsh")) .. "\n")
-        return 0
+        return info(x == "--help" and R.usage(own, base) or (R.version(base) or R.version("dialectsh")) .. "\n")
       elseif x:match("^%-%-") then
         vp.write(2, own .. ": " .. x .. ": invalid option\n" .. R.usage(own, base))
         return 2

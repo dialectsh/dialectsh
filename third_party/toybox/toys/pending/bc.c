@@ -87,6 +87,7 @@ typedef enum BcError {
   BC_ERROR_PARSE_DUP_LOCAL,
   BC_ERROR_PARSE_BLOCK,
   BC_ERROR_PARSE_RET_VOID,
+  BC_ERROR_PARSE_DEPTH,
 
   BC_ERROR_MATH_NEGATIVE,
   BC_ERROR_MATH_NON_INTEGER,
@@ -642,7 +643,7 @@ char bc_err_ids[] = {
   BC_ERR_IDX_PARSE, BC_ERR_IDX_PARSE, BC_ERR_IDX_PARSE, BC_ERR_IDX_PARSE,
   BC_ERR_IDX_PARSE, BC_ERR_IDX_PARSE, BC_ERR_IDX_PARSE, BC_ERR_IDX_PARSE,
   BC_ERR_IDX_PARSE, BC_ERR_IDX_PARSE, BC_ERR_IDX_PARSE, BC_ERR_IDX_PARSE,
-  BC_ERR_IDX_PARSE,
+  BC_ERR_IDX_PARSE, BC_ERR_IDX_PARSE,
   BC_ERR_IDX_MATH, BC_ERR_IDX_MATH, BC_ERR_IDX_MATH, BC_ERR_IDX_MATH,
   BC_ERR_IDX_EXEC, BC_ERR_IDX_EXEC, BC_ERR_IDX_EXEC, BC_ERR_IDX_EXEC,
   BC_ERR_IDX_EXEC, BC_ERR_IDX_EXEC, BC_ERR_IDX_EXEC, BC_ERR_IDX_EXEC,
@@ -678,6 +679,7 @@ char *bc_err_msgs[] = {
   "function parameter or auto \"%s\" already exists",
   "block end could not be found",
   "cannot return a value from void function: %s()",
+  "nested too deep",
 
   "negative number",
   "non integer number",
@@ -3134,6 +3136,14 @@ void bc_parse_init(BcParse *p, BcProgram *prog, size_t func)
 }
 
 static BcStatus bc_parse_else(BcParse *p);
+// dialectsh: the parser calls itself for each level of f(f(...)) or a[a[...]],
+// and this stack is a thread's: too deep an input is an error, not a crash.
+size_t vp_stackleft(void);
+
+static int bc_parse_deep(void) {
+  return vp_stackleft() < 262144;
+}
+
 static BcStatus bc_parse_stmt(BcParse *p);
 static BcStatus bc_parse_expr_err(BcParse *p, uint8_t flags, BcParseNext next);
 
@@ -4086,6 +4096,7 @@ static BcStatus bc_parse_stmt(BcParse *p) {
   uint16_t flags;
   BcLexType type = p->l.t;
 
+  if (bc_parse_deep()) return bc_parse_err(p, BC_ERROR_PARSE_DEPTH);
   if (type == BC_LEX_NLINE) return bc_lex_next(&p->l);
   if (type == BC_LEX_KEY_AUTO) return bc_parse_auto(p);
 
@@ -4275,6 +4286,8 @@ static BcStatus bc_parse_expr_err(BcParse *p, uint8_t flags, BcParseNext next) {
   uint32_t i, nparens, nrelops;
   int pfirst, rprn, done, get_token, assign, bin_last, incdec;
   char valid[] = {0xfc, 0xff, 0xff, 0x67, 0xc0, 0x00, 0x7c, 0x0b};
+
+  if (bc_parse_deep()) return bc_parse_err(p, BC_ERROR_PARSE_DEPTH);
 
   pfirst = p->l.t == BC_LEX_LPAREN;
   nparens = nrelops = 0;

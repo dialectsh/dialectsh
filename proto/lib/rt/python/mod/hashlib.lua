@@ -124,10 +124,10 @@ function M.init(P, G)
       local buf=H.call(P.builtins.bytearray,size)
       while true do
         local n=H.method(file,"readinto",buf)
-        if n==P.none then P.fail("BlockingIOError") end
+        if n==P.none then P.fail("BlockingIOError", "I/O operation would block.") end
         n=P.index(n)
         if n==0 then break end
-        if n<0 or n>size then P.fail("ValueError") end
+        if n<0 or n>size then P.fail("ValueError", "readinto returned invalid length") end
         H.method(h,"update",P.bytes(P.buffer(buf):sub(1,n)))
       end
     end
@@ -145,7 +145,7 @@ function M.init(P, G)
     P.set(constructors,name:upper(),G[name])
   end
   local function constructor(name)
-    if type(name)~="string" then P.fail("TypeError") end
+    if type(name)~="string" then P.fail("TypeError", P.must_be("name","str",name)) end
     local f=P.lookup(constructors,name) or P.lookup(constructors,name:lower()) or known[name:lower()]
     if not f then P.fail("ValueError","unsupported hash type "..name) end
     return f
@@ -154,7 +154,10 @@ function M.init(P, G)
   G.new=P.native(function(a,k)
     local v=arguments(a,k,2,{name=1,usedforsecurity=3})
     if v[3]~=nil then P.truth(v[3]) end
-    if type(v[1])~="string" then P.fail("TypeError") end
+    if type(v[1])~="string" then
+      P.fail("TypeError",
+        v[1]==nil and "new() missing required argument 'name' (pos 1)" or P.must_be("new() argument 'name'","str",v[1]))
+    end
     local name=v[1]:lower():gsub("^sha%-","sha")
     return P.call(constructor(name),{v[2]},{})
   end)

@@ -191,10 +191,13 @@ static int emit(char *line, long len, int eol)
     TT.tarxlen += len;
     if (eol) TT.tarxform[TT.tarxlen++] = TT.delim;
   } else {
-    if (TT.noeol && !writeall(TT.fdout, &TT.delim, 1)) return 1;
+    // (dialectsh: a pending newline that cannot be written is told below too)
+    if (TT.noeol && 1 != writeall(TT.fdout, &TT.delim, 1)) l = -1;
     if (eol) line[len++] = TT.delim;
-    if (!len) return 0;
-    l = writeall(TT.fdout, line, len);
+    if (l != -1) {
+      if (!len) return 0;
+      l = writeall(TT.fdout, line, len);
+    }
     if (eol) line[len-1] = old;
   }
   TT.noeol = !eol;
@@ -903,6 +906,23 @@ static void sed_stream(FILE *fp, char **args)
   }
 }
 
+// dialectsh: close the files of the w commands, status 4 as GNU sed when that
+// fails: some file systems tell a failed write only then
+static void sed_closew(void)
+{
+  struct sedcmd *cmd;
+  int fd;
+
+  for (cmd = (void *)TT.pattern; cmd; cmd = cmd->next) {
+    if (!cmd->w) continue;
+    memcpy(&fd, cmd->w+(char *)cmd, 4);
+    if (fd > 2 && close(fd)) {
+      toys.exitval = 4;
+      perror_exit("couldn't close %s", cmd->w+5+(char *)cmd);
+    }
+  }
+}
+
 // Callback called on each separate input file
 static void do_sed_file(int fd, char *name)
 {
@@ -966,7 +986,10 @@ static void do_sed_file(int fd, char *name)
     TT.noeol = 0;
   }
   // Finish the active in-place edit before stopping the file loop.
-  if (TT.quit) xexit();
+  if (TT.quit) {
+    sed_closew();
+    xexit();
+  }
   if (FLAG(i) || FLAG(s)) {
     TT.nextline = 0;
     TT.nextlen = 0;
@@ -1574,6 +1597,5 @@ void sed_main(void)
   if (FLAG(i) || FLAG(s))
     loopfiles_rw(args, O_RDONLY|WARN_ONLY|LOOPFILES_ANYWAY, 0, do_sed_file);
   else sed_stream(*args ? 0 : stdin, args);
-
-  // TODO: need to close fd when done for TOYBOX_FREE?
+  sed_closew();
 }

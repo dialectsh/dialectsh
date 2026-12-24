@@ -21,7 +21,7 @@ function M.init(P, G)
     for i=#stack,1,-1 do
       local item = stack[i]
       if item[1] then
-        local ok,err = pcall(P.call,item[1],item[2],item[3])
+        local ok,err = P.pcall(P.call,item[1],item[2],item[3])
         if not ok then
           if not P.is_exception(err) then error(err,0) end
           P.unraisable(err,item[1])

@@ -9,11 +9,26 @@ function M.install(P)
 
   function P.missing_field(obj, name)
     local label = kind(obj) == "class" and "type object '" .. obj.name .. "'"
-      or "'" .. P.typeof(obj).name .. "' object"
+      or "'" .. P.type_name(obj) .. "' object"
     local msg = label .. " has no attribute '" .. name .. "'"
     local err = P.make_exception(B.AttributeError, {msg})
     err.missing, err.receiver = name, obj
     P.raise(err)
+  end
+
+  -- an attribute that its object's type lets nobody set or delete
+  local MEMBERS = {range = true, slice = true, code = true, ["function"] = true}
+  function P.refuse_write(obj, name)
+    local owner = "'" .. P.type_name(obj) .. "' object"
+    local ok, value = pcall(P.attr, obj, name)
+    if not ok then
+      fail("AttributeError", owner .. " has no attribute '" .. name .. "' and no __dict__ for setting new attributes")
+    end
+    if MEMBERS[kind(obj)] then fail("AttributeError", "readonly attribute") end
+    if kind(value) == "bound" or type(value) == "function" or P.typeof(value).name == "builtin_function_or_method" then
+      fail("AttributeError", owner .. " attribute '" .. name .. "' is read-only")
+    end
+    fail("AttributeError", "attribute '" .. name .. "' of '" .. P.type_name(obj) .. "' objects is not writable")
   end
 
   local nil_marker = {}
@@ -25,7 +40,7 @@ function M.install(P)
 
   function P.replace_attributes(obj, value)
     if value ~= nil and kind(P.payload(value)) ~= "dict" then
-      fail("TypeError", "__dict__ must be set to a dictionary")
+      fail("TypeError", "__dict__ must be set to a dictionary, not a '" .. P.type_name(value) .. "'")
     end
     obj.attributes = value
     return N
@@ -48,15 +63,17 @@ function M.install(P)
 
   local Member, GetSet
   local function receiver(desc, obj)
-    if kind(desc) ~= "instance" or (desc.cls ~= Member and desc.cls ~= GetSet) then fail("TypeError") end
+    if kind(desc) ~= "instance" or (desc.cls ~= Member and desc.cls ~= GetSet) then
+      fail("TypeError", P.wrong_receiver("__get__", "member_descriptor", desc))
+    end
     if desc.compact and P.typeof(obj)==desc.owner then return end
-    if not P.isinstance(obj, desc.owner) then fail("TypeError", "incompatible descriptor receiver") end
+    if not P.isinstance(obj, desc.owner) then fail("TypeError", P.wrong_receiver(desc.field, desc.owner.name, obj)) end
   end
   local function get(args, kw)
-    if #kw ~= 0 or #args < 2 or #args > 3 then fail("TypeError") end
+    if #kw ~= 0 or #args < 2 or #args > 3 then P.bad_call(args, kw, 2, 3) end
     local desc, obj = args[1], args[2]
     if obj == N then
-      if not args[3] or args[3] == N then fail("TypeError") end
+      if not args[3] or args[3] == N then fail("TypeError", "__get__(None, None) is invalid") end
       return desc
     end
     receiver(desc, obj)
@@ -74,7 +91,7 @@ function M.install(P)
   end
   local function write(n)
     return function(args, kw)
-      if #kw ~= 0 or #args ~= n then fail("TypeError") end
+      if #kw ~= 0 or #args ~= n then P.bad_call(args, kw, n, n) end
       local desc, obj, value = args[1], args[2], args[3]
       receiver(desc, obj)
       if desc.compact then fail("AttributeError",desc.field) end
@@ -93,18 +110,22 @@ function M.install(P)
     local cls = P.class(name, {B.object}, {
       __get__=P.native_method(get),
       __reduce__=P.native_method(function(a,k)
-        if #k~=0 or #a~=1 or kind(a[1])~="instance" or not a[1].owner then fail("TypeError") end
+        if #k~=0 or #a~=1 or kind(a[1])~="instance" or not a[1].owner then
+          fail("TypeError", P.wrong_receiver("__reduce__", name, a[1]))
+        end
         return P.reduce_method(a[1].owner,a[1].field)
       end),
       __set__=P.native_method(write(3)),
       __delete__=P.native_method(write(2)),
       __repr__=P.native_method(function(args)
         local d = args[1]
-        if kind(d) ~= "instance" or not d.owner then fail("TypeError") end
+        if kind(d) ~= "instance" or not d.owner then
+          fail("TypeError", P.wrong_receiver("__repr__", name, d))
+        end
         return "<" .. label .. " '" .. d.field .. "' of '" .. d.owner.name .. "' objects>"
       end),
     })
-    cls.constructor = P.native(function() fail("TypeError") end)
+    cls.constructor = P.native(function() fail("TypeError", "cannot create '" .. name .. "' instances") end)
     return cls
   end
   Member = descriptor_type("member_descriptor", "member")
@@ -161,7 +182,8 @@ function M.install(P)
     if kind(cls) ~= "class" or not old.order or not cls.order or cls.layout ~= old.layout
       or cls.has_dict ~= old.has_dict or cls.weakref ~= old.weakref or cls.shape ~= old.shape
       or P.issubclass(cls, B.type) then
-      fail("TypeError", "incompatible __class__ assignment")
+      fail("TypeError", kind(cls) == "class" and "incompatible __class__ assignment"
+        or "__class__ must be set to a class, not '" .. P.type_name(cls) .. "' object")
     end
     obj.cls, obj.class = cls, cls
     return N
@@ -183,7 +205,10 @@ function M.install(P)
       for key in P.iter(names) do
         if variable or meta then fail("TypeError", "nonempty __slots__ not supported") end
         local name = P.payload(key)
-        if type(name) ~= "string" or not unicode.methods.isidentifier(name) then
+        if type(name) ~= "string" then
+          fail("TypeError", "__slots__ items must be strings, not '" .. P.type_name(key) .. "'")
+        end
+        if not unicode.methods.isidentifier(name) then
           fail("TypeError", "__slots__ must be identifiers")
         end
         if name == "__dict__" then

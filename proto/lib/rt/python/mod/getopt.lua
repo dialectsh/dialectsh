@@ -56,7 +56,9 @@ function M.init(P, G)
         local o=bindOptions(a,k,"args shortopts longopts",2)
         args,short,long=H.array(o.args),o.shortopts,o.longopts or P.list({})
       end
-      if type(short)~="string" then P.fail("TypeError") end
+      if type(short)~="string" then
+        P.fail("TypeError", "argument of type '"..P.type_name(short).."' is not iterable")
+      end
       long=type(long)=="string" and {long} or H.array(long)
       local mixed=gnu
       if short:sub(1,1)=="+" or P.truth(H.method(P.import_module("os",0),"getenv","POSIXLY_CORRECT")) then mixed=false end
@@ -70,7 +72,7 @@ function M.init(P, G)
       while i<=#args do
         local x=args[i]
         i=i+1
-        if type(x)~="string" then P.fail("TypeError") end
+        if type(x)~="string" then P.fail("TypeError", "'"..P.type_name(x).."' object is not an option") end
         if x=="--" then break end
         if x:sub(1,2)=="--" then
           local key,eq,v=x:match("^%-%-([^=]*)(=?)(.*)$")

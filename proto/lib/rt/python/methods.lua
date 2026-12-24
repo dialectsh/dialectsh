@@ -13,7 +13,7 @@ function M.install(P)
   P.positional_only = {}
   function P.fixed_method(minimum, maximum, body)
     local function method(obj, args, kw)
-      if #args < minimum or #args > maximum or #kw ~= 0 then fail("TypeError") end
+      if #args < minimum or #args > maximum or #kw ~= 0 then P.bad_call(args, kw, minimum, maximum) end
       return body(obj, table.unpack(args))
     end
     P.positional_only[method] = true
@@ -69,7 +69,8 @@ function M.install(P)
       end
       if count_all then return total end
     end
-    fail("ValueError", "value is not in range")
+    local number = I.isint(P.payload(needle)) or type(needle) == "boolean"
+    fail("ValueError", number and P.repr(needle) .. " is not in range" or "sequence.index(x): x not in sequence")
   end
   for _,name in ipairs({"__eq__","__ne__","__lt__","__le__","__gt__","__ge__"}) do
     methods.range[name] = fixed(1,1,function(obj, other)
@@ -112,13 +113,15 @@ function M.install(P)
   methods.list.pop = fixed(0, 1, function(obj, i)
     i = i == nil and obj.n - 1 or P.index(i)
     if i < 0 then i = obj.n + i end
-    if i < 0 or i >= obj.n then fail("IndexError") end
+    if i < 0 or i >= obj.n then
+      fail("IndexError", obj.n == 0 and "pop from empty list" or "pop index out of range")
+    end
     obj.n = obj.n - 1
     return table.remove(obj.data, i + 1)
   end)
 
   methods.list.sort = function(obj, args, kw)
-    if #args ~= 0 then fail("TypeError") end
+    if #args ~= 0 then fail("TypeError", "sort() takes no positional arguments") end
     -- CPython temporarily exposes an empty list to keys and comparators.
     local original = P.list(obj.data)
     local touched = false
@@ -163,7 +166,7 @@ function M.install(P)
       if P.identical(item, needle) or P.truth(P.eq(item, needle)) then return start end
       start = start + 1
     end
-    fail("ValueError")
+    fail("ValueError", kind(obj) == "tuple" and "tuple.index(x): x not in tuple" or P.repr(needle) .. " is not in list")
   end
   methods.list.count = fixed(1, 1, count)
   methods.tuple.count = methods.list.count
@@ -232,7 +235,7 @@ function M.install(P)
   end
 
   methods.dict.update = function(obj, args, kw)
-    if #args > 1 then fail("TypeError") end
+    if #args > 1 then P.bad_call(args, nil, 0, 1) end
     if #args == 1 then P.update(obj, args[1], true) end
     for _, entry in ipairs(kw) do
       local text, value, original_key = entry[1], entry[2], entry[3]
@@ -261,7 +264,7 @@ function M.install(P)
   }
   local function view_operation(arity, body)
     return P.native(function(args, kw)
-      if #args ~= arity or #kw ~= 0 then fail("TypeError") end
+      if #args ~= arity or #kw ~= 0 then P.bad_call(args, kw, arity, arity) end
       return body(table.unpack(args))
     end)
   end

@@ -243,6 +243,12 @@ local function identity(st)
   if st and st.type == "f" then return st.dev .. ":" .. st.ino end
 end
 
+-- which strand this is, in every process: where strands are processes the first one of each may have the same number
+function M.me()
+  local id, pid = vp.self()
+  return id .. ":" .. pid
+end
+
 function M.removeStdin(S, opt)
   local path = opt.tempstdin
   opt.tempstdin = nil
@@ -365,7 +371,7 @@ function M.cli(S, argv)
   if argv.makecmd then
     opt.argv0, opt.prog = argv[0], argv.makecmd
     table.insert(opt.argv, 1, "--dialect=make") end
-  S.make = opt opt.owner = vp.self()
+  S.make = opt opt.owner = M.me()
   if file then return {[0] = argv[0], "--dialect", "make", file} end
   opt.nofile = true
   return {[0] = argv[0], "--dialect", "make", "-c", ""} end
@@ -514,16 +520,17 @@ end
 
 function M.wrap(m, who, cleanup, errw, failed_, QUESTION)
   local main = m.main
-  m.main = function()
+  m.main = R.need("utilout").main(who, function()
     local ok, e = pcall(main)
+    if not ok and type(e) == "table" and e.k == "sig" then pcall(m.interrupted, e.n) end
     cleanup()
     if not ok then if failed_(e) then error({k = "exit", n = 2, err = true}, 0) end
       if e == QUESTION then error({k = "exit", n = 1, err = true}, 0) end
       if type(e) == "string" and not e:find("\n$") then errw(who .. ": *** " .. e .. ".  Stop.\n") error({k = "exit", n = 2, err = true}, 0) end
-      error(e, 0) end end
+      error(e, 0) end end)
   -- a failure while reading ends the run as GNU make does
   local wrapped = {}
-  for k, f in pairs(m) do if k ~= "main" and type(f) == "function" then wrapped[k] = function(...)
+  for k, f in pairs(m) do if k ~= "main" and k ~= "interrupted" and type(f) == "function" then wrapped[k] = function(...)
       local ok, e = pcall(f, ...)
       if not ok then if failed_(e) then cleanup() error({k = "exit", n = 2, err = true}, 0) end error(e, 0) end
       return e end end end

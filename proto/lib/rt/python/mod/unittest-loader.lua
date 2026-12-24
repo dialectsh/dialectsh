@@ -206,7 +206,7 @@ function M.install(P, G, H, bindOptions, methods, full)
     local o=bindOptions(a,k,"self start_dir pattern top_level_dir",2)
     local path=P.attr(P.import_module("os",0),"path")
     local pattern=H.optional(o.pattern,"test*.py")
-    if type(pattern)~="string" then P.fail("TypeError") end
+    if type(pattern)~="string" then P.fail("TypeError", P.must_be("pattern","str",pattern)) end
     local start=method(path,"abspath",o.start_dir)
     local previous=P.attr(o.self,"_top_level_dir")
     local top=H.optional(o.top_level_dir,N)

@@ -34,19 +34,21 @@ function M.install(P)
   -- A method can be called unbound, so check the receiver as well as arity.
   local function method(name, arity, body)
     ns[name] = P.native_method(function(args, kw)
-      if #kw ~= 0 or not is_complex(args[1]) then fail("TypeError") end
+      if #kw ~= 0 or not is_complex(args[1]) then
+        P.bad_method_call(name, "complex", args, kw, arity + 1, arity + 1)
+      end
       if #args == 3 and (name == "__pow__" or name == "__rpow__") then
         if args[3] ~= P.none then fail("ValueError", "complex modulo") end
         return body(args[1], args[2])
       end
-      if #args ~= arity+1 then fail("TypeError") end
+      if #args ~= arity+1 then P.bad_call(args, kw, arity + 1, arity + 1) end
       return body(table.unpack(args))
     end)
   end
 
   for _, field in ipairs({"real", "imag"}) do
     local get = P.native(function(args)
-      if not is_complex(args[1]) then fail("TypeError") end
+      if not is_complex(args[1]) then fail("TypeError", P.wrong_receiver(field, "complex", args[1])) end
       return args[1][field]
     end)
     ns[field] = P.call(B.property, {get}, {})
@@ -87,17 +89,17 @@ function M.install(P)
   -- protocols apply to constructor components once string parsing is done.
   local function as_float(x)
     if kind(x) ~= "number" and type(x) ~= "boolean" and P.special_raw(x, "__float__") == nil
-      and P.special_raw(x, "__index__") == nil then fail("TypeError") end
+      and P.special_raw(x, "__index__") == nil then fail("TypeError", P.must_be("complex() argument", "a string or a number", x)) end
     return P.call(B.float, {x}, {})
   end
 
   local function construct(cls, args, kw)
-    if #args > 2 then fail("TypeError") end
+    if #args > 2 then P.bad_call(args, nil, 0, 2) end
     local x, y = args[1], args[2]
     for _, pair in ipairs(kw) do
       if pair[1] == "real" and x == nil then x = pair[2]
       elseif pair[1] == "imag" and y == nil then y = pair[2]
-      else fail("TypeError") end
+      else P.bad_keyword(pair[1], pair[1] == "real" or pair[1] == "imag") end
     end
     if x == nil then x = 0.0 end
     if type(P.payload(x)) == "string" then
@@ -131,7 +133,9 @@ function M.install(P)
 
   C.constructor = P.native(function(args, kw) return construct(C, args, kw) end)
   ns.__new__ = P.native(function(args, kw)
-    if kind(args[1]) ~= "class" or args[1].layout ~= C then fail("TypeError") end
+    if kind(args[1]) ~= "class" or args[1].layout ~= C then
+      fail("TypeError", P.bad_allocation("complex", args[1]))
+    end
     return construct(args[1], table.move(args, 2, #args, 1, {}), kw)
   end)
   local function positive(z)
@@ -249,11 +253,16 @@ function M.install(P)
   -- presentation types always emit both components without parentheses.
   local function format(z, spec)
     spec = P.payload(spec)
-    if type(spec) ~= "string" then fail("TypeError") end
+    if type(spec) ~= "string" then fail("TypeError", P.must_be("__format__() argument", "str", spec)) end
     local fill, align, sign, alt, zero, width, precision, typ, grouping, normalize = P.format_parts(spec)
-    if fill == "0" or zero ~= "" or align == "=" then fail("ValueError") end
+    if fill == "0" or zero ~= "" or align == "=" then
+      fail("ValueError",
+        align == "=" and "'=' alignment flag is not allowed in complex format specifier" or "Zero padding is not allowed in complex format specifier")
+    end
     if typ == "n" then typ = "g" end
-    if not typ:match("^[eEfFgG]?$") then fail("ValueError") end
+    if not typ:match("^[eEfFgG]?$") then
+      fail("ValueError", "Unknown format code '" .. typ .. "' for object of type 'complex'")
+    end
     local function component(n, prefix)
       local fmt = prefix .. normalize .. alt .. grouping
       if precision then fmt = fmt .. "." .. precision end

@@ -46,7 +46,7 @@ function M.install(P)
     return N
   end
   Cell.constructor = P.native(function(args, kw)
-    if #kw ~= 0 or #args > 1 then fail("TypeError") end
+    if #kw ~= 0 or #args > 1 then P.bad_call(args, kw, 0, 1) end
     return P.cell({args[1]}, 1)
   end)
   Cell.namespace.cell_contents = P.call(B.property, {
@@ -60,7 +60,7 @@ function M.install(P)
   }, {})
   for op, name in pairs({Eq="__eq__", Lt="__lt__", LtE="__le__", Gt="__gt__", GtE="__ge__"}) do
     Cell.namespace[name] = P.native_method(function(args, kw)
-      if #kw ~= 0 or #args ~= 2 then fail("TypeError") end
+      if #kw ~= 0 or #args ~= 2 then P.bad_call(args, kw, 2, 2) end
       if kind(args[2]) ~= "instance" or args[2].cls ~= Cell then return P.notimpl end
       local x, y = P.cell_value(args[1]), P.cell_value(args[2])
       if x == nil or y == nil then
@@ -127,9 +127,9 @@ function M.install(P)
     if name == "__type_params__" and not fn.type_params then fn.type_params = P.tuple({}) end
     if name == "__get__" then
       return P.native(function(args, kw)
-        if #kw > 0 or #args == 0 or #args > 2 then fail("TypeError") end
+        if #kw > 0 or #args == 0 or #args > 2 then P.bad_call(args, kw, 1, 2) end
         if args[1] == N then
-          if args[2] == nil or args[2] == N then fail("TypeError") end
+          if args[2] == nil or args[2] == N then fail("TypeError", "__get__(None, None) is invalid") end
           return fn
         end
         return {tag="bound", fn=fn, receiver=args[1]}
@@ -140,17 +140,21 @@ function M.install(P)
   end
   function P.function_write(fn, name, value)
     if name == "__dict__" then
-      if value == nil then fail("TypeError") end
+      if value == nil then fail("TypeError", "cannot delete __dict__") end
       return P.replace_attributes(fn, value)
     end
     if name == "__code__" then return P.replace_code(fn, value) end
     if name == "__globals__" or name == "__class__"
-      or name == "__closure__" or name == "__builtins__" then fail("AttributeError", name) end
+      or name == "__closure__" or name == "__builtins__" then fail("AttributeError", "readonly attribute") end
     if not writable[name] then return P.write_attribute(fn, name, value) end
     if name == "__name__" or name == "__qualname__" then
-      if type(P.payload(value)) ~= "string" then fail("TypeError") end
+      if type(P.payload(value)) ~= "string" then
+        fail("TypeError", name .. " must be set to a string object")
+      end
     elseif name == "__type_params__" then
-      if kind(P.payload(value)) ~= "tuple" then fail("TypeError") end
+      if kind(P.payload(value)) ~= "tuple" then
+        fail("TypeError", "__type_params__ must be set to a tuple")
+      end
     elseif name ~= "__doc__" and name ~= "__module__" then
       local required = name == "__defaults__" and "tuple" or "dict"
       if value == N then value = nil end

@@ -14,7 +14,7 @@ function M.init(P, G)
   local function descriptor(x)
     if not P.ints.isint(P.payload(x)) then x = H.method(x,"fileno") end
     local fd = P.index(x)
-    if fd<0 then P.fail("ValueError") end
+    if fd<0 then P.fail("ValueError", "Invalid file descriptor: "..fd) end
     return fd
   end
   ns.__init__ = nativeMethod(function(a,k)
@@ -23,10 +23,13 @@ function M.init(P, G)
     return N
   end)
   ns.register = nativeMethod(function(a,k)
-    if #a<3 or #a>4 or #k>1 or (#k==1 and (k[1][1]~="data" or #a==4)) then P.fail("TypeError") end
+    if #a<3 or #a>4 or #k>1 or (#k==1 and (k[1][1]~="data" or #a==4)) then
+      P.bad_call(a,nil,3,4)
+      P.bad_keyword(k[1][1],k[1][1]=="data")
+    end
     local keys,fd,mask = a[1].keys,descriptor(a[2]),P.index(a[3])
-    if mask<1 or mask>3 then P.fail("ValueError") end
-    if keys[fd] then P.fail("KeyError") end
+    if mask<1 or mask>3 then P.fail("ValueError", "Invalid events: "..P.repr(a[3])) end
+    if keys[fd] then P.fail("KeyError", P.repr(a[2]).." (FD "..fd..") is already registered") end
     local data = H.optional(a[4],H.optional(H.options(k).data,N))
     keys[fd] = H.call(G.SelectorKey,a[2],fd,mask,data)
     return keys[fd]
@@ -35,12 +38,15 @@ function M.init(P, G)
     checkPositional(P, a, k, 2)
     local keys,fd = a[1].keys,descriptor(a[2])
     local key = keys[fd]
-    if not key then P.fail("KeyError") end
+    if not key then P.fail("KeyError", P.repr(a[2]).." is not registered") end
     keys[fd] = nil
     return key
   end)
   ns.select = nativeMethod(function(a,k)
-    if #a>2 or #k>1 or (#k==1 and (k[1][1]~="timeout" or #a==2)) then P.fail("TypeError") end
+    if #a>2 or #k>1 or (#k==1 and (k[1][1]~="timeout" or #a==2)) then
+      P.bad_call(a,nil,1,2)
+      P.bad_keyword(k[1][1],k[1][1]=="timeout")
+    end
     local timeout = H.optional(a[2],H.optional(H.options(k).timeout,N))
     if type(timeout)=="number" and timeout<0 then timeout = 0 end
     local keys,r,w = a[1].keys,{},{}

@@ -53,11 +53,11 @@ return function(P,T,sub,classify,stopSubtests)
     return true
   end)
   T.subTest=m(function(a,k)
-    if #a>2 then P.fail("TypeError") end
+    if #a>2 then P.bad_call(a, nil, 0, 2) end
     local s,params,msg=P.instance(sub),{},a[2]
     for _,pair in ipairs(k) do
       if pair[1]=="msg" then
-        if msg~=nil then P.fail("TypeError") end
+        if msg~=nil then P.bad_keyword("msg",true) end
         msg=pair[2]
       else params[#params+1]=pair end
     end

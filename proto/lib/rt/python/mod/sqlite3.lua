@@ -33,7 +33,8 @@ function M.init(P, G)
     if x then return x,e end
     if e=="prepare takes one statement" then programming("You can only execute one statement at a time.") end
     local cls=G.OperationalError
-    if e:find("constraint failed") or e=="datatype mismatch" then cls=G.IntegrityError
+    if e=="the statement is closed" or e:find("^run: ") or e:find("unsupported type$") then cls=G.ProgrammingError
+    elseif e:find("constraint failed") or e=="datatype mismatch" then cls=G.IntegrityError
     elseif e=="string or blob too big" then cls=G.DataError
     elseif e=="file is not a database" or e=="not authorized" or e:find("^access to .* is prohibited$") then
       cls=G.DatabaseError
@@ -67,7 +68,7 @@ function M.init(P, G)
   end
   local versions={version="2.6.0",version_info=P.tuple({2,6,0})}
   G.__getattr__=P.native(function(a,k)
-    if #k~=0 or #a~=1 then P.fail("TypeError") end
+    if #k~=0 or #a~=1 then P.bad_call(a, k, 1, 1) end
     local name=a[1]
     if name=="dbapi2" then return P.import_module("sqlite3.dbapi2",0) end
     if not versions[name] then P.fail("AttributeError","module 'sqlite3' has no attribute "..P.repr(name)) end
@@ -106,7 +107,9 @@ function M.init(P, G)
       end) or N,delete_error and P.native(function() P.fail("AttributeError",delete_error) end) or N)
   end
   G.complete_statement=bindNative(P.native,"statement",1,function(sql)
-    if type(sql)~="string" then P.fail("TypeError") end
+    if type(sql)~="string" then
+      P.fail("TypeError", P.must_be("complete_statement() argument 'statement'","str",sql))
+    end
     if sql:find("\0") then P.fail("ValueError","embedded null character") end
     return statements.scan(sql).complete
   end)
@@ -143,7 +146,9 @@ function M.init(P, G)
   end
   G.register_adapter=bindNative(P.native,"type adapter",2,register,"_sqlite3.register_adapter")
   G.register_converter=bindNative(P.native,"typename converter",2,function(name,f)
-    if type(name)~="string" then P.fail("TypeError") end
+    if type(name)~="string" then
+      P.fail("TypeError", P.must_be("register_converter() argument 1","str",name))
+    end
     P.set(converters,name:upper(),f)
     return N
   end,"_sqlite3.register_converter")
@@ -240,7 +245,9 @@ function M.init(P, G)
   local function batch_size(v)
     local n=P.wide_index(v)
     if P.ints.negative(n) then P.fail("ValueError","value must be positive") end
-    if P.ints.cmp(n,0xffffffff)>0 then P.fail("OverflowError") end
+    if P.ints.cmp(n,0xffffffff)>0 then
+      P.fail("OverflowError", "Python int too large to convert to C uint32")
+    end
     return n
   end
   cur.arraysize=call(B.property,P.native(function(a) return a[1].attrs.arraysize end),P.native(function(a)
@@ -259,7 +266,8 @@ function M.init(P, G)
         "The object was created in thread id "..connection.owner.." and this is thread id "..thread_id()..".")
     end
     if connection.inCallback then programming("Cannot use a connection from its own callback.") end
-    if not connection.h then programming("Cannot operate on a closed database.") end
+    -- the collector closes the connection of an object whose __del__ runs only later
+    if not connection.h or connection.h:closed() then programming("Cannot operate on a closed database.") end
     return connection.h
   end
   local check_size=R.need("python/sqlite_limits")(P,G,H,conn,bindMethod,db,programming,probe)
@@ -291,12 +299,18 @@ function M.init(P, G)
   conn.__call__=P.native_method(function(a,k)
     local handle=db(a[1])
     local sql=P.payload(a[2])
-    if #k~=0 or #a~=2 or type(sql)~="string" then P.fail("TypeError") end
+    if #k~=0 or #a~=2 or type(sql)~="string" then
+      if #k~=0 or #a~=2 then P.bad_call(a,k,2,2) end
+      P.fail("TypeError",P.must_be("argument 1","str",a[2]))
+    end
     if not utf8.len(sql) then method(sql,"encode") end
     if sql:find("\0") then programming("the query contains a null character") end
     check_size(a[1],sql)
     local obj=P.instance(statement)
-    if not statements.scan(sql).empty then obj.statement=check(handle:prepare(sql)) end
+    if not statements.scan(sql).empty then
+      obj.statement=check(handle:prepare(sql))
+      a[1].statements[obj.statement]=true
+    end
     return obj
   end)
   local function command(connection,sql)
@@ -364,11 +378,25 @@ function M.init(P, G)
     end
     return path,mode
   end
+  local function reset(cursor)
+    if cursor.st then cursor.st:close() end
+    cursor.st,cursor.pending=nil,nil
+  end
+  -- With its statements: SQLite keeps the file, and its lock, while one of them is left.
+  local function closing(handle,cursors,prepared)
+    return function()
+      for cursor in pairs(cursors) do reset(cursor) end
+      for statement in pairs(prepared) do statement:close() end
+      handle:close()
+    end
+  end
   local keys="database timeout detect_types isolation_level check_same_thread factory cached_statements uri autocommit"
   -- The receiver and eight connection arguments precede keyword-only autocommit.
   conn.__init__=bindMethod(keys,1,function(connection,path,timeout,detect,level,same,factory,cache,uri,auto)
     timeout=H.optional(timeout,5)
-    if type(timeout)~="number" or timeout~=timeout then P.fail("TypeError") end
+    if type(timeout)~="number" or timeout~=timeout then
+      P.fail("TypeError", "must be real number, not "..P.type_name(timeout))
+    end
     detect=P.index(H.optional(detect,0))
     level=isolation(H.optional(level,""))
     local owner=(same==nil or P.truth(same)) and thread_id()
@@ -378,10 +406,15 @@ function M.init(P, G)
     if connection.h then
       db(connection)
       connection.close_warning.open=false
-      connection.h,connection.cursors=nil,nil
+      connection.h,connection.cursors,connection.statements=nil,nil,nil
     end
-    local dbHandle=open(file,mode)
-    if not dbHandle then check(nil,"unable to open database file") end
+    local dbHandle,why=open(file,mode)
+    if not dbHandle then
+      local text="unable to open database file"
+      if why:find("^file is not a database") then text=why
+      elseif why:find(": denied by policy$") then text=text.." ("..why..")" end
+      check(nil,text)
+    end
     dbHandle:busy(math.floor(math.max(0,math.min(timeout,3600))*1000))
     if auto==false then query(dbHandle,"BEGIN") end
     connection.owner=owner
@@ -392,10 +425,14 @@ function M.init(P, G)
     connection.h,connection.level,connection.auto,connection.detect=dbHandle,level,auto,detect
     connection.attrs.row_factory,connection.attrs.text_factory=N,B.str
     connection.cursors=setmetatable({},{__mode="k"})
+    connection.statements=setmetatable({},{__mode="k"})
+    connection.closing=closing(dbHandle,connection.cursors,connection.statements)
+    -- Closed when the script ends, as CPython does: only the last close writes a WAL file back into the database.
+    connection.exit_handle=R.need("python/disk").track(P,connection.closing)
     return N
   end,nil,warnConnection,9)
   G.connect=P.native(function(a,k)
-    if #a>8 then P.fail("TypeError") end
+    if #a>8 then P.bad_call(a, nil, 0, 8) end
     if #a>1 then positional_warning("sqlite3.connect") end
     local factory=H.optional(H.options(k).factory,H.optional(a[6],G.Connection))
     return P.call(factory,a,k)
@@ -416,25 +453,22 @@ function M.init(P, G)
     else finish(connection,"ROLLBACK") end
     return false
   end)
-  local function reset(cursor)
-    if cursor.st then cursor.st:close() end
-    cursor.st,cursor.pending=nil,nil
-  end
   conn.close=bindMethod("",0,function(connection)
     if not connection.cursors then programming("Base Connection.__init__ not called.") end
-    if connection.h then
+    if connection.h and not connection.h:closed() then
       db(connection)
       if connection.auto==false and connection.h:intx() then command(connection,"ROLLBACK") end
-      for cursor in pairs(connection.cursors) do reset(cursor) end
-      connection.h:close()
-      connection.close_warning.open=false
-      connection.h=nil
+      connection.closing()
     end
+    if connection.h then connection.close_warning.open=false end
+    connection.h=nil
     return N
   end)
   cur.__init__=bindMethod("connection",1,function(cursor,connection)
     if cursor.busy then programming("Recursive use of cursors not allowed.") end
-    if not P.isinstance(connection,G.Connection) then P.fail("TypeError") end
+    if not P.isinstance(connection,G.Connection) then
+      P.fail("TypeError", P.must_be("Cursor() argument 1","sqlite3.Connection",connection))
+    end
     db(connection)
     connection.cursors[cursor]=true
     cursor.c=connection
@@ -465,7 +499,10 @@ function M.init(P, G)
   cur.setinputsizes=bindMethod("sizes",1,ignoreSize,"Cursor.setinputsizes")
   cur.setoutputsize=bindMethod("size column",1,ignoreSize,"Cursor.setoutputsize")
   row.__init__=bindMethod("cursor data",2,function(r,cursor,data)
-    if not P.isinstance(cursor,G.Cursor) or P.kind(data)~="tuple" then P.fail("TypeError") end
+    if not P.isinstance(cursor,G.Cursor) or P.kind(data)~="tuple" then
+      P.fail("TypeError",
+        not P.isinstance(cursor,G.Cursor) and P.must_be("Row() argument 1","sqlite3.Cursor",cursor) or P.must_be("Row() argument 2","tuple",data))
+    end
     r.data,r.desc=data,cursor.attrs.description
     return N
   end)
@@ -539,7 +576,8 @@ function M.init(P, G)
     end
   end
   local function step(cursor)
-    local values,types=cursor.st:step(true)
+    local st=cursor.st
+    local values,types=st:step(true)
     cursor.pending,cursor.types=values,types
     if not values then
       cursor.st=nil
@@ -548,7 +586,7 @@ function M.init(P, G)
         if cursor.dml and trigger_constraint(cursor,types) then raiseConstructed(P,H,G.IntegrityError,types) end
         check(nil,types)
       end
-      if cursor.dml then cursor.attrs.rowcount=cursor.attrs.rowcount+hidden(db(cursor.c),"SELECT changes()")[1] end
+      if cursor.dml then cursor.attrs.rowcount=cursor.attrs.rowcount+st:changes() end
     end
   end
   local function convertColumn(cursor,index,factory)
@@ -583,7 +621,10 @@ function M.init(P, G)
     for i=1,cursor.attrs.description.n do
       local v=convertColumn(cursor,i,factory)
       -- Conversion callbacks can reset the cursor.
-      if not cursor.pending then programming("Cursor was reset") end
+      if not cursor.pending then
+        db(cursor.c)
+        programming("Cursor was reset")
+      end
       out[i]=v
     end
     step(cursor)
@@ -616,7 +657,9 @@ function M.init(P, G)
   cur.fetchall=bindMethod("",0,function(cursor) return many(cursor) end)
   cur.fetchmany=bindMethod("size",0,function(cursor,size) return many(cursor,batch_size(H.optional(size,cursor.attrs.arraysize))) end)
   conn.iterdump=bindMethod("filter",0,function(connection,filter)
-    if filter~=nil and filter~=N and type(filter)~="string" then P.fail("TypeError") end
+    if filter~=nil and filter~=N and type(filter)~="string" then
+      P.fail("TypeError", P.must_be("iterdump() argument 'filter'","str or None",filter))
+    end
     local dbHandle=db(connection)
     local lines,sequence={"BEGIN TRANSACTION;"},{}
     local function rows(sql,arg)
@@ -670,7 +713,13 @@ function M.init(P, G)
     end
   end
 
+  -- The script's own code has run (an iterator, an adapter) and may have closed the connection, or opened it anew.
+  local function unchanged(connection,dbHandle)
+    if db(connection)~=dbHandle then programming("Cannot operate on a closed database.") end
+  end
+
   local function startStatement(cursor,connection,dbHandle,s,text,values,blob)
+    unchanged(connection,dbHandle)
     local sql=s.sql
     if s.empty then return end
     -- Keep the original column labels even when rewritten SQL supplies blob values.
@@ -724,6 +773,7 @@ function M.init(P, G)
     cursor.attrs.description=N
     cursor.attrs.rowcount=s.dml and 0 or -1
     cursor.dml,cursor.sql,cursor.slots=s.dml,sql,s.n
+    unchanged(connection,dbHandle)
     beginLegacyTransaction(connection,dbHandle,s)
     if batch then
       for params in iter do

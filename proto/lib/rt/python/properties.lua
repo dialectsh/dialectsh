@@ -6,7 +6,9 @@ function M.install(P, checked_method, Object, StaticMethod, ClassMethod)
   local kind, fail, N = P.kind, P.fail, P.none
   local Property
   local function check_prop(obj)
-    if not P.isinstance(obj, Property) then fail("TypeError") end
+    if not P.isinstance(obj, Property) then
+      fail("TypeError", P.wrong_receiver("__get__", "property", obj))
+    end
     return obj
   end
   local function copy_doc(getter)
@@ -34,7 +36,7 @@ function M.install(P, checked_method, Object, StaticMethod, ClassMethod)
 
   local function prop_ro(field)
     return P.native(function(args, kw)
-      if #args ~= 1 or #kw ~= 0 then fail("TypeError") end
+      if #args ~= 1 or #kw ~= 0 then P.bad_call(args, kw, 1, 1) end
       return check_prop(args[1])[field]
     end)
   end
@@ -68,7 +70,9 @@ function M.install(P, checked_method, Object, StaticMethod, ClassMethod)
   Property = P.class("property", {Object}, {
     __new__ = P.native(function(args, kw)
       local cls = args[1]
-      if kind(cls) ~= "class" or not P.issubclass(cls, Property) then fail("TypeError") end
+      if kind(cls) ~= "class" or not P.issubclass(cls, Property) then
+        fail("TypeError", P.bad_allocation("property", cls))
+      end
       local obj = P.instance(cls)
       obj.getter, obj.setter, obj.deleter, obj.prop_doc = N, N, N, N
       return obj
@@ -82,7 +86,7 @@ function M.install(P, checked_method, Object, StaticMethod, ClassMethod)
       return N
     end),
     __get__ = P.native_method(function(args, kw)
-      if #kw ~= 0 or #args < 2 or #args > 3 then fail("TypeError") end
+      if #kw ~= 0 or #args < 2 or #args > 3 then P.bad_call(args, kw, 2, 3) end
       local prop = check_prop(args[1])
       local obj = args[2]
       if obj == N then return prop end
@@ -128,7 +132,7 @@ function M.install(P, checked_method, Object, StaticMethod, ClassMethod)
   Property.namespace.__doc__ = make_prop(
     prop_ro("prop_doc"),
     P.native(function(args, kw)
-      if #args ~= 2 or #kw ~= 0 then fail("TypeError") end
+      if #args ~= 2 or #kw ~= 0 then P.bad_call(args, kw, 2, 2) end
       local p = check_prop(args[1])
       p.prop_doc, p.doc_from_getter = args[2], false
       return N
@@ -136,7 +140,9 @@ function M.install(P, checked_method, Object, StaticMethod, ClassMethod)
   )
   local function callable_property(cls)
     return make_prop(P.native(function(args, kw)
-      if #args ~= 1 or #kw ~= 0 or not P.isinstance(args[1], cls) then fail("TypeError") end
+      if #args ~= 1 or #kw ~= 0 or not P.isinstance(args[1], cls) then
+        P.bad_method_call("__name__", cls.name, args, kw, 1, 1)
+      end
       return args[1].callable
     end))
   end

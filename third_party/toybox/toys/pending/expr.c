@@ -229,6 +229,7 @@ big:
 }
 
 static void eval_expr(struct value *ret, int min_prec);
+size_t vp_stackleft(void);
 
 // dialectsh: GNU's string functions: a character is a UTF-8 sequence in a
 // UTF-8 locale, else a byte. Byte offset of character n (0-based) of s.
@@ -280,6 +281,9 @@ static void eval_primary(struct value *ret)
 
   // dialectsh: GNU's words
   if (!op) error_exit("syntax error: missing argument after '%s'", TT.tok[-1]);
+  // dialectsh: each ( and each operand of a function takes a level of a
+  // thread's stack: too many are an error, not a crash
+  if (vp_stackleft() < 262144) error_exit("expression nested too deep");
   if (!strcmp(op, "(")) {
     TT.tok++;
     eval_expr(ret, 1);        // We're inside ( ), so min_prec = 1

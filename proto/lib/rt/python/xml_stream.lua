@@ -49,7 +49,7 @@ return function(P,G,H)
     P.fail("StopIteration")
   end)
   ns.close=P.native_method(function(a,k)
-    if #a~=1 or #k>0 then P.fail("TypeError") end
+    if #a~=1 or #k>0 then P.bad_call(a, k, 1, 1) end
     local it=a[1]
     finish(it)
     it.rows,it.failure={},nil

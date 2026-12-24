@@ -6,7 +6,7 @@
 $ dialectsh-make [options] [goals] [NAME=value]
 $ dialectsh --dialect make -f FILE [goals] [NAME=value]
 $ dialectsh-make --version | head -n 1
-dialectsh 0.1.3 (GNU make 4.4.1 compatible)
+dialectsh 0.1.4 (GNU make 4.4.1 compatible)
 ```
 
 A link named `make` runs the same mode, and so does `dialectsh --dialect make`. `MAKE_VERSION` stays `4.4.1`.
@@ -133,7 +133,10 @@ dialectsh-make: unsupported: the option --print-data-base is not in dialectsh-ma
   Collisions and table growth can change the order. `.VARIABLES` is sorted.
 - `$(intcmp)` compares two negative numbers by their value. GNU make 4.4.1 compares them backwards.
 - Archive lookup supports ordinary Unix ar files, including GNU and BSD long names.
-  Thin archives, updating member timestamps with `-t`, and GNU make plugins are unsupported.
+  Thin archives and GNU make plugins are unsupported.
+- An interrupted make ends the running recipes, waits for them and then deletes their targets. GNU make waits for a
+  recipe that did not get the signal itself. After SIGQUIT the status is that of the signal, not 1. A member of a target
+  group that the recipe had not changed yet stays.
 - Included makefiles can be rebuilt in parallel within groups of required or optional files.
   Under `-n`, `-q` or `-t`, makefile updates still run serially.
 - External commands cannot send signals to the virtual parent PID seen by a recipe shell.

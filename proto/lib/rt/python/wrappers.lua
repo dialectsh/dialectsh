@@ -118,12 +118,12 @@ function M.init(P,G)
   end)
   ns.get=m(function(a,k)
     local o=H.bind(a,k,{"self","key","default"})
-    if o.key==nil then P.fail("TypeError") end
+    if o.key==nil then P.missing_arguments(o, {"key"}, 1) end
     if P.contains(o.self,o.key) then return P.get(o.self,o.key) end
     return H.optional(o.default,N)
   end)
   ns.keys=m(function(a,k)
-    if #a~=1 or #k>0 then P.fail("TypeError") end
+    if #a~=1 or #k>0 then P.bad_call(a, k, 1, 1) end
     return H.method(merged_keys(a[1]),"keys")
   end)
   ns.__getitem__ = m(function(a)

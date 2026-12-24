@@ -171,6 +171,16 @@ end
 -- -b, -l and -C, streamed
 local function stream(o, fd, w)
   local left, used, pend = o.size, 0, ""
+  -- -b and -l: whether the current part has begun (its first line may still lack its end)
+  local begun = false
+  local function begin()
+    if not begun then w.open() end
+    begun = true
+  end
+  local function count(n)
+    left = left - n
+    if left == 0 then left, begun = o.size, false end
+  end
   while true do
     local s, e = vp.read(fd, 65536)
     if not s then H.fail("split: read error: " .. tostring(e), 1) end
@@ -179,20 +189,20 @@ local function stream(o, fd, w)
     while p <= #s do
       if o.mode == "b" then
         local take = math.min(left, #s - p + 1)
-        if left == o.size then w.open() end
+        begin()
         w.write(s:sub(p, p + take - 1))
-        p, left = p + take, left - take
-        if left == 0 then left = o.size end
+        p = p + take
+        count(take)
       elseif o.mode == "l" then
-        if left == o.size then w.open() end
+        begin()
         local q = s:find(o.sep, p, true)
         if not q then
           w.write(s:sub(p))
           break
         end
         w.write(s:sub(p, q))
-        p, left = q + 1, left - 1
-        if left == 0 then left = o.size end
+        p = q + 1
+        count(1)
       else
         -- -C: whole lines while they fit, a longer line in pieces of SIZE
         local q = s:find(o.sep, p, true)

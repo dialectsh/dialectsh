@@ -1,0 +1,11 @@
+Cannot operate on a closed database.
+Cannot operate on a closed database.
+Cannot operate on a closed database.
+Cannot operate on a closed database.
+Cannot operate on a closed database.
+Cannot operate on a closed database.
+Cannot operate on a closed database.
+[(1,), (2,)]
+[('wal',)]
+[(1,), (2,)] True
+False

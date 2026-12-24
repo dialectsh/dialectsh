@@ -161,7 +161,7 @@ return function(P,G)
   G.open=P.native(function(a,k)
     local o=H.bind(a,k,{"filename","mode","encoding","errors","buffering"})
     local mode,enc=o.mode or "r",o.encoding
-    if type(mode)~="string" then P.fail("TypeError") end
+    if type(mode)~="string" then P.fail("TypeError", P.must_be("open() argument 'mode'","str",mode)) end
     if not enc or enc==N then return H.call(P.builtins.open,o.filename,mode,o.buffering or -1) end
     local info=H.call(G.lookup,enc)
     if not mode:find("b") then mode=mode.."b" end

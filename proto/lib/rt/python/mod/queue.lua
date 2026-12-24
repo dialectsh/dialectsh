@@ -16,7 +16,9 @@ function M.init(P, G)
   G.PriorityQueue = P.class("PriorityQueue",{G.Queue},{})
   ns.__init__ = nativeMethod(function(a,k)
     local q,size = S.args(a,k,{"self","maxsize"},1)
-    if P.isinstance(q,G.SimpleQueue) and size ~= nil then P.fail("TypeError") end
+    if P.isinstance(q,G.SimpleQueue) and size ~= nil then
+      P.fail("TypeError", "SimpleQueue() takes no arguments")
+    end
     q.items = P.list({})
     q.attrs.maxsize = H.optional(size,0)
     q.attrs.unfinished_tasks = 0

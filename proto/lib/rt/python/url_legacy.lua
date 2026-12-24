@@ -9,7 +9,9 @@ return function(P,G,H)
     if name=="splitnport" then names[2]="defport" end
     local raw=body
     body=function(s,...)
-      if type(s)~="string" and name~="to_bytes" then P.fail("TypeError") end
+      if type(s)~="string" and name~="to_bytes" then
+        P.fail("TypeError", "expected string or bytes-like object, got '"..P.type_name(s).."'")
+      end
       return raw(s,...)
     end
     G["_"..name]=fn(names,1,body)
@@ -29,7 +31,9 @@ return function(P,G,H)
     return H.method((s:gsub("^URL:","")),"strip")
   end)
   expose("to_bytes","url",function(s)
-    if type(s)=="string" and s:find("[\128-\255]") then P.fail("UnicodeError") end
+    if type(s)=="string" and s:find("[\128-\255]") then
+      P.fail("UnicodeError", "URL "..P.repr(s).." contains non-ASCII characters")
+    end
     return s
   end)
   expose("splittype","url",function(s)

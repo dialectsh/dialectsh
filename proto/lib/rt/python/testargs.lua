@@ -5,7 +5,7 @@ return function(P)
   return function(args, kw, names, required, max_positional)
     local keys = {}
     for key in names:gmatch("%S+") do keys[#keys + 1] = key end
-    if #args > (max_positional or #keys) then P.fail("TypeError", "too many positional arguments") end
+    if #args > (max_positional or #keys) then P.too_many(#args, required or 0, max_positional or #keys) end
     local out = {}
     for i, key in ipairs(keys) do out[key] = args[i] end
     for _, pair in ipairs(kw) do
@@ -14,11 +14,11 @@ return function(P)
       for _, name in ipairs(keys) do
         if key == name then known = true end
       end
-      if not known or out[key] ~= nil then P.fail("TypeError", "invalid argument "..key) end
+      if not known or out[key] ~= nil then P.bad_keyword(key, known) end
       out[key] = pair[2]
     end
     for i = 1, required do
-      if out[keys[i]] == nil then P.fail("TypeError", "missing argument "..keys[i]) end
+      if out[keys[i]] == nil then P.missing_arguments(out, keys, required) end
     end
     return out
   end

@@ -5,7 +5,7 @@ return function(P,H,writing)
   local methods={__module__="_pickle"}
   local proxy=P.class(writing and "PicklerMemoProxy" or "UnpicklerMemoProxy",{},methods)
   local function session(a,k)
-    if #a~=1 or #k>0 then P.fail("TypeError") end
+    if #a~=1 or #k>0 then P.bad_call(a, k, 1, 1) end
     return a[1].owner.memo
   end
   local function copy(a,k)

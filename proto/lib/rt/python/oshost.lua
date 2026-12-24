@@ -1,16 +1,11 @@
 -- SPDX-License-Identifier: MIT
 -- Translate host filesystem errors for os and path utilities.
 local fsname = R.need("python/fsname")
-local classes = {
-  [1]="PermissionError", [2]="FileNotFoundError", [4]="InterruptedError",
-  [11]="BlockingIOError", [13]="PermissionError", [17]="FileExistsError",
-  [20]="NotADirectoryError", [21]="IsADirectoryError", [32]="BrokenPipeError",
-}
 local function new(P,G)
   local H = {}
   function H.check(path,other,value,msg,num)
     if value ~= nil then return value end
-    local e = P.make_exception(P.builtins[classes[num] or "OSError"],{num,msg})
+    local e = P.make_exception(P.builtins.OSError,{num,msg})
     e.attrs.errno, e.attrs.strerror = num,msg
     e.attrs.filename, e.attrs.filename2 = path or P.none,other or P.none
     e.file_error = true
@@ -22,16 +17,22 @@ local function new(P,G)
       P.fail("NotImplementedError","dir_fd unavailable on this platform")
     end
   end
+  local function names_of(keys,low)
+    local names = {}
+    for name,pos in pairs(keys or {}) do names[pos] = name end
+    for i=1,low do names[i] = names[i] or "arg"..i end
+    return names
+  end
   function H.define(name,low,high,fn,keys)
     G[name] = P.native(function(a,k)
-      if #a > high then P.fail("TypeError") end
+      if #a > high then P.too_many(#a, low, high) end
       for _,pair in ipairs(k) do
         local pos = keys and keys[pair[1]]
-        if not pos or a[pos] ~= nil then P.fail("TypeError") end
+        if not pos or a[pos] ~= nil then P.bad_keyword(pair[1], pos ~= nil) end
         a[pos] = pair[2]
       end
       for i=1,low do
-        if a[i] == nil then P.fail("TypeError") end
+        if a[i] == nil then P.missing_arguments(a, names_of(keys, low), low) end
       end
       return fn(a)
     end)

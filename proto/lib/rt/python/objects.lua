@@ -49,12 +49,17 @@ function M.install(P)
   end
 
   function P.issubclass(cls, base)
-    if kind(cls) ~= "class" or kind(base) ~= "class" then fail("TypeError") end
+    if kind(cls) ~= "class" or kind(base) ~= "class" then
+      fail("TypeError",
+        kind(cls) ~= "class" and "issubclass() arg 1 must be a class" or "issubclass() arg 2 must be a class, a tuple of classes, or a union")
+    end
     return in_mro(cls, base)
   end
 
   function P.isinstance(obj, cls)
-    if kind(cls) ~= "class" then fail("TypeError") end
+    if kind(cls) ~= "class" then
+      fail("TypeError", "isinstance() arg 2 must be a type, a tuple of types, or a union")
+    end
     if kind(obj) == "class" then return in_mro(obj.meta or B.type, cls) end
     return kind(obj) == "instance" and in_mro(obj.cls, cls)
   end
@@ -175,7 +180,9 @@ function M.install(P)
     local mro, sequences, seen = {cls}, {}, {}
     local layout
     for _, base in ipairs(bases) do
-      if kind(base) ~= "class" or seen[base] then fail("TypeError") end
+      if kind(base) ~= "class" or seen[base] then
+        fail("TypeError", seen[base] and "duplicate base class " .. base.name or "bases must be types")
+      end
       if base.final then
         local module = base.namespace.__module__
         local name = base.name
@@ -270,7 +277,9 @@ function M.install(P)
     local dictcell = namespace.__classdictcell__
     namespace.__classdictcell__ = nil
     local cell, qualified = namespace.__classcell__, namespace.__qualname__
-    if qualified ~= nil and type(P.payload(qualified)) ~= "string" then fail("TypeError") end
+    if qualified ~= nil and type(P.payload(qualified)) ~= "string" then
+      fail("TypeError", "type __qualname__ must be a str, not " .. P.type_name(qualified))
+    end
     namespace.__classcell__, namespace.__qualname__ = nil, nil
     local cls = {tag = "class", name = name, namespace = namespace, order = ordered_names,
           meta = meta, qualname = qualified or name, serial = P.class_serial,
@@ -394,7 +403,7 @@ function M.install(P)
 
   local function instance_attr(obj, key)
     local name = P.payload(key)
-    if type(name) ~= "string" then fail("TypeError") end
+    if type(name) ~= "string" then fail("TypeError", P.bad_attribute_name(key)) end
     if kind(obj) ~= "instance" then
       if kind(obj) == "class" then return P.class_attr(obj, name) end
       return P.attr(obj, name)
@@ -442,7 +451,7 @@ function M.install(P)
       if cls == nil and frame.env then cls = frame.env.__class__ end
       if cls == nil then fail("RuntimeError", "super(): __class__ cell not found") end
     end
-    if kind(cls) ~= "class" then fail("TypeError", "super() argument 1 must be type") end
+    if kind(cls) ~= "class" then fail("TypeError", P.must_be("super() argument 1", "a type", cls)) end
     if obj == nil or obj == N then
       self.anchor, self.obj, self.owner, self.class_bound = cls, N, N, false
       return
@@ -453,7 +462,9 @@ function M.install(P)
       owner, class_bound = obj.meta or B.type, false
     end
     if kind(owner) ~= "class" or not in_mro(owner, cls) then
-      fail("TypeError", "super(type, obj): obj must be an instance or subtype of type")
+      fail("TypeError", "super(type, obj): obj (" .. (kind(obj) == "class" and "type " or "instance of ")
+        .. (kind(obj) == "class" and obj or P.typeof(obj)).name .. ") is not an instance or subtype of type ("
+        .. cls.name .. ").")
     end
     self.anchor, self.obj, self.owner, self.class_bound = cls, obj, owner, class_bound
   end
@@ -552,7 +563,7 @@ function M.install(P)
 
   function P.class_attr(obj, name)
     name = P.payload(name)
-    if type(name) ~= "string" then fail("TypeError") end
+    if type(name) ~= "string" then fail("TypeError", P.bad_attribute_name(name)) end
     local meta = obj.meta or B.type
     local entry = lookup(meta, name)
     if data_descriptor(entry) and slot(entry, "__get__") ~= MISSING then
@@ -695,7 +706,7 @@ function M.install(P)
 
   local function instance_write(obj, key, value)
     local name = P.payload(key)
-    if kind(obj) ~= "instance" or type(name) ~= "string" then fail("TypeError") end
+    if kind(obj) ~= "instance" or type(name) ~= "string" then fail("TypeError", P.bad_attribute_name(key)) end
     local descriptor, mismatch = attribute_entry(obj.cls, name, key)
     if not mismatch and name == "__class__" and descriptor == MISSING then return P.change_class(obj, value) end
     if data_descriptor(descriptor) then
@@ -704,7 +715,7 @@ function M.install(P)
       local args = value == nil and {obj} or {obj, value}
       P.call(bind(setter, descriptor, descriptor.cls or descriptor.meta), args, {})
     else
-      if not obj.cls.has_dict then P.missing_field(obj, name) end
+      if not obj.cls.has_dict then P.refuse_write(obj, name) end
       if key == name then P.write_attribute(obj, key, value)
       else
         local attrs = P.payload(P.attribute_dict(obj))
@@ -747,7 +758,7 @@ function M.install(P)
 
   function P.class_write(obj, name, value)
     name = P.payload(name)
-    if type(name) ~= "string" then fail("TypeError") end
+    if type(name) ~= "string" then fail("TypeError", P.bad_attribute_name(name)) end
     if name == "__del__" then has_finalizers = true end
     local entry = lookup(obj.meta or B.type, name)
     if data_descriptor(entry) then
@@ -768,11 +779,13 @@ function M.install(P)
       epoch = epoch + 1
       return N
     end
-    if not obj.order then fail("TypeError", "immutable type") end
+    if not obj.order then fail("TypeError", "cannot set " .. P.repr(name) .. " attribute of immutable type '" .. obj.name .. "'") end
     if name == "__name__" then
       local text = P.payload(value)
-      if type(text) ~= "string" then fail("TypeError") end
-      if text:find("\0", 1, true) then fail("ValueError") end
+      if type(text) ~= "string" then
+        fail("TypeError", "can only assign string to " .. obj.name .. ".__name__, not '" .. P.type_name(value) .. "'")
+      end
+      if text:find("\0", 1, true) then fail("ValueError", "type name must not contain null characters") end
       obj.name, obj.name_object = text, value
     elseif name == "__qualname__" then
       if type(P.payload(value)) ~= "string" then fail("TypeError", "can only assign string to __qualname__") end
@@ -780,9 +793,9 @@ function M.install(P)
     elseif name == "__bases__" then
       replace_bases(obj, value)
     elseif name == "__mro__" or name == "__dict__" then
-      fail("AttributeError", name)
+      fail("AttributeError", "attribute '" .. name .. "' of 'type' objects is not writable")
     else
-      if value == nil and obj.namespace[name] == nil then fail("AttributeError", name) end
+      if value == nil and obj.namespace[name] == nil then P.missing_field(obj, name) end
       -- The abstract flag is a side effect of assigning the type attribute.
       -- A namespace entry in a class body or inherited set does not set it.
       if name == "__abstractmethods__" then obj.abstract_type = value ~= nil and P.truth(value) end
@@ -799,7 +812,7 @@ function M.install(P)
 
   local function write(obj, name, value)
     local raw = P.payload(name)
-    if type(raw) ~= "string" then fail("TypeError", "attribute name must be string") end
+    if type(raw) ~= "string" then fail("TypeError", P.bad_attribute_name(name)) end
     if kind(obj)=="alias" and value~=nil and not raw:match("^__.*__$") then
       local origin=obj.origin
       if kind(origin)=="class" then
@@ -808,17 +821,19 @@ function M.install(P)
       end
     end
     if kind(obj)=="native" and obj.metadata then
-      if value==nil and obj.metadata[raw]==nil then fail("AttributeError",raw) end
+      if value==nil and obj.metadata[raw]==nil then P.missing_field(obj,raw) end
       obj.metadata[raw]=value
       return N
     end
     if kind(obj) == "function" then return P.function_write(obj, raw, value) end
     if kind(obj) == "generator" and (raw == "__name__" or raw == "__qualname__") then
-      if type(P.payload(value)) ~= "string" then fail("TypeError") end
+      if type(P.payload(value)) ~= "string" then
+        fail("TypeError", raw .. " must be set to a string object")
+      end
       if raw == "__name__" then obj.name = value else obj.qualname = value end
       return N
     end
-    if kind(obj) ~= "instance" and kind(obj) ~= "class" then fail("AttributeError", raw) end
+    if kind(obj) ~= "instance" and kind(obj) ~= "class" then P.refuse_write(obj, raw) end
     local method = value == nil and "__delattr__" or "__setattr__"
     local original = value == nil and default_delete or default_set
     if original and kind(obj) == "instance" and lookup(obj.cls, method) == original then
@@ -869,12 +884,17 @@ function M.install(P)
     end
   end
 
+  local function check_init(result)
+    if result ~= N then fail("TypeError", "__init__() should return None, not '" .. P.type_name(result) .. "'") end
+  end
+  P.check_init = check_init
+
   function P.construct(cls, a, b)
     if not cls.abstract_type and not cls.constructor and cls.meta == B.type and not cls.layout then
       local init = plain_initializer(cls)
       if init then
         local obj = instance(cls)
-        if P.positional(init, obj, a, b) ~= N then fail("TypeError", "__init__ must return None") end
+        check_init(P.positional(init, obj, a, b))
         return obj
       end
     elseif cls.builtin_exception and not cls.constructor and not cls.meta
@@ -896,9 +916,9 @@ function M.install(P)
     if P.isinstance(obj, f) then
       local init = P.special(obj, "__init__")
       if init ~= nil then
-        if P.call(init, args, kw) ~= N then fail("TypeError", "__init__ must return None") end
+        check_init(P.call(init, args, kw))
       elseif allocator == MISSING and (#args > 0 or #kw > 0) then
-        fail("TypeError")
+        fail("TypeError", f.name .. "() takes no arguments")
       end
     end
     return obj
@@ -923,7 +943,7 @@ function M.install(P)
       end
       if fn ~= nil then return P.call(fn, args, kw) end
     end
-    fail("TypeError")
+    fail("TypeError", "'" .. P.type_name(f) .. "' object is not callable")
   end
 
   local checked_method = P.checked_method
@@ -946,7 +966,7 @@ function M.install(P)
   defaults.__str__ = checked_method(1, function(obj) return P.repr_object(obj) end)
   defaults.__hash__ = checked_method(1, function(obj) return P.object_id(obj) end)
   defaults.__format__ = checked_method(2, function(obj, spec)
-    if P.payload(spec) ~= "" then fail("TypeError", "unsupported format string") end
+    if P.payload(spec) ~= "" then fail("TypeError", "unsupported format string passed to " .. P.type_name(obj) .. ".__format__") end
     return P.str_object(obj)
   end)
   defaults.__eq__ = checked_method(2, function(obj, other)
@@ -979,7 +999,8 @@ function M.install(P)
     end
     if (#args > 1 or #kw ~= 0) and (lookup(cls, "__new__") ~= Object.namespace.__new__
       or lookup(cls, "__init__") == Object.namespace.__init__) then
-      fail("TypeError", "object.__new__() takes exactly one argument")
+      fail("TypeError", lookup(cls, "__new__") ~= Object.namespace.__new__
+        and "object.__new__() takes exactly one argument (the type to instantiate)" or cls.name .. "() takes no arguments")
     end
     if cls.abstract_type then
       local methods = P.call(B.sorted, {cls.namespace.__abstractmethods__}, {})
@@ -994,7 +1015,7 @@ function M.install(P)
   default_new = Object.namespace.__new__
   Object.namespace.__init__ = P.native_method(function(args, kw)
     local obj = args[1]
-    if #args == 0 then fail("TypeError") end
+    if #args == 0 then P.bad_call(args, nil, 1) end
     if kind(obj) ~= "instance" then
       local cls=P.typeof(obj)
       if kind(cls)=="class" and cls.layout and lookup(cls,"__init__")==Object.namespace.__init__
@@ -1031,7 +1052,9 @@ function M.install(P)
         if type(P.payload(slots)) == "string" then slots = P.tuple({slots}) end
         for key in P.iter(slots) do
           local name = P.payload(key)
-          if type(name) ~= "string" then fail("TypeError") end
+          if type(name) ~= "string" then
+            fail("TypeError", "__slots__ items must be strings, not '" .. P.type_name(key) .. "'")
+          end
           if name ~= "__weakref__" and name ~= "__dict__" then
             local owner = base.name:gsub("^_+", "")
             if owner ~= "" and name:sub(1,2) == "__" and name:sub(-2) ~= "__" then
@@ -1056,7 +1079,7 @@ function M.install(P)
     for i=1,size do
       local key = names.data[i]
       if type(P.payload(key)) ~= "string" then
-        fail("TypeError", "attribute name must be string, not '" .. P.typeof(key).name .. "'")
+        fail("TypeError", P.bad_attribute_name(key))
       end
       local value = P.optional_attr(obj, key)
       if value ~= nil then P.set(slots, key, value) end
@@ -1104,27 +1127,35 @@ function M.install(P)
   Super = P.class("super", {Object}, {
     __new__ = P.native(function(args, kw)
       local cls = args[1]
-      if kind(cls) ~= "class" or not P.issubclass(cls, Super) then fail("TypeError") end
+      if kind(cls) ~= "class" or not P.issubclass(cls, Super) then
+        fail("TypeError", P.bad_allocation("super", cls))
+      end
       local s = instance(cls)
       s.anchor, s.obj, s.owner, s.class_bound = N, N, N, false
       return s
     end),
     __init__ = P.native_method(function(args, kw)
-      if #kw ~= 0 or #args < 1 or #args > 3 or not P.isinstance(args[1], Super) then fail("TypeError") end
+      if #kw ~= 0 or #args < 1 or #args > 3 or not P.isinstance(args[1], Super) then
+        fail("TypeError", "super() expected at most 2 arguments, got " .. #args - 1)
+      end
       init_super(args[1], args[2], args[3])
       return N
     end),
     __get__ = P.native_method(function(args, kw)
-      if #kw ~= 0 or #args < 2 or #args > 3 or not P.isinstance(args[1], Super) then fail("TypeError") end
+      if #kw ~= 0 or #args < 2 or #args > 3 or not P.isinstance(args[1], Super) then
+        fail("TypeError", P.wrong_receiver("__get__", "super", args[1]))
+      end
       local s, obj = args[1], args[2]
       if obj == N or s.obj ~= N then return s end
       if s.cls == Super then return P.super(s.anchor, obj) end
       return P.call(s.cls, {s.anchor, obj}, {})
     end),
     __getattribute__ = checked_method(2, function(s, name)
-      if not P.isinstance(s, Super) then fail("TypeError") end
+      if not P.isinstance(s, Super) then
+        fail("TypeError", P.wrong_receiver("__getattribute__", "super", s))
+      end
       name = P.payload(name)
-      if type(name) ~= "string" then fail("TypeError") end
+      if type(name) ~= "string" then fail("TypeError", P.bad_attribute_name(name)) end
       if name == "__thisclass__" then return s.anchor end
       if name == "__self__" then return s.obj end
       if name == "__self_class__" then return s.owner end
@@ -1144,7 +1175,7 @@ function M.install(P)
       return instance_attr(s, name)
     end),
     __repr__ = checked_method(1, function(s)
-      if not P.isinstance(s, Super) then fail("TypeError") end
+      if not P.isinstance(s, Super) then fail("TypeError", P.wrong_receiver("__repr__", "super", s)) end
       local anchor = s.anchor ~= N and ("<class '" .. s.anchor.name .. "'>") or "None"
       if s.owner ~= N then
         return "<super: " .. anchor .. ", <" .. s.owner.name .. " object>>"
@@ -1160,12 +1191,19 @@ function M.install(P)
     return data
   end
 
+  local function read_only(name)
+    fail("AttributeError", "'mappingproxy' object has no attribute " .. P.repr(name)
+      .. " and no __dict__ for setting new attributes")
+  end
+
   local proxy_methods = {
     __repr__ = checked_method(1, function(obj) return "mappingproxy("..P.repr(obj.original or backing(obj))..")" end),
     __str__ = checked_method(1, function(obj) return P.show(obj.original or backing(obj)) end),
     __new__ = checked_method(2, function(cls, mapping)
       local raw = P.payload(mapping)
-      if cls ~= MappingProxy or kind(raw) ~= "dict" then fail("TypeError") end
+      if cls ~= MappingProxy or kind(raw) ~= "dict" then
+        fail("TypeError", "mappingproxy() argument must be a mapping, not " .. P.type_name(mapping))
+      end
       return P.mapping_proxy(mapping)
     end),
     __len__ = checked_method(1, function(obj) return backing(obj).n end),
@@ -1187,8 +1225,8 @@ function M.install(P)
       if kind(lhs) ~= "dict" then return P.notimpl end
       return P.dict_union(lhs, backing(obj))
     end),
-    __setattr__ = checked_method(3, function() fail("AttributeError") end),
-    __delattr__ = checked_method(2, function() fail("AttributeError") end),
+    __setattr__ = checked_method(3, function(_, name) read_only(name) end),
+    __delattr__ = checked_method(2, function(_, name) read_only(name) end),
   }
   for _, name in ipairs({"get", "keys", "items", "values", "copy"}) do
     proxy_methods[name] = P.native_method(function(args, kw)
@@ -1204,13 +1242,17 @@ function M.install(P)
   local function descriptor_constructors(class)
     local new = P.native(function(args, kw)
       local cls = args[1]
-      if kind(cls) ~= "class" or not P.issubclass(cls, class()) then fail("TypeError") end
+      if kind(cls) ~= "class" or not P.issubclass(cls, class()) then
+        fail("TypeError", P.bad_allocation(class().name, cls))
+      end
       local obj = instance(cls)
       obj.callable = N
       return obj
     end)
     local init = checked_method(2, function(obj, callable)
-      if not P.isinstance(obj, class()) then fail("TypeError") end
+      if not P.isinstance(obj, class()) then
+        fail("TypeError", P.wrong_receiver("__init__", class().name, obj))
+      end
       obj.callable = callable
       if not P.attr then return N end
       for _, key in ipairs({"__module__", "__name__", "__qualname__", "__doc__", "__annotations__", "__type_params__"}) do
@@ -1229,12 +1271,16 @@ function M.install(P)
     __init__ = init_static,
     __repr__ = checked_method(1, function(obj) return "<staticmethod("..P.repr(obj.callable)..")>" end),
     __get__ = P.native_method(function(args, kw)
-      if #kw ~= 0 or #args < 2 or #args > 3 or not P.isinstance(args[1], StaticMethod) then fail("TypeError") end
+      if #kw ~= 0 or #args < 2 or #args > 3 or not P.isinstance(args[1], StaticMethod) then
+        fail("TypeError", P.wrong_receiver("__get__", "staticmethod", args[1]))
+      end
       return args[1].callable
     end),
     __call__ = P.native_method(function(args, kw)
       local obj = args[1]
-      if not P.isinstance(obj, StaticMethod) then fail("TypeError") end
+      if not P.isinstance(obj, StaticMethod) then
+        fail("TypeError", P.wrong_receiver("__call__", "staticmethod", obj))
+      end
       return P.call(obj.callable, table.move(args, 2, #args, 1, {}), kw)
     end),
   })
@@ -1244,10 +1290,12 @@ function M.install(P)
     __init__ = init_classmethod,
     __repr__ = checked_method(1, function(obj) return "<classmethod("..P.repr(obj.callable)..")>" end),
     __get__ = P.native_method(function(args, kw)
-      if #kw ~= 0 or #args < 2 or #args > 3 or not P.isinstance(args[1], ClassMethod) then fail("TypeError") end
+      if #kw ~= 0 or #args < 2 or #args > 3 or not P.isinstance(args[1], ClassMethod) then
+        fail("TypeError", P.wrong_receiver("__get__", "classmethod", args[1]))
+      end
       local obj, inst, owner = args[1], args[2], args[3]
       if owner == nil or owner == N then
-        if inst == N then fail("TypeError") end
+        if inst == N then fail("TypeError", "__get__(None, None) is invalid") end
         owner = P.typeof(inst)
       end
       return bound(obj.callable, owner)

@@ -225,15 +225,24 @@ local function writer(P,H,reg,fail)
         local hook = P.special(x,"__getnewargs_ex__")
         if hook ~= nil then
           local pair = H.call(hook)
-          if kind(pair) ~= "tuple" or pair.n ~= 2 then P.fail("TypeError") end
+          if kind(pair) ~= "tuple" or pair.n ~= 2 then
+            P.fail("TypeError",
+              "__getnewargs_ex__ should return a tuple" .. (kind(pair) ~= "tuple" and ", not " .. P.type_name(pair)
+                or " of length 2, not " .. pair.n))
+          end
           args,kwargs = table.unpack(pair.data)
-          if kind(kwargs) ~= "dict" then P.fail("TypeError") end
+          if kind(kwargs) ~= "dict" then
+            P.fail("TypeError",
+              "second item of the tuple returned by __getnewargs_ex__ must be a dict, not " .. P.type_name(kwargs))
+          end
         else
           hook = P.special(x,"__getnewargs__")
           if hook ~= nil then args = H.call(hook)
           elseif payload ~= nil and not mutable then args = P.tuple({payload}) end
         end
-        if kind(args) ~= "tuple" then P.fail("TypeError") end
+        if kind(args) ~= "tuple" then
+          P.fail("TypeError", "__getnewargs__ should return a tuple, not " .. P.type_name(args))
+        end
         if kwargs and P.truth(kwargs) and p < 4 then
           save(P.attr(reg,"__newobj_ex__"))
           tuple({value.cls,args,kwargs})

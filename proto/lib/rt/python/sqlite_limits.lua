@@ -15,7 +15,9 @@ return function(P,G,H,conn,method,db,programming,probe)
   probe:close()
   local function number(value)
     local n=P.index(value)
-    if n < -2147483648 or n > 2147483647 then P.fail("OverflowError") end
+    if n < -2147483648 or n > 2147483647 then
+      P.fail("OverflowError", "Python int too large to convert to C int")
+    end
     return n
   end
   local function limit(cx,key,value)

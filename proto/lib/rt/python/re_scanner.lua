@@ -12,7 +12,7 @@ return function(P,G,pn,compile,execute)
     local done=false
     for _,mode in ipairs({"match","search"}) do
       obj.attrs[mode]=P.native(function(args,kw)
-        if #args+#kw>0 then P.fail("TypeError") end
+        if #args+#kw>0 then P.bad_call(args, kw, 0, 0) end
         if done then return N end
         local match=execute(mode,a[1],o.string,pos,o.endpos)
         if match==N then done=true
@@ -33,7 +33,9 @@ return function(P,G,pn,compile,execute)
     local rules,parts={},{}
     for item in P.iter(o.lexicon) do
       local phrase,action=P.get(item,0),P.get(item,1)
-      if type(phrase)~="string" then P.fail("TypeError") end
+      if type(phrase)~="string" then
+        P.fail("TypeError", "expected string or bytes-like object, got '"..P.type_name(phrase).."'")
+      end
       if compile(phrase,o.flags).program.groups>0 then P.fail("ValueError","capturing groups are unsupported") end
       rules[#rules+1]=action
       parts[#parts+1]="("..phrase..")"

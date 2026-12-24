@@ -4,7 +4,7 @@
 -- (rt/jq_value.lua). MIT
 local J = R.need("jq_value")
 local acopy, err, floor, kind, LNUM, M, newarr = J.acopy, J.err, J.floor, J.kind, J.LNUM, J.M, J.newarr
-local newobj, NULL, num, ocopy, odel, oset = J.newobj, J.NULL, J.num, J.ocopy, J.odel, J.oset
+local newobj, NULL, num, ocopy, oset = J.newobj, J.NULL, J.num, J.ocopy, J.oset
 local sorted_keys, tojson = J.sorted_keys, J.tojson
 -- error-message form of a value: jq 1.8 jv_dump_string_trunc into a 30-byte buffer (a long string is first cut to
 -- 30 codepoints; the dump keeps its closing delimiter and never ends inside a UTF-8 sequence)
@@ -436,10 +436,19 @@ local function jv_dels(t, keys)
     end
     return r
   elseif kt == "object" then
-    local r = ocopy(t)
+    -- (one pass over the object's keys, however many go)
+    local gone = {}
     for _, key in ipairs(keys) do
       if kind(key) ~= "string" then err("Cannot delete " .. kind(key) .. " field of object") end
-      odel(r, key)
+      gone[key] = true
+    end
+    local r = newobj()
+    local rk, rv, n = r.k, r.v, 0
+    for _, key in ipairs(t.k) do
+      if not gone[key] then
+        n = n + 1
+        rk[n], rv[key] = key, t.v[key]
+      end
     end
     return r
   end
@@ -447,6 +456,7 @@ local function jv_dels(t, keys)
 end
 local function delpaths_sorted(obj, paths, start, from, to)
   local delkeys = {}
+  local own = false -- obj is a copy made here: the next change writes into it, or n changes would make n copies
   local i = from
   while i <= to do
     local key = paths[i][start]
@@ -457,7 +467,16 @@ local function delpaths_sorted(obj, paths, start, from, to)
     if delkey then delkeys[#delkeys + 1] = key
     else
       local sub = index(obj, key)
-      if sub ~= NULL then obj = jv_set(obj, key, delpaths_sorted(sub, paths, start + 1, i, j - 1)) end
+      if sub ~= NULL then
+        local new = delpaths_sorted(sub, paths, start + 1, i, j - 1)
+        local kk = kind(key)
+        if own and kk == "string" then obj.v[key] = new
+        elseif own and kk == "number" then obj[array_slot(#obj, key) + 1] = new
+        else
+          obj = jv_set(obj, key, new)
+          own = true
+        end
+      end
     end
     i = j
   end

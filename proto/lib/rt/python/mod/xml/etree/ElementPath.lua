@@ -11,7 +11,7 @@ function M.init(P, G)
   end)
   for _,name in ipairs({"find","findall","findtext","iterfind"}) do
     G[name]=P.native(function(a,k)
-      if #a<1 then P.fail("TypeError") end
+      if #a<1 then P.bad_call(a, nil, 1) end
       return P.call(P.attr(a[1],name),{table.unpack(a,2)},k)
     end)
   end

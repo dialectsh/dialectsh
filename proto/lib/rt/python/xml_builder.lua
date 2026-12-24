@@ -10,10 +10,13 @@ return function(P,G,H)
   end)
   G.PI=P.native(function(a,k)
     local o=H.bind(a,k,{"target","text"})
-    if o.target==nil then P.fail("TypeError") end
+    if o.target==nil then P.missing_arguments(o, {"target"}, 1) end
     local text=o.target
     if o.text~=nil and P.truth(o.text) then
-      if type(text)~="string" or type(o.text)~="string" then P.fail("TypeError") end
+      if type(text)~="string" or type(o.text)~="string" then
+        P.fail("TypeError",
+          "unsupported operand type(s) for +: '"..P.type_name(text).."' and '"..P.type_name(o.text).."'")
+      end
       text=text.." "..o.text
     end
     local e=H.call(G.Element,G.PI)
@@ -46,14 +49,14 @@ return function(P,G,H)
   end
   ns.data=m(function(a,k)
     local o=H.bind(a,k,{"self","data"})
-    if o.data==nil then P.fail("TypeError") end
+    if o.data==nil then P.missing_arguments(o, {"data"}, 1) end
     local parts=a[1].parts
     parts[#parts+1]=o.data
     return N
   end)
   ns.start=m(function(a,k)
     local o=H.bind(a,k,{"self","tag","attrs"})
-    if o.tag==nil or o.attrs==nil then P.fail("TypeError") end
+    if o.tag==nil or o.attrs==nil then P.missing_arguments(o, {"tag", "attrs"}, 2) end
     local b=a[1]
     flush(b)
     local e=H.call(b.element,o.tag,o.attrs)
@@ -66,7 +69,7 @@ return function(P,G,H)
   end)
   ns["end"]=m(function(a,k)
     local o=H.bind(a,k,{"self","tag"})
-    if o.tag==nil then P.fail("TypeError") end
+    if o.tag==nil then P.missing_arguments(o, {"tag"}, 1) end
     local b=a[1]
     flush(b)
     local e=table.remove(b.stack)
@@ -85,17 +88,17 @@ return function(P,G,H)
   end
   ns.comment=m(function(a,k)
     local o=H.bind(a,k,{"self","text"})
-    if o.text==nil then P.fail("TypeError") end
+    if o.text==nil then P.missing_arguments(o, {"text"}, 1) end
     return special(a[1],H.call(a[1].comment,o.text),a[1].comments)
   end)
   ns.pi=m(function(a,k)
     local o=H.bind(a,k,{"self","target","text"})
-    if o.target==nil then P.fail("TypeError") end
+    if o.target==nil then P.missing_arguments(o, {"target"}, 1) end
     return special(a[1],H.call(a[1].pi,o.target,H.optional(o.text,N)),a[1].pis)
   end)
   ns.close=m(function(a,k)
     H.bind(a,k,{"self"})
-    if #a[1].stack>0 or not a[1].root then P.fail("AssertionError") end
+    if #a[1].stack>0 or not a[1].root then P.fail("AssertionError", "missing toplevel element") end
     return a[1].root
   end)
 end

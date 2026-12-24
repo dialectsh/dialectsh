@@ -12,7 +12,10 @@ return function(P,G,H,def,lazy,reducible,source_of,deprecated)
     return obj
   end
   block.constructor=P.native(function(a,k)
-    if #k~=0 or #a~=3 or P.kind(a[2])~="list" then fail("TypeError") end
+    if #k~=0 or #a~=3 or P.kind(a[2])~="list" then
+      if #k~=0 or #a~=3 then P.bad_call(a,k,3,3) end
+      fail("TypeError",P.must_be("_tee_dataobject() argument 2","list",a[2]))
+    end
     local input,values,following=table.unpack(a)
     if values.n>size or following~=N and (values.n<size or P.typeof(following)~=block) then
       fail("ValueError","Invalid arguments")
@@ -49,7 +52,9 @@ return function(P,G,H,def,lazy,reducible,source_of,deprecated)
     return reducible(obj,function()
       return {P.tuple({})},P.tuple({node,index})
     end,function(state)
-      if P.kind(state)~="tuple" or state.n~=2 or P.typeof(state.data[1])~=block then fail("TypeError") end
+      if P.kind(state)~="tuple" or state.n~=2 or P.typeof(state.data[1])~=block then
+        fail("TypeError", "the state must be a pair of a _tee_dataobject and a number")
+      end
       local offset=P.index(state.data[2])
       if offset<0 or offset>#state.data[1].values then fail("ValueError","Index out of range") end
       node,index=state.data[1],offset

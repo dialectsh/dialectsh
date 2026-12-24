@@ -443,6 +443,11 @@ void cpio_main(void)
       if (!test) {
         // set owner, restore dropped suid bit
         if (reown && (!g || g->fd>=0)) err = fchown(fd, uid, gid) && fchmod(fd, mode);
+        // (dialectsh: a failed close is a failed write: the old file stays)
+        if (!g && fd>=0) {
+          if (close(fd)) err = 1;
+          fd = -1;
+        }
         if (temp && (err || (err = rename(temp, name)))) unlink(temp);
         if (g && dest!=name) {
           struct timespec times[2] = {{timestamp, 0}, {timestamp, 0}};
@@ -452,7 +457,7 @@ void cpio_main(void)
         }
       }
       free(temp);
-      if (fd>=0 && (!g || g->fd<0 || payload)) close(fd);
+      if (fd>=0 && (!g || g->fd<0 || payload) && close(fd)) err = 1;
       if (g) {
         if (err || payload || g->fd<0) finish_links(g, !err);
         if (payload) g->fd = -1;
@@ -489,11 +494,12 @@ void cpio_main(void)
     char *name = 0;
     size_t size = 0;
     unsigned inode = 0;
+    int len;
 
     for (;;) {
       struct stat st;
       unsigned nlen, error = 0, zero = 0;
-      int len, fd = -1;
+      int fd = -1;
       char *link = 0;
       ssize_t llen;
 
@@ -551,7 +557,10 @@ void cpio_main(void)
     if (CFG_TOYBOX_FREE) free(name);
 
     // nlink=1, namesize=11, with padding
-    dprintf(afd, "070701%040X%056X%08XTRAILER!!!%c%c%c%c", 1, 11, 0, 0, 0, 0,0);
+    // (dialectsh: written with a check, an archive without its end is no success)
+    len = sprintf(toybuf, "070701%040X%056X%08XTRAILER!!!", 1, 11, 0);
+    memset(toybuf+len, 0, 4);
+    xwrite(afd, toybuf, len+4);
   }
   if (TT.F) xclose(afd);
 

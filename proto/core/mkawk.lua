@@ -463,9 +463,9 @@ edit('run.c', '} else if (do_posix) {', [=[} else if (sptr[2] == '\\' && sptr[3]
             sptr += 4;
         } else if (do_posix) {]=], 1)
 
--- strtod can set ERANGE for a representable subnormal. Preserve the
--- existing rejection of overflow, as covered by the libc drift suite.
-edit('lib.c', 'if (ep == s || errno == ERANGE)', 'if (ep == s || (errno == ERANGE && isinf(r)))', 1)
+-- strtod sets ERANGE for a subnormal and for a number that is too large.
+-- Both have a value, infinity for the latter, as in gawk and mawk.
+edit('lib.c', 'if (ep == s || errno == ERANGE)', 'if (ep == s)', 1)
 assert(loadfile('core/mkawk_type.lua'))(edit)
 assert(loadfile('core/mkawk_indirect.lua'))(edit)
 assert(loadfile('core/mkawk_regexp.lua'))(edit)
@@ -487,3 +487,5 @@ assert(loadfile('core/mkawk_diagnostics.lua'))(edit)
 assert(loadfile('core/mkawk_lint.lua'))(edit)
 assert(loadfile('core/mkawk_pretty.lua'))(edit)
 assert(loadfile('core/mkawk_gawkopts.lua'))(edit)
+assert(loadfile('core/mkawk_stack.lua'))(edit)
+assert(loadfile('core/mkawk_range.lua'))(edit)

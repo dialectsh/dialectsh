@@ -202,7 +202,7 @@ struct cp_data {
   int (*callback)(struct dirtree *try);
   uid_t uid;
   gid_t gid;
-  int pflags, xloud, nlinks, wrote, backup;
+  int pflags, xloud, nlinks, wrote, backup, nomode;
   char *suffix;
   dev_t topdev;
   struct cp_id {
@@ -213,6 +213,7 @@ struct cp_data {
     struct cp_id src, dst;
     char *dest;
   } *links;
+  struct cp_parent *parents;
 };
 
 struct cat_data {
@@ -518,7 +519,10 @@ struct tar_data {
   long long blocks;
   long rblocks;
   int warned_glob;
-  struct arg_list *upd, *rmd;
+  struct arg_list *upd;
+  struct tar_removal *rmd, **rmdend;
+  char **dirnames;
+  int differs, outfd, names, unshown;
   struct dev_ino archive_di;
   long long *sparse;
   time_t mtt;

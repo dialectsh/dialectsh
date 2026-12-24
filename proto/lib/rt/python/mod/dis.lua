@@ -37,11 +37,11 @@ function M.init(P, G)
   G.Instruction = P.call(named, {"Instruction", fields}, {})
   G.get_instructions = P.native(function(args, kw)
     local code, first = args[1]
-    if #args > 1 then P.fail("TypeError") end
+    if #args > 1 then P.bad_call(args, nil, 0, 1) end
     for _, pair in ipairs(kw) do
       if pair[1] == "x" and code == nil then code = pair[2]
       elseif pair[1] == "first_line" then first = pair[2]
-      elseif pair[1] ~= "adaptive" and pair[1] ~= "show_caches" then P.fail("TypeError") end
+      elseif pair[1] ~= "adaptive" and pair[1] ~= "show_caches" then P.bad_keyword(pair[1],pair[1] == "x") end
     end
     if P.kind(code) == "bound" then code = code.fn end
     if P.kind(code) == "function" then code = code.code end

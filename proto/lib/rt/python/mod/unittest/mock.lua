@@ -43,7 +43,7 @@ function M.init(P, G)
         elseif P.kind(part)=="tuple" then args=H.array(part)
         elseif P.kind(part)=="dict" then
           for key in P.iter(part) do kw[#kw+1]={key,P.get(part,key)} end
-        else P.fail("TypeError") end
+        else P.fail("TypeError", "a call is a tuple of a name, arguments and keywords, not "..P.type_name(part)) end
       end
     end
     return record(name,args,kw,o.two~=nil and P.truth(o.two))
@@ -220,7 +220,9 @@ function M.init(P, G)
     P.write_attribute(s,"_mock_name",H.optional(o.name,N))
     P.write_attribute(s,"_mock_parent",H.optional(o.parent,N))
     if o.parent~=nil and o.parent~=N then
-      if not P.isinstance(o.parent,G.NonCallableMock) then P.fail("TypeError") end
+      if not P.isinstance(o.parent,G.NonCallableMock) then
+        P.fail("TypeError", P.must_be("parent","a mock",o.parent))
+      end
       s.parent=o.parent
     end
     P.write_attribute(s,"_mock_methods",N)
@@ -304,7 +306,10 @@ function M.init(P, G)
   ns._extract_mock_name=nativeMethod(function(a) return a[1].label end)
   ns.attach_mock=nativeMethod(function(a,k)
     local o=bindOptions(a,k,"self mock attribute",3)
-    if type(o.attribute)~="string" or not P.isinstance(o.mock,G.NonCallableMock) then P.fail("TypeError") end
+    if type(o.attribute)~="string" or not P.isinstance(o.mock,G.NonCallableMock) then
+      P.fail("TypeError",
+        type(o.attribute)~="string" and P.must_be("attribute","str",o.attribute) or P.must_be("mock","a mock",o.mock))
+    end
     P.setattr(o.self,o.attribute,o.mock)
     adopt(o.self,o.attribute,o.mock)
     return N
@@ -499,7 +504,7 @@ function M.init(P, G)
     return invoke(a,k)
   end)
   ns.configure_mock=nativeMethod(function(a,k)
-    if #a~=1 then P.fail("TypeError") end
+    if #a~=1 then P.bad_call(a, nil, 1, 1) end
     return configure(a[1],k)
   end)
   ns.reset_mock=nativeMethod(function(a,k)

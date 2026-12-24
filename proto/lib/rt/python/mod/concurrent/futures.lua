@@ -21,7 +21,7 @@ function M.init(P, G)
     return N
   end)
   local function callback(fn,x)
-    local ok,err = pcall(H.call,fn,x)
+    local ok,err = P.pcall(H.call,fn,x)
     if not ok and not P.is_exception(err) then error(err,0) end
   end
   local function complete(x)
@@ -60,9 +60,11 @@ function M.init(P, G)
   pool.__init__ = nativeMethod(function(a,k)
     local p,n,prefix = S.args(a,k,{"self","max_workers","thread_name_prefix"},1)
     if n == nil or n == N then n = 5 end
-    if math.type(n) ~= "integer" then P.fail("TypeError") end
+    if math.type(n) ~= "integer" then P.fail("TypeError", P.must_be("max_workers","an int",n)) end
     if n <= 0 then P.fail("ValueError","max_workers must be greater than 0") end
-    if prefix ~= nil and type(prefix) ~= "string" then P.fail("TypeError") end
+    if prefix ~= nil and type(prefix) ~= "string" then
+      P.fail("TypeError", P.must_be("thread_name_prefix","str",prefix))
+    end
     p.limit,p.prefix,p.pending,p.active = n,prefix or "",{},0
     return N
   end)
@@ -72,7 +74,7 @@ function M.init(P, G)
     local function run()
       if x.cancelled then return end
       x.running = true
-      local ok,v = pcall(P.call,fn,args,kw)
+      local ok,v = P.pcall(P.call,fn,args,kw)
       if ok then x.value = v
       elseif P.is_exception(v) then x.err = v
       else error(v,0) end
@@ -92,11 +94,11 @@ function M.init(P, G)
     return x
   end
   pool.submit = nativeMethod(function(a,k)
-    if #a < 2 then P.fail("TypeError") end
+    if #a < 2 then P.bad_call(a, nil, 2) end
     return submit(a[1],a[2],{table.unpack(a,3)},k)
   end)
   pool.map = nativeMethod(function(a,k)
-    if #a < 3 then P.fail("TypeError") end
+    if #a < 3 then P.bad_call(a, nil, 3) end
     local timeout = S.args({},k,{"timeout","chunksize"})
     local deadline = S.deadline(timeout)
     local fs,i = {},0
@@ -126,7 +128,9 @@ function M.init(P, G)
   local function collect(fs)
     local items,seen = {},{}
     for x in P.iter(fs) do
-      if not P.isinstance(x,G.Future) then P.fail("TypeError") end
+      if not P.isinstance(x,G.Future) then
+        P.fail("TypeError", "'"..P.type_name(x).."' object has no attribute '_condition'")
+      end
       if not seen[x] then items[#items+1] = x end
       seen[x] = true
     end
@@ -159,7 +163,9 @@ function M.init(P, G)
         end
         return index
       end
-      if not S.wait(ready,deadline-vp.now()) then P.fail("TimeoutError") end
+      if not S.wait(ready,deadline-vp.now()) then
+        P.fail("TimeoutError", "not all of the futures finished in time")
+      end
       return table.remove(items,index)
     end)
   end)

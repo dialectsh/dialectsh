@@ -19,7 +19,7 @@ return function(P,G,H,meta,wrapped,private,descriptor,resolver)
   G.EnumDict=P.class("EnumDict",{B.dict},ns)
   G.EnumDict.has_dict=true
   ns.__init__=method(function(a,k)
-    if #a>2 or #k>0 then P.fail("TypeError") end
+    if #a>2 or #k>0 then P.bad_call(a, k, 0, 2) end
     local attrs=a[1].attrs
     attrs._cls_name=a[2] or N
     attrs._member_names=P.dict()
@@ -34,7 +34,7 @@ return function(P,G,H,meta,wrapped,private,descriptor,resolver)
     local obj,key,v=table.unpack(a)
     local attrs=obj.attrs
     local cls=attrs._cls_name~=N and attrs._cls_name or ""
-    if type(key)~="string" then P.fail("TypeError") end
+    if type(key)~="string" then P.fail("TypeError", P.must_be("the name of a member","str",key)) end
     check(key,cls)
     local names=attrs._member_names
     local previous=P.lookup(obj.storage,key)
@@ -58,7 +58,7 @@ return function(P,G,H,meta,wrapped,private,descriptor,resolver)
     return N
   end)
   ns.update=method(function(a,k)
-    if #a>2 then P.fail("TypeError") end
+    if #a>2 then P.bad_call(a, nil, 0, 2) end
     if #a==2 then
       local items=H.call(B.dict,a[2])
       for key in P.iter(items) do P.set(a[1],key,P.get(items,key)) end

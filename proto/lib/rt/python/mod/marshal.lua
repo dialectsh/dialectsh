@@ -96,7 +96,9 @@ function M.init(P, G)
 
   local function loads(data,allow)
     local k = P.kind(data)
-    if k ~= "bytes" and k ~= "bytearray" then P.fail("TypeError") end
+    if k ~= "bytes" and k ~= "bytearray" then
+      P.fail("TypeError", "a bytes-like object is required, not '"..P.type_name(data).."'")
+    end
     allow = allow == nil or P.truth(allow)
     local raw,pos,refs = data.raw,1,{}
     local function bad() P.fail("ValueError","bad marshal data") end

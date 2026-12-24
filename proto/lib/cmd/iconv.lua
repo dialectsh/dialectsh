@@ -175,7 +175,10 @@ local function run(S,a)
         if not wrote then break end
       end
     end
-    if fd then vp.close(fd) end
+    if fd then
+      local closed,why=vp.close(fd)
+      if not closed then e=e or why end
+    end
     if not fd or e then
       vp.write(2,"iconv: "..out..": "..tostring(e).."\n")
       st=1

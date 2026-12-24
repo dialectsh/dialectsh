@@ -113,9 +113,9 @@ a..1...
 == awk-num
 0.3 +inf -inf awk: log argument out of domain
  source line number 1
-1 awk: log argument out of domain
+-nan awk: log argument out of domain
  source line number 1
--1 9007199254740992 100000000000000000000 1000000 1e-05 1e-06 123456789012 10000000000000000 0
++nan 9007199254740992 100000000000000000000 1000000 1e-05 1e-06 123456789012 10000000000000000 0
 3.14
 3.14
 3 -3 A 1.23e+04 ff 10
@@ -123,7 +123,7 @@ a..1...
 0
 /0
 == awk-strtod
-0x1A:0 1e3:1000 +5:5 .5:0.5 inf:0 nan:0 -nan:-nan infinity:0 0x:0 +inf:+inf -inf:-inf 1e400:0 1e-400:0 0x1p3:0 nan(1):0 012:12 1,5:1 
+0x1A:0 1e3:1000 +5:5 .5:0.5 inf:0 nan:0 -nan:-nan infinity:0 0x:0 +inf:+inf -inf:-inf 1e400:+inf 1e-400:0 0x1p3:0 nan(1):0 012:12 1,5:1
 0 1 hello 0 12
 /0
 == awk-utf8
@@ -741,12 +741,8 @@ awk pow 200000 996eb666a423e025706b397a369b5f14
 3fc7b97b4bce5b02 3fc7b97b4bce5b02 c003fc176b7a8560
 7ff8000000000123 7ff8000000000123 7ff8000000000123 7ff8000000000123 7ff8000000000123
 4.94066e-324
-awk: pow result out of range
- source line number 1
-1
-awk: exp result out of range
- source line number 1
-1
+0
+0
 2.22507e-308
 -nan -nan -nan
 /0

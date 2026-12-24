@@ -92,7 +92,7 @@ return function(P,G,conn,bindMethod,db,check,warn,quiet)
     P.raise(call(G.ProgrammingError,"User-defined functions cannot return '"..P.typeof(v).name.."' values to SQLite"))
   end
   local function protect(owner,msg,f,...)
-    local r=table.pack(pcall(f,...))
+    local r=table.pack(P.pcall(f,...))
     if not r[1] then failed(r[2],owner,msg) end
     return table.unpack(r,2,r.n)
   end
@@ -125,7 +125,7 @@ return function(P,G,conn,bindMethod,db,check,warn,quiet)
   -- An aggregate instance per group, made by the first step; final, value and inverse call its methods.
   local function aggregate(connection,cls)
     local function method(s,name)
-      local ok,m=pcall(P.attr,s[1],name)
+      local ok,m=P.pcall(P.attr,s[1],name)
       if not ok then failed(m,cls,msg(name,"not defined")) end
       return m
     end
@@ -146,7 +146,7 @@ return function(P,G,conn,bindMethod,db,check,warn,quiet)
     local function ask(s,name,convert)
       local guard <close> = lock(connection)
       if s==nil then return nil end
-      local ok,v=pcall(H.method,s[1],name)
+      local ok,v=P.pcall(H.method,s[1],name)
       if not ok then
         local attr=P.is_exception(v) and P.isinstance(v,B.AttributeError)
         failed(v,cls,msg(name,attr and "not defined" or "raised error"))
@@ -203,7 +203,7 @@ return function(P,G,conn,bindMethod,db,check,warn,quiet)
     local function auth(op,a,b,c,d)
       local guard <close> = lock(connection)
       if quiet[h] then return 0 end
-      local ok,r=pcall(call,f,op,a or N,b or N,c or N,d or N)
+      local ok,r=P.pcall(call,f,op,a or N,b or N,c or N,d or N)
       if not ok then
         swallow(r,f)
         return 1
@@ -223,7 +223,7 @@ return function(P,G,conn,bindMethod,db,check,warn,quiet)
     local function progress()
       local guard <close> = lock(connection)
       if quiet[h] then return false end
-      local ok,r=pcall(function() return P.truth(call(f)) end)
+      local ok,r=P.pcall(function() return P.truth(call(f)) end)
       if ok then return r end
       swallow(r,f)
       return true
@@ -243,7 +243,7 @@ return function(P,G,conn,bindMethod,db,check,warn,quiet)
         text=sql
       end
       connection.blobTrace=nil
-      local ok,e=pcall(call,f,text)
+      local ok,e=P.pcall(call,f,text)
       if not ok then swallow(e,f) end
     end
     h:trace(f~=N and trace or nil)

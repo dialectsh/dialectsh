@@ -13,13 +13,15 @@ function M.init(P, G)
   local component=R.need("python/mod/fnmatch").translate
   H.define("translate",1,1,function(a)
     local pattern=a[1]
-    if type(pattern)~="string" then P.fail("TypeError") end
+    if type(pattern)~="string" then P.fail("TypeError", P.must_be("translate() argument","str",pattern)) end
     local recursive,hidden=P.truth(a[2] or false),P.truth(a[3] or false)
     local seps=a[4]
     if not seps or seps==P.none or not P.truth(seps) then seps="/" end
     local chars,quoted={},{}
     for c in P.iter(seps) do
-      if type(c)~="string" or utf8.len(c)~=1 then P.fail("TypeError") end
+      if type(c)~="string" or utf8.len(c)~=1 then
+        P.fail("TypeError", "a separator must be a single character")
+      end
       chars[c]=true
       quoted[#quoted+1]=c:gsub("[](){}.+*?%^$|\\%-%&#~%s%[]","\\%0")
     end
@@ -54,7 +56,7 @@ function M.init(P, G)
     H.define(name,2,2,function(a)
       local root,b=H.path(a[1])
       local pat,bytes=H.path(a[2],true)
-      if b~=bytes then P.fail("TypeError") end
+      if b~=bytes then P.fail("TypeError", "cannot use a string pattern on a bytes-like object") end
       helpers.method(P.import_module("warnings",0),"warn",name.." is deprecated",P.builtins.DeprecationWarning)
       if name=="glob0" then
         local path=paths.join(root,(H.path(a[2])))

@@ -14,7 +14,7 @@ return function(P,G,H)
       dest[#dest+1]=pair
     end
     local o=H.bind(a,args,names)
-    if o.f==nil or o.fieldnames==nil then P.fail("TypeError") end
+    if o.f==nil or o.fieldnames==nil then P.missing_arguments(o, {"f", "fieldnames"}, 2) end
     local action=H.method(H.optional(o.extrasaction,"raise"),"lower")
     if action~="ignore" and action~="raise" then P.fail("ValueError","extrasaction must be 'raise' or 'ignore'") end
     local writer=P.call(G.writer,{o.f,o.dialect},fmt)
@@ -41,15 +41,15 @@ return function(P,G,H)
     return H.method(obj.writer,"writerow",P.list(values))
   end
   ns.writeheader=P.native_method(function(a,k)
-    if #a~=1 or #k>0 then P.fail("TypeError") end
+    if #a~=1 or #k>0 then P.bad_call(a, k, 1, 1) end
     return H.method(a[1].attrs.writer,"writerow",a[1].attrs.fieldnames)
   end)
   ns.writerow=P.native_method(function(a,k)
-    if #a~=2 or #k>0 then P.fail("TypeError") end
+    if #a~=2 or #k>0 then P.bad_call(a, k, 2, 2) end
     return write(a[1].attrs,a[2])
   end)
   ns.writerows=P.native_method(function(a,k)
-    if #a~=2 or #k>0 then P.fail("TypeError") end
+    if #a~=2 or #k>0 then P.bad_call(a, k, 2, 2) end
     for row in P.iter(a[2]) do write(a[1].attrs,row) end
     return P.none
   end)

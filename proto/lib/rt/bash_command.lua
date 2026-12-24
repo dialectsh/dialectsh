@@ -743,7 +743,7 @@ BB.command = function(S, a)
     end
     if kind == "external" or (kind == "lua" or kind == "applet") and path then
       if a.jobtail then S.tail = true end
-      return R.exec(S, argv, nil, true, {kind, impl, path, check = true})
+      return R.exec(S, argv, nil, true, {kind, impl, path, check = true, fallback = fc and true or nil})
     end
     -- (not found: command_not_found_handle, when there is one, runs for it, bash)
     if not kind and S.funcs.command_not_found_handle then

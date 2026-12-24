@@ -204,10 +204,14 @@ function M.init(P, G)
   local function annotations(x,globals,locals,eval)
     local d = get(x,"__annotations__")
     if d == N then
-      if not module(x) and not H.call(B.callable,x) then P.fail("TypeError") end
+      if not module(x) and not H.call(B.callable,x) then
+        P.fail("TypeError", P.repr(x).." is not a module, class, or callable.")
+      end
       return P.dict()
     end
-    if k(P.payload(d)) ~= "dict" then P.fail("ValueError") end
+    if k(P.payload(d)) ~= "dict" then
+      P.fail("ValueError", P.repr(x)..".__annotations__ is neither a dict nor None")
+    end
     local result = P.dict_copy(P.payload(d))
     if eval ~= nil and P.truth(eval) then
       if globals == nil or globals == N then
@@ -409,7 +413,10 @@ function M.init(P, G)
       local item=P.get(locals,name)
       local suffix
       if value~=nil then suffix=H.call(value,item) else suffix="="..P.repr(item) end
-      if type(text)~="string" or type(suffix)~="string" then P.fail("TypeError") end
+      if type(text)~="string" or type(suffix)~="string" then
+        P.fail("TypeError",
+          "sequence item 0: expected str instance, "..P.type_name(type(text)~="string" and text or suffix).." found")
+      end
       parts[#parts+1]=text..suffix
     end
     for name in P.iter(args) do add(name,arg,"") end
@@ -434,7 +441,7 @@ function M.init(P, G)
     return absent
   end
   local function_call=P.native_method(function(a,kw)
-    if k(a[1])~="function" then P.fail("TypeError") end
+    if k(a[1])~="function" then P.fail("TypeError", P.wrong_receiver("__call__","function",a[1])) end
     return P.call(a[1],{table.unpack(a,2)},kw)
   end)
   G.getattr_static = fn({"obj","attr","default"},2,function(obj,name,default)

@@ -32,7 +32,9 @@ function M.init(P, G)
   G.signal = P.native(function(a)
     if P.interpreter_id then P.fail("ValueError","signal only works in main thread of the main interpreter") end
     local n,h = number(a[1]),a[2]
-    if h ~= 0 and h ~= 1 and not H.call(B.callable,h) then P.fail("TypeError") end
+    if h ~= 0 and h ~= 1 and not H.call(B.callable,h) then
+      P.fail("TypeError", "signal handler must be signal.SIG_IGN, signal.SIG_DFL, or a callable object")
+    end
     return install(n,h)
   end)
   G.raise_signal = P.native(function(a)
@@ -54,7 +56,7 @@ function M.init(P, G)
   G.ItimerError = P.class("ItimerError",{B.OSError},{__module__="signal"})
   local interval = 0.0
   local function which(a,k,min,max)
-    if #k>0 or #a<min or #a>max then P.fail("TypeError") end
+    if #k>0 or #a<min or #a>max then P.bad_call(a,k,min,max) end
     if P.index(a[1]) ~= 0 then P.raise(P.make_exception(G.ItimerError,{22,vp.strerror(22)})) end
   end
   local function state()
@@ -64,8 +66,10 @@ function M.init(P, G)
   local function seconds(t)
     if type(t)=="boolean" then return t and 1.0 or 0.0 end
     if type(t)~="number" then t=P.index(t) end
-    if t~=t then P.fail("ValueError") end
-    if t>9223372036 or t< -9223372036 then P.fail("OverflowError") end
+    if t~=t then P.fail("ValueError", "Invalid value NaN (not a number)") end
+    if t>9223372036 or t< -9223372036 then
+      P.fail("OverflowError", "timestamp out of range for platform time_t")
+    end
     if t<0 then P.raise(P.make_exception(G.ItimerError,{22,vp.strerror(22)})) end
     return math.ceil(t*1e6)/1e6
   end

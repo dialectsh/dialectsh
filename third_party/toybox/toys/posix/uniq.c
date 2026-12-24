@@ -138,8 +138,6 @@ void uniq_main(void)
   // OUTPUT, as POSIX says; never a file named "-" overwritten)
   if (toys.optc >= 1 && strcmp(toys.optargs[0], "-"))
     infile = xfopen(toys.optargs[0], "r");
-  if (toys.optc >= 2 && strcmp(toys.optargs[1], "-"))
-    outfile = xfopen(toys.optargs[1], "w");
 
   if (FLAG(z)) eol = 0;
   if (FLAG(D)) TT.method = uniq_method(TT.D,
@@ -151,8 +149,12 @@ void uniq_main(void)
   }
   if (FLAG(D) && FLAG(c)) help_exit("printing all duplicated lines and repeat counts is meaningless");
 
+  // (dialectsh: opened, and so emptied, only once the options are good)
+  if (toys.optc >= 2 && strcmp(toys.optargs[1], "-"))
+    outfile = xfopen(toys.optargs[1], "w");
+
   // If first line can't be read
-  if ((prevlen = getdelim(&prevline, &prevsize, eol, infile)) < 0) return;
+  if ((prevlen = getdelim(&prevline, &prevsize, eol, infile)) < 0) goto done;
   if (prevlen && prevline[prevlen-1] == eol) prevlen--;
   if (FLAG(X7E)) group_line(outfile, prevline, prevlen, 1);
 
@@ -186,8 +188,15 @@ void uniq_main(void)
   print_line(outfile, prevline, prevlen);
   if (FLAG(X7E) && (TT.method==3 || TT.method==4)) fputc(eol, outfile);
 
+done:
+  // dialectsh: a named output that is not written whole is an error, as one on
+  // standard output (which xexit() checks)
+  if (outfile != stdout) {
+    int bad = ferror(outfile);
+
+    if (fclose(outfile) || bad) perror_msg("write error");
+  }
   if (CFG_TOYBOX_FREE) {
-    if (outfile != stdout) fclose(outfile);
     if (infile != stdin) fclose(infile);
     free(prevline);
     free(thisline);

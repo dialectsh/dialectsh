@@ -15,9 +15,12 @@ function M.init(P, G)
     return P.call(open,{file,mode},{{"encoding",enc},{"errors",errors}})
   end
   G.hook_compressed=P.native(function(a,k)
-    if #a>2 then P.fail("TypeError") end
+    if #a>2 then P.bad_call(a, nil, 0, 2) end
     local o=H.bind(a,k,{"filename","mode","encoding","errors"})
-    if not o.filename or type(o.mode)~="string" then P.fail("TypeError") end
+    if not o.filename or type(o.mode)~="string" then
+      P.missing_arguments(o,{"filename","mode"},2)
+      P.fail("TypeError",P.must_be("mode","str",o.mode))
+    end
     local name=H.method(os,"fspath",o.filename)
     local suffix=type(name)=="string" and name:match("%.([^./]+)$")
     local enc,errors=H.optional(o.encoding,N),H.optional(o.errors,N)
@@ -32,10 +35,10 @@ function M.init(P, G)
   end)
   G.hook_encoded=P.native(function(a,k)
     local o=H.bind(a,k,{"encoding","errors"})
-    if o.encoding==nil then P.fail("TypeError") end
+    if o.encoding==nil then P.missing_arguments(o, {"encoding"}, 1) end
     return P.native(function(args,kw)
       local file=H.bind(args,kw,{"filename","mode"})
-      if not file.filename or not file.mode then P.fail("TypeError") end
+      if not file.filename or not file.mode then P.missing_arguments(file, {"filename", "mode"}, 2) end
       return builtin(file.filename,file.mode,o.encoding,H.optional(o.errors,N))
     end)
   end)
@@ -49,7 +52,7 @@ function M.init(P, G)
     local f=a[1]
     local o={}
     local names={"files","inplace","backup"}
-    if #a>4 then P.fail("TypeError") end
+    if #a>4 then P.bad_call(a, nil, 0, 4) end
     for i=2,#a do o[names[i-1]]=a[i] end
     P.fill_keywords(o,k,function(key)
       if (" files inplace backup mode encoding errors openhook "):find(" "..key.." ",1,true) then return key end
@@ -58,17 +61,26 @@ function M.init(P, G)
     f.edit=P.truth(H.optional(o.inplace,false))
     f.mode=H.optional(o.mode,"r")
     if f.mode~="r" and f.mode~="rb" then P.fail("ValueError","FileInput opening mode must be 'r' or 'rb'") end
-    if o.backup~=nil and type(o.backup)~="string" then P.fail("TypeError") end
+    if o.backup~=nil and type(o.backup)~="string" then
+      P.fail("TypeError", P.must_be("backup","str",o.backup))
+    end
     f.keep=o.backup and o.backup~=""
     f.suffix=f.keep and o.backup or ".bak"
     if o.openhook~=nil and o.openhook~=N then
-      if f.edit or not H.call(B.callable,o.openhook) then P.fail("ValueError") end
+      if f.edit or not H.call(B.callable,o.openhook) then
+        P.fail("ValueError",
+          f.edit and "FileInput cannot use an opening hook in inplace mode" or "FileInput openhook must be callable")
+      end
       f.hook=o.openhook
     end
     f.enc,f.errors=H.optional(o.encoding,N),H.optional(o.errors,N)
-    if f.errors~=N and type(f.errors)~="string" then P.fail("TypeError") end
+    if f.errors~=N and type(f.errors)~="string" then
+      P.fail("TypeError", P.must_be("errors","str or None",f.errors))
+    end
     if f.enc~=N then H.method(P.import_module("codecs",0),"lookup",f.enc) end
-    if f.mode=="rb" and (f.enc~=N or f.errors~=N) then P.fail("ValueError") end
+    if f.mode=="rb" and (f.enc~=N or f.errors~=N) then
+      P.fail("ValueError", "binary mode doesn't take an encoding argument")
+    end
     local files=o.files
     if files==nil or files==N then files=P.list({table.unpack(H.array(P.attr(sys,"argv")),2)}) end
     if type(files)=="string" or H.get(files,"__fspath__")~=N then files=P.list({files}) end

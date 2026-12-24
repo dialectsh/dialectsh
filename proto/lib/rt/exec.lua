@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: MIT
 -- rt/exec.lua: running a command: R.say, functions (R.callfn), shebang lines, launching a utility or a program
--- (R.launch, R.fgwait), the launch record the hooks see, SHLVL, R.exec, R.simple and R.defun. lib/runtime.lua
+-- (R.launch, R.fgwait), SHLVL, R.exec, R.simple and R.defun. lib/runtime.lua
 -- loads it at start, where this code was, so every state has these R functions.
 local vp, R = vp, R
 local concat, tostring, type = table.concat, tostring, type
@@ -95,22 +95,30 @@ function R.callfn(S, f, argv)
   end
   return S.st
 end
-local interpreters = R.need("shebang")
-local sysenv, envprog, shebang = interpreters.sysenv, interpreters.envprog, R.shebang
+R.need("shebang")
+local shebang = R.shebang
+-- (what the hooks see of a file, and hold: loaded when there are hooks)
+function R.launchrecord(...) return R.need("launchrecord").record(...) end
+function R.scriptrefused(...) return R.need("launchrecord").refused(...) end
 -- a utility as a process of our own binary
 -- tail: the strand's last command or an exec: a signal that kills it kills the strand (whose death is reported),
 -- as for an external
 -- fg: a foreground command of a prompt with job control: its own group and the terminal, and Ctrl-Z makes it a job, as
 -- an external command's (R.fgwait)
-function R.appletproc(S, argv, envx, rdl, tail, fg)
-  local av = {"dsh", vp.nounshare() and not fg and "--applet-c" or "--applet", table.unpack(argv)}
+-- whole: with its file in lib/cmd/, as it runs in a process of its own where strands are threads too
+-- (S.luaproc: it is the utility written in Lua that shall run. Else, where strands are processes, it is the C one, also
+-- when there is one in Lua under its name, which may be what asks for it)
+function R.appletproc(S, argv, envx, rdl, tail, fg, whole)
+  local c = vp.nounshare() and not fg and not whole and not S.luaproc
+  S.luaproc = nil
+  local av = {"dsh", c and "--applet-c" or "--applet", table.unpack(argv)}
   local ev = utilenv(S, argv[1], envx)
   local pid, e = vp.spawn("/proc/self/exe", av, ev, nil, fg and S.inter, true)
   if not pid then
     lfail(S, nil, e)
     return 126
   end
-  if S.lsh then S.lsh.ran = true end
+  if S.lsh then S.lsh.ran, S.lsh.util = true, pid end   -- (util: M.stage in lib/rt/sh.lua, after a hangup)
   if rdl and not rdl.done then
     rdl.done = true
     undoall(rdl.u, true)
@@ -200,15 +208,19 @@ function R.launch(S, kind, impl, argv, envx, direct, rec)
   if direct and kind == "applet" and R.prepareapplet[argv[1]] then
     argv, finish = R.prepareapplet[argv[1]](S, argv)
   end
+  -- the status as the utility's file in lib/cmd/ wants it, also where the utility is a process
+  local function done(st) return finish and finish(st) or st end
   local last = S.last
   S.last = nil
   local rdl = S.rdnow
   S.rdnow = nil
   local lp = S.limitproc
   S.limitproc = nil
-  if kind == "applet" and not direct and R.utilname ~= argv[1] and (not R.inproc(argv[1]) or R.isoall or lp)
-        or vp.nounshare() and kind == "applet" then
-    return R.appletproc(S, argv, envx, rdl, S.bash and (last or S.execreal))
+  -- (lp: the limits of ulimit, or "own" for one that always is a process of its own, R.ownproc)
+  local apart = lp == "own" or R.utilname ~= argv[1] and (not R.inproc(argv[1]) or R.isoall or lp)
+  apart = apart and not direct
+  if kind == "applet" and (apart or vp.nounshare()) then
+    return done(R.appletproc(S, argv, envx, rdl, S.bash and (last or S.execreal), nil, apart))
   end
   -- a utility in the foreground of a prompt with job control and terminal input: a child process
   -- as an external command is (a thread cannot be stopped: Ctrl-Z would do nothing while it runs)
@@ -220,7 +232,7 @@ function R.launch(S, kind, impl, argv, envx, direct, rec)
     local id, e = held(rdl, function()
       return vp.applet(argv[1], argv, utilenv(S, argv[1], envx), rdl ~= nil and not rdl.done, last and S.bash)
     end)
-    if not id and vp.nounshare() then return R.appletproc(S, argv, envx, rdl) end
+    if not id and vp.nounshare() then return done(R.appletproc(S, argv, envx, rdl)) end
     if not id then
       if S.lsh then
         S.lsh.fail = tostring(e)
@@ -239,7 +251,7 @@ function R.launch(S, kind, impl, argv, envx, direct, rec)
     local sg = S.wsig
     if last and sg and sg > 0 and st == 128 + sg then error({k = "sig", n = sg}, 0) end
     -- as for a process killed (below)
-    return finish and finish(st) or st
+    return done(st)
   end
   -- GNU ls exits 2 for a missing operand
   if kind == "external" then
@@ -362,7 +374,7 @@ function R.launch(S, kind, impl, argv, envx, direct, rec)
         N.scripttext = R.readfd(f)
       end
       local id = held(rdl, function()
-        return R.strand(N, R.worker('local S=... S.pid=vp.self() vp.setname(table.concat({S.lead,S.arg0,table.unpack(S.pos)}," ")) '
+        return R.strand(N, R.worker('local S=... S.pid=select(4,vp.self()) vp.setname(table.concat({S.lead,S.arg0,table.unpack(S.pos)}," ")) '
           .. 'S.lead=nil local t=S.scripttext or R.source(S,S.script) S.scripttext=nil '
           .. 'if not t then return R.die(S,S.script..": cannot open",126) end '
           .. 'if S.shopts then R.builtin.set(S,{"set",S.shopts}) end R.eval(S,t,"sh",S.script)', {
@@ -374,8 +386,8 @@ function R.launch(S, kind, impl, argv, envx, direct, rec)
       return R.waitfor(S, id)
     end
     local xo = S.execopt
+    local env = rec and rec.env or R.execenv(S, envx)
     S.execopt = nil
-    local env = rec and rec.env or xo and xo.c and {} or environ(S, envx)
     if xo and xo.a0 then
       argv = table.move(argv, 2, #argv, 2, {xo.a0})
       -- exec -a NAME on this program by a path (dialectsh-sh): argv[0] no longer says which frontend, DSH_AS does
@@ -521,76 +533,6 @@ function R.fgwait(S, pid, argv, job, rdl)
   -- (bash: in the form of its jobs list, the stopped job is the current one)
   vp.write(2, "\n[" .. job.n .. (S.bash and "]+  " .. string.format("%-27s", "Stopped") or "] stopped  ") .. (job.text or "") .. "\n")
   return 148
-end
--- launch record: the file is opened once; hooks see where it is (and its interpreter) and exactly that file is executed
-local function record(path, S)
-  local fd, real, ty, x, head = vp.execrec(path)
-  if not fd then return nil end
-  local r = {fd = fd, real = real, type = ty, x = x, head = head}
-  function r.close()
-    if r.fd then
-      vp.close(r.fd)
-      r.fd = nil
-    end
-    if r.ifd then
-      vp.close(r.ifd)
-      r.ifd = nil
-    end
-  end
-  if not head then
-    r.unread = true
-    return r
-  end
-  -- may be executed, not read
-  if head:sub(1, 2) == "#!" and ty == "f" and x then
-    -- the kernel would look the interpreter up again
-    local line = head:match("^#!([^\n]*)\n") or (#head < 256 and head:match("^#!([^\n]*)$"))
-    local ip, arg = (line or ""):match("^[ \t]*([^ \t]+)[ \t]*(.-)[ \t]*$")
-    if not ip then return r end
-    -- (#! alone: the kernel refuses it as it refuses a file without one; a shell runs it itself)
-    -- #!/usr/bin/env NAME: the program env would run is what is held, shown and executed (env would look it up again)
-    local viaenv
-    if sysenv(ip) then
-      local p = envprog(S, arg)
-      if p then
-        viaenv = ip
-        ip, arg = p, ""
-      end
-    end
-    local f, ir, it, ix, ih = vp.execrec(ip)
-    if not f or it ~= "f" or not ix then
-      if f then vp.close(f) end
-      r.bad = "interpreter " .. ip .. " cannot be held"
-      return r
-    end
-    if ih and ih:sub(1, 2) == "#!" then
-      vp.close(f)
-      r.bad = "interpreter " .. ip .. " is a script"
-      return r
-    end
-    r.ifd, r.interp, r.ipath, r.viaenv = f, ir, ip, viaenv
-    r.iargv = function(argv)
-      local o = {ip}
-      if arg ~= "" then o[2] = arg end
-      o[#o + 1] = path
-      return table.move(argv, 2, #argv, #o + 1, o)
-    end
-  end
-  return r
-end
-R.launchrecord = record
--- a foreign interpreter opens the script by its name, after the hook approved the file we hold: refused when the
--- policy asks for exact mediation (R.strictinterp), else the name must still be that file now (a narrower window).
--- -> why it does not run | nil
-function R.scriptrefused(impl, rec)
-  if not rec.iargv then return nil end
-  if POL.strictinterp() then
-    return "denied by policy: " .. tostring(rec.interp) .. " would open the script by its name"
-  end
-  local a, b = vp.stat(impl), vp.stat("/proc/thread-self/fd/" .. rec.fd)
-  if not a or not b or a.ino ~= b.ino or a.dev ~= b.dev then
-    return "denied: the script changed after it was approved"
-  end
 end
 -- force: {kind, impl}: what runs was chosen already (a utility that hands over to an applet or the system's program,
 -- `builtin NAME`); it is authorized as what it is, with the held record of a file, like any other command
@@ -877,15 +819,17 @@ function R.exec(S, argv, assigns, nofunc, force, lookup)
       end
     end
   end
-  local kind, impl, rec, eenv, level, fgreader
+  local kind, impl, rec, eenv, level, fgreader, ownproc, lua
   local argv0 = argv
-  local fb, termshell
+  -- fb: for the event; handed: the host's program of a bundled utility's name runs in its place
+  local fb, handed, termshell
   local last, mainc, job
   local em, emwhy
   if #hooks > 0 then em, emwhy = R.eventmode("exec") end
   for try = 1, 5 do
     name = argv[1]
     fb = force and argv == argv0 and force.fallback or nil
+    handed = fb or force and argv == argv0 and force.handed
     if force and argv == argv0 then
       kind, impl = force[1], force[2]
     else
@@ -905,7 +849,7 @@ function R.exec(S, argv, assigns, nofunc, force, lookup)
             and S.bash and not S.opts.posix and pp == nil and not S.lsh and not one and not S.tail then
         goto invoke
       end
-      if fc then fb = #hooks > 0 or nil end
+      if fc then fb, handed = #hooks > 0 or nil, true end
       -- (bash: a utility of ours compares bytes; under another collation the host's runs, which the gate refuses)
       if fc == "collate" and R.nohost(S, name, argv, "collation", assigns) then
         if pp ~= nil then S.vars.PATH = pp or nil end
@@ -932,7 +876,7 @@ function R.exec(S, argv, assigns, nofunc, force, lookup)
         return 2
       end
       if p then
-        kind, impl, fb = "external", p, true
+        kind, impl, fb, handed = "external", p, true, true
       elseif kind == "applet" and R.ownok[name] and R.ownok[name](argv, assigns) then
         -- (another program is preferred for this call, but with none ours runs it: sort -S)
       elseif kind == "applet" then
@@ -965,8 +909,11 @@ function R.exec(S, argv, assigns, nofunc, force, lookup)
         i = i + 1
       end
     end
+    -- (what a utility does to its whole process, as nohup's ignored HUP, needs one: R.ownproc)
+    ownproc = (kind == "lua" or kind == "applet") and R.ownproc[name] and DSH_CHILD and not direct
+      and R.ownproc[name](S, assigns)
     local child = kind == "external" or kind == "applet"
-      or kind == "lua" and (fgreader or termshell or R.isoall or vp.limited())
+      or kind == "lua" and (fgreader or termshell or R.isoall or ownproc or vp.limited())
     if assigns and (#hooks > 0 or child) then
       eenv = {}
       for i = 1, #assigns do eenv[assigns[i][1]] = assigns[i][2] end
@@ -987,6 +934,7 @@ function R.exec(S, argv, assigns, nofunc, force, lookup)
         end
       end
     end
+    if handed and vp.untrusted() then eenv = R.need("hostenv")(S, eenv) end
     -- rules match ev.name (what runs, without directory), ev.real (the file) and ev.interp, never only argv[1]
     if #hooks == 0 or em == "allow" then break end
     if em == "deny" then
@@ -996,7 +944,7 @@ function R.exec(S, argv, assigns, nofunc, force, lookup)
     end
     -- (the hook saw this utility where this process was started; one chosen here instead of it is asked about)
     if force and force.asked and argv == argv0 and kind == force[1] then break end
-    rec = kind == "external" and record(impl, S) or nil
+    rec = kind == "external" and R.launchrecord(impl, S) or nil
     local d = hook(
       S,
       {
@@ -1050,13 +998,16 @@ function R.exec(S, argv, assigns, nofunc, force, lookup)
     return R.appletproc(S, argv, eenv, rdl, nil, true)
   end
   -- Child mode covers Lua utilities. Shell evaluators stay in process.
-  if kind == "lua" and R.isoall and not direct and name ~= "sh" and name ~= "bash" then kind = "applet" end
+  lua = kind == "lua"
+  if lua and R.isoall and not direct and name ~= "sh" and name ~= "bash" then kind = "applet" end
   -- limits set by ulimit apply to processes: a utility of ours runs as one then (our shells stay strands; their
   -- children get the limits)
-  if (kind == "lua" or kind == "applet") and not direct and name ~= "sh" and name ~= "bash" and vp.limited() then
+  if (kind == "lua" or kind == "applet") and not direct and name ~= "sh" and name ~= "bash"
+        and (ownproc or vp.limited()) then
     kind = "applet"
-    S.limitproc = true
+    S.limitproc = ownproc and "own" or true
   end
+  S.luaproc = lua and kind == "applet" or nil
   -- a pipeline stage's command that runs here, in place: the strand slot and charge kept for a launch go
   if S.lsh and kind ~= "applet" and kind ~= "external" then
     vp.unreserve()
@@ -1164,7 +1115,7 @@ function R.exec(S, argv, assigns, nofunc, force, lookup)
       for i = 1, #assigns do ex[assigns[i][1]] = assigns[i][2] end
     end
     local xo = S.execopt
-    local env = xo and xo.c and {} or environ(S, ex)
+    local env = R.execenv(S, ex)
     shellenv(S, env, name)
     tryexec(S, "/proc/self/exe", table.move(argv, 2, #argv, 2, {xo and xo.a0 or name}), env)
   end
@@ -1179,13 +1130,17 @@ function R.exec(S, argv, assigns, nofunc, force, lookup)
       local ex = {}
       for i = 1, #(assigns or {}) do ex[assigns[i][1]] = assigns[i][2] end
       if S.bash and not S.execreal then ex._ = p end
+      if vp.untrusted() then ex = R.need("hostenv")(S, ex) end
       tryexec(S, p, argv, environ(S, ex))
     end
   end
   -- (not a dsh sh { } block: that shell is part of the script and keeps its $$ and $PPID)
   -- exec of a utility that runs as a process of ours (ulimit set, or isolated): this process becomes it, as for an
   -- external (busy: launched as a child, below)
+  -- (nor a shell in a stage of the dsh library's commands, S.lsh: ending the stage ends what its shell has started,
+  -- which a signal to a program of its own would not; and make learns from it which signal ended a line, S.mkjob)
   if last and not S.execreal and not S.shblock and (DSH_CHILD or mainc)
+          and not (S.lsh and (name == "sh" or name == "bash"))
           and (kind == "applet" or kind == "lua" and R.luacmd[name] and (name ~= "ps" or impl == R.luacmd.ps))
         or S.execreal and kind == "applet" and not S.shblock then
     -- the last thing a job process does is a utility or a shell of ours: become it, by name (ps and /proc show

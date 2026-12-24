@@ -152,7 +152,61 @@ Bash reports "command not found".
 A trailing slash on the system directory keeps the same dispatch. In sh, a relative or empty entry before
 a system directory is searched again after `cd`, even if the previous match was an absolute path.
 The same lookup rule applies in make, just, ninja and task recipes and to commands started by `env`, `xargs`,
-`timeout` and `find -exec`, even as the last command of `bash -c`. Shell text passed to `sh -c` follows sh rules.
+`timeout`, `nohup`, `nice` and `find -exec`, even as the last command of `bash -c`. Shell text passed to `sh -c` follows
+sh rules.
+
+The name `sh` is dialectsh's sh in every frontend; for Python's `subprocess` and `os.system` only under a policy. The
+name `bash` is dialectsh's bash in `dialectsh-bash`, `dialectsh-zsh` and task recipes, also behind the bundled utilities
+that start a command (`nohup bash`, `find -exec bash`, `tar -I bash`). Elsewhere it is the host's bash, an outside
+program: in `dialectsh-sh`, dialectsh script's `run { }`, Python's `subprocess`, nu, make, just and ninja, and in text
+that a utility gives to sh (`sh -c`, awk's `system()`, `watch` without `-x`, `tar --to-command`), also when
+`dialectsh-bash` started it. By their path, `/bin/bash` and `/bin/sh` are the host's in every frontend. A policy sees
+the host's shell start with `cmd` `"external"` and nothing of what it does: rule on that. A script whose first line is
+`#!/bin/bash` or `#!/usr/bin/env bash` is run by dialectsh's bash wherever `sh` is dialectsh's sh; the body of a just
+recipe that starts with such a line is run by the interpreter it names, the host's.
+
+A call that a bundled utility does not support goes to the host's program of that name, and what that program starts is
+the host's too: `env -a NAME bash`, `time -v bash`, `xargs -p bash`. Under a policy such a call is refused, unless the
+policy sets `R.hostfallback = true`. Under `--untrusted` it is refused, whatever `R.hostfallback` says, when it can start
+a command, and else handed over: `find -fprint`, `tar --posix`, `rg --json` and `sort -S` work.
+`proto/lib/rt/starts.lua` decides:
+
+* always refused: awk (its program may have `system()`; one that only has another `TZ` is run by the bundled awk), env,
+  httpd (its configuration names programs), nice, taskset, time, timeout, watch and xargs;
+* refused with an option that starts something, also abbreviated: find `-exec`, `-execdir`, `-ok`, `-okdir`; tar `-I`,
+  `-F`, `-M`, `--to-command`, `--checkpoint-action`, `--rsh-command`, `--rmt-command` and an archive `HOST:FILE`; rg
+  `--pre`, `--hostname-bin`; cpio `--rsh-command` and `HOST:FILE`; zip `-T`, `-TT`; sort `--compress-program`;
+  install `-s`, `--strip-program`; man unless it is `man -w`, because of its pager;
+* refused when a variable asks for it (`TAR_OPTIONS`, `TAPE`, `RIPGREP_CONFIG_PATH`, `ZIPOPT`, `ZIP`, `MANOPT`).
+
+A call that is not clear is refused too. What is handed over gets an environment of its own
+(`proto/lib/rt/hostenv.lua`), so that neither a program the host's starts by its own choice (gzip for `tar -z`,
+`rg -z` and `file -z`) nor code it loads is the script's. `PATH` is `/usr/bin:/bin:/usr/sbin:/sbin`, whatever the script
+has set: a compressor in another directory, `/usr/local/bin/xz` for example, is not found there, and the call fails. Of
+the other variables it gets the locale, the terminal, `HOME`, and those that only change output or options (`TZ`,
+`LS_COLORS`, `BLOCK_SIZE`, `TAR_OPTIONS`, `XZ_OPT` and the like). All others are left out, also ones you had exported
+before the session: `OPENSSL_CONF`, `EDITOR`, `PAGER`, `SHELL`. Of the names that no child gets from the script, it
+gets `TMPDIR`, `TZDIR` and `LOCPATH` with the values the session started with, and not the others (`BASH_ENV`, `ENV`,
+exported bash functions, `*_PROXY`): in a session that a script started, those values are that script's. Programs that
+the script itself runs are not concerned: they get its environment, without the names that no child of an untrusted
+session gets from the script (`LD_*`, `GCONV_PATH`, `BASH_ENV` and others).
+
+Without a policy and trusted, `stdbuf` prefers the host's utility for the command it is given, except for `sh` and
+`bash`: `stdbuf -oL nice bash` ends in the host's bash. The utilities that dialectsh's shell then starts honour what
+`stdbuf` asks for standard output and error where they are toybox's or awk (`cut`, `uniq`, `sed`, `grep`, `tr`). `uniq`
+prints a line only when the next different one arrives, the host's when the line itself does. Those that read all their
+input before they write (`nl`, `fold`, `comm`, `pr`, `jq`, `rg`), `expand` and `unexpand`, and the setting for standard
+input, do not follow it.
+
+`nohup` is always a process of its own, which becomes the command: the command goes on when the terminal closes or the
+shell gets a hangup, also in a pipeline, a subshell or a function. When a hangup ends dialectsh script, make, just,
+ninja or task, the commands they wait for get SIGHUP too. One that ignores it is left running. One that catches it and goes on is
+ended by dialectsh script. make, just and ninja leave it when it is a program of the host (`/bin/sh` with a `trap`), and
+end it when it is a script that dialectsh's own `sh` or `bash` runs; task leaves both. What a dialectsh script's own
+clean-up ends is ended all the same: `j.kill()`, and in `onExit` and `finally` blocks a time limit (`.timeout`,
+`withTimeout`, the 5 s for all of them). Any other signal that ends them ends their commands. Python ends at once and
+leaves its commands, as CPython does. Where `unshare` is refused, dialectsh script leaves one that catches the hangup
+too.
 
 `type`, `command -v`, `command -V` and `which` name that file. In Bash mode with `PATH=.:/usr/bin`, the
 three builtins recheck `.` before reporting a cached system path. A local match leaves that cached
@@ -363,7 +417,18 @@ process (or the hook) that replaces a directory on the path in between is not no
 opening files: replacing, renaming, removing, making directories and links, and setting modes and times in `cp`,
 `install`, `mv -b`, `ln`, `tar`, `cpio`, `sed -i`, `dos2unix`, `unix2dos`, `touch`, `shred`, `mktemp -d` and the fallback
 form of `patch`. The private directory `.dsh.XXXXXXXX` in which a Lua utility writes a file before it renames it over
-the one it asked about raises no event, nor do looking at a file's facts and listing a directory. Python's sockets raise none.
+the one it asked about raises no event, nor do looking at a file's facts and listing a directory.
+
+A `#!` script of an outside interpreter (perl, python3) has such a window too. The interpreter opens the script by its
+name, after the hook has allowed the file of that name. dialectsh compares the two just before the start, so an exchange
+seen by then is refused; one made after that, by another process that replaces the file or a directory or link on its
+path, is not noticed, and the other script runs. Text written into the same file in between is not noticed either. A policy that sets `R.strictinterp = true` closes the window by
+refusing every such script (status 126). Scripts that dialectsh's own sh or bash runs are not affected, and an outside
+interpreter started by its own name with the script as an argument (`perl x.pl`) is not refused: rule on its `argv`.
+
+Python's sockets raise no event, so under a policy they are refused with `PermissionError`: servers, UDP and Unix-domain
+sockets and TCP connections, with them `http.client` and `urllib` for `http:` URLs. For `https:` URLs these two send the
+request as dialectsh script's `http` does, with its `net` events. Bash's `/dev/tcp` is refused as well.
 
 The commands whose whole effect is such a change (`mv`, `rm`, `rmdir`, `unlink`, `mkdir`, `mkfifo`, `chmod`, `chown`,
 `chgrp`, a new link by `ln`, and `find -delete`) raise no `open` event: their `exec` event is the one to rule on.
@@ -406,7 +471,7 @@ dialectsh script language, no Lua or Python, and in every language some refused 
 `/dev/tcp`, HTTP that no policy allows), a cleaned environment for child processes, and a limit on threads (`R.limits.strands`, 1000) and memory. It
 runs any external program that the policy does not refuse. Memory (`R.limits.memory`, 8 GiB unless the policy sets it) is charged
 for strands' Lua states, the utilities' heap and the C libraries (SQLite, zlib, PCRE2, zstd). The script itself runs
-in the main Lua state, which is not capped: limit it from outside (`ulimit -v`, a cgroup, a container). The limit covers the whole session's use in this process; a C utility that runs as its own process (awk, sort, grep and the other bundled C utilities after `ulimit`, as the last command of `bash -c`, tar, cpio, bzcat, xzcat, or where `unshare` is unavailable) receives the limit from its parent, applies it before it runs (the limit of such a process is the smaller of the policy limit and 8 GiB: a policy that raises `R.limits.memory` above 8 GiB does not raise it for these processes, and a `DSH_MEMLIM` set by anything else can only lower it), and counts its own use against it separately from the parent: each such process may use up to the full limit, so a script that starts many of them can hold more than the limit in total. A bundled utility written in Lua (jq, zip, unzip, rg and others) that runs as its own process, and a shell started as its own process (`sh -c … &`), are not limited by `R.limits.memory` in 0.1; inside the shell's process (in a subshell or a pipeline) they are.
+in the main Lua state, which is not capped, and so do the bundled Lua utilities it runs in the foreground: limit them from outside (`ulimit -v`, a cgroup, a container). The limit covers the whole session's use in this process; a C utility that runs as its own process (awk, sort, grep and the other bundled C utilities after `ulimit`, as the last command of `bash -c`, tar, cpio, bzcat, xzcat, or where `unshare` is unavailable), a bundled utility written in Lua (jq, zip, unzip, rg and others) that does, and a shell started as its own process (`sh -c … &`, `nohup sh -c …`, any job) receive a limit set by the policy from their parent. Such a process applies it before it runs, a shell or Lua utility to its main state too (the limit of such a process is the smaller of the policy limit and 8 GiB: a policy that raises `R.limits.memory` above 8 GiB does not raise it for these processes, and a `DSH_MEMLIM` set by anything else can only lower it), and counts its own use against it separately from the parent: each such process may use up to the full limit, so a script that starts many of them can hold more than the limit in total.
 What the script and its commands write is not limited: use `ulimit -f` (the size of each file; the kernel ends a process
 that passes it, or the write fails where SIGXFSZ is ignored), a disk quota or a file system of a fixed size.
 `.capture()` is refused with a message that names `for (line in run { … })` and `.result()` as the ways to read the output.
@@ -589,8 +654,8 @@ are untested.
   - iconv: musl's converters lack `//IGNORE` and UTF-7, and write UTF-16 big-endian without a byte order mark. A
     character the target encoding cannot hold, which musl would write as `*`, is an error with status 1 as with glibc
     (`iconv` converts one character at a time on musl to find it). `//TRANSLIT` is dialectsh's own on every C library
-    (`core/iconv.c`), with one table in every locale (`core/translit.c`, generated by `proto/t/translit/gen.py` from
-    Unicode 17.0.0 and anyascii): `café` gives `cafe` under `LC_ALL=C` too (glibc: `caf?`), accents go as Python's NFKD
+    (`core/iconv.c`), with one table in every locale (`core/translit.c`, generated from Unicode 17.0.0 and
+    anyascii): `café` gives `cafe` under `LC_ALL=C` too (glibc: `caf?`), accents go as Python's NFKD
     idiom drops them, `ä` is `a` also under `de_DE` (glibc: `ae`), `ß` `ss`, `€` `EUR`, `½` `1/2` (after a digit with a blank, `1½` `1 1/2`, never the number `11/2`), `≠` `!=`, `①` `(1)`,
     `™` `(TM)`, Greek and Cyrillic are romanized (`Привет` `Privet`), and a character with no ASCII form (CJK, Arabic,
     emoji) is `?` with status 0. What the target holds stays: `ISO-8859-1//TRANSLIT` keeps `é` and `ß`. The table is

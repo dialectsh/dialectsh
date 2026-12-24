@@ -11,7 +11,9 @@ function M.init(P, G)
     local o=H.bind(a,k,{"cls","text"})
     local text=H.optional(o.text,N)
     if P.kind(text)=="bytes" then text=P.buffer(text) end
-    if text~=N and type(text)~="string" then P.fail("TypeError") end
+    if text~=N and type(text)~="string" then
+      P.fail("TypeError", "expected string or bytes-like object, got '"..P.type_name(text).."'")
+    end
     local max=P.attr(P.import_module("sys",0),"maxsize")
     local token=H.method(P.import_module("random",0),"randrange",max)
     local base="==============="..string.format("%019d",token).."=="
@@ -28,9 +30,9 @@ function M.init(P, G)
     return candidate
   end))
   ns.__init__=nativeMethod(function(a,k)
-    if #a>4 then P.fail("TypeError") end
+    if #a>4 then P.bad_call(a, nil, 0, 4) end
     local o=H.bind(a,k,{"self","outfp","mangle_from_","maxheaderlen"},{policy=true})
-    if o.outfp==nil then P.fail("TypeError") end
+    if o.outfp==nil then P.missing_arguments(o, {"outfp"}, 1) end
     local x=a[1]
     local policy=H.optional(o.policy,N)
     local mangle=o.mangle_from_
@@ -45,14 +47,14 @@ function M.init(P, G)
     return H.method(a[1].file,"write",s)
   end)
   ns.flatten=nativeMethod(function(a,k)
-    if #a>3 then P.fail("TypeError") end
+    if #a>3 then P.bad_call(a, nil, 0, 3) end
     local o=H.bind(a,k,{"self","msg","unixfrom"},{linesep=true})
-    if o.msg==nil then P.fail("TypeError") end
+    if o.msg==nil then P.missing_arguments(o, {"msg"}, 1) end
     local x=a[1]
     local policy=x.attrs.policy
     if policy==N then policy=P.attr(o.msg,"policy") end
     if o.linesep~=nil and o.linesep~=N then
-      if type(o.linesep)~="string" then P.fail("TypeError") end
+      if type(o.linesep)~="string" then P.fail("TypeError", P.must_be("linesep","str",o.linesep)) end
       policy=P.call(P.attr(policy,"clone"),{},{{"linesep",o.linesep}})
     end
     local s=P.call(P.attr(o.msg,"as_string"),{H.optional(o.unixfrom,false),x.limit},{{"policy",policy}})

@@ -13,7 +13,7 @@ function M.install(P)
     local cls = P.typeof(value)
     singletons[cls] = value
     cls.constructor = P.native(function(a,k)
-      if #a ~= 0 or #k ~= 0 then fail("TypeError") end
+      if #a ~= 0 or #k ~= 0 then P.bad_call(a, k, 0, 0) end
       return value
     end)
   end
@@ -23,7 +23,10 @@ function M.install(P)
   P.set(none_members,"__doc__","The type of the None singleton.")
   local function none_slot(name,n,fn)
     local descriptor=P.native_method(function(a,k)
-      if #a~=n or #k~=0 or a[1]~=N then fail("TypeError") end
+      if #a~=n or #k~=0 or a[1]~=N then
+        if #a~=n or #k~=0 then P.bad_call(a,k,n,n) end
+        fail("TypeError",P.wrong_receiver(name,"NoneType",a[1]))
+      end
       return fn(a[2])
     end)
     descriptor.slot_name,descriptor.slot_owner=name,none_type
@@ -56,13 +59,19 @@ function M.install(P)
     end
     if name == "__new__" then
       return P.native(function(a,k)
-        if #a ~= 1 or a[1] ~= cls or #k ~= 0 then fail("TypeError") end
+        if #a ~= 1 or a[1] ~= cls or #k ~= 0 then
+          if #a ~= 1 or #k ~= 0 then P.bad_call(a,k,1,1) end
+          fail("TypeError",P.bad_allocation(cls.name, a[1]))
+        end
         return value
       end)
     end
     if name ~= "__repr__" and (name ~= "__reduce__" or value == N) then return end
     return P.native(function(a,k)
-      if #k ~= 0 or #a ~= (bound and 0 or 1) or (not bound and a[1] ~= value) then fail("TypeError") end
+      if #k ~= 0 or #a ~= (bound and 0 or 1) or (not bound and a[1] ~= value) then
+        if #k ~= 0 or #a ~= (bound and 0 or 1) then P.bad_call(a,k,bound and 0 or 1,bound and 0 or 1) end
+        fail("TypeError",P.wrong_receiver(name,P.type_name(value),a[1]))
+      end
       return P.repr(value)
     end)
   end
@@ -113,7 +122,7 @@ function M.install(P)
 
   local function unary(fn)
     return P.native(function(args, kw)
-      if #args ~= 1 or #kw ~= 0 then fail("TypeError") end
+      if #args ~= 1 or #kw ~= 0 then P.bad_call(args, kw, 1, 1) end
       return fn(args[1])
     end)
   end
@@ -127,14 +136,14 @@ function M.install(P)
   P.typeexpr_types = {
     union=runtime_type("UnionType", function() fail("TypeError", "cannot create 'types.UnionType' instances") end),
     alias=runtime_type("GenericAlias", function(args, kw)
-      if #args ~= 2 or #kw ~= 0 then fail("TypeError") end
+      if #args ~= 2 or #kw ~= 0 then P.bad_call(args, kw, 2, 2) end
       return alias(args[1], args[2])
     end),
   }
 
   local function typing_type(name,base)
     local cls = P.class(name,{base},{__module__="typing"})
-    cls.constructor = P.native(function() fail("TypeError") end)
+    cls.constructor = P.native(function() fail("TypeError", "cannot create '" .. name .. "' instances") end)
     return cls
   end
   local typing_alias = typing_type("_GenericAlias",B.object)
@@ -165,7 +174,7 @@ function M.install(P)
       if kind(v) == "instance" and (v.parameter or v.type_alias or v.forward or v.param and v.param.unpack == v) then return true end
       return v == N or kind(v) == "union" or kind(v) == "alias" or P.is_type(v)
     end
-    if not typing and ((left == N and right == N) or not valid(left) or not valid(right)) then fail("TypeError") end
+    if not typing and ((left == N and right == N) or not valid(left) or not valid(right)) then return P.notimpl end
     local items = {}
     local function add(value)
       if value == N then value = none_type end
@@ -256,7 +265,7 @@ function M.install(P)
     if get then return P.call(get, {key}, {}) end
     if cls == B.type then return alias(cls, key) end
     local method = optional(cls, "__class_getitem__")
-    if not method then fail("TypeError", "type is not subscriptable") end
+    if not method then fail("TypeError", "type '" .. cls.name .. "' is not subscriptable") end
     return P.call(method, {key}, {})
   end
 

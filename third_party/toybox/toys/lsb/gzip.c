@@ -148,7 +148,7 @@ static void do_gzip(int ifd, char *in)
 
     if (utimensat(AT_FDCWD, out, times, 0)) perror_exit("utimensat");
     if (chmod(out, sb.st_mode)) perror_exit("chmod");
-    close(ofd);
+    if (close(ofd)) perror_exit("%s", out);
     // dialectsh: a policy is asked about writing the input before it is
     // removed (core/vp.c); denied, it stays
     if (!FLAG(k) && in && vp_askreplace(in)) perror_msg("%s", in);

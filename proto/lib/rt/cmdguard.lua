@@ -65,7 +65,9 @@ end
 
 function Held:open(flags, mode)
   local write = flags:find("[wacxt]")
-  local op = not write and "<" or flags:find("r", 1, true) and "<>" or flags:find("a", 1, true) and ">>" or ">"
+  -- (">>" promises that what is there stays, so never with t)
+  local append = flags:find("a", 1, true) and not flags:find("t", 1, true)
+  local op = not write and "<" or flags:find("r", 1, true) and "<>" or append and ">>" or ">"
   local excl = flags:find("x", 1, true) ~= nil
   if excl and self.renewed then
     self.renewed = nil

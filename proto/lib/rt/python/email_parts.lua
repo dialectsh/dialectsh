@@ -44,7 +44,7 @@ return function(P,H,base,part,G)
     local order=opts.preferencelist and H.array(opts.preferencelist) or {"related","html","plain"}
     local found={}
     local function visit(x,level)
-      if level>300 then P.fail("RecursionError") end
+      if level>300 then P.fail("RecursionError", "maximum recursion depth exceeded") end
       if attached(x) then return end
       local t=content(x)
       local text=t:match("^text/(.+)$")
@@ -81,7 +81,7 @@ return function(P,H,base,part,G)
   end)
   for _,name in ipairs({"clear","clear_content"}) do
     part[name]=m(function(a,k)
-      if #a~=1 or #k>0 then P.fail("TypeError") end
+      if #a~=1 or #k>0 then P.bad_call(a, k, 1, 1) end
       local keep=P.list({})
       if name=="clear_content" then
         for pair in P.iter(P.attr(a[1],"_headers")) do
@@ -136,14 +136,14 @@ return function(P,H,base,part,G)
   end
   for kind in pairs(order) do
     part["make_"..kind]=m(function(a,k)
-      if #a~=1 then P.fail("TypeError") end
+      if #a~=1 then P.bad_call(a, nil, 1, 1) end
       local x=a[1]
       local boundary=H.bind({},k,{"boundary"}).boundary
       validate(x,kind)
       local ct="multipart/"..kind
       if boundary~=nil and boundary~=N then
-        if type(boundary)~="string" then P.fail("TypeError") end
-        if boundary:find("[\r\n]") then P.fail("ValueError") end
+        if type(boundary)~="string" then P.fail("TypeError", P.must_be("the boundary","str",boundary)) end
+        if boundary:find("[\r\n]") then P.fail("ValueError", "the boundary must not contain a line break") end
         ct=ct..'; boundary="'..boundary:gsub('(["\\])','\\%1')..'"'
       end
       local keep,move,parts=P.list({}),P.list({}),P.list({})

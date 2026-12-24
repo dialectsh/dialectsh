@@ -45,7 +45,7 @@ local function base85(P,G,C,ascii,z85)
     local s = C.ascii(v[1])
     local ignore = v[4] and P.buffer(v[4]) or " \t\n\r\v"
     if v[3] then
-      if s:sub(-2)~="~>" then P.fail("ValueError") end
+      if s:sub(-2)~="~>" then P.fail("ValueError", "Ascii85 encoded byte sequences must end with b'~>'") end
       s = s:sub(1,-3):gsub("^<~","")
     end
     local out,n,j = {},0,0
@@ -63,7 +63,7 @@ local function base85(P,G,C,ascii,z85)
         n,j=n*85+index-1,j+1
         if j==5 then flush() end
       elseif ascii and (c=="z" or c=="y" and v[2]) then
-        if j>0 then P.fail("ValueError") end
+        if j>0 then P.fail("ValueError", "'"..c.."' inside Ascii85 5-tuple") end
         out[#out+1]=(c=="z" and "\0" or " "):rep(4)
       elseif not ascii or not ignore:find(c,1,true) then P.fail("ValueError","bad base85 character at position "..(i-1)) end
     end
@@ -105,7 +105,9 @@ function M.init(P, G)
   G.urlsafe_b64encode=P.native(function(a) return encode(a[1],"-_") end)
   G.urlsafe_b64decode=P.native(function(a) return decode(a[1],"-_") end)
   local function legacy(x)
-    if P.is_memoryview(x) and (#x.shape~=1 or P.attr(x,"itemsize")~=1) then P.fail("TypeError") end
+    if P.is_memoryview(x) and (#x.shape~=1 or P.attr(x,"itemsize")~=1) then
+      P.fail("TypeError", "expected single byte elements, not 'I' from memoryview")
+    end
     return P.buffer(x)
   end
   local H=R.need("python/stdlib")(P)
@@ -140,7 +142,7 @@ function M.init(P, G)
       if #s%8~=0 then C.fail("Incorrect padding") end
       if v[3] and v[3]~=P.none then
         local one=C.ascii(v[3])
-        if #one~=1 then P.fail("AssertionError") end
+        if #one~=1 then P.fail("AssertionError", P.repr(v[3])) end
         s=s:gsub(".",{["0"]="O",["1"]=one})
       end
       if P.truth(v[2] or false) then s=s:upper() end

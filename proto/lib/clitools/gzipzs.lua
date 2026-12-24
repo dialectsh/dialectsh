@@ -61,8 +61,8 @@ zq_list= zg_pat= zg_ptmp=
 while [ $# -gt 0 ]; do
   case $1 in
     --) shift; break ;;
-    --help) zg_usage; exit 0 ;;
-    --version) zversion zgrep; exit 0 ;;
+    --help) zg_usage; exit ;;
+    --version) zversion zgrep; exit ;;
     --recursive|--dereference-recursive|--directories|--directories=*|--exclude|--exclude=*|--exclude-from|--exclude-from=*|--exclude-dir|--exclude-dir=*|--include|--include=*|--null|--null-data)
       zg_nosup "$1" ;;
     --file)
@@ -162,8 +162,8 @@ zd_opts= zd_ops= zd_n=0 zd_end=
 for zd_a; do
   if [ -z "$zd_end" ]; then
     case $zd_a in
-      --help) zd_usage; exit 0 ;;
-      --version) zversion "$zd_name"; exit 0 ;;
+      --help) zd_usage; exit ;;
+      --version) zversion "$zd_name"; exit ;;
       --) zd_end=1; continue ;;
     esac
   fi
@@ -243,8 +243,8 @@ The OPTIONs are less's own. This needs a less that honours LESSOPEN.
       --help     print this help and exit
       --version  print version information and exit
 ZEOF
-      exit 0 ;;
-    --version) zversion zless; exit 0 ;;
+      exit ;;
+    --version) zversion zless; exit ;;
     --) break ;;
     -?*) ;;
     *) break ;;
@@ -285,8 +285,8 @@ FILEs then each get a three-line header with the name.
       --help     print this help and exit
       --version  print version information and exit
 ZEOF
-      exit 0 ;;
-    --version) zversion zmore; exit 0 ;;
+      exit ;;
+    --version) zversion zmore; exit ;;
     --) shift; break ;;
     -?*) printf "%s: %s: unknown option; try '%s --help' for help\n" "$0" "$1" "$0" >&2; exit 1 ;;
     *) break ;;
@@ -330,8 +330,8 @@ zf_res=0
 zf_exists() { printf 'zforce: %s already exists; not overwritten\n' "$1" >&2; zf_res=1; }
 for zf_f; do
   case $zf_f in
-    --help) zf_usage; exit 0 ;;
-    --version) zversion zforce; exit 0 ;;
+    --help) zf_usage; exit ;;
+    --version) zversion zforce; exit ;;
     *[-.]gz|*[-.]z|*.t[ag]z) continue ;;
   esac
   if [ ! -f "$zf_f" ]; then printf 'zforce: %s not a file\n' "$zf_f" >&2; zf_res=1; continue; fi
@@ -380,8 +380,8 @@ ZEOF
 zn_force= zn_test= zn_verbose= zn_lvl= zn_pipe= zn_keep=
 while [ $# -gt 0 ]; do
   case $1 in
-    --help) zn_usage; exit 0 ;;
-    --version) zversion znew; exit 0 ;;
+    --help) zn_usage; exit ;;
+    --version) zversion znew; exit ;;
     --*) ;;
     -*)
       zn_rest=${1#-}
@@ -498,8 +498,8 @@ ZEOF
 }
 zx_dec=
 case ${1-} in
-  --help) zx_usage; exit 0 ;;
-  --version) zversion gzexe; exit 0 ;;
+  --help) zx_usage; exit ;;
+  --version) zversion gzexe; exit ;;
   -d) zx_dec=1; shift ;;
 esac
 if [ $# -eq 0 ]; then

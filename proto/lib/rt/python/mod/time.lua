@@ -1,12 +1,15 @@
 -- SPDX-License-Identifier: MIT
 -- Python imports time for clock access, calendar conversion and time formatting.
+local expand = R.need("python/strftime").expand
 local M = {}
 function M.init(P, G)
   local H=R.need("python/stdlib")(P)
   local N,B=P.none,P.builtins
-  local function def(name,f)
+  local function def(name,f,low,high)
+    low=low or 0
+    high=high or low
     G[name]=P.native(function(a,k)
-      if #k>0 then P.fail("TypeError") end
+      if #k>0 or #a<low or #a>high then P.bad_call(a, k, low, high) end
       return f(table.unpack(a))
     end)
   end
@@ -25,7 +28,9 @@ function M.init(P, G)
     def(key.."_ns",function() return math.floor(f()*1e9) end)
   end
   local function thread_ns(...)
-    if select("#",...)~=0 then P.fail("TypeError") end
+    if select("#",...)~=0 then
+      P.fail("TypeError", "thread_time() takes no arguments ("..select("#",...).." given)")
+    end
     local file <close> = io.open("/proc/thread-self/schedstat","r")
     local line=file and file:read("l")
     local ns=line and tonumber(line:match("^%d+"))
@@ -35,7 +40,7 @@ function M.init(P, G)
   def("thread_time_ns",thread_ns)
   def("thread_time",function(...) return thread_ns(...)/1e9 end)
   def("get_clock_info",function(name)
-    if type(name)~="string" then P.fail("TypeError") end
+    if type(name)~="string" then P.fail("TypeError", P.must_be("get_clock_info() argument 1","str",name)) end
     local wall=name=="time"
     if name=="thread_time" then
       local cls=P.attr(P.import_module("types",0),"SimpleNamespace")
@@ -46,12 +51,14 @@ function M.init(P, G)
     local impl=process and "getrusage(RUSAGE_SELF)" or wall and "clock_gettime(CLOCK_REALTIME)" or "clock_gettime(CLOCK_MONOTONIC)"
     local cls=P.attr(P.import_module("types",0),"SimpleNamespace")
     return P.call(cls,{},{{"implementation",impl},{"monotonic",not wall},{"adjustable",wall},{"resolution",(wall or process) and 1e-6 or 1e-9}})
-  end)
+  end,1)
   def("sleep",function(t)
-    if type(t)~="number" then P.fail("TypeError") end
+    if type(t)~="number" then
+      P.fail("TypeError", "'"..P.type_name(t).."' object cannot be interpreted as an integer")
+    end
     if t<0 then P.fail("ValueError","sleep length must be non-negative") end
     if t~=t then P.fail("ValueError","Invalid value NaN (not a number)") end
-    if t>9223372036 then P.fail("OverflowError") end
+    if t>9223372036 then P.fail("OverflowError", "timestamp out of range for platform time_t") end
     if P.scheduler then P.scheduler.sleep(t); return N end
     -- a signal ends vp.sleep early: its Python handler runs now (KeyboardInterrupt ends the sleep), then the sleep
     -- goes on for the time left (PEP 475)
@@ -61,7 +68,7 @@ function M.init(P, G)
       if P.check_signals then P.check_signals(P.current_frame()) end
     until vp.now()>=deadline
     return N
-  end)
+  end,1)
   local now=vp.wall()
   local offset,zone=vp.localoff(now)
   local other,second=vp.localoff(now-15778800)
@@ -78,7 +85,7 @@ function M.init(P, G)
   G.struct_time=cls
   G._STRUCT_TM_ITEMS=11
   local function make(a,z,off)
-    if #a<9 or #a>11 then P.fail("TypeError") end
+    if #a<9 or #a>11 then P.bad_call(a, nil, 9) end
     local obj=P.instance(cls)
     obj.storage=P.tuple({table.unpack(a,1,9)})
     obj.zone=H.optional(a[10],H.optional(z,N))
@@ -87,7 +94,10 @@ function M.init(P, G)
   end
   cls.constructor=P.native(function(a,k)
     local v=H.bind(a,k,{"sequence","dict"})
-    if v.sequence==nil or v.dict~=nil and P.kind(v.dict)~="dict" then P.fail("TypeError") end
+    if v.sequence==nil or v.dict~=nil and P.kind(v.dict)~="dict" then
+      P.fail("TypeError",
+        v.sequence==nil and "time.struct_time() missing required argument 'iterable' (pos 1)" or "time.struct_time() takes a dict as second arg, if any")
+    end
     local items=H.array(v.sequence)
     if not v.dict then return make(items) end
     return make(items,P.lookup(v.dict,"tm_zone"),P.lookup(v.dict,"tm_gmtoff"))
@@ -108,7 +118,9 @@ function M.init(P, G)
   end
   local function date(t,utc)
     if t==nil or t==N then t=vp.wall() end
-    if type(t)~="number" then P.fail("TypeError") end
+    if type(t)~="number" then
+      P.fail("TypeError", "'"..P.type_name(t).."' object cannot be interpreted as an integer")
+    end
     t=math.floor(t)
     local ok,d=pcall(os.date,utc and "!*t" or "*t",t)
     if not ok or not d then P.fail("OverflowError","timestamp out of range") end
@@ -116,31 +128,36 @@ function M.init(P, G)
     if not utc then off,z=vp.localoff(t) end
     return make({d.year,d.month,d.day,d.hour,d.min,d.sec,(d.wday+5)%7,d.yday,d.isdst and 1 or 0},z,off)
   end
-  def("gmtime",function(t) return date(t,true) end)
-  def("localtime",function(t) return date(t,false) end)
-  local function parts(obj)
+  def("gmtime",function(t) return date(t,true) end,0,1)
+  def("localtime",function(t) return date(t,false) end,0,1)
+  local function parts(obj,name)
     local a=P.payload(obj)
-    if P.kind(a)~="tuple" or a.n~=9 then P.fail("TypeError") end
+    if P.kind(a)~="tuple" or a.n~=9 then
+      P.fail("TypeError",
+        P.kind(a)~="tuple" and "Tuple or struct_time argument required" or name.."(): illegal time tuple argument")
+    end
     local v={}
     for i=1,9 do v[i]=P.index(a.data[i]) end
     local d={year=v[1],month=v[2],day=v[3],hour=v[4],min=v[5],sec=v[6]}
     if v[9]>=0 then d.isdst=v[9]>0 end
     return d,v
   end
-  def("mktime",function(obj)
-    local d=parts(obj)
+  local function mktime(d)
     local ok,t=pcall(os.time,d)
-    if not ok then
-      local before=os.date("*t",-1)
-      local match=d.isdst==nil or d.isdst==before.isdst
-      for _,key in ipairs({"year","month","day","hour","min","sec"}) do
-        if d[key]~=before[key] then match=false end
-      end
-      if match then return -1.0 end
+    if ok and t then return t end
+    -- os.time refuses the last second before 1970, whose number is that of an error
+    local before=os.date("*t",-1)
+    if d.isdst~=nil and d.isdst~=before.isdst then return end
+    for _,key in ipairs({"year","month","day","hour","min","sec"}) do
+      if d[key]~=before[key] then return end
     end
-    if not ok or not t then P.fail("OverflowError","mktime argument out of range") end
+    return -1
+  end
+  def("mktime",function(obj)
+    local t=mktime((parts(obj,"mktime")))
+    if not t then P.fail("OverflowError","mktime argument out of range") end
     return t*1.0
-  end)
+  end,1)
   local function stamp(d)
     local y,m=d.year,d.month
     if m<=2 then y,m=y-1,m+12 end
@@ -148,40 +165,37 @@ function M.init(P, G)
     return ((days*24+d.hour)*60+d.min)*60+d.sec
   end
   local default="%a %b %d %H:%M:%S %Y"
-  local function format(fmt,obj)
-    if type(fmt)~="string" then P.fail("TypeError") end
+  local function format(fmt,obj,name)
+    if type(fmt)~="string" then P.fail("TypeError", P.must_be("strftime() argument 1","str",fmt)) end
     obj=obj or date()
-    local d,v=parts(obj)
+    local d,v=parts(obj,name or "strftime")
     if d.year< -2147481748 or d.year>2147483647 then P.fail("OverflowError","year out of range") end
     for i,limit in ipairs({12,31,23,59,61}) do
       if v[i+1]<0 or v[i+1]>limit then P.fail("ValueError",fields[i+1].." out of range") end
     end
     if v[7]< -1 or v[8]<0 or v[8]>366 then P.fail("ValueError","day out of range") end
     d.month,d.day=math.max(1,d.month),math.max(1,d.day)
-    local t=stamp(d)
-    return (fmt:gsub("%%(4?)(.)",function(width,c)
-      if c=="Y" then return width=="4" and string.format("%04d",d.year) or tostring(d.year) end
-      if c=="w" then return tostring((v[7]+1)%7) end
-      if c=="j" then return string.format("%03d",math.max(1,v[8])) end
-      if c=="S" then return string.format("%02d",d.sec) end
-      if c=="a" or c=="A" then return os.date("!%"..c,((v[7]+4)%7)*86400) end
-      if c=="Z" then return obj.zone~=N and obj.zone or "" end
-      if c=="z" then
-        local n=obj.off
-        if not n or n==N then return "" end
-        return string.format("%s%02d%02d",n<0 and "-" or "+",math.abs(n)//3600,math.abs(n)//60%60)
-      end
-      local ok,v=pcall(os.date,"!%"..c,t)
-      if ok then return v end
-      return "%"..c
-    end))
+    d.wday,d.yday=(v[7]+1)%7,math.max(1,v[8])
+    -- a tuple without them has the local zone's name and, as in CPython, the offset 0; with isdst -1 nothing is known
+    d.zone,d.offset=H.optional(obj.zone,N),H.optional(obj.off,N)
+    if d.zone==N then d.zone=v[9]>=0 and G.tzname.data[v[9]>0 and 2 or 1] or "" end
+    if d.offset==N then d.offset=0 end
+    if v[9]<0 then d.offset=nil end
+    -- os.time changes the table it is given
+    d.epoch=function()
+      return mktime({year=d.year,month=d.month,day=d.day,hour=d.hour,min=d.min,sec=d.sec,isdst=d.isdst}) or -1
+    end
+    return expand(fmt,d)
   end
-  def("strftime",format)
-  def("asctime",function(obj) return format("%a %b %e %H:%M:%S %Y",obj) end)
-  def("ctime",function(t) return format("%a %b %e %H:%M:%S %Y",date(t)) end)
+  def("strftime",format,1,2)
+  def("asctime",function(obj) return format("%a %b %e %H:%M:%S %Y",obj,"asctime") end,0,1)
+  def("ctime",function(t) return format("%a %b %e %H:%M:%S %Y",date(t)) end,0,1)
   def("strptime",function(s,fmt)
     fmt=fmt or default
-    if type(s)~="string" or type(fmt)~="string" then P.fail("TypeError") end
+    if type(s)~="string" or type(fmt)~="string" then
+      P.fail("TypeError",
+        P.must_be("strptime() argument "..(type(s)~="string" and 0 or 1),"<class 'str'>",type(s)~="string" and s or fmt))
+    end
     local composite={c=default,x="%m/%d/%y",X="%H:%M:%S"}
     fmt=fmt:gsub("%%([cxX])",composite)
     local directives=fmt:gsub("%%%%","")
@@ -212,7 +226,9 @@ function M.init(P, G)
       for i=1,12 do
         if os.date(v.b and "!%b" or "!%B",stamp{year=2000,month=i,day=1,hour=0,min=0,sec=0}):lower()==(v.b or v.B):lower() then v.m=i end
       end
-      if not v.m then P.fail("ValueError") end
+      if not v.m then
+        P.fail("ValueError", "time data "..P.repr(s).." does not match format "..P.repr(fmt))
+      end
     end
     local d={year=v.Y or 1900,month=v.m or 1,day=v.d or 1,hour=v.H or 0,min=v.M or 0,sec=v.S or 0}
     local obj=date(stamp(d)+((v.j or 1)-1)*86400,true)
@@ -231,10 +247,12 @@ function M.init(P, G)
     end
     if v.z then
       local sign,h,m=v.z:match("([+-])(%d%d):?(%d%d)")
-      if tonumber(h)>23 or tonumber(m)>59 then P.fail("ValueError") end
+      if tonumber(h)>23 or tonumber(m)>59 then
+        P.fail("ValueError", "time data "..P.repr(s).." does not match format "..P.repr(fmt))
+      end
       obj.off=(sign=="-" and -1 or 1)*(tonumber(h)*3600+tonumber(m)*60)
     end
     return obj
-  end)
+  end,1,2)
 end
 return M

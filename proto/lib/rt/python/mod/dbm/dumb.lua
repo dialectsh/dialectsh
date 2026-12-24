@@ -97,7 +97,7 @@ function M.init(P, G)
   end
   G.open=P.native(function(a,k)
     local opts=H.bind(a,k,{"file","flag","mode"})
-    if opts.file==nil then P.fail("TypeError") end
+    if opts.file==nil then P.missing_arguments(opts, {"file"}, 1) end
     local flag=H.optional(opts.flag,"c")
     if flag~="c" and flag~="r" and flag~="n" and flag~="w" then P.fail("ValueError","invalid flag") end
     local mode=P.index(H.optional(opts.mode,438))

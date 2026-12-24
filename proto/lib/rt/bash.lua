@@ -1913,8 +1913,7 @@ local function listfrags(vals, q, star, S, pos, plain)
   return {{q and 4 or 5, vals}}
 end
 local function badsub(S, text) abort(S, text .. ": bad substitution", 1) end
--- a brace expression that makes too many words to expand when compiled (lib/bash/brace.lua MAXWORDS, MAXSIZE)
-function X.bracemax(S, n) abort(S, "brace expansion: " .. n .. " words, too many (at most 100000 words, 2 MB, in a script): write a loop", 1) end
+R.need("bash_brace")(X)
 function X.bad(S, text) badsub(S, text) end
 local pe0
 -- (a list an operator made is marked: an assignment joins it with IFS; bash joins these, unquoted, with a space
@@ -2815,12 +2814,11 @@ function X.coproc(S, name, f, text, deep)
   -- (PIPESTATUS stays as the command before it left it)
   local ps0 = DYNA.PIPESTATUS(S)
   -- (bash's warning that one still runs is not printed by the bash we follow: none)
-  local r1, w1 = vp.pipe() if not r1 then say(S, "coproc: pipe: " .. tostring(w1)) return R.status(S, 1) end
-  local r2, w2 = vp.pipe() if not r2 then vp.close(r1) vp.close(w1) say(S, "coproc: pipe: " .. tostring(w2)) return R.status(S, 1) end
-  -- bash's numbers: each the highest free at or below 63, in the order its read end, the child's write end, the
-  -- child's read end, its write end (63 60 for the first)
-  local function mv(fd) local t = R.hifd() vp.dup2(fd, t) vp.close(fd) return t end
-  r1 = mv(r1) w1 = mv(w1) r2 = mv(r2) w2 = mv(w2) vp.hide(r1) vp.hide(w2)
+  local r1, w1, r2, w2 = R.coprocpipes()
+  if not r1 then
+    say(S, "coproc: " .. tostring(w1))
+    return R.status(S, 1)
+  end
   S.subdepth = (S.subdepth or 0) + (deep and 2 or 1)
   local ok, id = pcall(R.stage, S, f, r2, w1, true, true)
   S.subdepth = S.subdepth - (deep and 2 or 1)
@@ -3499,6 +3497,7 @@ function X.script1(S, src, name, sourced, line0, more)
     extglob = function() if rp then return sub(rp.s, 1, 1) == "g" end return xg() end,
     extquote = function() if rp then return sub(rp.s, 2, 2) == "q" end return xq() end,
     posix = function() if rp then return sub(rp.s, 3, 3) == "p" end return xp() end}
+  if not more then X.bracecheck(S, fe, src, opts, name) end
   local nx
   -- the next unit compiled: true, Lua code, its text, its function, its -n warnings (or the load error); false,
   -- the parse error; true, nil at the end
@@ -3686,7 +3685,6 @@ function X.init(S)
   for _, n in ipairs({"OPTIND", "OPTERR"}) do local r = S.vars[n] if r then r.v = "1" else S.vars[n] = {v = "1"} end end
   setv("PATH", R.initialpath() or "/usr/local/bin:/usr/bin:/bin:.")
   setv("IFS", " \t\n")
-  setv("COMP_WORDBREAKS", X.WORDBREAKS)
   setv("TERM", "dumb")
   -- (exported, without a value until a cd; one inherited is kept only when it names a directory)
   do local o = S.vars.OLDPWD
@@ -3694,7 +3692,9 @@ function X.init(S)
     if not o then S.vars.OLDPWD = {x = true} end end
   local f = R.rawopen("/proc/sys/kernel/hostname") if f then setv("HOSTNAME", (f:read("l") or "localhost")) f:close() end
   local u = R.rawopen("/proc/self/status")
+  local ids = {}
   if u then local t = u:read("a") u:close() local uid, euid = match(t, "Uid:%s*(%d+)%s+(%d+)") if uid then setv("UID", uid, true) setv("EUID", euid, true) end
+    ids.UID, ids.EUID, ids.GID, ids.EGID = uid, euid, match(t, "Gid:%s*(%d+)%s+(%d+)")
     local pp = S.ppid or match(t, "PPid:%s*(%d+)") if pp then S.vars.PPID = {v = pp, ro = true} end
     -- SHELL: the user's login shell from the password file
     if uid and not S.vars.SHELL then local sh = "/bin/sh" local pw = io.open("/etc/passwd")
@@ -3706,13 +3706,11 @@ function X.init(S)
     -- (applied once the command line's options are: X.importfns)
     if r and r.x and r.v ~= nil then S.vars[n] = nil S.optenv = S.optenv or {} S.optenv[n] = tostring(r.v)
       S.dynx = S.dynx or {} S.dynx[n] = true end end
-  -- (the environment's value of one the shell keeps itself is dropped, the export kept, bash)
-  for _, n in ipairs({"BASH_SUBSHELL", "BASHPID", "LINENO", "HISTCMD", "EPOCHSECONDS", "EPOCHREALTIME", "SRANDOM", "BASH_COMMAND"}) do
-    local r = S.vars[n] if r and r.x then S.vars[n] = nil S.dynx = S.dynx or {} S.dynx[n] = true end end
+  if S.zsh then R.need("inherited").zsh(S, ids) else R.need("inherited").bash(S) end
   -- (BASH_ARGV0 from the environment: $0, unless the command line names one; X.args)
   do local r = S.vars.BASH_ARGV0 if r and r.x and r.v ~= nil then S.envargv0 = tostring(r.v) S.vars.BASH_ARGV0 = nil end end -- (not passed on)
   S.nost = true -- (no command has completed yet: PIPESTATUS is empty)
-  for _, n in ipairs({"UID", "EUID", "PPID"}) do if S.vars[n] then S.vars[n].i = true end end -- (bash: -ir)
+  for _, n in ipairs({"UID", "EUID", "PPID"}) do local r = S.vars[n] if r and not r.x then r.i = true end end -- (bash: -ir)
   if S.vars._ then S.lastarg = S.vars._.v S.inhunder = S.vars._.v S.vars._ = nil end
 
 end

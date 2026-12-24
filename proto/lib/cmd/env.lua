@@ -145,40 +145,13 @@ return {unsupported_status=125,accepts=function(a) return parse(a)~=nil end,
     -- (with no PATH, execvp's own, /bin:/usr/bin: for the search only, the command's environment has none)
     -- (a PATH the shell does not export is not the one it is given: it is looked for as with none)
     local ob,op=N.bash,N.vars.PATH N.bash=S.bash if not op or not op.x then N.vars.PATH={v="/bin:/usr/bin"} end
-    local found,fp=R.resolve(N,o.cmd[1],"util") N.bash=ob
-    -- (a file found that the system would not run: as none found, the reason told below)
-    if found=="external" and type(fp)=="string" and not vp.access(fp,"x") then found=nil end
+    local why,st=R.cannotrun(N,o.cmd[1]) N.bash=ob
     -- (told in env's own locale, the caller's)
-    -- (one found that will not run, a directory or a file not executable, is the system's EACCES, 126; a path through a
-    -- file that is no directory ENOTDIR, 126)
-    if not found then local c,why,st=o.cmd[1],"No such file or directory",127
-      if c:find("/",1,true) then
-        if vp.stat(c) then
-          why,st="Permission denied",126
-        else
-          local q=c:sub(1,1)=="/" and "" or "."
-          for x in c:gmatch("[^/]+") do
-            q=q.."/"..x
-            local t=vp.stat(q)
-            if not t then
-              break
-            end
-            if t.type~="d" then
-              why,st="Not a directory",126
-              break
-            end
-          end
-        end
-    else
-      for d in ((N.vars.PATH and N.vars.PATH.v or "").. ":"):gmatch("([^:]*):") do
-        if vp.stat((d=="" and "." or d).."/"..c) then
-          why,st="Permission denied",126
-          break
-        end
-      end
-    end
+    if why then
       N.vars.PATH=op
-      vp.write(2,"env: "..R.lquote(S,c)..": "..why.."\n") return st end
+      vp.write(2,"env: "..R.lquote(S,o.cmd[1])..": "..why.."\n")
+      return st
+    end
     N.vars.PATH=op if not op or not op.x then N.vars.PATH={v="/bin:/usr/bin"} end
     local as={} for _,p in ipairs(o.assign) do as[#as+1]={p[1],p[2]} end
     local xt=N.opts.xtrace N.opts.xtrace=nil -- the shell traced the env command; the command it runs is not traced again

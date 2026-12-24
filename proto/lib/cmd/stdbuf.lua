@@ -58,8 +58,11 @@ return {run=function(S,a)
     end
   end
   local missingInterpreter=false
-  -- (under a policy a bundled utility runs, as for every other command: the hooks do not see what the host's opens)
-  if not argv[1]:find("/",1,true) and #R.hooks==0 then
+  -- (under a policy or untrusted a bundled utility runs, as for every other command: the hooks do not see what the
+  -- host's opens, and the restricted mode does not reach it. A shell is ours without them too, as behind env; the C
+  -- utilities it starts honour the settings, vp_stdbuf in core/vp_stdio.c)
+  local shell=(argv[1]=="bash" or argv[1]=="sh") and R.resolve(S,argv[1],"util")=="lua"
+  if not argv[1]:find("/",1,true) and #R.hooks==0 and not vp.untrusted() and not shell then
     for dir in ((R.get(S,"PATH") or "/usr/bin:/bin")..":"):gmatch("([^:]*):") do
       local path=(dir=="" and "." or dir).."/"..argv[1]
       local fd,_,kind,x,head=vp.execrec(path)

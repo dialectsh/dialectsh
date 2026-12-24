@@ -69,7 +69,9 @@ return function(P,G,H)
   ns.pid = H.call(B.property,P.native(function(a) return a[1].id end))
   local function method(name,args,fn,required)
     ns[name] = bind("self "..args,1+(required or 0),function(p,...)
-      if not P.isinstance(p,G.Process) or not p.id then P.fail("TypeError") end
+      if not P.isinstance(p,G.Process) or not p.id then
+        P.fail("TypeError", P.wrong_receiver(name,"Process",p))
+      end
       return fn(p,...)
     end,true)
   end
@@ -178,7 +180,7 @@ return function(P,G,H)
   local function nice(p,value)
     if value == nil or value == N then return check(p)[17] end
     value = P.index(value)
-    if value < -20 or value > 19 then P.fail("ValueError") end
+    if value < -20 or value > 19 then P.fail("ValueError", "niceness must be between -20 and 19") end
     check(p)
     local cmd = R.need("sh").P.cmd("/usr/bin/renice","-n",tostring(value),"-p",tostring(p.id))
     if not pcall(cmd.text,cmd) then raise(G.AccessDenied,p.id) end
@@ -189,7 +191,7 @@ return function(P,G,H)
   local memoryFields = {rss=true,vms=true,shared=true,text=true,lib=true,data=true,dirty=true}
   local function percent(p,key)
     key = H.optional(key,"rss")
-    if not memoryFields[key] then P.fail("ValueError") end
+    if not memoryFields[key] then P.fail("ValueError", "invalid memtype "..P.repr(key)) end
     local value = P.attr(memory(p),key)
     return 100.0*value/H.total()
   end
@@ -214,7 +216,7 @@ return function(P,G,H)
   method("cpu_percent","interval",load)
   local function signal(p,sig)
     sig = P.index(sig)
-    if sig < 0 or sig > 64 then P.fail("ValueError") end
+    if sig < 0 or sig > 64 then P.fail("ValueError", "signal number out of range") end
     check(p)
     if p.id <= 0 then raise(G.AccessDenied,p.id) end
     if not vp.kill(p.id,sig) then
@@ -251,7 +253,9 @@ return function(P,G,H)
     local t = {}
     if attrs ~= nil and attrs ~= N then
       local kind = P.kind(attrs)
-      if kind ~= "list" and kind ~= "tuple" and kind ~= "set" then P.fail("TypeError") end
+      if kind ~= "list" and kind ~= "tuple" and kind ~= "set" then
+        P.fail("TypeError", "invalid attrs type "..P.repr(P.typeof(attrs)))
+      end
       t = H.array(attrs)
       for _,k in ipairs(t) do
         if not getters[k] then P.fail("ValueError","invalid attr name") end

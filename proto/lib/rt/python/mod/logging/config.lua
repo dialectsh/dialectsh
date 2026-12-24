@@ -17,7 +17,7 @@ function M.init(P, G)
     return n
   end
   G.dictConfig=P.native(function(a,k)
-    local c=opts(H.bind(a,k,{"config"}).config or P.fail("TypeError"))
+    local c=opts(H.bind(a,k,{"config"}).config or P.fail("TypeError", "dictConfig() missing 1 required positional argument: 'config'"))
     if c.version~=1 then P.fail("ValueError","Unsupported configuration version") end
     local disable=H.enabled(c.disable_existing_loggers)
     if P.truth(H.optional(c.incremental,false)) then P.fail("NotImplementedError","incremental logging configuration") end
@@ -41,14 +41,16 @@ function M.init(P, G)
         def.delay=P.truth(H.optional(o.delay,false))
         o.delay=true
         H.method(P.import_module("os",0),"fspath",o.filename)
-        if o.mode and o.mode~="a" and o.mode~="w" and o.mode~="x" then P.fail("ValueError") end
+        if o.mode and o.mode~="a" and o.mode~="w" and o.mode~="x" then
+          P.fail("ValueError", "the mode of a log file must be 'a', 'w' or 'x', not "..P.repr(o.mode))
+        end
       end
       o.class,o.formatter,o.level=nil,nil,nil
       for k,v in pairs(o) do def.kw[#def.kw+1]={k,v} end
       handlers[name]=def
     end
     local function plan(name,d)
-      if type(name)~="string" then P.fail("TypeError") end
+      if type(name)~="string" then P.fail("TypeError", P.must_be("the name of a logger","str",name)) end
       local o=opts(d)
       local p={name=name,handlers=H.array(o.handlers or P.list({})),propagate=H.enabled(o.propagate)}
       if o.level~=nil then p.level=level(o.level) end

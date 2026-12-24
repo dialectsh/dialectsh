@@ -326,7 +326,9 @@ function M.init(P, G)
         if v == nil then
           if t.default_factory ~= missing then v = H.call(t.default_factory)
           elseif t.init or slots and t.default~=missing then
-            if t.default == missing then P.fail("TypeError") end
+            if t.default == missing then
+              P.fail("TypeError", "__init__() missing 1 required positional argument: "..P.repr(t.name))
+            end
             v = t.default
           end
         end
@@ -509,11 +511,11 @@ function M.init(P, G)
   end)
   G.dataclass = P.native(function(a,kw)
     check_options("dataclass",kw)
-    if #a>1 then P.fail("TypeError") end
+    if #a>1 then P.bad_call(a, nil, 0, 1) end
     local opts=H.options(kw)
     if #a==1 and a[1]~=N then return decorate(a[1],opts) end
     return P.native(function(args,k)
-      if #args~=1 or #k~=0 then P.fail("TypeError") end
+      if #args~=1 or #k~=0 then P.bad_call(args, k, 1, 1) end
       return decorate(args[1],opts)
     end)
   end)

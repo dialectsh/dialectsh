@@ -90,7 +90,7 @@ function M.init(P, G)
     t.attrs.ident,t.attrs.native_id,t.alive = serial,serial,true
     live[#live+1] = t
     S.spawn(function()
-      local ok,err = pcall(H.method,t,"run")
+      local ok,err = P.pcall(H.method,t,"run")
       if not ok then
         if not P.is_exception(err) then error(err,0) end
         local info = P.instance(Hook)
@@ -127,7 +127,9 @@ function M.init(P, G)
     if lock then
       if timeout == -1 then timeout = nil
       elseif timeout ~= nil then
-        if type(timeout) ~= "number" then P.fail("TypeError") end
+        if type(timeout) ~= "number" then
+          P.fail("TypeError", "'"..P.type_name(timeout).."' object cannot be interpreted as an integer")
+        end
         if timeout < 0 then P.fail("ValueError","timeout value must be positive") end
       end
     end
@@ -162,7 +164,9 @@ function M.init(P, G)
   sem.__init__ = nativeMethod(function(a,k)
     local x,v = S.args(a,k,{"self","value"},1)
     v = H.optional(v,1)
-    if type(v) ~= "number" then P.fail("TypeError") end
+    if type(v) ~= "number" then
+      P.fail("TypeError", "'<' not supported between instances of '"..P.type_name(v).."' and 'int'")
+    end
     if v < 0 then P.fail("ValueError","semaphore initial value must be >= 0") end
     x.value,x.limit = v,v
     return N
@@ -176,7 +180,9 @@ function M.init(P, G)
   sem.release = nativeMethod(function(a,k)
     local x,n = S.args(a,k,{"self","n"},1)
     n = H.optional(n,1)
-    if math.type(n) ~= "integer" then P.fail("TypeError") end
+    if math.type(n) ~= "integer" then
+      P.fail("TypeError", "'<' not supported between instances of '"..P.type_name(n).."' and 'int'")
+    end
     if n < 1 then P.fail("ValueError","n must be one or more") end
     if P.isinstance(x,G.BoundedSemaphore) and x.value+n > x.limit then P.fail("ValueError","Semaphore released too many times") end
     x.value = x.value+n
@@ -222,7 +228,9 @@ function M.init(P, G)
   cond.__init__ = nativeMethod(function(a,k)
     local x,lock = S.args(a,k,{"self","lock"},1)
     if lock == nil or lock == N then lock = H.call(G.RLock) end
-    if not P.isinstance(lock,G.Lock) and not P.isinstance(lock,G.RLock) then P.fail("TypeError") end
+    if not P.isinstance(lock,G.Lock) and not P.isinstance(lock,G.RLock) then
+      P.fail("TypeError", "'"..P.type_name(lock).."' object is not a lock")
+    end
     x.lock,x.waiters = lock,{}
     x.attrs.acquire,x.attrs.release = P.attr(lock,"acquire"),P.attr(lock,"release")
     return N
@@ -267,7 +275,9 @@ function M.init(P, G)
   end
   cond.notify = nativeMethod(function(a,k)
     local x,n = S.args(a,k,{"self","n"},1)
-    if n ~= nil and math.type(n) ~= "integer" then P.fail("TypeError") end
+    if n ~= nil and math.type(n) ~= "integer" then
+      P.fail("TypeError", "'"..P.type_name(n).."' object cannot be interpreted as an integer")
+    end
     return notify(x,n or 1)
   end)
   cond.notify_all = S.unary(function(a) return notify(a[1],math.huge) end)
@@ -276,7 +286,9 @@ function M.init(P, G)
   G.BrokenBarrierError = P.class("BrokenBarrierError",{B.RuntimeError},{})
   barrier.__init__ = nativeMethod(function(a,k)
     local x,n,action,t = S.args(a,k,{"self","parties","action","timeout"},2)
-    if math.type(n) ~= "integer" then P.fail("TypeError") end
+    if math.type(n) ~= "integer" then
+      P.fail("TypeError", "'<' not supported between instances of '"..P.type_name(n).."' and 'int'")
+    end
     x.attrs.parties,x.attrs.n_waiting,x.attrs.broken = n,0,false
     x.round,x.action,x.timeout = {},action,t
     return N

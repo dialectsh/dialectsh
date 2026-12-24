@@ -61,7 +61,7 @@ function M.hosthttp(op, ...) HT = HT or R.need("dsh_http")(M) return HT(op, ...)
 local SCH
 M.hostschedio = function() return {waitset = vp.waitset, now = vp.now, onsignal = function() R.checksig(R.cur) end,
   reap = function(ids)
-    R.reap(ids, 15, 2)
+    R.reap(ids, R.need("sh").asked() and 15 or nil, 2)
   end, mask = vp.mask, control = function(e)
     return M.control(e) and not (type(e) == "table" and e.k == "cancel")
   end}
@@ -84,22 +84,13 @@ local FW = {wait = M.hostwait, active = M.hostcanwait,
 -- SQLite opens every file (database and journal) through hook(): the runtime's open, so a policy sees each one,
 -- and the descriptor lives in the strand's own table (core/mod_sqlite.c, VFS "dsh").
 local SQ
-local function sq() if not SQ then SQ = require("dsql")
-    SQ.hook(function(path, mode, ask)
-      -- ask: the file will not be opened (it is missing, or a link), but the policy is asked first, so its
-      -- answer comes before what is there shows
-      if ask then
-        local ok, e = R.askopen(R.cur, path, mode == "r" and "<" or "<>")
-        if e == true then
-          return nil, path .. ": denied by policy"
-        end
-        return true
-      end
-      local fd, e = R.open(R.cur, path, mode, mode == "r" and "<" or "<>")
-      if e == true then return nil, path .. ": denied by policy" end
-      if not fd then return nil, path .. ": " .. tostring(e) end
-      return fd end) end
-  return SQ end
+local function sq()
+  if not SQ then
+    SQ = require("dsql")
+    SQ.hook(R.need("sqlitefile").hook())
+  end
+  return SQ
+end
 function M.hostsqlite(path, mode) return sq().open(path, mode, MAXSTR, R.sqlmemory()) end
 local DBM = {}
 DB.__index = DBM

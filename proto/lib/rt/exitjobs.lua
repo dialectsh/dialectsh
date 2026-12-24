@@ -24,7 +24,7 @@ local function stat(pid)
   local t = proc(pid, "stat")
   if t then return t:match("^.*%) (%S+) %S+ %S+ (%S+)") end
 end
-local function ignoreshup(pid)
+function M.ignoreshup(pid)
   local t = proc(pid, "status")
   local mask = t and t:match("SigIgn:%s*(%x+)")
   return mask ~= nil and tonumber(mask, 16) & 1 == 1
@@ -90,7 +90,7 @@ local function detached(S, j, own)
   if own and theirs and own ~= theirs then return true end
   -- (stopped from outside: vp.stopped knows only of a job with a process group of its own)
   if state == "T" then return true end
-  return S.traps[1] ~= "" and not R.startign(S, 1) and ignoreshup(j.id)
+  return S.traps[1] ~= "" and not R.startign(S, 1) and M.ignoreshup(j.id)
 end
 
 -- the jobs the shell waits for now: not one that ended, was disowned (disown -h: j.nohup), is stopped, or is a coproc

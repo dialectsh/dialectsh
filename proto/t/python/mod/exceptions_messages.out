@@ -1,0 +1,636 @@
+a,b=1 => TypeError: cannot unpack non-iterable int object
+a,b=[1] => ValueError: not enough values to unpack (expected 2, got 1)
+a,b=[1,2,3] => ValueError: too many values to unpack (expected 2)
+a,b,*c=[1] => ValueError: not enough values to unpack (expected at least 2, got 1)
+a,*b,c=[1] => ValueError: not enough values to unpack (expected at least 2, got 1)
+a,*b,c=[] => ValueError: not enough values to unpack (expected at least 2, got 0)
+for x in 3: pass => TypeError: 'int' object is not iterable
+for x in None: pass => TypeError: 'NoneType' object is not iterable
+[1][None] => TypeError: list indices must be integers or slices, not NoneType
+[1]['a'] => TypeError: list indices must be integers or slices, not str
+(1,)['a'] => TypeError: tuple indices must be integers or slices, not str
+'abc'['a'] => TypeError: string indices must be integers, not 'str'
+'abc'[10] => IndexError: string index out of range
+(1,)[3] => IndexError: tuple index out of range
+[1][3] => IndexError: list index out of range
+[1][3]=1 => IndexError: list assignment index out of range
+del [1][3] => IndexError: list assignment index out of range
+{}['a'] => KeyError: 'a'
+{}[[]] => TypeError: unhashable type: 'list'
+{1,[]} => TypeError: unhashable type: 'list'
+{'a':1}.pop('b') => KeyError: 'b'
+{}.popitem() => KeyError: 'popitem(): dictionary is empty'
+set().pop() => KeyError: 'pop from an empty set'
+{1}.remove(2) => KeyError: 2
+[1].remove(2) => ValueError: list.remove(x): x not in list
+1+'a' => TypeError: unsupported operand type(s) for +: 'int' and 'str'
+'a'+1 => TypeError: can only concatenate str (not "int") to str
+[1]+(1,) => TypeError: can only concatenate list (not "tuple") to list
+'a'*'b' => TypeError: can't multiply sequence by non-int of type 'str'
+-'a' => TypeError: bad operand type for unary -: 'str'
+~1.5 => TypeError: bad operand type for unary ~: 'float'
+1<'a' => TypeError: '<' not supported between instances of 'int' and 'str'
+[1]<(1,) => TypeError: '<' not supported between instances of 'list' and 'tuple'
+None<1 => TypeError: '<' not supported between instances of 'NoneType' and 'int'
+sorted([1,'a']) => TypeError: '<' not supported between instances of 'str' and 'int'
+max([]) => ValueError: max() iterable argument is empty
+min(1,'a') => TypeError: '<' not supported between instances of 'str' and 'int'
+max(3) => TypeError: 'int' object is not iterable
+1/0 => ZeroDivisionError: division by zero
+1%0 => ZeroDivisionError: integer modulo by zero
+1//0 => ZeroDivisionError: integer division or modulo by zero
+1.0/0 => ZeroDivisionError: float division by zero
+1.0%0 => ZeroDivisionError: float modulo by zero
+divmod(1,0) => ZeroDivisionError: integer division or modulo by zero
+0**-1 => ZeroDivisionError: 0.0 cannot be raised to a negative power
+None.x => AttributeError: 'NoneType' object has no attribute 'x'
+(1).x => AttributeError: 'int' object has no attribute 'x'
+C().x => AttributeError: 'C' object has no attribute 'x'
+C.x => AttributeError: type object 'C' has no attribute 'x'
+f.x => AttributeError: 'function' object has no attribute 'x'
+math.x => AttributeError: module 'math' has no attribute 'x'
+[].x => AttributeError: 'list' object has no attribute 'x'
+''.x => AttributeError: 'str' object has no attribute 'x'
+del C().x => AttributeError: 'C' object has no attribute 'x'
+import nosuchmod => ModuleNotFoundError: No module named 'nosuchmod'
+undefined => NameError: name 'undefined' is not defined
+def g():;; print(z);; z=1;;g() => UnboundLocalError: cannot access local variable 'z' where it is not associated with a value
+f(1)[0] => TypeError: 'NoneType' object is not subscriptable
+def g(a,b): pass;;g(1) => TypeError: g() missing 1 required positional argument: 'b'
+def g(a,b): pass;;g(1,2,3) => TypeError: g() takes 2 positional arguments but 3 were given
+def g(a): pass;;g(1,b=2) => TypeError: g() got an unexpected keyword argument 'b'
+def g(a): pass;;g(1,a=2) => TypeError: g() got multiple values for argument 'a'
+def g(*,a): pass;;g() => TypeError: g() missing 1 required keyword-only argument: 'a'
+C(1) => TypeError: C() takes no arguments
+int('abc') => ValueError: invalid literal for int() with base 10: 'abc'
+int('') => ValueError: invalid literal for int() with base 10: ''
+int('1.5') => ValueError: invalid literal for int() with base 10: '1.5'
+int(1.5,2) => TypeError: int() can't convert non-string with explicit base
+int(float('nan')) => ValueError: cannot convert float NaN to integer
+int(float('inf')) => OverflowError: cannot convert float infinity to integer
+float('') => ValueError: could not convert string to float: ''
+float(None) => TypeError: float() argument must be a string or a real number, not 'NoneType'
+float('1,5') => ValueError: could not convert string to float: '1,5'
+complex('a') => ValueError: complex() arg is a malformed string
+bool(1,2) => TypeError: bool expected at most 1 argument, got 2
+'é'.encode('ascii') => UnicodeEncodeError: 'ascii' codec can't encode character '\xe9' in position 0: ordinal not in range(128)
+'a'.encode('nosuch') => LookupError: unknown encoding: nosuch
+chr('a') => TypeError: 'str' object cannot be interpreted as an integer
+ord('') => TypeError: ord() expected a character, but string of length 0 found
+ord(None) => TypeError: ord() expected string of length 1, but NoneType found
+len(None) => TypeError: object of type 'NoneType' has no len()
+abs('a') => TypeError: bad operand type for abs(): 'str'
+round('a') => TypeError: type str doesn't define __round__ method
+round(1.5,'a') => TypeError: 'str' object cannot be interpreted as an integer
+sum(['a']) => TypeError: unsupported operand type(s) for +: 'int' and 'str'
+sum(['a'],'') => TypeError: sum() can't sum strings [use ''.join(seq) instead]
+sum(3) => TypeError: 'int' object is not iterable
+pow(2,-1,0) => ValueError: pow() 3rd argument cannot be 0
+pow(2,3,0) => ValueError: pow() 3rd argument cannot be 0
+pow('a',2) => TypeError: unsupported operand type(s) for ** or pow(): 'str' and 'int'
+hex('a') => TypeError: 'str' object cannot be interpreted as an integer
+bin(1.5) => TypeError: 'float' object cannot be interpreted as an integer
+range('a') => TypeError: 'str' object cannot be interpreted as an integer
+range(1,2,0) => ValueError: range() arg 3 must not be zero
+range(1.5) => TypeError: 'float' object cannot be interpreted as an integer
+range(3)[5] => IndexError: range object index out of range
+range(3)['a'] => TypeError: range indices must be integers or slices, not str
+slice(1).x => AttributeError: 'slice' object has no attribute 'x'
+enumerate(3) => TypeError: 'int' object is not iterable
+zip(3) => TypeError: 'int' object is not iterable
+map(f,3) => TypeError: 'int' object is not iterable
+filter(None,3) => TypeError: 'int' object is not iterable
+next(3) => TypeError: 'int' object is not an iterator
+next([]) => TypeError: 'list' object is not an iterator
+next(iter([])) => StopIteration:
+iter(3) => TypeError: 'int' object is not iterable
+iter(f) => TypeError: 'function' object is not iterable
+iter(3,4) => TypeError: iter(v, w): v must be callable
+reversed(3) => TypeError: 'int' object is not reversible
+reversed({1}) => TypeError: 'set' object is not reversible
+any(3) => TypeError: 'int' object is not iterable
+all(None) => TypeError: 'NoneType' object is not iterable
+isinstance(1) => TypeError: isinstance expected 2 arguments, got 1
+issubclass(1,2) => TypeError: issubclass() arg 1 must be a class
+issubclass(int,2) => TypeError: issubclass() arg 2 must be a class, a tuple of classes, or a union
+callable() => TypeError: callable() takes exactly one argument (0 given)
+hash({}) => TypeError: unhashable type: 'dict'
+hash([]) => TypeError: unhashable type: 'list'
+hash(bytearray()) => TypeError: unhashable type: 'bytearray'
+hash((1,[])) => TypeError: unhashable type: 'list'
+open('/') => IsADirectoryError: [Errno 21] Is a directory: '/'
+open(1.5) => TypeError: expected str, bytes or os.PathLike object, not float
+input(1,2) => TypeError: input expected at most 1 argument, got 2
+eval(3) => TypeError: eval() arg 1 must be a string, bytes or code object
+exec(3) => TypeError: exec() arg 1 must be a string, bytes or code object
+compile(1,2,3) => TypeError: expected str, bytes or os.PathLike object, not int
+compile('1','a','b') => ValueError: compile() mode must be 'exec', 'eval' or 'single'
+type('a',1,2) => TypeError: type.__new__() argument 2 must be tuple, not int
+type(1,(),{}) => TypeError: type.__new__() argument 1 must be str, not int
+super() => RuntimeError: super(): no arguments
+class A(int,str): pass => TypeError: multiple bases have instance lay-out conflict
+class A(bool): pass => TypeError: type 'bool' is not an acceptable base type
+class A(C,metaclass=3): pass => TypeError: 'int' object is not callable
+raise 3 => TypeError: exceptions must derive from BaseException
+raise int => TypeError: exceptions must derive from BaseException
+raise None => TypeError: exceptions must derive from BaseException
+raise => RuntimeError: No active exception to reraise
+try:;; 1/0;;except 3: pass => TypeError: catching classes that do not inherit from BaseException is not allowed
+assert 0 => AssertionError:
+assert 0,'m' => AssertionError: m
+with 3: pass => TypeError: 'int' object does not support the context manager protocol
+with C(): pass => TypeError: 'C' object does not support the context manager protocol
+import asyncio;;async def g(): await 3;;asyncio.run(g()) => TypeError: object int can't be used in 'await' expression
+import asyncio;;async def g():;;  async for x in 3: pass;;asyncio.run(g()) => TypeError: 'async for' requires an object with __aiter__ method, got int
+import asyncio;;async def g():;;  async with 3: pass;;asyncio.run(g()) => TypeError: 'int' object does not support the asynchronous context manager protocol
+f(*3) => TypeError: f() argument after * must be an iterable, not int
+f(**3) => TypeError: f() argument after ** must be a mapping, not int
+f(**{1:2}) => TypeError: keywords must be strings
+f(a=1,**{'a':2}) => TypeError: f() got multiple values for keyword argument 'a'
+''.join([1,2]) => TypeError: sequence item 0: expected str instance, int found
+''.join('a',1) => TypeError: str.join() takes exactly one argument (2 given)
+'a'.split('') => ValueError: empty separator
+'a'.split(1) => TypeError: must be str or None, not int
+'a'.partition('') => ValueError: empty separator
+'a'.startswith(1) => TypeError: startswith first arg must be str or a tuple of str, not int
+'a'.startswith([1]) => TypeError: startswith first arg must be str or a tuple of str, not list
+'a'.strip(1) => TypeError: strip arg must be None or str
+'a'.index('b') => ValueError: substring not found
+'a'.rindex('b') => ValueError: substring not found
+'a'.find(1) => TypeError: find() argument 1 must be str, not int
+'a'.count(1) => TypeError: count() argument 1 must be str, not int
+'a'.center('a') => TypeError: 'str' object cannot be interpreted as an integer
+'a'.zfill('a') => TypeError: 'str' object cannot be interpreted as an integer
+'a'.ljust(3,'ab') => TypeError: The fill character must be exactly one character long
+'a'.translate(3) => TypeError: 'int' object is not subscriptable
+1 in 'a' => TypeError: 'in <string>' requires string as left operand, not int
+1 in 3 => TypeError: argument of type 'int' is not iterable
+1 in None => TypeError: argument of type 'NoneType' is not iterable
+'a' in b'a' => TypeError: a bytes-like object is required, not 'str'
+b'a'+'a' => TypeError: can't concat str to bytes
+'%s %s'%1 => TypeError: not enough arguments for format string
+'%s'%(1,2) => TypeError: not all arguments converted during string formatting
+'%d'%'a' => TypeError: %d format: a real number is required, not str
+'%d'%None => TypeError: %d format: a real number is required, not NoneType
+'%i'%[] => TypeError: %i format: a real number is required, not list
+'%x'%'a' => TypeError: %x format: an integer is required, not str
+'%x'%1.5 => TypeError: %x format: an integer is required, not float
+'%c'%[] => TypeError: %c requires int or char
+'%c'%'ab' => TypeError: %c requires int or char
+'%f'%None => TypeError: must be real number, not NoneType
+'%(a)s'%{} => KeyError: 'a'
+'%(a)s'%3 => TypeError: format requires a mapping
+'%'%() => ValueError: incomplete format
+b'%s'%'a' => TypeError: %b requires a bytes-like object, or an object that implements __bytes__, not 'str'
+b'%c'%'a' => TypeError: %c requires an integer in range(256) or a single byte
+'{}'.format() => IndexError: Replacement index 0 out of range for positional args tuple
+'{a}'.format() => KeyError: 'a'
+'{0.x}'.format(1) => AttributeError: 'int' object has no attribute 'x'
+'{:d}'.format('a') => ValueError: Unknown format code 'd' for object of type 'str'
+'{:d}'.format(1.5) => ValueError: Unknown format code 'd' for object of type 'float'
+'{:s}'.format(1) => ValueError: Unknown format code 's' for object of type 'int'
+'{:q}'.format(1) => ValueError: Unknown format code 'q' for object of type 'int'
+'{'.format(1) => ValueError: Single '{' encountered in format string
+'}'.format(1) => ValueError: Single '}' encountered in format string
+'{!z}'.format(1) => ValueError: Unknown conversion specifier z
+format(1,2) => TypeError: format() argument 2 must be str, not int
+format(1.5,'d') => ValueError: Unknown format code 'd' for object of type 'float'
+format('a','5.2d') => ValueError: Unknown format code 'd' for object of type 'str'
+format([],'5') => TypeError: unsupported format string passed to list.__format__
+format(None,'5') => TypeError: unsupported format string passed to NoneType.__format__
+[1,2].index(5) => ValueError: 5 is not in list
+[1].insert('a',1) => TypeError: 'str' object cannot be interpreted as an integer
+[].insert(1) => TypeError: insert expected 2 arguments, got 1
+[1,2,3][::0] => ValueError: slice step cannot be zero
+[1]['a':] => TypeError: slice indices must be integers or None or have an __index__ method
+a=[1];a['a']=1 => TypeError: list indices must be integers or slices, not str
+a=[1];a[0:1]=3 => TypeError: must assign iterable to extended slice
+a=(1,);a[0]=1 => TypeError: 'tuple' object does not support item assignment
+a='a';a[0]='b' => TypeError: 'str' object does not support item assignment
+del 'a'[0] => TypeError: 'str' object doesn't support item deletion
+a=(1,);;del a[0] => TypeError: 'tuple' object doesn't support item deletion
+a=1;;a[0]=1 => TypeError: 'int' object does not support item assignment
+a=1;;del a[0] => TypeError: 'int' object does not support item deletion
+[1]*'a' => TypeError: can't multiply sequence by non-int of type 'str'
+[1]*1.5 => TypeError: can't multiply sequence by non-int of type 'float'
+[1]*[1] => TypeError: can't multiply sequence by non-int of type 'list'
+a=[1];;a+=1 => TypeError: 'int' object is not iterable
+a='a';;a+=1 => TypeError: can only concatenate str (not "int") to str
+a=1;;a+='a' => TypeError: unsupported operand type(s) for +=: 'int' and 'str'
+a={1};;a|=[1] => TypeError: unsupported operand type(s) for |=: 'set' and 'list'
+{1}|[1] => TypeError: unsupported operand type(s) for |: 'set' and 'list'
+{1}&3 => TypeError: unsupported operand type(s) for &: 'set' and 'int'
+{1}-[1] => TypeError: unsupported operand type(s) for -: 'set' and 'list'
+{1:2}|3 => TypeError: unsupported operand type(s) for |: 'dict' and 'int'
+{1}<3 => TypeError: '<' not supported between instances of 'set' and 'int'
+dict(3) => TypeError: 'int' object is not iterable
+dict([1]) => TypeError: cannot convert dictionary update sequence element #0 to a sequence
+dict([(1,)]) => ValueError: dictionary update sequence element #0 has length 1; 2 is required
+dict(a=1).fromkeys(3) => TypeError: 'int' object is not iterable
+list(3) => TypeError: 'int' object is not iterable
+tuple(3) => TypeError: 'int' object is not iterable
+set(3) => TypeError: 'int' object is not iterable
+frozenset(3) => TypeError: 'int' object is not iterable
+set([[]]) => TypeError: unhashable type: 'list'
+bytes('a') => TypeError: string argument without an encoding
+bytes([300]) => ValueError: bytes must be in range(0, 256)
+bytes(-1) => ValueError: negative count
+bytes(1.5) => TypeError: cannot convert 'float' object to bytes
+bytearray('a') => TypeError: string argument without an encoding
+bytearray([1])[5] => IndexError: bytearray index out of range
+bytearray().pop() => IndexError: pop from empty bytearray
+bytearray(b'a').append(300) => ValueError: byte must be in range(0, 256)
+bytearray(b'a').append('a') => TypeError: 'str' object cannot be interpreted as an integer
+memoryview('a') => TypeError: memoryview: a bytes-like object is required, not 'str'
+memoryview(b'a')[5] => IndexError: index out of bounds on dimension 1
+memoryview(b'a')[0]=1 => TypeError: cannot modify read-only memory
+math.sqrt(-1) => ValueError: math domain error
+math.sqrt('a') => TypeError: must be real number, not str
+math.log(0) => ValueError: math domain error
+math.log(-1) => ValueError: math domain error
+math.factorial(-1) => ValueError: factorial() not defined for negative values
+math.factorial(1.5) => TypeError: 'float' object cannot be interpreted as an integer
+math.floor('a') => TypeError: must be real number, not str
+math.exp(1000) => OverflowError: math range error
+math.gcd(1.5) => TypeError: 'float' object cannot be interpreted as an integer
+math.comb(1,-1) => ValueError: k must be a non-negative integer
+import json;;json.loads('{') => JSONDecodeError: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)
+import json;;json.loads('') => JSONDecodeError: Expecting value: line 1 column 1 (char 0)
+import json;;json.loads(3) => TypeError: the JSON object must be str, bytes or bytearray, not int
+import json;;json.dumps(C) => TypeError: Object of type type is not JSON serializable
+import json;;json.dumps({(1,):2}) => TypeError: keys must be str, int, float, bool or None, not tuple
+import json;;json.dumps(float('nan'),allow_nan=False) => ValueError: Out of range float values are not JSON compliant: nan
+import json;;json.load(3) => AttributeError: 'int' object has no attribute 'read'
+re.compile('(') => PatternError: missing ), unterminated subpattern at position 0
+re.compile('*') => PatternError: nothing to repeat at position 0
+re.compile('[') => PatternError: unterminated character set at position 0
+re.compile(3) => TypeError: first argument must be string or compiled pattern
+re.match('a',3) => TypeError: expected string or bytes-like object, got 'int'
+re.sub('a','b',3) => TypeError: expected string or bytes-like object, got 'int'
+re.match('a',b'a') => TypeError: cannot use a string pattern on a bytes-like object
+re.match('a','a').group(3) => IndexError: no such group
+re.match('a','a').group('b') => IndexError: no such group
+import struct;;struct.pack('i','a') => error: required argument is not an integer
+import struct;;struct.pack('i') => error: pack expected 1 items for packing (got 0)
+import struct;;struct.unpack('i',b'') => error: unpack requires a buffer of 4 bytes
+import struct;;struct.pack('b',300) => error: 'b' format requires -128 <= number <= 127
+import struct;;struct.pack('z',1) => error: bad char in struct format
+os.mkdir('/') => FileExistsError: [Errno 17] File exists: '/'
+os.path.join(1) => TypeError: expected str, bytes or os.PathLike object, not int
+os.path.basename(3) => TypeError: expected str, bytes or os.PathLike object, not int
+os.environ['nosuch'] => KeyError: 'nosuch'
+os.environ['a']=1 => TypeError: str expected, not int
+os.getenv(1) => TypeError: str expected, not int
+import pathlib;;pathlib.Path('a')/3 => TypeError: unsupported operand type(s) for /: 'PosixPath' and 'int'
+import pathlib;;pathlib.Path('/a').relative_to('/b') => ValueError: '/a' is not in the subpath of '/b'
+import pathlib;;pathlib.Path('a').write_text(3) => TypeError: data must be str, not int
+import pathlib;;pathlib.Path('a').with_suffix('b') => ValueError: Invalid suffix 'b'
+import datetime;;datetime.date(2020,13,1) => ValueError: month must be in 1..12
+import datetime;;datetime.date(2020,2,30) => ValueError: day is out of range for month
+import datetime;;datetime.date('a',1,1) => TypeError: 'str' object cannot be interpreted as an integer
+import datetime;;datetime.date(2020) => TypeError: function missing required argument 'month' (pos 2)
+import datetime;;datetime.date.fromisoformat('a') => ValueError: Invalid isoformat string: 'a'
+import datetime;;datetime.date.fromisoformat(3) => TypeError: fromisoformat: argument must be str
+import datetime;;datetime.datetime.strptime('a','%Y') => ValueError: time data 'a' does not match format '%Y'
+import datetime;;datetime.datetime.strptime(1,'%Y') => TypeError: strptime() argument 1 must be str, not int
+import datetime;;datetime.datetime.strptime('2020 1','%Y') => ValueError: unconverted data remains:  1
+import datetime;;datetime.datetime(2020,1,1)-3 => TypeError: unsupported operand type(s) for -: 'datetime.datetime' and 'int'
+import datetime;;datetime.datetime(2020,1,1)+datetime.datetime(2020,1,1) => TypeError: unsupported operand type(s) for +: 'datetime.datetime' and 'datetime.datetime'
+import datetime;;datetime.date(2020,1,1)<3 => TypeError: '<' not supported between instances of 'datetime.date' and 'int'
+import datetime;;datetime.timedelta('a') => TypeError: unsupported type for timedelta days component: str
+import datetime;;datetime.datetime.fromtimestamp('a') => TypeError: 'str' object cannot be interpreted as an integer
+import datetime;;datetime.date(2020,1,1).strftime(3) => TypeError: strftime() argument 1 must be str, not int
+import time;;time.sleep(-1) => ValueError: sleep length must be non-negative
+import time;;time.sleep('a') => TypeError: 'str' object cannot be interpreted as an integer
+import time;;time.strftime(3) => TypeError: strftime() argument 1 must be str, not int
+import time;;time.strftime('%Y',3) => TypeError: Tuple or struct_time argument required
+import time;;time.strftime('%Y',(1,2)) => TypeError: strftime(): illegal time tuple argument
+import time;;time.strptime('a','%Y') => ValueError: time data 'a' does not match format '%Y'
+import time;;time.localtime('a') => TypeError: 'str' object cannot be interpreted as an integer
+import time;;time.mktime(3) => TypeError: Tuple or struct_time argument required
+import time;;time.mktime((1,2)) => TypeError: mktime(): illegal time tuple argument
+import random;;random.choice([]) => IndexError: Cannot choose from an empty sequence
+import random;;random.choice(3) => TypeError: object of type 'int' has no len()
+import random;;random.randint(3,1) => ValueError: empty range in randrange(3, 2)
+import random;;random.randint('a',1) => TypeError: 'str' object cannot be interpreted as an integer
+import random;;random.randrange(0) => ValueError: empty range for randrange()
+import random;;random.sample([1],2) => ValueError: Sample larger than population or is negative
+import random;;random.sample({1},1) => TypeError: Population must be a sequence.  For dicts or sets, use sorted(d).
+import random;;random.shuffle((1,2)) => TypeError: 'tuple' object does not support item assignment
+import random;;random.choices([],k=1) => IndexError: list index out of range
+import random;;random.gauss('a',1) => TypeError: can only concatenate str (not "float") to str
+import random;;random.uniform('a',1) => TypeError: unsupported operand type(s) for -: 'int' and 'str'
+import random;;random.seed([]) => TypeError: The only supported seed types are:
+None, int, float, str, bytes, and bytearray.
+collections.deque().pop() => IndexError: pop from an empty deque
+collections.deque().popleft() => IndexError: pop from an empty deque
+collections.deque(3) => TypeError: 'int' object is not iterable
+collections.deque([],-1) => ValueError: maxlen must be non-negative
+collections.deque([])[0] => IndexError: deque index out of range
+collections.deque([1]).remove(2) => ValueError: 2 is not in deque
+collections.deque([1]).index(2) => ValueError: 2 is not in deque
+collections.deque([1]).rotate('a') => TypeError: 'str' object cannot be interpreted as an integer
+collections.Counter(3) => TypeError: 'int' object is not iterable
+collections.Counter('a')-3 => TypeError: unsupported operand type(s) for -: 'Counter' and 'int'
+collections.OrderedDict().popitem() => KeyError: 'dictionary is empty'
+collections.OrderedDict()['a'] => KeyError: 'a'
+collections.OrderedDict().move_to_end('a') => KeyError: 'a'
+collections.defaultdict(3) => TypeError: first argument must be callable or None
+collections.defaultdict()['a'] => KeyError: 'a'
+collections.namedtuple('A','a')(1,2) => TypeError: A.__new__() takes 2 positional arguments but 3 were given
+collections.namedtuple('A','1') => ValueError: Type names and field names must be valid identifiers: '1'
+collections.namedtuple('A','a a') => ValueError: Encountered duplicate field name: 'a'
+collections.namedtuple('A','def') => ValueError: Type names and field names cannot be a keyword: 'def'
+collections.ChainMap()['a'] => KeyError: 'a'
+itertools.count('a') => TypeError: a number is required
+itertools.repeat(1,'a') => TypeError: 'str' object cannot be interpreted as an integer
+itertools.islice([1],0,1,0) => ValueError: Step for islice() must be a positive integer or None.
+itertools.combinations([1],-1) => ValueError: r must be non-negative
+itertools.combinations(3,1) => TypeError: 'int' object is not iterable
+itertools.product(3) => TypeError: 'int' object is not iterable
+itertools.product([1],repeat=-1) => ValueError: repeat argument cannot be negative
+itertools.chain(3).__next__() => TypeError: 'int' object is not iterable
+itertools.chain.from_iterable(3) => TypeError: 'int' object is not iterable
+itertools.accumulate(3) => TypeError: 'int' object is not iterable
+itertools.groupby(3) => TypeError: 'int' object is not iterable
+itertools.batched([1],0) => ValueError: n must be at least one
+itertools.cycle(3) => TypeError: 'int' object is not iterable
+itertools.takewhile(f) => TypeError: takewhile expected 2 arguments, got 1
+itertools.starmap(f,[1]).__next__() => TypeError: 'int' object is not iterable
+itertools.tee([1],-1) => ValueError: n must be >= 0
+functools.reduce(f,[]) => TypeError: reduce() of empty iterable with no initial value
+functools.reduce(f,3) => TypeError: reduce() arg 2 must support iteration
+functools.partial(3) => TypeError: the first argument must be callable
+functools.partial() => TypeError: type 'partial' takes at least one argument
+functools.lru_cache('a') => TypeError: Expected first argument to be an integer, a callable, or None
+functools.cached_property(f).__get__(C()) => TypeError: Cannot use cached_property instance without calling __set_name__ on it.
+operator.itemgetter(1)([]) => IndexError: list index out of range
+operator.attrgetter('x')(3) => AttributeError: 'int' object has no attribute 'x'
+operator.attrgetter(3) => TypeError: attribute name must be a string
+operator.add(1,'a') => TypeError: unsupported operand type(s) for +: 'int' and 'str'
+operator.index('a') => TypeError: 'str' object cannot be interpreted as an integer
+import enum;;class A(enum.Enum): x=1;;A(2) => ValueError: 2 is not a valid A
+import enum;;class A(enum.Enum): x=1;;A['y'] => KeyError: 'y'
+import enum;;class A(enum.Enum): x=1;;A.y => AttributeError: type object 'A' has no attribute 'y'
+import enum;;class A(enum.Enum): x=1;;A.x=2 => AttributeError: cannot reassign member 'x'
+import enum;;class A(enum.Enum): x=1;;class B(A): pass => TypeError: <enum 'B'> cannot extend <enum 'A'>
+import dataclasses;;@dataclasses.dataclass;;class A: x:int;;A() => TypeError: A.__init__() missing 1 required positional argument: 'x'
+import dataclasses;;@dataclasses.dataclass;;class A: x:list=[] => ValueError: mutable default <class 'list'> for field x is not allowed: use default_factory
+import dataclasses;;@dataclasses.dataclass(frozen=True);;class A: x:int;;A(1).x=2 => FrozenInstanceError: cannot assign to field 'x'
+import dataclasses;;dataclasses.asdict(3) => TypeError: asdict() should be called on dataclass instances
+import dataclasses;;dataclasses.fields(3) => TypeError: must be called with a dataclass type or instance
+import copy;;copy.copy(f).x => AttributeError: 'function' object has no attribute 'x'
+import copy;;copy.replace(3) => TypeError: replace() does not support int objects
+import base64;;base64.b64decode('a') => Error: Invalid base64-encoded string: number of data characters (1) cannot be 1 more than a multiple of 4
+import base64;;base64.b64encode('a') => TypeError: a bytes-like object is required, not 'str'
+import base64;;base64.b16decode('zz') => Error: Non-base16 digit found
+import binascii;;binascii.unhexlify('a') => Error: Odd-length string
+import binascii;;binascii.unhexlify('zz') => Error: Non-hexadecimal digit found
+import hashlib;;hashlib.new('a') => ValueError: unsupported hash type a
+import hashlib;;hashlib.md5('a') => TypeError: Strings must be encoded before hashing
+import hashlib;;hashlib.md5().update('a') => TypeError: Strings must be encoded before hashing
+import textwrap;;textwrap.wrap('a',0) => ValueError: invalid width 0 (must be > 0)
+import textwrap;;textwrap.dedent(3) => TypeError: expected string or bytes-like object, got 'int'
+import string;;string.Template('$a').substitute() => KeyError: 'a'
+import string;;string.Template('$').substitute() => ValueError: Invalid placeholder in string: line 1, col 1
+import uuid;;uuid.UUID('a') => ValueError: badly formed hexadecimal UUID string
+import uuid;;uuid.UUID() => TypeError: one of the hex, bytes, bytes_le, fields, or int arguments must be given
+import csv;;list(csv.reader(3)) => TypeError: 'int' object is not iterable
+import csv;;csv.writer(3) => TypeError: argument 1 must have a "write" method
+import csv;;csv.reader([],delimiter='ab') => TypeError: "delimiter" must be a 1-character string
+import csv;;csv.reader([],dialect='x') => Error: unknown dialect
+import csv;;csv.writer(io.StringIO()).writerow(3) => Error: iterable expected, not int
+import csv;;csv.DictWriter(io.StringIO(),['a']).writerow({'b':1}) => ValueError: dict contains fields not in fieldnames: 'b'
+import statistics;;statistics.mean([]) => StatisticsError: mean requires at least one data point
+import statistics;;statistics.median([]) => StatisticsError: no median for empty data
+import statistics;;statistics.stdev([1]) => StatisticsError: stdev requires at least two data points
+import statistics;;statistics.mode([]) => StatisticsError: no mode for empty data
+import heapq;;heapq.heappop([]) => IndexError: index out of range
+import heapq;;heapq.heappush(3,1) => TypeError: heappush() argument 1 must be list, not int
+import heapq;;heapq.heappop((1,)) => TypeError: heappop() argument must be list, not tuple
+import bisect;;bisect.bisect([1],1,-1) => ValueError: lo must be non-negative
+import bisect;;bisect.bisect(3,1) => TypeError: object of type 'int' has no len()
+import bisect;;bisect.insort((1,),1) => AttributeError: 'tuple' object has no attribute 'insert'
+import decimal;;decimal.Decimal('a') => InvalidOperation: [<class 'decimal.ConversionSyntax'>]
+import decimal;;decimal.Decimal([]) => ValueError: argument must be a sequence of length 3
+import decimal;;decimal.Decimal(1)/0 => DivisionByZero: [<class 'decimal.DivisionByZero'>]
+import decimal;;decimal.Decimal(1)+1.5 => TypeError: unsupported operand type(s) for +: 'decimal.Decimal' and 'float'
+import fractions;;fractions.Fraction('a') => ValueError: Invalid literal for Fraction: 'a'
+import fractions;;fractions.Fraction(1,0) => ZeroDivisionError: Fraction(1, 0)
+import fractions;;fractions.Fraction([]) => TypeError: argument should be a string or a Rational instance
+import queue;;queue.Queue().get_nowait() => Empty:
+import queue;;queue.Queue().get(timeout=-1) => ValueError: 'timeout' must be a non-negative number
+import urllib.parse;;urllib.parse.quote(3) => TypeError: quote_from_bytes() expected bytes
+import urllib.parse;;urllib.parse.urlparse(3) => AttributeError: 'int' object has no attribute 'decode'
+import ipaddress;;ipaddress.ip_address('a') => ValueError: 'a' does not appear to be an IPv4 or IPv6 address
+import ipaddress;;ipaddress.ip_network('1.2.3.4/8') => ValueError: 1.2.3.4/8 has host bits set
+import logging;;logging.getLogger(3) => TypeError: A logger name must be a string
+import logging;;logging.getLogger().setLevel('a') => ValueError: Unknown level: 'a'
+import logging;;logging.getLogger().setLevel([]) => TypeError: Level not an integer or a valid string: []
+import configparser;;configparser.ConfigParser()['a'] => KeyError: 'a'
+import configparser;;configparser.ConfigParser().get('a','b') => NoSectionError: No section: 'a'
+import configparser;;c=configparser.ConfigParser();;c.add_section('a');;c.set('a','b',1) => TypeError: option values must be strings
+import configparser;;configparser.ConfigParser().add_section(3) => TypeError: section names must be strings
+import tempfile;;tempfile.NamedTemporaryFile('z') => ValueError: invalid mode: 'z'
+import fnmatch;;fnmatch.fnmatch('a',3) => TypeError: expected str, bytes or os.PathLike object, not int
+import shlex;;shlex.split('"') => ValueError: No closing quotation
+import shlex;;shlex.split(3) => AttributeError: 'int' object has no attribute 'read'
+import shlex;;shlex.quote(3) => TypeError: expected string or bytes-like object, got 'int'
+import shlex;;shlex.join([3]) => TypeError: expected string or bytes-like object, got 'int'
+import getopt;;getopt.getopt(['-x'],'a') => GetoptError: option -x not recognized
+import getopt;;getopt.getopt(['-a'],'a:') => GetoptError: option -a requires argument
+import inspect;;inspect.signature(3) => TypeError: 3 is not a callable object
+import inspect;;inspect.getsource(3) => TypeError: module, class, method, function, traceback, frame, or code object was expected, got int
+import importlib;;importlib.import_module('.a') => TypeError: the 'package' argument is required to perform a relative import for '.a'
+import importlib;;importlib.import_module('nosuch') => ModuleNotFoundError: No module named 'nosuch'
+import pickle;;pickle.loads(b'') => EOFError: Ran out of input
+import pickle;;pickle.loads('a') => TypeError: a bytes-like object is required, not 'str'
+import pickle;;pickle.dumps(1,99) => ValueError: pickle protocol must be <= 5
+import zlib;;zlib.decompress(b'a') => error: Error -5 while decompressing data: incomplete or truncated stream
+import zlib;;zlib.compress('a') => TypeError: a bytes-like object is required, not 'str'
+import zlib;;zlib.crc32('a') => TypeError: a bytes-like object is required, not 'str'
+import array;;array.array('z') => ValueError: bad typecode (must be b, B, u, w, h, H, i, I, l, L, q, Q, f or d)
+import array;;array.array('i').pop() => IndexError: pop from empty array
+import array;;array.array('i')[0] => IndexError: array index out of range
+import xml.etree.ElementTree as E;;E.fromstring('a') => ParseError: syntax error: line 1, column 0
+import xml.etree.ElementTree as E;;E.fromstring('<a>') => ParseError: no element found: line 1, column 3
+import calendar;;calendar.monthrange(2020,13) => IllegalMonthError: bad month number 13; must be 1-12
+import zoneinfo;;zoneinfo.ZoneInfo('nosuch') => ZoneInfoNotFoundError: 'No time zone found with key nosuch'
+import secrets;;secrets.choice([]) => IndexError: Cannot choose from an empty sequence
+import secrets;;secrets.token_bytes('a') => TypeError: 'str' object cannot be interpreted as an integer
+import contextlib;;@contextlib.contextmanager;;def g(): return 3;;with g(): pass => TypeError: 'int' object is not an iterator
+import contextlib;;@contextlib.contextmanager;;def g():;;  if 0: yield;;with g(): pass => RuntimeError: generator didn't yield
+import contextlib;;@contextlib.contextmanager;;def g(): yield;yield;;with g(): pass => RuntimeError: generator didn't stop
+import abc;;class A(abc.ABC):;;  @abc.abstractmethod;;  def f(s): pass;;A() => TypeError: Can't instantiate abstract class A without an implementation for abstract method 'f'
+weakref.ref(3) => TypeError: cannot create weak reference to 'int' object
+weakref.WeakKeyDictionary()[3] => TypeError: cannot create weak reference to 'int' object
+types.SimpleNamespace(1) => TypeError: 'int' object is not iterable
+types.SimpleNamespace().x => AttributeError: 'types.SimpleNamespace' object has no attribute 'x'
+types.MethodType(3,4) => TypeError: first argument must be callable
+types.FunctionType(3,{}) => TypeError: function() argument 'code' must be code, not int
+types.ModuleType() => TypeError: module() missing required argument 'name' (pos 1)
+types.ModuleType(3) => TypeError: module() argument 'name' must be str, not int
+typing.List[1,2] => TypeError: Too many arguments for typing.List; actual 2, expected 1
+typing.TypeVar() => TypeError: typevar() missing required argument 'name' (pos 1)
+io.StringIO(3) => TypeError: initial_value must be str or None, not int
+io.StringIO().write(3) => TypeError: string argument expected, got 'int'
+io.BytesIO('a') => TypeError: a bytes-like object is required, not 'str'
+io.BytesIO().write('a') => TypeError: a bytes-like object is required, not 'str'
+io.StringIO().seek(-1) => ValueError: Negative seek position -1
+x=io.StringIO();;x.close();;x.read() => ValueError: I/O operation on closed file
+print(1,sep=3) => TypeError: sep must be None or a string, not int
+print(1,end=3) => TypeError: end must be None or a string, not int
+print(1,file=3) => AttributeError: 'int' object has no attribute 'write'
+class A:;; @property;; def x(s): return 1;;A().x=2 => AttributeError: property 'x' of 'A' object has no setter
+class A:;; @property;; def x(s): return 1;;del A().x => AttributeError: property 'x' of 'A' object has no deleter
+class A:;; __slots__=('a',);;A().b=1 => AttributeError: 'A' object has no attribute 'b' and no __dict__ for setting new attributes
+class A:;; __slots__=('a',);;A().a => AttributeError: 'A' object has no attribute 'a'
+class A:;; def __repr__(s): return 3;;repr(A()) => TypeError: __repr__ returned non-string (type int)
+class A:;; def __str__(s): return 3;;str(A()) => TypeError: __str__ returned non-string (type int)
+class A:;; def __len__(s): return 'a';;len(A()) => TypeError: 'str' object cannot be interpreted as an integer
+class A:;; def __len__(s): return -1;;len(A()) => ValueError: __len__() should return >= 0
+class A:;; def __iter__(s): return 3;;list(A()) => TypeError: iter() returned non-iterator of type 'int'
+class A:;; def __index__(s): return 'a';;[1][A()] => TypeError: __index__ returned non-int (type str)
+class A:;; def __hash__(s): return 'a';;hash(A()) => TypeError: __hash__ method should return an integer
+class A:;; def __eq__(s,o): return 1;;hash(A()) => TypeError: unhashable type: 'A'
+class A:;; def __format__(s,o): return 1;;format(A()) => TypeError: __format__ must return a str, not int
+class A:;; def __int__(s): return 'a';;int(A()) => TypeError: __int__ returned non-int (type str)
+class A:;; def __float__(s): return 'a';;float(A()) => TypeError: A.__float__ returned non-float (type str)
+class A:;; def __bool__(s): return 'a';;bool(A()) => TypeError: __bool__ should return bool, returned str
+class A:;; def __init__(s): return 3;;A() => TypeError: __init__() should return None, not 'int'
+class A:;; def __contains__(s,x): 1/0;;1 in A() => ZeroDivisionError: division by zero
+object().x=1 => AttributeError: 'object' object has no attribute 'x' and no __dict__ for setting new attributes
+int.x=1 => TypeError: cannot set 'x' attribute of immutable type 'int'
+(1).real=2 => AttributeError: attribute 'real' of 'int' objects is not writable
+def g(): yield;;x=g();;x.send(1) => TypeError: can't send non-None value to a just-started generator
+def g(): yield;;x=g();;next(x);;next(x) => StopIteration:
+def g(): next(x);yield;;x=g();;next(x) => ValueError: generator already executing
+def g(): return 1;yield;;x=g();;next(x) => StopIteration: 1
+def g():;; global q;; del q;;g() => NameError: name 'q' is not defined
+(1).x=1 => AttributeError: 'int' object has no attribute 'x' and no __dict__ for setting new attributes
+del (1).real => AttributeError: attribute 'real' of 'int' objects is not writable
+del (1).x => AttributeError: 'int' object has no attribute 'x' and no __dict__ for setting new attributes
+'a'.x=1 => AttributeError: 'str' object has no attribute 'x' and no __dict__ for setting new attributes
+[].append=1 => AttributeError: 'list' object attribute 'append' is read-only
+del [].append => AttributeError: 'list' object attribute 'append' is read-only
+[].x=1 => AttributeError: 'list' object has no attribute 'x' and no __dict__ for setting new attributes
+f.__globals__=1 => AttributeError: readonly attribute
+f.__closure__=1 => AttributeError: readonly attribute
+del f.x => AttributeError: 'function' object has no attribute 'x'
+f.__name__=1 => TypeError: __name__ must be set to a string object
+del f.__name__ => TypeError: __name__ must be set to a string object
+class A: __slots__=('a',);;A().b=1 => AttributeError: 'A' object has no attribute 'b' and no __dict__ for setting new attributes
+class A: __slots__=('a',);;del A().a => AttributeError: a
+class A: __slots__=('a',);;del A().b => AttributeError: 'A' object has no attribute 'b' and no __dict__ for setting new attributes
+class A: __slots__=('a',);;A().a => AttributeError: 'A' object has no attribute 'a'
+len.x=1 => AttributeError: 'builtin_function_or_method' object has no attribute 'x' and no __dict__ for setting new attributes
+len.__name__=1 => AttributeError: attribute '__name__' of 'builtin_function_or_method' objects is not writable
+del C.x => AttributeError: type object 'C' has no attribute 'x'
+C.__dict__=1 => AttributeError: attribute '__dict__' of 'type' objects is not writable
+C.__mro__=1 => AttributeError: attribute '__mro__' of 'type' objects is not writable
+C().__class__=1 => TypeError: __class__ must be set to a class, not 'int' object
+del int.x => TypeError: cannot set 'x' attribute of immutable type 'int'
+None.x=1 => AttributeError: 'NoneType' object has no attribute 'x' and no __dict__ for setting new attributes
+True.x=1 => AttributeError: 'bool' object has no attribute 'x' and no __dict__ for setting new attributes
+(1,).x=1 => AttributeError: 'tuple' object has no attribute 'x' and no __dict__ for setting new attributes
+{}.x=1 => AttributeError: 'dict' object has no attribute 'x' and no __dict__ for setting new attributes
+C.__name__=1 => TypeError: can only assign string to C.__name__, not 'int'
+del math.x => AttributeError: 'module' object has no attribute 'x'
+slice(1).start=1 => AttributeError: readonly attribute
+range(3).start=1 => AttributeError: readonly attribute
+range(3).x=1 => AttributeError: 'range' object has no attribute 'x' and no __dict__ for setting new attributes
+(x for x in [1]).x=1 => AttributeError: 'generator' object has no attribute 'x' and no __dict__ for setting new attributes
+C().f.__self__=1 => AttributeError: 'C' object has no attribute 'f'
+f.__code__.co_name=1 => AttributeError: readonly attribute
+class A:;; def __init__(s): return 1;;A() => TypeError: __init__() should return None, not 'int'
+import io;;f=io.StringIO();;f.close();;f.read() => ValueError: I/O operation on closed file
+import io;;f=io.BytesIO();;f.close();;f.read() => ValueError: I/O operation on closed file.
+'{'.format() => ValueError: Single '{' encountered in format string
+'}'.format() => ValueError: Single '}' encountered in format string
+'{a'.format(a=1) => ValueError: expected '}' before end of string
+'{0'.format(1) => ValueError: expected '}' before end of string
+import collections;;collections.deque()[1] => IndexError: deque index out of range
+import collections;;collections.deque().remove(2) => ValueError: 2 is not in deque
+import collections;;collections.deque().index(2) => ValueError: 2 is not in deque
+import collections;;collections.deque().pop() => IndexError: pop from an empty deque
+import enum;;class E(enum.Enum): x=1;;E.x=2 => AttributeError: cannot reassign member 'x'
+import functools;;functools.partial() => TypeError: type 'partial' takes at least one argument
+import functools;;functools.lru_cache('a') => TypeError: Expected first argument to be an integer, a callable, or None
+import functools;;functools.reduce(f,3) => TypeError: reduce() arg 2 must support iteration
+import functools;;functools.reduce(f,[]) => TypeError: reduce() of empty iterable with no initial value
+import textwrap;;textwrap.dedent() => TypeError: dedent() missing 1 required positional argument: 'text'
+(1).to_bytes(1,3) => TypeError: to_bytes() argument 'byteorder' must be str, not int
+int.from_bytes(b'a',3) => TypeError: from_bytes() argument 'byteorder' must be str, not int
+memoryview() => TypeError: memoryview() missing required argument 'object' (pos 1)
+import time;;time.sleep() => TypeError: time.sleep() takes exactly one argument (0 given)
+import time;;time.sleep(1,2) => TypeError: time.sleep() takes exactly one argument (2 given)
+import time;;time.time(1) => TypeError: time.time() takes no arguments (1 given)
+import time;;time.gmtime('a') => TypeError: 'str' object cannot be interpreted as an integer
+open() => TypeError: open() missing required argument 'file' (pos 1)
+[].sort(1) => TypeError: sort() takes no positional arguments
+sorted() => TypeError: sorted expected 1 argument, got 0
+dict(1,2) => TypeError: dict expected at most 1 argument, got 2
+reversed() => TypeError: reversed expected 1 argument, got 0
+round() => TypeError: round() missing required argument 'number' (pos 1)
+pow() => TypeError: pow() missing required argument 'base' (pos 1)
+pow(1) => TypeError: pow() missing required argument 'exp' (pos 2)
+eval() => TypeError: eval() takes at least 1 positional argument (0 given)
+exec() => TypeError: exec() takes at least 1 positional argument (0 given)
+float.fromhex() => TypeError: float.fromhex() takes exactly one argument (0 given)
+from decimal import *;;Decimal(3).quantize('a') => TypeError: conversion from str to Decimal is not supported
+from decimal import *;;Decimal(1,2,3) => TypeError: function takes at most 2 arguments (3 given)
+from decimal import *;;Decimal([1]) => ValueError: argument must be a sequence of length 3
+from decimal import *;;Decimal((2,(1,),1)) => ValueError: sign must be an integer with the value 0 or 1
+from decimal import *;;Decimal((1,1,1)) => ValueError: coefficient must be a tuple of digits
+from decimal import *;;Decimal((1,(1,'a'),1)) => ValueError: coefficient must be a tuple of digits
+from decimal import *;;Decimal((1,(1,),'a')) => ValueError: string argument in the third position must be 'F', 'n' or 'N'
+from decimal import *;;Decimal({}) => TypeError: conversion from dict to Decimal is not supported
+from decimal import *;;Decimal('a') => InvalidOperation: [<class 'decimal.ConversionSyntax'>]
+from decimal import *;;Decimal(3).compare('a') => TypeError: conversion from str to Decimal is not supported
+from decimal import *;;Decimal(3).compare(1.5) => TypeError: conversion from float to Decimal is not supported
+from decimal import *;;Decimal(3).fma('a',1) => TypeError: conversion from str to Decimal is not supported
+from decimal import *;;Decimal.from_float('a') => TypeError: argument must be int or float
+from decimal import *;;Decimal.from_float() => TypeError: Decimal.from_float() takes exactly one argument (0 given)
+from decimal import *;;Decimal(3).scaleb('a') => TypeError: conversion from str to Decimal is not supported
+from decimal import *;;Decimal(3).__round__('a') => TypeError: optional arg must be an integer
+from decimal import *;;round(Decimal(3),'a') => TypeError: optional arg must be an integer
+from decimal import *;;Decimal(3).__format__(3) => TypeError: format arg must be str
+from decimal import *;;format(Decimal(3),'z q') => ValueError: invalid format string
+from decimal import *;;setcontext(1) => TypeError: argument must be a context
+from decimal import *;;localcontext(1) => TypeError: optional argument must be a context
+from decimal import *;;Context(prec=0) => ValueError: valid range for prec is [1, MAX_PREC]
+from decimal import *;;Context(prec='a') => TypeError: an integer is required
+from decimal import *;;Context(rounding='a') => TypeError: valid values for rounding are:
+  [ROUND_CEILING, ROUND_FLOOR, ROUND_UP, ROUND_DOWN,
+   ROUND_HALF_UP, ROUND_HALF_DOWN, ROUND_HALF_EVEN,
+   ROUND_05UP]
+from decimal import *;;Context(rounding=3) => TypeError: valid values for rounding are:
+  [ROUND_CEILING, ROUND_FLOOR, ROUND_UP, ROUND_DOWN,
+   ROUND_HALF_UP, ROUND_HALF_DOWN, ROUND_HALF_EVEN,
+   ROUND_05UP]
+from decimal import *;;Context(Emin=1) => ValueError: valid range for Emin is [MIN_EMIN, 0]
+from decimal import *;;Context(Emax=-1) => ValueError: valid range for Emax is [0, MAX_EMAX]
+from decimal import *;;Context(capitals=3) => ValueError: valid values for capitals are 0 or 1
+from decimal import *;;Context(clamp=3) => ValueError: valid values for clamp are 0 or 1
+from decimal import *;;getcontext().prec=0 => ValueError: valid range for prec is [1, MAX_PREC]
+from decimal import *;;getcontext().prec='a' => TypeError: an integer is required
+from decimal import *;;getcontext().rounding='a' => TypeError: valid values for rounding are:
+  [ROUND_CEILING, ROUND_FLOOR, ROUND_UP, ROUND_DOWN,
+   ROUND_HALF_UP, ROUND_HALF_DOWN, ROUND_HALF_EVEN,
+   ROUND_05UP]
+from decimal import *;;getcontext().add(1,'a') => TypeError: conversion from str to Decimal is not supported
+from decimal import *;;getcontext().sqrt() => TypeError: Context.sqrt() takes exactly one argument (0 given)
+from decimal import *;;getcontext().create_decimal([]) => ValueError: argument must be a sequence of length 3
+from decimal import *;;Decimal('nan').__int__() => ValueError: cannot convert NaN to integer
+from decimal import *;;int(Decimal('inf')) => OverflowError: cannot convert Infinity to integer
+from decimal import *;;Decimal(3)<'a' => TypeError: '<' not supported between instances of 'decimal.Decimal' and 'str'
+from decimal import *;;Decimal(3)**'a' => TypeError: unsupported operand type(s) for ** or pow(): 'decimal.Decimal' and 'str'
+from decimal import *;;Decimal(1)//0 => DivisionByZero: [<class 'decimal.DivisionByZero'>]
+from decimal import *;;Decimal(0)/0 => InvalidOperation: [<class 'decimal.DivisionUndefined'>]
+from decimal import *;;Decimal(-1).sqrt() => InvalidOperation: [<class 'decimal.InvalidOperation'>]
+from decimal import *;;Decimal(3).quantize(Decimal('1e-50')) => InvalidOperation: [<class 'decimal.InvalidOperation'>]
+from decimal import *;;Decimal(3).to_integral_value('a') => TypeError: valid values for rounding are:
+  [ROUND_CEILING, ROUND_FLOOR, ROUND_UP, ROUND_DOWN,
+   ROUND_HALF_UP, ROUND_HALF_DOWN, ROUND_HALF_EVEN,
+   ROUND_05UP]
+from decimal import *;;Decimal(3).logical_and('a') => TypeError: conversion from str to Decimal is not supported

@@ -92,3 +92,34 @@ test "$out" = '6:1
 matched=1
 3 2'
 echo 'ok awk slash-equals in assignments and regexp literals'
+
+# A regular expression (or an expression of the program) too long or nested too deep for the stack is a fatal error of
+# that awk alone: the shell that called it in its own process goes on. One that is only slow to build can be stopped.
+cat >deep.sh <<'SH'
+awk 'BEGIN {
+    n = 300000
+    s = sprintf("%" n "s", "")
+    gsub(/ /, "a", s); print "x" ~ s
+}' 2>err; echo "$? $(grep -c 'too long or nested too deep' err)"
+awk 'BEGIN {
+    n = 300000
+    s = sprintf("%" n "s", ""); t = s
+    gsub(/ /, "(", s); gsub(/ /, ")", t); print "x" ~ (s "x" t)
+}' 2>err; echo "$? $(grep -c 'too long or nested too deep' err)"
+awk 'BEGIN {
+    n = 300000
+    s = sprintf("%" n "s", "")
+    gsub(/ /, "1 ", s); printf "BEGIN { x = %s1; print length(x) }\n", s >"cat.awk"
+}'
+awk -f cat.awk 2>err; echo "$? $(grep -c 'too long or nested too deep' err)"
+echo alive
+SH
+"$dsh" --dialect sh deep.sh >out 2>/dev/null
+test "$(cat out)" = '2 1
+2 1
+2 1
+alive'
+rc=0
+"$dsh" --dialect sh -c 'timeout 1 awk "BEGIN { s = sprintf(\"%90000s\", \"\"); gsub(/ /, \"a?\", s); print \"x\" ~ s }"' >out 2>err || rc=$?
+test "$rc" = 124 && test ! -s out
+echo 'ok awk too deep for the stack'

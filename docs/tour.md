@@ -412,8 +412,8 @@ pattern. Use `.status() == 0` to get a Boolean for every normal exit. Both metho
 
 The utilities inside `run { }` are dialectsh's own POSIX versions (from toybox), but `PATH` order decides: another
 program of that name that comes first on `PATH` runs instead ([command lookup](architecture.md#command-lookup)),
-and a full path always names that file. They are close to GNU's but differ in places. For example, `df -P` counts 512-byte blocks, `ps aux` is `ps -ef` and
-bundled `sort` compares text in byte order, as bundled `join` expects. In a UTF-8 locale, `sort -t│ -k2,2n`
+and a full path always names that file. They are close to GNU's but differ in places. For example, `ls -lh` rounds sizes down where GNU rounds up, `ps aux` is refused
+(write `ps -ef`) and bundled `sort` compares text in byte order, as bundled `join` expects. In a UTF-8 locale, `sort -t│ -k2,2n`
 uses the whole `│` character to separate fields. In the C locale, `ls -l` shows an old date as `Sep  9  2001`.
 Use `ls -l --time-style=iso` to show it as `2001-09-09`. A script's arguments are `args` (`args[0]` is the first
 one after the script name), and `env.NAME` is the environment.

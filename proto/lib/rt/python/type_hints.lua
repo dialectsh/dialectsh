@@ -84,7 +84,7 @@ return function(P,G,H,qualifiers)
   return P.native(function(a,k)
     local opts=H.bind(a,k,{"obj","globalns","localns","include_extras"})
     local obj,out=opts.obj,P.dict()
-    if obj==nil then P.fail("TypeError") end
+    if obj==nil then P.missing_arguments(opts,{"obj"},1) end
     if P.truth(H.get(obj,"__no_type_check__")) then return out end
     local extras=P.truth(H.optional(opts.include_extras,false))
     local function collect(owner,hints)

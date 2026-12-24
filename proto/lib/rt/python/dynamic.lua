@@ -182,10 +182,10 @@ function M.install(P)
     end
     if P.is_memoryview(text) then text = P.view_bytes(text, "TypeError") end
     if P.byte_kind(kind(text)) then text = text.raw end
-    if type(text) ~= "string" then fail("TypeError", "expected source text or bytes") end
+    if type(text) ~= "string" then fail("TypeError", mode .. "() arg 1 must be a string, bytes or code object") end
     if text:find("\0", 1, true) then fail("SyntaxError", "source code string cannot contain null bytes") end
     if strip then text = text:gsub("^[ \t]+", "") end
-    if mode ~= "eval" and mode ~= "exec" and mode ~= "single" then fail("ValueError", "invalid compile mode") end
+    if mode ~= "eval" and mode ~= "exec" and mode ~= "single" then fail("ValueError", "compile() mode must be 'exec', 'eval' or 'single'") end
     if inherited == nil then inherited = P.current_context().future_flags end
     local frontend = R.frontend("python")
     local ok, code, flags
@@ -242,7 +242,7 @@ function M.install(P)
 
   local fill_keywords = P.fill_keywords
   local function bind(args, kw, names, max_positional)
-    if #args > max_positional then fail("TypeError") end
+    if #args > max_positional then P.too_many(#args + #kw, 0, max_positional) end
     local values = table.move(args, 1, #args, 1, {})
     fill_keywords(values, kw, function(name) return names[name] end)
     return values
@@ -260,10 +260,15 @@ function M.install(P)
 
   B.compile = P.native(function(args, kw)
     local values = bind(args, kw, {source=1, filename=2, mode=3, flags=4, dont_inherit=5, optimize=6}, 6)
-    if values[1] == nil or values[2] == nil or values[3] == nil then fail("TypeError") end
+    if values[1] == nil or values[2] == nil or values[3] == nil then
+      P.missing_arguments(values, {"source", "filename", "mode"}, 3)
+    end
     local filename, mode = P.payload(values[2]), P.payload(values[3])
     if kind(filename) == "bytes" then filename = filename.raw end
-    if type(filename) ~= "string" or type(mode) ~= "string" then fail("TypeError") end
+    if type(filename) ~= "string" or type(mode) ~= "string" then
+      fail("TypeError",
+        type(filename) ~= "string" and "expected str, bytes or os.PathLike object, not " .. P.type_name(values[2]) or P.must_be("compile() argument 'mode'", "str", values[3]))
+    end
     if filename:find("\0", 1, true) then fail("ValueError", "source code string cannot contain null bytes") end
     local flags = values[4] ~= nil and compiler_int(values[4]) or 0
     if flags & ~ACCEPTED_COMPILE_FLAGS ~= 0 then fail("ValueError", "unsupported compiler flags") end
@@ -278,7 +283,7 @@ function M.install(P)
 
   local function execute(mode)
     return P.native(function(args, kw)
-      if #args == 0 then fail("TypeError") end
+      if #args == 0 then fail("TypeError", mode .. "() takes at least 1 positional argument (0 given)") end
       local values = bind(args, kw, {globals=2, locals=3, closure=mode == "exec" and 4 or nil}, 3)
       local unit, globals, locals = values[1], values[2], values[3]
       local caller = globals == nil or globals == N

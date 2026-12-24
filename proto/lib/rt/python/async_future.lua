@@ -77,7 +77,7 @@ return function(P, G, A)
   end)
   G.isfuture = P.native(function(a)
     local obj = a[1]
-    if obj == nil then P.fail("TypeError") end
+    if obj == nil then P.bad_call(a,nil,1,1) end
     local cls = P.typeof(obj)
     local ok, flag = pcall(P.attr, cls, "_asyncio_future_blocking")
     if not ok then return false end

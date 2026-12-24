@@ -164,7 +164,7 @@ The frontend pages list what is refused and what is known to differ. Some differ
 Where dialectsh matches the reference, surprising behaviour is not a bug. A difference that is not listed is a bug,
 and so is any silently wrong result, listed or not: the known issues are bugs not yet fixed.
 
-See [awk script compatibility](awk.md) for the built-in applet and its remaining GNU awk differences.
+The [awk page](awk.md) lists what the bundled awk has of GNU awk and where it differs.
 
 ### Reading tar archives
 

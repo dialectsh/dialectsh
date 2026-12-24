@@ -384,14 +384,9 @@ local lastno
 local function sq()
   if SQ then return SQ end
   SQ = require("dsql")
-  SQ.hook(function(path, mode, ask)
-    if ask then local _, e = R.askopen(R.cur, path, mode == "r" and "<" or "<>") if e == true then return nil, path .. ": denied by policy" end return true end
-    local fd, e, no = R.open(R.cur, path, mode, mode == "r" and "<" or "<>")
-    if e == true then return nil, path .. ": denied by policy" end
-    if not fd then lastno = no return nil, path .. ": " .. tostring(e) end
+  SQ.hook(R.need("sqlitefile").hook(function(path, fd, mode)
     if mode == "r" then N.inputfile(R.cur, path, require("dfs").fstat(fd)) end
-    return fd
-  end)
+  end, function(errno) lastno = errno end))
   return SQ
 end
 local MAXSTR = 1 << 26

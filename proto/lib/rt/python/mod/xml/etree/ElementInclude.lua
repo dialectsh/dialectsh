@@ -44,10 +44,12 @@ function M.init(P,G)
     end
     local loader=o.loader
     if loader==nil or loader==N then loader=G.default_loader end
-    if not call(B.callable,loader) then P.fail("TypeError") end
+    if not call(B.callable,loader) then
+      P.fail("TypeError", "'"..P.type_name(loader).."' object is not callable")
+    end
     local active={}
     local function expand(root,base,remaining,depth)
-      if depth>P.recursion_limit then P.fail("RecursionError") end
+      if depth>P.recursion_limit then P.fail("RecursionError", "maximum recursion depth exceeded") end
       local i=0
       while i<P.length(root) do
         local child=P.get(root,i)

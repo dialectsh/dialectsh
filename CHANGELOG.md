@@ -3,11 +3,256 @@
 ## Versions and tags
 
 Releases are tagged `vMAJOR.MINOR.PATCH`; the first one is `v0.1.0`. `dialectsh --version` prints the whole version
-(`dialectsh 0.1.3`; 0.1.0 itself printed the short form, `dialectsh 0.1`).
+(`dialectsh 0.1.4`; 0.1.0 itself printed the short form, `dialectsh 0.1`).
 
 Before 1.0 there is no compatibility promise between minor versions: 0.2 will change names, interfaces and the
 script language. In this repository 0.2 will land as a new commit on top of 0.1. History is never rewritten and
 never force-pushed, so the `v0.1.0` tag and every commit under it stay as they are, and existing clones can pull.
+
+## 0.1.4 - 2026-12-24
+
+Fixes from two reviews of the published 0.1.3, one from outside and one of our own. The ones that matter most:
+
+- **Security:** with no memory left, a program could start without the policy or the `--untrusted` flag of its session,
+  and `nohup bash` and similar commands started the host's bash, which knows neither. The policy is no security
+  boundary, but it must not disappear.
+- **Lost files:** `tar --remove-files`, `tar -r`, `tar -u`, `cp --parents`, `cp --attributes-only` and `patch` could
+  delete, overwrite or empty files they should have kept.
+- **SQLite and Python:** a failing collation could change the wrong rows.
+- **Containers that refuse `unshare`**, as Docker's do by default: lost results, `nohup` without effect, half written
+  targets after an interrupted `make -j`.
+
+All changes:
+
+- **Security: `bash` behind `nohup`, `nice`, `stdbuf` and others.** In `dialectsh-bash` and `dialectsh-zsh`,
+  `nohup bash`, `nice bash`, `stdbuf bash`, `time`, `watch -x` and `tar -I` could start the host's bash, where
+  `env bash` started dialectsh's. What a policy or `--untrusted` refuses then happened. The bundled utilities now
+  start dialectsh's bash there. Under `--untrusted`, `stdbuf` runs the bundled utilities, no longer the host's, and a
+  call that the bundled utility does not support is refused, as under a policy, when the host's program could start a
+  command: `env -a`, `time -v`, `rg --pre`, `awk -n`, `man -H`, `httpd -f`. Others (`find -fprint`, `tar --posix`,
+  `rg --json`) are handed over as before, with `PATH` set to the system's directories and only variables that are known to
+  be harmless: a `gzip` that a script put on its `PATH` could run behind `tar --posix -z`. A compressor in
+  `/usr/local/bin` is not found by such a call.
+- **Security: the mode of Python's `os.open`.** A policy was told `"<>"` for every `os.open`, so a rule on reads did not
+  see one. It is now told what the flags say: `"<"`, `">"`, `">>"` or `"<>"`.
+- **Security: emptying a file opened for appending.** `dd oflag=append`, `sed`'s `w` and Python's `truncate()` on a file
+  opened with `"a"` told a policy `">>"`, or nothing, although they empty or cut the file. They tell `">"` now.
+- **Python's TCP connections are refused under a policy**, like its other sockets, with `PermissionError`. That includes
+  `http.client` and `urllib` for `http:` URLs. No hook could see them before.
+- **`nohup` protects its command everywhere.** `nohup cmd </dev/null >log 2>&1` in a script, and `nohup` in a pipeline or
+  a subshell, were ended with the shell when the terminal closed. `kill $!` after `nohup server &` now ends the server.
+  A hangup that ends dialectsh script, make, just, ninja, task or Python leaves a command that ignores SIGHUP running,
+  unless a script's own clean-up ends it (`j.kill()`, a time limit in `onExit` or `finally`).
+- `dialectsh-zsh -x`: a traced command in a subshell, a pipeline, a job or a command substitution ended with an
+  internal error (`attempt to call a nil value`).
+- Where `unshare` is refused (some containers), `nohup`, and `env`, `xargs` and others after `ulimit`, ran a
+  simpler version of the utility: `nohup` did not protect its command from the hangup and could lose its output,
+  `env -S` was unknown. It is the same utility everywhere now.
+- **`R.limits.memory` holds for every process of a session but the first one's main script**: also for a shell or a Lua
+  utility behind `nohup`, in a job or as the last command of `bash -c`, which had no limit.
+- `nohup` on a terminal is dialectsh's own: output goes to `nohup.out`, with GNU's messages and statuses. It takes `--`
+  too.
+- `awk` with a `TZ` other than the shell's is the bundled one, with the right time. The host's ran, or none.
+- The bundled `awk`, `cut`, `uniq`, `sed` and other C utilities follow `stdbuf -o` and `stdbuf -e`, also when a shell
+  that `stdbuf` runs starts them.
+- `stdbuf -o` and `-e` with a size below 8 bytes work in a build with musl too; they were ignored.
+- In `dialectsh-bash` and `dialectsh-zsh`, `nohup` and `nice` find a command as the shell itself does: a bundled utility
+  without a file on `PATH` is "No such file or directory" there, as it was "command not found" without them.
+- `toybox env` no longer prints an internal entry of dialectsh.
+- Documented: the moment in which a `#!` script of an outside interpreter can be exchanged after the policy was asked,
+  and `R.strictinterp`, which closes it; and where the command `bash` is the host's.
+- **`tar --remove-files`** no longer deletes files whose archive could not be written: with a compressor (`-z`, `-j`,
+  `-J`, `--zstd`, `-I`) that failed, on a full disk for example, they were gone. Files and directories are now removed
+  only when the whole archive is written, is on the disk and the compressor has succeeded, and a file that changed
+  meanwhile stays. `tar --remove-files -C DIR .` removes DIR too.
+- `tar` reports a full disk also when only the end of the archive does not fit. A compressor that fails gives status 2,
+  not 141. `tar -cf a.tar .` with the archive in that directory is a warning, status 0. A file that becomes shorter
+  while it is read, and files of `/sys`, are padded with zeros and reported; they ended `tar`. A file that changes
+  while it is read is reported, status 1. All as GNU tar.
+- **`tar -r` and `-u`** refuse every file that is not empty and not an archive, or an archive that is cut short; a
+  compressed archive shorter than 512 bytes was overwritten. `tar -S` with `--format` `pax` or `posix` stores a file
+  whole and with `ustar` or `v7` is refused: it wrote members that GNU tar reads wrongly.
+- **`tar -r` and `-u`** no longer write over members of a good archive, with status 0 and with `--remove-files` the loss
+  of the added file: it happened with archives in the `v7` format, with sparse files of more than four parts (`-S`) and
+  with members of 8 GB and more whose size is in a PAX header. `-u` knows the members of `v7` archives, long names and
+  the fractions of a second of PAX archives, and stores a second name of a file whole when it passes over the first.
+  Reading takes the same sizes as GNU tar. A PAX header filled up with zeros is good, and the old Solaris type `X` is
+  one too: a size in it was ignored.
+- **`tar`** extracts and lists links, FIFOs and devices of `v7` archives as what they are; a symbolic link became a
+  hard link, so that writing to it changed the original. It does not store FIFOs and devices with `--format=v7`, as GNU
+  tar: status 2.
+- `tar --format=posix` stores the fraction of a second of the modification time, so `-u` sees a change within the same
+  second. Times before 1970 are stored as GNU tar reads them, and archives of GNU tar with such times can be read.
+- `tar -v` and `-t` report names they cannot write (`tar -cvf a.tar DIR >/dev/full`), status 2, as GNU tar; the archive
+  or the extraction is completed. `tar -xv` stopped in the middle.
+- **`cp --parents a/b DIR`** no longer overwrites a file `DIR/a`; it is an error. The directories it makes get the
+  mode of the originals: a private one (0700) was copied as 0755. With `-p` they get the owner and the times too, and a
+  directory that was there stays as it is when one below it cannot be made.
+- `cp` does not replace a symbolic link that leads to a directory by a file, also with `-d`, `-a` and `-f`; it is an
+  error, as with GNU cp.
+- **`cp --attributes-only`** keeps the content of a file that is already there; it emptied it. Without
+  `-f` it replaces nothing by a symbolic link, a FIFO or a hard link either.
+- `cp` and `install` copy files of `/sys` as they are, not filled up with NUL bytes to 4096. `cp -d` keeps hard links.
+  `cp --no-preserve=links` and the like no longer make a copy readable for others when the original is not. Several
+  `--preserve` and `--no-preserve` options add up, in their order.
+- `cp` without `-p` no longer copies the set-user-ID, set-group-ID and sticky bits of a file, and `cp -p` and `mv` drop
+  the first two when the copy cannot be given to the owner of the original.
+- `uniq INPUT OUTPUT` reports a failed write, status 1, and leaves OUTPUT alone when an option is wrong. `cpio -o`
+  reports it when only the end of the archive does not fit.
+- `awk`, `bzip2`, `cp`, `cpio`, `dd`, `iconv -o`, `mv`, `sed`, `shuf -o`, `sort -o`, `tar` (also with a compressor),
+  `tee`, `truncate`, `uniq`, `uudecode` and `zip` report an output file whose close fails (network file systems tell a
+  full disk only then).
+- `truncate -c` reports a file it cannot open; only a missing one is passed over. `truncate -s N -` means a file named
+  `-`, and a FIFO that nobody reads is an error, not waited for. `mkdir -p` on a symbolic link that leads nowhere is an
+  error. `shred -u` keeps a file it could not overwrite.
+- **Security: a launch without memory is refused.** When the system had no memory left at the moment a program was
+  started, one failed allocation could start it without the session's policy or `--untrusted` flag, or crash the
+  session: a command that the policy denies then ran inside a nested dialectsh. Found by an outside review of 0.1.3;
+  every version since 0.1.0 has it. Now such a launch fails with `Cannot allocate memory`. In the same way a policy does
+  not load when there is no memory for its own start-only names (`R.env.startonly`), and a pipe or a saved descriptor
+  fails instead of crashing the session. The new test `proto/t/failalloc.sh` fails each of these allocations in turn.
+- **`split -l`** no longer cuts a line in two where a read of its input ends inside it.
+- **`patch`** applies a hunk at the matching place nearest to the expected line, before or after it, as GNU patch does; it
+  took the first place in some files with repeated blocks. A line added after a last line without a newline is no longer
+  joined to it. Input without a patch is refused with status 2, and a damaged hunk is told with its line. The options
+  (`-b`, `-o`, `-r`, `-N` and the others) hold for quoted file names too, and git's copies and renames use the files as
+  they were before the patch. `-z` counts together with `-B`, `-Y` and `-V numbered`. The whole patch is read before the
+  first file changes. A patch with CR LF line ends and a message with a line like `10a` before the patch are read as by
+  GNU patch, `-r FILE` keeps the rejects of every file, new files follow the umask, and git's symbolic links are made as
+  links. A hunk that belongs to no patch is told and gives status 1. Without `-p` a rename uses the last part of its
+  names, like other patches. Names in a patch never lead out of the directory, also when a file is named. A time of 1970
+  in a header means a missing file only when the hunk says that this side is empty; context diffs without context
+  (`diff -C0`) are read, and `--binary` reads normal diffs with CR LF.
+- **Lost output is an error in every utility.** `sum`, `split`, `column`, `csplit` and others returned 0 when their
+  standard output could not be written (a full disk). Now every utility written in Lua says `NAME: write error: REASON`
+  and fails, also for `--help` and `--version`.
+- **An interrupted `dialectsh-make`** (INT, TERM, HUP or QUIT) deletes the targets that its running recipes had begun to
+  write, as GNU make does; the next run took them for finished. `.PRECIOUS` and phony targets and files not changed yet
+  stay. A target also goes when a signal ends a line of its recipe. An interrupted `dialectsh-ninja` deletes its
+  unfinished outputs too and ends with status 130. Ctrl-C ends a parallel make and ninja also when a command ignores it.
+  Commands that ignore TERM are killed together after two seconds, also those of a dialectsh script that ends; it took
+  two seconds for each.
+- `dialectsh-make -t` fails when a touch fails, and what depends on that target is not touched. It sets the time of an
+  archive member in the archive, keeps the intermediate files it touched, and leaves the target of a recipe with only `+`
+  or `$(MAKE)` lines to that recipe. A `+` that comes from a variable does not make a line run under `-t`.
+- `dialectsh-make` and `dialectsh-ninja` go on when a line of theirs cannot be printed, and fail at the end. A lost line
+  could stop `dialectsh-ninja` with status 0.
+- `nohup dialectsh-make`, and any script or frontend started with HUP, TERM or QUIT ignored, is no longer ended by that
+  signal. `dialectsh-ninja` and `dialectsh-just` still are, as ninja and just are; just also by QUIT.
+- **The result of a parallel worker or a pipeline stage is whole, or it is an error.** Where a container refuses
+  `unshare` (Docker's default does), these run as processes. Under a file size limit (`ulimit -f`) such a process could
+  pass on only a part of its result: `par-each` in `dialectsh-nu` then gave fewer rows, with status 0 and no message. Now
+  a soft limit does not cut the result, and past a hard limit the process says so and ends with 125, and the command
+  that waits for it fails. A result that is damaged or missing is refused in the same way.
+  A script that redirects the number such a file has under a low `ulimit -n` no longer sees or loses it; when no other
+  number is free the redirection fails with "Too many open files".
+- **Where a container refuses `unshare`**, more now goes as it does elsewhere:
+  - `dialectsh-make -j` and `dialectsh-ninja` name the signal that ended a line and delete its target. They told
+    "Error 143" and left the half written file, and shells of a line that was ended went on and could write the target
+    again. `kill()` of a job in dialectsh script ends the shells it started too.
+    A line that ignores the signal is killed after two seconds with all its shells run in the foreground; what they put
+    in the background stays. A build that is writing a long text when the signal comes ends at once.
+  - The shell of a line, of a `run { }` stage or of a command `sh ...` has its process's number as `$$`, which other
+    programs can use (a lock file, `/bin/kill`), and its children have the same one as `$PPID`.
+  - `tar` reads `lzop` archives and unusual or damaged headers as elsewhere, and a failure gives status 2, not 1.
+  - `toybox nohup CMD` on a terminal writes to `nohup.out`; CMD had no output at all.
+  - A stage of `run { }` that found no memory for its start is an error with `why` `launch` and status 125.
+- **Programs keep the file size limit the shell was given.** When the soft limit was below the hard one, a program
+  started while the shell handed its state to a background job could run without the soft limit. dialectsh no longer
+  changes the limit of its own process; a small child writes the shell's large internal files.
+- A longer script under a small file size limit (`ulimit -f`) no longer ends with SIGXFSZ after its last command: its
+  compiled form is not kept when it is larger than the limit.
+- No memory for a utility's output stream is an error, `wc: not enough memory`. The output could vanish, with status 0.
+- With no memory left at the moment a utility opens a file under a policy, the open is refused. The whole session could
+  abort. The same holds for other places that called the Lua runtime without a guard, at start and at the end of a job.
+- A job or subshell that runs as a process and cannot read the state it was given says why; it ended with 125 and no
+  message. When there is no memory to pass that state on, the message says so, not that a value "cannot cross".
+- `bzcat`, `bunzip2` and `tar -j` reject a crafted bzip2 file with "bad data" that crashed them before (a read outside a
+  table; the utility died, the shell went on). Found by a review of the published 0.1.3.
+- **Brace expansion in `dialectsh-bash` and `dialectsh-zsh`.** All `{1..N}` and `{a,b}` of a script shared 100,000
+  words; the loops and commands after that were skipped, and the script could still end with status 0. That limit is
+  gone: large ranges and lists are expanded when the command runs, as in bash, and `for i in {1..N}` takes the numbers
+  one by one, without a list in memory. A word that makes more than 100,000,000 words stops the script with an error,
+  before its first command where that can be seen. In zsh, `{1..$n}` with more than 100,000 numbers was left as text; it
+  is expanded now.
+- `build.sh` in a directory where another version was built before no longer links that version's leftover objects (the
+  link failed when a file had gone).
+- `install.sh` refuses a development build, which cannot run when copied, and takes a relative `BINARY` or `DESTDIR` from
+  the directory you are in, not from its own.
+- Documentation: `command -v` of a missing name gives status 127 in `dialectsh-sh`, `df -P` counts 1024-byte blocks, and
+  `ps aux` is refused in dialectsh script. The page about the bundled awk is there now, and no page sends you to a file
+  that is not in this repository without saying where it is.
+- The tests need no particular processor: `t/check.sh` failed in a container that may not use number 0.
+- **`dialectsh-python` (experimental): exceptions have CPython's texts.** About a thousand places raised one without any
+  message (`TypeError: ` for `len()`, `None[0]` or `"%d" % "x"`); now `TypeError: len() takes exactly one argument (0
+  given)` and so on. Where CPython has no counterpart the text is ours. `f(*3)`, a wrong attribute, a wrong file mode
+  and a closed file are worded as in CPython too.
+- `OSError(number, text)` makes the subclass that belongs to the number, so `except ConnectionRefusedError` catches a
+  refused `socket` connection.
+- `strftime` of `time` and `datetime` knows glibc's flags (`%-d`, `%_H`, `%^a`, `%#Z`, `%05j`), field widths, and `%s`,
+  `%k`, `%l` and `%P`; a directive that nobody knows is printed as it is written.
+- `random.gammavariate`, `betavariate`, `binomialvariate` and `vonmisesvariate` give CPython's numbers after a seed.
+- `dialectsh-python -m sqlite3`, `-m calendar` and `-m uuid` work. `-m` with another module of the standard library that
+  has a command line in CPython says that it is not supported; [Python](docs/frontends/python.md) lists those that run.
+- `dialectsh-python --help` describes Python, no longer the shell; the help of every other frontend name is tested.
+- **`awk`: a regular expression or an expression too long for the stack** (hundreds of thousands of characters or
+  levels) is a fatal error of that awk, `regular expression too long or nested too deep`. It crashed the whole session, the
+  shell included. `bc` and `expr` report `nested too deep` in the same way. A regular expression that takes long to
+  build can be interrupted, also by `timeout`.
+- **`awk`: overflow, underflow and arguments outside a function's domain** give the values gawk and mawk give: `exp(1000)`
+  is `+inf`, `exp(-1000)` is 0, `log(-1)` is `-nan`. They all gave 1. The warning stays, except for underflow, which has
+  none. `x^y` is right for whole exponents of any size, `%` for operands beyond 2^63, and `1e500` in the input is
+  infinity (it counted as text, with the value 0).
+- **`dialectsh-bash`: the shell's own variables in the environment.** `RANDOM`, `SECONDS`, `BASH_VERSINFO`, `LINENO` and
+  the others behave as in bash 5.3: `RANDOM` stays random, `SECONDS` counts on from the inherited number,
+  `BASH_VERSINFO` is the shell's, and a script does not see an inherited `PS1` or `PS2`. No such value is evaluated as an
+  expression any more; a command in it could be run by `$((RANDOM % 10))`.
+- **`dialectsh-zsh`**, likewise: `RANDOM` in the environment is a seed, `SECONDS` a start, `UID`, `GID`, `path` and
+  `status` are the shell's own, and whole-number variables such as `COLUMNS` take the leading number, as in zsh 5.9.
+- **`dialectsh-jq`** deletes many keys or paths in one `del` or `delpaths`, and collects many with `pick` or `setpath` in a
+  `reduce`, in time that grows with their number, no longer with its square: 40,000 keys took 13 seconds, now under one.
+- `dialectsh-jq`: `isnan`, `isinfinite` and `isnormal` are false for what is not a number, and `normals` skips it, as in
+  jq 1.8. They ended with an error.
+- **Python (experimental)**
+  - `pickle` refuses a memo number (PUT, GET) that is not a decimal number; it took the bytes after it as the number.
+    The other text operands of protocol 0 are read as CPython reads them: `I010` is 8, a byte that is no digit is a
+    `ValueError`, a truncated or too large `\u` escape a `UnicodeDecodeError`.
+  - `ast.literal_eval` reads its text with the real parser: lists, tuples, dictionaries, sets, strings, bytes and
+    complex numbers work, and `007` or a number of 5,000 digits is a `SyntaxError`, no longer a float.
+  - A fault inside one of our native functions raises `SystemError: internal error: ...`, which `except Exception`
+    catches, `finally` and `atexit` see, and a test runner reports. It ended the script with a Lua message that no
+    `except` could catch. Limits, refusals of a policy and signals still cannot be caught where they could not before.
+  - `s[i]`, slices, `len(s)`, and `s.find(x, i)`, `s.startswith(x, i)`, `pattern.match(s, i)` and
+    `JSONDecoder.raw_decode(s, i)` in a loop take the same time in a long text as in a short one. Each step walked
+    or copied the whole text, so a loop over 64,000 characters took seconds. So does a loop that uses
+    two long texts with the same content in turn.
+- **SQLite** (`sql { }`, Python's `sqlite3`, Nu)
+  - `VACUUM` works, with about as much memory as the database is large. `ATTACH` and `VACUUM INTO` a file are still
+    refused, because they open files on their own.
+  - A database in WAL mode can be opened, when no other program or connection has it open: dialectsh takes it for itself
+    until the connection closes. Otherwise the message is `database is locked`, with the reason. It was
+    `unable to open database file` for every such database. Opening one read-only is still refused, with the reason.
+  - Python closes the connections that a script left open when it ends, as CPython does.
+  - A policy is asked before SQLite removes a journal or a log (an `open` event with mode `>`). A refusal leaves the
+    files as they are, and comes before a transaction begins, never in the middle of a commit.
+  - Under a policy, a database that is locked is opened, and the first statement waits as long as the script says
+    (`timeout`, `busyTimeout`). Opening it waited five seconds and failed.
+  - An error, a limit or a signal in a script's collation fails the statement, and nothing the statement did remains. An
+    open transaction stays as it was before the statement. SQLite went on with "equal" as the answer: a sort ran to its
+    end first, and a `delete`, `update` or `insert or replace` of one row could hit another row or damage an index.
+  - On a connection with a collation, the rows that a half-read statement with `returning` has left are read into memory
+    before the next statement that writes. Outside a transaction it commits then.
+  - A signal that interrupts a statement in a transaction undoes the transaction. Writes and `commit` are now an error
+    until `rollback`; what the script wrote next was committed on its own.
+  - A backup no longer hangs when its source has uncommitted changes: it is an error.
+  - Python: closing the connection from an adapter or from the iterator of `executemany()` raises `ProgrammingError`; it
+    ended the script. `close()` also lets go of the file when a statement made with `connection("select ...")` is left.
+  - Untrusted and under a policy, `pragma temp_store` with a value is refused: it lifted the size limit of temporary
+    tables.
+  - Recovery of a transaction over several databases, left behind by another program, removes its super-journal. It
+    reported an I/O error once and left the file.
+  - A journal is removed from the directory in which the database was opened, also when a link to that directory leads
+    elsewhere by then.
 
 ## 0.1.3 - 2026-12-23
 

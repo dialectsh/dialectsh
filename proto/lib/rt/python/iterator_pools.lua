@@ -5,11 +5,11 @@ return function(P,H,def,iterator_class,lazy,reducible)
   iterator_class("product",P.native(function(a,k)
     local copies=1
     for _,p in ipairs(k) do
-      if p[1]~="repeat" then fail("TypeError") end
+      if p[1]~="repeat" then P.bad_keyword(p[1]) end
       copies=P.index(p[2])
     end
     if copies<0 then fail("ValueError","repeat argument cannot be negative") end
-    if #a>0 and copies>math.maxinteger//#a then fail("OverflowError") end
+    if #a>0 and copies>math.maxinteger//#a then fail("OverflowError", "repeat argument too large") end
     if #a*copies>16777216 then fail("MemoryError") end
     local sets,idx={},{}
     if copies>0 then
@@ -106,7 +106,7 @@ return function(P,H,def,iterator_class,lazy,reducible)
       return args,P.tuple({P.tuple(indices),P.tuple(cycles)})
     end
     local function restore(state)
-      if P.kind(state)~="tuple" then fail("TypeError") end
+      if P.kind(state)~="tuple" then fail("TypeError", P.must_be("the state","a tuple",state)) end
       if perm then
         local indices,cycles=table.unpack(state.data)
         if state.n~=2 or P.kind(indices)~="tuple" or indices.n~=#pool

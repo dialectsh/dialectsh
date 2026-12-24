@@ -1,0 +1,19 @@
+delete undone
+update undone
+update key undone
+replace undone
+ignore undone
+upsert undone
+several undone
+returning undone
+trigger undone
+create index undone
+create table undone
+reindex undone
+vacuum undone
+copy undone
+UNIQUE constraint failed: t.a True
+CHECK constraint failed: b > 0 True
+UNIQUE constraint failed: t.a False
+(4,) [(5,)] True
+alarm 1 True

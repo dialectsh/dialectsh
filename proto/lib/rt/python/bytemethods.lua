@@ -204,10 +204,14 @@ function M.install(P)
       local fill = " "
       if value ~= nil then
         local raw_fill = P.payload(value)
-        if not P.byte_kind(kind(raw_fill)) then fail("TypeError") end
+        if not P.byte_kind(kind(raw_fill)) then
+          fail("TypeError", "center() argument 2 must be a byte string of length 1, not " .. P.type_name(value))
+        end
         fill = raw_fill.raw
       end
-      if #fill ~= 1 then fail("TypeError") end
+      if #fill ~= 1 then
+        fail("TypeError", "center() argument 2 must be a byte string of length 1, not " .. P.type_name(value))
+      end
       local raw = obj.raw
       if width <= #raw then return result(obj, raw) end
       if width > P.MAX_OUTPUT_BYTES then fail("MemoryError") end
@@ -223,7 +227,9 @@ function M.install(P)
   methods.expandtabs = function(obj, args, kw)
     local values = bind_slots(args, kw, 1, {tabsize=1})
     local width = values[1] == nil and 8 or P.index(values[1])
-    if width > P.MAX_TABSIZE or width < P.MIN_TABSIZE then fail("OverflowError") end
+    if width > P.MAX_TABSIZE or width < P.MIN_TABSIZE then
+      fail("OverflowError", "Python int too large to convert to C int")
+    end
     local col, out = 0, {}
     for ch in obj.raw:gmatch(".") do
       if ch == "\t" then
@@ -252,9 +258,9 @@ function M.install(P)
     return result(obj, (obj.raw:gsub(".", replacements)))
   end
   function P.byte_maketrans(args, kw)
-    if #kw ~= 0 or #args ~= 2 then fail("TypeError") end
+    if #kw ~= 0 or #args ~= 2 then P.bad_call(args, kw, 2, 2) end
     local source, target = buffer(args[1]), buffer(args[2])
-    if #source ~= #target then fail("ValueError") end
+    if #source ~= #target then fail("ValueError", "maketrans arguments must have same length") end
     local chars = {}
     for i = 1, 256 do chars[i] = string.char(i - 1) end
     for i = 1, #source do chars[source:byte(i) + 1] = target:sub(i, i) end

@@ -44,11 +44,11 @@ local function int(t)
   if sg == "-" and d == "9223372036854775808" then return math.mininteger end
   local v = math.tointeger(tonumber(d)) return v and (sg == "-" and -v or v)
 end
--- from x to y by inc (its size: the direction is the bounds'), stepping without overflow; at most a million
+-- from x to y by inc (its size: the direction is the bounds'), stepping without overflow
 local function steps(x, y, inc, f)
   local step = x <= y and inc or -inc
   local i = x
-  for _ = 1, 1000000 do
+  while true do
     f(i)
     local dist = step > 0 and y - i or i - y -- (as unsigned: it cannot overflow)
     if math.ult(dist, inc) then break end
@@ -88,13 +88,12 @@ local function seqspec(s, zsh)
     return "c", c1:byte(), c2:byte(), inc
   end
 end
--- the number of words a sequence makes (as steps makes them: at most a million), without making them; nil: none
+-- the number of words a sequence makes, without making them (a float: the bounds may be far apart); nil: none
 local function seqlen(s, zsh)
   local k, x, y, inc = seqspec(s, zsh)
   if not k then return nil end
   local d = x <= y and y - x or x - y
-  -- (d // inc + 1 wraps negative when the bounds are the whole 64-bit range apart: then the limits never held)
-  return d // inc >= 1000000 and 1000000 or d // inc + 1
+  return d // inc + 1.0
 end
 local function sequence(s, zsh)
   local k, x, y, inc, width = seqspec(s, zsh)
@@ -142,61 +141,191 @@ local function count(it, zsh)
     for _, c in ipairs(commas) do alts = alts + count(slice(it, s, c - 1), zsh) s = c + 1 end
     alts = alts + count(slice(it, s, close - 1), zsh)
   else
-    alts = seqlen(text(it, i + 1, close - 1), zsh) + 0.0
+    alts = seqlen(text(it, i + 1, close - 1), zsh)
   end
   return alts * count(slice(it, close + 1, #it), zsh)
 end
 
--- items with each run of text joined into one string (a word's parts, once its braces are found)
-local function pack(it)
-  local o, buf = {}, {}
-  for _, x in ipairs(it) do
-    if type(x) == "string" then buf[#buf + 1] = x
-    else
-      if #buf > 0 then o[#o + 1] = concat(buf) buf = {} end
-      o[#o + 1] = x
-    end
+-- What an expansion makes is a list of steps in the order of its words: {word = w} is one word; {open = h} ... {close =
+-- true} repeats the steps between them for each value of a hole, which the generated code counts through when it runs.
+-- In a word's text a hole is MARK .. its name .. MARK (a script's own text holds none such); fe_bash.lua's q writes it as the loop's
+-- variable. h: {name, from, to, step, width} for numbers, {name, list} for texts.
+local MARK = "\0"
+local HOLE = "%z([na]%d+)%z"
+function M.holes(s) return s:find(HOLE) ~= nil end
+-- the text with a digit or letter in each hole's place, for a test of its form
+function M.sample(s) return (s:gsub("%z([na])%d+%z", {n = "0", a = "a"})) end
+-- the text as a Lua expression: quote(text)..name..quote(text)
+function M.holed(s, quote)
+  local o, pos = {}, 1
+  for first, name, last in s:gmatch("()" .. HOLE .. "()") do
+    if first > pos or first == 1 then o[#o + 1] = quote(sub(s, pos, first - 1)) end
+    o[#o + 1] = name
+    pos = last
   end
-  if #buf > 0 then o[#o + 1] = concat(buf) end
+  if pos <= #s then o[#o + 1] = quote(sub(s, pos)) end
+  return concat(o, "..")
+end
+
+-- may a hole follow these items? Not where the text of each word decides how it is read: a name that goes on ($x{1..3}
+-- is $x1 $x2 $x3), a user's or a directory's tilde (~{1..3}), zsh's =command, after a backslash
+local function holefits(pre, zsh)
+  local k = #pre
+  while k > 0 and type(pre[k]) == "string" do k = k - 1 end
+  local s = concat(pre, "", k + 1)
+  local before = pre[k]
+  if before and before.t == "var" and before.plain and not before.q and not s:find("[^%w_]") then return false end
+  if s:find("[:=]~[^/]*$") or sub(s, -1) == "\\" then return false end
+  if k == 0 and s:find("^~[^/]*$") then return false end
+  return not (zsh and (s:find("==", 1, true) or k == 0 and sub(s, 1, 1) == "="))
+end
+
+-- the texts between the commas when a loop over them is the same as each written out, else nil: plain, not empty
+local function plaintexts(alts)
+  local o = {}
+  for k, alt in ipairs(alts) do
+    local s = text(alt, 1, #alt)
+    if not s or not s:find("^[%w_./%-]+$") then return nil end
+    o[k] = s
+  end
   return o
 end
--- expand a list of items into a list of item lists
-local function expand(it, zsh)
-  local i, close, commas = find(it, zsh)
-  if not i then return {it} end
-  local pre, post = pack(slice(it, 1, i - 1)), slice(it, close + 1, #it)
-  local alts
-  if #commas > 0 then
-    alts = {}
-    local s = i + 1
-    for _, c in ipairs(commas) do alts[#alts + 1] = slice(it, s, c - 1) s = c + 1 end
-    alts[#alts + 1] = slice(it, s, close - 1)
-  else
-    alts = {}
-    for _, s in ipairs(sequence(text(it, i + 1, close - 1), zsh)) do
+
+local function append(a, b)
+  local o = table.move(a, 1, #a, 1, {})
+  return table.move(b, 1, #b, #o + 1, o)
+end
+
+-- expand: the steps of a list of items. mode 0: every word is written out; 1: sequences are holes; 2: lists of plain
+-- texts too. nil when that takes more than maxwords words or maxsize items; else the steps, the words, the items
+local function expand(its, zsh, mode, maxwords, maxsize)
+  local steps_, words, size, depth = {}, 0, 0, 0
+  local over = {}
+  local walk
+  -- (a loop around the steps of what follows)
+  local function loop(kind, hole, pre, post, rest)
+    depth = depth + 1
+    hole.name = kind .. depth
+    steps_[#steps_ + 1] = {open = hole}
+    walk(append(pre, {MARK .. hole.name .. MARK}), post, rest)
+    steps_[#steps_ + 1] = {close = true}
+    depth = depth - 1
+  end
+  -- pre: the word so far; it: the items to go on with; rest: {items, rest} after those (apart: a brace opened in an
+  -- alternative does not close in the text after it)
+  function walk(pre, it, rest)
+    local i, close, commas = find(it, zsh)
+    if not i then
+      pre = append(pre, it)
+      if rest then return walk(pre, rest[1], rest[2]) end
+      words, size = words + 1, size + #pre
+      if words > maxwords or size > maxsize then error(over, 0) end
+      steps_[#steps_ + 1] = {word = word(pre)}
+      return
+    end
+    pre = append(pre, slice(it, 1, i - 1))
+    local post = slice(it, close + 1, #it)
+    -- (Lua allows 200 local variables in a function, and a loop has up to six)
+    local fits = mode > 0 and depth < 25 and holefits(pre, zsh)
+    if #commas > 0 then
+      local alts, s = {}, i + 1
+      for k, c in ipairs(commas) do alts[k], s = slice(it, s, c - 1), c + 1 end
+      alts[#alts + 1] = slice(it, s, close - 1)
+      local list = fits and mode > 1 and plaintexts(alts)
+      if list then return loop("a", {list = list}, pre, post, rest) end
+      for _, alt in ipairs(alts) do walk(pre, alt, {post, rest}) end
+      return
+    end
+    local spec = text(it, i + 1, close - 1)
+    local kind, from, to, inc, width = seqspec(spec, zsh)
+    if fits and kind == "n" then
+      return loop("n", {from = from, to = to, step = from <= to and inc or -inc, width = width}, pre, post, rest)
+    end
+    if words + seqlen(spec, zsh) > maxwords then error(over, 0) end
+    local list = sequence(spec, zsh)
+    if fits and not concat(list):find("%A") then return loop("a", {list = list}, pre, post, rest) end
+    for _, s in ipairs(list) do
       -- (bash: a backslash the range makes is taken away by quote removal, leaving an empty word)
       local literal = s == "\\" or zsh and s:find("^[%[%*%?%^#]$")
-      alts[#alts + 1] = {literal and {t = "lit", s = zsh and s or "", q = true} or s, seq = true}
+      walk(append(pre, {literal and {t = "lit", s = zsh and s or "", q = true} or s}), post, rest)
     end
   end
-  local out = {}
-  local posts = expand(post, zsh)
-  for k, p in ipairs(posts) do posts[k] = pack(p) end
-  for _, a in ipairs(alts) do
-    -- (a sequence's word has no brace in it)
-    local eas = a.seq and {a} or expand(a, zsh)
-    for _, ea in ipairs(eas) do
-      if not a.seq then ea = pack(ea) end
-      for _, p in ipairs(posts) do
-        local w = {}
-        for _, x in ipairs(pre) do w[#w + 1] = x end
-        for _, x in ipairs(ea) do w[#w + 1] = x end
-        for _, x in ipairs(p) do w[#w + 1] = x end
-        out[#out + 1] = w
-      end
+  local ok, e = pcall(walk, {}, its, nil)
+  if ok then return steps_, words, size end
+  if e ~= over then error(e, 0) end
+end
+
+-- the most words written out in one compile (one command of the script: fe.units calls M.reset), and their items; the most words a command's
+-- arguments may have, which are held in memory
+M.MAXWORDS, M.MAXSIZE, M.MAXARGS = 100000, 2000000, 100000000
+local FEW = 16 -- an expression of no more words is written out: the code is as short, and runs faster
+local used, usedsz = 0, 0
+function M.reset() used, usedsz, M.refused = 0, 0, nil end
+local function charge(steps_, words, size)
+  if steps_ then used, usedsz = used + words, usedsz + size end
+  return steps_
+end
+local function shown(n) return n < 1e18 and string.format("%.0f", n) or "more than 1000000000000000000" end
+local function refuse(n)
+  M.refused = shown(n)
+  return nil, M.refused
+end
+-- the steps with every word written out, for what cannot loop; as expand's callers get them
+local function written(its, zsh)
+  return charge(expand(its, zsh, 0, M.MAXWORDS - used, M.MAXSIZE - usedsz))
+end
+local function braceitems(w, zsh)
+  local any = false
+  for _, p in ipairs(w) do if p.t == "lit" and not p.q and p.s:find("{", 1, true) then any = true break end end
+  local its = any and items(w)
+  return its and find(its, zsh) and its
+end
+-- word -> its steps; nil when it has no brace expression; nil, a text with the count when it makes too many words.
+-- lazy: the words are used one after the other, so their number does not matter
+function M.expand(w, zsh, lazy)
+  local its = braceitems(w, zsh)
+  if not its then return nil end
+  local n = count(its, zsh)
+  if n <= FEW then return (expand(its, zsh, 0, FEW, math.huge)) end
+  if n > M.MAXARGS and not lazy then return refuse(n) end
+  local steps_ = expand(its, zsh, 1, 256, M.MAXSIZE) or
+    charge(expand(its, zsh, 2, M.MAXWORDS - used, M.MAXSIZE - usedsz)) or written(its, zsh)
+  if not steps_ then return refuse(n) end
+  return steps_
+end
+-- word -> the list of its words; nil when it has no brace expression or makes too many to be written out
+function M.list(w, zsh)
+  local its = braceitems(w, zsh)
+  local steps_ = its and written(its, zsh)
+  if not steps_ then return nil end
+  local o = {}
+  for i, s in ipairs(steps_) do o[i] = s.word end
+  return o
+end
+
+local function number(i) return i == math.mininteger and "math.mininteger" or tostring(i) end
+-- the code of steps: each(word) gives a word's code. quote: a text as a Lua string; K: a constant table's code
+function M.code(steps_, each, quote, K)
+  local o = {}
+  for k, s in ipairs(steps_) do
+    local h = s.open
+    if s.word then o[k] = each(s.word)
+    elseif s.close then o[k] = "end"
+    elseif h.list then
+      local list = {}
+      for i, x in ipairs(h.list) do list[i] = quote(x) end
+      o[k] = "for _," .. h.name .. " in ipairs(" .. K("{" .. concat(list, ",") .. "}") .. ") do"
+    else
+      o[k] = "for " .. h.name .. "=" .. number(h.from) .. "," .. number(h.to) .. "," .. number(h.step) .. " do" ..
+        (h.width and " local " .. h.name .. "=R.bx.bracepad(" .. h.name .. "," .. h.width .. ")" or "")
     end
   end
-  return out
+  return concat(o, " ")
+end
+-- the steps of one word that counts through one sequence of numbers: its hole and the word; else nil
+function M.counted(steps_)
+  local h = steps_ and #steps_ == 3 and steps_[1].open
+  if h and not h.list then return h, steps_[2].word end
 end
 
 -- In zsh an array creates word boundaries before braces expand. Keep
@@ -223,9 +352,9 @@ function M.zparts(w)
         it = slice(it, first, #it)
       end
       if first and (mixed or param) then
-        local alts = {}
-        for k, alt in ipairs(expand(it, true)) do alts[k] = word(alt) end
-        p = {t = "zbrace", alts = alts}
+        local steps_ = M.expand(word(it), true)
+        if not steps_ then return end
+        p = {t = "zbrace", steps = steps_}
       end
     end
     parts[#parts + 1] = p
@@ -233,34 +362,12 @@ function M.zparts(w)
   if mixed or param then return parts end
 end
 
--- the most expand makes in one compile (fe.units calls M.reset): words, and words times their length (the
--- generated code grows with both)
-M.MAXWORDS, M.MAXSIZE = 100000, 2000000
--- A zsh range can depend on parameters. Reuse the literal sequence rules
--- after expansion, without charging the compiler's per-script counters.
+-- A zsh range can depend on parameters: the same sequence rules after expansion. nil: no range; nil, a text with the
+-- count: too many
 function M.zsequence(s)
   if not (s:match("^%-?%d+%.%.%-?%d+$") or s:match("^%-?%d+%.%.%-?%d+%.%.%-?%d+$") or s:match("^%g%.%.%g$")) then return end
   local n = seqlen(s, true)
-  if not n or n > M.MAXWORDS or n * #s > M.MAXSIZE then return end
-  return sequence(s, true)
-end
-
-local used, usedsz = 0, 0
-function M.reset() used, usedsz = 0, 0 end
--- word -> list of words (the word itself when it has no brace expression), and when it makes too many: {word}, count
-function M.expand(w, zsh)
-  local any = false
-  for _, p in ipairs(w) do if p.t == "lit" and not p.q and p.s:find("{", 1, true) then any = true break end end
-  if not any then return {w} end
-  local its = items(w)
-  -- (over the limits: the word as it is, and how many words it would make; the caller refuses it when it runs)
-  local n = count(its, zsh)
-  if used + n > M.MAXWORDS or usedsz + n * #its > M.MAXSIZE then return {w}, string.format("%.0f", math.min(n, 1e18)) end
-  used, usedsz = used + n, usedsz + n * #its
-  local r = expand(its, zsh)
-  if #r == 1 and r[1] == its then return {w} end -- nothing expanded ({01..01} expands to one word: not this)
-  local o = {}
-  for i, it in ipairs(r) do o[i] = word(it) end
-  return o
+  if n and n > M.MAXARGS then return nil, shown(n) end
+  return n and sequence(s, true)
 end
 return M

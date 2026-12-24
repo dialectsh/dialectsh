@@ -191,12 +191,15 @@ c proc-process "$want" $U env DSH_NOUNSHARE=1 "$D" --dialect lua proc.lua
 # a session at the edge of its account, in steps finer than what a strand needs to start (an abort in the middle of
 # a result's copy; pipelines that ran under a limit and not under a larger one). A fixed environment, so the edge
 # stays where it is
-E="env -i PATH=/usr/bin:/bin LC_ALL=C DSH_TEST_LUA=1 DSH_POLICY=$T/e.lua"
+E="env -i PATH=/usr/bin:/bin LC_ALL=C DSH_TEST_LUA=1 DSH_POLICY=$T/e.lua ${DSH_NOUNSHARE:+DSH_NOUNSHARE=$DSH_NOUNSHARE}"
 lim() { echo "R.cooperative=true R.limits={memory=$1} R.hooks[1]=function(S,ev) end" > e.lua; }
 # no run crashes: each pipeline gives its result or is refused. Where strands are threads the refusal is the launch's
 # (126). Where unshare is refused every stage is a process, which starts and then finds no memory for its state: it says
-# so itself and ends with 125. Such an exit counts as a refusal only there, and only when a stage of the same pipeline
-# has said so: its message comes before the pipeline's line, which is written when all stages have ended
+# so itself and ends with 125, a launch that failed as well. Such an end counts as a refusal only there, and only when a
+# stage of the same pipeline has said so: its message comes before the pipeline's line, which is written when all stages
+# have ended. Within 2 KB of the edge the process has its state, but no room for the code of a stage (the message is the
+# runtime's then), or none to pass on how the stage ended (the error says so). Where SIGPIPE is ignored from the start,
+# echo tells that the stage after it was refused
 cat > mode.lua <<'L'
 R.waitfor(R.cur, R.strand(R.cur, R.worker("local S, a = ...")))
 vp.write(1, vp.nounshare() and "process" or "thread")
@@ -205,7 +208,7 @@ MODE=$($U "$D" --dialect lua mode.lua)
 cat > pipe.dsh <<'E'
 for (i in 1..6) {
   try { println("ok " + run { echo hi | cat | tr a-z A-Z }.text().trim()) }
-  catch (e) { println("refused " + e.why + " " + e.status) }
+  catch (e) { println("refused " + e.why + " " + e.status + ": " + e.message) }
 }
 E
 cat > edge.awk <<'E'
@@ -213,30 +216,76 @@ cat > edge.awk <<'E'
   said = 1
   next
 }
-/^ok HI$/ || /^refused launch 126$/ { n++; said = 0; next }
-/^refused exit 125$/ && mode == "process" {
+/^(strand|dialectsh): out of memory: untrusted code or code under a policy has [0-9]+ bytes in all / && mode == "process" {
+  said = 1
+  next
+}
+/^echo: echo: write error: Broken pipe$/ && sigpipe == "ignored" { next }
+/^ok HI$/ || /^refused launch 126: .*out of memory: untrusted code or code under a policy has [0-9]+ bytes in all / {
   n++
-  if (!said) print $0, "without the message of a refused stage"
+  said = 0
+  next
+}
+/^refused (launch|exit) 125: / && mode == "process" {
+  n++
+  if (!said && !/: not enough memory to pass the strand's result$/) print $0, "without the message of a refused stage"
   said = 0
   next
 }
 { print }
 END { if (n != 6) print n + 0, "of 6 pipelines told" }
 E
+SIGPIPE=$(sh -c 'kill -PIPE $$; echo ignored')
 m=850000 n=0 odd=
 while [ $m -le 1150000 ]; do lim $m; got=$($E timeout 20 "$D" --dialect dsh pipe.dsh 2>&1 </dev/null)
-  odd=$odd$(printf '%s\n' "$got" | awk -v mode="$MODE" -f edge.awk | head -2); n=$((n+1)); m=$((m+2000)); done
+  odd=$odd$(printf '%s\n' "$got" | awk -v mode="$MODE" -v sigpipe="$SIGPIPE" -f edge.awk | head -2); n=$((n+1)); m=$((m+2000)); done
 if [ -z "$odd" ]; then echo "ok edge-no-crash"; else echo "BAD edge-no-crash: in $n runs ($MODE): $odd"; bad=1; fi
-# a pipeline that runs under one limit runs under the larger ones too. Below the room of all its stages at once it runs
-# only when one ends before the next starts, which on a busy machine it now and then does not: a limit counts as
-# refused when three tries in a row are, and at most 4 of some 100 may be. The ok line says how many limits were refused
-# once or twice and then ran
-for d in sh:760000:1000000 bash:1840000:2140000; do l=${d%%:*} r=${d#*:}; m=${r%:*} first='' late='' k=0 one=0
-  while [ $m -le ${r#*:} ]; do lim $m; t=0; while [ $t -lt 3 ]; do t=$((t+1))
-      got=$($E timeout 20 "$D" --dialect $l -c 'echo hi | cat | tr a-z A-Z' 2>&1 </dev/null)
-      { [ "$got" != HI ] && [ -n "$first" ]; } || break; done
-    if [ "$got" = HI ]; then first=${first:-$m}; [ $t = 1 ] || one=$((one + 1)); elif [ -n "$first" ]; then late="$late $m" k=$((k+1)); fi; m=$((m+2500)); done
-  if [ -n "$first" ] && [ $k -le 4 ]; then echo "ok edge-$l (single refusals: $one)"; else echo "BAD edge-$l: ran from ${first:-no limit}, not at$late"; bad=1; fi; done
+# sh and bash there, in three ways, none of which depends on how busy the machine is:
+# - two commands one after the other, each in a strand of its own: only one strand is there at a time, so what runs
+#   under one limit runs under every larger one. Not one refusal above the first limit it ran under is allowed
+# - a pipeline, whose stages may or may not be there at once: below the room for all of them any run may be refused, and
+#   on a busy machine most are. How often is no fault. But a run gives its result or is refused in so many words: every
+#   line names the limit, and nothing else is said, hangs or crashes
+# - a pipeline whose stages are all there at once, with room for them (three of the largest, and some): it runs every
+#   time
+# prints what is wrong with a refused run, nothing if it is a refusal. Where SIGPIPE is ignored a stage tells that the
+# one after it was refused; where strands are processes one may have no room to pass on how it ended, and says so
+cat > refused.awk <<'E'
+index($0, "out of memory: untrusted code or code under a policy has " lim " bytes in all for its strands, commands " \
+  "and libraries (R.limits.memory in the policy)") { said = 1; next }
+/: Broken pipe$/ && sigpipe == "ignored" { next }
+/: not enough memory to pass the strand's result$/ && mode == "process" { said = 1; next }
+/^$/ { next }
+{ print "[" $0 "]" }
+END {
+  if (!said) print "no word of the limit"
+  if (st !~ /^(0|2|125|126)$/) print "status " st
+}
+E
+echo hi > hi
+# try SCRIPT: one run under limit m; true when it gave its result, else why says what is wrong with the refusal
+try() {
+  lim $m; got=$($E timeout 20 "$D" --dialect $l -c "$1" 2>&1 </dev/null); st=$?; why=
+  [ "$got/$st" = HI/0 ] && return
+  why=$(printf '%s\n' "$got" | awk -v lim=$m -v st=$st -v mode="$MODE" -v sigpipe="$SIGPIPE" -f refused.awk | head -3)
+  return 1
+}
+pipe='echo hi | cat | tr a-z A-Z' one='x=$(cat hi); x=$(tr a-z A-Z < hi); echo $x'
+full='sleep 0.2 | sleep 0.2 | sleep 0.2; echo HI'
+for d in sh:760000:1000000:3000000 bash:1840000:2140000:7500000; do IFS=: read -r l m to room <<E
+$d
+E
+  first='' late='' odd='' n=0
+  while [ $m -le $to ]; do
+    if try "$one"; then first=${first:-$m}; elif [ -n "$first" ]; then late="$late $m"; fi
+    odd=$odd${why:+" $m, one by one: $why"}
+    try "$pipe" || n=$((n + 1))
+    odd=$odd${why:+" $m, a pipeline: $why"}; m=$((m + 2500)); done
+  for i in 0 1 2 3 4 5; do m=$((room + i * 100000)); try "$full" || odd="$odd $m, room for all: $got/$st"; done
+  if [ -z "$first" ]; then odd="$odd ran under no limit"; elif [ -n "$late" ]; then odd="ran from $first, not at$late$odd"; fi
+  if [ -z "$odd" ]; then echo "ok edge-$l (one by one from $first; pipelines refused: $n)"
+  else echo "BAD edge-$l:" $(printf '%s\n' "$odd" | head -20); bad=1; fi
+done
 # the applet registry when its first read fails, the file not loaded or its chunk out of memory (both injected in place
 # of the loader resolve.lua holds): each look fails, and the next one, the loader back, finds every row
 cat > reg.lua <<'L'

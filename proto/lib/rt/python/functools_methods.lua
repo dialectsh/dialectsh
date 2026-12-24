@@ -10,7 +10,9 @@ return function(P,G)
     return fn
   end
   local function check(fn)
-    if fn==nil or not H.call(B.callable,fn) and H.get(fn,"__get__")==N then P.fail("TypeError") end
+    if fn==nil or not H.call(B.callable,fn) and H.get(fn,"__get__")==N then
+      P.fail("TypeError", P.repr(fn).." is not callable or a descriptor")
+    end
   end
   local pm={__module__="functools"}
   local function abstract(a)
@@ -64,7 +66,9 @@ return function(P,G)
       return result
     end
     local method=P.native(function(values,keys)
-      if #values==0 then P.fail("TypeError") end
+      if #values==0 then
+        P.fail("TypeError", H.get(fn,"__name__").." requires at least 1 positional argument")
+      end
       return P.call(with_receiver(table.remove(values,1)),values,keys)
     end)
     method.partial_method=t
@@ -74,7 +78,7 @@ return function(P,G)
   local sd={__module__="functools",__isabstractmethod__=pm.__isabstractmethod__}
   G.singledispatchmethod=H.class("singledispatchmethod",sd)
   sd.__init__=m(function(a,k)
-    if #a~=2 or #k>0 then P.fail("TypeError") end
+    if #a~=2 or #k>0 then P.bad_call(a, k, 2, 2) end
     check(a[2])
     local attrs=a[1].attrs
     attrs.func=a[2]

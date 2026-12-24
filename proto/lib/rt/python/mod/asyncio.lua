@@ -91,13 +91,13 @@ function M.init(P, G)
     repeat
       if x.cancel then
         x.cancel = nil
-        ok,yielded,token = pcall(P.throw_into,driver,H.call(G.CancelledError))
+        ok,yielded,token = P.pcall(P.throw_into,driver,H.call(G.CancelledError))
       elseif x.timeout and vp.now() >= x.timeout.deadline then
         x.timeout.expired = true
         x.timeout.deadline = math.huge
-        ok,yielded,token = pcall(P.throw_into,driver,H.call(G.CancelledError))
+        ok,yielded,token = P.pcall(P.throw_into,driver,H.call(G.CancelledError))
       else
-        ok,yielded,token = pcall(P.resume_generator,driver,"send",N)
+        ok,yielded,token = P.pcall(P.resume_generator,driver,"send",N)
       end
       if ok and yielded then
         local delay = type(token) == "table" and token.deadline or 0
@@ -179,7 +179,10 @@ function M.init(P, G)
   local function run(loop,c,cleanup)
     if current() then P.fail("RuntimeError","This event loop is already running") end
     local x = P.isinstance(c,G.Future) and c or schedule(loop,c)
-    if x.loop ~= loop or loop.closed then P.fail("RuntimeError") end
+    if x.loop ~= loop or loop.closed then
+      P.fail("RuntimeError",
+        loop.closed and "Event loop is closed" or "The future belongs to a different loop than the one specified as the loop argument")
+    end
     loop.running = true
     local ok,err = pcall(S.wait,function() return x.order end)
     if not ok then
@@ -202,7 +205,7 @@ function M.init(P, G)
     return run(S.args(a,k,{"self","future"},2))
   end)
   Loop.close = S.unary(function(a)
-    if a[1].running then P.fail("RuntimeError") end
+    if a[1].running then P.fail("RuntimeError", "Cannot close a running event loop") end
     a[1].closed = true
     return N
   end)
@@ -211,7 +214,9 @@ function M.init(P, G)
   Loop.time = nativeMethod(function() return vp.now() end)
   local function later(loop,delay,fn,...)
     local deadline,args = S.deadline(delay),{...}
-    if not H.call(B.callable,fn) then P.fail("TypeError") end
+    if not H.call(B.callable,fn) then
+      P.fail("TypeError", "a callable object was expected by call_later(), got "..P.repr(fn))
+    end
     local h = P.instance(G.Handle)
     h.task = schedule(loop,coro(function()
       wait(function() return false end,deadline)
@@ -220,11 +225,14 @@ function M.init(P, G)
     return h
   end
   Loop.call_soon = nativeMethod(function(a,k)
-    if #a < 2 or #k ~= 0 then P.fail("TypeError") end
+    if #a < 2 or #k ~= 0 then P.bad_call(a, k, 2) end
     return later(a[1],0,table.unpack(a,2))
   end)
   Loop.call_later = nativeMethod(function(a,k)
-    if #a < 3 or #k ~= 0 or type(a[2]) ~= "number" then P.fail("TypeError") end
+    if #a < 3 or #k ~= 0 or type(a[2]) ~= "number" then
+      if #a < 3 or #k ~= 0 then P.bad_call(a, k, 3) end
+      P.fail("TypeError","unsupported operand type(s) for +: 'float' and '"..P.type_name(a[2]).."'")
+    end
     return later(table.unpack(a))
   end)
   Handle.cancel = S.unary(function(a)
@@ -234,13 +242,15 @@ function M.init(P, G)
   G.sleep = f(function(a,k)
     local delay,value = S.args(a,k,{"delay","result"},1)
     return coro(function()
-      if type(delay) ~= "number" then P.fail("TypeError") end
+      if type(delay) ~= "number" then
+        P.fail("TypeError", "'<=' not supported between instances of '"..P.type_name(delay).."' and 'int'")
+      end
       suspend(nil,S.deadline(delay))
       return H.optional(value,N)
     end)
   end)
   G.to_thread = f(function(a,k)
-    if #a == 0 then P.fail("TypeError") end
+    if #a == 0 then P.bad_call(a, nil, 1) end
     return coro(function()
       local T = P.attr(P.import_module("threading",0),"Thread")
       local ok,value
@@ -298,7 +308,9 @@ function M.init(P, G)
   local function tasks(items,only)
     local seen,out = {},{}
     for _,v in ipairs(items) do
-      if not P.isinstance(v,G.Future) and (only or not iscoroutine(v)) then P.fail("TypeError") end
+      if not P.isinstance(v,G.Future) and (only or not iscoroutine(v)) then
+        P.fail("TypeError", "An asyncio.Future, a coroutine or an awaitable is required")
+      end
     end
     for i,v in ipairs(items) do
       seen[v] = seen[v] or ensure(v)

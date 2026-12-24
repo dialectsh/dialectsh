@@ -57,3 +57,23 @@ done
 run 'BEGIN { $0 = "a b c"; NF = 2.5; print $0 }' >out
 test "$(cat out)" = 'a b'
 echo 'ok awk numeric formats'
+
+# overflow, underflow and arguments outside a function's domain: C's values, as gawk and mawk print them (the
+# warnings go to stderr); whole exponents beyond an int; numbers too large for a double in the input
+run 'BEGIN {
+    print exp(1000), exp(-1000), log(0), -log(0), 10 ^ 400, (-10) ^ 401, 10 ^ -400
+    print log(-1), sqrt(-1), (-8) ^ 0.5, sin(-log(0)), cos(log(0))
+    print 2 ^ 5000000000, 1 ^ 5000000000, (-1) ^ 4294967297, 2 ^ -5000000000, 0 ^ 5000000000
+    x = 2; x ^= 5000000000; print x
+    print 5000000000 % 3, -5000000001 % 2, 1e300 % 7, 5.5 % 2
+}
+{ print ($1 > 1e308), ($2 < -1e308), $3 + 0, $1 + 0, $2 + 0, ($1 > $4), $1 == $2 }' >out 2>err <<'IN'
+1e500 -1e500 1e-500 5
+IN
+test "$(cat out)" = '+inf 0 -inf +inf +inf -inf 0
+-nan -nan -nan -nan -nan
++inf 1 -1 0 0
++inf
+2 -1 1 1.5
+1 1 0 +inf -inf 1 0'
+echo 'ok awk values out of range'

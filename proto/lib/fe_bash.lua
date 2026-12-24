@@ -20,8 +20,11 @@ end
 fe.program = false
 fe.parse = parse -- the parser itself (the runtime checks imported function texts with it)
 
-local function q(s)
+local HOLES = false -- set while the code of a word with holes is made (brace.expand)
+local q
+function q(s)
   if type(s) == "string" and not find(s, '[%c"\\]') then return '"' .. s .. '"' end
+  if HOLES and brace.holes(s) then return brace.holed(s, q) end
   local quoted = string.format("%q", s)
   if not find(quoted, "[\n\r%z]") then return quoted end
   return (quoted:gsub("\\\n", "\\n"):gsub("\r", "\\r"):gsub("%z", "\\0"))
@@ -31,7 +34,7 @@ local function fn(b) return "function(S) " .. b .. " end" end
 -- fragment, a list of them, a closure that uses only those. Not for zsh (rt/zsh_glob.lua changes fragments).
 local function K(code) return "K[" .. q(code) .. "]" end
 
-local gen, one, frags, strx, rdtarget, pestr
+local gen, one, frags, strx, rdtarget, pestr, bracelist
 local LINES = {ofr = setmetatable({}, {__mode = "k"})}
 local tailmark
 
@@ -173,13 +176,16 @@ local function frag(p, ctx)
   end
   if p.t == "zbrace" then
     local alts = {}
-    for i, alt in ipairs(p.alts) do alts[i] = frags(alt) end
+    for i, s in ipairs(p.steps) do
+      if not s.word then return "{brace=" .. bracelist(p.steps, frags) .. "}" end
+      alts[i] = frags(s.word)
+    end
     return "{brace={" .. concat(alts, ",") .. "}}"
   end
   local tag = p.q and 3 or 2
   if p.t == "lit" then
     local c = "{" .. (p.q and 3 or ((ctx == "w" or ctx == "wsplit") and 2 or 1)) .. "," .. q(p.s) .. "}"
-    if ZSH then return c end
+    if ZSH or HOLES and brace.holes(p.s) then return c end
     return K(c), c
   end
   if p.t == "arith" then return "{" .. tag .. "," .. arithx(p) .. "}" end
@@ -456,26 +462,47 @@ function wone(w, gen, nocat)
   end
   if #w == 1 and not ZSH and f.t == "lit" and not f.q and f.s == "[" then return "R.bx.field1(S,a,1,\"[\")" end
   local fields = "R.fields"
-  if #w > 1 and f.t == "lit" and not f.q and match(f.s, "^[%a_][%w_]*%[") then
+  if #w > 1 and f.t == "lit" and not f.q and match(brace.sample(f.s), "^[%a_][%w_]*%[") then
     fields = "R.bx.keyfields"
   end
   return fields .. "(S,a," .. frags(gen and tilde(w) or argtilde(w), "arg") .. ")"
 end
--- brace expansion is done here, at compile time; set +B (braceexpand off) takes the word as it is, so a word that
--- expands gets both forms, chosen when it runs
--- (a word that would make more words than brace.lua's limits is refused when it runs, R.bx.bracemax)
+-- brace expansion is done here, at compile time, as loops where a word makes many (lib/bash/brace.lua); set +B
+-- (braceexpand off) takes the word as it is, so a word that expands gets both forms, chosen when it runs
+-- (a word that would make more words than brace.lua's limits stops the script when it runs, R.bx.bracemax)
 local function bracesoff()
   if ZSH then return "S.zo and S.zo.ignorebraces" end
   return "S.optoff and S.optoff.braceexpand"
 end
+-- the code for the words of an expansion, each(word) for one; the words hold holes meanwhile
+local function bracecode(steps, each)
+  local outer = HOLES
+  HOLES = true
+  local ok, c = pcall(brace.code, steps, each, q, K)
+  HOLES = outer
+  if not ok then error(c, 0) end
+  return c
+end
+local function genword(w) return wone(w, true) end
+function bracelist(steps, each)
+  return "(function() local b={} " .. bracecode(steps, function(w) return "b[#b+1]=" .. each(w) end) .. " return b end)()"
+end
 local function braces(w, one)
   local x, big = brace.expand(w, ZSH)
-  if big then return "if " .. bracesoff() .. " then " .. one(w) .. " else R.bx.bracemax(S," .. big .. ") end" end
-  if #x == 1 and x[1] == w then return one(w) end
+  if big then return "if " .. bracesoff() .. " then " .. one(w) .. " else R.bx.bracemax(S," .. q(big) .. ") end" end
+  if not x then return one(w) end
   local parts = ZSH and brace.zparts(w)
-  if parts then x = {parts} end
-  local o = {} for _, y in ipairs(x) do o[#o + 1] = one(y, true) end
-  return "if " .. bracesoff() .. " then " .. one(w) .. " else " .. concat(o, " ") .. " end"
+  local all = parts and one(parts, true) or bracecode(x, function(y) return one(y, true) end)
+  return "if " .. bracesoff() .. " then " .. one(w) .. " else " .. all .. " end"
+end
+-- the words of a for that counts through one sequence, {1..N} with text around it: made one by one as the loop takes
+-- them (rt/bash_brace.lua); else nil
+local function counted(ws)
+  local h, w = brace.counted(#ws == 1 and brace.expand(ws[1], ZSH, true) or nil)
+  local value = h and bracecode({{word = w}}, genword)
+  if not value or sub(value, 1, 8) ~= "a[#a+1]=" then return nil end
+  return "if " .. bracesoff() .. " then " .. wone(ws[1]) .. " else a=R.bx.bracecount(" .. h.from .. "," .. h.to .. "," ..
+    h.step .. "," .. (h.width or "nil") .. ",function(" .. h.name .. ") return " .. sub(value, 9) .. " end) end"
 end
 fe.braces = braces
 local function wlist(ws, fixed, want)
@@ -524,14 +551,13 @@ local function declargs(n)
       o[#o + 1] = "a[#a+1]=R.bx.darr(S," .. q(asg.n) .. "," .. tostring(asg.append or false) .. "," .. fe.arrfn(asg.arr, true) .. ",a)"
     else
       local a = i > 1 and parse.assignment(w)
-      local bx, big
-      if a and not a.arr then bx, big = brace.expand(w, ZSH) end
+      local x, big
+      if a and not a.arr then x, big = brace.expand(w, ZSH) end
       local o0
       -- (the words brace expansion makes are words as any command's: split, globbed, no assignment's ~, bash)
-      if bx and (big or not (#bx == 1 and bx[1] == w)) then -- (set +B: the word as it is, below)
-        o0 = o o = {}
-        if big then o[1] = "R.bx.bracemax(S," .. big .. ")" bx = {} end
-        for _, b in ipairs(bx) do o[#o + 1] = wone(b, true) end
+      if x or big then -- (set +B: the word as it is, below)
+        o0 = o
+        o = {big and "R.bx.bracemax(S," .. q(big) .. ")" or bracecode(x, genword)}
         o0[#o0 + 1] = "if not (" .. bracesoff() .. ") then " .. concat(o, " ") .. " else" o = o0
       end
       if a and not a.arr then
@@ -584,11 +610,11 @@ local function lazy(e, lit) if lit then return e end return "function(S) return 
 -- a redirection's file word: expanded as a command word (braces, splitting, globbing) and it must give one field,
 -- else it is an ambiguous redirect (bash). A plain literal stays a string.
 function rdtarget(w)
-  local bx, big = brace.expand(w, ZSH)
-  if big then return "function(S) if not (" .. bracesoff() .. ") then R.bx.bracemax(S," .. big .. ") end " ..
+  local x, big = brace.expand(w, ZSH)
+  if big then return "function(S) if not (" .. bracesoff() .. ") then R.bx.bracemax(S," .. q(big) .. ") end " ..
     "return R.str(S," .. frags(w) .. ") end", true end
   -- Only literal targets can be evaluated before earlier redirections.
-  if #bx == 1 and bx[1] == w and #w == 1 and w[1].t == "lit" then
+  if not x and #w == 1 and w[1].t == "lit" then
     local c = wone(w)
     if c:sub(1, 8) == "a[#a+1]=" then return c:sub(9), true end
   end
@@ -596,8 +622,8 @@ function rdtarget(w)
   local px = ""
   -- (a "$@" there still gives its fields: none is an ambiguous redirect, several are joined by spaces)
   local at = false for _, p in ipairs(w) do if p.t == "var" and (p.n == "@" or p.idx == "@") and not p.op then at = true end end
-  if #bx == 1 and at then px = "if S.opts.posix and not S.inter then local a={} local ng=S.opts.noglob S.opts.noglob=true local okw,ew=pcall(function() " .. wlist({w}) .. " end) S.opts.noglob=ng if not okw then error(ew,0) end return R.bx.rdwordp(S,a," .. q(w.raw or D.word(w)) .. ") end "
-  elseif #bx == 1 then local quoted = false for _, p in ipairs(w) do if p.q then quoted = true end end
+  if not x and at then px = "if S.opts.posix and not S.inter then local a={} local ng=S.opts.noglob S.opts.noglob=true local okw,ew=pcall(function() " .. wlist({w}) .. " end) S.opts.noglob=ng if not okw then error(ew,0) end return R.bx.rdwordp(S,a," .. q(w.raw or D.word(w)) .. ") end "
+  elseif not x then local quoted = false for _, p in ipairs(w) do if p.q then quoted = true end end
     px = "if S.opts.posix and not S.inter then return R.bx.rdword1(S," .. strx(w) .. "," .. q(w.raw or D.word(w)) .. "," .. tostring(quoted) .. ") end " end
   return "function(S) " .. px .. "local a={} " .. wlist({w}) .. " return R.bx.rdword(S,a," .. q(w.raw or D.word(w)) .. ") end", true
 end
@@ -843,8 +869,8 @@ function G.simple(n, neg)
   if ZSH and h == ":" and n.rd and #n.rd == 1 then
     local r = n.rd[1]
     if not r.fdvar and (r.op == ">" or r.op == ">>") then
-      local words, big = brace.expand(r.w, true)
-      if not big and #words > 1 then
+      local words = brace.list(r.w, true)
+      if words and #words > 1 then
         local redirects = {}
         for i, w in ipairs(words) do
           redirects[i] = {fd = r.fd, op = r.op, w = w}
@@ -1010,7 +1036,8 @@ G["for"] = function(n)
   if n.bad then return badloop(n) end
   local ws
   -- (the words are expanded inside the loop, bash: break in a $( ) there ends the $( ))
-  if n.ws then ws = "S.loops=(S.loops or 0)+1 local okw,ea=pcall(R.bx.strict,S,function() local a={} " .. wlist(n.ws) .. " return a end) S.loops=S.loops-1 if not okw then error(ea,0) end local a=ea" ..
+  if n.ws then ws = "S.loops=(S.loops or 0)+1 local okw,ea=pcall(R.bx.strict,S,function() local a={} " ..
+    (not n.ns and counted(n.ws) or wlist(n.ws)) .. " return a end) S.loops=S.loops-1 if not okw then error(ea,0) end local a=ea" ..
     -- (a break or continue in a same-shell ${ } there: made now, for this loop, before its body runs; continue goes
     -- on past the first word, bash)
     " if S.pendjump then local j=S.pendjump S.pendjump=nil if R.loop(S,function() error(j,0) end) then a={} else table.remove(a,1) end end"
@@ -1188,13 +1215,13 @@ end
 
 function fe.units(src, o)
   o = o or {}
-  brace.reset()
   local z = o.zsh and true or false
   local p = parse.new(src, {line = o.line, aliases = o.aliases, extglob = o.extglob, extquote = o.extquote, posix = o.posix, more = o.more,
     zsh = z, zoption = o.zoption, zname = o.zname})
   return function()
     local i0 = p.i
     ZSH = z
+    brace.reset()
     local okp, l = pcall(p.one)
     if not okp then
       if type(l) == "table" and l.k == "syntax" then
@@ -1216,6 +1243,20 @@ function fe.units(src, o)
     local hook = z and o.notify and o.zoption and o.zoption("preexechook") and D.preexec(l, q) or ""
     return "return function(S)\nS.frameline=" .. last .. " " .. (o.notify and "R.bx.bgnote(S) " or "") .. w .. hook .. gen(l) .. "\nend" ..
       (w ~= "" and ", function(S) " .. w .. "end" or ""), sub(p.src, i0, p.i - 1)
+  end
+end
+-- the line and the count of the first command of a text whose brace expansion makes too many words; nil: none, as far
+-- as the text can be read
+function fe.bracerefused(src, o)
+  local p = parse.new(src, {line = o.line, aliases = o.aliases, extglob = o.extglob, extquote = o.extquote, posix = o.posix,
+    zsh = o.zsh, zoption = o.zoption, zname = o.zname})
+  ZSH = o.zsh and true or false
+  LINES.base, LINES.frame, LINES.ofr = nil, nil, setmetatable({}, {__mode = "k"})
+  while true do
+    brace.reset()
+    local ok, l = pcall(p.one)
+    if not ok or not l or not pcall(gen, l) then return nil end
+    if brace.refused then return p.line - (sub(p.src, p.i - 1, p.i - 1) == "\n" and 1 or 0), brace.refused end
   end
 end
 -- an array value given as text: "return function(S) -> elements" (rt/bash_b: X.compoundfn)

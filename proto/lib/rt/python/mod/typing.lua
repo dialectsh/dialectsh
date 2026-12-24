@@ -59,14 +59,17 @@ function M.init(P, G)
         if form=="ParamSpec" then extra={default=true,bound=true,covariant=true,contravariant=true,infer_variance=true} end
         local opts=H.bind(a,k,{"name"},extra)
         local name=opts.name
-        if type(name)~="string" then P.fail("TypeError") end
+        if type(name)~="string" then
+          P.fail("TypeError",
+            name==nil and form:lower().."() missing required argument 'name' (pos 1)" or P.must_be(form:lower().."() argument 'name'","str",name))
+        end
         return parameter(P.type_parameter(name,form,defer(opts.bound),nil,defer(opts.default)),opts)
       end)
     end
     if form ~= "TypeVarTuple" then
       cls.namespace.__repr__ = nativeMethod(function(a)
         local attrs = a[1].attrs
-        if type(attrs.__name__)~="string" then P.fail("TypeError") end
+        if type(attrs.__name__)~="string" then P.fail("TypeError", "attribute name must be a string") end
         local prefix = attrs.__infer_variance__ and "" or attrs.__covariant__ and "+" or attrs.__contravariant__ and "-" or "~"
         return prefix..attrs.__name__
       end)
@@ -76,7 +79,10 @@ function M.init(P, G)
   for _,key in ipairs({"args","kwargs"}) do P.attr(param,key).cls.namespace.__hash__ = N end
   G.TypeVar.constructor = P.native(function(a,k)
     local opts=H.bind({a[1]},k,{"name"},{bound=true,default=true,covariant=true,contravariant=true,infer_variance=true})
-    if type(opts.name)~="string" then P.fail("TypeError") end
+    if type(opts.name)~="string" then
+      P.fail("TypeError",
+        opts.name==nil and "typevar() missing required argument 'name' (pos 1)" or P.must_be("typevar() argument 'name'","str",opts.name))
+    end
     if #a==2 then P.fail("TypeError","A single constraint is not allowed") end
     local constraints
     if #a>1 then
@@ -140,7 +146,9 @@ function M.init(P, G)
   G.ForwardRef = H.class("ForwardRef",{
     __module__="typing",
     __init__=nativeMethod(function(a,k)
-      if type(a[2]) ~= "string" then P.fail("TypeError") end
+      if type(a[2]) ~= "string" then
+        P.fail("TypeError", "Forward reference must be a string -- got "..P.repr(a[2]))
+      end
       local x = a[1]
       local expr=a[2]
       if expr:sub(1,1)=="*" then expr="("..expr..",)[0]" end
@@ -178,7 +186,7 @@ function M.init(P, G)
   end
   local caches={}
   G._cleanups=P.list({P.native(function(a,k)
-    if #a+#k>0 then P.fail("TypeError") end
+    if #a+#k>0 then P.bad_call(a,k,0,0) end
     caches={}
     P.clear_specializations()
     return N

@@ -9,7 +9,9 @@ function M.init(P, G)
   G.HMAC,G.digest_size=cls,P.none
   local function make(key,msg,mod)
     if mod==nil or not P.truth(mod) then P.fail("TypeError","Missing required argument 'digestmod'.") end
-    if not P.byte_kind(P.kind(P.payload(key))) then P.fail("TypeError") end
+    if not P.byte_kind(P.kind(P.payload(key))) then
+      P.fail("TypeError", "key: expected bytes or bytearray, but got "..P.repr(P.type_name(key)))
+    end
     local obj=P.instance(cls)
     local function hash()
       if type(mod)=="string" then return H.method(hashes,"new",mod) end

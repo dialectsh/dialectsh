@@ -192,7 +192,9 @@ local function run(S, a)
       local ok, we = vp.write(outfd, out)
       if outname then
         dfs.zstdmeta(outfd, infd)
-        vp.close(outfd)
+        -- (a failed close is a failed write: the input stays)
+        local closed, ce = vp.close(outfd)
+        if ok and not closed then ok, we = nil, ce end
       end
       if not ok then
         err("bzip2: I/O or other error, bailing out.  Possible reason follows.\nbzip2: " .. tostring(we) .. "\n")

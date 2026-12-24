@@ -113,7 +113,8 @@ awk 'BEGIN{print 0.1+0.2, 1e300*1e300, -1e300*1e300, log(-1), -log(-1), 2^53+1, 
 E
 # Exercise string conversion here. Hex source literals are numbers (t/bash/cases/awk-script.sh).
 c awk-strtod <<'E'
-echo "0x1A 1e3 +5 .5 inf nan -nan infinity 0x +inf -inf 1e400 1e-400 0x1p3 nan(1) 012 1,5" | awk '{for(i=1;i<=NF;i++) printf "%s:%s ", $i, $i+0; print ""}'
+echo "0x1A 1e3 +5 .5 inf nan -nan infinity 0x +inf -inf 1e400 1e-400 0x1p3 nan(1) 012 1,5" | awk '{
+  for(i=1;i<=NF;i++) printf "%s:%s%s", $i, $i+0, i<NF ? " " : "\n"}'
 awk 'BEGIN{print ("0x10"==16), ("1e3"<2), substr("hello", "0x2"), int("0x1A"), int(" 12 ")}'
 E
 c awk-utf8 LC_ALL=C.UTF-8 <<'E'

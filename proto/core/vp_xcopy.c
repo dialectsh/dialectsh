@@ -341,8 +341,8 @@ static int smallflat(lua_State *A, int i) {
 }
 // a result the account has no room for. A small one is passed all the same, outside the account as the error text is:
 // it says why a command was not started, and the refusal that caused it is what left no room. r: of n bytes, else A's
-// value i
-lua_State *vp_xlast(lua_State *A, int i, Rd *r, size_t n) {
+// value i. *lost: it could not be passed (what comes back is the error text, or 0)
+lua_State *vp_xlast(lua_State *A, int i, Rd *r, size_t n, int *lost) {
   if (r ? n <= SMALL : smallflat(A, i)) {
     lua_State *B = luaL_newstate();
     vp_xbad = 0;
@@ -351,5 +351,6 @@ lua_State *vp_xlast(lua_State *A, int i, Rd *r, size_t n) {
     if (B)
       lua_close(B);
   }
+  *lost = 1;
   return vp_xerrstate("not enough memory to pass the strand's result");
 }

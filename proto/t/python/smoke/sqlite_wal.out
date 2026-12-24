@@ -1,0 +1,10 @@
+[('wal',)]
+('database is locked', True, 'SQLITE_BUSY')
+[(1,)] [('wal',)] ['select * from t', 'pragma journal_mode']
+['x.db']
+('unable to open database file', True, 'SQLITE_CANTOPEN')
+['x.db']
+[(1,), (2,)] []
+('database is locked', True, 'SQLITE_BUSY')
+True 0
+[] [(1,)]

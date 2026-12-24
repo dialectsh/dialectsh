@@ -37,7 +37,9 @@ return function(P,G,H,io,define,file)
   define("SpooledTemporaryFile",0,9,function(a)
     local limit=P.index(H.optional(a[1],0))
     local mode=H.optional(a[2],"w+b")
-    if type(mode)~="string" then P.fail("TypeError") end
+    if type(mode)~="string" then
+      P.fail("TypeError", "argument of type '"..P.type_name(mode).."' is not iterable")
+    end
     local binary=mode:find("b")
     local buffer=H.method(io,"BytesIO")
     local content=buffer
@@ -63,7 +65,7 @@ return function(P,G,H,io,define,file)
   end
   local function unary(fn)
     return m(function(a,k)
-      if #a~=1 or #k>0 then P.fail("TypeError") end
+      if #a~=1 or #k>0 then P.bad_call(a, k, 1, 1) end
       return fn(a[1])
     end)
   end
@@ -100,7 +102,7 @@ return function(P,G,H,io,define,file)
     return n
   end)
   ns.writelines=m(function(a,k)
-    if #a~=2 or #k>0 then P.fail("TypeError") end
+    if #a~=2 or #k>0 then P.bad_call(a, k, 2, 2) end
     for line in P.iter(a[2]) do H.method(a[1],"write",line) end
     return N
   end)

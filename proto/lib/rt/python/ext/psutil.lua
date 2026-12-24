@@ -24,9 +24,9 @@ function M.init(P, G)
   end
   function H.interval(t)
     if t == nil or t == N then return 0 end
-    if type(t) ~= "number" then P.fail("TypeError") end
-    if t < 0 or t ~= t then P.fail("ValueError") end
-    if t > MAX_INTERVAL_SECONDS then P.fail("OverflowError") end
+    if type(t) ~= "number" then P.fail("TypeError", P.must_be("interval","a number",t)) end
+    if t < 0 or t ~= t then P.fail("ValueError", "interval is not positive (got "..P.repr(t)..")") end
+    if t > MAX_INTERVAL_SECONDS then P.fail("OverflowError", "interval is too large") end
     return t
   end
   function H.percent(part,total)

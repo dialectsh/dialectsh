@@ -20,7 +20,9 @@ return function(P,T)
     local log=P.import_module("logging",0)
     local logger=c.logger
     if logger==nil or logger==N or type(logger)=="string" then logger=H.method(log,"getLogger",logger or N) end
-    if not P.isinstance(logger,P.attr(log,"Logger")) then P.fail("TypeError") end
+    if not P.isinstance(logger,P.attr(log,"Logger")) then
+      P.fail("TypeError", P.must_be("logger","a logger or its name",logger))
+    end
     local level=c.level
     if level==nil or level==N then level=20 end
     local w=P.instance(watcher)

@@ -59,7 +59,9 @@ function M.new()
     if not P.is_exception(x) then fail("TypeError", "exceptions must derive from BaseException") end
     if cause ~= nil then
       if P.exception_class(cause) then cause = P.call(cause, {}, {}) end
-      if cause ~= N and not P.is_exception(cause) then fail("TypeError") end
+      if cause ~= N and not P.is_exception(cause) then
+        fail("TypeError", "exception causes must derive from BaseException")
+      end
       x.cause = cause
       x.suppressed = true
     end
@@ -69,14 +71,12 @@ function M.new()
   end
 
   function P.local_read(value, free, name)
-    if value == nil and free and name then
-      local message = "cannot access free variable '" .. name .. "' where it is not associated with a value in enclosing scope"
-      local err = P.make_exception(B.NameError, {message})
-      err.attrs.name = name
-      P.raise(err)
-    end
-    if value == nil then fail(free and "NameError" or "UnboundLocalError") end
-    return value
+    if value ~= nil then return value end
+    local message = "cannot access " .. (free and "free" or "local") .. " variable '" .. name
+      .. "' where it is not associated with a value" .. (free and " in enclosing scope" or "")
+    local err = P.make_exception(free and B.NameError or B.UnboundLocalError, {message})
+    err.attrs.name = name
+    P.raise(err)
   end
   local function builtin_or_name_error(env, name)
     local value = P.load_builtin(env, name)
@@ -96,7 +96,7 @@ function M.new()
   function P.class_free(ns, outer, name)
     local value = ns[name]
     if value ~= nil then return value end
-    return P.local_read(outer[name], true)
+    return P.local_read(outer[name], true, name)
   end
   function P.class_read(ns, env, name)
     local value = ns[name]
@@ -112,7 +112,9 @@ function M.new()
     if kind(v) == "instance" then v = P.payload(v) end
     if v == true then return 1 end
     if v == false then return 0 end
-    if not P.ints.isint(v) then fail("TypeError") end
+    if not P.ints.isint(v) then
+      fail("TypeError", "'" .. P.type_name(v) .. "' object cannot be interpreted as an integer")
+    end
     return v
   end
   function P.native(body) return {tag = "native", body = body} end
@@ -139,12 +141,15 @@ function M.new()
   local MAX_RECURSION_LIMIT = 10000
   P.recursion_limit = 1000
   function P.set_limit(limit)
-    if limit < 1 then fail("ValueError") end
+    if limit < 1 then fail("ValueError", "recursion limit must be greater or equal than 1") end
     if limit > MAX_RECURSION_LIMIT then
       fail("OverflowError", "dialectsh recursion limit exceeds " .. MAX_RECURSION_LIMIT)
     end
     local frame = P.current_frame()
-    if limit <= (frame and frame.depth or 0) + DEPTH_OFFSET then fail("RecursionError") end
+    if limit <= (frame and frame.depth or 0) + DEPTH_OFFSET then
+      fail("RecursionError",
+        "cannot set the recursion limit to " .. limit .. " at the recursion depth " .. (frame and frame.depth or 0) .. ": the limit is too low")
+    end
     P.recursion_limit = limit
     return N
   end
@@ -292,6 +297,7 @@ function M.new()
   end
   function P.iterator(step) return {tag = "iterator", step = step} end
   P.kind, P.integer, P.unsupported = kind, integer, unsupported
+  R.need("python/argerrors")(P)
   local _, _, _, fill_keywords, bind_slots, checked_method = R.need("python/nativeargs")(P)
   P.fill_keywords, P.bind_slots, P.checked_method = fill_keywords, bind_slots, checked_method
   return P

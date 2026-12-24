@@ -6,7 +6,7 @@
 // one of the calling strand (vp_hi: above a script's, close-on-exec, closed when the strand ends), closed with
 // vp.close.
 // Restricted (untrusted, or under a policy): every call that makes, binds, listens on, accepts from or connects a
-// socket, or sets an option, is refused with EACCES, as vp.inet is when untrusted: no policy event sees a listening
+// socket, or sets an option, is refused with EACCES, as vp.inet is: no policy event sees a listening
 // socket (spec/16 §11, "Servers, listening sockets"), and a descriptor a script got some other way (one inherited) is
 // never bound, listened on or accepted from either.
 // Waiting: a listening socket is non-blocking (vp.listen sets O_NONBLOCK), so vp.accept never blocks: with nothing

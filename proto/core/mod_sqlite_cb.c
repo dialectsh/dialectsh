@@ -23,7 +23,9 @@
 //   (a thrown value of the script, a signal, an interrupt), and every error of the other callbacks, is kept in the
 //   callback table (field err) while SQLite fails the statement (an error result, SQLITE_DENY, an interrupt), and the
 //   call that drove the connection raises it as it was once SQLite has returned and the statement is cleaned up
-//   (dsq_reraise): a signal or a cancellation inside a callback ends the strand as it would anywhere else.
+//   (dsq_reraise): a signal or a cancellation inside a callback ends the strand as it would anywhere else. Until then
+//   no other callback of the connection runs Lua (Db.kept). A collation cannot fail in SQLite: once one has, the
+//   statement compares bytes, may be interrupted, and what it did is undone (Db.bad, core/mod_sqlite_run.c).
 // - The Lua values live in the connection's callback table (its user value; CBT maps the connection to it weakly), so
 //   they live as long as the connection and are collected with it, also when a function refers to its own connection.
 //   SQLite keeps only a Cb, the table's key, freed by SQLite itself (xDestroy) when the name is replaced or the
@@ -73,20 +75,18 @@ static int pusht(lua_State *L, Db *d) {
   lua_remove(L, -2);
   return lua_gettop(L);
 }
-// whether a callback left an error for dsq_reraise
-int dsq_haserr(lua_State *L, Db *d) {
-  luaL_checkstack(L, 3, NULL);
-  int t = pusht(L, d);
-  if (!t)
-    return 0;
-  int has = lua_getfield(L, t, "err") != LUA_TNIL;
-  lua_pop(L, 2);
-  return has;
-}
 // raises the error a callback kept (after SQLite returned and the statement was cleaned up); 0 when there is none
 int dsq_reraise(lua_State *L, Db *d) {
   luaL_checkstack(L, 3, NULL);
-  int t = pusht(L, d);
+  int bad = d->bad, kept = d->kept;
+  // (a statement of a closed connection cannot be undone: nothing of it is ever committed)
+  d->kept = d->stop = d->ends = 0;
+  if (d->db)
+    d->bad = 0;
+  // a collation that could not run: no memory or stack, or the connection is closed
+  if (bad && !kept)
+    return luaL_error(L, d->db ? "not enough memory" : "the database is closed");
+  int t = kept ? pusht(L, d) : 0;
   if (!t)
     return 0;
   if (lua_getfield(L, t, "err") == LUA_TNIL) {
@@ -183,7 +183,16 @@ static void failed(lua_State *L, Call *c, int t) {
   }
   if (lua_getfield(L, t, "err") == LUA_TNIL) {
     lua_pop(L, 1);
+    // exit, a signal's default, a cancelled task: the runtime's own errors, which a script does not catch
+    if (lua_type(L, -1) == LUA_TTABLE) {
+      lua_pushliteral(L, "k");
+      lua_rawget(L, -2);
+      const char *k = lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : "";
+      c->d->ends = !strcmp(k, "exit") || !strcmp(k, "sig") || !strcmp(k, "cancel");
+      lua_pop(L, 1);
+    }
     lua_setfield(L, t, "err");
+    c->d->kept = 1;
     return;
   }
   lua_pop(L, 1);
@@ -289,13 +298,19 @@ static int body(lua_State *L) {
   took(L, c, t);
   return 0;
 }
-// runs the callback on the state that drives its connection -> 0, or -1 when no Lua runs now (no such call, or the
-// connection closed), -2 when the protected call itself failed (memory, an error in an error handler)
+// runs the callback on the state that drives its connection -> 0, or -1 when no Lua runs now (no such call), -2 when
+// the protected call itself failed (memory, an error in an error handler), -3 when the statement has failed: the
+// connection is closed, or another callback's error waits
 static int run(Call *c) {
   Db *d = c->d;
   lua_State *L = d->runL;
-  if (!L || !d->db)
+  if (!L)
     return -1;
+  if (!d->db || d->kept || d->bad) {
+    if (isfunc(c->kind))
+      sqlite3_result_error(c->ctx, d->db ? "a callback of the statement failed" : "the database is closed", -1);
+    return -3;
+  }
   if (!lua_checkstack(L, LUA_MINSTACK + 8))
     return -2;
   int top = lua_gettop(L);
@@ -355,14 +370,18 @@ static void xfinal(sqlite3_context *ctx) {
 static void xvalue(sqlite3_context *ctx) {
   xend(ctx, K_VALUE);
 }
-// a collation cannot fail in SQLite: its error interrupts the statement, and the call raises the error
+// A collation that has failed answers by the bytes from then on: an order as good as any for a statement that is given
+// up, and never "equal" for two values that differ
 static int xcoll(void *u, int n1, const void *s1, int n2, const void *s2) {
   Cb *cb = u;
-  Call c = {.d = cb->d, .key = cb->key, .kind = K_COLL, .s = {s1, s2}, .n = {n1, n2}};
-  int r = run(&c);
-  if (r == -2 || c.failed)
-    sqlite3_interrupt(cb->d->db);
-  return r ? 0 : c.ret;
+  if (!cb->d->bad) {
+    Call c = {.d = cb->d, .key = cb->key, .kind = K_COLL, .s = {s1, s2}, .n = {n1, n2}};
+    if (!run(&c) && !c.failed)
+      return c.ret;
+    cb->d->bad = 1;
+  }
+  int n = n1 < n2 ? n1 : n2, r = n ? memcmp(s1, s2, (size_t)n) : 0;
+  return r ? r : (n1 > n2) - (n1 < n2);
 }
 // no Lua now, or a failure: refused
 int dsq_userauth(Db *d, int op, const char *a, const char *b, const char *c, const char *e) {
@@ -383,18 +402,21 @@ int dsq_userprog(Db *d) {
   }
   Call k = {.d = d, .key = "prog", .kind = K_PROG};
   int r = run(&k);
-  if (r == -1)
+  if (r == -1 || r == -3)
     return 0;
   return r || k.failed || k.ret;
 }
 static int xtrace(unsigned type, void *u, void *p, void *x) {
-  if (type != SQLITE_TRACE_STMT)
-    return 0;
   Db *d = u;
+  if (type != SQLITE_TRACE_STMT || d->own)
+    return 0;
   char *ex = sqlite3_expanded_sql(p);
   Call k = {.d = d, .key = "trace", .kind = K_TRACE, .s = {x, ex}};
   run(&k);
   sqlite3_free(ex);
+  // SQLite cannot be told: a statement that writes takes effect all the same, one that only reads is interrupted
+  if (k.failed && sqlite3_stmt_readonly(p))
+    d->stop = 1;
   return 0;
 }
 
@@ -449,8 +471,19 @@ static int answer(lua_State *L, Db *d, int rc, int t, const char *key) {
   lua_pushvalue(L, t + 1);
   lua_setfield(L, t, key);
   lua_pushnil(L);
-  dsq_pushwhy(L, d->db);
+  if (d->db)
+    dsq_pushwhy(L, d->db);
+  else
+    lua_pushstring(L, "the database is closed");
   return 2;
+}
+// A finalizer may have closed the connection since dsq_check, if Lua has allocated memory: checked again, right before
+// SQLite is called
+static void alive(lua_State *L, Db *d, Cb *cb) {
+  if (d->db)
+    return;
+  free(cb);
+  luaL_error(L, "the database is closed");
 }
 static void optfn(lua_State *L, int i) {
   if (!lua_isnoneornil(L, i))
@@ -474,6 +507,7 @@ static int l_func(lua_State *L) {
   int fl = SQLITE_UTF8 | (lua_toboolean(L, 5) ? SQLITE_DETERMINISTIC : 0), idx[1] = {4};
   Cb *cb = lua_isnoneornil(L, 4) ? NULL : mkcb(L, d, key);
   int t = setentry(L, d, key, idx, 1, lua_toboolean(L, 6));
+  alive(L, d, cb);
   DsqSave s;
   dsq_enter(L, d, &s);
   int rc = sqlite3_create_function_v2(d->db, name, na, fl, cb, cb ? xfunc : NULL, NULL, NULL, cb ? cbfree : NULL);
@@ -501,6 +535,7 @@ static int l_aggregate(lua_State *L) {
   int fl = SQLITE_UTF8 | (lua_toboolean(L, 8) ? SQLITE_DETERMINISTIC : 0), idx[4] = {4, 5, 6, 7};
   Cb *cb = on ? mkcb(L, d, key) : NULL;
   int t = setentry(L, d, key, idx, win ? 4 : 2, lua_toboolean(L, 9));
+  alive(L, d, cb);
   DsqSave s;
   dsq_enter(L, d, &s);
   int rc;
@@ -523,6 +558,8 @@ static int l_collation(lua_State *L) {
   int idx[1] = {3};
   Cb *cb = lua_isnoneornil(L, 3) ? NULL : mkcb(L, d, key);
   int t = setentry(L, d, key, idx, 1, 0);
+  alive(L, d, cb);
+  d->colls |= cb != NULL;
   DsqSave s;
   dsq_enter(L, d, &s);
   int rc = sqlite3_create_collation_v2(d->db, name, SQLITE_UTF8, cb, cb ? xcoll : NULL, cb ? cbfree : NULL);
@@ -536,6 +573,7 @@ static int l_authorizer(lua_State *L) {
   optfn(L, 2);
   int idx[1] = {2};
   setentry(L, d, "auth", idx, 1, 0);
+  alive(L, d, NULL);
   d->auth = !lua_isnoneornil(L, 2);
   DsqSave s;
   dsq_enter(L, d, &s);
@@ -556,6 +594,7 @@ static int l_progress(lua_State *L) {
     lua_replace(L, 3);
   }
   setentry(L, d, "prog", idx, 1, 0);
+  alive(L, d, NULL);
   d->prog = on ? (n > 0x7fffffff ? 0x7fffffff : (int)n) : 0;
   d->progat = 0;
   dsq_progress(d, on && n < 1000 ? (int)n : 1000);
@@ -569,6 +608,7 @@ static int l_trace(lua_State *L) {
   optfn(L, 2);
   int idx[1] = {2};
   setentry(L, d, "trace", idx, 1, 0);
+  alive(L, d, NULL);
   d->trace = !lua_isnoneornil(L, 2);
   sqlite3_trace_v2(d->db, d->trace ? SQLITE_TRACE_STMT : 0, d->trace ? xtrace : NULL, d);
   lua_pushboolean(L, 1);
@@ -595,7 +635,10 @@ static int backprog(lua_State *L, Db *src, Db *dst, int rc, sqlite3_backup *b) {
   return e;
 }
 // db:backup(target[, pages[, fn[, name[, sleepms]]]]) -> true | nil, message; a Lua error of fn or a signal ends the
-// copy (finished, the target as SQLite leaves it) and goes on
+// copy (finished, the target as SQLite leaves it) and goes on. A database that another connection has locked is tried
+// again until it is free, as in CPython: a transaction ends some time. What does not end by itself is an error: a
+// transaction of the source connection, which can do nothing else meanwhile, and the lock of WAL mode, which lasts as
+// long as its connection.
 static int l_backup(lua_State *L) {
   Db *src = dsq_check(L, 1), *dst = dsq_check(L, 2);
   lua_settop(L, 6);
@@ -604,23 +647,41 @@ static int l_backup(lua_State *L) {
   const char *name = luaL_optstring(L, 5, "main");
   if (src == dst)
     return luaL_error(L, "a database cannot be copied onto itself");
+  alive(L, src, NULL);
+  alive(L, dst, NULL);
   // a transaction that has read or written the target would make every step busy (a deferred BEGIN alone is fine)
-  if (sqlite3_txn_state(dst->db, "main") != SQLITE_TXN_NONE) {
+  int used = dst->lost || sqlite3_txn_state(dst->db, "main") != SQLITE_TXN_NONE;
+  if (used || sqlite3_txn_state(src->db, name) == SQLITE_TXN_WRITE) {
     lua_pushnil(L);
-    lua_pushstring(L, "target is in transaction");
+    lua_pushstring(L, used ? "target is in transaction" : "source is in transaction");
     return 2;
   }
   int step = pages < 1 || pages > 0x7fffffff ? -1 : (int)pages, sleep = ms < 0 ? 0 : ms > 60000 ? 60000 : (int)ms;
   DsqSave s, s2;
   dsq_enter(L, src, &s2);
   dsq_enter(L, dst, &s);
+  dsq_ready(L, src); // a refusal shows again in the steps below
+  dsq_ready(L, dst);
   sqlite3_backup *b = sqlite3_backup_init(dst->db, "main", src->db, name);
-  int rc = b ? SQLITE_OK : sqlite3_errcode(dst->db), e = LUA_OK, sig = 0;
+  int rc = b ? SQLITE_OK : sqlite3_errcode(dst->db), e = LUA_OK, sig = 0, tried = 0, wal = 0;
+  int ms1 = src->busyms, ms2 = dst->busyms;
   while (b && (rc == SQLITE_OK || rc == SQLITE_BUSY || rc == SQLITE_LOCKED)) {
+    // the first time without waiting: a connection the script has dropped may hold the lock until it is collected
+    if (!tried)
+      src->busyms = dst->busyms = 0;
     rc = sqlite3_backup_step(b, step);
+    src->busyms = ms1;
+    dst->busyms = ms2;
+    if (rc == SQLITE_BUSY && !tried) {
+      tried = 1;
+      lua_gc(L, LUA_GCCOLLECT);
+      continue;
+    }
     if (!lua_isnil(L, 4) && (e = backprog(L, src, dst, rc, b)) != LUA_OK)
       break;
     if ((sig = vp_pending_sig()))
+      break;
+    if (rc == SQLITE_BUSY && (wal = dsq_walstate(src->db) != WAL_NO || dsq_walstate(dst->db) != WAL_NO))
       break;
     if (rc == SQLITE_BUSY || rc == SQLITE_LOCKED)
       sqlite3_sleep(sleep);
@@ -637,7 +698,10 @@ static int l_backup(lua_State *L) {
     return 1;
   }
   lua_pushnil(L);
-  dsq_pushwhy(L, dst->db);
+  if (wal)
+    dsq_pushwal(L, sqlite3_errstr(SQLITE_BUSY));
+  else
+    dsq_pushwhy(L, dst->db);
   return 2;
 }
 

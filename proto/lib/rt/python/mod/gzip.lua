@@ -23,7 +23,7 @@ function M.init(P, G)
   end
   ns.seek=P.native_method(function(a,k)
     local v=H.bind(a,k,{"self","offset","whence"})
-    if v.offset==nil then P.fail("TypeError") end
+    if v.offset==nil then P.missing_arguments(v, {"offset"}, 1) end
     return P.call(P.attr(P.Binary,"seek"),{v.self,v.offset,H.optional(v.whence,0)},{})
   end)
   ns.peek=P.native_method(function(a,k)
@@ -38,7 +38,9 @@ function M.init(P, G)
   local function timestamp(x)
     if x==nil or x==N then return os.time() end
     local n=H.call(P.builtins.int,x)
-    if n<0 or n>0xffffffff then P.fail("OverflowError") end
+    if n<0 or n>0xffffffff then
+      P.fail("OverflowError", "the modification time does not fit in the header")
+    end
     return n
   end
   local function header(s,mtime)
@@ -82,9 +84,9 @@ function M.init(P, G)
   local function parseOpenMode(a)
     local name,mode=a[1],a[2]
     if mode==nil or mode==N then mode="rb" end
-    if type(mode)~="string" then P.fail("TypeError") end
+    if type(mode)~="string" then P.fail("TypeError", P.must_be("mode","str",mode)) end
     local base,flag = mode:match("^([rwax])([bt]?)$")
-    if not base then P.fail("ValueError","invalid mode") end
+    if not base then P.fail("ValueError","invalid mode: "..P.repr(mode)) end
     local text = {a[4],a[5],a[6]}
     if flag ~= "t" then
       local names = {"encoding","errors","newline"}
@@ -96,12 +98,18 @@ function M.init(P, G)
     end
     if flag=="t" then
       if text[1]~=nil and text[1]~=N then
-        if type(text[1])~="string" then P.fail("TypeError") end
+        if type(text[1])~="string" then
+          P.fail("TypeError", P.must_be("open() argument 'encoding'","str or None",text[1]))
+        end
         if text[1]:lower()~="ascii" and not text[1]:lower():match("^utf[-_]?8$") then P.fail("LookupError","unknown encoding: "..text[1]) end
       end
-      if text[2]~=nil and text[2]~=N and type(text[2])~="string" then P.fail("TypeError") end
+      if text[2]~=nil and text[2]~=N and type(text[2])~="string" then
+        P.fail("TypeError", P.must_be("open() argument 'errors'","str or None",text[2]))
+      end
       local nl=text[3]
-      if nl~=nil and nl~=N and nl~="" and nl~="\n" and nl~="\r" and nl~="\r\n" then P.fail("ValueError") end
+      if nl~=nil and nl~=N and nl~="" and nl~="\n" and nl~="\r" and nl~="\r\n" then
+        P.fail("ValueError", "illegal newline value: "..P.repr(nl))
+      end
     end
     return name,base,flag,text
   end
@@ -202,7 +210,7 @@ function M.init(P, G)
   end
   G.GzipFile.constructor=P.native(function(a,k)
     local v=P.bind_slots(a,k,5,{filename=1,mode=2,compresslevel=3,fileobj=4,mtime=5})
-    if type(v[2])=="string" and v[2]:find("t") then P.fail("ValueError","invalid mode") end
+    if type(v[2])=="string" and v[2]:find("t") then P.fail("ValueError","invalid mode: "..P.repr(v[2])) end
     if (v[2]==nil or v[2]==N) and v[4]~=nil and v[4]~=N then
       local mode=H.get(v[4],"mode")
       if type(mode)=="string" and mode:match("^[wax]") then
@@ -214,7 +222,7 @@ function M.init(P, G)
   end)
   G.open=P.native(function(a,k)
     local v=P.bind_slots(a,k,6,{filename=1,mode=2,compresslevel=3,encoding=4,errors=5,newline=6})
-    if v[1]==nil then P.fail("TypeError") end
+    if v[1]==nil then P.bad_call(v, nil, 1) end
     if H.get(v[1],"read")~=N or H.get(v[1],"write")~=N then
       local file=v[1]
       v[1]=N

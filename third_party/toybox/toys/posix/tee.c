@@ -122,4 +122,9 @@ void tee_main(void)
         if (quit && !quiet) xexit();
       }
   }
+
+  // dialectsh: a failed close is a failed write, as GNU tee
+  for (fdl = TT.outputs; fdl; fdl = fdl->next)
+    if (fdl->name && fdl->fd != -1 && close(fdl->fd))
+      perror_msg("%s", fdl->name);
 }

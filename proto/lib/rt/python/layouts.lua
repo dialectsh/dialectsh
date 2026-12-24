@@ -34,7 +34,7 @@ function M.install(P)
 
   local function method(base, key, low, high, fn)
     local result = P.native_method(function(args, kw)
-      if #kw ~= 0 or #args < low + 1 or #args > high + 1 then fail("TypeError") end
+      if #kw ~= 0 or #args < low + 1 or #args > high + 1 then P.bad_call(args, kw, low + 1, high + 1) end
       return fn(unwrap(base, args[1]), table.unpack(args, 2))
     end)
     base.namespace[key] = result
@@ -210,7 +210,7 @@ function M.install(P)
     simple(base, "__reversed__", 0, function(x) return P.call(B.reversed, {x}, {}) end)
     for op, key in pairs({Add="__iadd__", Mult="__imul__"}) do
       base.namespace[key] = P.native_method(function(args, kw)
-        if #args ~= 2 or #kw ~= 0 then fail("TypeError") end
+        if #args ~= 2 or #kw ~= 0 then P.bad_call(args, kw, 2, 2) end
         local obj, other = args[1], args[2]
         local data = unwrap(base, obj)
         if op == "Add" then
@@ -239,9 +239,9 @@ function M.install(P)
     sequence(str)
     simple(str, "__str__", 0, function(x) return x end)
     str.namespace.__format__ = P.native_method(function(args, kw)
-      if #args ~= 2 or #kw ~= 0 then fail("TypeError") end
+      if #args ~= 2 or #kw ~= 0 then P.bad_call(args, kw, 2, 2) end
       local x, spec = unwrap(str, args[1]), P.payload(args[2])
-      if type(spec) ~= "string" then fail("TypeError") end
+      if type(spec) ~= "string" then fail("TypeError", P.must_be("__format__() argument", "str", spec)) end
       if spec == "" then return P.str_object(args[1]) end
       return P.format(x, -1, spec)
     end)
@@ -255,7 +255,7 @@ function M.install(P)
     boolean.constructor, boolean.final = B.bool, true
     B.bool = boolean
     boolean.namespace.__new__ = P.native(function(args, kw)
-      if args[1] ~= boolean then fail("TypeError") end
+      if args[1] ~= boolean then fail("TypeError", P.bad_allocation("bool", args[1])) end
       return P.call(boolean.constructor, tail(args), kw)
     end)
     simple(boolean, "__repr__", 0, P.repr)
@@ -281,7 +281,7 @@ function M.install(P)
     for _, name in ipairs({"map", "filter", "zip", "enumerate"}) do
       local base = promote(name)
       base.namespace.__iter__ = P.native_method(function(args, kw)
-        if #args ~= 1 or #kw ~= 0 then fail("TypeError") end
+        if #args ~= 1 or #kw ~= 0 then P.bad_call(args, kw, 1, 1) end
         unwrap(base, args[1])
         return args[1]
       end)

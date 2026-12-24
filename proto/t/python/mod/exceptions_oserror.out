@@ -1,0 +1,24 @@
+1 PermissionError
+2 FileNotFoundError
+4 InterruptedError
+10 ChildProcessError
+11 BlockingIOError
+13 PermissionError
+17 FileExistsError
+20 NotADirectoryError
+21 IsADirectoryError
+32 BrokenPipeError
+103 ConnectionAbortedError
+104 ConnectionResetError
+107 OSError
+108 BrokenPipeError
+110 TimeoutError
+111 ConnectionRefusedError
+112 OSError
+113 OSError
+114 BlockingIOError
+115 BlockingIOError
+3 ProcessLookupError
+FileNotFoundError(2, 'x') [Errno 2] x: 'f' f <class 'FileNotFoundError'> <class 'FileNotFoundError'>
+<class '__main__.M'> <class 'OSError'> <class 'PermissionError'> [Errno 13] a: 'b' -> 'c'
+ConnectionRefusedError [Errno 111] Connection refused

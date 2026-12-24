@@ -10,7 +10,7 @@ $ dialectsh-zsh -c 'files=(a.txt b.log c.txt); print -l ${(o)files:#*.log}'
 a.txt
 c.txt
 $ dialectsh-zsh --version | head -n 1
-dialectsh 0.1.3 (zsh 5.9 compatible script mode, non-interactive)
+dialectsh 0.1.4 (zsh 5.9 compatible script mode, non-interactive)
 ```
 
 A link named `zsh` runs the same mode.
@@ -40,7 +40,8 @@ A link named `zsh` runs the same mode.
 ## Measured
 
 The project differential suite compares the development build with zsh 5.9 on
-openSUSE. Run `sh t/zsh/diff.sh -v` from `proto` with normal signal dispositions. Of 262 cases,
+openSUSE. The command, from the harness directory: `sh t/zsh/diff.sh -v`, with normal signal dispositions. The harness is
+not in this repository; it is in the compatibility repository, linked below. Of 262 cases,
 261 matched on stdout and status, and 257 matched on stderr. In `w7_dirs`, native zsh finds
 the system function file for `autoload +X is-at-least`. The built-in implementation can run
 without that file, but the explicit load still reports the missing file.
@@ -65,6 +66,7 @@ zsh:1: bindkey: not supported in zsh script mode (dialectsh runs zsh scripts, no
 
 - Interactive mode, job control, ZLE, `bindkey`, `vared`, completion, history and `sched`.
 - Module commands including `zpty`, `zsocket`, `ztcp`, `zselect` and `zcurses`.
+- A word whose brace expansion makes more than 100,000,000 words, except a `for` over one literal range.
 - `emulate csh`, deferred justification widths, selected glob flags and options such as KSH_TYPESET.
 
 Loading an unsupported module with `zmodload` prints a diagnostic and returns status 1. This failure can be

@@ -64,7 +64,10 @@ function M.init(P, G)
     if P.isinstance(msg,B.Warning) then cat = P.typeof(msg)
     else
       if not cat or cat == N then cat = B.UserWarning end
-      if not P.issubclass(cat,B.Warning) then P.fail("TypeError") end
+      if not P.issubclass(cat,B.Warning) then
+        P.fail("TypeError",
+          "category must be a Warning subclass, not "..P.repr(P.kind(cat)=="class" and cat.name or P.type_name(cat)))
+      end
       msg = H.call(cat,msg)
     end
     local text = P.show(msg)
@@ -114,9 +117,11 @@ function M.init(P, G)
     local o = H.options(k)
     for i,key in ipairs({"message","category","filename","lineno","module","registry","module_globals","source"}) do
       if a[i] ~= nil then
-        if o[key] ~= nil then P.fail("TypeError") end
+        if o[key] ~= nil then P.bad_keyword(key,true) end
         o[key] = a[i]
-      elseif i <= 4 and o[key] == nil then P.fail("TypeError") end
+      elseif i <= 4 and o[key] == nil then
+        P.missing_arguments(o,{"message","category","filename","lineno"},4)
+      end
     end
     local module = o.module
     if not module or module == N then module = o.filename:gsub("%.py$","") end

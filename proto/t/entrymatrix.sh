@@ -96,4 +96,20 @@ tasks:
     done
   done
 done
+# --help of every frontend name describes that frontend: its own name or language, and POSIX sh only for sh
+for entry in $("$D" --list-frontends); do
+  [ -e "$entry" ] || ln -s "$D" "$entry"
+  name=${entry#dialectsh-}
+  status=0
+  got=$("./$entry" --help 2>&1) || status=$?
+  case $status/$name/$got in
+    0/sh/*"Usage: dialectsh-sh "*"(POSIX sh)"*) echo "ok $entry --help";;
+    0/*"Runs POSIX sh"*) echo "BAD $entry --help describes sh: $got"; bad=1;;
+    0/python/*"Python 3.13"*"-m MODULE"*"-E "*"-X "*) echo "ok $entry --help";;
+    0/python/*) echo "BAD $entry --help $got"; bad=1;;
+    # (ninja's own help ends with status 1)
+    0/"$name"/*[Uu]"sage:"*"$name"*|1/ninja/*"sage: ninja "*) echo "ok $entry --help";;
+    *) echo "BAD $entry --help got $status $got"; bad=1;;
+  esac
+done
 exit "$bad"

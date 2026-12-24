@@ -90,10 +90,10 @@ return function(P,G,parameter,signature,parameter_kind)
     return signature(P.list(params))
   end
   G._signature_strip_non_python_syntax = P.native(function(a,k)
-    if #a~=1 or #k>0 then P.fail("TypeError") end
+    if #a~=1 or #k>0 then P.bad_call(a, k, 1, 1) end
     local text=a[1]
     if text==N or text=="" then return P.tuple({text,N}) end
-    if type(text)~="string" then P.fail("TypeError") end
+    if type(text)~="string" then P.fail("TypeError", P.must_be("signature","str",text)) end
     local params,receiver={},N
     for _,part in ipairs(parts(text:sub(2,-2))) do
       local arg=part:match("^%s*(.-)%s*$")

@@ -93,22 +93,29 @@ function M.init(P, G)
   local function raiseHttpError(cls,...)
     raiseConstructed(P,H,cls,...)
   end
+  -- the state of a connection, by CPython's names
+  local function state(x) return x.pending and "Request-sent" or x.lines and "Request-started" or "Idle" end
   local function header(s)
     if type(s)=="number" then s=tostring(s) end
     if P.kind(s)=="bytes" then s=s.raw end
-    if type(s)~="string" then P.fail("TypeError") end
+    if type(s)~="string" then
+      P.fail("TypeError", "expected string or bytes-like object, got '"..P.type_name(s).."'")
+    end
     if s:find("[\r\n%z]") then P.fail("ValueError","Invalid header") end
     return s
   end
   local function request_target(method,path)
-    if type(method)~="string" or type(path)~="string" then P.fail("TypeError") end
+    if type(method)~="string" or type(path)~="string" then
+      P.fail("TypeError",
+        "expected string or bytes-like object, got '"..P.type_name(type(method)~="string" and method or path).."'")
+    end
     if method=="" or (method..path):find("[%z\1-\32\127]") then raiseHttpError(G.InvalidURL,"Invalid request") end
   end
   ns._http_vsn_str="HTTP/1.1"
   ns.__init__=nativeMethod(function(a,k)
     local x,o=a[1],H.options(k)
     local host,port=a[2] or o.host,a[3] or o.port or N
-    if type(host)~="string" then P.fail("TypeError") end
+    if type(host)~="string" then P.fail("TypeError", P.must_be("host","str",host)) end
     if host:find("[%s%z\r\n/?#@]") then raiseHttpError(G.InvalidURL,"Invalid host") end
     if port==N then
       local name,p=host:match("^(.*):([^:]*)$")
@@ -119,8 +126,10 @@ function M.init(P, G)
       end
     end
     host=host:gsub("^%[(.*)%]$","%1")
-    if port~=N and math.type(port)~="integer" then P.fail("TypeError") end
-    if port~=N and (port<0 or port>65535) then P.fail("OverflowError") end
+    if port~=N and math.type(port)~="integer" then
+      P.fail("TypeError", "'"..P.type_name(port).."' object cannot be interpreted as an integer")
+    end
+    if port~=N and (port<0 or port>65535) then P.fail("OverflowError", "port must be 0-65535.") end
     P.setattr(x,"host",host)
     P.setattr(x,"port",port==N and P.attr(x,"default_port") or port)
     P.setattr(x,"timeout",a[4] or o.timeout or N)
@@ -147,7 +156,7 @@ function M.init(P, G)
   ns.putrequest=nativeMethod(function(a,k)
     local x,method,path,o=a[1],a[2],a[3],H.options(k)
     request_target(method,path)
-    if x.pending or x.lines then raiseHttpError(G.CannotSendRequest) end
+    if x.pending or x.lines then raiseHttpError(G.CannotSendRequest,state(x)) end
     if path=="" then path="/" end
     local host=P.attr(x,"host")
     if host:find(":") then host="["..host.."]" end
@@ -160,7 +169,7 @@ function M.init(P, G)
   end)
   ns.putheader=nativeMethod(function(a)
     local x,key=a[1],header(a[2])
-    if not x.lines then raiseHttpError(G.CannotSendHeader) end
+    if not x.lines then raiseHttpError(G.CannotSendHeader,state(x)) end
     if key=="" or key:find("[:%s]") then P.fail("ValueError","Invalid header name") end
     local values={}
     for i=3,#a do values[#values+1]=header(a[i]) end
@@ -184,7 +193,7 @@ function M.init(P, G)
   ns.endheaders=nativeMethod(function(a,k)
     local v=H.bind(a,k,{"self","message_body"},{encode_chunked=true})
     local x=a[1]
-    if not x.lines then raiseHttpError(G.CannotSendHeader) end
+    if not x.lines then raiseHttpError(G.CannotSendHeader,state(x)) end
     local s=table.concat(x.lines,"\r\n").."\r\n\r\n"
     local body=v.message_body
     if body~=nil and body~=N then
@@ -232,7 +241,7 @@ function M.init(P, G)
       end
     end
     if x.tls then
-      if x.pending then raiseHttpError(G.CannotSendRequest) end
+      if x.pending then raiseHttpError(G.CannotSendRequest,state(x)) end
       x.pending={method=method,path=path,lines=lines,data=data}
       return N
     end
@@ -245,7 +254,7 @@ function M.init(P, G)
   ns.response_class=G.HTTPResponse
   ns.getresponse=nativeMethod(function(a)
     local x=a[1]
-    if not x.pending or x.response and not H.method(x.response,"isclosed") then raiseHttpError(G.ResponseNotReady) end
+    if not x.pending or x.response and not H.method(x.response,"isclosed") then raiseHttpError(G.ResponseNotReady,state(x)) end
     local pending=x.pending
     x.pending=nil
     if x.tls then return R.need("python/http_tls")(P,G,H,x,pending) end

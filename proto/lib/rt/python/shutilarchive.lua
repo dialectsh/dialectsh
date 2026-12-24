@@ -18,7 +18,9 @@ return function(P,G,check)
   end
   local function filename(x)
     local s=H.method(os,"fspath",x)
-    if type(s)~="string" then P.fail("TypeError") end
+    if type(s)~="string" then
+      P.fail("TypeError", "expected str, bytes or os.PathLike object, not "..P.type_name(x))
+    end
     return s
   end
   local function registry(read)
@@ -30,7 +32,7 @@ return function(P,G,check)
     }
     local prefix=read and "unpack" or "archive"
     G["get_"..prefix.."_formats"]=P.native(function(a,k)
-      if #a+#k~=0 then P.fail("TypeError") end
+      if #a+#k~=0 then P.bad_call(a, k, 0, 0) end
       local keys,out={},{}
       for name in pairs(formats) do keys[#keys+1]=name end
       table.sort(keys)
@@ -51,16 +53,19 @@ return function(P,G,check)
       if read then table.insert(names,2,"extensions") end
       local v=H.bind(a,k,names)
       local fn=v["function"]
-      if type(v.name)~="string" or not H.call(P.builtins.callable,fn) then P.fail("TypeError") end
+      if type(v.name)~="string" or not H.call(P.builtins.callable,fn) then
+        P.fail("TypeError",
+          type(v.name)~="string" and P.must_be("the name of a format","str",v.name) or "The "..P.repr(fn).." object is not callable")
+      end
       local extra,ext={},{}
       for pair in P.iter(value(v.extra_args,P.list({}))) do
         local args=H.array(pair)
-        if #args~=2 then P.fail("TypeError") end
+        if #args~=2 then P.bad_call(args, nil, 2, 2) end
         extra[#extra+1]=args
       end
       if read then
         for suffix in P.iter(v.extensions) do
-          if type(suffix)~="string" then P.fail("TypeError") end
+          if type(suffix)~="string" then P.fail("TypeError", "The registered function must be a callable") end
           for _,f in pairs(formats) do
             for _,x in ipairs(f.ext) do
               if x==suffix then P.raise(H.call(G.RegistryError,"extension already registered")) end
@@ -153,7 +158,7 @@ return function(P,G,check)
       return N
     end
     local zip=format=="zip"
-    if zip and v.filter~=nil then P.fail("TypeError") end
+    if zip and v.filter~=nil then P.fail("TypeError", "filter is only supported for tar archives") end
     local mod=P.import_module(zip and "zipfile" or "tarfile",0)
     local ok,t=pcall(H.method,mod,zip and "ZipFile" or "open",file)
     if not ok then

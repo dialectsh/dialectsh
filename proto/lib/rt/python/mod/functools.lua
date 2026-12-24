@@ -13,7 +13,8 @@ function M.init(P, G)
     end)
   end
   G.reduce=P.native(function(a,k)
-    if #k>0 or #a<2 or #a>3 then fail("TypeError") end
+    if #k>0 or #a<2 or #a>3 then P.bad_call(a, k, 2, 3) end
+    if not P.iterable(a[2]) then fail("TypeError","reduce() arg 2 must support iteration") end
     local src,total=P.iter(a[2]),a[3]
     if total==nil then total=src() end
     if total==nil then fail("TypeError","reduce() of empty iterable with no initial value") end
@@ -38,7 +39,7 @@ function M.init(P, G)
   local partial=callable("partial")
   G.partial=partial
   partial.namespace.__get__=P.native_method(function(a,k)
-    if #k~=0 or #a<2 or #a>3 then fail("TypeError") end
+    if #k~=0 or #a<2 or #a>3 then P.bad_call(a, k, 2, 3) end
     if a[2]~=N then
       local warnings=P.import_module("warnings",0)
       local text="functools.partial will be a method descriptor in future Python versions"
@@ -49,9 +50,12 @@ function M.init(P, G)
   end)
   partial.namespace.__new__=P.native(function(a,k)
     local cls=table.remove(a,1)
-    if P.kind(cls)~="class" or not P.issubclass(cls,partial) then fail("TypeError") end
+    if P.kind(cls)~="class" or not P.issubclass(cls,partial) then
+      fail("TypeError", P.bad_allocation("functools.partial",cls))
+    end
     local f=table.remove(a,1)
-    if not f or not P.call(B.callable,{f},{}) then fail("TypeError","the first argument must be callable") end
+    if not f then fail("TypeError","type 'partial' takes at least one argument") end
+    if not P.call(B.callable,{f},{}) then fail("TypeError","the first argument must be callable") end
     local obj,kw=P.instance(cls),P.dict()
     for _,p in ipairs(k) do P.set(kw,p[1],p[2]) end
     if P.isinstance(f,partial) and not f.attributes then
@@ -93,10 +97,12 @@ function M.init(P, G)
   end)
   partial.namespace.__setstate__=P.native_method(function(a,k)
     local obj,state=a[1],a[2]
-    if #k>0 or #a~=2 or P.kind(state)~="tuple" or state.n~=4 then fail("TypeError") end
+    if #k>0 or #a~=2 or P.kind(state)~="tuple" or state.n~=4 then
+      fail("TypeError", "invalid partial state")
+    end
     local f,args,kw,d=table.unpack(state.data)
     if not P.call(B.callable,{f},{}) or P.kind(P.payload(args))~="tuple"
-      or kw~=N and P.kind(P.payload(kw))~="dict" or d~=N and P.kind(d)~="dict" then fail("TypeError") end
+      or kw~=N and P.kind(P.payload(kw))~="dict" or d~=N and P.kind(d)~="dict" then fail("TypeError", "invalid partial state") end
     local values=P.payload(args)
     if kw==N then kw=P.dict() elseif P.kind(kw)~="dict" then kw=P.dict_copy(P.payload(kw)) end
     obj.func,obj.args,obj.keywords=f,values,kw
@@ -153,7 +159,9 @@ function M.init(P, G)
   for _,name in ipairs({"cache_clear","cache_info"}) do
     wrapper.namespace[name]=P.native_method(function(a,k)
       checkPositional(P,a,k,1)
-      if not P.isinstance(a[1],wrapper) then fail("TypeError") end
+      if not P.isinstance(a[1],wrapper) then
+        fail("TypeError", P.wrong_receiver(name,"functools._lru_cache_wrapper",a[1]))
+      end
       return a[1][name]()
     end)
     wrapper.namespace[name].signature_names="self"
@@ -177,7 +185,7 @@ function M.init(P, G)
     local opts=H.bind(a,k,fields)
     local result,data=P.instance(info),{}
     for i,key in ipairs(fields) do
-      if opts[key]==nil then fail("TypeError") end
+      if opts[key]==nil then P.missing_arguments(opts,fields,#fields) end
       data[i]=opts[key]
       P.write_attribute(result,key,data[i])
     end
@@ -259,10 +267,15 @@ function M.init(P, G)
   wrapper.constructor=P.native(function(a,k)
     local opts=H.bind(a,k,{"user_function","maxsize","typed","cache_info_type"})
     local f,max=opts.user_function,opts.maxsize
-    if f==nil or max==nil or opts.typed==nil or opts.cache_info_type==nil then fail("TypeError") end
+    if f==nil or max==nil or opts.typed==nil or opts.cache_info_type==nil then
+      P.missing_arguments(opts,{"user_function","maxsize","typed","cache_info_type"},4)
+    end
     if not H.call(B.callable,f) then fail("TypeError","the first argument must be callable") end
     if max~=N then
       if not P.ints.isint(P.payload(max)) and type(max)~="boolean" then fail("TypeError","maxsize should be integer or None") end
+      if not P.ints.isint(P.payload(max)) and type(max)~="boolean" then
+        fail("TypeError","Expected first argument to be an integer, a callable, or None")
+      end
       max=math.max(0,P.index(max))
     end
     return cache(f,max,P.truth(opts.typed),opts.cache_info_type)
@@ -274,6 +287,9 @@ function M.init(P, G)
     if max==nil then max=128 end
     if max~=N then
       if P.call(B.callable,{max},{}) then return cache(max,128,typed~=nil and P.truth(typed)) end
+      if not P.ints.isint(P.payload(max)) and type(max)~="boolean" then
+        fail("TypeError","Expected first argument to be an integer, a callable, or None")
+      end
       max=math.max(0,P.index(max))
     end
     return single(function(f) return cache(f,max,typed~=nil and P.truth(typed)) end)
@@ -333,7 +349,7 @@ function M.init(P, G)
     end),P.native(replace),P.native(replace))
     ns.__call__=P.native_method(function(a,k)
       local args=P.bind_slots(a,k,2,{obj=2})
-      if args[2]==nil then fail("TypeError") end
+      if args[2]==nil then P.bad_call(args, nil, 2) end
       return wrapper(args[1].comparator,args[2])
     end)
     for name,op in pairs(ops) do
@@ -346,7 +362,7 @@ function M.init(P, G)
     end
     G.cmp_to_key=P.native(function(a,k)
       local args=P.bind_slots(a,k,1,{mycmp=1})
-      if args[1]==nil then fail("TypeError") end
+      if args[1]==nil then P.bad_call(args, nil, 1) end
       return wrapper(args[1])
     end)
   end
@@ -418,7 +434,7 @@ function M.init(P, G)
     P.setattr(obj,"_clear_cache",P.attr(cache,"clear"))
     P.setattr(obj,"dispatch",single(dispatch))
     P.setattr(obj,"register",P.native(function(a,k)
-      if #a<1 or #a>2 or #k>0 then fail("TypeError") end
+      if #a<1 or #a>2 or #k>0 then P.bad_call(a, k, 1, 2) end
       local cls,fn,key=a[1],a[2]
       local function invalid()
         local desc=P.repr(cls)

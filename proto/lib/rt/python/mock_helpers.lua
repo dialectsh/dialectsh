@@ -46,9 +46,11 @@ return function(P,G,H,Call,Patch,resolve,methods)
   G._magics=call(B.set,P.list(keys))
   G._get_target=f(function(a,k)
     local target=bind_named(a,k,"target",1).target
-    if type(target)~="string" then P.fail("TypeError") end
+    if type(target)~="string" then
+      P.fail("TypeError", "Need a valid target to patch. You supplied: "..P.repr(target))
+    end
     local prefix,key=target:match("^(.+)%.([^.]+)$")
-    if not prefix then P.fail("TypeError") end
+    if not prefix then P.fail("TypeError", "Need a valid target to patch. You supplied: "..P.repr(target)) end
     return P.tuple({f(function() return resolve(prefix) end),key})
   end)
   local sent=H.class("_SentinelObject",{
@@ -72,7 +74,9 @@ return function(P,G,H,Call,Patch,resolve,methods)
   G.sentinel.attrs.DEFAULT=G.DEFAULT
   G.seal=f(function(a,k)
     local function seal(obj)
-      if not P.isinstance(obj,G.NonCallableMock) then P.fail("TypeError") end
+      if not P.isinstance(obj,G.NonCallableMock) then
+        P.fail("TypeError", P.must_be("seal() argument 'mock'","a mock",obj))
+      end
       obj.sealed=true
       for _,child in pairs(obj.children) do seal(child) end
     end

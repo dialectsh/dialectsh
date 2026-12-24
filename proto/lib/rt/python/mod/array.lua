@@ -14,7 +14,9 @@ function M.init(P, G)
   local unicode={width=4}
   function unicode.read(s,i)
     local n=string.unpack("I4",s,i)
-    if n>0x10ffff then P.fail("ValueError") end
+    if n>0x10ffff then
+      P.fail("ValueError", "character U+"..string.format("%x",n).." is not in range [U+0000; U+10ffff]")
+    end
     return utf8.char(n)
   end
   function unicode.write(x)
@@ -59,7 +61,9 @@ function M.init(P, G)
     ns[name]=P.native_method(function(a) return fn(table.unpack(a)) end)
   end
   bindMethod("__init__",function(o,c,v,...)
-    if select("#",...)>0 then P.fail("TypeError") end
+    if select("#",...)>0 then
+      P.fail("TypeError", "array() takes at most 2 arguments ("..2+select("#",...).." given)")
+    end
     init(o,c,"")
     if v~=nil then
       if P.byte_kind(P.kind(v)) then return frombytes(o,v) end
@@ -88,7 +92,7 @@ function M.init(P, G)
     return it
   end)
   ns.fromfile=P.native_method(function(a,k)
-    if #a~=3 or #k>0 then P.fail("TypeError") end
+    if #a~=3 or #k>0 then P.bad_call(a, k, 3, 3) end
     local o,n=a[1],P.index(a[3])
     if n<0 or n>math.maxinteger//o.width then P.fail("ValueError","negative count") end
     local size=n*o.width
@@ -131,7 +135,10 @@ function M.init(P, G)
     return N
   end)
   bindMethod("fromunicode",function(o,v)
-    if o.field~=unicode or type(v)~="string" then P.fail("ValueError") end
+    if o.field~=unicode or type(v)~="string" then
+      P.fail("TypeError",
+        o.field~=unicode and "fromunicode() may only be called on unicode type arrays ('u' or 'w')" or P.must_be("fromunicode() argument","str",v))
+    end
     return extend(o,v)
   end)
   local function values(o)
@@ -145,10 +152,15 @@ function M.init(P, G)
   local formats={B=0,b=1,H=2,h=4,I=6,i=8,L=10,l=12,Q=10,q=12,f=14,d=16,u=20,w=20}
   local integers={[0]="B","b","H","H","h","h","I","I","i","i","Q","Q","q","q"}
   G._array_reconstructor=P.native(function(a,k)
-    if #a~=4 or #k>0 then P.fail("TypeError") end
+    if #a~=4 or #k>0 then P.bad_call(a, k, 4, 4) end
     local target,c,fmt,data=a[1],a[2],P.index(a[3]),P.payload(a[4])
-    if not P.issubclass(target,cls) or P.kind(data)~="bytes" then P.fail("TypeError") end
-    if type(c)~="string" or utf8.len(c)~=1 then P.fail("TypeError") end
+    if not P.issubclass(target,cls) or P.kind(data)~="bytes" then
+      P.fail("TypeError",
+        P.kind(data)~="bytes" and "fourth argument should be bytes, not "..P.type_name(data) or P.repr(target).." is not a subtype of array.array")
+    end
+    if type(c)~="string" or utf8.len(c)~=1 then
+      P.fail("TypeError", "second parameter must be a valid type code")
+    end
     if not formats[c] then P.fail("ValueError","second argument must be a valid type code") end
     if fmt<0 or fmt>21 then P.fail("ValueError","third argument must be a valid machine format code.") end
     if formats[c]==fmt then return H.call(target,c,data) end
@@ -171,7 +183,9 @@ function M.init(P, G)
     return P.tuple({G._array_reconstructor,args,state})
   end)
   bindMethod("tounicode",function(o)
-    if o.field~=unicode then P.fail("ValueError") end
+    if o.field~=unicode then
+      P.fail("ValueError", "tounicode() may only be called on unicode type arrays ('u' or 'w')")
+    end
     return table.concat(values(o))
   end)
   bindMethod("__repr__",function(o)
@@ -277,7 +291,7 @@ function M.init(P, G)
   end)
   bindMethod("pop",function(o,k)
     if k==nil then k=-1 end
-    local i=P.position(o,k,"pop index out of range")
+    local i=P.position(o,k,length(o)==0 and "pop from empty array" or "pop index out of range")
     local x=read(o,i-1)
     splice(o,i-1,i,"")
     return x
@@ -307,7 +321,10 @@ function M.init(P, G)
   end
   for _,mode in ipairs({"index","count","remove","__contains__"}) do
     bindMethod(mode,function(o,x,start,stop,...)
-      if x==nil or (mode~="index" and start~=nil) or select("#",...)>0 then P.fail("TypeError") end
+      if x==nil or (mode~="index" and start~=nil) or select("#",...)>0 then
+        P.fail("TypeError",
+          "array.array."..mode.."() takes "..(mode=="index" and "from 1 to 3 arguments" or "exactly one argument"))
+      end
       return search(o,x,mode,start,stop)
     end)
   end

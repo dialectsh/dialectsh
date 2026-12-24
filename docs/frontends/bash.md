@@ -7,7 +7,7 @@ $ dialectsh-bash script.sh args
 $ dialectsh-bash -c 'declare -A m=([x]=1 [y]=2); echo "${#m[@]} keys, BASH_VERSION=$BASH_VERSION"'
 2 keys, BASH_VERSION=5.3.0(1)-release
 $ dialectsh-bash --version | head -n 1
-dialectsh 0.1.3 (GNU bash 5.3 compatible)
+dialectsh 0.1.4 (GNU bash 5.3 compatible)
 ```
 
 A link named `bash` runs the same mode, and so does `dialectsh --dialect bash`. `BASH_VERSION` and `BASH_VERSINFO`
@@ -180,6 +180,9 @@ These stop with a message rather than doing something different:
   This includes key sequences containing an escaped quote, such as `bind '"\C-x\"": "hello"'`.
   Other `bind` settings have no effect.
 - `suspend` at a terminal.
+- a word whose brace expansion makes more than 100,000,000 words, such as `echo {1..1000000000}`. The script stops
+  before its first command when the word is in its text, else at the command. A `for` over one range,
+  `for i in {1..1000000000}`, has no such limit: it takes the numbers one by one.
 
 ```console
 $ dialectsh-bash -r -c 'cd /'

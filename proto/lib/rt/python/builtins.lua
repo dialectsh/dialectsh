@@ -15,7 +15,10 @@ function M.install(P)
       s=s:gsub("\237([\160-\191])([\128-\191])",function(a,b)
         local high=a:byte()
         -- Only middle bytes 0xB2 and 0xB3 encode that range.
-        if high ~= 0xB2 and high ~= 0xB3 then fail("UnicodeEncodeError") end
+        if high ~= 0xB2 and high ~= 0xB3 then
+          local at = P.length(s:sub(1, s:find("\237" .. a .. b, 1, true) - 1))
+          fail("UnicodeEncodeError", "utf-8", s, at, at + 1, "surrogates not allowed")
+        end
         return string.char((high-176)*64+b:byte()-128)
       end)
     end
@@ -29,12 +32,16 @@ function M.install(P)
         if not slots then fail("TypeError",name.."() takes no keyword arguments") end
         local bound=table.move(args,1,#args,1,{})
         fill_keywords(bound, kw, function(name) return slots[name] end)
-        for i=1,#args+#kw do
-          if bound[i]==nil then fail("TypeError") end
-        end
         args=bound
       end
-      if #args<low or #args>high then fail("TypeError") end
+      for i=1,slots and low or 0 do
+        if args[i]==nil then
+          local names={}
+          for key,at in pairs(slots) do names[at]=key end
+          P.missing_arguments(args,names,low)
+        end
+      end
+      if #args<low or #args>high then P.bad_call(args,nil,low,high) end
       return body(table.unpack(args))
     end)
     if low <= 1 and high >= 1 then B[name].unary = body end
@@ -66,7 +73,11 @@ function M.install(P)
   builtin("ord",1,1,function(s)
     s=P.payload(s)
     if P.byte_kind(kind(s)) and #s.raw==1 then return s.raw:byte() end
-    if type(s)~="string" or P.length(s)~=1 then fail("TypeError") end
+    if type(s)~="string" or P.length(s)~=1 then
+      fail("TypeError",
+        type(s) == "string" and "ord() expected a character, but string of length " .. P.length(s) .. " found" or P.byte_kind(kind(s)) and "ord() expected a character, but string of length " .. #s.raw .. " found"
+        or "ord() expected string of length 1, but " .. P.type_name(s) .. " found")
+    end
     return utf8.codepoint(s,1,1,true)
   end)
   builtin("chr",1,1,function(x)
@@ -130,13 +141,19 @@ function M.install(P)
       end
       x=P.payload(x)
       if P.byte_kind(kind(x)) then x,ascii_only=x.raw,true end
-      if type(x)~="string" then fail("TypeError") end
+      if type(x)~="string" then fail("TypeError", "int() can't convert non-string with explicit base") end
     end
     if type(x)=="string" then return parse_integer(x,base or 10,ascii_only) end
     if type(x)=="boolean" or I.isint(x) then return integer(x) end
     if type(x)~="number" then
       local f=P.special(x,"__int__")
-      if f then return integer(P.call(f,{},{})) end
+      if f then
+        local result=P.call(f,{},{})
+        if not I.isint(P.payload(result)) and type(result)~="boolean" then
+          fail("TypeError","__int__ returned non-int (type "..P.type_name(result)..")")
+        end
+        return integer(result)
+      end
       if P.is_memoryview(x) then return parse_integer(P.buffer(x,"TypeError"),10,true) end
       if P.byte_kind(kind(P.payload(x))) and not P.special_raw(x,"__index__") then
         return parse_integer(P.buffer(x),10,true)
@@ -147,18 +164,19 @@ function M.install(P)
       if P.special_raw(x,"__index__") then return P.wide_index(x) end
       local trunc=P.special(x,"__trunc__")
       if trunc then return P.wide_index(P.call(trunc,{},{})) end
-      return P.wide_index(x)
+      fail("TypeError", "int() argument must be a string, a bytes-like object or a real number, not '" .. P.type_name(x) .. "'")
     end
     return I.trunc(x)
   end,{base=2})
   builtin("float",0,1,function(x)
+    local given=x
     if x==nil then return 0.0 end
     if type(x)=="boolean" then x=integer(x) end
     if kind(x)=="instance" then
       local f=P.special(x,"__float__")
       if f then
         local result=P.payload(P.call(f,{},{}))
-        if math.type(result)~="float" then fail("TypeError","__float__ returned non-float") end
+        if math.type(result)~="float" then fail("TypeError",P.type_name(x)..".__float__ returned non-float (type "..P.type_name(result)..")") end
         return result
       end
       if P.special_raw(x,"__index__") then x=P.wide_index(x) else x=P.payload(x) end
@@ -167,20 +185,26 @@ function M.install(P)
     local ascii_only=false
     if P.is_memoryview(x) then x,ascii_only=P.buffer(x,"TypeError"),true end
     if P.byte_kind(kind(x)) then x,ascii_only=x.raw,true end
-    if type(x)~="string" then fail("TypeError") end
+    if type(x)~="string" then
+      fail("TypeError", "float() argument must be a string or a real number, not '" .. P.type_name(given) .. "'")
+    end
     if ascii_only then
-      if x:find("[\128-\255]") then fail("ValueError") end
+      if x:find("[\128-\255]") then
+        fail("ValueError", "could not convert string to float: " .. P.repr(given))
+      end
     else
       x=numeric_ascii(x)
     end
-    if not x or x:find("^_") or x:find("_$") or x:find("%D_") or x:find("_%D") then fail("ValueError") end
+    if not x or x:find("^_") or x:find("_$") or x:find("%D_") or x:find("_%D") then
+      fail("ValueError", "could not convert string to float: " .. P.repr(given))
+    end
     x=x:gsub("_","")
     local sign,word=x:lower():match("^%s*([+-]?)(%a+)%s*$")
     if word=="inf" or word=="infinity" then return sign=="-" and -math.huge or math.huge end
     if word=="nan" then return P.new_nan(sign=="-") end
-    if x:find("[xX]") then fail("ValueError") end
+    if x:find("[xX]") then fail("ValueError", "could not convert string to float: " .. P.repr(given)) end
     local value=tonumber(x)
-    if not value then fail("ValueError") end
+    if not value then fail("ValueError", "could not convert string to float: " .. P.repr(given)) end
     if value==0 and x:match("^%s*%-") then return -0.0 end
     return value*1.0
   end)
@@ -203,6 +227,7 @@ function M.install(P)
     end)
   end
   B.dict=P.native(function(args,kw)
+    if #args>1 then fail("TypeError","dict expected at most 1 argument, got "..#args) end
     local d=P.dict()
     P.call(P.method(d,"update"),args,kw)
     return d
@@ -235,14 +260,14 @@ function M.install(P)
   B.min,B.max=extreme("Lt", "min"),extreme("Gt", "max")
   B.min.function_name, B.max.function_name = "min", "max"
   B.sorted=P.native(function(args,kw)
-    if #args~=1 then fail("TypeError") end
+    if #args~=1 then P.bad_call(args, nil, 1, 1) end
     local values={}
     P.extend(values,args[1])
     local key,reverse=N,false
     for _,pair in ipairs(kw) do
       if pair[1]=="key" then key=pair[2]
       elseif pair[1]=="reverse" then reverse=P.truth(pair[2])
-      else fail("TypeError") end
+      else fail("TypeError", "sort() got an unexpected keyword argument " .. P.repr(pair[1])) end
     end
     local rows={}
     for i,x in ipairs(values) do
@@ -364,7 +389,8 @@ function M.install(P)
       if cls==b or b==B.object or (cls==B.bool and b==B.int) then return true end
       if kind(b)=="class" then return kind(cls)=="class" and P.issubclass(cls,b) end
       if kind(b)=="type" or (kind(b)=="native" and b.name) then return false end
-      fail("TypeError")
+      fail("TypeError", instance ~= nil and "isinstance() arg 2 must be a type, a tuple of types, or a union"
+        or "issubclass() arg 2 must be a class, a tuple of classes, or a union")
     end
     if matches_type(a) then return true end
     if instance~=nil and kind(instance)=="instance" then
@@ -540,7 +566,7 @@ function M.install(P)
   end
   local function read_attr(x,name,default)
     local raw=P.payload(name)
-    if type(raw)~="string" then fail("TypeError") end
+    if type(raw)~="string" then fail("TypeError", P.bad_attribute_name(name)) end
     local ok,result=pcall(P.attr,x,kind(x)=="instance" and name or raw)
     if ok then return result end
     if default~=nil and type(result)=="table" and result.python and P.matches(result,B.AttributeError) then

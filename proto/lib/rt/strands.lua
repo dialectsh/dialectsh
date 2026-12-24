@@ -185,7 +185,7 @@ end
 -- (make -f -: its temporary copy of standard input goes however the run ends, a makefile that fails to load too)
 function R.runexit(S)
   local mk = S.make
-  if mk and mk.owner and mk.owner == vp.self() and mk.tempstdin then
+  if mk and mk.owner and mk.tempstdin and mk.owner == R.need("make_cli").me() then
     R.need("make_cli").removeStdin(S, mk)
   end
   local t = S.traps[0]
@@ -299,7 +299,7 @@ function __strand(code, S, args)
       local k, v = P.env[i]:match("^([^=]*)=(.*)$")
       if k then S.vars[k] = {v = v, x = true} end
     end
-    S.pid = vp.self()
+    S.pid = select(4, vp.self())
     R.cur = S
     S.startign = {}
     for _, n in ipairs(vp.ignored()) do
@@ -513,6 +513,11 @@ function __onsignal(n)
       R.exitundo(S)
       R.runexit(S)
     end
+    -- (from here on what is still running is told of the hangup and left: R.reap)
+    if n == 1 then R.hungup = true end
+    -- No further signal cuts short: a make's clean-up of its unfinished files, from here to its end; after a hangup
+    -- a stage of dialectsh script, which ends its command now (M.stage in lib/rt/sh.lua: the script's own HUP comes too)
+    if S and (S.cleansup or n == 1 and S.lsh) then vp.mask(1) end
     throw("sig", n)
   elseif t ~= "" then
     S.trapq = S.trapq or {}
@@ -734,9 +739,15 @@ function waitfor1(S, id, rep)
   end
 end
 
+-- what ends a strand that is not wanted any more
+local function endsig(S) return R.hungup and 1 or S.traps[15] == "" and 9 or 15 end
 -- end children for good: signal, grace, KILL; always takes every status. Signals to us wait meanwhile
+-- Without sig it is TERM, but HUP after a hangup, and then they are never killed: one that ignores it was meant to
+-- outlive the terminal (nohup), as under a shell (endkids, core/vp.c). A kill the script asks for says 15
 function R.reap(ids, sig, grace)
   if #ids == 0 then return {} end
+  local hungup = R.hungup and not sig
+  if hungup then sig = 1 end
   local m = vp.mask(1)
   -- -> {[id]={status,info,signal}}: what each stage ended with
   local got = {}
@@ -751,6 +762,7 @@ function R.reap(ids, sig, grace)
       end
       if #left > 0 then
         if not hard and vp.now() > stop then
+          if hungup then break end
           hard = true
           for _, id in ipairs(left) do vp.kill(id, 9) end
         end
@@ -856,59 +868,82 @@ function R.pipeline(S, stages, neg, inlast, defer)
   if S.dialect == "sh" then S.psfresh = true end
   return R.status(S, st)
 end
+-- puts each descriptor `from` in the place `to` (list: {from, to}, ...) while a strand is launched. Returns what puts
+-- back what was there; when one cannot be saved (raised), those before it are back already
+local function installfds(S, list)
+  local done = {}
+  local function back()
+    for k = #done, 1, -1 do
+      local to, old = done[k].to, done[k].old
+      if old then
+        vp.dup2(old, to)
+        vp.close(old)
+      else
+        vp.close(to)
+      end
+    end
+  end
+  for _, f in ipairs(list) do
+    local ok, old = pcall(save, S, f[2])
+    if not ok then
+      back()
+      error(old, 0)
+    end
+    done[#done + 1] = {to = f[2], old = old}
+    vp.dup2(f[1], f[2])
+  end
+  return back
+end
+-- the two pipes of a coprocess: its output's read and write end, its input's read and write end, or nil and why. bash's
+-- numbers: each the highest free at or below 63, in the order its read end, the child's write end, the child's read
+-- end, its write end (63 60 for the first). Ours are hidden from the strands started later
+function R.coprocpipes()
+  local fds = {}
+  local function fail(why)
+    for _, fd in ipairs(fds) do vp.close(fd) end
+    return nil, why
+  end
+  for k = 1, 3, 2 do
+    local r, w = vp.pipe()
+    if not r then return fail("pipe: " .. tostring(w)) end
+    fds[k], fds[k + 1] = r, w
+  end
+  for k, fd in ipairs(fds) do
+    local to = R.hifd()
+    vp.dup2(fd, to)
+    vp.close(fd)
+    fds[k] = to
+  end
+  for k = 1, 4, 3 do
+    local ok, why = vp.hide(fds[k])
+    if not ok then return fail(why) end
+  end
+  return table.unpack(fds)
+end
 -- a stage: the new strand inherits fds 0/1 as they are when it is launched
 function R.stage(S, fn, i, o, bg, own)
   -- bg: not waited for (a process substitution: a process, as a job is); own: it closes its copies of i and o, keeping
   -- 0 and 1
-  local s0, s1
-  if i then
-    s0 = save(S, 0)
-    vp.dup2(i, 0)
-  end
-  if o then
-    s1 = save(S, 1)
-    vp.dup2(o, 1)
-  end
+  local list = {}
+  if i then list[1] = {i, 0} end
+  if o then list[#list + 1] = {o, 1} end
+  local back = installfds(S, list)
   -- Bash (including bash --posix) lets a job in a pipeline stage keep the pipe as standard input.
   local pin = S.pipein
   if i and S.bash then S.pipein = true end
   local ok, id = pcall(R.strand, S, fn, own and i and o and {{i, 0}, {o, 1}} or nil, bg)
   S.pipein = pin
-  if i then
-    if s0 then
-      vp.dup2(s0, 0)
-      vp.close(s0)
-    else
-      vp.close(0)
-    end
-  end
-  if o then
-    if s1 then
-      vp.dup2(s1, 1)
-      vp.close(s1)
-    else
-      vp.close(1)
-    end
-  end
+  back()
   if not ok then error(id, 0) end
   return id
 end
 -- launch a strand with fds {[0]=,[1]=,[2]=,...} installed while it is created
 function R.launchfds(S, code, fds, args, bg, reserve)
-  local sv = {}
-  for n, f in pairs(fds) do
-    sv[n] = save(S, n)
-    vp.dup2(f, n)
-  end
+  local list = {}
+  for n, f in pairs(fds) do list[#list + 1] = {f, n} end
+  local back = installfds(S, list)
   local ok, id = pcall(R.strand, S, code, nil, bg, args, nil, nil, reserve)
-  for n, o in pairs(sv) do
-    if o then
-      vp.dup2(o, n)
-      vp.close(o)
-    else
-      vp.close(n)
-    end
-  end
+  back()
   if not ok then error(id, 0) end
   return id
 end
@@ -1075,7 +1110,7 @@ function R.proc(S, sp)
     end
     errdone()
     if P.id then
-      if not natural then vp.kill(P.id, S.traps[15] == "" and 9 or 15) end
+      if not natural then vp.kill(P.id, endsig(S)) end
       -- the end of the process through the caller's wait first: R.waitfor then returns at once
       if wait then
         while true do
@@ -1100,7 +1135,7 @@ local PAR = [[local S,a=... local f,e=load(a.code,"=parallel","t",R.genv) if not
 function R.parallel(S, code, argslist)
   local ids, pos, o, err = {}, {}, {}, nil
   local function stop()
-    for i = 1, #ids do vp.kill(ids[i], S.traps[15] == "" and 9 or 15) end
+    for i = 1, #ids do vp.kill(ids[i], endsig(S)) end
   end
   local ok, e = pcall(function()
     for i = 1, #argslist do
@@ -1117,12 +1152,13 @@ function R.parallel(S, code, argslist)
         local f
         if type(r) == "table" then f = r.__xerr or r.err or (type(r.ok) == "table" and r.ok.err) end
         if not f and st ~= 0 then f = "worker exited with status " .. st end
+        if not f and type(r) ~= "table" then f = "the worker's result is lost" end
         if f then
           if not err then
             err = f
             stop()
           end
-        elseif type(r) == "table" then
+        else
           o[at] = r.ok
         end
       end
@@ -1159,7 +1195,7 @@ local function bgdirect(S, ew, pg)
   if S.restricted or not ew or not DSH_CHILD or #hooks > 0 or R.isoall or R.trapset(S) then return nil end
   local kind, impl, fc = R.resolve(S, ew[1])
   local av = table.move(ew, 1, #ew, 1, {})
-  if fc == "collate" and (fbenv("DSH_NOFALLBACK") or fbenv("DSH_FALLBACK_LOG")) then return nil end
+  if fc == "collate" and (vp.untrusted() or fbenv("DSH_NOFALLBACK") or fbenv("DSH_FALLBACK_LOG")) then return nil end
   -- A direct C utility process would skip the runtime's option checks: a call ours does not support goes through a
   -- process of the shell, whose R.exec hands it over or refuses it
   if kind == "applet" and not R.accepts[ew[1]](av) then return nil end

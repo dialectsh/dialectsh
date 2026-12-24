@@ -51,6 +51,28 @@ True" "" --dialect python "$P/smoke/state_arguments.py"
   check archive-arguments 0 "True
 True" "" --dialect python "$P/smoke/archive_arguments.py"
   check tar-safe-default 0 "$(cat "$P/smoke/tar_safe_default.out")" "" --dialect python "$P/smoke/tar_safe_default.py"
+  # not in mod/: CPython shares a database in WAL mode, dialectsh takes it for itself
+  check sqlite-wal 0 "$(cat "$P/smoke/sqlite_wal.out")" "" --dialect python "$P/smoke/sqlite_wal.py"
+  check sqlite-wal-own 0 "$(cat "$P/smoke/sqlite_wal_own.out")" "" --dialect python "$P/smoke/sqlite_wal_own.py"
+  # not in mod/: CPython goes on with a closed connection, and takes a collation that fails for "equal"
+  check sqlite-closed 0 "$(cat "$P/smoke/sqlite_closed.out")" "" --dialect python "$P/smoke/sqlite_closed.py"
+  check sqlite-collation-error 0 "$(cat "$P/smoke/sqlite_collation_error.out")" "" --dialect python "$P/smoke/sqlite_collation_error.py"
+  check sqlite-collation-returning 0 "$(cat "$P/smoke/sqlite_collation_returning.out")" "" --dialect python \
+    "$P/smoke/sqlite_collation_returning.py"
+)
+# Under a policy: the modes of the open events, and every socket refused.
+(
+  D=$(readlink -f "$D")
+  mkdir "$T/policy"
+  cd "$T/policy"
+  for name in f fr fw fa; do printf data > $name; done
+  DSH_POLICY=$P/smoke/policy_open.lua; export DSH_POLICY
+  check policy-open-modes 0 "$(cat "$P/smoke/policy_open.out")" "" --dialect python "$P/smoke/policy_open.py"
+  check policy-sockets 0 "$(cat "$P/smoke/policy_net.out")" "" --dialect python "$P/smoke/policy_net.py"
+  unset DSH_POLICY
+  check policy-sockets-control 0 "$(sed 's/PermissionError 13$/ConnectionRefusedError 111/
+    s/PermissionError \[.*/ConnectionRefusedError [Errno 111] Connection refused/; s/^bind .*/bind done/' "$P/smoke/policy_net.out")" "" \
+    --dialect python "$P/smoke/policy_net.py"
 )
 # Run as a real script. The differential exec wrapper retains its globals.
 check generator-shutdown 0 "$(cat "$P/smoke/generator_shutdown.out")" "" --dialect python "$P/smoke/generator_shutdown.py"
@@ -359,6 +381,11 @@ check own-name 0 '42' '' -c 'print(6 * 7)'
 check own-name-untrusted 2 '' 'cannot run untrusted' --untrusted -c 'print(1)'
 check version 0 "dialectsh $V (Python 3.13 subset, experimental)" '' --version
 D=$D0
+# A fault inside a native function is a SystemError; limits, refusals and cancellation stay out of Python's reach.
+check lua-faults 0 "$(cat "$P/smoke/lua_faults.out")" "" --dialect lua "$P/smoke/lua_faults.lua"
+check sqlite-cursor-gc 0 "$(cat "$P/smoke/sqlite_cursor_gc.out")" "" --dialect lua "$P/smoke/sqlite_cursor_gc.lua"
+check internal-errors 0 "$(cat "$P/smoke/internal_errors.out")" "denied by policy: secret" \
+  --dialect lua "$P/smoke/internal_errors.lua"
 # Separate compiler invocations on the same VM must not share interpreter state.
 check isolation 0 '1
 1' '' --dialect lua -c '
@@ -510,6 +537,31 @@ if [ "$status" != 1 ] || ! grep -q '^BAD ' "$T/matrix"; then
   exit 1
 fi
 echo "ok syntax mismatch status"
+
+# -m: the native modules with a command, a refusal in words for the others, and the user's own modules and packages
+check module-sqlite 0 'usage: python -m sqlite3 [-h] [-v] [database] [sql]' '' --dialect python -m sqlite3 -h
+check module-sqlite-query 0 '(2, 3)' '' --dialect python -m sqlite3 :memory: 'select 1+1, 3'
+check module-calendar 0 '   February 2021
+Mo Tu We Th Fr Sa Su
+ 1  2  3  4  5  6  7
+ 8  9 10 11 12 13 14
+15 16 17 18 19 20 21
+22 23 24 25 26 27 28' '' --dialect python -m calendar 2021 2
+check module-uuid 0 4f3f2898-69e3-5a0d-820a-c4e87987dbce '' --dialect python -m uuid -u uuid5 -n @dns -N a
+for m in random http.server asyncio http xml.etree.ElementTree; do
+  check "module-refused-$m" 1 '' "dialectsh-python: -m $m is not supported; docs/frontends/python.md" --dialect python -m $m
+done
+check module-missing 1 '' 'dialectsh-python: No module named nosuch' --dialect python -m nosuch
+(
+  mkdir -p "$T/mods/tool" "$T/mods/bare"
+  : >"$T/mods/tool/__init__.py"
+  : >"$T/mods/bare/__init__.py"
+  echo 'import sys; print(__name__, __package__, sys.argv[1:])' >"$T/mods/tool/__main__.py"
+  export PYTHONPATH="$T/mods"
+  check module-package 0 "__main__ tool ['x', '-h']" '' --dialect python -m tool x -h
+  check module-bare 1 '' "No module named bare.__main__; 'bare' is a package and cannot be directly executed" \
+    --dialect python -m bare
+)
 
 check positional-binding 0 'old False
 new 2

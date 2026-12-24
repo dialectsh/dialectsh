@@ -92,7 +92,7 @@ return function(P,G,D,unary,binary,divide)
     -- removed in exp. Recompute near a half-way rounding boundary.
     local n=c.prec+extra+30
     while true do
-      D.check(n<4300,"OverflowError")
+      D.check(n<4300,"OverflowError","the precision is too large")
       local w=workspace(n)
       local z
       if name=="exp" then z=w.exp(w.scale(w.unit,x))
@@ -144,7 +144,7 @@ return function(P,G,D,unary,binary,divide)
   local function power(c,x,y,mod)
     if mod~=nil and mod~=P.none then
       local z=D.coerce(mod)
-      D.check(z)
+      D.check(z,"TypeError","conversion from "..P.type_name(mod).." to Decimal is not supported")
       if nan(x) or nan(y) or nan(z) then
         -- A signalling NaN in any of the three operands wins over quiet ones.
         for _,v in ipairs({x,y,z}) do
@@ -227,8 +227,11 @@ return function(P,G,D,unary,binary,divide)
   binary("power",power)
   D.ctx.power=P.native_method(function(a,k)
     local c,x,y,z=D.bind(a,k,{"self","a","b","modulo"},3)
-    x,y=D.coerce(x),D.coerce(y)
-    D.check(x and y)
+    local left,right=D.coerce(x),D.coerce(y)
+    if not left or not right then
+      P.fail("TypeError","conversion from "..P.type_name(left and y or x).." to Decimal is not supported")
+    end
+    x,y=left,right
     return power(c,x,y,z)
   end)
 end

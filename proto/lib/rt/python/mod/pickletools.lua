@@ -15,14 +15,14 @@ function M.init(P, G)
     if P.byte_kind(P.kind(source)) then source=H.call(P.attr(P.import_module("io",0),"BytesIO"),source) end
     local done=false
     local function read(n)
-      if n<0 then P.fail("ValueError") end
+      if n<0 then P.fail("ValueError", "expected a length, got a negative number") end
       local s=P.buffer(H.method(source,"read",n))
       if #s~=n then P.fail("ValueError","pickle exhausted before seeing STOP") end
       return s
     end
     local function line()
       local s=P.buffer(H.method(source,"readline"))
-      if s:sub(-1)~="\n" then P.fail("ValueError") end
+      if s:sub(-1)~="\n" then P.fail("ValueError", "no newline found when trying to read a line") end
       return s:sub(1,-2)
     end
     return P.iterator(function()

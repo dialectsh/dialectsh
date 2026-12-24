@@ -33,7 +33,9 @@ local function install(P,G,H)
   end)
   H.define("popen",1,3,function(a)
     local mode = U.optional(a[2],"r")
-    if type(a[1]) ~= "string" then P.fail("TypeError") end
+    if type(a[1]) ~= "string" then
+      P.fail("TypeError", "invalid cmd type ("..P.repr(P.typeof(a[1]))..", expected string)")
+    end
     if mode ~= "r" and mode ~= "w" then P.fail("ValueError","invalid mode "..P.repr(mode)) end
     if a[3] == 0 or a[3] == false then P.fail("ValueError","popen() does not support unbuffered streams") end
     local p = P.instance(wrapper)

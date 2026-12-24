@@ -2,9 +2,9 @@
 -- Handle query strings for the URL parsing helpers.
 return function(P,G,H,percent_decode,unquote_text)
   local function parse(a,k,group)
-    if #a>6 then P.fail("TypeError") end
+    if #a>6 then P.bad_call(a, nil, 0, 6) end
     local o=H.bind(a,k,{"qs","keep_blank_values","strict_parsing","encoding","errors","max_num_fields","separator"})
-    if o.qs==nil then P.fail("TypeError") end
+    if o.qs==nil then P.missing_arguments(o, {"qs"}, 1) end
     local sep=H.optional(o.separator,"&")
     if (type(sep)~="string" and P.kind(sep)~="bytes") or not P.truth(sep) then
       P.fail("ValueError","Separator must be of type string or bytes.")

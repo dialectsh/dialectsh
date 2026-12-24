@@ -58,7 +58,7 @@ function Gen:read_slot(name, expr)
   local value = self:temp(source, expr)
   -- A boolean marks a local or free slot. Only unbound reads need the runtime.
   if free ~= nil then
-    local argument = free and "true, " .. quote(name) or "false"
+    local argument = tostring(free) .. ", " .. quote(name)
     self:put("if " .. value .. " == nil then P.local_read(nil, " .. argument .. ") end")
   end
   return value
@@ -172,7 +172,7 @@ function Gen:temp(text, expr)
   return name
 end
 
-function Gen:vector(nodes)
+function Gen:vector(nodes, callable)
   local spread = false
   for _, expr in ipairs(nodes) do
     if expr.kind == "Starred" then spread = true end
@@ -185,7 +185,9 @@ function Gen:vector(nodes)
   local items_ref = self:temp("{}")
   for _, expr in ipairs(nodes) do
     if expr.kind == "Starred" then
-      self:put("P.extend(" .. items_ref .. ", " .. self:expr(expr.value) .. ")")
+      local value = self:expr(expr.value)
+      if callable then self:put("P.spread(" .. items_ref .. ", " .. value .. ", " .. callable .. ")")
+      else self:put("P.extend(" .. items_ref .. ", " .. value .. ")") end
     else
       self:put(items_ref .. "[#" .. items_ref .. "+1] = " .. self:expr(expr))
     end
@@ -321,7 +323,7 @@ function Gen:call(expr, loop)
     spread = self:temp(self:expr(expr.args[1].value))
     args = self:temp("{}")
   else
-    args = self:vector(expr.args)
+    args = self:vector(expr.args, fn)
   end
   if not spread and #expr.keywords >= 2 and #expr.keywords <= 16 then
     local explicit = true
@@ -331,7 +333,7 @@ function Gen:call(expr, loop)
     if explicit then return self:named_call(expr, fn, args) .. (loop and ", " .. fn or "") end
   end
   local kw = self:keywords(expr, fn)
-  if spread then self:put("P.extend(" .. args .. ", " .. spread .. ")") end
+  if spread then self:put("P.spread(" .. args .. ", " .. spread .. ", " .. fn .. ")") end
   return self:temp("P.call(" .. fn .. ", " .. args .. ", " .. kw .. ")", expr) .. (loop and ", " .. fn or "")
 end
 
@@ -759,7 +761,7 @@ function Gen:delete(target)
       self:put("P.delete_name(" .. quote(target.id) .. ", " .. tostring(global) .. ")")
     else
       local is_free = storage ~= "local"
-      self:put("P.local_read(" .. dest .. ", " .. tostring(is_free) .. ")")
+      self:put("P.local_read(" .. dest .. ", " .. tostring(is_free) .. ", " .. quote(target.id) .. ")")
       self:put(dest .. " = nil")
     end
   elseif target.kind == "Attribute" or target.kind == "Subscript" then

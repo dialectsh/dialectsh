@@ -11,7 +11,7 @@ function M.install(P)
     return P.object_id(args[1])
   end)
   B.ascii = P.native(function(args, kw)
-    if #args ~= 1 or #kw ~= 0 then fail("TypeError") end
+    if #args ~= 1 or #kw ~= 0 then P.bad_call(args, kw, 1, 1) end
     return P.ascii_object(args[1])
   end)
 
@@ -62,7 +62,7 @@ function M.install(P)
     return names
   end
   B.dir = P.native(function(args, kw)
-    if #args > 1 or #kw ~= 0 then fail("TypeError") end
+    if #args > 1 or #kw ~= 0 then P.bad_call(args, kw, 0, 1) end
     if #args == 0 then
       local mapping = P.locals()
       return sorted(P.call(P.attr(mapping, "keys"), {}, {}))
@@ -86,7 +86,7 @@ function M.install(P)
 
   local Proxy = P.class("FrameLocalsProxy", {B.object}, {__hash__=N})
   Proxy.final = true
-  Proxy.constructor = P.native(function() fail("TypeError") end)
+  Proxy.constructor = P.native(function() fail("TypeError", "cannot create 'FrameLocalsProxy' instances") end)
   function P.frame_locals(frame)
     if frame.mapping then return frame.mapping end
     local obj = P.instance(Proxy)
@@ -141,7 +141,9 @@ function M.install(P)
 
   local function method(name, low, high, fn)
     Proxy.namespace[name] = P.native_method(function(args, kw)
-      if #kw > 0 or #args < low+1 or #args > high+1 or not P.isinstance(args[1], Proxy) then fail("TypeError") end
+      if #kw > 0 or #args < low+1 or #args > high+1 or not P.isinstance(args[1], Proxy) then
+        P.bad_method_call(name, "FrameLocalsProxy", args, kw, low + 1, high + 1)
+      end
       return fn(args[1].frame, table.unpack(args, 2))
     end)
   end

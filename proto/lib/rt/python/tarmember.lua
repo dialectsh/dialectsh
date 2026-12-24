@@ -23,7 +23,7 @@ return function(P,G,H,ns,os)
     end
     return obj
   end
-  local function unavailable() P.fail("AttributeError") end
+  local function unavailable() P.fail("AttributeError", "the archive has no such operation") end
   local methods={
     readable=P.native_method(function() return true end),
     writable=P.native_method(function() return false end),
@@ -38,9 +38,11 @@ return function(P,G,H,ns,os)
     local v=H.bind(a,k,{"self","member"})
     local t,obj=v.self,v.member
     if t.attrs.closed then P.fail("OSError","archive is closed") end
-    if t.attrs.mode~="r" then P.fail("OSError") end
+    if t.attrs.mode~="r" then P.fail("OSError", "bad operation for mode "..P.repr(t.attrs.mode)) end
     if type(obj)=="string" then obj=H.method(t,"getmember",obj) end
-    if not H.call(P.builtins.isinstance,obj,G.TarInfo) then P.fail("TypeError") end
+    if not H.call(P.builtins.isinstance,obj,G.TarInfo) then
+      P.fail("TypeError", P.must_be("member","a name or a TarInfo",obj))
+    end
     obj=resolve(t,obj)
     if not H.method(obj,"isfile") then return P.none end
     local raw,pos=obj.data,0

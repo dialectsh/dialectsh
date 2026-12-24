@@ -27,6 +27,9 @@ local C_CLASSES = {
 
 return function(P)
   local kind = P.kind
+  function P.compiled_module(module)
+    return C_MODULES[module:match("^[^.]+")] == true or module:sub(1, 1) == "_"
+  end
   local function compiled_in_c(module, cls)
     local root = module:match("^[^.]+")
     if C_MODULES[root] or root:sub(1, 1) == "_" then return true end

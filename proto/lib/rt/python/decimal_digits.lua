@@ -7,7 +7,7 @@ return function(P,G,D,unary,binary)
     if D.zero(x) then return D.make(step,"1",tiny) end
     if x.k then
       if x.s==step then return x end
-      D.check(c.prec<=10000000,"OverflowError")
+      D.check(c.prec<=10000000,"OverflowError","the precision is too large")
       return D.make(x.s,("9"):rep(c.prec),c.Emax-c.prec+1)
     end
     local work=D.H.method(c,"copy")
@@ -91,13 +91,14 @@ return function(P,G,D,unary,binary)
     return D.finish(c,D.integer(D.adj(x)))
   end)
   D.ctx.copy_decimal=P.native_method(function(a,k)
-    D.check(#a==2 and #k==0)
+    if #a~=2 or #k>0 then P.bad_call(a, k, 2, 2) end
     local x=D.coerce(a[2])
-    D.check(x)
+    D.check(x,"TypeError","conversion from "..P.type_name(a[2]).." to Decimal is not supported")
     return x
   end)
   D.ctx._apply=P.native_method(function(a,k)
-    D.check(#a==2 and #k==0 and P.isinstance(a[2],G.Decimal))
+    if #a~=2 or #k>0 then P.bad_call(a, k, 2, 2) end
+    D.check(P.isinstance(a[2],G.Decimal),"TypeError","argument must be a Decimal")
     return D.finish(a[1],a[2])
   end)
 end

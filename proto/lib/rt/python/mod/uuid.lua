@@ -7,7 +7,7 @@ local function canonical(h)
   return table.concat({h:sub(1,8),h:sub(9,12),h:sub(13,16),h:sub(17,20),h:sub(21)},"-")
 end
 local checkPositional = R.need("python/mod/native-helpers").checkPositional
-local M = {}
+local M = {command = true}
 function M.init(P, G)
   local H,I,N=R.need("python/stdlib")(P),P.ints,P.none
   local ns={__module__="uuid"}

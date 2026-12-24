@@ -72,7 +72,7 @@ function M.install(P, method, unwrap)
 
   local function class_method(name, fn)
     local body = P.native(function(args, kw)
-      if #kw ~= 0 or #args ~= 2 then fail("TypeError") end
+      if #kw ~= 0 or #args ~= 2 then P.bad_call(args, kw, 2, 2) end
       local text = P.payload(args[2])
       if type(text) ~= "string" then
         if name == "fromhex" then fail("TypeError", "bad argument type for built-in operation") end
@@ -111,10 +111,10 @@ function M.install(P, method, unwrap)
   for _, base in ipairs({B.float, B.int}) do
     method(base, "__getnewargs__", 0, 0, function(x) return P.tuple({x}) end)
     base.namespace.__format__ = P.native_method(function(args, kw)
-      if #kw ~= 0 or #args ~= 2 then fail("TypeError") end
+      if #kw ~= 0 or #args ~= 2 then P.bad_call(args, kw, 2, 2) end
       local x = unwrap(base, args[1])
       local spec = P.payload(args[2])
-      if type(spec) ~= "string" then fail("TypeError") end
+      if type(spec) ~= "string" then fail("TypeError", P.must_be("__format__() argument", "str", spec)) end
       if spec == "" then return P.show(args[1]) end
       return P.format(x, -1, spec)
     end)

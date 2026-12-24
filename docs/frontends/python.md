@@ -22,8 +22,11 @@ build/dsh --dialect python -c 'import json; print(json.dumps([i * i for i in ran
 printf 'print(6 * 7)\n' | build/dsh --dialect python
 ```
 
-These print `[0, 1, 4, 9]` and `42`, respectively. `-m MODULE` runs a module;
-`--check FILE` checks compilation without executing the file.
+These print `[0, 1, 4, 9]` and `42`, respectively. `--check FILE` checks compilation without executing the file.
+
+`-m MODULE` runs your own modules and packages (one with a `__main__.py`) and, of the standard library, `calendar`,
+`gzip`, `json.tool`, `sqlite3`, `unittest` and `uuid`. The other modules can be imported but not run: `-m http.server`,
+for example, says that it is not supported and ends with status 1.
 
 Use `-X int_max_str_digits=640` to set the decimal conversion limit, or
 `-E` to ignore PYTHONINTMAXSTRDIGITS and PYTHONPATH. A neighboring executable
@@ -103,6 +106,23 @@ are also generated on demand for supported codec names. Each module implements a
   They cannot interrupt arbitrary native calls.
 - `ast.parse` and `ast.walk` expose the supported grammar. Code metadata and
   `dis.get_instructions` cover simple instruction layouts only.
+- `sqlite3` refuses `ATTACH` and `VACUUM INTO` a file. `VACUUM` needs about as much memory as the database is large.
+- A database in WAL mode is opened alone: while another program or connection has it open, statements fail with
+  `database is locked`, and others are kept out until the connection closes. `close()` is the sure way; a connection
+  that was only dropped is closed when another one of the same script needs the database, or at the end of the script.
+  Such a database cannot be opened with `mode=ro`, and `PRAGMA journal_mode=wal` changes a database only after
+  `PRAGMA locking_mode=exclusive`.
+- An exception in a collation comes out of `execute()`, and the statement changes nothing. CPython ignores the exception
+  and takes the two values for equal. An open transaction stays as it was before the statement, which in a transaction
+  first runs to its end. On a connection with a collation, the rows that a half-read `RETURNING` statement has left are
+  read into memory before the next statement that writes. In autocommit mode the first statement commits then.
+- A signal can interrupt an SQL statement, which then raises `OperationalError: interrupted`. CPython finishes the
+  statement first. If the statement writes in a transaction, the whole transaction is undone: `in_transaction` stays
+  true, and writes and `commit()` raise `OperationalError` until `rollback()`.
+- A connection that is closed by an adapter or by the iterator of `executemany()`
+  raises `ProgrammingError` at once.
+- `Connection.backup()` raises an error at once when its source has uncommitted changes, and after `timeout` when the
+  other database is in WAL mode and another connection has it open. CPython tries again without an end.
 - `sys.getsizeof` estimates shallow storage using a 64-bit Python layout. It cannot measure Lua heap use.
 - On Linux, `pwd` reads local passwd records. Resource limits apply to child processes.
 - `threading`, `asyncio` and `concurrent.futures` are provisional and will be redesigned.
@@ -113,12 +133,13 @@ are also generated on demand for supported codec names. Each module implements a
   `tarfile.FilterError`, and stored owners are ignored. For an archive you trust, pass `filter="tar"` or
   `filter="fully_trusted"`, which act as in 3.13 and do not keep every hostile archive inside the destination.
 - Python is refused under `--untrusted` and under `DSH_UNTRUSTED`.
+- Under a policy (`DSH_POLICY`) every socket call is refused with `PermissionError`, so `http.client` and `urllib`
+  cannot fetch `http:` URLs. `https:` requests go out as dialectsh script's do, with `net` events.
 - Tracing is partial, finalization is not deterministic reference counting, and bytecode, frame and AST
   compiler APIs are incomplete. Float rounding and traceback locations can differ from CPython.
 
-Performance depends on the workload. From `proto/`, run
-`sh t/python/bench.sh build/dsh 9` to compare a development build with
-`python3.13`. The runner checks that both interpreters produce identical output.
+Performance depends on the workload. The table compares a development build with `python3.13`; both interpreters
+printed the same output. The programs and their runner are not published yet.
 
 On a shared Linux x86-64 VM with CPython 3.13.18, dialectsh took about
 4.93 times as long as CPython across the 16 workloads (geometric mean,
@@ -145,14 +166,14 @@ runs and include process startup.
 | formatting | 63.15 | 17.99 | 3.51× |
 | startup | 27.52 | 10.63 | 2.59× |
 
-These are small end-to-end workloads, not general speed guarantees. The runner lives in
-`proto/t/python/bench/`; rerun it on your machine for useful comparisons.
+These are small end-to-end workloads, not general speed guarantees. Time your own programs on your machine for a
+useful comparison.
 
 ## Pure-Python packages
 
 Use trusted source directories on `PYTHONPATH` or add them to the mutable `sys.path`.
 Wheels must be unpacked: importing directly from a wheel is not the package workflow.
-As in `t/python/packages.sh`, unpack trusted pure-Python wheels into
+Unpack trusted pure-Python wheels into
 `$VIRTUAL_ENV/lib/python3.13/site-packages`; dialectsh adds that directory to `sys.path`.
 This does not create a CPython environment or install dependencies. Supply dependency wheels too;
 packages still need to use the supported language and library APIs.
@@ -174,7 +195,6 @@ VIRTUAL_ENV="$PWD/python-env" PYTHONNOUSERSITE=1 build/dsh --dialect python -c '
 ```
 
 With the same `greeting` source in that wheel, output is `hello from a package`.
-The [package harness](../../proto/t/python/packages.sh) shows the exact layout and CPython comparisons.
 There is no bundled pip workflow.
 
 ## Report a difference from CPython

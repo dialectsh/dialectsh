@@ -130,6 +130,37 @@ var steps = 0
 db.backup(d2, 1) { rem, tot -> steps += 1 }
 println(sql(d2) { select a from t }.scalar(), steps > 0)
 E
+# after an error that SQLite cannot be told of, no other callback runs the script until the statement has ended
+t sql-callback-failed "caught later 0 [f(1): 1] 1/0" <<'E'
+val db = sqlite.memory()
+var calls = 0
+db.function("f", 1) { x -> calls += 1; x }
+db.trace { s -> throw "later" }
+try { sql(db) { select f(1), f(2) } } catch (e) { println("caught", e, calls) }
+db.trace(null)
+println(sql(db) { select f(1) }.one(), calls)
+E
+# a collation that throws while a statement with returning is read in part: only its own statement is undone, the rows
+# left are still read, and the script's rollback takes back all of its transaction
+t sql-collation-returning "caught boom row two true caught boom row three true [mine, two, three, after] [a] []/0" <<'E'
+val db = sqlite.memory()
+var bad = false
+db.collation("k") { a, b -> if (bad) throw "boom"; a.compareTo(b) }
+sql(db) { create table u(a text collate k primary key); insert into u values ('a'); create table o(x) }
+sql(db) { begin }
+sql(db) { insert into o values ('mine') }
+for (r in sql(db) { insert into o values ('two'), ('three') returning x }) {
+  bad = true
+  try { sql(db) { insert into u values ('b') } } catch (e) { println("caught", e) }
+  bad = false
+  println("row", r.x, db.inTransaction)
+}
+sql(db) { insert into o values ('after') }
+println(sql(db) { select x from o }.map { it.x })
+println(sql(db) { select a from u }.map { it.a })
+sql(db) { rollback }
+println(sql(db) { select x from o }.map { it.x })
+E
 # a signal taken inside a SQL function ends the script as anywhere else; the connection works in the finally
 t sql-callback-signal "fin 2 onExit 143 SIGTERM/143" <<'E'
 onExit { e -> println("onExit", e.status, e.signal) }

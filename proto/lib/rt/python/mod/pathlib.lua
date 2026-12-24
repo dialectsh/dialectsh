@@ -57,7 +57,9 @@ function M.init(P, G)
   end
   pure._parse_path=P.call(B.classmethod,{P.native(function(a,k)
     local s=P.bind_slots(a,k,2,{path=2})[2]
-    if type(s)~="string" then P.fail("TypeError") end
+    if type(s)~="string" then
+      P.fail("TypeError", "expected str, bytes or os.PathLike object, not "..P.type_name(s))
+    end
     local parts,anchor,drive,root
     if P.attr(a[1],"parser")==nt then
       parts,anchor,drive,root=winparts(s)
@@ -223,16 +225,20 @@ function M.init(P, G)
     bindMethod(pure,key,1,1,function(x,a)
       require_parser(x)
       local name=a[1]
-      if type(name)~="string" then P.fail("TypeError") end
+      if type(name)~="string" then P.fail("TypeError", P.must_be(key.."() argument","str",name)) end
       if key=="with_suffix" then
-        if x.name=="" then P.fail("ValueError") end
-        if name~="" and not name:match("^%..+") then P.fail("ValueError") end
+        if x.name=="" then P.fail("ValueError", P.repr(x).." has an empty name") end
+        if name~="" and not name:match("^%..+") then P.fail("ValueError", "Invalid suffix "..P.repr(name)) end
         name=x.stem..name
       elseif key=="with_stem" then
-        if name=="" and (not x.raw_path or x.suffix~="") then P.fail("ValueError") end
+        if name=="" and (not x.raw_path or x.suffix~="") then
+          P.fail("ValueError", P.repr(x).." has a non-empty suffix")
+        end
         name=name..x.suffix
       end
-      if not x.raw_path and (x.name=="" or name=="" or name==".") or name:find("/") or x.drive and name:find("\\") then P.fail("ValueError") end
+      if not x.raw_path and (x.name=="" or name=="" or name==".") or name:find("/") or x.drive and name:find("\\") then
+        P.fail("ValueError", x.name=="" and P.repr(x).." has an empty name" or "Invalid name "..P.repr(name))
+      end
       if x.drive and name:sub(2,2)==":" then name="./"..name end
       return derive(x,parent(x),name)
     end,{[key:sub(6)]=2})
@@ -248,7 +254,7 @@ function M.init(P, G)
     pure[key]=P.native_method(function(args,k)
       local x=args[1]
       local opts=U.bind({x,args[2]},k,{"self","other"},key=="relative_to" and {walk_up=true})
-      if opts.other==nil then P.fail("TypeError") end
+      if opts.other==nil then P.missing_arguments(opts, {"other"}, 1) end
       if #args>2 then warn("Passing more than one argument to "..key.."() is deprecated") end
       local y=derive(x,opts.other,table.unpack(args,3))
       if y.raw_path and y.parts[#y.parts]=="" then y=parent(y) end
@@ -256,10 +262,15 @@ function M.init(P, G)
       while x.parts[i] and y.parts[i] and folded(x,x.parts[i])==folded(y,y.parts[i]) do i=i+1 end
       local same=folded(x,x.anchor)==folded(y,y.anchor)
       if key=="is_relative_to" then return same and not y.parts[i] end
-      if not same or (y.parts[i] and not P.truth(opts.walk_up or false)) then P.fail("ValueError") end
+      if not same or (y.parts[i] and not P.truth(opts.walk_up or false)) then
+        P.fail("ValueError",
+          (same or not P.truth(opts.walk_up or false)) and P.repr(P.show(x)).." is not in the subpath of "..P.repr(P.show(y)) or P.repr(P.show(x)).." and "..P.repr(P.show(y)).." have different anchors")
+      end
       local out={}
       for j=i,#y.parts do
-        if y.parts[j]==".." then P.fail("ValueError") end
+        if y.parts[j]==".." then
+          P.fail("ValueError", "'..' segment in "..P.repr(P.show(y)).." cannot be walked")
+        end
         out[#out+1]=".."
       end
       return derive(x,table.concat(out,"/"),table.unpack(x.parts,i))
@@ -271,7 +282,7 @@ function M.init(P, G)
       local parse=x.drive and winparts or split
       local pat,anchor=parse(text(a[1]),x.raw_path)
       local full=key=="full_match"
-      if not full and #pat==0 then P.fail("ValueError") end
+      if not full and #pat==0 then P.fail("ValueError", "empty pattern") end
       if anchor~="" and x.anchor=="" then return false end
       local sensitive=a[2]
       if x.drive and (sensitive==nil or sensitive==N) then sensitive=false end

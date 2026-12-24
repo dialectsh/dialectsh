@@ -233,7 +233,7 @@ r nohup : nohup cat sec
 r timeout : timeout 5 cat sec
 r stdbuf : stdbuf -o0 cat sec
 w toybox : toybox cp f n
-w taskset : taskset 1 cp f n
+w taskset : taskset -c $CPU cp f n
 
 r tail : tail -n 5 sec
 r tail : timeout 1 tail -F sec; true

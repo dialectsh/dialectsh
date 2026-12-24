@@ -64,10 +64,10 @@ function M.init(P, G)
   local function pattern(p)
     if type(p)=="string" then return translate(p) end
     if P.kind(p)=="bytes" then return P.bytes(translate(p.raw)) end
-    P.fail("TypeError")
+    P.fail("TypeError", "expected str, bytes or os.PathLike object, not "..P.type_name(p))
   end
   H.define("translate",1,1,function(a)
-    if type(a[1])~="string" then P.fail("TypeError") end
+    if type(a[1])~="string" then P.fail("TypeError", P.must_be("translate() argument","str",a[1])) end
     return translate(a[1])
   end,{pat=1})
   H.define("fnmatchcase",2,2,function(a)

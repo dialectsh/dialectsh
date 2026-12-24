@@ -27,6 +27,8 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 DENYLOG=$T/denied; export DENYLOG
 LC_ALL=C TZ=UTC; export LC_ALL TZ; unset DSH_POLICY DSH_UNTRUSTED POSIXLY_CORRECT
+# a processor this process may use: a container may not allow number 0
+CPU=$(sed -n 's/^Cpus_allowed_list:[^0-9]*\([0-9]*\).*/\1/p' /proc/self/status); export CPU=${CPU:-0}
 umask 022
 SYS=/usr/bin:/bin # the built-in utility runs in place of the system's own copy, and where there is none
 

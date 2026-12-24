@@ -24,7 +24,7 @@ local KEY = {backup = "b", batch = "t", context = "c", directory = "d", ed = "e"
   force = "f", fuzz = "F", input = "i", ["ignore-whitespace"] = "l", normal = "n", forward = "N",
   output = "out", strip = "p", ["reject-file"] = "r", reverse = "R", quiet = "s", unified = "u",
   suffix = "z", prefix = "prefix", ["basename-prefix"] = "Y", ["dry-run"] = "D", ["backup-if-mismatch"] = "B",
-  ["no-backup-if-mismatch"] = "V", verbose = "verbose", posix = "posix", ["version-control"] = "vc"}
+  ["no-backup-if-mismatch"] = "V", verbose = "verbose", binary = "binary", posix = "posix", ["version-control"] = "vc"}
 local CONTROL = {none = "none", off = "none", simple = "simple", never = "simple", existing = "existing",
   ["nil"] = "existing", numbered = "numbered", t = "numbered"}
 
@@ -62,15 +62,17 @@ function M.parse(S, a)
   end
   if #f > 2 then return nil, D.usage("patch", nil, f[3] .. ": extra operand") end
   o.vc = o.vc or CONTROL[R.get(S, "PATCH_VERSION_CONTROL") or R.get(S, "VERSION_CONTROL") or ""] or "existing"
-  o.z = o.z or R.get(S, "SIMPLE_BACKUP_SUFFIX") or ".orig"
+  o.suffix = R.get(S, "SIMPLE_BACKUP_SUFFIX") or ".orig"
   return o, f
 end
 
--- the backup of NAME (a path below the patch's directory DIR): -B PREFIX before it, -Y PREFIX before its last
--- component, else NAME.~N~ (-V numbered, or existing when one is there) or NAME and the suffix (-z, .orig)
+-- the backup of NAME (a path below the patch's directory DIR): any of -B PREFIX before it, -Y PREFIX before its
+-- last component and -z SUFFIX after it, else NAME.~N~ (-V numbered, or existing when one is there) or NAME.orig
 function M.backupname(o, dir, name)
-  if o.prefix then return o.prefix .. name end
-  if o.Y then return (name:match("^(.*/)") or "") .. o.Y .. name:match("[^/]*$") end
+  if o.prefix or o.Y or o.z then
+    local folder, base = (name:match("^(.*/)") or ""), name:match("[^/]*$")
+    return (o.prefix or "") .. folder .. (o.Y or "") .. base .. (o.z or "")
+  end
   if o.vc == "numbered" or o.vc == "existing" then
     local folder, base = (name:match("^(.*/)") or ""), name:match("[^/]*$")
     local top = 0
@@ -82,7 +84,7 @@ function M.backupname(o, dir, name)
     end
     if o.vc == "numbered" or top > 0 then return folder .. base .. ".~" .. (top + 1) .. "~" end
   end
-  return name .. o.z
+  return name .. o.suffix
 end
 
 -- an ed script (N[,M]a, c, d and the text up to ".") applied to the lines of INPUT: -> text | nil
@@ -94,6 +96,7 @@ function M.ed(script, input)
     local from, to, op = cmds[i]:match("^(%d+),?(%d*)([acd])\n?$")
     if not from then return nil end
     from, to = tonumber(from), tonumber(to) or tonumber(from)
+    if to < from or to > #t or op ~= "a" and from < 1 then return nil end
     i = i + 1
     local text = {}
     if op ~= "d" then

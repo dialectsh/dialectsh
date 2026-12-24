@@ -21,8 +21,8 @@ local function install(P,G,H)
   end
   local function method(ns,key,fn,follow)
     ns[key] = P.native_method(function(a,k)
-      if #a ~= 1 or #k > 1 then P.fail("TypeError") end
-      if #k == 1 and (not follow or k[1][1] ~= "follow_symlinks") then P.fail("TypeError") end
+      if #a ~= 1 or #k > 1 then if follow then P.too_many(#a + #k, 0, 1) else P.bad_call(a, k, 1, 1) end end
+      if #k == 1 and (not follow or k[1][1] ~= "follow_symlinks") then P.bad_keyword(k[1][1]) end
       return fn(a[1],#k == 1 and not P.truth(k[1][2]))
     end)
   end

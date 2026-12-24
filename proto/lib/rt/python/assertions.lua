@@ -256,7 +256,7 @@ return function(P,T)
         for _,pair in ipairs(k) do
           local i=pair[1]==key and 2 or regex and pair[1]=="expected_regex" and 3
           if i then
-            if a[i]~=nil then P.fail("TypeError") end
+            if a[i]~=nil then P.bad_keyword(pair[1],true) end
             a[i]=pair[2]
           else table.insert(extra,pair) end
         end
@@ -265,9 +265,14 @@ return function(P,T)
         local function validate(cls)
           if P.kind(cls)=="tuple" then
             for c in P.iter(cls) do validate(c) end
-          elseif not H.call(B.issubclass,cls,warn and B.Warning or B.BaseException) then P.fail("TypeError") end
+          elseif not H.call(B.issubclass,cls,warn and B.Warning or B.BaseException) then
+            P.fail("TypeError",
+              (warn and "assertWarns" or "assertRaises")..(regex and "Regex" or "").."() arg 1 must be "..(warn and "a warning type or tuple of warning types" or "an exception type or tuple of exception types"))
+          end
         end
-        if expected==nil or regex and a[3]==nil then P.fail("TypeError") end
+        if expected==nil or regex and a[3]==nil then
+          P.missing_arguments(a,{"self",key,"expected_regex"},regex and 3 or 2)
+        end
         validate(expected)
         local s=P.instance(ctx)
         s.test,s.warn,s.expected=a[1],warn,expected
@@ -280,7 +285,7 @@ return function(P,T)
         local name=H.get(fn,"__name__")
         s.by=" by "..(type(name)=="string" and name or P.show(fn))
         enter(s)
-        local ok,err=pcall(P.call,fn,{table.unpack(a,pos+1)},k)
+        local ok,err=P.pcall(P.call,fn,{table.unpack(a,pos+1)},k)
         if ok then err=N end
         if not finish(s,err) and not ok then error(err,0) end
         return N

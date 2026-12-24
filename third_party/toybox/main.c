@@ -236,8 +236,11 @@ void toy_singleinit(struct toy_list *which, char *argv[])
 
     if (which->flags & TOYFLAG_LINEBUF) btype = _IOLBF;
     else if (which->flags & TOYFLAG_NOBUF) btype = _IONBF;
-    else buf = xmalloc(4096);
-    setvbuf(stdout, buf, btype, buf ? 4096 : 0);
+    // dialectsh: what stdbuf asks for comes first (core/vp_stdio.c)
+    if (!vp_stdbuf(stdout, 1)) {
+      if (btype == _IOFBF) buf = xmalloc(4096);
+      setvbuf(stdout, buf, btype, buf ? 4096 : 0);
+    }
   }
 }
 

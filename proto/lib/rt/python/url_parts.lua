@@ -22,12 +22,16 @@ return function(P,G,H)
   end)
   G.unquote=fn({"string","encoding","errors"},1,unquote_text)
   G.unquote_plus=fn({"string","encoding","errors"},1,function(s,encoding,errors)
-    if type(s)~="string" then P.fail("TypeError") end
+    if type(s)~="string" then
+      P.fail("TypeError", "argument of type '"..P.type_name(s).."' is not iterable")
+    end
     return unquote_text((s:gsub("%+"," ")),encoding,errors)
   end)
   R.need("python/url_query")(P,G,H,percent_decode,unquote_text)
   local function split(path,default_scheme,allow_fragments)
-    if type(path)~="string" then P.fail("TypeError") end
+    if type(path)~="string" then
+      P.fail("AttributeError", "'"..P.type_name(path).."' object has no attribute 'decode'")
+    end
     path=path:gsub("^[%z\1-\32]+",""):gsub("[\t\r\n]","")
     local prefix=path:match("^([%a][%w+.-]*):")
     if prefix then path=path:sub(#prefix+2) end
@@ -53,7 +57,7 @@ return function(P,G,H)
       end
     end
     local scheme=prefix or default_scheme or ""
-    if type(scheme)~="string" then P.fail("TypeError") end
+    if type(scheme)~="string" then P.fail("TypeError", "Cannot mix str and non-str arguments") end
     scheme=scheme:gsub("^[%z\1-\32]+",""):gsub("[%z\1-\32]+$",""):gsub("[\t\r\n]","")
     return scheme:lower(),netloc,path,query,fragment
   end
@@ -165,7 +169,9 @@ return function(P,G,H)
   end)})
   G.urldefrag=P.native(function(a)
     local source=ascii(a[1])
-    if type(source)~="string" then P.fail("TypeError") end
+    if type(source)~="string" then
+      P.fail("AttributeError", "'"..P.type_name(source).."' object has no attribute 'decode'")
+    end
     local url,fragment=source:match("^([^#]*)#(.*)")
     local obj=H.call(G.DefragResult,url or source,fragment or "")
     return type(a[1])=="string" and obj or H.method(obj,"encode")

@@ -1,0 +1,34 @@
+('second', 'text')
+ValueError: boom True
+[(b'\x00\xff', 'blob'), (None, 'null'), (2.5, 'real'), (7, 'integer')] 5
+rollback [] [(1,)]
+('second', 'text')
+ValueError: boom True
+[(b'\x00\xff', 'blob'), (None, 'null'), (2.5, 'real'), (7, 'integer')] 5
+commit ['first', 'second', b'\x00\xff', None, 2.5, 7, 'later'] [(1,)]
+ValueError: boom False
+[('two',), ('three',)] 3 ['one', 'two', 'three'] [('x', 1)]
+(1,) IntegrityError: FOREIGN KEY constraint failed
+IntegrityError: FOREIGN KEY constraint failed [] ['one', 'two', 'three']
+ValueError: boom True
+['mine']
+wrong []
+OperationalError: interrupted (the transaction was rolled back)
+True OperationalError: the transaction of the statement was rolled back OperationalError: the transaction of the statement was rolled back
+OperationalError: the transaction was rolled back when a statement in it was interrupted; end it with ROLLBACK
+OperationalError: the transaction was rolled back when a statement in it was interrupted; end it with ROLLBACK
+OperationalError: the transaction was rolled back when a statement in it was interrupted; end it with ROLLBACK
+OperationalError: the transaction was rolled back when a statement in it was interrupted; end it with ROLLBACK
+[] True
+False
+['new'] False
+OperationalError: interrupted (the transaction was rolled back)
+True OperationalError: the transaction of the statement was rolled back ('rows',)
+OperationalError: the transaction was rolled back when a statement in it was interrupted; end it with ROLLBACK
+OperationalError: the transaction was rolled back when a statement in it was interrupted; end it with ROLLBACK
+OperationalError: the transaction was rolled back when a statement in it was interrupted; end it with ROLLBACK
+OperationalError: the transaction was rolled back when a statement in it was interrupted; end it with ROLLBACK
+['early', 'rows', 'and more'] True
+False
+['early', 'rows', 'and more', 'new'] False
+OperationalError: interrupted each row once
