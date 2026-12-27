@@ -193,7 +193,7 @@ function M.init(P, G)
   end,{fd=1})
   G.SEEK_SET,G.SEEK_CUR,G.SEEK_END = 0,1,2
   G.supports_follow_symlinks = P.call(P.builtins.set,{P.list({G.stat,G.utime})},{})
-  G.supports_fd,G.supports_dir_fd = P.setof({G.stat}),P.call(P.builtins.set,{},{})
+  G.supports_fd,G.supports_dir_fd = P.setof({G.stat,G.truncate}),P.call(P.builtins.set,{},{})
   G.path = P.import_name("posixpath",nil,0)
   P.set(P.modules,"os.path",G.path)
   local public={}

@@ -274,20 +274,27 @@ ssize_t pwrite64(int fd, const void *p, size_t n, off64_t o) __attribute__((alia
 ssize_t pread64(int fd, void *p, size_t n, off64_t o) __attribute__((alias("pread")));
 ssize_t __pread64_chk(int fd, void *p, size_t n, off64_t o, size_t room) __attribute__((alias("__pread_chk")));
 static __thread pid_t stopped;
+// stop-end: the look at the process told stopped sees nothing yet, and returns when it has ended
+static int lookstopped(pid_t p) {
+  siginfo_t i = {0};
+  if (!stopped || p != stopped)
+    return 0;
+  stopped = 0;
+  if (!syscall(SYS_waitid, P_PID, p, &i, WEXITED | WNOWAIT, 0) && i.si_pid == p)
+    hit();
+  return 1;
+}
 int waitid(idtype_t t, id_t id, siginfo_t *i, int o) {
+  if (t == P_PID && lookstopped((pid_t)id)) {
+    i->si_pid = 0;
+    return 0;
+  }
   int r = (int)syscall(SYS_waitid, t, id, i, o, 0);
-  stopped = !r && is("stop-end") && i->si_code == CLD_STOPPED ? i->si_pid : 0;
+  stopped = !r && t == P_ALL && is("stop-end") && i->si_code == CLD_STOPPED ? i->si_pid : 0;
   return r;
 }
 pid_t wait4(pid_t p, int *st, int o, struct rusage *u) {
-  if (stopped && p == stopped) {
-    siginfo_t i = {0};
-    stopped = 0;
-    if (!syscall(SYS_waitid, P_PID, p, &i, WEXITED | WNOWAIT, 0) && i.si_pid == p)
-      hit();
-    return 0;
-  }
-  return (pid_t)syscall(SYS_wait4, p, st, o, u);
+  return lookstopped(p) ? 0 : (pid_t)syscall(SYS_wait4, p, st, o, u);
 }
 static __thread int nostream;
 FILE *fdopen(int fd, const char *m) {

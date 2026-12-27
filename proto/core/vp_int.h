@@ -56,6 +56,13 @@ static inline int ok(lua_State *L, int r) {
 }
 // one bit of a signal set (64 is bit 0)
 #define BIT(s) (1ull << ((s) & 63))
+// ThreadSanitizer's own clone ends the program where the memory is shared: libc's without it
+#ifdef __SANITIZE_THREAD__
+int __clone(int (*f)(void *), void *stack, int flags, void *arg, ...);
+#define CLONE __clone
+#else
+#define CLONE clone
+#endif
 // TZ='' is UTC (core/vp_time.c); the clocks of the vp module, registered by l_open in core/vp.c (table F)
 struct tm *vp_localtm(const time_t *t, struct tm *tm);
 int vpl_wall(lua_State *L), vpl_localoff(lua_State *L), vpl_now(lua_State *L);
@@ -161,6 +168,7 @@ void vp_crashinit(void);
 void *vp_crashstk_on(stack_t *old);
 void vp_crashstk_off(void *p, const stack_t *old);
 void vp_crashtag(char kind, const char *name);
+int vp_crashtrapped(int s);
 int vp_crashsig(int s);
 void vp_crashtrap(int s, char m, void (*h)(int, siginfo_t *, void *));
 int vp_crashwho(void);
@@ -294,8 +302,9 @@ int vpl_outputlock(lua_State *L);
 int vpl_pipe(lua_State *L), vpl_save(lua_State *L), vpl_dup2(lua_State *L), vpl_hide(lua_State *L);
 int vpl_close(lua_State *L), vpl_dropstd(lua_State *L), vpl_adopt(lua_State *L), vpl_openf(lua_State *L), vpl_openrec(lua_State *L);
 int vpl_lexreal(lua_State *L), vpl_openheld(lua_State *L), vpl_inet(lua_State *L), vpl_openat(lua_State *L);
-int vpl_tmpopen(lua_State *L), vpl_execrec(lua_State *L), vpl_reopen(lua_State *L);
+int vpl_tmpopen(lua_State *L), vpl_execrec(lua_State *L), vpl_reopen(lua_State *L), vpl_ftruncate(lua_State *L);
 int vp_chdir(const char *p);
+int vp_dupto(int a, int b); // dup2 without its transient errors
 // the argument and variable lists of a child (core/vp_env.c): vp_strlist makes the list at i ready (what can raise,
 // raises there; its length), vp_tolist copies its c strings (malloc'd; 0: no memory), freelist frees them
 int vp_strlist(lua_State *L, int i);

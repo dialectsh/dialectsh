@@ -233,9 +233,19 @@ struct cpio_data {
   char *F;
   struct arg_list *H;
   struct arg_list *R;
-  struct link_group *groups;
   struct dirlater *dirs;
   char *temp;
+
+  // dialectsh: the groups of hard links while reading, by device and inode and
+  // in the order they came; those with an open file. While writing, the numbers
+  // given to files with several names, and which are taken
+  struct link_table {
+    struct link_node **bucket;
+    unsigned long count, size;
+  } links, numbers, taken;
+  struct link_group *first, *last, *held[16];
+  unsigned turn, number, inode;
+  unsigned long long seed;
 };
 
 struct cut_data {
@@ -522,13 +532,17 @@ struct tar_data {
 
   struct double_list *incl, *excl;
   int *dirfds, ncd, current, restricted;
+
+  // dialectsh: a new link or node that is to replace what is there, and the
+  // directory it is in
+  int tempat;
+  char temp[32];
   struct dirlater *dirs;
   char *cwd, **xfsed;
   int fd, ouid, ggid, warn, sparselen, pid, xfpipe[2], ugw, datew;
   long long blocks;
   long rblocks;
   int warned_glob;
-  struct arg_list *upd;
   struct tar_removal *rmd, **rmdend;
   char **dirnames;
   int differs, outfd, names, unshown, unfit;
@@ -536,13 +550,14 @@ struct tar_data {
   long long *sparse;
   time_t mtt;
 
-  // dialectsh: the prefixes told as removed, the hardlinks seen so far, and for
-  // --recursive-unlink the directories with something of this run in them
+  // dialectsh: the prefixes told as removed, the hardlinks seen so far, for
+  // --recursive-unlink the directories with something of this run in them, and
+  // for -u the names in the archive, each with the newest of its times
   struct tar_set {
     struct tar_seen **bucket;
     unsigned long count, size;
     unsigned long long seed;
-  } warned, links, ours;
+  } warned, links, ours, upd;
 
   // Parsed information about a tar header.
   struct tar_header {
@@ -555,6 +570,15 @@ struct tar_data {
     long mtime_nsec;
     dev_t device;
   } hdr;
+
+  // dialectsh: what PAX headers say of the next member (x), and of all that
+  // follow (g)
+  struct tar_pax {
+    char *name, *link, *label;
+    long long size, oldsparse;
+    struct timespec mtime;
+    int timed, sparse;
+  } pax, all;
 
   // (dialectsh: the GNU sparse PAX 0.x attributes read for the next member)
   struct {

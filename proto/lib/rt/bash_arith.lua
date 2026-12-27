@@ -2,10 +2,11 @@
 -- Shared Bash and zsh arithmetic parser.
 local sub, find, match, gsub, byte = string.sub, string.find, string.match, string.gsub, string.byte
 local subscriptend = R.need("bash_lvname").close
-return function(aerr, zchar, X)
--- where expr's top-level commas are (not inside parentheses, brackets or ? :)
-function X.acommas(expr)
+return function(aerr, zchar, X, amarks)
+-- where expr's top-level commas are (not inside parentheses, brackets, ? : or marked text)
+function X.acommas(expr, marks)
   local o, d, q = {}, 0, 0
+  expr = amarks.mask(expr, marks)
   for i = 1, #expr do local c = sub(expr, i, i)
     if c == "(" or c == "[" then d = d + 1 elseif c == ")" or c == "]" then d = d - 1
     elseif c == "?" and d == 0 then q = q + 1 elseif c == ":" and d == 0 and q > 0 then q = q - 1
@@ -19,8 +20,12 @@ local OPS = {"<<=", ">>=", "**", "++", "--", "<<", ">>", "<=", ">=", "==", "!=",
 -- (zf, zsh: a constant with a point or an exponent is floating point, 1.5 .5 1. 1e3)
 -- (keyend, let: where the subscript of the name before the [ at i ends, or nil for the usual rules)
 -- (done: a subscript whose expansions are done; its brackets alone say where a key ends)
-local function alex(s, zf, keyend, done)
+-- (marks: the places of quoted text and of expansions' text in the subscripts, rt/bash_marks.lua. s has NULs there, no
+-- character of any token, so that such text can be nothing but a part of a subscript; text is the expression itself)
+local function alex(S, text, zf, keyend, done, marks)
+  local s = amarks.mask(text, marks)
   local t, i, n = {}, 1, #s
+  local mark = 1 -- the first one not passed
   while i <= n do
     local c = sub(s, i, i)
     local fm = zf and (match(s, "^%d[%d_]*%.[%d_]*[eE][-+]?%d[%d_]*", i)
@@ -35,15 +40,13 @@ local function alex(s, zf, keyend, done)
     elseif c == "[" and t[#t] and t[#t].k == "name" and t[#t].at + #t[#t].s == i and (function()
         -- a name's subscript: the text to the matching ], whatever it holds (an associative key: app.log)
         local d, j = 0, i + 1
-        -- (text with neither: its quotes and expansions are stepped over)
+        -- (quotes and expansions are stepped over)
         local e = keyend and keyend(s, t[#t].s, i)
         if e then j = e
-        elseif not done and not find(s, "[\1\2]", i) then j = subscriptend(s, i, zf) or n + 1 end
-        -- (an expansion's text, between \2 marks, is not looked into; nor single-quoted text in (( )), between \1 marks)
+        elseif not done and not (zf and marks) then j = subscriptend(s, i, zf) or n + 1 end
         while j <= n do
           local cj = sub(s, j, j)
-          if cj == "\2" or cj == "\1" then j = find(s, cj, j + 1, true) or n
-          elseif cj == "[" then d = d + 1 elseif cj == "]" then if d == 0 then break end d = d - 1 end
+          if cj == "[" then d = d + 1 elseif cj == "]" then if d == 0 then break end d = d - 1 end
           j = j + 1
         end
         -- (one that does not end: the parser tells of it there, what follows is not looked at)
@@ -53,7 +56,10 @@ local function alex(s, zf, keyend, done)
           return true
         end
         t[#t + 1] = {k = "op", s = "[", at = i}
-        t[#t + 1] = {k = "ix", s = (gsub(sub(s, i + 1, j - 1), "^\2+$", "")), at = i + 1} t[#t + 1] = {k = "op", s = "]", at = j}
+        local ix, inner
+        ix, inner, mark = amarks.cut(S, text, marks, i + 1, j - 1, mark)
+        t[#t + 1] = {k = "ix", s = ix, at = i + 1, marks = inner}
+        t[#t + 1] = {k = "op", s = "]", at = j}
         i = j + 1 return true end)() then
     elseif zf and c == "#" then
       local name = match(s, "^#([%a_][%w_]*)", i)
@@ -67,7 +73,7 @@ local function alex(s, zf, keyend, done)
         t[#t + 1] = {k = "num", s = tostring(code), at = i}
         i = i + (control and 6 or 2 + #literal)
       else
-        return nil, sub(s, i), true
+        return nil, sub(text, i), true
       end
     elseif match(c, "%d") then
       local m = match(s, "^[%w@_#]+", i)
@@ -82,7 +88,8 @@ local function alex(s, zf, keyend, done)
       -- literally, and the same cached expression can outlive a redefinition.
       local call = zf and match(s, "^%b()", i + #m)
       if call then
-        t[#t + 1] = {k = "zcall", s = m, raw = sub(call, 2, -2), at = i}
+        local raw, inner = amarks.cut(S, text, marks, i + #m + 1, i + #m + #call - 2)
+        t[#t + 1] = {k = "zcall", s = m, raw = raw, marks = inner, at = i}
         i = i + #call
       elseif word == "nan" or word == "inf" then
         t[#t + 1] = {k = "num", s = m, at = i, value = word == "inf" and math.huge or 0/0}
@@ -102,7 +109,7 @@ local function alex(s, zf, keyend, done)
         -- where an operand belongs the character cannot start one; after an operand it is no operator
         local prev = t[#t]
         local after = prev and (prev.k ~= "op" or prev.s == "]" or ((prev.s == "++" or prev.s == "--") and t[#t - 1] and t[#t - 1].k == "name"))
-        return nil, sub(s, i), not after
+        return nil, sub(text, i), not after
       end
       t[#t + 1] = {k = "op", s = op, at = i} i = i + #op
     end
@@ -111,20 +118,23 @@ local function alex(s, zf, keyend, done)
 end
 local function number(S, expr, s, at)
   -- (a constant's error names the expression up to that constant)
-  local ex = expr and (at and sub(expr, 1, at + #s - 1) or gsub(expr, "%s+$", "")) or s
+  local function fail(why)
+    local before = expr and (at and sub(expr, 1, at + #s - 1) or gsub(expr, "%s+$", "")) or s
+    aerr(S, before, why, s)
+  end
   local v
   local b, d = match(s, "^(%d+)#(.+)$")
   -- (a base is decimal: one with a leading 0 is read as octal, an 8 or 9 in it too great)
   local ob = match(s, "^(0%d*)#")
-  if ob and not S.zsh then aerr(S, ex, match(ob, "[89]") and "value too great for base" or "invalid number", s) end
-  if match(s, "^0[xX]%x*#") then aerr(S, ex, "invalid number", s) end
+  if ob and not S.zsh then fail(match(ob, "[89]") and "value too great for base" or "invalid number") end
+  if match(s, "^0[xX]%x*#") then fail("invalid number") end
   if b then
     -- (the base as a 64-bit integer, wrapping as bash's does)
     local bb = 0 for c in b:gmatch(".") do bb = bb * 10 + (byte(c) - 48) end b = bb
-    if b < 2 or b > (S.zsh and 36 or 64) then aerr(S, ex, "invalid arithmetic base", s) end
+    if b < 2 or b > (S.zsh and 36 or 64) then fail("invalid arithmetic base") end
     local err
     v, err = R.basedint(b, d)
-    if not v then aerr(S, ex, err, s) end
+    if not v then fail(err) end
     return v
   end
   if match(s, "^0[xX]%x*$") then
@@ -137,11 +147,11 @@ local function number(S, expr, s, at)
   end
   if match(s, "^0[0-7]*$") then v = 0 for c in s:gmatch(".") do v = v * 8 + (byte(c) - 48) end return v end
   if match(s, "^%d+#$") then local bb = 0 for c in sub(s, 1, -2):gmatch(".") do bb = bb * 10 + (byte(c) - 48) end
-    aerr(S, ex, (bb < 2 or bb > 64) and "invalid arithmetic base" or "invalid integer constant", s) end
+    fail((bb < 2 or bb > 64) and "invalid arithmetic base" or "invalid integer constant") end
   -- 08: octal
-  if match(s, "^0") then aerr(S, ex, "value too great for base", s) end
+  if match(s, "^0") then fail("value too great for base") end
   if match(s, "^%d+$") then v = 0 for c in s:gmatch(".") do v = v * 10 + (byte(c) - 48) end return v end
-  aerr(S, ex, match(s, "^%d") and "value too great for base" or "invalid number", s)
+  fail(match(s, "^%d") and "value too great for base" or "invalid number")
 end
 -- parse to a tree: precedence climbing (brush arithmetic.rs order)
 local BIN = {
@@ -179,18 +189,24 @@ local function firstbracket(S, pairs)
     return e
   end
 end
-local function aparse(S, expr, done)
+local function aparse(S, expr, done, marks)
   local precedence = S.zsh and not X.Z.opt(S, "cprecedences") and ZBIN or BIN
   local let = S.inlet == "let"
   local keyend = not done and let and firstbracket(S, not S.shopt.array_expand_once)
-  local t, bad, opnd = alex(expr, S.zsh, keyend, done)
+  local t, bad, opnd = alex(S, expr, S.zsh, keyend, done, marks)
   if not t then aerr(S, expr, "arithmetic syntax error: " .. (opnd and "operand expected" or "invalid arithmetic operator"), bad) end
   local p = 1
   local function peek() return t[p] end
   local function rest() local x = t[p] or t[p - 1] return x and sub(expr, x.at) or "" end
+  -- A node that can fail keeps where in the text the token of its message begins, not the rest of the text: that would
+  -- be memory in the square of the length. The next token's place, or the last one's when there is none.
   -- (a name with its subscript is one token, bash)
-  local function last() local k = p - 1 if t[k] and t[k].s == "]" and t[k - 1] and t[k - 1].k == "ix" and t[k - 3] and t[k - 3].k == "name" then k = k - 3 end
-    local x = t[k] return x and sub(expr, x.at) or "" end
+  local function place()
+    if t[p] then return t[p].at end
+    local k = p - 1
+    if t[k] and t[k].s == "]" and t[k - 1] and t[k - 1].k == "ix" and t[k - 3] and t[k - 3].k == "name" then k = k - 3 end
+    return t[k] and t[k].at or #expr + 1
+  end
   local function want(o) local x = t[p] if not x or x.s ~= o then
       if o == ":" then aerr(S, expr, "`:' expected for conditional expression", rest()) end
       if o == ")" and (not x or x.s ~= "]") then aerr(S, expr, "missing `)'", rest()) end
@@ -207,8 +223,9 @@ local function aparse(S, expr, done)
           -- (a [ apart from the name is no subscript)
           if t[p].at > x.at + #x.s then aerr(S, expr, "arithmetic syntax error: invalid arithmetic operator", sub(expr, t[p].at)) end
           aerr(S, expr, "bad array subscript", sub(expr, x.at)) end
-        local ix = t[p + 1].s p = p + 3
-        return {k = "var", n = x.s, ix = ix, done = done}
+        local ix = t[p + 1]
+        p = p + 3
+        return {k = "var", n = x.s, ix = ix.s, marks = ix.marks, done = done}
       end
       return {k = "var", n = x.s}
     end
@@ -255,9 +272,9 @@ local function aparse(S, expr, done)
       if not pr or pr < minp then break end
       p = p + 1
       local r
-      local r0 = t[p] and sub(expr, t[p].at) or ""
+      local et = t[p] and t[p].at or #expr + 1
       if x.s == "**" then r = binary(pr) else r = binary(pr + 1) end
-      local et = (x.s == "/" or x.s == "%") and r0 or x.s == "**" and (t[p] and sub(expr, t[p].at) or last()) or last()
+      if x.s ~= "/" and x.s ~= "%" then et = place() end
       if x.s == "&&" or x.s == "||" then l = {k = x.s, l = l, r = r} else l = {k = "bin", op = x.s, l = l, r = r, et = et} end
     end
     return l
@@ -283,7 +300,7 @@ local function aparse(S, expr, done)
     if l then
       local x = t[p]
       -- (a compound assignment's error names what follows the value, or else its last token)
-      if x and ASG[x.s] then p = p + 1 local r = assign() return {k = "asg", op = ASG[x.s], l = l, r = r, et = t[p] and sub(expr, t[p].at) or last()} end
+      if x and ASG[x.s] then p = p + 1 local r = assign() return {k = "asg", op = ASG[x.s], l = l, r = r, et = place()} end
     end
     p = save
     local c = cond()

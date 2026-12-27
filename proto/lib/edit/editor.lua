@@ -774,7 +774,8 @@ function E:read(initial)
     local r = self:step(true) if r then self.cur = #self.buf + 1 self:draw(true) return r end
     while true do
       local l = self.o.facts:fds{{fd = 0}}
-      local p = vp.poll(l, self:wait())
+      local p, pe, no = vp.poll(l, self:wait())
+      if not p and no ~= 4 then error("poll: " .. tostring(pe), 0) end
       if not p then local n = vp.pending() if self.o.signal then if n ~= 0 then self.shown = nil self.o.signal(n) end elseif n == 1 or n == 15 then R.throw("sig", n) end
       else
         local news, again for i = 2, #l do if p[i] then self.o.facts:done(l[i].job) news = true end end

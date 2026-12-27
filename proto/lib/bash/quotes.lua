@@ -37,7 +37,8 @@ return function(P, opts, more, syntax, decode)
     local s = sub(P.src, P.i + 1, e - 1)
     if rc then s = s:gsub("''", "'") end
     for _ in s:gmatch("\n") do P.line = P.line + 1 end
-    parts[#parts + 1] = {t = "lit", s = s, q = true}
+    -- (sq: written in single quotes; an indexed array's subscript keeps them, lib/fe_bash.lua)
+    parts[#parts + 1] = {t = "lit", s = s, q = true, sq = true}
     P.i = e + 1
   end
   -- quote removal alone (a here-document's delimiter word)

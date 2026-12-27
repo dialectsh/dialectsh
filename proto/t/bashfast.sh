@@ -222,4 +222,16 @@ c bash cond-numbers 'y~oct~sp~neg~x0~SH: line 1: [[: 1/0: division by 0 (error t
 c bash arith-many-exprs '3 5 7 9 11 ~5 7766279631452241919/0' \
   'for i in 1 2 3 4 5; do e="$i * 2 + 1"; echo -n "$(( e )) "; done; echo; x=5; echo $(( x )) $(( 999999999999999'\
 '99999 ))'
+# a key with a byte 1, 2 or 127 is that key in arithmetic and in [[ -v ]] too (GNU bash 5.3 loses the 1 there, and finds
+# no 127: the values here are those of ${m[$k]})
+for byte in 001 002 177; do
+  c bash "key-byte-$byte" '5 5 1~set yes 5~7~6~9 x/0' "k=\$'a\\$byte]b'; declare -A m; m[\$k]=1; (( m[\$k] += 4 ))
+    echo \$((m[\$k])) \${m[\$k]} \${#m[@]}; [[ -v m[\$k] ]] && echo set \$([[ m[\$k] -eq 5 ]] && echo yes) \$((m[\$'a\\$byte]b']))
+    shopt -s assoc_expand_once; (( m[\$k]++, ++m[\$k] )); echo \${m[\$k]}
+    k=\$'a\\$byte'; m[\$k]=5; v=(1 2 3 4 5 6 7 8); echo \$((v[m[\$k]]))
+    read m[\$k] <<< 9; echo \${m[\$k]} \$(printf -v m[\$k] x; echo \${m[\$k]})"
+done
+# (the same in let's subscript of a subscript, whose quotes come off twice; GNU bash 5.3 finds m[xy])
+c bash let-key-001 '15 10/0' 'declare -A m; m[$'"'x\001y'"']=5 m[xy]=7 m["a\b"]=0; v=(10 11 12 13 14 15 16 17)
+  let '"'r=v[m[\"x'\$'\001''y\"]]' 's=v[m[\"a\\\\b\"]]'"'; echo $r $s'
 exit $bad

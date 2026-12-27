@@ -161,7 +161,8 @@ static int do_du(struct dirtree *node)
   if (S_ISDIR(node->st.st_mode)) {
     if (!again) {
       TT.depth++;
-      return DIRTREE_COMEAGAIN|DIRTREE_SYMFOLLOW*FLAG(L);
+      // (dialectsh: one that cannot be read has its line too, as in GNU du)
+      return DIRTREE_COMEAGAIN|DIRTREE_FAILAGAIN|DIRTREE_SYMFOLLOW*FLAG(L);
     } else TT.depth--;
   }
 

@@ -493,7 +493,7 @@ local function put(S, n, v, last)
       say(S, n .. ": bad array subscript")
       return failure
     end
-    local k = X.aindex(S, nn, ix, nil, not S.shopt.array_expand_once, not find(ix, "[$`'\"\\]"))
+    local k = X.aindex(S, nn, ix, nil, not S.shopt.array_expand_once)
     if X.emptykey(S, nn, k) then
       say(S, n .. ": bad array subscript")
       return failure

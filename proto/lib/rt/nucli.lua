@@ -133,7 +133,9 @@ function M.cli(S, argv, own)
   -- --stdin: the whole of stdin is $in of the script, as a string; input that is not UTF-8 would be binary in nu
   if stdin then
     local t = {}
-    while true do local d = vp.read(0, 65536) if not d or d == "" then break end t[#t + 1] = d end
+    while true do local d, e = vp.read(0, 65536)
+      if not d then return nuerr("nu::shell::io::io_error", "I/O error", "standard input: " .. tostring(e)) end
+      if d == "" then break end t[#t + 1] = d end
     local s = table.concat(t)
     if not utf8.len(s) then return unsupported("--stdin with input that is not UTF-8") end
     S.nustdin = s

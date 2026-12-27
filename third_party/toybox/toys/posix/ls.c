@@ -824,8 +824,15 @@ static int listfiles(int dirfd, struct dirtree *indir, int keep)
     if (toys.optflags == (FLAG_1|FLAG_f) && !TT.color) return -1;
   // Read directory contents. We dup() the fd because this will close it.
   // This reads/saves contents to display later, except for in "ls -1f" mode.
-  } else dirtree_recurse(indir, filter, dirfd,
+  } else {
+    int status = toys.exitval;
+
+    dirtree_recurse(indir, filter, dirfd,
       DIRTREE_STATLESS|DIRTREE_SYMFOLLOW*FLAG(L));
+    // (dialectsh: 1 for a subdirectory that cannot be read, 2 for an operand)
+    if (indir->parent->parent && toys.exitval != status)
+      toys.exitval = status ? : 1;
+  }
 
   // Copy linked list to array and sort it. Directories go in array because
   // we visit them in sorted order too. (The nested loops let us measure and

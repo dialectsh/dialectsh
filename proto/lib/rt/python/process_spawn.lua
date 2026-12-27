@@ -21,16 +21,19 @@ local function new(P,G,H)
     end
     return entries,path
   end
-  -- Python ignores SIGPIPE, the programs it starts do not (restore_signals of CPython's Popen).
-  local function default_pipe()
-    local before
-    for _,n in ipairs(vp.ignored()) do before = before or n == 13 end
-    if not before then return nil end
-    vp.trapmask(13,false,false)
-    return setmetatable({},{__close=function() vp.trapmask(13,true,true) end})
+  -- Python ignores SIGPIPE and SIGXFSZ, the programs it starts do not (restore_signals of CPython's Popen).
+  local function default_signals()
+    local before = {}
+    for _,n in ipairs(vp.ignored()) do
+      if n == 13 or n == 25 then before[#before+1] = n end
+    end
+    for _,n in ipairs(before) do vp.trapmask(n,false,false) end
+    return setmetatable({},{__close=function()
+      for _,n in ipairs(before) do vp.trapmask(n,true,true) end
+    end})
   end
   local function launch(av,env,path)
-    local pipe <close> = default_pipe()
+    local signals <close> = default_signals()
     local cmd = av[1]
     if #R.hooks > 0 then return os.check(cmd,nil,R.need("spawnask")(av,env,path)) end
     if cmd:find("/",1,true) then return os.check(cmd,nil,vp.spawn(cmd,av,env)) end

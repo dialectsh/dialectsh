@@ -210,7 +210,8 @@ static void parse_pattern(char **pline, long len)]]},
   {'        long l;', [[        long l;
 
         if (FLAG(sandbox) && strchr("ew", *line)) sandbox_error(line-*pline+1);
-        if (FLAG(posix) && strchr("iIx", *line))
+        // x (extended) is a flag of tar's --transform alone
+        if ((*line == 'x' && !FLAG(tarxform)) || (FLAG(posix) && strchr("iI", *line)))
           script_error(line-*pline+1, "unknown option to `s'");]]},
   {'    if (command->zero && !command->rmatch[1]) goto error;', [[    if (command->zero && !command->rmatch[1]) goto error;
     if (FLAG(posix) && command->zero)

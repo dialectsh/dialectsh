@@ -87,7 +87,7 @@ local function parse(a)
     i=i+1 end
   while a[i] and a[i]:match("^[^=]*=") do local k,v=a[i]:match("^([^=]*)=(.*)$") o.assign[#o.assign+1]={k,v} i=i+1 end
   o.cmd=R.subargv(a,i) return o end
-return {unsupported_status=125,accepts=function(a) return parse(a)~=nil end,
+return {wraps=true,unsupported_status=125,accepts=function(a) return parse(a)~=nil end,
   run=function(S,a)
     local o,perr=parse(a)
     if not o then vp.write(2,"env: "..(perr or "unsupported option").."\n") return 125 end
@@ -155,8 +155,8 @@ return {unsupported_status=125,accepts=function(a) return parse(a)~=nil end,
     N.vars.PATH=op if not op or not op.x then N.vars.PATH={v="/bin:/usr/bin"} end
     local as={} for _,p in ipairs(o.assign) do as[#as+1]={p[1],p[2]} end
     local xt=N.opts.xtrace N.opts.xtrace=nil -- the shell traced the env command; the command it runs is not traced again
-    -- a process of its own (R.utilproc): env becomes the command, as the system's env execs it
-    if R.utilproc then N.execreal=true end
+    -- a process that is this env: it becomes the command, as the system's env execs it
+    if R.isown(a) then N.execreal=true end
     -- (the command's $_ is what env was run by, as the shell gave env; one it sets or unsets is the command's)
     local ocp,onu=N.cmdpath,N.nounder
     if N~=S then

@@ -263,9 +263,16 @@ function __main(argv)
     R.direct = true
     R.utilname = as
     vp.utilproc()
-    vp.rlapply()
-    -- the limits a shell's ulimit gave it are this utility's own now
+    -- the limits a shell's ulimit gave it are this utility's own now: it does not run without them
+    local limited, why = vp.rlapply()
+    if not limited then
+      vp.write(2, as .. ": cannot set the limits it was given: " .. why .. "\n")
+      return 126
+    end
     R.utilproc = true
+    -- the command this process is, by this very table: only that one may become what it starts (env, nice, nohup, stdbuf:
+    -- R.isown). A command it starts has a list of its own, whatever its name (exec env xargs -n1 env CMD)
+    R.ownargv = av
     if not (R.luacmd[as] or vp.isapplet(as) or util[as]) then
       vp.write(2, "dialectsh: " .. as .. ": no such utility\n")
       return 127
@@ -336,6 +343,16 @@ function __main(argv)
       end
       if r and r ~= 0 then clibad = 2 end
     end
+    -- --version or --help: by the frontend of a --dialect NAME before it
+    local function about(x)
+      local d = S.dialect
+      local front = d ~= d0 and (d == "dsh" and "dialectsh" or d and NAMES["dialectsh-" .. d])
+      if front and front ~= base and base ~= "dsh-sh" and base ~= "dsh-dsh" then
+        __as = "dialectsh"
+        return __main({[0] = argv[0], "--dialect", d, x})
+      end
+      return info(x == "--help" and R.usage(own, base) or (R.version(base) or R.version("dialectsh")) .. "\n")
+    end
     while argv[i] do
       local x = argv[i]
       if dashc and S.dialect == "sh" and (x == "-" or x == "--") then
@@ -392,8 +409,17 @@ function __main(argv)
         break
       elseif x == "--dump" then
         break
+      elseif x == "-" and S.dialect == "python" then
+        -- the program comes from standard input, and what follows are its arguments
+        S.python_dash, S.forcestdin = true, true
+        i = i + 1
+        break
       elseif x == "--" or x == "-" then
         i = i + 1
+        if S.dialect == "python" and not dashc and argv[i] == "-" then
+          S.python_dash, S.forcestdin = true, true
+          i = i + 1
+        end
         break
       elseif not x:match("^[-+].") then
         break
@@ -404,18 +430,19 @@ function __main(argv)
         local d = S.dialect
         -- an unknown --dialect NAME is refused below, not answered with this binary's help
         if d ~= d0 and d and not DIALECTS[d] and not NAMES["dialectsh-" .. d] then break end
-        local front = d ~= d0 and (d == "dsh" and "dialectsh" or d and NAMES["dialectsh-" .. d])
-        if front and front ~= base and base ~= "dsh-sh" and base ~= "dsh-dsh" then
-          __as = "dialectsh"
-          return __main({[0] = argv[0], "--dialect", d, x})
-        end
-        return info(x == "--help" and R.usage(own, base) or (R.version(base) or R.version("dialectsh")) .. "\n")
+        return about(x)
       elseif x:match("^%-%-") then
         vp.write(2, own .. ": " .. x .. ": invalid option\n" .. R.usage(own, base))
         return 2
       else
         local on = x:sub(1, 1) == "-"
         local skip = false
+        -- (Python's -c takes the rest of its word, if there is one, as the program)
+        local flags, text = x:match("^(%-[bEhiqsuvx]*c)(.+)$")
+        if flags and S.dialect == "python" then
+          x = flags
+          table.insert(argv, i + 1, text)
+        end
         for c in x:sub(2):gmatch(".") do
           if c == "c" then
             dashc = true
@@ -428,6 +455,10 @@ function __main(argv)
             if on then S.shlogin = true end
           elseif c == "i" then
             S.interactive_flag = on
+          elseif c == "h" and on and (S.dialect == "dsh" or S.dialect == "python") then
+            -- (-h is hashall in sh; neither dialectsh script nor Python has that option)
+            if clibad then return clibad end
+            return about("--help")
           else
             cliset({"set", x:sub(1, 1) .. c})
           end
@@ -450,7 +481,8 @@ function __main(argv)
       return 2
     end
     if (argv[0] or ""):match("^%-") then S.shlogin = true end
-    if argv[i] == "--" and not (dashc and S.dialect == "sh") then i = i + 1 end
+    -- (what follows python's "-" are the program's arguments, a "--" too)
+    if argv[i] == "--" and not (dashc and S.dialect == "sh") and not S.python_dash then i = i + 1 end
     -- input modes are exclusive: a prompt takes one language. Today only sh has one; `dsh-sh` is that mode and nothing
     -- else
     -- (before --check, which holds to them too)

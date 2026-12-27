@@ -132,7 +132,7 @@ $ echo '{"a":[1,2,3]}' | dialectsh-jq '.a | add'
 $ dialectsh-nu -c '[3 1 2] | sort | each {|x| $x * 10 } | to json -r'
 [10,20,30]
 $ dialectsh-make --version | head -n 1
-dialectsh 0.1.5 (GNU make 4.4.1 compatible)
+dialectsh 0.1.6 (GNU make 4.4.1 compatible)
 ```
 
 Next: [a tour of dialectsh script](docs/tour.md), or [how it works](docs/architecture.md).
@@ -186,7 +186,7 @@ mkdir -p ~/dialectsh-bin && build/dialectsh --install-links ~/dialectsh-bin bash
 
 With no names it makes every compatibility name except `zsh`, which is early and made only when named
 (`--install-links ~/dialectsh-bin zsh`). This never replaces a file that is not already a link to dialectsh. Under most of these names `--version` still
-names dialectsh first (`dialectsh 0.1.5 (GNU bash 5.3 compatible)`); as `jq`, `nu` and `ninja` it prints the reference
+names dialectsh first (`dialectsh 0.1.6 (GNU bash 5.3 compatible)`); as `jq`, `nu` and `ninja` it prints the reference
 tool's version string, which tools that call them parse. `DIALECTSH_VERSION` is set at startup as a shell variable (not exported) in sh, bash, zsh and make, so that a script can
 tell where it runs.
 
@@ -234,7 +234,7 @@ Threading, asyncio and concurrent.futures are provisional. Python is refused und
 | `dialectsh` | dialectsh script (no reference exists) | the language's own tests (run `sh t/dsh/run.sh` for current counts) |
 | `dialectsh-sh` | POSIX sh | 2,038 of 2,213 POSIX-level cases (92.1%) from three public suites (FreeBSD sh, Oils, mksh); 0.1.0 passed 79.2%. On the same cases, measured with 0.1.0: dash 81.2%, busybox ash 80.4%, mksh 85.7% |
 | `dialectsh-bash` | GNU bash 5.3 | 272 of 281 differential cases match bash in output, errors, status and files left behind (the 9 others depend on process numbers, resource limits, or the locale and tools of the machine); 67 of the 83 drivers of bash's own test suite |
-| `dialectsh-zsh` | zsh 5.9, scripts only | 89 of 93 differential cases; 1,314 of the 2,110 tests in zsh's own suite, run one at a time through an adapter, where zsh itself passes 1,387. Early: scripts only |
+| `dialectsh-zsh` | zsh 5.9, scripts only | 89 of the 93 published differential cases ([its page](docs/frontends/zsh.md) has the count for all 262); 1,314 of the 2,110 tests in zsh's own suite, run one at a time through an adapter, where zsh itself passes 1,387. Early: scripts only |
 | `dialectsh-nu` | Nushell 0.117, a subset | 1,441 of 1,441 tests of nu-conformance, a community test suite for the nu language, run unmodified |
 | `dialectsh-make` | GNU make 4.4.1 | 108 of 108 differential cases; 131 of the 136 scripts of GNU make's own test suite; builds Lua, LPeg, zlib, zstd and onetrue-awk from their own Makefiles with the same result as GNU make |
 | `dialectsh-just` | just 1.59, a subset | 883 of 883 differential cases against recorded results (4 of them differ where the system's sh is bash, in the message and status for an unset variable); 92 of 92 cases outside the subset are refused |

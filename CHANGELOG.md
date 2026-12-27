@@ -9,6 +9,358 @@ Before 1.0 there is no compatibility promise between minor versions: 0.2 will ch
 script language. In this repository 0.2 will land as a new commit on top of 0.1. History is never rewritten and
 never force-pushed, so the `v0.1.0` tag and every commit under it stay as they are, and existing clones can pull.
 
+## 0.1.6 - 2026-12-27
+
+Fixes from our own reviews of 0.1.5. The ones that matter most:
+
+- **Lost files:** rare calls of `mv`, `cp`, `ln` and `install` with backups, `ln -sf` on a link's own target, archives that
+  replace files, and some calls in Python.
+- **Signals:** a script with a trap now tells a signal for its process group (Ctrl-C, `timeout`, a service manager) from one
+  for the script alone, as bash does: the first ends the running utility, the second lets it finish. While such a script
+  runs utilities there is a small helper process with the name `signal-witness`. In a container whose first process is no
+  init, use `docker run --init`.
+- **Failed `exec` and launches** leave nothing behind and give the right status.
+
+All changes:
+
+Lost files and wrong data:
+
+- **Lost file: a backup over the source.** `mv -b a~ a` moved `a` over `a~` and then back: the content of `a~` was gone,
+  with status 0. The same with `-S`, in a target directory, with `cp -b`, `cp -lb`, `cp -sb`, `install -b` and
+  `ln -b`. These are refused now, as by GNU (whose `ln -b a~ a` still loses the file).
+- **Lost file: `ln -sf l f`** with `l` a link to `f` replaced `f` by a link to itself. It is refused now, as by GNU; `ln -fL l f`,
+  which left a stray link beside `f`, too.
+- **Lost file: a numbered backup in a directory that may not be listed** (`mv --backup=numbered` and `cp`, `ln`, `install`)
+  took the place of `NAME.~1~`. It takes the next free number now.
+- **Lost files: numbered backups made at the same time.** Several `mv --backup=numbered` (`cp`, `ln`, `install`) onto one
+  name chose the same number, and all but two of the files were gone, status 0. Each gets a number of its own now. Under
+  a policy, `cp` does not have that guarantee. A number too large to count further is refused.
+- **`mv` of a tree to another file system removed a part of the source** when one of its directories could not be read. It
+  removes nothing then. An empty directory that may be read but not searched stayed, without a word; it is moved now.
+- **Lost file: `mv` to another file system** onto a FIFO or device wrote into it and removed the source, or waited for a
+  reader for ever. The copy is now made beside the target and takes its place in one step, also for a link or a read-only
+  file, where `mv` failed. When the target cannot be replaced, the source stays.
+- **`tar -x --recursive-unlink` could delete files outside the target directory** (in 0.1.5, the first version in which
+  the option does something): where a symbolic link stood in a directory without write permission, a directory member of
+  the same name emptied the directory the link leads to. Two archives, one after the other, were enough. With
+  `--same-owner` the group of that directory was changed, status 0. Without either the member was left out without a word;
+  it is an error now.
+- **Lost data, and a security fix: Python's `truncate()`.** It read the part to keep, emptied the file and wrote the part
+  back. A full disk, `ulimit -f` or a signal in between lost the rest; more than 16 MiB to keep was refused. And a
+  descriptor opened for reading only (`os.fdopen(os.open(path, os.O_RDONLY), "wb")`) emptied, cut or extended the file, also
+  one that a policy keeps from being written. The file now changes its size in place, through its own descriptor; a
+  read-only one gets `OSError` 22, as in CPython. `os.ftruncate` is new, and `os.truncate` takes a descriptor.
+- **Lost data: Python's `dbm.dumb`** emptied both of its files at each `sync()` and `close()` before it wrote them again.
+  Now changed values go to free places in `.dat`, and a new `.dir` is written beside the old one and renamed over it. A
+  write that fails, or a program that is killed meanwhile, leaves the last state that was written. Only in a directory
+  where the program may not make files is `.dir` still written in place, and a kill at that moment can damage it. Of two
+  that write one database, the last wins, as before; a lock keeps them apart, but not from CPython or older versions.
+  `.bak` is the index before, as in CPython. Saving now waits for the disk, so a program that writes very many small
+  databases is slower: 10,000 took 29 seconds instead of 1.9.
+- **`tar -x --recursive-unlink` emptied directories that it could not remove** (0.1.5 too), and volumes mounted in them.
+  When the directory cannot go or something is mounted below it, nothing in it is deleted; else it stops at the first
+  entry that cannot go, as GNU tar does.
+- **`tar -x` could write outside while another process swapped a directory with a link.** It now holds the directory each
+  member goes to. `cpio`, `unzip` and Python do not:
+  [Extracting into a directory that others can change](docs/behaviour.md#extracting-into-a-directory-that-others-can-change).
+- **`tar -x --overwrite` could write into a file outside** (0.1.5 too) when another process that may link to that file put
+  a hard link to it in the place of the one just removed.
+- **Lost file: `File("l").moveTo("a", overwrite = true)`** with `l` a link to `a` replaced `a` by a link to itself. It is an
+  error now, as is a move onto another name (a hard link) of the same file, which did nothing.
+- **Missing files without a word:** `cp -r`, `chmod -R`, `du`, `find`, `rm -r` and others took a directory whose listing
+  failed (a broken disk, a network file system) for an empty or complete one, with status 0. They tell it now and fail;
+  `find -depth` and `du` still name the directory, and `ls -R` has status 1 for one below its operand, as GNU.
+- **`cpio -i` and `-p` lost files of a tree with many hard links** ("Too many open files"): one descriptor stayed open for
+  every file whose data or other names were still to come, which for empty files, or names not in the archive, was to the end.
+- **`cpio -o` wrote files as one another's hard links** where their inode numbers differ only above 32 bits (large XFS and
+  network file systems): all got the content of the first. `--renumber-inodes` keeps hard links.
+- **A link, FIFO or device that cannot be made no longer costs the file that is there** (`tar -x`, `cpio -iu`): a link with
+  a target that is too long, say. The new one is made under another name first.
+- **`tar -x` keeps the file that is there when a hard link's target is a directory**; it was removed for a link that
+  cannot be made. With `-k`, a hard link that is not made because a file is there is an error, as with GNU tar.
+- **`xzcat` and `tar -J` never compared a SHA-256 check** (`xz --check=sha256`): a damaged file gave wrong data without a
+  word, status 0. It is now an error. A check of a type nobody knows gives a message and status 2, and so does `tar`; zero
+  bytes between or after streams that are not a multiple of four are damage. All as `xz -dc` has it.
+- **`tar` gave members wrong names, with status 0,** where a PAX header for all members sets the path, or a second header
+  replaces the first: for an archive from a pipe, for a compressed one of more than 1 MiB, and with options such as
+  `--exclude` or `--numeric-owner`. Whatever the archive comes from, and with every option, the names, link targets,
+  sizes and times are now those of GNU tar, also for `-r` and `-u`. As before, a single block of zeros between members
+  does not end the archive (GNU tar stops there), a header with an unknown magic is an error (GNU tar takes it), and an
+  owner that only a PAX header has is not used.
+- `tar` refuses sizes above 2^62 in a header, and tells sizes, times and record lengths that are no numbers, with status 2.
+- **`tar -x` wrote files that the listing does not show, or left files out, with status 0,** after a sparse member that has
+  more data than its map says: the rest was read as members. It is passed over now, as by GNU tar.
+- **`tar` gave a member the name meant for something else:** a PAX record or long name before a volume label or an old
+  list of long names (type `V` or `N`) went to the next file when extracting, and a PAX record `RHT.path` or `RHT.size`
+  counted as `path` or `size` (only `RHT.security.selinux` has that prefix). Labels and lists are always listed, as empty
+  files. `tar -t` showed a file that Solaris stored with an access control list by the short name in its header, and `-r`
+  could refuse such an archive.
+- **A long name or link target of more than 1 MiB** was dropped, and the member got the cut name in its header, with status
+  0. It is an error now, status 2. So is a member without a name, which `tar -x` left out without a word.
+- **Lost files: `tar -r --remove-files` to an archive whose PAX header gives all members one name** stored each file under
+  that name and removed it. `-r` and `-u` refuse such an archive now, also one with a link target for all members. GNU tar
+  does as we did.
+- **`tar` left out the directories of a GNU incremental archive** (type `D`, `tar -g`) from a pipe, with `-z`, `-j`, `-J`
+  and `--zstd`: empty ones were missing, private ones got mode 0755. Files that the archive does not name are not deleted.
+- **A member of a type `tar` does not know was left out without a word.** It is a regular file now, with GNU tar's message.
+- **`xargs -n1 env CMD` lost work:** started as the only command of `-c`, by `exec` or after `ulimit`, and in Docker in
+  every pipeline and `$( )`, it ran `CMD` for the first line only, with status 0. `env`, `nohup` and `stdbuf` replaced
+  the `xargs` or `time` that had started them, not themselves. `time` also tells its times when a signal ended the
+  command.
+- **`exec` of a utility that starts commands:** `exec xargs -n1 CMD` ran `CMD` for the first line only and ended with
+  status 0, `exec time -p CMD` told no times, and `exec sdiff -o` ended with its editor. The first command the utility
+  started replaced it. The shell now becomes the utility, as in bash, and `nice` and `stdbuf` become their command.
+- **The output of a trap in the file of a command:** when a signal came during `grep x f >out`, the text of its trap went
+  into `out`; also with `sed`, `env`, `xargs`, `time`, `command` and `( ... ) >out`. The trap now runs after the command, as in
+  bash. So does that of a signal the command itself sends (`kill -USR1 $$ >out`). A signal that a script with a trap sends
+  itself, or gets alone, no longer cuts short what `jq`, `diff`, `fold` and others read from a pipe, nor `x=$(<fifo)`.
+- **Lost output under a low descriptor limit:** when `ulimit -n` was 512 or less as the shell started, `exec 128>>file`
+  inside a redirected `{ }`, function or loop, or in a word of its redirections, could take the number under which the
+  shell kept its own standard output (half the limit, or one of the next few). What the script wrote afterwards went into
+  that file, with status 0. The shell's copy now moves to another number; when none is free, the redirection is refused
+  with "Too many open files". The same holds for the input before the last stage under `lastpipe`, for `${ command; }` and
+  for a script that `dialectsh-bash` reads from a pipe. The start of an `&` job could close a file that the script had
+  open under such a number. With a limit of exactly 64, `exec 3< <(command)` works, as in bash.
+- **Lost data: a cut result taken for a whole one.** `sort < <(producer) >out && mv out final`, `producer | jq . >out` and
+  the like, when a signal for the group (Ctrl-C, `timeout`, `kill -- -PGID`, a service manager) ended the producer: the
+  utility took that for the end of its input, ended with status 0, and `mv` put the cut file in place, with a trap on TERM,
+  HUP or INT, and after INT without one too. The utility now has the status 128 + the signal's number, as in bash.
+- **Half a script was run:** when reading a script from standard input failed (a broken disk or connection), the shells ran what had
+  come, with a last command that could be cut in the middle (`rm -r /srv/old/tmp` as `rm -r /srv/old`). They
+  say "script file read error" now and end with 128, as bash; so do the Nu, Python and dialectsh script frontends.
+- **A list cut short was taken for the whole:** when reading failed, `zip -@`, `rg -f -`, `rg -C1 TEXT -` and `diff -X FILE`
+  used the names, patterns or text they had, `file` called its input empty, all without a word. They tell it
+  and fail now. After such an error `jq` still prints the values that are whole (it left some out), and neither `jq` nor
+  `numfmt` a number or line that was cut.
+- **Python: `shutil.copytree` stopped at the first file it could not copy.** It now copies the others and raises one `Error`
+  with all failures, as CPython; so does `shutil.move` of a directory to another file system.
+
+Copying files, backups and attributes:
+
+- **Backups of `cp`, `mv`, `ln` and `install`:** a call that fails leaves an older backup as it was (GNU's loses it in
+  `cp -b` and `ln -b`). A suffix that ends in `/` and `-b` with `-n` are refused, as by GNU. `ln -b FILE DIR` no longer
+  moves a directory `DIR/FILE` aside. `cp -b` onto a link moves the link aside; it wrote through it. `cp -b` where the
+  file and its backup are one file (hard links) changed both. `--backup=numbered` takes several files of the same name,
+  and `mv -b` and `cp -rb` put a directory in the place of a file or directory. An older backup that cannot be removed in
+  the end is named. `-t` with `-T` is refused, as by GNU: `mv -b -T -t DIR FILE` moved `DIR` aside.
+- `mv DIR/` to another file system made separate files of the hard links in it and named wrong paths in its messages.
+  `-a` after `-H` or `-L` copies the links themselves, as GNU cp. `ln -f` and `ln -b` replace nothing where they cannot
+  look at the target.
+- `cp -P FIFO FILE` put a FIFO in the place of `FILE` instead of reading it, `cp -sf` and `cp -lf` of a link that leads
+  nowhere replaced the target, and `ln -f FILE/ DIR` linked `FILE`. `cp -rL` or `-rH` of a FIFO, socket or device does not
+  replace a file, and `cp -rl` follows links, both as GNU cp.
+- **Attributes that got lost silently:** `sed -i` and `dos2unix` dropped the file's ACL and its SELinux label, and as the
+  group bits of a mode are the ACL's mask, the file's group could then read or write it. `cp -a` left the SELinux label
+  out, and Python's `shutil.copystat`, `copy2`, `copytree` and `move` all extended attributes and ACLs.
+- **An ACL that a copy cannot have:** `cp -p` and `cp -a` to a file system without ACLs said nothing and gave the file's
+  group the rights of the ACL's mask. As in coreutils it is told now, with status 1 (`mv` tells it and goes on), and the
+  copy has no rights for the group. The same for a mode that the file system refuses to set. `shutil.copy2` and
+  `copystat` leave these rights out too, without a message.
+- An ACL is copied, or told as lost, also when the list of a file's attributes cannot be read. `cp -a` and
+  `cp --preserve=xattr` copy the `user.*` attributes of a file or directory that its owner may not write; so does
+  `shutil.copy2` when it has an ACL too.
+- A new file that `cp -p`, `cp -a` or `mv` between file systems makes is private until it has its content, owner and ACL;
+  for a moment it had the rights of the finished file. (A file that is there already keeps its rights while
+  `cp` writes it, as with coreutils; `mv` replaces it.) `cp --parents` copies the ACLs of the directories,
+  `cp -a` and `cp -p` those of FIFOs and devices.
+- As root, `cp -a` and `mv` kept no file capability when the copy got another owner.
+- **Replacing a file in a container on an SELinux host:** `writeText`, `writeLines`, `writeBytes`, `useWriter` and
+  `copyTo(overwrite = true)` of dialectsh script failed for a file that was there, with "cannot copy the extended
+  attribute security.selinux", on every file system mounted with `context=`: the root and `/dev/shm` of every container
+  there. The label belongs to the mount, so nothing is lost and the write works. An ACL, a capability, another attribute
+  or another label that cannot be carried over is an error as before.
+- `cp --preserve=all` failed on such a file system: the label is the mount's there. `cp --preserve=context` no longer
+  fails when the copy has the same label already.
+- Under a policy, `shutil.copystat` asks to read the source, as its attributes are read; refused, it copies the times and
+  the mode, without the group's rights when the source has an ACL, and says nothing of the attributes.
+- `grep -r` with a match has status 2 also when a file or directory could not be read, as GNU grep (it was 0).
+
+Archives:
+
+- **`cpio -i` without `-u`** replaces a file that is older than the one in the archive, as GNU cpio; it failed. A newer one
+  stays, with a message and status 0 (it was 1).
+- `cpio -i` tells when the owner of a file cannot be set (status 1) and leaves out its set-user-ID bit; the file is kept.
+  It said nothing.
+- `tar -x` replaces a symbolic link in the way of a member wherever it leads, and makes a hard link to a symbolic link that
+  leads out of the directory. Both were refused. Nothing is written or linked outside: the directories a name goes
+  through are checked as before.
+- A mode, a time or an owner that `tar -x` or `cpio -i` cannot set is always told.
+- `tar -x` tells a file that is continued from another volume (type `M`), status 2, as GNU tar; it left it out silently.
+- `tar -xv` and `cpio -iv` into a pipe that is closed early (`| head`) set the modes and times of the directories they
+  made, and `cpio -iuv` leaves no `.cpio-` files behind.
+- `xzcat` tells a wrong first byte of the compressed data, which no check covers, as `xz` does.
+- `tar -x` and `cpio -i` took seconds for one name with a thousand `./` in it.
+- `tar -u` and PAX headers with very many records took time in the square of the files and of the header's size, and so did
+  reading all members of a zip archive with Python's `zipfile`.
+- `tar -x` and `tar -t` of a small compressed archive, or of a plain one that needs a repair first, ended with signal XFSZ
+  under a file size limit (`ulimit -f`) that every file in the archive respects.
+- `tar` refused archives with long names outside ASCII (150 letters or so of Cyrillic in the ustar format): "bad header".
+- `tar -J` from a pipe, or of a large file, works without an `xz` on the machine.
+- `tar --to-command` goes on when the command does not read all of a member; it ended with signal PIPE.
+- An error while `tar` reads an archive is told with the archive's name and status 2, wherever it happens; it was 1 between
+  two members. For a `.Z` or lzop archive from a pipe it names an option that it has (`-I gzip`, `-I lzop`).
+- `tar --zstd` of a file of one to three bytes said nothing, with status 0.
+
+Signals, `exec` and launches:
+
+The three [known issues of 0.1.5](#known-issues-when-a-signal-ends-a-script) are fixed:
+
+- TERM or HUP to the whole process group of a script: a `( )` or a stage of a pipeline no longer starts its next command,
+  also when the shell has a trap on EXIT. The entry on a signal to the group, below, names what is left.
+- A Ctrl-C typed while a command starts is no longer lost, but for some microseconds.
+
+- INT that a program sends to the group (`kill -INT -- -PGID`; the original `ninja`): a `( )` or a stage of a pipeline does
+  not go on with its next command. For that, INT sent to the pid of a `dialectsh-bash` or `dialectsh-zsh` script alone, which
+  has no trap on it, also ends a command that runs inside the shell, and the script with it. In bash the script goes on.
+
+Also:
+
+- **Ctrl-C, `timeout` or a service manager and a script with a trap:** `join` and `numfmt` waiting for input could be ended
+  by KILL only, and `jq`, `diff`, `fold` and others ended with an error about their input. Each utility now ends with
+  status 128 + the signal's number and the trap runs, as in bash. For that a utility written in Lua runs in a thread of its
+  own while such a trap is set, which takes about 0.1 ms more for each.
+- **A signal to the group, or to the shell alone:** a script with a trap now tells one from the other, whoever sends it.
+  One to the group (`kill -- -PGID`, `systemctl --user stop`) ends the utility with status 128 + its number and the trap
+  runs. One to the shell alone (`kill PID`) waits for the utility, as in bash: **a TERM or INT to the pid alone no
+  longer breaks off a utility that waits for input**, as it did in 0.1.5 for some of them; send it to the group for
+  that. While a script with such a trap runs utilities, a `( )`, a pipeline or a `$( )`, a process with the name
+  `signal-witness` is in its process group. It does nothing but receive the group's signals, and goes when no such
+  command has run for a second (at most five), and with the shell. It is no child of the script: `wait`, `pgrep -P $$`
+  and programs that count children do not find it, `pgrep -g` and `ps -e` do. It takes about 0.3 ms once and 0.01 to
+  0.05 ms for each command, by the machine (release build). Without a trap there is none.
+- **The same in a container:** where the script itself is the first process, `docker stop` signals the script alone, so its
+  utility works to its end, and then the trap runs. There the process `signal-witness` is a child of the script after all:
+  `wait`, `wait -n`, `jobs` and a trap on CHLD know nothing of it, but `pgrep -P $$` finds it. **Where the first process is
+  another program that is no init** (`tail -f /dev/null`, as CI runners have it) there is none, as nobody would wait for its
+  end, and every signal counts as the group's: one to the script's pid alone ends the utility with status 143, and the trap
+  runs. `docker run --init` gives the full behaviour. A supervisor that takes the orphans of others and waits for its own
+  children only (`PR_SET_CHILD_SUBREAPER`, some CI agents) keeps one zombie for each script with a trap.
+- **`trap - TERM; kill -TERM 0` in a trap of a `( )`**, the usual way to pass a signal on, did not end the `( )`, which went
+  on for ever: a signal for the script's own group now is one for each `( )` and each stage of a pipeline in it.
+  A `( )` with a trap whose last program the group's signal ends no longer misses that trap on a loaded machine.
+- A builtin is loaded before the files of its redirections are made: `trap 'echo done >final' EXIT` in a script that is
+  killed at that moment left an empty `final` for up to 1 ms.
+- **Ctrl-\ or `kill -QUIT -- -PGID` in `dialectsh-bash` and `dialectsh-zsh` without a trap on QUIT:** a utility took the end
+  of its producer for the end of its input: `jq . < <(cat log; sleep 9) >out && mv out final` kept the cut file, and `tac f`
+  did not end at all. The utility now ends with status 131 and the script goes on, as in bash. QUIT sent to the pid of the
+  script alone does the same, while bash ignores that one. PIPE to the group with a trap on it now ends the utilities in
+  `dialectsh-sh`, too.
+- **A program that catches the group's signal and ends with a status of its own**, as the last command of a `( )`, a
+  `$( )` or a pipeline's stage, keeps it: `x=$(python3 save.py)` has the status 0 of a program that saved its work, as in
+  bash; also behind `env`, `nice`, `nohup`, `stdbuf`, `timeout`, `exec` and `sh -c`.
+- **A signal just before the first utility of a script with a trap** has its trap run before that utility starts, not only
+  after it: `trap 'exit' TERM` ends the script at once.
+- Known limit, in `dialectsh-zsh` and with `shopt -s lastpipe`: in `producer | { ...; cat; }` with a trap, a signal to the
+  group ends the first utility of the last stage with status 128 + its number, also when it starts only after the trap has
+  run; bash and zsh run it. So a cut input is never taken for a whole one.
+- **`dialectsh-zsh`, and bash with `lastpipe`: a script with a trap on EXIT went on for ever** when TERM, HUP or ALRM ended
+  it in a pipeline whose last command runs inside the shell (`sleep 9 | cat`). It now ends.
+- **HUP and then TERM to a script with traps on HUP and EXIT:** the trap that waits runs before the one on EXIT.
+- **Signals during a launch:** a signal to the whole process group (`timeout`, Ctrl-C, a service manager) that the
+  script traps could end the script with `cannot create strand: Broken pipe` when it came while a job, or in Docker a
+  subshell, a pipeline or a `$( )`, was just starting. As in bash the job now died of the signal (status 128 + its
+  number), the trap runs and the script goes on.
+- **A signal that came at the end of a builtin in `dialectsh-bash`** could be lost: in `while :; do :; done` one in 30 or so,
+  a trapped one as well as TERM for a script with a trap on EXIT, which then went on for ever.
+- **A signal to the group of a job** (`kill -- -$!`, `timeout`, a service manager) could let the job run one more command:
+  in `{ step1; step2; } &` the signal ended `step1`, and now and then `step2` ran before it reached the job's shell. The
+  same in subshells, pipelines and `$( )` of the job. The job now ends there, as in bash. Known limits, as before: one
+  that has set a trap of its own, or has such a one in it, may still run its next command while the shell's trap on EXIT
+  runs. Less often than before, but still, these may too: a stage of many short commands or one that starts many `&` jobs,
+  in `zsh` or with `lastpipe`, and any of them when the shell has the signal alone first and its group a moment later
+  (`timeout`). In rare cases it may otherwise too. And when the signal ends the shell itself, a trap that a `( )` of it has
+  set does not run, where bash runs it in the process that the `( )` is there; a job (`( ) &`) runs its trap.
+- **The trap on EXIT of a recipe** (`make`, `ninja`, `just`) runs to its end when a signal ends the build: Ctrl-C at a
+  terminal mostly cut it short, as `make` passed the signal on to a recipe that had it already. Where the build
+  ends the recipe (`make` and `ninja`, and any of them after TERM or HUP) a trap that takes longer than 2 seconds is ended
+  then; after a Ctrl-C under `just` it runs until it is over or until a second Ctrl-C. In Docker the trap is still often
+  cut short, and now and then with another program as the recipe's shell.
+- **Ctrl-C while a command starts:** on a very busy machine a Ctrl-C typed in the milliseconds in which a subshell, a
+  pipeline or a `run { }` started a command could be lost for that command, and the script waited for it.
+- **Ctrl-C could end an interactive `dialectsh-bash` or `dialectsh-sh`:** when it came just as a subshell or a pipeline at
+  the prompt started a command (`while :; do make; done | cat`), between two lines, or while `PROMPT_COMMAND`, a prompt or
+  a start-up file (`~/.bashrc`, `ENV`) ran, the shell itself ended with status 130. It now shows its prompt again; the
+  rest of a start-up file is left out, as in bash. After a Ctrl-C in `$( )` the prompt could be without its output. Only
+  in the first milliseconds, before the start-up file begins, does a Ctrl-C still end the shell, as it does bash.
+- **After `trap - INT` a Ctrl-C ended `dialectsh-sh -i`** instead of the line it was typed for. And `dialectsh-bash -i`
+  that reads its commands from a pipe goes on after an INT, as bash does; it ended. (`dialectsh-sh -i` with a pipe
+  still ends.)
+- **Ctrl-C in a loop that starts jobs:** in `while :; do CMD & wait; done` a Ctrl-C that came while a job was being
+  started did nothing, nor did the shell's trap on INT run.
+- A trap that is still waiting when the shell ends runs before the `EXIT` trap, not after it.
+- A `CHLD` trap also runs for the jobs that end while such a utility runs in the foreground, and no longer for a job that
+  ended before the trap was set.
+- **`exec` and `ulimit`:** an `exec` that fails (`shopt -s execfail`, an interactive shell) no longer leaves the values
+  of `ulimit` as limits of the shell itself. A program or utility whose limits cannot be set is not started; the failure
+  was ignored.
+- `exec` of a script whose interpreter does not exist no longer ends an interactive shell, or one with `execfail`.
+- `SIGPIPE` from another process in the first milliseconds of a start ended dialectsh with a crash report.
+- A command substitution whose output cannot be read ends with an error; it tried again for ever and used more and more
+  memory. A command whose standard input or output cannot be put in place does not run; it could wait for ever.
+
+In the languages, awk and sed:
+
+- **bash, keys written `$'...'`:** `declare -A m=([$'a b']=1)` stored the key with two bytes 1 around it, so `${m[a b]}`
+  found nothing. A byte 1 or 2 that is really in a key was lost in `(( ))`. Every byte from 1 to 255 now stays, in keys
+  and values, through `eval "$(declare -p m)"` and in the subscripts of `(( ))`, `let` and `[[ -v ]]`.
+- **bash, a quoted key inside an indexed array's subscript:** `v[m['a']]=x`, `v[m[\a]]` and `$((v[m['a']]))` looked for
+  the key with its quotes, or its backslash, and wrote or read element 0. A key with a bracket or a quote, as in
+  `(( m["x]$i"]++ ))`, is no longer an error, nor is `;` after a backslash in a key in `for ((;;))`. In
+  `${s:m['$(cmd)']}` the command is part of the key, as in bash, and does not run.
+- **zsh, the bytes 1 to 5 in data** were taken for marks of the pattern translator: `[[ ]]`, `case`, `${x//y/z}`,
+  `${a:#p}`, subscript searches, `zstyle` and file name patterns gave wrong matches or none.
+- **Python: `__file__` of the program is absolute**, as in CPython: the working directory at the start and the path as
+  typed. `Path(__file__).parent.parent` of a script started by a relative path was `.`, silently the wrong directory, and
+  every name made from it was wrong after `os.chdir`. Tracebacks and warnings show the same path. A program from standard
+  input has `__file__` `<stdin>`, and a script starts also when the working directory was deleted.
+- **Python, `html`:** `html.unescape` and `HTMLParser` knew 33 of the 2125 names of the HTML standard and left the others
+  as they were, without an error (`J&uuml;rgen`). `html.entities` is new, with its four dictionaries.
+- **Python's `mimetypes`** knew some twenty types and answered `(None, None)` for the others (`.docx`, `.webp`, `.tar.gz`).
+  It now knows every suffix that CPython 3.13 knows, with the same type, and 36 more, reads `/etc/mime.types` as CPython
+  does, and has `guess_extension`, `guess_all_extensions`, `guess_file_type`, `add_type`, `init` and `MimeTypes`.
+  `http.server` sends its files with these types.
+- **awk passes changes of `ENVIRON` on** to the commands it starts (`system()`, `print | cmd`, `cmd | getline`, `|&`), as
+  GNU awk does: assigned and deleted elements, also through a function, `split`, `sub` or `getline`. With `--posix` or
+  `POSIXLY_CORRECT` it does not, as there. The shell of such a command no longer takes `IFS` from the environment,
+  and it knows its `PPID`.
+- `system()` in awk says why when its command could not be started (no memory, too many processes); it only gave 127.
+- **awk, `"\u00000041"`:** an escape with all of its 8 digits wrote the last digit once more. A range up to a number past
+  the last character, `[a-\u7fffffff]`, took 8 GB, also in a pattern read from data; it now ends at U+10FFFF.
+- **awk, `NR = "10"` and `ARGC = "2"`:** a string given to `NR`, `FNR` or `ARGC` was not counted from: the next record had
+  the old number plus one, and a file past `ARGC` was still read.
+- awk crashed when a program set `RS` to a number and then split a record, at an error after it had set `FILENAME` to
+  one, and for a `NONFATAL` output after `SUBSEP`. The character classes of one expression, which can come from data,
+  hold at most 32 times all characters, equal ones counted once: a line of many `[\u2-\uffff]` could take all memory.
+- **sed:** `s/a/b/x` is refused, as in GNU sed; the `x` was accepted and made the pattern an extended one.
+- **bash, `declare -n` with a wrong name** (`declare -n 'r[1]x=U'`) ended the script with an internal error. It is told,
+  with status 1, and the script goes on, as in bash. `local -n r=1bad` leaves no empty local behind, and
+  `local r=1bad` for a reference without a target no longer ends the script.
+- **Time and memory that grew with the square of the input:** arithmetic in bash and zsh (a sum of 100000 terms took more
+  than 4 GB, now about 150 MB), many strings on one line of a dialectsh script, many closures in nu, Python's `del d[k]`,
+  `set.discard`, `OrderedDict.popitem(last=False)`, `move_to_end` and `unicodedata.normalize`, and jq's captures in text
+  outside ASCII.
+- Python ignores SIGXFSZ, as CPython does: a write past `ulimit -f` raises `OSError` 27 and no longer ends the program.
+  The programs it starts get the default action.
+- Python: `python - -- x` keeps the `--` for the program, and `python -- -` reads it from standard input.
+- Python: `dialectsh-python - ARGUMENT... <<EOF` runs standard input with these arguments; it took the first one for the
+  program's file.
+- `dialectsh-python '-cprint(1)'`: the rest of the word is the program, as in CPython; it was read as letters of options.
+- Python: `unicodedata.decomposition` knows the Hangul syllables.
+- bash: the token named by an error in `$((1/0,$))` is the one bash names.
+- In a directory that was removed, `sh -c` keeps the `PWD` it was given; it was empty.
+
+The command line, policies and documentation:
+
+- **`dialectsh -h` and `dialectsh-python -h`** print the help, as `--help` does, also as `-hc`. They took `-h` for a shell's
+  `hashall`, said nothing and waited for a program on standard input. In sh and bash `-h` stays that option.
+- `dialectsh-task` without a Taskfile names the file to create; it recommended `task --init`, which it refuses.
+- `dialectsh --install-links` asks a policy about each link it makes or replaces, as a write of its name.
+- `tar -x --recursive-unlink` asks a policy whether it may read `/proc/self/mountinfo` (an `open` event with mode `<`), where
+  it finds the volumes mounted in a directory; refused, it stops only when it comes to one.
+- `make -jN` under a policy or `--untrusted` no longer says that it cannot make a FIFO for its own job server.
+- The documentation says that an undeclared `look` event is allowed and how to refuse it, and that an address rule in
+  `R.net` judges each address of a name on its own (`localhost` is often `127.0.0.1` and `::1`).
+
 ## 0.1.5 - 2026-12-24
 
 Fixes from several reviews of the published 0.1.4. The ones that matter most:

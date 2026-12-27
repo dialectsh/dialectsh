@@ -490,7 +490,7 @@ void fldbld(void)	/* create fields from current record */
 		 * this variable is tested in the inner while loop.
 		 */
 		int rtest = '\n';  /* normal case */
-		if (strlen(*RS) > 0)
+		if (strlen(getsval(rsloc)) > 0)	/* dialectsh: *RS is NULL after RS = 5 */
 			rtest = '\0';
 		for (;;) {
 			i++;
@@ -840,7 +840,8 @@ void error()
 	if (compile_time != ERROR_PRINTING) {
 		if (NR && *NR > 0) {
 			fprintf(stderr, " input record number %d", (int) (*FNR));
-			if (strcmp(*FILENAME, "-") != 0)
+			/* dialectsh: FILENAME = 5 leaves no string there */
+			if (*FILENAME && strcmp(*FILENAME, "-") != 0)
 				fprintf(stderr, ", file %s", *FILENAME);
 			fprintf(stderr, "\n");
 		}

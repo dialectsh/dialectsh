@@ -168,6 +168,7 @@ function M.install(P)
   end
 
   local function replace(obj, result)
+    P.dict_slots.dense(obj)
     obj.n, obj.keys, obj.data, obj.hashes = result.n, result.keys, result.data, result.hashes
     obj.buckets = result.buckets
     if P.note_release then P.note_release() end

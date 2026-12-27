@@ -18,13 +18,10 @@ function M.prompt(S, F, mode) local o = {{short(S), "prompt"}} local cwd = vp.ge
 -- run one line; whatever it raises ends only the line
 function M.guard(S, fn)
         -- (a trap run after the line may exit the shell)
-        -- (S.idle: between lines, where a late terminal INT is dropped; not while a line runs)
-        -- S.idle comes back before the protection ends (the last step, or the handler at the error): a late INT
-        -- taken by the signal hook just after the line, before the line after this call, would end the shell
-        local idle = S.idle S.idle = nil
-        local function back(e) S.idle = idle return e end
-        local ok, err = xpcall(function() fn() R.checksig(S) S.idle = idle end, back)
-        S.idle = idle
+        local ok, err = R.need("idle").online(S, function()
+          fn()
+          R.checksig(S)
+        end)
         if not ok then
           if type(err) == "table" and err.k == "exit" and not err.err then error(err, 0)
           elseif type(err) == "table" and (err.k == "exit" or err.k == "err") then S.st = err.n or 1 if err.k == "err" then R.report(S, err) end
@@ -110,6 +107,7 @@ function M.run(S, mode)
   local warned
   S.idle = true
   while true do
+    vp.termfg() -- (a Ctrl-C may have come between a command's start and the wait for it, R.fgwait)
     -- signals left from the line are dropped (Ctrl-C at the prompt), but not a hangup or TERM: its trap runs now (or
     -- the shell ends of it), as one that comes while the editor waits
     while true do local n = vp.pending() if n == 0 then break end if n == 1 or n == 15 then __onsignal(n) end end

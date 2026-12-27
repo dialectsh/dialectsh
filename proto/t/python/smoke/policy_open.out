@@ -68,5 +68,38 @@ fa >
 cut a descriptor denied by policy
 fa >
 os.truncate Permission denied
+fa >>
+fa >
+os.ftruncate denied by policy
+fa >
+os.truncate denied by policy
 fa <
 data+++
+fw <
+read, cut 22 4
+fw <
+read, extended 22 4
+fw <
+read, cut 22 4
+fw <
+read, extended 22 4
+fw <
+read, cut 22 4
+fw <
+read, extended 22 4
+fw <
+read, cut 22 4
+fw <
+read, extended 22 4
+fw <
+read, cut 22 4
+fw <
+read, extended 22 4
+fw <
+read, os.ftruncate 22
+f >
+write 3
+f <>
+both 2
+f <>
+both append 1

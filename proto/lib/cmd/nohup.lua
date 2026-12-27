@@ -8,7 +8,7 @@ local R, NAME = ...
 -- (GNU nohup quotes for the shell, in ASCII marks whatever the locale)
 local quote = vp.libload(DSH_LIB .. "/clitools/clilib.quote.lua", _ENV)().quoteaf
 -- a build that starts no processes (DSH_CHILD=0): a strand, whose descriptors and signal mask are its own
-local worker = R.worker[[local S,a=... S.st=R.luacmd.nohup(S,a)]]
+local worker = R.worker[[local S,a=... S.becomes=true S.st=R.luacmd.nohup(S,a)]]
 
 -- a message GNU's cannot write (standard error closed) is a failure
 local function say(text)
@@ -69,8 +69,9 @@ end
 return {
   -- at a prompt it has the terminal, so that Ctrl-Z and bg work for its command
   ttyreader = function() return true end,
+  wraps = true,
   run = function(S, a)
-    if not R.utilname and not a.strand then
+    if not R.isown(a) and not a.strand then
       local own = table.move(a, 1, #a, 1, {strand = true})
       return (R.waitfor(S, R.strand(S, worker, nil, false, own)))
     end
@@ -94,7 +95,7 @@ return {
     if stderr then vp.close(stderr) end
     S.traps[1] = ""
     vp.trapmask(1, true, true)
-    if R.utilname then
+    if R.isown(a) then
       vp.realtrap(1, "i") -- the process's own: really ignored, also by what it becomes
       S.execreal = true
     end

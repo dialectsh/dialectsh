@@ -54,35 +54,77 @@ static int ln_backuptype(void)
   return i/2;
 }
 
+// a suffix as it can be used, or 0: not empty, and no / before its end, as GNU
+// (with one at its end the backup fails)
+static char *ln_suffix(char *s)
+{
+  int len = s ? strcspn(s, "/") : 0;
+
+  return len && !s[len+strspn(s+len, "/")] ? s : 0;
+}
+
 // the backup name of NAME: NAME.~N~ one past the highest there (numbered, or
-// existing when one is there), else NAME and the suffix (-S, a valid
-// SIMPLE_BACKUP_SUFFIX, else ~)
+// existing when one is there), else NAME and the suffix (-S, or without it
+// SIMPLE_BACKUP_SUFFIX; ~ for one that cannot be used)
+static char *ln_backupsuffix(void)
+{
+  char *suf = ln_suffix(TT.S ? TT.S : getenv("SIMPLE_BACKUP_SUFFIX"));
+
+  return suf ? suf : "~";
+}
+
 static char *ln_backupname(char *name, int type)
 {
-  char *base = getbasename(name), *dir = base == name ? xstrdup(".")
-    : xstrndup(name, base-name), *suf = TT.S;
-  long n, max = 0;
-  int len = strlen(base);
-  DIR *dp;
-  struct dirent *de;
+  return gnu_backupname(AT_FDCWD, name, type, ln_backupsuffix());
+}
 
-  if (type > 1 && (dp = opendir(dir))) {
-    while ((de = readdir(dp))) {
-      char *end;
+// dialectsh: the end of a backup: with the link made (failed 0) the older one
+// goes, else both names are what they were
+static void ln_backed(char *name, struct gnu_backup *bak, int failed)
+{
+  if (!bak->name);
+  else if (!failed) {
+    // (one that stays is told, and the link counts as made)
+    if (bak->old && unlink(bak->old)) {
+      int status = toys.exitval;
 
-      if (strncmp(de->d_name, base, len) || strncmp(de->d_name+len, ".~", 2))
-        continue;
-      n = strtol(de->d_name+len+2, &end, 10);
-      if (n > max && end[0] == '~' && !end[1]) max = n;
+      perror_msg("cannot remove the older backup '%s'", bak->old);
+      toys.exitval = status;
     }
-    closedir(dp);
-  }
-  free(dir);
-  if (type == 2 || (type == 3 && max)) return xmprintf("%s.~%ld~", name, max+1);
-  if (!suf || !*suf || strchr(suf, '/')) suf = getenv("SIMPLE_BACKUP_SUFFIX");
-  if (!suf || !*suf || strchr(suf, '/')) suf = "~";
+  // (what somebody else has just put there stays, and the backup is one)
+  } else if (renameat_new(AT_FDCWD, bak->name, AT_FDCWD, name)) {
+    if (errno != EEXIST) perror_msg("cannot restore '%s'", name);
+    if (bak->old)
+      error_msg("the older backup of '%s' is '%s'", name, bak->old);
+  } else if (bak->old && rename(bak->old, bak->name))
+    perror_msg("cannot restore '%s'", bak->name);
+  free(bak->old);
+  free(bak->name);
+  *bak = (struct gnu_backup){0};
+}
 
-  return xmprintf("%s%s", name, suf);
+// dialectsh: would the backup of new overwrite the file try names (ln -b a~ a,
+// in any spelling)? GNU ln does it, and both names then have the old content:
+// refused, as GNU cp -l. (ln -sb a~ a only writes a name: done, as GNU)
+static int ln_ownbackup(char *try, char *new, int type)
+{
+  char *bak = ln_backupname(new, type), *b1, *b2;
+  struct stat a, b;
+  int own = 0;
+
+  if (bak && !lstat(bak, &b) && !lstat(try, &a)) {
+    if (same_file(&a, &b)) {
+      // (another hard link of the backup's file is not harmed)
+      b1 = xabspath(try, ABS_PATH|ABS_LAST);
+      b2 = xabspath(bak, ABS_PATH|ABS_LAST);
+      own = a.st_nlink == 1 || !b1 || !b2 || !strcmp(b1, b2);
+      free(b1);
+      free(b2);
+    } else own = FLAG(L) && !stat(try, &a) && same_file(&a, &b);
+  }
+  free(bak);
+
+  return own;
 }
 
 void ln_main(void)
@@ -104,7 +146,9 @@ void ln_main(void)
   // dialectsh: both calls spelled out, so tbshim.h's stat and lstat apply
   if (!((FLAG(n)||FLAG(T)) ? lstat(dest, &buf) : stat(dest, &buf))) {
     if ((i = S_ISDIR(buf.st_mode)) ? FLAG(T) : (toys.optc>1 || TT.t)) {
-      if (i) error_exit("'%s': cannot overwrite directory", dest);
+      if (i && TT.t) error_exit("cannot combine --target-directory and "
+        "--no-target-directory");
+      if (i) error_exit("%s: cannot overwrite directory", dest);
       // (dialectsh: GNU's two wordings, for -t and for several operands)
       if (TT.t) error_exit("target '%s' is not a directory", dest);
       errno = ENOTDIR;
@@ -121,14 +165,19 @@ void ln_main(void)
   if (FLAG(r) && !FLAG(s)) error_exit("cannot do --relative without --symbolic");
 
   for (i=0; i<toys.optc; i++) {
-    char *oldnew = 0, *try = toys.optargs[i], *ss, *bak = 0;
+    char *oldnew = 0, *try = toys.optargs[i], *ss;
+    struct gnu_backup bak = {0};
     struct stat bst;
-    int k;
+    int k, linked = 0;
 
-    if (S_ISDIR(buf.st_mode))
+    if (S_ISDIR(buf.st_mode)) {
+      // (dialectsh: basename() cuts a slash at the end off, and "ln f/ d"
+      // linked the file f)
+      ss = xstrdup(try);
       new = xmprintf("%s%s%s", dest, *dest && dest[strlen(dest)-1] == '/' ? "" : "/",
-        basename(try));
-    else new = dest;
+        basename(ss));
+      free(ss);
+    } else new = dest;
 
     if (FLAG(r)) {
       ss = xstrdup(new);
@@ -142,10 +191,20 @@ void ln_main(void)
     }
 
     // dialectsh: a name this ln made is not replaced by a later operand
-    // (ln -f a/x b/x dir), as GNU; with -b alone it is moved aside instead
-    for (k = 0; FLAG(f) && k < made; k++) if (!strcmp(created[k], new)) break;
-    if (FLAG(f) && k < made) {
+    // (ln -f a/x b/x dir), as GNU; with -b alone, or numbered backups, it is
+    // moved aside instead
+    for (k = 0; FLAG(f) && btype != 2 && k < made; k++)
+      if (!strcmp(created[k], new)) break;
+    if (FLAG(f) && btype != 2 && k < made) {
       error_msg("will not overwrite just-created '%s' with '%s'", new, try);
+      if (try != toys.optargs[i]) free(try);
+      if (new != dest) free(new);
+      continue;
+    }
+
+    // dialectsh: a directory is neither replaced nor moved aside, as GNU
+    if ((FLAG(f) || btype) && !lstat(new, &bst) && S_ISDIR(bst.st_mode)) {
+      error_msg("%s: cannot overwrite directory", new);
       if (try != toys.optargs[i]) free(try);
       if (new != dest) free(new);
       continue;
@@ -177,14 +236,20 @@ void ln_main(void)
         same = e1 && e2 && !strcmp(e1, e2);
         free(e1);
         free(e2);
-      } else if (!FLAG(s) && !lstat(new, &dst) && !lstat(src, &sst)
+        // (dialectsh: nor onto the only name of the file that the operand
+        // leads to, ln -sf l f with l -> f: a loop would be left of it)
+        if (!same && !btype && dst.st_nlink == 1)
+          same = !stat(toys.optargs[i], &sst) && same_file(&sst, &dst);
+      } else if (!FLAG(s) && !lstat(new, &dst)
+          && !(FLAG(L) ? stat(src, &sst) : lstat(src, &sst))
           && same_file(&sst, &dst))
       {
-        // (another name of the same file: kept, or with a backup moved aside)
+        // (another name of the same file: kept, or with a backup moved aside;
+        // dialectsh: a link to it, with -L, is no other name)
         same = 1;
         e1 = xabspath(src, ABS_PATH|ABS_LAST);
         e2 = xabspath(new, ABS_PATH|ABS_LAST);
-        if (e1 && e2 && strcmp(e1, e2)) same = btype ? 0 : 2;
+        if (e1 && e2 && strcmp(e1, e2) && dst.st_nlink > 1) same = btype ? 0 : 2;
         free(e1);
         free(e2);
       }
@@ -228,11 +293,25 @@ void ln_main(void)
         continue;
       }
     }
+    if (btype && !FLAG(s) && !lstat(new, &bst) && ln_ownbackup(try, new, btype)) {
+      error_msg("backing up '%s' might destroy source;  '%s' not linked", new, try);
+      if (try != toys.optargs[i]) free(try);
+      if (new != dest) free(new);
+      continue;
+    }
     // (a hard link that a policy refuses, vp_linkat in core/vp_open.c, fails
     // before anything is moved aside)
     if (btype && !FLAG(s) && vp_restricted()) {
       errno = EPERM;
       perror_msg("failed to create hard link '%s' => '%s'", new, try);
+      if (try != toys.optargs[i]) free(try);
+      if (new != dest) free(new);
+      continue;
+    }
+
+    // (dialectsh: what is at the name must be known to be replaced, as GNU)
+    if ((FLAG(f) || btype) && lstat(new, &bst) && errno != ENOENT) {
+      perror_msg("failed to access '%s'", new);
       if (try != toys.optargs[i]) free(try);
       if (new != dest) free(new);
       continue;
@@ -270,34 +349,44 @@ void ln_main(void)
 
     // dialectsh: the old name moves aside only now that a new link can be made,
     // and is put back when it fails (ln -b /proc/version r keeps r)
-    if (btype && !lstat(oldnew, &bst)) {
-      bak = ln_backupname(oldnew, btype);
-      // (a policy is asked about both names, core/vp_open.c; without its
-      // backup the name is left as it is)
-      if (vp_askreplace(oldnew) || vp_askreplace(bak) || rename(oldnew, bak)) {
-        perror_msg("cannot backup '%s'", oldnew);
-        free(bak);
-        if (new != oldnew) free(new);
-        new = oldnew;
-        if (try != toys.optargs[i]) free(try);
-        if (new != dest) free(new);
-        continue;
+    for (;;) {
+      int next;
+
+      rc = 0;
+      if (btype) {
+        if (lstat(oldnew, &bst)) {
+          // (not known to be free: nothing is put there)
+          if ((rc = errno != ENOENT)) perror_msg("failed to access '%s'", oldnew);
+        // (without its backup the name is left as it is)
+        } else if ((rc = gnu_backup(AT_FDCWD, oldnew, btype, ln_backupsuffix(),
+          ".ln-", 0, &bak) < 0)) perror_msg("cannot backup '%s'", oldnew);
+        if (rc) break;
       }
+      next = gnu_backupnext(btype, &bak);
+      if (!linked) {
+        rc = FLAG(s) ? symlink(try, new) : linkat(AT_FDCWD, try, AT_FDCWD, new,
+          FLAG(L) ? AT_SYMLINK_FOLLOW : 0);
+        linked = !rc;
+      }
+      if (FLAG(f) && linked)
+        rc = (next ? renameat_new : renameat)(AT_FDCWD, new, AT_FDCWD, oldnew);
+      if (!rc || errno != EEXIST || !next || (FLAG(f) && !linked)) break;
+      // (what somebody else has just put there gets the next number)
+      ln_backed(oldnew, &bak, 0);
     }
-
-    rc = FLAG(s) ? symlink(try, new)
-      : linkat(AT_FDCWD, try, AT_FDCWD, new, FLAG(L) ? AT_SYMLINK_FOLLOW : 0);
     if (FLAG(f)) {
-      if (!rc) {
-        int temp;
+      int e = errno;
 
-        rc = rename(new, oldnew);
-        temp = errno;
-        if (rc && unlink(new)) perror_msg("unlink '%s'", new);
-        errno = temp;
-      }
+      if (rc && linked && unlink(new)) perror_msg("unlink '%s'", new);
       free(new);
       new = oldnew;
+      errno = e;
+    }
+    // (told)
+    if (rc > 0) {
+      if (try != toys.optargs[i]) free(try);
+      if (new != dest) free(new);
+      continue;
     }
     // dialectsh: GNU's words; a hard link names its target unless the name
     // was taken
@@ -314,17 +403,17 @@ void ln_main(void)
           perror_msg("failed to create %s link '%s'", FLAG(s) ? "symbolic" : "hard", new);
         else perror_msg("failed to create hard link '%s' => '%s'", new, try);
       }
-      if (bak && rename(bak, new)) perror_msg("cannot restore '%s'", new);
+      ln_backed(new, &bak, 1);
     } else {
       // (GNU's verbose line: the backup first, => for a hard link)
       if (FLAG(v)) {
-        if (bak) printf("'%s' ~ ", bak);
+        if (bak.name) printf("'%s' ~ ", bak.name);
         printf("'%s' %s '%s'\n", new, FLAG(s) ? "->" : "=>", try);
       }
+      ln_backed(new, &bak, 0);
       if (S_ISDIR(buf.st_mode)) created[made++] = xstrdup(new);
     }
 
-    free(bak);
     if (try != toys.optargs[i]) free(try);
     if (new != dest) free(new);
   }

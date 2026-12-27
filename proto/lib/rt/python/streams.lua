@@ -281,9 +281,10 @@ function M.install(P)
     return s.seek(n,w == 2 and "end" or "set")
   end)
   method("truncate",0,1,function(s,n)
-    if not s.truncate or not s.writable then unsupported("not writable") end
+    if not s.truncate or not s.writable then unsupported("truncate") end
+    if s.queue and s.queue[1] then restart.drain(s.fd,s.queue) end
     if n == nil or n == N then n = (s.buffer_position or s.tell)() else n = P.index(n) end
-    if n < 0 then fail("ValueError", "Negative size value " .. n) end
+    if n < 0 and s.memory then fail("ValueError", "Negative size value " .. n) end
     return s.truncate(n)
   end)
   method("fileno",0,0,function(s)

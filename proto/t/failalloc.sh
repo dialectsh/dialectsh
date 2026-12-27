@@ -191,6 +191,15 @@ sweep descriptors 1 '^end' any $in 'exec 3<p.lua; x=$(cat <&3 | wc -l); { echo a
 IN=${processes:+INNER} # (then awk is the process whose allocations are meant)
 sweep awk-pipes 1 '^a' any $in 'INNER=1 awk "BEGIN { while ((\"echo a\" | getline x) > 0)
     for (i = 0; i < 20; i++) print x | (\"cat; : \" i) }"; echo end'
+# (the list that awk makes of a changed ENVIRON: the command has all of it, or awk ends with a message)
+FAILALLOC_AT=$(at vp_malloc) FAILALLOC_UNDER=$(at awk_command_env); export FAILALLOC_UNDER
+listed() {
+  if grep -q '^NEW=' out; then grep -q '^HERE=1$' out && grep -q '^KEPT_A=start$' out && grep -q '^LAST=2$' out
+  else grep -q 'not enough memory' err; fi
+}
+sweep awk-environ 1 '^NEW=1' listed $in 'INNER=1 awk "BEGIN { ENVIRON[\"NEW\"] = 1; ENVIRON[\"LAST\"] = 2
+    system(\"/usr/bin/env\") }"; echo end'
+unset FAILALLOC_UNDER
 IN=
 
 # strands as processes: the launch, then the child's own start (IN), then a utility as a process

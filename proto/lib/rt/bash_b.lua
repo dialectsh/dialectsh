@@ -92,8 +92,10 @@ end
 -- The core precompiles bash_b alongside the parser. Compile each other group on first use.
 -- Register every name now so that builtin lookup and enumeration also see unloaded groups.
 -- Each module replaces its entries, so subsequent calls go directly to the functions.
+X.later = {} -- builtin -> its module, while that is not loaded
 local function defer(module, target, names)
   for name in names:gmatch("%S+") do
+    if target == BB then X.later[name] = module end
     target[name] = function(...)
       R.need(module)
       return target[name](...)
@@ -647,6 +649,13 @@ function X.logout(S)
     startup(S, h .. "/.bash_logout")
   end
 end
+-- (zsh mode reads none of bash's start-up files)
+local function startfiles(S)
+  if S.zsh then return end
+  profiles(S)
+  rcfiles(S)
+  bashenv(S)
+end
 function X.main(S)
   R.need("bash_locale").changed(S, "LC_ALL", true)
   if S.zsh then
@@ -692,8 +701,7 @@ function X.main(S)
       S.isig = true
       for _, n in ipairs{15, 3} do
         if not R.startign(S, n) then
-          vp.trapmask(n, true, false)
-          vp.realtrap(n, "h")
+          R.drop(n)
         end
       end
       -- a hangup ends it still, but through the runtime: its jobs hear it first (R.main's end)
@@ -704,11 +712,13 @@ function X.main(S)
   end
   -- at a terminal: Ctrl-C cancels the line being typed (R.drops), Ctrl-Z and a background read or write never stop
   -- the shell; commands have the terminal in turn, in groups of their own (vp.jobctl), and a stopped one is a job
+  -- (with a pipe or a file as input an INT ends the line and not the shell, too)
+  S.intline = S.inter and not S.sub and not S.cname and not S.script and not S.file
+  if S.intline and not R.startign(S, 2) then
+    vp.trapmask(2, true, false)
+    vp.realtrap(2, "h")
+  end
   if S.tty then
-    if not R.startign(S, 2) then
-      vp.trapmask(2, true, false)
-      vp.realtrap(2, "h")
-    end
     for _, n in ipairs{20, 21, 22} do
       vp.realtrap(n, "i")
     end
@@ -723,8 +733,7 @@ function X.main(S)
   if S.zsh and not S.sub and R.startign(S, 3) then S.traps[3] = "" end
   if not S.sub and not R.startign(S, 3) then
     S.qign = true
-    vp.trapmask(3, true, false)
-    vp.realtrap(3, "h")
+    R.drop(3)
   end
   -- job control (-i, -m) needs a controlling terminal: without one it is off, and said so (bash)
   if (S.inter or S.opts.monitor) and not S.nojc then
@@ -749,11 +758,10 @@ function X.main(S)
       S.nojc = true
     end
   end
-  -- (zsh mode reads none of bash's start-up files)
-  if not S.zsh then
-    profiles(S)
-    rcfiles(S)
-    bashenv(S)
+  if S.inter and not S.script and not S.file then
+    R.need("idle").startfiles(S, startfiles)
+  else
+    startfiles(S)
   end
   if S.script then
     S.mainsrc = S.mainsrc or "main"
@@ -801,7 +809,7 @@ function X.main(S)
         fail((X.shname or "bash") .. ": " .. S.file .. ": cannot open\n", 126)
       end
       S.mainsrc = X.fullsrc(S, S.file)
-      return X.script(S, "", S.mainsrc, nil, nil, X.linesrc(S, h))
+      return X.script(S, "", S.mainsrc, nil, nil, X.linesrc(S, R.rdkeep(S, {h})[1]))
     end
     local t, e, rf = S.scripttext, nil, nil
     if not t then
@@ -842,18 +850,26 @@ function X.main(S)
 end
 -- the lines of a script read from fd (standard input, a pipe, a device), one at a time; raw: as read, for the
 -- interactive reader
-function X.linesrc(S, fd, raw)
+-- (fd: a number, or the entry of R.rdkeep that holds it, which a redirection of the script may move)
+function X.linesrc(S, from, raw)
+  local kept = type(from) == "table" and from
+  local fd = kept and kept[2] or from
   local seekable = vp.seek(fd, 0, "cur") ~= nil
   local line
+  if not raw then vp.nonblock(fd, false) end -- (as bash: a read waits for the script)
   -- a read a signal interrupted is tried again once its trap has run (an interactive shell catches TERM); a read
-  -- that fails ends a script file with the error, as bash's does (on standard input it is the end)
+  -- that fails ends a script with the error, as bash's does (what came may end in half a command); the interactive
+  -- reader takes it for the end
   local function rd(n)
     while true do
+      if kept then fd = kept[2] end
       local d, e, no = vp.read(fd, n)
       if d or no ~= 4 then
         if not d and e and fd ~= 0 then
           vp.write(2, (X.shname or "bash") .. ": " .. tostring(e) .. "\n")
           error({k = "exit", n = 126, err = true}, 0)
+        elseif not d and not raw then
+          R.die(S, "script file read error: " .. tostring(e), 128)
         end
         return d, e
       end
@@ -924,6 +940,8 @@ function X.interact(S, line)
     if eof then
       return nil
     end
+    -- (the terminal is the shell's: a Ctrl-C may have come between a command's start and the wait for it, R.fgwait)
+    if S.prompt then vp.termfg() end
     if fresh and S.prompt and S.opts.monitor then R.tellended(S) end
     -- PROMPT_COMMAND (a string, or an array's elements in turn) before PS1; $? stays as it was
     local pc = fresh and S.vars.PROMPT_COMMAND

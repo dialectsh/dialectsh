@@ -137,6 +137,8 @@ R.hooks[1] = function(S, ev)
 end
 L
 
+case_timeout="timeout 20"
+[ "${2:-}" != --suite-timeout ] || case_timeout=
 # run MODE COMMAND: in the shell's directory $w, by the shell $sh; its output in $w/out, its status in $st
 run() {
   (cd "$w" && rm -f made hard merged list nohup.out events out) || exit 1
@@ -152,15 +154,15 @@ run() {
       *policy) DSH_POLICY=$w/p.lua; export DSH_POLICY;;
       # (a small environment: watch shows no more than fits a terminal)
       leak) exec env -i PATH="$PATH" HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" DSH_POLICY="$w/p.lua" \
-          timeout 20 "$T/bin/$sh" -c "$2";;
+          $case_timeout "$T/bin/$sh" -c "$2";;
       # (R.hostfallback allows the host's programs for the calls ours do not support, but not these)
       fallback) DSH_UNTRUSTED=1 DSH_POLICY=$w/fallback.lua; export DSH_UNTRUSTED DSH_POLICY;;
       trusted-fallback) DSH_POLICY=$w/fallback.lua; export DSH_POLICY;;
       *untrusted) DSH_UNTRUSTED=1; export DSH_UNTRUSTED;;
     esac
-    [ -z "$start" ] || exec timeout 20 env "$start" "$T/bin/$sh" -c "$2"
-    case $1 in tty-*) exec timeout 20 "$PY" -I "$T/onpty.py" "$T/bin/$sh" -c "$2";; esac
-    exec timeout 20 "$T/bin/$sh" -c "$2"
+    [ -z "$start" ] || exec $case_timeout env "$start" "$T/bin/$sh" -c "$2"
+    case $1 in tty-*) exec $case_timeout "$PY" -I "$T/onpty.py" "$T/bin/$sh" -c "$2";; esac
+    exec $case_timeout "$T/bin/$sh" -c "$2"
   ) > "$w/out" 2>&1
   st=$?
   # (nohup's, on a terminal)
@@ -208,7 +210,7 @@ handed() {
 }
 # known COMMAND: the host's own program understands it (GNU's of an older release or BusyBox's need not)
 known() {
-  (cd "$w" && rm -f made hard merged list && PATH=/usr/bin:/bin:$T/host exec timeout 20 sh -c "$1") < /dev/null > "$w/out" 2>&1
+  (cd "$w" && rm -f made hard merged list && PATH=/usr/bin:/bin:$T/host exec $case_timeout sh -c "$1") < /dev/null > "$w/out" 2>&1
 }
 # harmless COMMAND [HOST]: what ours does not support goes to the host's program when that starts nothing, and works.
 # Without HOST only that a policy refuses it

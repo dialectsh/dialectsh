@@ -90,4 +90,9 @@ local function run(S, a)
   return 1
 end
 
-return {accepts=accepts, run=run}
+local function wraps(a)
+  local mode = sparse(when(a))
+  return not mode or mode == "auto"
+end
+
+return {accepts=accepts, run=run, wraps=wraps}

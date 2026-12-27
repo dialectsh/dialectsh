@@ -87,7 +87,10 @@ for _, n in ipairs(names) do
   local okd, desc, mime, cs = pcall(ft.describe, n, { follow = o.L, special = o.s, ex = o.ex })
   if not okd then desc, mime, cs = "data", "application/octet-stream", "binary" end   -- never abort the whole run
   local text
-  if not desc then
+  local unread = not desc and cs   -- it opened, but cannot be read: file(1) says so in the line and in the status
+  if unread then
+    text, rc = mime, 1
+  elseif not desc then
     if o.E then
       io.stdout:write(shown, o.sep, " ")
       io.stdout:flush()
@@ -100,7 +103,7 @@ for _, n in ipairs(names) do
   elseif o.mime_enc then text = cs or "binary"
   elseif o.mime then text = cs and (mime .. "; charset=" .. cs) or mime
   else text = desc end
-  if not desc and (o.mime or o.mime_type) then text = "cannot open `" .. n .. "' (No such file or directory)" end
+  if not desc and not unread and (o.mime or o.mime_type) then text = "cannot open `" .. n .. "' (No such file or directory)" end
   if o.b then io.stdout:write(text, "\n")
   else
     local pad = o.N and 0 or (wid - (utf8.len(shown) or #shown))

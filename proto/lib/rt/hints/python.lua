@@ -69,7 +69,6 @@ local M = {
   ["asyncio.TaskGroup"] = "nearest: await asyncio.gather(TASK1, TASK2) (when one fails, the others are not cancelled)",
   ["asyncio.create_subprocess_exec"] = "nearest: await asyncio.to_thread(subprocess.run, [PROGRAM, ARGUMENT]) (gives the result when the program has ended)",
   ["asyncio.create_subprocess_shell"] = "nearest: await asyncio.to_thread(subprocess.run, COMMAND, shell=True) (gives the result when it has ended)",
-  ["mimetypes.guess_extension"] = "write the extension out",
   ["http.HTTPStatus"] = "for one status, write its number, as in 200 for OK", ["http.HTTPMethod"] = "for one method, write its name, as in 'GET' for GET",
   ["resource.getrusage"] = "nearest: time.process_time() (the processor time alone)",
   ["resource.getpagesize"] = "use: int(subprocess.check_output(['getconf', 'PAGESIZE']))",
@@ -183,11 +182,9 @@ local names = {
   logging = "getLoggerClass lastResort setLoggerClass",
   ["logging.handlers"] = "BaseRotatingHandler HTTPHandler NTEventLogHandler SMTPHandler SocketHandler "
     .. "WatchedFileHandler",
-  mimetypes = "MimeTypes add_type common_types encodings_map guess_all_extensions guess_extension guess_file_type init "
-    .. "inited knownfiles read_mime_types suffix_map types_map",
   os = "abort chroot confstr confstr_names copy_file_range ctermid dup2 environb eventfd eventfd_read eventfd_write "
     .. "execl execle execlp execlpe execv execve execvp execvpe fchdir fchmod fchown fdatasync fork forkpty fpathconf "
-    .. "fstatvfs fsync ftruncate fwalk get_blocking getenvb getgid getgrouplist getloadavg getlogin getpgid getpgrp "
+    .. "fstatvfs fsync fwalk get_blocking getenvb getgid getgrouplist getloadavg getlogin getpgid getpgrp "
     .. "getpriority getrandom getresgid getresuid getsid getxattr grantpt initgroups kill killpg listxattr lockf "
     .. "login_tty memfd_create nice openpty pathconf pathconf_names pidfd_open pipe2 posix_fadvise posix_fallocate "
     .. "posix_openpt posix_spawn posix_spawnp pread preadv ptsname pwrite pwritev readv register_at_fork removexattr "

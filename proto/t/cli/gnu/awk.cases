@@ -191,3 +191,27 @@ awk '{ print NR, $0 }' RS='\0' nul0
 awk 'BEGIN { print substr("hello", -1e10, 3) "|" substr("hello", 0) "|" substr("hello", 2, -1e10) "|" substr("hello", 1e10) }'
 awk --lint=fatal 'BEGIN { print "ok" }'
 awk -r '/a{2}/' words; echo rc=$?
+# ENVIRON is the environment of the commands awk starts
+awk 'BEGIN { ENVIRON["Z"] = "new"; system("echo [$Z]"); c = "echo [$Z]"; c | getline x; print x; fflush(); print "" | c; close(c); c |& getline x; print x }'
+Z=old awk 'BEGIN { ENVIRON["Z"] = "new"; system("echo [$Z]"); delete ENVIRON["Z"]; system("echo [${Z-unset}]"); ENVIRON["Z"] = ""; system("echo [${Z-unset}]") }'
+Z=old awk 'BEGIN { delete ENVIRON; system("echo [${Z-unset}] [${HOME-unset}]"); ENVIRON["Z"] = "again"; system("echo [$Z] [${HOME-unset}]") }'
+Z=old Y=y awk 'function f(a) { a["Z"] = "f"; delete a["Y"] } BEGIN { f(ENVIRON); system("echo [$Z] [${Y-unset}]") }'
+Z=old awk 'BEGIN { split("a=b=c", ENVIRON, "="); system("echo [${Z-unset}] [${HOME-unset}]") }'
+Z=old awk 'BEGIN { sub(/l/, "L", ENVIRON["Z"]); system("echo [$Z]"); gsub(/[a-z]/, "<&>", ENVIRON["Z"]); system("echo \"[$Z]\"") }'
+awk 'BEGIN { "echo got" | getline ENVIRON["Z"]; system("echo [$Z]"); getline ENVIRON["Z"] < "f1"; system("echo [$Z]") }'
+awk '{ ENVIRON["Z"] = $1; system("echo [$Z]") }' data.txt
+awk 'BEGIN { SYMTAB["ENVIRON"]["Z"] = "s"; system("echo [$Z]") }'
+awk 'BEGIN { a[1] = "p"; asort(a, ENVIRON); system("echo [${HOME-unset}]") }'
+# only looked at: no variable
+awk 'BEGIN { x = ENVIRON["Z"]; y = "Y" in ENVIRON; system("echo [${Z-unset}] [${Y-unset}]") }'
+awk 'BEGIN { ENVIRON["Z"] = unassigned; system("echo [${Z-unset}]") }'
+# names no environment can hold are left out, the others go through as they are
+OLD=old awk 'BEGIN { ENVIRON[""] = "e"; ENVIRON["A=B"] = "e"; ENVIRON["=C"] = "e"; ENVIRON["OLD=x"] = "e"; ENVIRON["Z"] = "z"; system("env | grep -E \"^(=|A|OLD=)|=e\"; echo [$Z] [$OLD]") }'
+awk 'BEGIN { ENVIRON["Y"] = "l1\nl2"; ENVIRON["Z"] = "a=b \"c\" $HOME"; system("echo \"[$Y] [$Z]\"") }'
+awk 'BEGIN { c = "while read -r a; do echo $a [$Z]; done"; ENVIRON["Z"] = "one"; print "x" | c; ENVIRON["Z"] = "two"; print "y" | c; close(c); print "z" | c; close(c) }'
+# GNU awk passes a number on as an empty string, here its text
+~awk 'BEGIN { ENVIRON["Z"] = 3; system("echo [$Z]") }'
+awk --posix 'BEGIN { ENVIRON["Z"] = "new"; system("echo [${Z-unset}]") }'
+POSIXLY_CORRECT=1 awk 'BEGIN { ENVIRON["Z"] = "new"; system("echo [${Z-unset}]") }'
+# the shell of a command has its own IFS and PWD
+IFS=a PWD=/nowhere awk 'BEGIN { system("x=banana; echo $x; [ \"$PWD\" = \"$(pwd)\" ] && echo here"); ENVIRON["IFS"] = "n"; system("x=banana; echo $x") }'

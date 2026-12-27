@@ -418,6 +418,8 @@ char *setsval(Cell *vp, const char *s)	/* set string val of a Cell */
 		f = getfval(vp);
 		setlastfld(f);
 		DPRINTF("setsval: setting NF to %g\n", f);
+	} else if (&vp->fval == NR || &vp->fval == FNR || &vp->fval == ARGC) {
+		getfval(vp);	/* dialectsh: they are read through these pointers */
 	}
 
 	return(vp->sval);

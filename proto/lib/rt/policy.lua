@@ -545,6 +545,27 @@ local function allocationError(S, t)
   return nil, t .. ": Invalid argument"
 end
 
+-- What a redirection put aside has a number of its own, which a script may name when few descriptors are allowed (below
+-- `ulimit -n` 1024 they start in the middle: core/vp.c vp_dupfd). holder: the entry of an undo list, the one being made
+-- or one in force, that holds fd. To the script fd is closed then, and makeroom moves it when the script takes the
+-- number: undoall takes what the entry says. nil,message: no other number is free, the redirection is refused
+local function holder(S, fd, undo)
+  if fd < 3 then return end
+  for _, e in ipairs(undo or {}) do if e[2] == fd then return e end end
+  for _, l in ipairs(S.rdu or {}) do
+    for _, e in ipairs(l.u) do if e[2] == fd then return e end end
+  end
+end
+local function makeroom(S, fd, undo)
+  local e = holder(S, fd, undo)
+  if not e then return true end
+  local n, why = vp.save(fd)
+  if not n then return nil, fd .. ": " .. tostring(why) end
+  vp.close(fd)
+  e[2] = n
+  return true
+end
+
 local function redir1(S, r, undo)
   local fd, op, t = r[1], r[2], r[3]
   if type(t) == "function" then
@@ -589,6 +610,10 @@ local function redir1(S, r, undo)
       end
     end
   end
+  do
+    local ok, e = makeroom(S, fd, undo)
+    if not ok then return nil, e end
+  end
   if undo and not r.keep then
     local s = save(R.cur, fd)
     undo[#undo + 1] = {fd, s}
@@ -619,8 +644,13 @@ local function redir1(S, r, undo)
       if not m or m > 2147483647 then return nil, fd .. ": Bad file descriptor" end
       if allocationFailed then return allocationError(S, t) end
       if m == fd then return true end
+      if holder(S, m, undo) then return nil, mv .. ": Bad file descriptor" end
       -- (bash puts N back after the command, also when it was moved to a {var}'s)
-      if undo and vp.dup2(m, m) then undo[#undo + 1] = {m, save(R.cur, m)} end
+      if undo and vp.dup2(m, m) then
+        undo[#undo + 1] = {m, save(R.cur, m)}
+        local ok, e = makeroom(S, fd, undo) -- (the copy may have got the very number)
+        if not ok then return nil, e end
+      end
       if not vp.dup2(m, fd) then return nil, (S.bash and mv or fd) .. ": Bad file descriptor" end
       closefd(S, m)
       return true
@@ -649,7 +679,8 @@ local function redir1(S, r, undo)
       end
       return true
     end
-    local ok, _, no = vp.dup2(n, fd)
+    local ok, no = nil, 9
+    if not holder(S, n, undo) then ok, _, no = vp.dup2(n, fd) end
     if not ok then
       S.rdst = 1
       return nil, bad() .. (no == 24 and ": Too many open files" or ": Bad file descriptor")
@@ -767,6 +798,16 @@ local function rdpop(S, n)
     for i = #st, n, -1 do st[i] = nil end
   end
 end
+-- descriptors of its own (list: their numbers) that this strand keeps while commands of the script run: entries as a
+-- redirection's, so that a script which takes such a number moves it (holder), but no exit undoes them. The number of the
+-- i-th is entries[i][2] from then on; drop() ends it
+function R.rdkeep(S, list)
+  local entries = {}
+  for i, n in ipairs(list) do entries[i] = {-1, n} end
+  local k = rdpush(S, entries)
+  S.rdu[k].d = -1
+  return entries, function() rdpop(S, k) end
+end
 -- (all: set -e leaving from inside a function: the calls' own redirections are undone too, not a group's, bash)
 function R.exitundo(S, all)
   local st, d = S.rdu, #S.frames
@@ -832,6 +873,25 @@ function R.redirs0(S, list, undo)
   end
   return true
 end
+-- the redirections of a command, u their undo list: -> its place among those in force (rdpop) | nil: one failed, and those
+-- before it are undone, as on an error. The list is there while they are made too: what a later one's word runs (`5<${ exec
+-- 128>f; }`), or a trap while it waits (`5<fifo`), may name a number that a copy has. Until all are made nothing but this
+-- function undoes them
+local function redirect(S, list, u, cmd)
+  local k = rdpush(S, u, cmd)
+  local entry = S.rdu[k]
+  local d = entry.d
+  entry.d, entry.cmd = -1, nil
+  local ok, made = pcall(R.redirs, S, list, u)
+  if ok and made then
+    entry.d, entry.cmd = d, cmd
+    return k
+  end
+  rdpop(S, k)
+  undoall(u)
+  S.xtdone = nil
+  if not ok then error(made, 0) end
+end
 -- sh reports 2 for a regular command's file open error. Compound
 -- commands, assignments, exec and an empty pathname keep status 1.
 function R.rdfail(S, ordinary)
@@ -839,31 +899,47 @@ function R.rdfail(S, ordinary)
   S.rdst = nil
   return n
 end
-function R.with(S, list, fn)
+-- whole: fn is one process, a ( ): the trap of a signal that comes while it runs waits until the redirections are undone
+-- (S.trapdefer), as after a simple command. In a group or a loop its commands run in the shell, and the traps with them
+function R.with(S, list, fn, whole)
   -- compound command with redirections
   -- (S.wordless: the redirections of a command of no words, whose failure leaves _ empty before an ERR trap, bash)
   local wl = S.wordless
   S.wordless = nil
   local u = {}
-  local okr, res = pcall(R.redirs, S, list, u)
-  if not okr then
-    undoall(u)
-    error(res, 0)
-  end
-  if not res then
-    undoall(u)
+  local k = redirect(S, list, u)
+  if not k then
     if wl then
       S.lastarg = nil
       S.pendlast = nil
     end
-    return R.status(S, R.rdfail(S, true))
+    local st = R.status(S, R.rdfail(S, true))
+    if S.pendjump then R.bx.jumpnow(S) end
+    return st
   end
-  local k = rdpush(S, u)
+  local td = S.trapdefer
+  S.trapdefer = whole or td
   local ok, e = pcall(fn, S)
+  S.trapdefer = td
   rdpop(S, k)
   undoall(u)
   if not ok then error(e, 0) end
+  if whole then R.checksig(S) end
+  -- (a break in ${ } of a redirection's word is taken when the command is done, as a simple command does: it was left
+  -- over, and ended the shell at the end of the function around the loop)
+  if S.pendjump then R.bx.jumpnow(S) end
   return S.st
+end
+-- fn with its standard output on w, the write end of a spool file (R.tmpfds) whose read end is r: ok, error, and the
+-- numbers of both, which a script in fn may have moved
+function R.into(S, w, r, fn)
+  local kept
+  local ok, e = pcall(R.with, S, {{1, ">&", tostring(w)}}, function(s)
+    kept = R.rdkeep(s, {w, r})
+    return fn(s)
+  end)
+  if kept then w, r = kept[1][2], kept[2][2] end
+  return ok, e, w, r
 end
 
 -- what the rest of the runtime shares: the hooks list (filled in place by __policy, so a reference to it stays
@@ -875,7 +951,7 @@ return {
   save = save,
   NOTMP = NOTMP,
   undoall = undoall,
-  rdpush = rdpush,
+  redirect = redirect,
   rdpop = rdpop,
   hostfallback = function() return hostfallback end,
   strictinterp = function() return strictinterp end

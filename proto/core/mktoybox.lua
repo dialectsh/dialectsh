@@ -275,12 +275,6 @@ print(#L .. ' toybox sources')
 ed('toys/posix/cp.c',
   {"TT.destname+len+(len && destname[len-1]=='/')", "TT.destname+len"})
 
--- Interrupted tar writes must not leave executable files. Limit the initial
--- mode to the member's masked read bits and owner write, keeping files private
--- while root may still need to restore ownership. Final chmod handles -p.
-ed('toys/posix/tar.c',
-  {"xcreate(name, fd, 0700)", "xcreate(name, fd, ala & (geteuid() ? 0644 : 0600) & ~toys.old_umask)"})
-
 -- Accept padding in the end marker after a zero checksum. A checked member with a blank
 -- name still consumes its data and may have a PAX override. Include actual
 -- blank names in listings, but skip them on extraction as before.
@@ -304,7 +298,7 @@ ed('toys/posix/tar.c',
             }
             digits = 0;
             if (!TT.sparselen) {]=]},
-  {"if (TT.sparselen) {\n          ll = TT.sparse", [=[if (bad_map) {
+  {"if (TT.sparselen) {\n          ll = tar_mapend(", [=[if (bad_map) {
           error_msg("bad sparse map");
           toys.exitval = 2;
           skippy(TT.hdr.size);
@@ -312,7 +306,7 @@ ed('toys/posix/tar.c',
           TT.sparselen = TT.hdr.size = 0;
         }
         if (TT.sparselen) {
-          ll = TT.sparse]=]},
+          ll = tar_mapend(]=]},
   {"} else if (sparse_v0) {", [=[} else if (bad_map) {
       // Retain an empty regular file on failure, never replacing an existing entry.
       if (!FLAG(O) && !FLAG(to_command) && S_ISREG(TT.hdr.mode) && !TT.hdr.link_target) {
@@ -369,104 +363,6 @@ static void man_page(int fd)
 
 static int zopen(char *s)]=]},
   {"xpopen_both((char *[]){toybuf, s, 0}, fds);", "man_child = xpopen_both((char *[]){toybuf, 0}, fds);"})
--- A large vendor attribute need not prevent extraction. Keep the existing
--- 1 MiB budget for parsed records, skipping oversized values only after
--- checking their key. A sparse map or a path must never be silently lost.
-ed('toys/posix/tar.c',
-  {'static void unpack_tar(char *first)', [=[
-static unsigned compact_pax(char **result, long long left)
-{
-  unsigned used = 0, limit = 1<<20;
-  char prefix[256], *buf = *result = xmalloc(limit+sizeof(prefix));
-
-  while (left) {
-    char *key, *end;
-    unsigned n = 0;
-    long long len;
-
-    for (;;) {
-      if (n==sizeof(prefix)-1 || n>=left) error_exit("bad PAX length");
-      xreadall(TT.fd, prefix+n, 1);
-      // Zeros after the last record are padding.
-      if (!n && !*prefix) {
-        skippy(left-1);
-        buf[used] = 0;
-        return used;
-      }
-      if (prefix[n]<'0' || prefix[n]>'9') break;
-      n++;
-    }
-    if (!n || prefix[n]!=' ') error_exit("bad PAX length");
-    prefix[n++] = 0;
-    errno = 0;
-    len = strtoll(prefix, &end, 10);
-    if (errno || *end || len<n+3 || len>left) error_exit("bad PAX length");
-    prefix[n-1] = ' ';
-    // Bound the retained data plus one record length field. The
-    // length itself is framing, not part of the key and value.
-    if (len-n <= (long long)limit-used) {
-      memcpy(buf+used, prefix, n);
-      xreadall(TT.fd, buf+used+n, len-n);
-      used += len;
-      if (buf[used-1]!='\n') error_exit("bad PAX terminator");
-    } else {
-      char last;
-
-      key = prefix+n;
-      while (1) {
-        if (n==sizeof(prefix)-1 || n>=len-1) error_exit("bad PAX key");
-        xreadall(TT.fd, prefix+n, 1);
-        if (!prefix[n] || prefix[n]=='\n') error_exit("bad PAX key");
-        if (prefix[n++]=='=') break;
-      }
-      prefix[n-1] = 0;
-      strstart(&key, "RHT.");
-      if (!*key || !strcmp(key, "path") || !strcmp(key, "linkpath")
-          || !strcmp(key, "size") || !strcmp(key, "mtime")
-          || !strcmp(key, "security.selinux") || !strncmp(key, "GNU.sparse.", 11))
-        error_exit("PAX metadata exceeds 1 MiB");
-      skippy(len-n-1);
-      xreadall(TT.fd, &last, 1);
-      if (last!='\n') error_exit("bad PAX terminator");
-    }
-    left -= len;
-  }
-  buf[used] = 0;
-  return used;
-}
-
-static void unpack_tar(char *first)]=]},
-  {[=[      // Skipping a large PAX header can discard the member's sparse map.
-      if (FLAG(x) && tar.type=='x' && TT.hdr.size>1<<20)
-        error_exit("PAX header exceeds 1 MiB");
-      // Skip to next record if unknown type or payload > 1 megabyte
-      if (!strchr("KLx", tar.type) || TT.hdr.size>1<<20) skippy(TT.hdr.size);]=],
-   [=[      if (!strchr("KLx", tar.type) || (tar.type!='x' && TT.hdr.size>1<<20))
-        skippy(TT.hdr.size);]=]},
-  {[=[        alloread(&buf, TT.hdr.size);
-        for (p = buf; (p-buf)<TT.hdr.size; p += len) {
-          i = TT.hdr.size-(p-buf);]=],
-   [=[        unsigned bytes;
-
-        if (TT.hdr.size>1<<20) bytes = compact_pax(&buf, TT.hdr.size);
-        else {
-          bytes = TT.hdr.size;
-          alloread(&buf, bytes);
-        }
-        for (p = buf; (p-buf)<bytes; p += len) {
-          i = bytes-(p-buf);]=]})
-
--- Listing can still identify a member from its basic header. Extraction
--- must stop before opening a file if its true payload length is unknown.
-ed('toys/posix/tar.c',
-  {[=[if (errno || end==pp || *end || pax_size<0)
-              error_exit("bad PAX size");]=],
-   [=[if (errno || end==pp || *end || pax_size<0) {
-              if (!FLAG(t)) error_exit("bad PAX size");
-              error_msg("bad PAX size");
-              pax_size = -1;
-            }]=]})
-
 -- dirtree reads through a duplicate of the directory descriptor. It closes
 -- that stream before statting any entries. In the current strand's own fd
 -- directory this leaves a dangling entry in every listing. Identify the

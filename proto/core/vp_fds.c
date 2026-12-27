@@ -1,17 +1,20 @@
 // SPDX-License-Identifier: MIT
 // vp_fds.c - the descriptors of core/vp.c's Lua module: the runtime's own above a script's (vp.pipe, vp.save, vp.dup2,
-// vp.hide, vp.close, vp.adopt), and opening for the runtime (vp.openf, vp.openrec, vp.lexreal, vp.openheld,
-// vp.inet, vp.openat, vp.tmpopen, vp.execrec, vp.reopen), registered in core/vp.c (table F); with the stat, access,
-// readlink and chdir calls of the bundled C applets, through the strand's own table. A move out of core/vp.c. MIT
+// vp.hide, vp.close, vp.adopt), the size of an open file (vp.ftruncate), and opening for the runtime (vp.openf,
+// vp.openrec, vp.lexreal, vp.openheld, vp.inet, vp.openat, vp.tmpopen, vp.execrec, vp.reopen), registered in core/vp.c
+// (table F); with the stat, access, readlink and chdir calls of the bundled C applets, through the strand's own table.
+// A move out of core/vp.c. MIT
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <netdb.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include <sys/random.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include "vp_int.h"
@@ -71,6 +74,15 @@ int vp_ckfd(lua_State *L, int i) {
   int fd = ckint(L, i);
   return vp_keptmove(fd, 0) ? -1 : fd;
 }
+// dup2, tried again while the kernel says EBUSY: another thread that shares the table (a helper, where unshare is refused)
+// is just opening a file under that number. It lasts microseconds; the bound is for a kernel that means it (0.2 s)
+int vp_dupto(int a, int b) {
+  int r, n = 0;
+  while ((r = dup2(a, b)) < 0 && (errno == EINTR || (errno == EBUSY && n++ < 2000)))
+    if (n)
+      usleep(100);
+  return r;
+}
 // dup, dup2 and close of the vendored utilities (core/vpshim.h): the number may be a script's (awk's /dev/fd/N)
 int vp_dup(int fd) {
   if (!vp_isown(fd))
@@ -86,7 +98,7 @@ int vp_closefd(int fd) {
 }
 int vp_dup2(int fd, int to) {
   if (!vp_isown(fd) && vp_keptmove(to, 1) >= 0)
-    return dup2(fd, to);
+    return vp_dupto(fd, to);
   errno = EBADF;
   return -1;
 }
@@ -124,12 +136,12 @@ int vpl_dup2(lua_State *L) {
   if (vp_resmove(a, 0))
     return resbad(L);
   if (a == b)
-    return ok(L, dup2(a, b));
+    return ok(L, vp_dupto(a, b));
   int moved = vp_resmove(b, 1);
   if (moved < 0)
     return err(L);
   vp_delint(b);
-  int r = dup2(a, b);
+  int r = vp_dupto(a, b);
   if (r < 0 && moved) { // (a is not open: neither is b, for the script)
     int e = errno;
     close(b);
@@ -154,6 +166,50 @@ int vpl_close(lua_State *L) {
   vp_delint(f);
   return ok(L, close(f));
 }
+// the soft limit of a file's size, as ulimit or Python's setrlimit set it for this strand, else the process's
+static rlim_t sizelimit(void) {
+  struct rlimit r;
+  if (vp_cur && (vp_cur->rlset & (1u << RLIMIT_FSIZE)))
+    return vp_cur->rl[RLIMIT_FSIZE].rlim_cur;
+  return getrlimit(RLIMIT_FSIZE, &r) ? RLIM_INFINITY : r.rlim_cur;
+}
+// Past the process's limit the kernel sends SIGXFSZ to the thread besides EFBIG. Python, the only caller, ignores that
+// signal in CPython: here it is taken back, unless the script has a handler for it
+static int cutfile(int fd, off_t n) {
+  sigset_t x, old, was;
+  sigemptyset(&x);
+  sigaddset(&x, SIGXFSZ);
+  pthread_sigmask(SIG_BLOCK, &x, &old);
+  sigpending(&was);
+  int r = ftruncate(fd, n), e = errno;
+  struct sigaction q;
+  if (r && e == EFBIG && !sigismember(&was, SIGXFSZ) && !sigaction(SIGXFSZ, 0, &q) &&
+      (q.sa_handler == SIG_DFL || q.sa_handler == SIG_IGN))
+    sigtimedwait(&x, 0, &(struct timespec){0});
+  pthread_sigmask(SIG_SETMASK, &old, 0);
+  errno = e;
+  return r;
+}
+// ftruncate(fd, size): the file a script's descriptor is open on gets that size: cut, or longer by a hole. The descriptor
+// itself is used, so one that is not open for writing changes nothing (EINVAL), and a failure leaves the file as it was.
+// true, or nil, message, errno (EINTR too: the caller runs its signal handlers and tries again)
+int vpl_ftruncate(lua_State *L) {
+  int fd = vp_ckfd(L, 1);
+  off_t n = luaL_checkinteger(L, 2);
+  struct stat st;
+  if (vp_resmove(fd, 0) || vp_isown(fd))
+    return resbad(L);
+  rlim_t most = sizelimit();
+  if (n > 0 && most != RLIM_INFINITY && (rlim_t)n > most && !fstat(fd, &st) && S_ISREG(st.st_mode) && n > st.st_size &&
+      (fcntl(fd, F_GETFL) & O_ACCMODE) != O_RDONLY) {
+    errno = EFBIG;
+    return err(L);
+  }
+  if (cutfile(fd, n))
+    return err(L);
+  lua_pushboolean(L, 1);
+  return 1;
+}
 // for C modules that close a runtime descriptor themselves
 void vp_fdgone(int fd) {
   if (vp_cur)
@@ -167,16 +223,13 @@ int vpl_dropstd(lua_State *L) {
   int n = open("/dev/null", O_RDWR | O_CLOEXEC);
   if (n >= 0) {
     for (int i = 0; i < 3; i++)
-      dup2(n, i);
+      vp_dupto(n, i);
     close(n);
   }
   Vp *v = vp_cur;
   int res = vp_resfirst();
   for (int i = 3; i < VP_FDBASE; i++) {
-    int k = 0; // (below a low descriptor limit the runtime's are among them)
-    while (k < res && v->internal[k] != i)
-      k++;
-    if (k == res && !vp_keptmove(i, 0))
+    if (!vp_resmove(i, 0)) // (below a low descriptor limit the runtime's are among them)
       close(i);
   }
   for (int i = res; i < v->nint; i++)
@@ -268,7 +321,8 @@ int vpl_openf(lua_State *L) {
     if (c >= 0)
       return ok(L, vp_hi(c));
   }
-  int fd = openm(AT_FDCWD, ckstr(L, 1), ckstr(L, 2), 0);
+  const char *p = ckstr(L, 1), *m = ckstr(L, 2);
+  int fd = openm(AT_FDCWD, p, m, 0);
   if (fd < 0)
     return err(L);
   return ok(L, vp_hi(fd));

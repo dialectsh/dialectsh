@@ -1192,13 +1192,15 @@ static void rc_reset(struct rc_dec *rc)
 
 /*
  * Read the first five initial bytes into rc->code if they haven't been
- * read already. (Yes, the first byte gets completely ignored.)
+ * read already. dialectsh: the first byte is always 0, another one is damage
+ * (-1), as xz has it; nothing after it would show it without a check.
  */
 static int rc_read_init(struct rc_dec *rc, struct xz_buf *b)
 {
   while (rc->init_bytes_left > 0) {
     if (b->in_pos == b->in_size) return 0;
 
+    if (rc->init_bytes_left == RC_INIT_BYTES && b->in[b->in_pos]) return -1;
     rc->code = (rc->code << 8) + b->in[b->in_pos++];
     --rc->init_bytes_left;
   }
@@ -1761,8 +1763,11 @@ enum xz_ret xz_dec_lzma2_run(struct xz_dec_lzma2 *s, struct xz_buf *b)
     case SEQ_LZMA_PREPARE:
       if (s->lzma2.compressed < RC_INIT_BYTES) return XZ_ERROR;
 
-      if (!rc_read_init(&s->rc, b))
-        return XZ_OK;
+      {
+        int got = rc_read_init(&s->rc, b);
+
+        if (got<1) return got ? XZ_ERROR : XZ_OK;
+      }
 
       s->lzma2.compressed -= RC_INIT_BYTES;
       s->lzma2.sequence = SEQ_LZMA_RUN;
@@ -1917,6 +1922,13 @@ struct xz_dec {
   /* CRC32 or CRC64 value in Block or CRC32 value in Index */
   uint64_t crc;
 
+  // dialectsh: the file, for messages
+  char *name;
+
+  // dialectsh: the state of a block's SHA-256 check, and its result
+  void *sha;
+  char digest[32];
+
   /* Type of the integrity check calculated from uncompressed data */
   enum xz_check check_type;
 
@@ -1993,6 +2005,9 @@ struct xz_dec {
   struct xz_dec_bcj *bcj;
   int bcj_active;
 };
+
+// dialectsh: a stream had a check of a type that is not known
+static int unchecked;
 
 /* Sizes of the Check field with different Check IDs */
 static const char check_sizes[16] = {
@@ -2102,7 +2117,8 @@ static enum xz_ret dec_block(struct xz_dec *s, struct xz_buf *b)
       --size;
     }
     s->crc=~(s->crc);
-  }
+  } else if (s->sha)
+    sha256_add(s->sha, b->out + s->out_start, b->out_pos - s->out_start);
 
   if (ret == XZ_STREAM_END) {
     if (s->block_header.compressed != VLI_UNKNOWN
@@ -2210,6 +2226,22 @@ static enum xz_ret crc_validate(struct xz_dec *s, struct xz_buf *b,
   return XZ_STREAM_END;
 }
 
+// dialectsh: compare the SHA-256 check with that of the block's data
+static enum xz_ret sha_validate(struct xz_dec *s, struct xz_buf *b)
+{
+  if (s->sha) {
+    sha256_end(s->sha, s->digest);
+    s->sha = 0;
+  }
+  for (; s->pos<sizeof(s->digest); s->pos++) {
+    if (b->in_pos == b->in_size) return XZ_OK;
+    if (s->digest[s->pos] != b->in[b->in_pos++]) return XZ_ERROR;
+  }
+  s->pos = 0;
+
+  return XZ_STREAM_END;
+}
+
 /*
  * Skip over the Check field when the Check ID is not supported.
  * Returns true once the whole Check field has been skipped over.
@@ -2240,11 +2272,22 @@ static enum xz_ret dec_stream_header(struct xz_dec *s)
 
   if (s->temp.buf[HEADER_MAGIC_SIZE]) return XZ_OPTIONS_ERROR;
 
-  // Integrity checks none (0), CRC32 (1), and CRC64 (4) supported,
-  // Other check types silently skipped.
+  // Integrity checks none (0), CRC32 (1), CRC64 (4) and (dialectsh) SHA-256
+  // (10) supported. The others are reserved: do_xzcat() tells that the data
+  // goes unchecked.
   s->check_type = s->temp.buf[HEADER_MAGIC_SIZE + 1];
 
   if (s->check_type > XZ_CHECK_MAX) return XZ_OPTIONS_ERROR;
+  if (s->check_type != XZ_CHECK_NONE && s->check_type != XZ_CHECK_CRC32
+      && s->check_type != XZ_CHECK_CRC64 && s->check_type != XZ_CHECK_SHA256)
+  {
+    int was = toys.exitval;
+
+    error_msg("%s: Unsupported type of integrity check; "
+      "not verifying file integrity", s->name);
+    toys.exitval = was;
+    unchecked = 1;
+  }
 
   return XZ_OK;
 }
@@ -2357,6 +2400,7 @@ static enum xz_ret dec_block_header(struct xz_dec *s)
   s->temp.pos = 0;
   s->block.compressed = 0;
   s->block.uncompressed = 0;
+  if (s->check_type == XZ_CHECK_SHA256) s->sha = sha256_start();
 
   return XZ_OK;
 }
@@ -2456,6 +2500,10 @@ static enum xz_ret dec_main(struct xz_dec *s, struct xz_buf *b)
       }
       else if (s->check_type == XZ_CHECK_CRC64) {
         ret = crc_validate(s, b, 64);
+        if (ret != XZ_STREAM_END) return ret;
+      }
+      else if (s->check_type == XZ_CHECK_SHA256) {
+        ret = sha_validate(s, b);
         if (ret != XZ_STREAM_END) return ret;
       }
       else if (!check_skip(s, b)) return XZ_OK;
@@ -2594,11 +2642,12 @@ static void do_xzcat(int fd, char *name)
     xz_crc64_table[i] = r;
   }
 
-  s = xmalloc(sizeof(struct xz_dec));
+  s = xzalloc(sizeof(struct xz_dec));
   s->bcj = xmalloc(sizeof(*s->bcj));
   s->lzma2 = xmalloc(sizeof(struct xz_dec_lzma2));
   s->lzma2->dict.buf = NULL;
   s->lzma2->dict.allocated = 0;
+  s->name = strcmp(name, "-") ? name : "(stdin)";
 
   s->sequence = SEQ_STREAM_HEADER;
   s->allow_buf_error = 0;
@@ -2637,12 +2686,14 @@ static void do_xzcat(int fd, char *name)
     // between them) are decoded in turn, as xz does; they were cut off after
     // the first
     if (ret == XZ_STREAM_END) {
-      for (;;) {
-        while (b.in_pos < b.in_size && !b.in[b.in_pos]) b.in_pos++;
+      for (j = 0;;) {
+        for (; b.in_pos < b.in_size && !b.in[b.in_pos]; j++) b.in_pos++;
         if (b.in_pos < b.in_size) break;
         b.in_pos = 0;
         if (!(b.in_size = xread(fd, b.in, sizeof(toybuf)))) break;
       }
+      // (padding is a multiple of four bytes, or some are missing or too many)
+      if (j&3) error_exit_raw("File is corrupt");
       if (b.in_pos == b.in_size) break;
       s->sequence = SEQ_STREAM_HEADER;
       s->allow_buf_error = 0;
@@ -2661,6 +2712,7 @@ static void do_xzcat(int fd, char *name)
   }
   toys.rebound = 0;
 
+  free(s->sha);
   free((s->lzma2)->dict.buf);
   free(s->lzma2);
 
@@ -2670,5 +2722,8 @@ static void do_xzcat(int fd, char *name)
 
 void xzcat_main(void)
 {
+  unchecked = 0;
   loopfiles(toys.optargs, do_xzcat);
+  // dialectsh: data that nothing vouches for: status 2 as xz has it
+  if (unchecked && !toys.exitval) toys.exitval = 2;
 }

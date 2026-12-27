@@ -209,8 +209,12 @@ local function readfile(name)
   if not fd then bad(name .. ": " .. tostring(e)) end
   local t = {}
   while true do
-    local d = vp.read(fd, 65536)
-    if not d or d == "" then break end
+    local d, why = vp.read(fd, 65536)
+    if not d then
+      vp.close(fd)
+      bad(name .. ": " .. tostring(why))
+    end
+    if d == "" then break end
     t[#t + 1] = d
   end
   vp.close(fd)
@@ -255,7 +259,11 @@ local function dump(o)
       status = 1
     else
       while not limit or limit > 0 do
-        local d = vp.read(fd, 65536)
+        local d, why = vp.read(fd, 65536)
+        if not d then
+          vp.write(2, "hexdump: " .. name .. ": " .. tostring(why) .. "\n")
+          status = 1
+        end
         if not d or d == "" then break end
         if skip > 0 then
           local cut = math.min(skip, #d)
@@ -295,4 +303,4 @@ local function run(S, a)
   error(res, 0)
 end
 
-return {run = run, accepts = function(a) return parse(a) ~= nil or R.need("tbopts").accepts(a) end}
+return {run = run, wraps = function(a) return not parse(a) end, accepts = function(a) return parse(a) ~= nil or R.need("tbopts").accepts(a) end}

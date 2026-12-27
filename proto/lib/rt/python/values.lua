@@ -298,6 +298,9 @@ function M.install(P)
     else d.buckets[h]={key} end
   end
 
+  -- the order of the keys, also while keys are deleted
+  local slots = R.need("python/dict_slots")(normalize)
+  P.dict_slots = slots
   local function forget(d,id)
     local hash=d.hashes[id]
     local chain=d.buckets[hash]
@@ -372,11 +375,7 @@ function M.install(P)
     local lookup_id,hash=key_id(d,requested_key,hash_source)
     if d.data[lookup_id]==nil then
       d.n=d.n+1
-      d.keys[d.n]=requested_key
-      if d.positions then
-        d.tail=d.tail+1
-        d.positions[d.n]=d.tail
-      end
+      slots.append(d,requested_key,lookup_id)
       if d.hashes then remember(d,requested_key,lookup_id,hash) end
     elseif keep then return d.data[lookup_id] end
     if P.note_store then P.note_store(v,d.data[lookup_id]) end
@@ -401,6 +400,7 @@ function M.install(P)
   function P.insert_known(d,k,v,hash_source) return insert(d,k,v,false,hash_source) end
   function P.setdefault(d,k,v) return insert(d,k,v,true) end
   function P.dict_clear(d)
+    slots.dense(d)
     d.positions, d.tail = nil, nil
     if d.n > 0 then
       if d.changed then
@@ -424,23 +424,12 @@ function M.install(P)
     end
     return copy
   end
-  local function remove_entry(d, id, index, pop_last)
-    -- Dense storage shifts keys left on deletion. Preserve their logical
-    -- positions for iterators that survive a same-size delete and insert.
-    if d.tag == "dict" and not pop_last and not d.positions then
-      d.positions, d.tail = {}, d.n
-      for i=1,d.n do d.positions[i]=i end
-    end
-    if d.positions then
-      local old = table.remove(d.positions, index)
-      if pop_last then d.tail = old - 1 end
-    end
+  -- the entry of the key id, which slots.remove has taken out of the order
+  local function removed(d, id, key)
     local value = d.data[id]
     d.data[id] = nil
     if d.hashes then forget(d,id) end
-    if d.changed then d.changed(d.keys[index], nil) end
-    table.remove(d.keys, index)
-    d.n = d.n - 1
+    if d.changed then d.changed(key, nil) end
     d.version = (d.version or 0) + 1
     return value
   end
@@ -450,16 +439,23 @@ function M.install(P)
       if default~=nil then return default end
       fail("KeyError",k)
     end
-    for i,key in ipairs(d.keys) do
-      if normalize(key)==id then return remove_entry(d, id, i) end
-    end
-    fail("SystemError","dict or set lost stored key")
+    local key = slots.remove(d, id)
+    if key == nil then fail("SystemError","dict or set lost stored key") end
+    return removed(d, id, key)
   end
-  function P.dict_popitem(d)
-    local i = d.n
-    if i == 0 then fail("KeyError", "popitem(): dictionary is empty") end
-    local key = d.keys[i]
-    return P.tuple({key, remove_entry(d, normalize(key), i, true)})
+  -- the last entry, or the first one of an OrderedDict
+  function P.dict_popitem(d, first)
+    if d.n == 0 then fail("KeyError", "popitem(): dictionary is empty") end
+    local key = slots[first and "first" or "last"](d)
+    local id = normalize(key)
+    slots.remove(d, id, not first)
+    return P.tuple({key, removed(d, id, key)})
+  end
+  function P.dict_to_front(d, k)
+    local id = key_id(d, k)
+    if d.data[id] == nil then fail("KeyError", k) end
+    slots.to_front(d, id)
+    d.version = (d.version or 0) + 1
   end
   function P.push(v,x)
     if v.tag=="set" then insert(v,x,true)

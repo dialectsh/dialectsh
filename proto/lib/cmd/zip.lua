@@ -98,8 +98,12 @@ return {accepts=function(a) return parse(a)~=nil end,
     if o.stdin then
       local b={}
       while true do
-        local d=vp.read(0)
-        if not d or d=="" then
+        local d,e=vp.read(0)
+        if not d then
+          warn("\nzip error: Read error (the names on standard input: "..tostring(e)..")\n")
+          return 11
+        end
+        if d=="" then
           break
         end b[#b+1]=d
       end

@@ -302,7 +302,8 @@ return function(I, subexpr)
           parts[#parts].dot = dw
         end
       else
-        local s = match(src, kind == "sq" and "^[^\\\n]+" or kind == "raw" and "^[^$\n]+" or "^[^\\$\n]+", p) or c
+        -- (up to a quote, which can only be the end or a character of a raw text: not to the end of the line each time)
+        local s = match(src, kind == "sq" and "^[^\\\n']+" or kind == "raw" and "^[^$\n\"]+" or "^[^\\$\n\"]+", p) or c
         if p + #s - 1 > z then
           s = sub(src, p, z)
         end

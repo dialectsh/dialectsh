@@ -37,6 +37,29 @@ local original = {
   [0x2f868]=0x2136a,[0x2f874]=0x5f33,[0x2f91f]=0x43ab,[0x2f95f]=0x7aae,[0x2f9bf]=0x4d57,
 }
 
+-- Canonical order: each run of combining characters sorted by class, those of the same class in the order they came.
+local function reorder(points,classes)
+  local first,sorted = 1,true
+  local function finish(last)
+    if not sorted then
+      local at = {}
+      for i=first,last do at[i-first+1] = i end
+      table.sort(at,function(a,b) return classes[a] < classes[b] or classes[a] == classes[b] and a < b end)
+      local cps,cls = {},{}
+      for i,from in ipairs(at) do cps[i],cls[i] = points[from],classes[from] end
+      table.move(cps,1,#cps,first,points)
+      table.move(cls,1,#cls,first,classes)
+    end
+  end
+  for i,cls in ipairs(classes) do
+    if cls == 0 then
+      finish(i-1)
+      first,sorted = i+1,true
+    elseif i > first and classes[i-1] > cls then sorted = false end
+  end
+  finish(#classes)
+end
+
 local function normalize(text,nfc,compat,old)
   if not text:find("[\128-\255]") then return text end
   local points,classes = {},{}
@@ -52,14 +75,12 @@ local function normalize(text,nfc,compat,old)
       emit(0x1161+s//28%21)
       if s%28 ~= 0 then emit(0x11a7+s%28) end
     else
-      local cls = (old or property)(cp).combining
-      local i = #points+1
-      while cls ~= 0 and i > 1 and classes[i-1] > cls do i = i-1 end
-      table.insert(points,i,cp)
-      table.insert(classes,i,cls)
+      points[#points+1] = cp
+      classes[#classes+1] = (old or property)(cp).combining
     end
   end
   for _,cp in utf8.codes(text,true) do emit(cp) end
+  reorder(points,classes)
   local out,starter,index,last = {},nil,nil,0
   for i,cp in ipairs(points) do
     local cls = classes[i]
@@ -118,6 +139,13 @@ function M.init(P, G)
       if old and old(cp).category == "Cn" then return "" end
       if compatibility[cp] then return compatibility[cp].text end
       local pair = decomp[cp]
+      -- a Hangul syllable has no row: it is made of a consonant, a vowel and perhaps another consonant
+      local index = cp - 0xAC00
+      if index >= 0 and index < 11172 then
+        local tail = index % 28
+        local text = string.format("%04X %04X", 0x1100 + index // 588, 0x1161 + index % 588 // 28)
+        return tail > 0 and string.format("%s %04X", text, 0x11A7 + tail) or text
+      end
       if not pair then return "" end
       return string.format(pair[2] and "%04X %04X" or "%04X",table.unpack(pair))
     end)

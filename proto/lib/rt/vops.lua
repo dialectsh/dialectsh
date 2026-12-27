@@ -784,6 +784,50 @@ local function plain(v, d)
   for _, x in pairs(v) do if not plain(x, d + 1) then return false end end
   return true
 end
+-- run body (upvalue-free code) over chunks in parallel strands; results in order. The first failure seen cancels the
+-- rest;
+-- its message is kept. Which of several failures is seen first is not defined.
+local PAR = [[local S,a=... local f,e=load(a.code,"=parallel","t",R.genv) if not f then return {err=e} end local ok,r=pcall(f,S,a.args) if ok then return {ok=r} end
+  if type(r)=="table" and (r.k=="sig" or r.k=="exit") then error(r,0) end return {err=type(r)=="table" and tostring(r.msg or r.m or r.k) or tostring(r)}]]
+function N.parallel(S, code, argslist)
+  local ids, pos, o, err = {}, {}, {}, nil
+  local function stop()
+    for i = 1, #ids do vp.kill(ids[i], R.endsig(S)) end
+  end
+  local ok, e = pcall(function()
+    for i = 1, #argslist do
+      ids[i] = R.strand(S, R.worker(PAR), nil, false, {code = code, args = argslist[i]})
+      pos[i] = i
+    end
+    while #ids > 0 do
+      local k = vp.waitany(ids)
+      if not k then
+        R.checksig(S)
+      else
+        local id, at = table.remove(ids, k), table.remove(pos, k)
+        local st, r = R.waitfor(S, id)
+        local f
+        if type(r) == "table" then f = r.__xerr or r.err or (type(r.ok) == "table" and r.ok.err) end
+        if not f and st ~= 0 then f = "worker exited with status " .. st end
+        if not f and type(r) ~= "table" then f = "the worker's result is lost" end
+        if f then
+          if not err then
+            err = f
+            stop()
+          end
+        else
+          o[at] = r.ok
+        end
+      end
+    end
+  end)
+  if not ok then
+    stop()
+    for i = 1, #ids do R.waitfor(S, ids[i]) end
+    error(e, 0)
+  end
+  return o, err
+end
 function N.par_each(S, items, cl, f)
   if f["\0first"] and N.isnull(items) then return NULL end
   if type(items) ~= "table" or items.t ~= "list" then return cl.f(items, items) end
@@ -795,7 +839,7 @@ function N.par_each(S, items, cl, f)
   local nth = math.min(n, mtype(f.threads) == "integer" and f.threads > 0 and f.threads or 4)
   local per, args = (n + nth - 1) // nth, {}
   for lo = 1, n, per do args[#args + 1] = {caps=par.caps, items=table.move(items, lo, math.min(n, lo + per - 1), 1, list())} end
-  local res, err = R.parallel(S, par.code, args)
+  local res, err = N.parallel(S, par.code, args)
   if err then throw(err) end
   for i = 1, #args do
     if res[i] then addfiles(S.nupipe, res[i].files) end

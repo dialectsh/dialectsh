@@ -698,12 +698,17 @@ static int do_find(struct dirtree *new)
   struct double_list *argdata = TT.argdata;
   char *s, **ss, *arg;
 
-  recurse = DIRTREE_STATLESS|DIRTREE_COMEAGAIN|DIRTREE_SYMFOLLOW*FLAG(L);
+  // (dialectsh: -depth also comes to a directory that cannot be read, as GNU)
+  recurse = DIRTREE_STATLESS|DIRTREE_COMEAGAIN|DIRTREE_FAILAGAIN
+    |DIRTREE_SYMFOLLOW*FLAG(L);
 
   // skip . and .. below topdir, handle -xdev and -depth
   if (new) {
     // Handle stat failures first.
     if (new->again&DIRTREE_STATLESS) {
+      // (dialectsh: no word about "." and ".." of a directory without search
+      // permission)
+      if (new->parent && !dirtree_notdotdot(new)) return 0;
       if (!new->parent || errno != ENOENT) {
         find_perror(new, 0);
       }

@@ -28,6 +28,9 @@ These print `[0, 1, 4, 9]` and `42`, respectively. `--check FILE` checks compila
 `gzip`, `json.tool`, `sqlite3`, `unittest` and `uuid`. The other modules can be imported but not run: `-m http.server`,
 for example, says that it is not supported and ends with status 1.
 
+`__file__` of the program is absolute: the working directory at the start and the path as typed, as in CPython. A
+directory or a zip archive as the program is refused; run its `__main__.py`.
+
 Use `-X int_max_str_digits=640` to set the decimal conversion limit, or
 `-E` to ignore PYTHONINTMAXSTRDIGITS and PYTHONPATH. A neighboring executable
 `dialectsh-python` link to the same binary supplies `sys.executable`.
@@ -68,7 +71,7 @@ are also generated on demand for supported codec names. Each module implements a
 
 `fnmatch` `fractions` `functools` `gc` `genericpath` `getopt` `getpass` `gettext`
 
-`glob` `gzip` `hashlib` `heapq` `hmac` `html` `html.parser` `http`
+`glob` `gzip` `hashlib` `heapq` `hmac` `html` `html.entities` `html.parser` `http`
 
 `http.client` `http.cookiejar` `http.cookies` `http.server` `importlib` `importlib.metadata` `importlib.resources` `importlib.util`
 
@@ -99,6 +102,14 @@ are also generated on demand for supported codec names. Each module implements a
 - `ctypes` handles Python-owned character and integer buffers. Raw pointers and
   calls to external libraries are unavailable.
 - There is no `multiprocessing` implementation.
+- `socket.getaddrinfo` looks nothing up: it returns the host as it was given, a name too, as one stream address. The
+  name is resolved when the socket connects.
+- `shutil.copystat` and `copy2` copy the extended attributes, the ACL among them, and leave out what the destination
+  cannot have, as CPython does. When the ACL is lost that way, the copy also gets no rights for its group: the group bits
+  of such a file's mode are the ACL's mask, and CPython sets them. Under a policy that refuses to read the source,
+  `copystat` copies the times and the mode, by the same rule, and no attribute; it says nothing.
+- `mimetypes` knows the types of CPython 3.13, and more: the office formats, fonts and newer sound, picture and film
+  formats. It reads `/etc/mime.types` and the other `knownfiles`, as CPython does.
 - `lzma` reads XZ and single-filter raw LZMA2 streams. Its writer emits uncompressed
   blocks. Legacy .lzma files and filter chains are unsupported.
 - `bz2` and `lzma` raise an error for a damaged stream that follows another one in the same file, also when its first
@@ -127,6 +138,16 @@ are also generated on demand for supported codec names. Each module implements a
   They cannot interrupt arbitrary native calls.
 - `ast.parse` and `ast.walk` expose the supported grammar. Code metadata and
   `dis.get_instructions` cover simple instruction layouts only.
+- `dbm.dumb` writes a new `.dir` beside the old one and renames it, so a program that is killed leaves the old state, and
+  perhaps a directory `.dsh.XXXXXXXX`. Only where the program may not make files in that directory is `.dir` written in
+  place, and a kill at that moment can damage it. Of several handles or programs that write one database, the last wins,
+  with whole values; `open()`, `sync()` and `close()` wait up to 30 seconds for another one and then raise
+  `TimeoutError`. The handle keeps its changes then, and `sync()` or `close()` can be called again. Opening with `r` can
+  end so too, when a very large database is written again and again without a pause: a reader starts anew each time the
+  index changes while it reads. Each save waits until the data is on the disk (`fdatasync`), which takes a few
+  milliseconds: 10,000 small databases took 29 seconds, and 1.9 with dialectsh 0.1.5. CPython
+  and dialectsh up to 0.1.5 do not take part in that lock, and some file systems have none: when two write at the same
+  moment there, values can be mixed. Under a policy only `.dat` and `.dir` are asked about, and there is no `.bak`.
 - `sqlite3` refuses `ATTACH` and `VACUUM INTO` a file. `VACUUM` needs about as much memory as the database is large.
 - A database in WAL mode is opened alone: while another program or connection has it open, statements fail with
   `database is locked`, and others are kept out until the connection closes. `close()` is the sure way; a connection

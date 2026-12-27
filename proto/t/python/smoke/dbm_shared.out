@@ -1,0 +1,7 @@
+live []
+made []
+turns True 101
+threads ['synced'] {b'a': b'1', b'x': b'important', b'y': b'later'}
+reentrant RuntimeError
+interrupted b'kept' False
+again {b'a': b'1', b'x': b'important', b'y': b'later', b'z': b'kept'}

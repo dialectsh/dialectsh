@@ -442,7 +442,9 @@ def("nu-check", {ins="manual", pos={"any"}, flags={debug={short="d"}, ["as-modul
     if not fd then fail("nu::shell::io::file_not_found", "File not found", "File not found", "'"..name.."' does not exist") end
     N.inputfile(S, name, require("dfs").fstat(fd))
     local t = {}
-    while true do local d = vp.read(fd) if not d or d == "" then break end t[#t + 1] = d end
+    while true do local d, why = vp.read(fd)
+      if not d then vp.close(fd) fail("nu::shell::io::io_error", "I/O error", tostring(why), "Reading '"..name.."' failed") end
+      if d == "" then break end t[#t + 1] = d end
     vp.close(fd)
     src = concat(t)
   else

@@ -25,12 +25,20 @@ function M.init(P, G)
     return N
   end,{fsrc=1,fdst=2,length=3})
   local function metadata(src,dst,st,times)
+    local mode=st.fullmode & 4095
     if times then
       local t=check(src,nil,dfs.stat(src))
       local h <close> = check(dst,nil,dfs.hold(dst,true,true))
       check(dst,nil,h:utime(t.mtime_s,t.mtime_n,t.atime_s,t.atime_n))
+      -- (before the mode, which may take our right to write. A source that a policy keeps from being read gives its
+      -- times and mode only, as one whose attributes CPython may not read)
+      local from <close> = check(src,nil,dfs.hold(src,true,true))
+      local ok,lost,no=h:copyxattr(from,mode)
+      check(dst,nil,ok,lost,no)
+      -- without its ACL the mode's group bits, the ACL's mask, would let the group in
+      if lost then mode=mode & ~56 end
     end
-    stdlib.method(os,"chmod",dst,st.fullmode & 4095)
+    stdlib.method(os,"chmod",dst,mode)
   end
   for _,key in ipairs({"copymode","copystat"}) do
     define(key,2,2,function(a)
@@ -55,7 +63,9 @@ function M.init(P, G)
   local function copy(src,dst,kind,follow)
     local st=dfs.stat(src,not follow)
     local target=dfs.stat(dst)
-    if st and target and target.ino==st.ino and target.dev==st.dev then raiseDirect(P, G.SameFileError,"same file") end
+    if st and target and target.ino==st.ino and target.dev==st.dev then
+      raiseDirect(P,G.SameFileError,P.repr(H.wrap(src)).." and "..P.repr(H.wrap(dst)).." are the same file")
+    end
     if st and st.type=="l" then
       return stdlib.method(os,"symlink",stdlib.method(os,"readlink",src),dst)
     end
@@ -95,10 +105,8 @@ function M.init(P, G)
     end,{src=1,dst=2,follow_symlinks=3})
   end
   local remove=R.need("python/shutil_remove")(P,G,H,os,posix)
-  local function tree(src,dst,a,seen)
-    local real=check(src,nil,vp.realpath(src))
-    if seen[real] then P.fail("OSError","recursive directory copy") end
-    seen[real]=true
+  local tree
+  local function level(src,dst,a,seen,real)
     local names=stdlib.method(os,"listdir",src)
     local ignore
     if a[4] and a[4]~=N then ignore=P.call(a[4],{src,names},{}) end
@@ -110,33 +118,45 @@ function M.init(P, G)
       local branch=dest:sub(#real+2):match("^[^/]+")
       if P.contains(names,branch) then raiseDirect(P,G.Error,"destination inside existing source subtree") end
     end
+    -- As CPython: what cannot be copied stops nothing else. The failures of the whole tree are raised together at the end
+    local errors={}
+    local function attempt(from,to,action,...)
+      local ok,err=pcall(action,...)
+      if ok then return end
+      if not P.is_exception(err) or not P.matches(err,P.builtins.OSError) then error(err,0) end
+      local list=P.matches(err,G.Error) and P.get(P.attr(err,"args"),0)
+      if list and P.kind(list)=="list" then
+        for item in P.iter(list) do errors[#errors+1]=item end
+      else
+        errors[#errors+1]=P.tuple({from,to,P.call(P.builtins.str,{err},{})})
+      end
+    end
+    local function entry(from,to)
+      local link=stdlib.method(posix,"islink",from)
+      if link and P.truth(a[3] or false) then
+        stdlib.method(os,"symlink",stdlib.method(os,"readlink",from),to)
+      elseif stdlib.method(posix,"isdir",from) then
+        tree(from,to,a,seen)
+      elseif not (link and P.truth(a[6] or false) and not dfs.stat(from)) then
+        P.call(a[5] or G.copy2,{from,to},{})
+      end
+    end
     for name in P.iter(names) do
       if not ignore or not P.contains(ignore,name) then
         local from,to=paths.join(src,name),paths.join(dst,name)
-        local ok,err=pcall(function()
-          local link=stdlib.method(posix,"islink",from)
-          if link and P.truth(a[3] or false) then
-            stdlib.method(os,"symlink",stdlib.method(os,"readlink",from),to)
-          elseif stdlib.method(posix,"isdir",from) then
-            tree(from,to,a,seen)
-          elseif not (link and P.truth(a[6] or false) and not dfs.stat(from)) then
-            P.call(a[5] or G.copy2,{from,to},{})
-          end
-        end)
-        if not ok then
-          if not P.is_exception(err) or not P.matches(err,P.builtins.OSError) or P.matches(err,G.Error) then
-            error(err,0)
-          end
-          raiseDirect(P, G.Error,P.list({P.tuple({from,to,P.call(P.builtins.str,{err},{})})}))
-        end
+        attempt(from,to,entry,from,to)
       end
     end
-    local ok,err=pcall(stdlib.call,G.copystat,src,dst)
-    if not ok then
-      if not P.is_exception(err) or not P.matches(err,P.builtins.OSError) then error(err,0) end
-      raiseDirect(P,G.Error,P.list({P.tuple({src,dst,P.show(err)})}))
-    end
+    attempt(src,dst,stdlib.call,G.copystat,src,dst)
+    if errors[1] then raiseDirect(P,G.Error,P.list(errors)) end
+  end
+  function tree(src,dst,a,seen)
+    local real=check(src,nil,vp.realpath(src))
+    if seen[real] then P.fail("OSError","recursive directory copy") end
+    seen[real]=true
+    local ok,err=pcall(level,src,dst,a,seen,real)
     seen[real]=nil
+    if not ok then error(err,0) end
   end
   define("ignore_patterns",0,math.huge,function(a)
     local patterns={table.unpack(a)}

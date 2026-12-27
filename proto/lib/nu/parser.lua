@@ -95,6 +95,8 @@ function P.parse(src, fid, env)
 
   local function tx(a, b) return sub(src, a, b - 1) end
   local function ttx(t) return sub(src, t.s, t.e - 1) end
+  -- does [s, e) hold a range's dots (the search ends with the token, not with the source)
+  local function hasdots(s, e) return find(sub(src, s, e - 1), "..", 1, true) end
   local function span(s, e) return E.span(fid, s, e) end
   local function perr(code, msg, s, e, help, label, fill)
     -- nu's layout for a shape mismatch: the expectation as the message and as the label under the span
@@ -896,7 +898,7 @@ function P.parse(src, fid, env)
       cp.s = t.s
       return cp
     end
-    if find(src, "..", t.s, true) and find(src, "..", t.s, true) < t.e then
+    if hasdots(t.s, t.e) then
       local m = mark()
       local r = lit(L.range, fid, t.s, t.e, anyrange)
       if r then return r end
@@ -905,8 +907,7 @@ function P.parse(src, fid, env)
     return parse_full_cell_path(nil, t)
   end
   local function parse_paren(t, sh)
-    local p = find(src, "..", t.s, true)
-    if p and p < t.e then
+    if hasdots(t.s, t.e) then
       local m = mark()
       local r = lit(L.range, fid, t.s, t.e, anyrange)
       if r then return r end
@@ -1080,7 +1081,7 @@ function P.parse(src, fid, env)
     end
     local ok, r = pcall(L.binary, fid, s, e)
     if not ok or r then return true end
-    if find(src, "..", s, true) and find(src, "..", s, true) < e then
+    if hasdots(s, e) then
       local m = mark()
       local ok2, r2 = pcall(L.range, fid, s, e, anyrange)
       -- a bound that does not parse (`..{a: }`, `..$nope`): no range, so a command name (nu's is_math_expression_like)

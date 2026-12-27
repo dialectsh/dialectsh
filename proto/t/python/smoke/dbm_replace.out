@@ -1,0 +1,26 @@
+chdir {b'mine': b'second', b'more': b'more', b'last': b'last'} {b'other': b'OTHER'}
+chdir, new {b'a': b'1'} False
+gone {b'mine': b'first', b'x': b'y'} 0o600
+replaced {b'mine': b'first', b'x': b'z'}
+link real/db.dir {b'k': b'v', b'k2': b'v2'} 0o640
+['gone.dat', 'gone.dir', 'link.dat', 'link.dir', 'new.dat', 'new.dir', 'o', 'real', 's.dat', 's.dir'] ['db.bak', 'db.dat', 'db.dir']
+0o400 0o400
+{b'a': b'1'}
+0o200 0o200
+{b'a': b'1'}
+fixed {b'a': b'1', b'b': b'2', b'a long name of a key': b'3'}
+fixed {b'b': b'2'} []
+y last True
+x last {b'a': b'X1', b'b': b'X2X2X2X2X2X2X2X2X2X2', b'c': b'X3', b'e': b'X4'}
+same index {b'a': b'X1', b'b': b'X2X2X2X2X2X2X2X2X2X2', b'c': b'X3', b'e': b'X4', b'f': b'F'}
+emptied meanwhile {b'a': b'X1', b'b': b'X2X2X2X2X2X2X2X2X2X2', b'c': b'X3', b'e': b'X4', b'f': b'F', b'g': b'G'}
+directory IsADirectoryError 21 odd.dir
+fifo OSError 22 odd.dir
+dangling OSError 22 odd.dir
+{b'a': b'1'}
+another database OSError 116 odd.dat
+{b'other': b'O'} {b'a': b'1'}
+no values closed
+{b'a': b'1', b'b': b'2'}
+both 0 []
+live 0 []

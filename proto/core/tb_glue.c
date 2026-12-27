@@ -100,6 +100,26 @@ void xsignal_flags(int signal, void *handler, int flags) {
   (void)handler;
   (void)flags;
 } // dispositions belong to the shell
+// sigatexit for tar and cpio: fn(0) runs at their end, also when a write to a closed pipe ends them, which leaves the utility
+// past xexit: what the strand owns (core/vp_own.c) is released after that, while its descriptors and memory are there. fn
+// must not read or exit: there is nothing to go back to. (Not for a signal from outside: they are processes of their
+// own, and it ends them at once.)
+extern int vp_own(void *p, void (*fn)(void *, int), int x);
+static void atend(void *fn, int x) {
+  (void)x;
+  // (xexit has taken it off the list when it ran it)
+  for (struct arg_list **a = &toys.xexit; *a; a = &(*a)->next)
+    if ((*a)->arg == fn) {
+      *a = (*a)->next;
+      ((void (*)(int))fn)(0);
+      return;
+    }
+}
+void vp_atend(void (*fn)(int)) {
+  sigatexit(fn);
+  if (vp_own(fn, atend, 0))
+    error_exit("not enough memory");
+}
 #if !defined(__GLIBC__)
 // POSIX basename where toybox takes it from libgen.h (musl): the shim renames it to this; it writes only into s
 char *basename(char *s) {

@@ -599,6 +599,13 @@ end
 function R.shpath(S)
   if not S.vars.PATH then S.vars.PATH = {v = R.initialpath() or "/usr/bin:/bin"} end
 end
+-- a fresh state N as sh starts it over its environment, for sh -c, a script run by its name and awk's commands. ppid:
+-- its parent's process number
+function R.shstart(N, ppid)
+  R.startvars(N)
+  R.shpath(N)
+  N.vars.PPID = {v = tostring(ppid)}
+end
 -- PPID: the caller as ps shows it (its parent when the caller has, as it were, exec'd sh)
 R.luacmd.sh = function(S, a)
   if not S.shblock and R.bashsh(S) then
@@ -609,10 +616,8 @@ R.luacmd.sh = function(S, a)
   local N = R.envstate(S)
   N.dshauto = nil
   N.mkline = S.mkjob
-  R.startvars(N)
-  R.shpath(N)
+  R.shstart(N, (select(S.asexec and 5 or 4, vp.self())))
   N.pid = S.pid
-  N.vars.PPID = {v = tostring(select(S.asexec and 5 or 4, vp.self()))}
   -- a dsh sh { } block is part of the script: its $$ and $PPID are the script's (as a subshell's); a shell run as a
   -- command is a process of its own, with its strand's virtual pid
   if S.shblock then
@@ -735,7 +740,13 @@ local function shprofiles(S)
 end
 function R.main(S)
   if S.bash then return R.bx.main(S) end
-  shprofiles(S)
+  if S.prompt and not S.script and not S.file then
+    -- (INT comes to __onsignal from here on, as at the prompt: lib/edit/session.lua M.run)
+    if S.traps[2] == nil then vp.realtrap(2, "h") end
+    R.need("idle").startfiles(S, shprofiles)
+  else
+    shprofiles(S)
+  end
   local src
   if S.script then
     src = S.script

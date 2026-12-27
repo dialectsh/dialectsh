@@ -60,3 +60,35 @@ case "$out" in
     *) echo "$out"; exit 1 ;;
 esac
 echo 'ok awk source lines and invalid namespaces'
+
+# An error after FILENAME was given a number, which leaves it no text.
+for program in '{ FILENAME = 5; print 1/0 }' '{ FILENAME++; print 1/0 }'; do
+    rc=0
+    out=$("$dsh" --applet awk "$program" data 2>&1) || rc=$?
+    test "$rc" = 2
+    test "$out" = "$(printf 'awk: division by zero\n input record number 1\n source line number 1')"
+done
+echo 'ok awk errors with a number in FILENAME'
+
+# Numbers in the variables that hold text, which leave them none until it is asked for, and text in those that count.
+printf 'c d\n' >more
+out=$("$dsh" --applet awk '
+  { RS = 5; FS = ","; $0 = "x,y"; print $1, RS }
+  END { RS++; x = RS ""; RS++; FS = ","; $0 = "p,q"; print $1, RS
+    FS = 5; $0 = "152"; print $2; OFS = 6; $1 = $1; print; ORS = 7; print "r"; ORS = "\n"; print ""
+    SUBSEP = 8; a[1, 2]; for (i in a) print i; SUBSEP++; PROCINFO["/dev/stdout", "NONFATAL"] = 1; print "s"
+    print "t" > "/dev/stdout" }' data)
+test "$out" = 'x 5
+p 7
+2
+162
+r7
+182
+s
+t'
+out=$("$dsh" --applet awk 'NR == 1 { NR = "10"; FNR = "20" } { print NR, FNR, FILENAME }' data more)
+test "$out" = '10 20 data
+11 1 more'
+out=$("$dsh" --applet awk 'BEGIN { ARGC = "2" } { print FILENAME }' data more)
+test "$out" = data
+echo 'ok awk numbers in the variables of text, text in those of numbers'

@@ -50,23 +50,17 @@ function M.init(P, G)
   end
   ordered.move_to_end = nativeMethod(function(a,kw)
     local d,k = a[1].storage,a[2]
-    local v = P.get(d,k)
-    P.delete(d,k)
-    if last(a,kw,3) then P.set(d,k,v)
-    else
-      local old = P.dict_copy(d)
-      P.dict_clear(d)
+    if last(a,kw,3) then
+      local v = P.get(d,k)
+      P.delete(d,k)
       P.set(d,k,v)
-      P.update(d,old)
-    end
+    else P.dict_to_front(d,k) end
     return N
   end)
   ordered.popitem = nativeMethod(function(a,kw)
     local d = a[1].storage
     if d.n == 0 then P.fail("KeyError","dictionary is empty") end
-    if last(a,kw,2) then return H.method(d,"popitem") end
-    local k = H.call(B.next,H.call(B.iter,d))
-    return P.tuple({k,H.method(d,"pop",k)})
+    return P.dict_popitem(d,not last(a,kw,2))
   end)
   default.default_factory=H.call(B.property,P.native(function(a)
     return H.optional(P.read_attribute(a[1],"default_factory"),N)

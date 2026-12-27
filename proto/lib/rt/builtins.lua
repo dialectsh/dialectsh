@@ -189,15 +189,20 @@ B.exec = function(S, a)
   end
   -- (the command was traced as exec's words: not again)
   S.execreal = true
+  -- (does the shell go on when it fails?)
+  S.execreturns = S.bash and (S.shopt.execfail and (S.subdepth or 0) == 0 and not S.sub or S.inter) or nil
   S.wsig = nil
   S.execmiss = nil
   if S.bash then S.xtdone = true end
   local ok, st = pcall(R.exec, S, n, nil, "exec")
   S.execreal = nil
   S.execopt = nil
+  local returns = S.execreturns
+  S.execreturns = nil
   if not ok then error(st, 0) end
   local miss = S.execmiss
   S.execmiss = nil
+  if miss then vp.became(false) end
   if miss and xs then
     for _, v in pairs(xs) do
       if v.x == nil and v ~= xs[0] then v.x = true end
@@ -205,7 +210,7 @@ B.exec = function(S, a)
     S.fenv, S.fexp, S.inhunder, S.envraw = xs[0][1], xs[0][2], xs[0][3], xs[0][4]
   end
   if miss and S.bash then
-    if (S.shopt.execfail and (S.subdepth or 0) == 0 and not S.sub) or S.inter then
+    if returns then
       S.execback = true
       return st
     end

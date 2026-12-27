@@ -1,0 +1,14 @@
+<> rw.dat
+> rw.dat
+<> rw.dir
+> rw.dir
+> rw.dir
+<> rw.dat
+<> rw.dir
+> rw.dir
+{b'a': b'2'} ['rw.dat', 'rw.dir']
+<> ro.dat
+<> ro.dir
+> ro.dir
+PermissionError ro.dir
+{b'a': b'1'}

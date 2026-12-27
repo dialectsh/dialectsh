@@ -77,23 +77,34 @@ local function libload(path, env)
   return f, e
 end
 R.libload = libload
--- R.loadmain(f): f() with signals held; those that came are taken after, in order. The collector waits meanwhile
--- (as it does while core/vp.c makes a state): what loading a library file makes stays, so a cycle would only walk
--- it; it runs again after the outermost load, unless it was stopped already
-function R.loadmain(f)
+-- R.held(f): f() with signals held; those that came are taken after, in order
+function R.held(f)
   if R.holdsig then return f() end
   R.holdsig = true
   R.heldsig = {}
-  local gc = collectgarbage("isrunning")
-  if gc then collectgarbage("stop") end
   local ok, m = pcall(f)
-  if gc then collectgarbage("restart") end
   R.holdsig = nil
   local h = R.heldsig
   R.heldsig = nil
   for _, n in ipairs(h) do __onsignal(n) end
   if not ok then error(m, 0) end
   return m
+end
+-- R.loadmain(f): f() with signals held, for what it loads. The collector waits meanwhile
+-- (as it does while core/vp.c makes a state): what loading a library file makes stays, so a cycle would only walk
+-- it; it runs again after the outermost load, unless it was stopped already
+function R.loadmain(f)
+  if R.loading then return f() end
+  return R.held(function()
+    R.loading = true
+    local gc = collectgarbage("isrunning")
+    if gc then collectgarbage("stop") end
+    local ok, m = pcall(f)
+    if gc then collectgarbage("restart") end
+    R.loading = nil
+    if not ok then error(m, 0) end
+    return m
+  end)
 end
 local rtmods = {}
 function R.need(n)
@@ -236,8 +247,8 @@ local function environ(S, extra)
   local e, i = {}, 0
   -- (not a global variable a function's reference to its own name holds meanwhile, hidden by that local: bx.upref)
   for k, v in pairs(S.vars) do
-    if k:sub(1, 1) == "\0" then v = {} end
-    if v.x and not v.items and v.v ~= nil and not (extra and extra[k] ~= nil) and not (k == "_" and S.bash) then
+    if v.x and not v.items and v.v ~= nil and k:byte() ~= 0 and not (extra and extra[k] ~= nil)
+        and not (k == "_" and S.bash) then
       local t = v.s or (type(v.v) ~= "table" and tostring(v.v))
       if t then
         if S.zsh and (v.uc or v.lc) then t = R.bx.casefold(S, v, t) end
@@ -389,7 +400,8 @@ function R.envstate(S, extra)
   return N
 end
 -- what a shell sets at startup over its environment: IFS and OPTIND (exported still when they came so), PWD when it
--- does not name the directory it is in (cwd)
+-- does not name the directory it is in (cwd). In a directory that was removed there is no name to set: what was
+-- inherited stays as the variable, and N.cwd, which says where the shell is, stays unset
 function R.startvars(N, cwd)
   -- A fresh shell inherits the current ignores. Subshells copy this snapshot even across a process launch.
   N.startign = {}
@@ -411,9 +423,12 @@ function R.startvars(N, cwd)
           local x, y = vp.stat(pw), vp.stat(cwd or ".")
           return x and y and x.ino == y.ino and x.dev == y.dev
         end)()) then
-    N.vars.PWD = {v = cwd or vp.getcwd(), x = true}
+    local _, no
+    pw = cwd
+    if not pw then pw, _, no = vp.getcwd() end
+    if no ~= 2 or not N.vars.PWD then N.vars.PWD = {v = pw, x = true} end -- (2: ENOENT)
   end
-  N.cwd = N.vars.PWD.v
+  N.cwd = pw
 end
 -- bash: an inherited PWD that names the working directory is kept, as it came, the shell's own name for it its
 -- canonical
@@ -513,7 +528,7 @@ function R.status(S, n)
     end
     error({k = "exit", n = n, ee = true}, 0)
   end
-  if S.trapq then R.runtraps(S) end
+  if S.trapq and not S.trapdefer then R.runtraps(S) end
   return n
 end
 function R.cond(S, fn)
@@ -575,6 +590,23 @@ R.need("loops")
 -- R.pipeline, R.bg, R.csub, __strand, __onsignal ...): lib/rt/strands.lua, loaded here
 R.hasbashpath, R.utilenv = hasbashpath, utilenv
 R.need("strands")
+-- A trapped CHLD or WINCH that comes while a utility of ours reads in the shell's strand, or opens a FIFO, is not the end
+-- of its input nor an error: the call goes on, and the trap waits for the end of the command (S.trapdefer); the program
+-- it stands for would not notice it. While a signal that would end the utility is trapped, it runs in a strand of its
+-- own (rt/apart.lua), so this holds back none that is to end it; an untrapped one ends the shell as before
+for _, name in ipairs {"read", "open"} do
+  local call, EINTR = vp[name], 4
+  vp[name] = function(...)
+    local u = R.apart or R.inplace
+    if u and u.sig then R.throw("sig", u.sig) end
+    local got, why, no = call(...)
+    while no == EINTR and not got and R.cur and (R.cur.trapdefer or R.apart) do
+      R.checksig(R.cur)
+      got, why, no = call(...)
+    end
+    return got, why, no
+  end
+end
 
 -- eval / source in any dialect -------------------------------------------------
 R.frontends = {}
@@ -1042,15 +1074,20 @@ function R.shprompttext(S, n)
   if not ok then R.nomem(text) end
   return ok and type(text) == "string" and text or v
 end
+-- (what came before the error may end in half a command: it is not run, as bash)
+local function unread(S, why) R.die(S, "script file read error: " .. tostring(why), 128) end
 function R.stdin(S)
-  -- feed stdin unit by unit without over-reading; program dialects read it whole
+  -- feed stdin unit by unit without over-reading; program dialects read it whole. "Nothing there yet" is no error of
+  -- the script's input: it is made one that waits, as bash does
+  vp.nonblock(0, false)
   local fe = R.frontend(S.dialect)
   local cap = vp.untrusted() and R.MAXSRC
   if fe.program then
     local t, n = {}, 0
     while true do
-      local x = vp.read(0)
-      if not x or x == "" then break end
+      local x, why = vp.read(0)
+      if not x then unread(S, why) end
+      if x == "" then break end
       n = n + #x
       if cap and n > cap then srcbig(S, "stdin") end
       t[#t + 1] = x
@@ -1071,13 +1108,14 @@ function R.stdin(S)
       vp.write(2, R.shprompttext(S, first and 1 or 2) or (first and "$ " or "> "))
     end
     retry = false
-    local l, ok, _, en = vp.readline(0)
+    local l, ok, why, en = vp.readline(0)
     if ok == nil and en == 4 then
       pre = pre .. l
       retry = true
       R.checksig(S)
       goto more
     end
+    if ok == nil and not S.inter then unread(S, why) end
     l = pre .. l
     pre = ""
     if ok then n = n + 1 end
@@ -1139,11 +1177,16 @@ function R.copyinput(S)
     if not ok then R.die(S, "write: " .. tostring(why), 1) end
   end
 end
+-- (nil: it cannot be read, or not all of it)
 function R.readfd(fd)
   local t, n, cap = {}, 0, vp.untrusted() and R.MAXSRC
   while true do
     local d = vp.read(fd)
-    if not d or d == "" then break end
+    if not d then
+      vp.close(fd)
+      return nil
+    end
+    if d == "" then break end
     n = n + #d
     if cap and n > cap then
       vp.close(fd)
@@ -1194,26 +1237,32 @@ function R.blockfile(n, env)
     if no ~= 2 and no ~= 20 then error("DSH_BLOCK_PATH: " .. p .. ": " .. tostring(e), 0) end
   end
 end
+-- (a trapped signal does not cut it short: its trap runs at once, as while the read builtin waits, and may end the shell)
+local function sourcetext(S, fd)
+  local t, n, cap = {}, 0, vp.untrusted() and R.MAXSRC
+  while true do
+    local d, re, no = vp.read(fd)
+    if d == "" then return concat(t) end
+    if d then
+      n = n + #d
+      if cap and n > cap then
+        return nil, "larger than " .. (cap >> 20) .. " MiB, the most an untrusted script's source may be", true
+      end
+      t[#t + 1] = d
+    elseif no == 4 and S then
+      R.checksig(S)
+    else
+      return nil, re or "cannot be read", true
+    end
+  end
+end
 function R.source(S, path)
   local fd, e, no = R.open(S, path, "r")
   if not fd then return nil, e == true and "denied by policy" or e, nil, no end
-  local t, n, cap = {}, 0, vp.untrusted() and R.MAXSRC
-  while true do
-    local d, re = vp.read(fd)
-    if not d and re then
-      vp.close(fd)
-      return nil, re, true
-    end
-    if not d or d == "" then break end
-    n = n + #d
-    if cap and n > cap then
-      vp.close(fd)
-      return nil, "larger than " .. (cap >> 20) .. " MiB, the most an untrusted script's source may be", true
-    end
-    t[#t + 1] = d
-  end
+  local ok, text, why, read = pcall(sourcetext, S, fd)
   vp.close(fd)
-  return concat(t)
+  if not ok then error(text, 0) end
+  return text, why, read
 end
 
 -- commands: the builtin table, the applet tables, the utilities in Lua, which and resolve (R.builtin, R.accepts,
@@ -1234,7 +1283,7 @@ R.need("utilbuiltins")
 -- the version (spec/00-naming.md): dialectsh first, then what it is compatible with. DIALECTSH_VERSION holds it in
 -- every
 -- dialect; BASH_VERSION, BASH_VERSINFO and MAKE_VERSION keep the values scripts test
-R.VERSION="0.1.5"
+R.VERSION="0.1.6"
 local COMPAT = {
   sh = "POSIX sh", ["dsh-sh"] = "POSIX sh", nu = "nu 0.117 compatible subset", bash = "GNU bash 5.3 compatible",
   make = "GNU make 4.4.1 compatible", just = "just 1.59.0 compatible subset", task = "go-task 3.55.0 compatible subset",
@@ -1368,8 +1417,13 @@ function R.onreset(fn)
   if type(fn) ~= "function" then error("R.onreset takes a function", 2) end
   resets[#resets + 1] = fn
 end
+-- What belongs to the strand that ended goes: a signal noted for it (rt/apart.lua) would end the next one, a hangup or
+-- a held signal of its would change how that ends what it started. A utility that a signal ended may have been anywhere
+-- in its work, its modules' own tables too: that state is not used again
 function __reset()
-  R.cur = nil
+  local u = R.apart
+  R.cur, R.apart, R.hungup, R.holdsig, R.heldsig, R.softstrand, R.exitkeep = nil, nil, nil, nil, nil, nil, nil
+  if u and u.sig then return false end
   for i = 1, #resets do resets[i]() end
   if vp.memheld() > 0 then
     collectgarbage()

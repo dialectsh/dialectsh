@@ -38,14 +38,16 @@ local function file(fd,mode)
     if f=="a" then
       local t={}
       while true do
-        local d=vp.read(fd)
-        if not d or d=="" then
+        local d,m,e=vp.read(fd)
+        if not d then return nil,m,e end
+        if d=="" then
           break
         end t[#t+1]=d
       end
       return table.concat(t)
     end
-    local l,ok=vp.readline(fd)
+    local l,ok,m,e=vp.readline(fd)
+    if ok==nil then return nil,m,e end
     if not ok and l=="" then
       return nil
     end

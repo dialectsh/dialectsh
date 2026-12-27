@@ -1,0 +1,5 @@
+['store.bak', 'store.dat', 'store.dir']
+True 8
+[b'a', b'b']
+[b'a', b'b']
+[b'\xc3\xa9.bak', b'\xc3\xa9.dat', b'\xc3\xa9.dir', b'\xff\xfe.bak', b'\xff\xfe.dat', b'\xff\xfe.dir']

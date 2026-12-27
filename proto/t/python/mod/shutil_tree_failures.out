@@ -1,0 +1,41 @@
+plain 1 4
+   ('d/dangling', 'e1/dangling', "[Errno 2] No such file or directory: 'd/dangling'")
+   ('d/fifo', 'e1/fifo', '`d/fifo` is a named pipe')
+   ('d/sub/deep/fifo', 'e1/sub/deep/fifo', '`d/sub/deep/fifo` is a named pipe')
+   ('d/sub/fifo', 'e1/sub/fifo', '`d/sub/fifo` is a named pipe')
+['e1/a', 'e1/link', 'e1/m', 'e1/sub', 'e1/sub/a', 'e1/sub/deep', 'e1/sub/deep/z', 'e1/sub/z', 'e1/z']
+symlinks 1 3
+   ('d/fifo', 'e2/fifo', '`d/fifo` is a named pipe')
+   ('d/sub/deep/fifo', 'e2/sub/deep/fifo', '`d/sub/deep/fifo` is a named pipe')
+   ('d/sub/fifo', 'e2/sub/fifo', '`d/sub/fifo` is a named pipe')
+['e2/a', 'e2/dangling -> nowhere', 'e2/link -> a', 'e2/m', 'e2/sub', 'e2/sub/a', 'e2/sub/deep', 'e2/sub/deep/z', 'e2/sub/z', 'e2/z']
+dangling 1 3
+   ('d/fifo', 'e3/fifo', '`d/fifo` is a named pipe')
+   ('d/sub/deep/fifo', 'e3/sub/deep/fifo', '`d/sub/deep/fifo` is a named pipe')
+   ('d/sub/fifo', 'e3/sub/fifo', '`d/sub/fifo` is a named pipe')
+['e3/a', 'e3/m', 'e3/sub', 'e3/sub/a', 'e3/sub/deep', 'e3/sub/deep/z', 'e3/sub/z', 'e3/z']
+ignored e4
+['e4/a', 'e4/link', 'e4/m', 'e4/sub', 'e4/sub/a', 'e4/sub/deep', 'e4/sub/deep/z', 'e4/sub/z', 'e4/z']
+there already 1 5
+   ('d/dangling', 'e2/dangling', "[Errno 17] File exists: 'nowhere' -> 'e2/dangling'")
+   ('d/fifo', 'e2/fifo', '`d/fifo` is a named pipe')
+   ('d/link', 'e2/link', "[Errno 17] File exists: 'a' -> 'e2/link'")
+   ('d/sub/deep/fifo', 'e2/sub/deep/fifo', '`d/sub/deep/fifo` is a named pipe')
+   ('d/sub/fifo', 'e2/sub/fifo', '`d/sub/fifo` is a named pipe')
+['e2/a', 'e2/dangling -> nowhere', 'e2/link -> a', 'e2/m', 'e2/sub', 'e2/sub/a', 'e2/sub/deep', 'e2/sub/deep/z', 'e2/sub/z', 'e2/z']
+file for a directory 1 1
+   ('d/sub', 'e5/sub', "[Errno 17] File exists: 'e5/sub'")
+['e5/a', 'e5/link', 'e5/m', 'e5/sub', 'e5/z']
+function 1 3
+   ('d/sub/a', 'e6/a', 'refused d/sub/a')
+   ('d/sub/deep/fifo', 'e6/deep/fifo', '`d/sub/deep/fifo` is a named pipe')
+   ('d/sub/fifo', 'e6/fifo', '`d/sub/fifo` is a named pipe')
+['e6/deep', 'e6/deep/z', 'e6/z']
+copystat 1 4
+   ('d/sub', 'e7', "[Errno 1] no metadata: 'e7'")
+   ('d/sub/deep', 'e7/deep', "[Errno 1] no metadata: 'e7/deep'")
+   ('d/sub/deep/fifo', 'e7/deep/fifo', '`d/sub/deep/fifo` is a named pipe')
+   ('d/sub/fifo', 'e7/fifo', '`d/sub/fifo` is a named pipe')
+['e7/a', 'e7/deep', 'e7/deep/z', 'e7/z']
+ValueError not about files
+move 3 True True

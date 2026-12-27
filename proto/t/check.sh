@@ -65,7 +65,7 @@ mkdir -p "$T/env" "$T/res" "$T/kid" || exit 2
 host_locale="${LC_ALL+LC_ALL=$LC_ALL} ${TZ+TZ=$TZ}"
 TMPDIR=$T LC_ALL=C TZ=UTC
 export TMPDIR LC_ALL TZ
-unset DSH_POLICY DSH_LIB DSH_UNTRUSTED DSH_OWNED DSH_STATS DSH_NOCACHE DSH_TESTNOMEM DSH_BLOCK_PATH
+unset DSH_POLICY DSH_LIB DSH_UNTRUSTED DSH_OWNED DSH_STATS DSH_NOCACHE DSH_TESTNOMEM DSH_TESTSLOW DSH_BLOCK_PATH
 # the host-fallback gate (t/fallback.sh, CODE-SHAPE.md "Wiring"): every suite runs with a built-in utility's
 # hand-over to the host's program of its name refused, unless t/fallback.allow lists it; the suite fallback, last,
 # fails on any refusal in the log. Each suite writes a log of its own (created before it starts: a log the gate
@@ -299,12 +299,18 @@ if [ "${2:-}" = --selftest ]; then
 fi
 # checks: the default suites, on the binary $D
 checks() {
+  # BusyBox timeout orphans a watchdog on every call. With no reaping init, use the suite timeout
+  # alone for the large tables. Standalone runs keep their per-case guards.
+  batch=
+  case $(timeout --help 2>&1) in *BusyBox*) batch=--suite-timeout;; esac
   suite cliberrno sh "$P"/t/cliberrno.sh "$D"  # errno left behind by a C library call that did not fail (Bionic)
   suite failalloc sh "$P"/t/failalloc.sh "$D"  # a launch without memory is refused: policy, trust level and limits are never lost
+  suite launch sh "$P"/t/launch.sh "$D"  # how a launch and an exec can end: signals, limits, failed calls (t/launch.c)
+  suite become sh "$P"/t/become.sh "$D" $batch  # a utility that starts commands stays: xargs, find, time with env, nice, nohup, stdbuf
   suite wctab sh "$P"/t/wctab.sh "$D"  # character classes and case outside ASCII: core/wctab.c and the binary
   suite entrymatrix sh "$P"/t/entrymatrix.sh "$D"
   suite utility-options sh "$P"/t/utility-options.sh "$D"
-  suite dsh sh "$P"/t/dsh/run.sh "$D"
+  suite dsh sh "$P"/t/dsh/run.sh "$D" $batch
   suite zsh-scripts sh "$P"/t/zsh/scripts.sh "$D"
   # the experimental python frontend (spec/20-python.md), in both builds; no CPython needed
   suite python sh "$P"/t/python/run.sh "$D"
@@ -314,18 +320,20 @@ checks() {
   suite hookdemand sh "$P"/t/hookdemand.sh "$D"  # signals reach Lua busy loops (the VM poll, core/vp_hook.c)
   suite loopfast sh "$P"/t/loopfast.sh "$D"  # the loop runners and command short cuts keep loop semantics
   suite bashfast sh "$P"/t/bashfast.sh "$D"  # the bash command and arithmetic short cuts keep bash semantics
+  suite scaling sh "$P"/t/scaling.sh "$D"  # parsers and containers whose time once grew with the square of the input
   # bash behind every utility that starts a command is ours, under a policy and untrusted
-  suite policy-wrappers sh "$P"/t/policy-wrappers.sh "$D"
-  suite policy-writers sh "$P"/t/policy-writers.sh "$D"  # every utility against a policy that denies all writes
+  suite policy-wrappers sh "$P"/t/policy-wrappers.sh "$D" $batch
+  suite policy-writers sh "$P"/t/policy-writers.sh "$D" $batch  # every utility against a policy that denies all writes
   suite expandfast sh "$P"/t/expandfast.sh "$D"  # expansions with constant parts made once keep sh and bash semantics
   suite values sh "$P"/t/dsh/values.sh "$D"
   B=$T/${prefix}bash-bin/bash
   mkdir -p "${B%/*}" && ln -s "$D" "$B" || exit 2
   suite bash-loop sh "$P"/t/bash/loop.sh "$B"  # a CHLD-trap and jobs case 24 times: no crash, no lost trap
+  suite bash-hostile sh "$P"/t/bash/hostile.sh "$B"  # keys and operands from data: nothing runs, nothing else is written
   suite bash-trim sh "$P"/t/bash-trim.sh "$B"
   suite bash-wait-trap sh "$P"/t/bash-wait-trap.sh "$B"
   suite crash sh "$P"/t/crash.sh "$D"  # the crash report (core/vp_crash.c); its crash cases need DSH_TESTAPPLETS=1
-  suite membudget sh "$P"/t/membudget.sh "$D"
+  suite membudget sh "$P"/t/membudget.sh "$D" $batch
   suite release sh "$P"/t/release.sh "$D"
   suite defaultpath sh "$P"/t/defaultpath.sh "$D"
   suite drift sh "$P"/t/drift.sh "$D"

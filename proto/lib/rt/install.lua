@@ -3,7 +3,8 @@
 -- symbolic links to this binary in DIR, made only when asked for. An entry that is not already a link to this binary
 -- is never replaced: then nothing at all is changed, and each such entry is named. MIT
 local vp = vp
-local dfs = require("dfs")
+-- (under a policy each link is asked about as a write of its name, as a link the File API or Python makes)
+local dfs = R.dfs()
 local M = {}
 -- the names of the tools dialectsh stands in for, and its own frontend names (which a package makes anyway)
 M.COMPAT = {"sh", "bash", "make", "just", "ninja", "jq", "task", "nu", "zsh"}
@@ -23,6 +24,19 @@ local function target()
   local m = dfs.stat(main, true)
   if me and m and m.ino == me.ino and m.dev == me.dev then return main, me end
   return self, me
+end
+
+-- a link to TO made at tmp and renamed over the link at path; refused or failed, the old one stays and tmp goes
+local function replace(to, tmp, path)
+  local new <close>, e = dfs.hold(tmp, false)
+  if not new then return nil, e end
+  local old <close>, e2 = dfs.hold(path, false)
+  if not old then return nil, e2 end
+  local ok, msg = new:symlink(to)
+  if not ok then return nil, msg end
+  ok, msg = dfs.renameh(new, old)
+  if not ok then new:unlink() end
+  return ok, msg
 end
 
 function M.run(args)
@@ -59,9 +73,7 @@ function M.run(args)
     if what == "made" then ok, msg = dfs.symlink(to, p)
     elseif what == "replaced" then
       -- a new link beside it, renamed over it: the name is never missing
-      local tmp = dir .. "/." .. n .. ".dialectsh-new"
-      ok, msg = dfs.symlink(to, tmp)
-      if ok then ok, msg = dfs.rename(tmp, p) end
+      ok, msg = replace(to, dir .. "/." .. n .. ".dialectsh-new", p)
     else ok = true end
     if ok then vp.write(1, what .. ": " .. p .. " -> " .. to .. "\n")
     else st = 1 say(p .. ": " .. tostring(msg)) end

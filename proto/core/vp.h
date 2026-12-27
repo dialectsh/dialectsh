@@ -22,6 +22,7 @@ int vp_fclose(FILE*); int vp_pclose(FILE*), vp_system(const char*), vp_fflush(FI
 FILE *vp_fdopen(int,const char*); ssize_t vp_read(int,void*,size_t), vp_write(int,const void*,size_t), vp_getdelim(char**,size_t*,int,FILE*), vp_getline(char**,size_t*,FILE*);
 char *vp_strndup(const char*,size_t), *vp_getcwd(char*,size_t); char ***vp_environp(void);
 int vp_open(const char*,int,...), vp_openat(int,const char*,int,...), vp_openask(const char*,int);
+int vp_renamenew(int,const char*,int,const char*);
 int vp_renameat(int,const char*,int,const char*), vp_unlinkat(int,const char*,int);
 int vp_saskreplace(const char*), vp_saskcreate(const char*);
 _Noreturn void vp_exit(int);

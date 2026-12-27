@@ -108,12 +108,13 @@ return function(X, H)
   -- pcall of its own; one that fails, or may raise in R.status (a nonzero status, a trap or signal pending, !), takes
   -- the same steps under a pcall.
   local invoke = R.invoke
-  local function simpledone(S, st, neg)
+  local function simpledone(S, st, neg, sig)
     S.st = st
     if neg then
       S.pipestatus = {st}
       S.st = st == 0 and 1 or 0
     end
+    if sig ~= 0 then __onsignal(sig) end
     R.checksig(S)
     return R.status(S, st)
   end
@@ -126,7 +127,13 @@ return function(X, H)
     S.csubst = nil
     local ok, st = invoke(S, argv, kind, impl)
     if ok then st = st or 0 end
-    if ok and st == 0 and not neg and not S.trapq and not S.pendjump and vp.pending() == 0 then
+    -- (vp.pending takes the signal it tells of: simpledone acts on it)
+    local sig, quick = 0, false
+    if ok and st == 0 and not neg and not S.trapq and not S.pendjump then
+      sig = vp.pending()
+      quick = sig == 0
+    end
+    if quick then
       -- R.status(S, 0) for bash, then what after and done do for a command that succeeded
       S.st = 0
       S.nost = nil
@@ -142,7 +149,7 @@ return function(X, H)
       return 0
     end
     local e
-    if ok then ok, e = pcall(simpledone, S, st, neg) else e = st end
+    if ok then ok, e = pcall(simpledone, S, st, neg, sig) else e = st end
     ok, e = after(S, ok, e, my, last)
     return done(S, argv, nil, L, nil, ok, e)
   end
@@ -181,7 +188,9 @@ return function(X, H)
     local name = argv[1]
     if name and not rd and not assigns and not S.rdl and not X.tracef and not S.darr and not S.bgnull and plain(S) then
       local impl, kind, fn = inshell(S, name)
-      if impl then return fast(S, argv, line, neg, fn, kind, impl) end
+      if impl then
+        return fast(S, argv, line, neg, fn, kind, impl)
+      end
     end
     local L = S.clev or 0
     S.clev = L + 1

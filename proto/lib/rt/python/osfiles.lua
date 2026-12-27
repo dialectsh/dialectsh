@@ -4,18 +4,24 @@ local dfs = R.dfs()
 local function install(P,G,H)
   local define,check,N = H.define,H.check,P.none
   local pathkey = {path=1}
+  local resize = R.need("python/disk").resize
+  define("ftruncate",2,2,function(a)
+    local fd = H.descriptor(a[1],true)
+    resize(P,fd,P.index(a[2]))
+    return N
+  end)
   define("truncate",2,2,function(a)
+    if P.ints.isint(P.payload(a[1])) then return P.call(G.ftruncate,{a[1],a[2]},{}) end
     local path,_,obj = H.path(a[1])
     local n = P.index(a[2])
     if n < 0 then check(obj,nil,nil,vp.strerror(22),22) end
     local h <close> = check(obj,nil,dfs.hold(path,true,true))
-    local stream = R.need("python/mod/io").open(P,{path,"wb"},{},function()
-      return check(obj,nil,h:open("wn")),path
-    end)
-    local s = stream.stream
-    local guard <close> = setmetatable({},{__close=s.close})
-    s.truncate(n)
-    return P.none
+    local fd,msg,num = h:open("wn")
+    -- (a FIFO that nobody reads, a socket: truncate(2) looks at the kind of the file only)
+    if num == 6 then msg,num = vp.strerror(22),22 end
+    local guard <close> = setmetatable({fd=check(obj,nil,fd,msg,num)},{__close=function(x) vp.close(x.fd) end})
+    check(obj,nil,R.need("python/restart")(P).call(vp.ftruncate,guard.fd,n))
+    return N
   end,{path=1,length=2})
   local function held(path,obj)
     return check(obj,nil,dfs.hold(path,false,true))

@@ -65,8 +65,8 @@ function M.install(P)
     cache[name] = obj
     return obj
   end
-  function P.setup_modules(globals)
-    module("__main__", globals)
+  function P.setup_modules(globals, file)
+    module("__main__", globals).origin = file
     module("builtins", P.default_builtins())
   end
   ns.__dict__ = P.call(B.property, {P.native(function(args)

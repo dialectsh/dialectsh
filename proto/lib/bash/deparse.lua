@@ -10,10 +10,14 @@ local concat, rep, gsub, sub, match = table.concat, string.rep, string.gsub, str
 
 -- Keep the original arithmetic expressions for function listings and DEBUG traps.
 function D.forparts(text)
-  local parts, start, depth, quote = {}, 1, 0
+  local parts, start, depth, quote, passed = {}, 1, 0
   for i = 1, #text do
     local c = sub(text, i, i)
-    if quote then
+    if passed then
+      passed = false -- (what a backslash quotes)
+    elseif c == "\\" and quote ~= "'" then
+      passed = true
+    elseif quote then
       if c == quote then quote = nil end
     elseif c == '"' or c == "'" then
       quote = c

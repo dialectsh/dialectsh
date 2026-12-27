@@ -106,6 +106,9 @@ static inline int tbs_unlink(const char *p) {
 }
 #define rename tbs_rename
 #define renameat vp_renameat
+// the same when nothing is at the new name, else EEXIST
+int vp_renamenew(int, const char*, int, const char*);
+#define renameat_new vp_renamenew
 #define unlink tbs_unlink
 #define unlinkat vp_unlinkat
 int vp_mkdirat(int, const char*, mode_t), vp_symlinkat(const char*, int, const char*);
@@ -129,6 +132,8 @@ int vp_mkfifoat(int, const char*, mode_t);
 #define mkfifoat vp_mkfifoat
 // temporary files through vp_open, so a policy sees them; a name a utility removes or replaces is asked about first (vp_askreplace)
 int vp_mkstemp(char*), vp_askreplace(const char*), vp_askreplaceat(int, const char*);
+// fn(0) runs when the utility ends, by a write to a closed pipe too (core/tb_glue.c)
+void vp_atend(void (*fn)(int));
 int vp_askcreate(const char*), vp_askchange(const char*), vp_askrenewat(int, const char*, int);
 // errno of a failed read of input by this utility so far (0: none), see vp_read
 int vp_rderror(void);

@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: MIT
 local sub, match = string.sub, string.match
+local marks = require("marks")
 -- an assignment word? returns {n=,idx=,append=,v=pieces} built from the word's pieces (parse.lua). raw: the word as
 -- written; parameter(text, i): the parameter's name that starts there
 return function(w, raw, zsh, parameter)
@@ -52,7 +53,17 @@ return function(w, raw, zsh, parameter)
       k = k + 1
       local p = w[k]
       if not p then return nil end
-      if p.t == "lit" and not p.q then cur = p.s else idx[#idx + 1] = p cur = nil end
+      if p.t == "lit" and not p.q then
+        cur = p.s
+      else
+        -- (a literal piece that is quoted neither with ' nor with a backslash was in double quotes, lib/bash/marks.lua)
+        if p.t == "lit" and not (p.sq or p.ansi or p.esc) then
+          p = marks.part(p, 1, #p.s)
+          p.dqt = true
+        end
+        idx[#idx + 1] = p
+        cur = nil
+      end
     end
     if #idx == 0 then idx[1] = {t = "lit", s = "", q = true} end
     a.idx = idx

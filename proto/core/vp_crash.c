@@ -27,6 +27,9 @@ static _Thread_local struct {
 static _Atomic char crash_disp[65];
 static void (*_Atomic crash_trap)(int, siginfo_t *, void *);
 static struct sigaction crash_old[65]; // what each signal had before vp_crashinit: written there, once
+int vp_crashtrapped(int s) {
+  return atomic_load(&crash_disp[s]) == 'h';
+}
 int vp_crashsig(int s) {
   for (unsigned i = 0; i < sizeof crash_sigs / sizeof *crash_sigs; i++)
     if (crash_sigs[i] == s)

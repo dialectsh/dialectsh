@@ -28,7 +28,7 @@ local function native(a)
   end
   return args
 end
-return {run=function(S,a)
+return {wraps=true,run=function(S,a)
   if a[2]=="--version" then vp.write(1,"ps (dialectsh) "..R.VERSION.."\n") return 0 end
   if #R.hooks==0 and ps.parse(a) then return ps.pscmd(S,a) end
   for i=2,#a do

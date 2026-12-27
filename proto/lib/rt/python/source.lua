@@ -6,10 +6,15 @@ local function join(dir, leaf)
   return (dir == "/" and "" or dir) .. "/" .. leaf
 end
 
+-- (in a working directory that was deleted there is no absolute name: the path stays as it is)
 local function absolute(path)
-  if path:sub(1,1) ~= "/" then path = join(vp.getcwd(), path) end
-  return path
+  local cwd = path:sub(1,1) ~= "/" and vp.getcwd()
+  return cwd and join(cwd, path) or path
 end
+
+-- What CPython calls the program's own file (__file__, its code, tracebacks and warnings): the working directory at
+-- the start and the path as typed. "./", ".." and symbolic links stay in it; os.path.realpath() is for the script.
+M.program_file = absolute
 
 local function regular(path)
   local st = vp.stat(path)

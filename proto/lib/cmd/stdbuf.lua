@@ -3,7 +3,7 @@ local R=...
 local H=vp.libload(DSH_LIB.."/cmd/_misc.lua",_ENV)(R)
 local keys={i="_STDBUF_I",o="_STDBUF_O",e="_STDBUF_E"}
 local function bad(msg) H.fail("stdbuf: "..msg,125) end
-return {run=function(S,a)
+return {wraps=true,run=function(S,a)
   if a[2]=="--version" then vp.write(1,"stdbuf (dialectsh) "..R.VERSION.."\n") return 0 end
   local i,env=2,{}
   while a[i] and a[i]:match("^%-.") do
@@ -49,6 +49,8 @@ return {run=function(S,a)
     end
   end
   local argv=R.subargv(a,i)
+  -- (a process that is this stdbuf becomes the command, as the system's stdbuf execs it)
+  if R.isown(a) then S.execreal=true end
   -- (a path that cannot run, in coreutils' words and statuses)
   if argv[1]:find("/",1,true) then
     local st=vp.stat(argv[1])

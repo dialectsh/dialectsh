@@ -360,6 +360,9 @@ int hexstr(const uschar **pp, int max)	/* find and eval hex string at pp, return
 			n = 16 * n + *p - 'a' + 10;
 		else if (*p >= 'A' && *p <= 'F')
 			n = 16 * n + *p - 'A' + 10;
+		/* dialectsh: saturate past U+10FFFF, as lex.c string() does (8 hex digits overflowed int) */
+		if (n > 0x10FFFF)
+			n = 0x110000;
 	}
 	*pp = p;
 	return n;
@@ -450,6 +453,26 @@ static int namedclass(const uschar *p)
 	return 0;
 }
 
+/* dialectsh: a range is kept as all its characters, 4 bytes each: how many the classes of one expression may hold */
+#define	MAXCLASSCHARS	(32 * 0x110000)
+static int	classchars = 0;
+
+/*
+ * dialectsh: wide classes of one expression with the same text, as {1,64} makes them, are one set. Before every set is
+ * the number of its users.
+ */
+#define	WIDECLASS	1000
+#define	NWIDE	8
+static const char	*widetext[NWIDE];
+static int	*wideset[NWIDE];
+static int	nwide = 0;
+
+static void cclfree(int *set)
+{
+	if (set != NULL && --set[-1] == 0)
+		free(set - 1);
+}
+
 int *cclenter(const char *argp)	/* add a character class */
 {
 	int i, c, c2;
@@ -461,6 +484,11 @@ int *cclenter(const char *argp)	/* add a character class */
 
 	if (buf == NULL && (buf = (int *) calloc(bufsz, sizeof(int))) == NULL)
 		FATAL("out of space for character class [%.10s...] 1", p);
+	for (i = 0; i < nwide; i++)
+		if (strcmp(widetext[i], argp) == 0) {
+			wideset[i][-1]++;
+			return wideset[i];
+		}
 	bp = buf;
 	for (i = 0; *p != 0; ) {
 		n = u8_rune(&c, (const char *) p);
@@ -480,11 +508,15 @@ int *cclenter(const char *argp)	/* add a character class */
 				p += n;
 				if (c2 == '\\')
 					c2 = quoted(&p); /* BUG: sets p, has to be u8 size */
+				if (c2 > 0x10FFFF)	/* dialectsh: no character is past it; a \u7fffffff here took 8 GB */
+					c2 = 0x10FFFF;
 				if (c > c2) {	/* empty; ignore */
 					bp--;
 					i--;
 					continue;
 				}
+				if (c2 - c > MAXCLASSCHARS - classchars - i)
+					FATAL("regular expression too big: character class [%.30s...]", argp);
 				while (c < c2) {
 					if (i+1 >= bufsz) {
 						bufsz *= 2;
@@ -510,11 +542,19 @@ int *cclenter(const char *argp)	/* add a character class */
 		i++;
 	}
 	*bp = 0;
+	classchars += i;
 	/* DPRINTF("cclenter: in = |%s|, out = |%s|\n", op, buf); BUG: can't print array of int */
 	/* xfree(op);  BUG: what are we freeing here? */
-	retp = (int *) calloc(bp-buf+1, sizeof(int));
+	retp = (int *) calloc(bp-buf+2, sizeof(int));
+	if (retp == NULL)
+		FATAL("out of space for character class [%.10s...] 3", argp);
+	*retp++ = 1;
 	for (i = 0; i < bp-buf+1; i++)
 		retp[i] = buf[i];
+	if (i > WIDECLASS && nwide < NWIDE) {
+		widetext[nwide] = argp;	/* (the lexer's copy, which nothing frees) */
+		wideset[nwide++] = retp;
+	}
 	return retp;
 }
 
@@ -1017,6 +1057,7 @@ Node *reparse(const char *p)	/* parses regular expression pointed to by p */
 
 	DPRINTF("reparse <%s>\n", p);
 	lastre = prestr = (const uschar *) p;	/* prestr points to string to be parsed */
+	classchars = nwide = 0;
 	rtok = relex();
 	/* GNU compatibility: an empty regexp matches anything */
 	if (rtok == '\0') {
@@ -1547,7 +1588,7 @@ void freefa(fa *f)	/* free a finite automaton */
 	for (i = 0; i <= f->accept; i++) {
 		xfree(f->re[i].lfollow);
 		if (f->re[i].ltype == CCL || f->re[i].ltype == NCCL)
-			xfree(f->re[i].lval.np);
+			cclfree((int *) f->re[i].lval.rp);
 	}
 	xfree(f->restr);
 	xfree(f->out);

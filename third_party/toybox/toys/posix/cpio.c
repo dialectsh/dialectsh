@@ -54,10 +54,27 @@ GLOBALS(
   char *F;
   struct arg_list *H;
   struct arg_list *R;
-  struct link_group *groups;
   struct dirlater *dirs;
   char *temp;
+
+  // dialectsh: the groups of hard links while reading, by device and inode and
+  // in the order they came; those with an open file. While writing, the numbers
+  // given to files with several names, and which are taken
+  struct link_table {
+    struct link_node **bucket;
+    unsigned long count, size;
+  } links, numbers, taken;
+  struct link_group *first, *last, *held[16];
+  unsigned turn, number, inode;
+  unsigned long long seed;
 )
+
+// dialectsh: an entry of a table, in the struct it is about: its key, a device
+// and a number
+struct link_node {
+  struct link_node *next;
+  unsigned long long dev, ino;
+};
 
 // Read strings, tail padded to 4 byte alignment. Argument "align" is amount
 // by which start of string isn't aligned (usually 0, but header is 110 bytes
@@ -97,16 +114,90 @@ struct replacement {
   char *temp, *name;
 };
 
-// Keep a writable descriptor until the payload arrives, even for mode 0444.
-// The archive can omit other names, so release it as soon as the data is in.
+// dialectsh: where the entry for a key is, or would go: an archive chooses its
+// keys, the seed keeps it from choosing them for one bucket
+static struct link_node **link_find(struct link_table *table,
+  unsigned long long dev, unsigned long long ino)
+{
+  struct link_node **p;
+  unsigned long long hash = (dev^TT.seed)*0x9E3779B97F4A7C15ULL;
+
+  hash = (hash^(hash>>32)^ino)*0x9E3779B97F4A7C15ULL;
+  p = table->bucket+((hash^(hash>>32))&(table->size-1));
+  while (*p && ((*p)->dev != dev || (*p)->ino != ino)) p = &(*p)->next;
+
+  return p;
+}
+
+static void *link_get(struct link_table *table, unsigned long long dev,
+  unsigned long long ino)
+{
+  return table->size ? *link_find(table, dev, ino) : 0;
+}
+
+static void link_add(struct link_table *table, struct link_node *node)
+{
+  struct link_node **p, **old = table->bucket;
+  unsigned long i, size = table->size;
+
+  if (!TT.seed) xgetrandom(&TT.seed, sizeof(TT.seed));
+  if (table->count++ >= size) {
+    table->size = size ? size*2 : 64;
+    table->bucket = xzalloc(table->size*sizeof(*old));
+    for (i = 0; i<size; i++) while (old[i]) {
+      struct link_node *n = llist_pop(old+i);
+
+      p = link_find(table, n->dev, n->ino);
+      n->next = 0;
+      *p = n;
+    }
+    free(old);
+  }
+  node->next = 0;
+  *link_find(table, node->dev, node->ino) = node;
+}
+
+// dialectsh: the names of one file. Until its data comes, which may be with the
+// last name or with one that is not wanted, the file has to be written to, so
+// it is kept open; not more than a few of them, as empty files never get any
+// and the archive may leave out other names
 struct link_group {
-  struct link_group *next;
-  unsigned maj, min, ino, left;
-  int fd;
-  char *name;
+  struct link_node node;
+  struct link_group *before, *after;
+  unsigned left, slot;
+  int fd, done;
+  struct string_list *names;
   struct dev_ino file;
   struct replacement *pending;
 };
+
+static int group_close(struct link_group *g)
+{
+  int fd = g->fd;
+
+  if (fd<0) return 0;
+  TT.held[g->slot] = 0;
+  g->fd = -1;
+
+  return close(fd);
+}
+
+static void group_hold(struct link_group *g, int fd)
+{
+  g->slot = TT.turn++%ARRAY_LEN(TT.held);
+  if (TT.held[g->slot]) group_close(TT.held[g->slot]);
+  TT.held[g->slot] = g;
+  g->fd = fd;
+}
+
+static void group_name(struct link_group *g, char *name)
+{
+  struct string_list *sl = xmalloc(sizeof(*sl)+strlen(name)+1);
+
+  strcpy(sl->str, name);
+  sl->next = g->names;
+  g->names = sl;
+}
 
 // A zero-size member can be a placeholder. Publish staged names only
 // after reading the payload, the last link or a complete archive trailer.
@@ -121,10 +212,11 @@ static void finish_links(struct link_group *g, int commit)
       error_msg("staged link changed for '%s'", r->name);
     else if (!commit || (!lstat(r->name, &st) && same_dev_ino(&st, &g->file))) {
       if (unlink(r->temp)) perror_msg_raw(r->temp);
+      if (commit) group_name(g, r->name);
     } else if (rename(r->temp, r->name)) {
       perror_msg_raw(r->name);
-      unlink(r->temp);
-    }
+      if (unlink(r->temp)) perror_msg_raw(r->temp);
+    } else group_name(g, r->name);
     free(r->temp);
     free(r->name);
     free(r);
@@ -139,35 +231,172 @@ static void cpio_cleanup(int sig)
   struct link_group *g;
 
   if (TT.temp) unlink(TT.temp);
-  for (g = TT.groups; g; g = g->next) finish_links(g, 0);
+  for (g = TT.first; g; g = g->after) finish_links(g, 0);
   dirlater_set(&TT.dirs);
 }
 
-static void drop_group(struct link_group **p)
+// dialectsh: a new name beside NAME, for what is to replace it
+static char *temp_name(char *name)
 {
-  struct link_group *g = llist_pop(p);
+  unsigned long long id;
 
+  xgetrandom(&id, sizeof(id));
+
+  return xmprintf("%.*s.cpio-%llx", (int)(getbasename(name)-name), name, id);
+}
+
+// dialectsh: a name of a group by its directory's own path: the way to it can
+// lead through a link that the archive replaces before the data comes
+static char *group_path(char *name)
+{
+  char *base = getbasename(name), *dir, *path;
+
+  if (base==name) return xstrdup(name);
+  dir = xstrndup(name, base-name);
+  if ((path = xabspath(dir, ABS_PATH))) {
+    free(dir);
+    dir = path;
+  }
+  path = xmprintf("%s%s%s", dir, "/"+!!strend(dir, "/"), base);
+  free(dir);
+
+  return path;
+}
+
+static struct link_group *new_group(unsigned long long dev, unsigned ino,
+  unsigned nlink, int fd)
+{
+  struct link_group *g = xzalloc(sizeof(*g));
+  struct stat st;
+
+  if (fstat(fd, &st)) perror_exit("stat");
+  g->node.dev = dev;
+  g->node.ino = ino;
+  g->left = nlink;
+  g->file.dev = st.st_dev;
+  g->file.ino = st.st_ino;
+  link_add(&TT.links, &g->node);
+  if ((g->before = TT.last)) TT.last->after = g;
+  else TT.first = g;
+  TT.last = g;
+  group_hold(g, fd);
+
+  return g;
+}
+
+static void drop_group(struct link_group *g)
+{
   finish_links(g, 1);
-  if (g->fd>=0) close(g->fd);
-  free(g->name);
+  group_close(g);
+  *link_find(&TT.links, g->node.dev, g->node.ino) = g->node.next;
+  TT.links.count--;
+  if (g->before) g->before->after = g->after;
+  else TT.first = g->after;
+  if (g->after) g->after->before = g->before;
+  else TT.last = g->before;
+  llist_traverse(g->names, free);
   free(g);
 }
 
-// Pin the first name again for a later link, checking that it still names
-// the inode we extracted. No read permission on the file is needed.
-static int group_fd(struct link_group *g)
+// Pin the file again by any of its names for a later link, checking that it
+// still is the one we extracted. No read permission on the file is needed.
+static int group_pin(struct link_group *g)
 {
+  struct replacement *r = g->pending;
   struct stat st;
   int fd;
 
-  if (g->fd>=0) return g->fd;
-  fd = open(g->name, O_PATH|O_NOFOLLOW);
-  if (fd>=0 && (fstat(fd, &st) || !same_dev_ino(&st, &g->file))) {
-    close(fd);
-    errno = ESTALE;
-    return -1;
+  errno = ENOENT;
+  while (g->names || r) {
+    // (with -u the names that are there so far are temporary ones)
+    char *name = g->names ? g->names->str : r->temp;
+
+    fd = open(name, O_PATH|O_NOFOLLOW|O_CLOEXEC);
+    if (fd>=0) {
+      if (!fstat(fd, &st) && same_dev_ino(&st, &g->file)) return fd;
+      close(fd);
+      errno = ESTALE;
+    }
+    // (not tried again: every later link would go through all that are lost)
+    if (g->names) {
+      fd = errno;
+      free(llist_pop(&g->names));
+      errno = fd;
+    } else r = r->next;
   }
+
+  return -1;
+}
+
+// One more name for the file
+static int group_link(struct link_group *g, char *name)
+{
+  char path[64];
+  int fd = g->fd<0 ? group_pin(g) : g->fd, rc, err;
+
+  if (fd<0) return -1;
+  sprintf(path, "/proc/thread-self/fd/%d", fd);
+  rc = linkat(AT_FDCWD, path, AT_FDCWD, name, AT_SYMLINK_FOLLOW);
+  err = errno;
+  if (fd != g->fd) close(fd);
+  errno = err;
+
+  return rc;
+}
+
+// The file is to be written now. When it was closed in between, its mode may
+// not let us: then it does for as long as the opening takes
+static int group_write(struct link_group *g)
+{
+  char path[64];
+  struct stat st;
+  int pin, fd, err;
+
+  if (g->fd>=0) return g->fd;
+  if ((pin = group_pin(g))<0) return -1;
+  sprintf(path, "/proc/thread-self/fd/%d", pin);
+  fd = open(path, O_WRONLY|O_CLOEXEC);
+  if (fd<0 && errno==EACCES && !fstat(pin, &st)
+      && !chmod(path, (st.st_mode&07777)|0200))
+  {
+    fd = open(path, O_WRONLY|O_CLOEXEC);
+    err = errno;
+    if (chmod(path, st.st_mode&07777))
+      perror_msg("%s: Cannot change mode back", g->names ? g->names->str : path);
+    errno = err;
+  }
+  err = errno;
+  close(pin);
+  errno = err;
+  if (fd>=0) group_hold(g, fd);
+
   return fd;
+}
+
+// dialectsh: the inode number to store for a file with several names. The
+// format has room for 32 bits: files whose numbers differ above them would be
+// taken for one file, and one's data for the other's
+static unsigned link_number(struct stat *st)
+{
+  struct link_number {
+    struct link_node node;
+    unsigned number;
+  } *n = link_get(&TT.numbers, st->st_dev, st->st_ino);
+  struct link_node *t;
+
+  if (n) return n->number;
+  n = xzalloc(sizeof(*n));
+  n->node.dev = st->st_dev;
+  n->node.ino = st->st_ino;
+  n->number = FLAG(renumber_inodes) ? ++TT.inode : st->st_ino;
+  while (link_get(&TT.taken, st->st_dev, n->number)) n->number = --TT.number;
+  link_add(&TT.numbers, &n->node);
+  t = xzalloc(sizeof(*t));
+  t->dev = st->st_dev;
+  t->ino = n->number;
+  link_add(&TT.taken, t);
+
+  return n->number;
 }
 
 void cpio_main(void)
@@ -233,10 +462,10 @@ void cpio_main(void)
   }
 
   // read cpio archive
-  if (FLAG(i)) sigatexit(cpio_cleanup);
+  if (FLAG(i)) vp_atend(cpio_cleanup);
 
   if (FLAG(i) || FLAG(t)) for (;; empty = 0) {
-    char *name, *data;
+    char *name, *data, *shown = 0;
     unsigned mode, uid, gid, timestamp, nlink;
     int test = FLAG(t), selected = 1, err = 0, size = 0, len, replace = 0;
 
@@ -265,7 +494,7 @@ void cpio_main(void)
     tofree = name = strpad(afd, x8u(toybuf+94), 110);
     trailer = !strcmp("TRAILER!!!", name);
     if (trailer) {
-      while (TT.groups) drop_group(&TT.groups);
+      while (TT.first) drop_group(TT.first);
       continue;
     }
 
@@ -302,6 +531,10 @@ void cpio_main(void)
       }
     }
 
+    // dialectsh: with a slash at the end a link there would be followed
+    if (FLAG(t) || FLAG(v)) shown = xstrdup(name);
+    for (len = strlen(name); len>1 && name[len-1]=='/';) name[--len] = 0;
+
     size = x8u(toybuf+54);
     mode = x8u(toybuf+14);
     nlink = S_ISREG(mode) ? x8u(toybuf+38) : 1;
@@ -311,25 +544,40 @@ void cpio_main(void)
 
     // (This output is unaffected by --quiet.)
     if (!selected) test = 1;
-    else if (FLAG(t) || FLAG(v)) puts(name);
+    else if (shown) puts(shown);
+    free(shown);
 
     if (!test && nlink>1 && vp_restricted()) {
       error_msg("refused hard link '%s' (policy or untrusted)", name);
       test++;
     }
 
-    // dialectsh: what is there is removed, so a policy is asked about writing
-    // that name first (core/vp.c); denied, the entry is skipped
-    if (FLAG(u) && !test) {
+    // dialectsh: without -u only what is older is replaced, as with GNU cpio,
+    // and a directory stays for a directory. What is there is removed, so a
+    // policy is asked about writing that name first (core/vp.c); denied, the
+    // entry is skipped
+    if (!test) {
       struct stat st;
 
-      if (!lstat(name, &st)) {
-        if (vp_askreplace(name)) {
+      if (!lstat(name, &st)
+          && (FLAG(u) || !S_ISDIR(mode) || !S_ISDIR(st.st_mode))) {
+        if (!FLAG(u) && st.st_mtime >= timestamp) {
+          fprintf(stderr,
+            "cpio: '%s' not created: newer or same age version exists\n", name);
+          test++;
+        } else if (vp_askreplace(name)) {
           perror_msg("%s", name);
           test++;
-        } else if (S_ISDIR(st.st_mode)) rmdir(name);
-        else if (S_ISREG(mode)) replace = 1;
-        else unlink(name);
+        // (a directory that is not empty stays, and then the new entry cannot
+        // be made, which is told)
+        } else if (S_ISDIR(st.st_mode)) {
+          if (S_ISDIR(mode) || S_ISREG(mode)) rmdir(name);
+          else replace = 2;
+        } else if (!S_ISDIR(mode)) replace = 1;
+        else if (unlink(name)) {
+          perror_msg("%s: Cannot unlink", name);
+          test++;
+        }
       }
     }
     // dialectsh: a new directory or link is not opened: asked about here
@@ -379,7 +627,7 @@ void cpio_main(void)
       // that was there, as cpio -d makes it for a file listed before it, and
       // when its owner could not be set, but no set-id bits then. A link that
       // leads to a directory stays as it is, and so does that directory)
-      if (made && dirlater_add(&TT.dirs, AT_FDCWD, name,
+      if (made && dirlater_add(&TT.dirs, AT_FDCWD, name, AT_FDCWD, name,
             mode&(eno ? 01777 : 07777)&~toys.old_umask, &when)
           && (stat(name, &st) || !S_ISDIR(st.st_mode))) eno = EEXIST;
       if (eno) {
@@ -388,63 +636,46 @@ void cpio_main(void)
       }
       test = 1;
     } else if (S_ISREG(mode)) {
-      struct link_group **p = &TT.groups, *g = 0;
-      unsigned maj = 0, min = 0, ino = 0;
+      struct link_group *g = 0;
+      unsigned long long dev = 0;
+      unsigned ino = 0;
       int fd = -1, payload = size!=0;
       unsigned remaining = size;
-      char *temp = 0, *dest = name;
+      char *temp = 0, *dest = name, *path = 0;
 
       // An unselected name can carry data for an earlier selected link.
       if (!FLAG(t) && nlink>1) {
-        maj = x8u(toybuf+62);
-        min = x8u(toybuf+70);
+        dev = ((unsigned long long)x8u(toybuf+62)<<32)|x8u(toybuf+70);
         ino = x8u(toybuf+6);
-
-        while ((g = *p) && (g->maj!=maj || g->min!=min || g->ino!=ino))
-          p = &g->next;
+        g = link_get(&TT.links, dev, ino);
       }
-      // With -u, acquire the new file or link before replacing an entry.
-      if (!test && (replace || (FLAG(u) && nlink>1))) {
-        unsigned long long id;
-
-        xgetrandom(&id, sizeof(id));
-        dest = TT.temp = temp = xmprintf("%.*s.cpio-%llx", (int)(getbasename(name)-name), name, id);
-      }
+      // Acquire the new file or link before replacing an entry.
+      if (!test && nlink>1) path = group_path(name);
+      if (!test && (replace || (FLAG(u) && nlink>1)))
+        dest = TT.temp = temp = temp_name(path ? : name);
       if (g) {
-        char path[64];
-
-        fd = test ? g->fd : group_fd(g);
-        sprintf(path, "/proc/thread-self/fd/%d", fd);
-        if (!test && (fd<0 || linkat(AT_FDCWD, path, AT_FDCWD, dest, AT_SYMLINK_FOLLOW))) {
+        if (!test && group_link(g, dest)) {
           perror_msg("link %s", name);
           test++;
+        }
+        if (payload && !g->done && (fd = group_write(g))<0) {
+          perror_msg("write '%s' for another of its names", name);
+          err = 2;
         }
       } else if (!test) {
         fd = open(dest, O_CREAT|O_WRONLY|O_EXCL|O_NOFOLLOW, mode);
         if (fd<0) {
           perror_msg("create %s", name);
           test++;
-        } else if (nlink>1) {
-          struct stat st;
-
-          if (fstat(fd, &st)) perror_exit("stat %s", name);
-          *p = g = xzalloc(sizeof(*g));
-          g->maj = maj;
-          g->min = min;
-          g->ino = ino;
-          g->left = nlink;
-          g->fd = fd;
-          g->name = xstrdup(name);
-          g->file.dev = st.st_dev;
-          g->file.ino = st.st_ino;
-        }
+        } else if (nlink>1) g = new_group(dev, ino, nlink, fd);
       }
 
+      if (!test && g && !temp) group_name(g, path);
       if (!test && g && temp) {
         struct replacement *r = xmalloc(sizeof(*r));
 
         r->temp = temp;
-        r->name = xstrdup(name);
+        r->name = xstrdup(path);
         r->next = g->pending;
         g->pending = r;
         TT.temp = temp = 0;
@@ -460,39 +691,72 @@ void cpio_main(void)
           toys.exitval = 2;
           error_exit("incomplete archive");
         }
-        if (fd>=0 && (!g || g->fd>=0)) xwrite(fd, toybuf, n);
+        if (fd>=0) xwrite(fd, toybuf, n);
         remaining -= n;
       }
 
-      if (!test) {
-        // set owner, restore dropped suid bit
-        if (reown && (!g || g->fd>=0)) err = fchown(fd, uid, gid) && fchmod(fd, mode);
-        // (dialectsh: a failed close is a failed write: the old file stays)
-        if (!g && fd>=0) {
-          if (close(fd)) err = 1;
-          fd = -1;
-        }
-        if (temp && (err || (err = rename(temp, name)))) unlink(temp);
-        if (g && dest!=name) {
+      // set owner, restore dropped suid bit (dialectsh: a file whose owner
+      // cannot be set is told and kept, without that bit: it would run as
+      // somebody else than the archive says. GNU cpio leaves the bit there)
+      if (fd>=0 && reown) {
+        int owned = !fchown(fd, uid, gid);
+
+        if (!owned) perror_msg("%s: Cannot change ownership", name);
+        if ((mode&06000)
+            && fchmod(fd, mode&(owned ? 07777 : 01777)&~toys.old_umask))
+          perror_msg("%s: Cannot change mode", name);
+      }
+      if (g) {
+        // (the time of a file whose data came with a name that is not wanted)
+        if (test && payload && fd>=0) {
           struct timespec times[2] = {{timestamp, 0}, {timestamp, 0}};
 
-          if (!err) err = utimensat(AT_FDCWD, dest, times, AT_SYMLINK_NOFOLLOW);
+          if (futimens(fd, times)) perror_msg("%s: Cannot set time", name);
+        }
+        if (!test && dest != name) {
+          struct timespec times[2] = {{timestamp, 0}, {timestamp, 0}};
+
+          if (!err && utimensat(AT_FDCWD, dest, times, AT_SYMLINK_NOFOLLOW))
+            err = 1;
           test = 1;
         }
+        if (payload && !g->done) {
+          if (group_close(g)) err = 1;
+          g->done = 1;
+        }
+        if (g->done || err) finish_links(g, !err);
+        if (!--g->left) drop_group(g);
+      } else if (fd>=0) {
+        // (dialectsh: a failed close is a failed write: the old file stays)
+        if (close(fd)) err = 1;
+        if (temp && (err || (err = rename(temp, name))) && unlink(temp))
+          perror_msg_raw(temp);
       }
       TT.temp = 0;
       free(temp);
-      if (fd>=0 && (!g || g->fd<0 || payload) && close(fd)) err = 1;
-      if (g) {
-        if (err || payload || g->fd<0) finish_links(g, !err);
-        if (payload) g->fd = -1;
-        if (!--g->left) drop_group(p);
-      }
+      free(path);
     } else {
       data = S_ISLNK(mode) ? strpad(afd, size, 0) : 0;
       if (!test) {
-        err = data ? symlink(data, name)
-          : mknod(name, mode, dev_makedev(x8u(toybuf+78), x8u(toybuf+86)));
+        // (dialectsh: what is there goes only when the new one could be made)
+        char *dest = replace ? (TT.temp = temp_name(name)) : name;
+
+        err = data ? symlink(data, dest)
+          : mknod(dest, mode, dev_makedev(x8u(toybuf+78), x8u(toybuf+86)));
+        if (!err && replace && ((replace==2 && rmdir(name))
+          || rename(dest, name)))
+        {
+          perror_msg_raw(name);
+          if (unlink(dest)) perror_msg_raw(dest);
+          err = 2;
+        }
+        TT.temp = 0;
+        if (replace) {
+          int e = errno;
+
+          free(dest);
+          errno = e;
+        }
 
         // Can't get a filehandle to a symlink or a node on nodev mount,
         // so do special chown that at least doesn't follow symlinks.
@@ -511,14 +775,14 @@ void cpio_main(void)
       err = utimensat(AT_FDCWD, name, times, AT_SYMLINK_NOFOLLOW);
     }
 
-    if (err) perror_msg_raw(name);
+    // (2: told already)
+    if (err==1 || err<0) perror_msg_raw(name);
 
   // Output cpio archive
 
   } else {
     char *name = 0;
     size_t size = 0;
-    unsigned inode = 0;
     int len;
 
     for (;;) {
@@ -550,7 +814,8 @@ void cpio_main(void)
       if (st.st_size >> 32)
         error_msg("skipping '%s': the format has no files of 4 GiB or more", name);
       else {
-        if (FLAG(renumber_inodes)) st.st_ino = ++inode;
+        if (st.st_nlink>1 && !S_ISDIR(st.st_mode)) st.st_ino = link_number(&st);
+        else if (FLAG(renumber_inodes)) st.st_ino = ++TT.inode;
         if (FLAG(ignore_devno)) st.st_rdev = 0;
         llen = sprintf(toybuf,
           "070701%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X",

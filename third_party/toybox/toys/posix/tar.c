@@ -75,13 +75,17 @@ GLOBALS(
 
   struct double_list *incl, *excl;
   int *dirfds, ncd, current, restricted;
+
+  // dialectsh: a new link or node that is to replace what is there, and the
+  // directory it is in
+  int tempat;
+  char temp[32];
   struct dirlater *dirs;
   char *cwd, **xfsed;
   int fd, ouid, ggid, warn, sparselen, pid, xfpipe[2], ugw, datew;
   long long blocks;
   long rblocks;
   int warned_glob;
-  struct arg_list *upd;
   struct tar_removal *rmd, **rmdend;
   char **dirnames;
   int differs, outfd, names, unshown, unfit;
@@ -89,13 +93,14 @@ GLOBALS(
   long long *sparse;
   time_t mtt;
 
-  // dialectsh: the prefixes told as removed, the hardlinks seen so far, and for
-  // --recursive-unlink the directories with something of this run in them
+  // dialectsh: the prefixes told as removed, the hardlinks seen so far, for
+  // --recursive-unlink the directories with something of this run in them, and
+  // for -u the names in the archive, each with the newest of its times
   struct tar_set {
     struct tar_seen **bucket;
     unsigned long count, size;
     unsigned long long seed;
-  } warned, links, ours;
+  } warned, links, ours, upd;
 
   // Parsed information about a tar header.
   struct tar_header {
@@ -108,6 +113,15 @@ GLOBALS(
     long mtime_nsec;
     dev_t device;
   } hdr;
+
+  // dialectsh: what PAX headers say of the next member (x), and of all that
+  // follow (g)
+  struct tar_pax {
+    char *name, *link, *label;
+    long long size, oldsparse;
+    struct timespec mtime;
+    int timed, sparse;
+  } pax, all;
 
   // (dialectsh: the GNU sparse PAX 0.x attributes read for the next member)
   struct {
@@ -174,8 +188,10 @@ static unsigned long long otoi(char *str, unsigned len)
   unsigned long long val = 0;
 
   // When tar value too big or octal, use binary encoding with high bit set
-  // (dialectsh: with the sign in the next bit)
+  // (dialectsh: with the sign in the next bit; the rest of the first byte is no
+  // part of the number, and anything but the sign there is no number at all)
   if (128&*str) {
+    if (63&*str && (127&*str)!=127) error_exit("bad header");
     if (64&*str) val--;
     while (--len) {
       if ((long long)val >= 1LL<<55 || (long long)val < -(1LL<<55))
@@ -535,9 +551,49 @@ static struct double_list *filter(struct double_list *lst, char *name)
   return match;
 }
 
+// dialectsh: the archive ends too early, as GNU tar tells it
+static void tar_short(void)
+{
+  error_msg("Unexpected EOF in archive");
+  toys.exitval = 2;
+  error_exit("Error is not recoverable: exiting now");
+}
+
+// dialectsh: a file tar cannot go on without, as GNU tar tells it
+static void tar_fatal(char *name, char *what)
+{
+  perror_msg("%s: Cannot %s", name, what);
+  toys.exitval = 2;
+  error_exit("Error is not recoverable: exiting now");
+}
+
+// dialectsh: read what must be there of the archive. An error is told as one, not
+// as the end of the archive
+static void tar_readfail(void)
+{
+  tar_fatal(TT.f ? TT.f->arg : "-", "read");
+}
+
+static void tar_read(void *buf, long len)
+{
+  long got = readall(TT.fd, buf, len);
+
+  if (got<0) tar_readfail();
+  if (got!=len) tar_short();
+}
+
+// (up to the last byte, which is read: a file can be left behind by a seek)
 static void skippy(long long len)
 {
-  if (lskip(TT.fd, len)) perror_exit("EOF");
+  if (len>1 && lseek(TT.fd, len-1, SEEK_CUR)>=0) len = 1;
+  for (int now; len>0; len -= now)
+    tar_read(libbuf, now = len>sizeof(libbuf) ? sizeof(libbuf) : len);
+}
+
+// dialectsh: a size no archive can have, which would overflow when it is rounded
+static int tar_badsize(long long size)
+{
+  return size<0 || size>LLONG_MAX/2;
 }
 
 // allocate and read data from TT.fd
@@ -548,7 +604,7 @@ static void alloread(void *buf, int len)
 
   free(*b);
   *b = xmalloc(len+1);
-  xreadall(TT.fd, *b, len);
+  tar_read(*b, len);
   (*b)[len] = 0;
 }
 
@@ -572,14 +628,6 @@ static char *xform(char **name, char type)
 
 static int tar_uptodate(char *name, struct timespec *mtime);
 
-// dialectsh: a file tar cannot go on without, as GNU tar tells it
-static void tar_fatal(char *name, char *what)
-{
-  perror_msg("%s: Cannot %s", name, what);
-  toys.exitval = 2;
-  error_exit("Error is not recoverable: exiting now");
-}
-
 // dialectsh: walk diagnostics as GNU tar words them
 static char *tar_errquote(char *s, int opening)
 {
@@ -587,9 +635,37 @@ static char *tar_errquote(char *s, int opening)
     FLAG(ignore_failed_read) ? "Warning: " : "", opening ? "open" : "stat");
 }
 
-// dialectsh: the entry of KEY in the set, made if it is not there (arg is 0
-// then). A hash table: an archive can give every member another prefix. The
-// seed and the shift keep an archive from choosing keys of one bucket.
+// dialectsh: the hash of KEY in the set. The seed and the shift keep an archive
+// from choosing keys of one bucket.
+static unsigned long long tar_hash(struct tar_set *set, void *key, int len)
+{
+  unsigned long long hash = set->seed;
+  int i;
+
+  for (i = 0; i<len; i++) {
+    hash = (hash^((unsigned char *)key)[i])*0x9E3779B97F4A7C15ULL;
+    hash ^= hash>>32;
+  }
+
+  return hash;
+}
+
+// dialectsh: the entry of KEY in the set, 0 if it is not there
+static struct tar_seen *tar_find(struct tar_set *set, void *key, int len)
+{
+  unsigned long long hash = tar_hash(set, key, len);
+  struct tar_seen *ts;
+
+  if (set->size)
+    for (ts = set->bucket[hash&(set->size-1)]; ts; ts = ts->next)
+      if (ts->hash==hash && ts->len==len && !memcmp(ts->key, key, len))
+        return ts;
+
+  return 0;
+}
+
+// dialectsh: the same, made if it is not there (arg is 0 then). A hash table:
+// an archive can give every member another prefix.
 static struct tar_seen *tar_seen(struct tar_set *set, void *key, int len)
 {
   struct tar_seen *ts, **old = set->bucket;
@@ -603,14 +679,8 @@ static struct tar_seen *tar_seen(struct tar_set *set, void *key, int len)
     set->seed = now.tv_sec*1000000000ULL+now.tv_nsec;
     set->seed = (set->seed^(unsigned long)set)|1;
   }
-  for (hash = set->seed, i = 0; i<len; i++) {
-    hash = (hash^((unsigned char *)key)[i])*0x9E3779B97F4A7C15ULL;
-    hash ^= hash>>32;
-  }
-  if (set->size)
-    for (ts = old[hash&(set->size-1)]; ts; ts = ts->next)
-      if (ts->hash==hash && ts->len==len && !memcmp(ts->key, key, len))
-        return ts;
+  if ((ts = tar_find(set, key, len))) return ts;
+  hash = tar_hash(set, key, len);
 
   if (set->count>=set->size) {
     unsigned long size = set->size ? set->size*2 : 64;
@@ -646,6 +716,21 @@ static void tar_forget(struct tar_set *set)
   }
   free(set->bucket);
   memset(set, 0, sizeof(*set));
+}
+
+// dialectsh: for -u, a name less its slashes at the end, and which is newer
+static int tar_namelen(char *name)
+{
+  int len = strlen(name);
+
+  while (len>1 && name[len-1] == '/') len--;
+
+  return len;
+}
+
+static int tar_newer(struct timespec *a, struct timespec *b)
+{
+  return a->tv_sec>b->tv_sec || (a->tv_sec==b->tv_sec && a->tv_nsec>b->tv_nsec);
 }
 
 // dialectsh: "Removing leading `P' from member names", once for each
@@ -1025,14 +1110,6 @@ done:
   return recurse*(DIRTREE_RECURSE|DIRTREE_SYMFOLLOW*FLAG(h));
 }
 
-static void wsettime(char *s, struct timespec stamp)
-{
-  struct timespec times[2] = {stamp, stamp};
-
-  if (utimensat(AT_FDCWD, s, times, AT_SYMLINK_NOFOLLOW))
-    perror_msg("settime %lld %s", (long long)stamp.tv_sec, s);
-}
-
 static void freedup(char **to, char *from)
 {
   free(*to);
@@ -1044,58 +1121,62 @@ static void freedup(char **to, char *from)
 // this is also the way out of an archive that is broken off
 static void tar_dirsdone(int sig)
 {
+  // (a link or a node that was not yet put in the place of what is there)
+  if (*TT.temp) unlinkat(TT.tempat, TT.temp, 0);
+  *TT.temp = 0;
   dirlater_set(&TT.dirs);
 }
 
-// May a member be written at this name?
-static int tar_badname(char *name, int isdir)
+// Hold the directory that NAME, a member's or the target of a hard link, is in
+// (see hold_parent()). It must be in ours, whatever links lead to it. (dialectsh:
+// a link at the name itself is not followed: it is replaced, wherever it leads,
+// as GNU tar does.) -1: it is told, or with ENOENT not, nothing can be done.
+static int tar_parent(char *name, char **last, int make, char *from)
 {
-  char *s, *ss;
+  int at = -1, e = ENAMETOOLONG;
+  char *s = 0, *ss;
 
-  // Barf if name not in TT.cwd
-  if (!(ss = s = xabspath(name, isdir ? ABS_LAST : 0))) {
-    error_msg("'%s' bad symlink", name);
-
-    return 1;
-  }
-  if (TT.cwd[1] && (!strstart(&ss, TT.cwd) || (*ss && *ss!='/'))) {
-    error_msg("'%s' %s not under '%s'", name, s, TT.cwd);
-    free(s);
-
-    return 1;
+  // (dialectsh: GNU tar's limit, the system's. A name of a megabyte is not a
+  // tree of half a million directories)
+  *last = 0;
+  if (strlen(name)<PATH_MAX) {
+    at = hold_parent(name, last, make);
+    e = errno;
   }
 
+  if (at==-1 && e==ENOENT && !make) return at;
   // --restrict means first entry extracted is what everything must be under
-  if (FLAG(restrict)) {
-    freedup(&TT.cwd, s);
-    TT.restricted = 1;
-    toys.optflags ^= FLAG_restrict;
-  }
-  // use resolved name so trailing / is stripped
-  if (isdir) {
-    struct stat st;
-
-    // Keep the entry and its metadata under -k. Otherwise ask the policy
-    // before removing a conflicting file or link (core/vp.c).
-    if (!lstat(s, &st)) {
-      if (FLAG(k) || FLAG(skip_old_files)) {
-        free(s);
-        return 1;
-      }
-      if (!S_ISDIR(st.st_mode)) {
-        if (vp_askreplace(s)) {
-          perror_msg("%s", name);
-          free(s);
-          return 1;
-        }
-        unlink(s);
-      }
+  if (at!=-1 && (FLAG(restrict) || TT.restricted)) {
+    if (!(ss = s = xabspath(name, ABS_LAST)) || (TT.cwd[1]
+        && (!strstart(&ss, TT.cwd) || (*ss && *ss!='/'))))
+    {
+      if (at>=0) close(at);
+      free(*last);
+      at = -1;
+      e = EXDEV;
+    } else if (FLAG(restrict)) {
+      freedup(&TT.cwd, s);
+      TT.restricted = 1;
+      toys.optflags ^= FLAG_restrict;
     }
+  }
+  if (at==-1) {
+    if (e==EXDEV) {
+      if (!s) s = xabspath(name, ABS_LAST);
+      if (from) error_msg("'%s' link target '%s' not under '%s'", from, name, TT.cwd);
+      else error_msg("'%s' %s not under '%s'", name, s ? : "", TT.cwd);
+    } else {
+      errno = e;
+      if (from) perror_msg("%s: Cannot hard link to '%s'", from, name);
+      else if (e==ELOOP) error_msg("'%s' bad symlink", name);
+      else perror_msg("%s: can't mkdir", name);
+    }
+    // (told: not to be taken for a directory that is missing)
+    errno = 0;
   }
   free(s);
 
-  // name was under TT.cwd
-  return 0;
+  return at;
 }
 
 // Archive order can differ from operand order. Keep --restrict anchored at its
@@ -1218,18 +1299,18 @@ static void sendfile_sparse(int fd)
     } else len = TT.hdr.size;
 
     // (dialectsh: a failed read of the archive is not the end of it)
-    if ((put = sendfile_len(TT.fd, fd, len, &sent)) == -2)
-      perror_exit("read error");
+    if ((put = sendfile_len(TT.fd, fd, len, &sent)) == -2) tar_readfail();
     used += sent;
     if (put != len) {
       if (put>=0) error_exit("%s: unexpected EOF", TT.hdr.name);
 write_error:
-      perror_msg("%s: write", TT.hdr.name);
-      skippy(TT.hdr.size-used);
-
+      // (dialectsh: a command of --to-command need not read all it gets)
+      if (errno!=EPIPE || !FLAG(to_command)) perror_msg("%s: write", TT.hdr.name);
       break;
     }
   } while (++i<TT.sparselen);
+  // (dialectsh: also what is stored after the last extent: that is no member)
+  skippy(TT.hdr.size-used);
 }
 
 // dialectsh: --recursive-unlink: the directories that members of this run went
@@ -1241,254 +1322,450 @@ static struct tar_seen *tar_isours(struct stat *st)
   return tar_seen(&TT.ours, di, sizeof(di));
 }
 
-// The directory the member NAME is, or the one it is in, and all above it by
-// "..": the name may lead through links, "l/f" into "d/n". Above one marked
-// already all are.
-static void tar_markours(char *name)
+// The directory LAST in AT, or AT when that is none, and all above it by "..":
+// a name may lead through links, "l/f" into "d/n". Above one marked already all
+// are.
+static void tar_markours(int at, char *last)
 {
-  char *dir = xmprintf("%s/.", name), *s;
   struct tar_seen *ts;
   struct stat st;
+  int fd = openat(at, last, O_PATH|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC), up;
 
-  // (a link's own directory, not the one it leads to)
-  if (S_ISLNK(TT.hdr.mode) || stat(dir, &st)) {
-    for (s = name+strlen(name); s>name && s[-1] == '/';) s--;
-    while (s>name && s[-1] != '/') s--;
-    sprintf(dir, "%.*s.", (int)(s-name), name);
-  }
-  while (!stat(dir, &st) && !(ts = tar_isours(&st))->arg) {
+  if (fd<0) fd = openat(at, ".", O_PATH|O_DIRECTORY|O_CLOEXEC);
+  while (fd>=0 && !fstat(fd, &st) && !(ts = tar_isours(&st))->arg) {
     ts->arg = xstrdup("");
-    s = dir;
-    dir = xmprintf("%s/..", s);
-    free(s);
+    up = openat(fd, "..", O_PATH|O_DIRECTORY|O_CLOEXEC);
+    close(fd);
+    fd = up;
   }
-  free(dir);
+  if (fd>=0) close(fd);
 }
 
+// dialectsh: what --recursive-unlink does with each entry. The first that cannot
+// go ends it all, as in GNU tar: the directory stays, so nothing more is lost
 static int tar_unlinknode(struct dirtree *try)
 {
   int fd = dirtree_parentfd(try), dir = S_ISDIR(try->st.st_mode);
+  struct dirtree *up = try->parent;
   char *s;
 
   if (!dirtree_notdotdot(try)) return 0;
   // (one of ours below another that is not: mounted there, and written to by
   // the other way)
   if (dir && tar_isours(&try->st)->arg) return 0;
-  if (dir && !(try->again&DIRTREE_COMEAGAIN)) return DIRTREE_COMEAGAIN;
-  if (vp_askreplaceat(fd, try->name)
-      || unlinkat(fd, try->name, AT_REMOVEDIR*dir)) {
-    s = dirtree_path(try, 0);
-    perror_msg("%s: Cannot unlink", s);
-    free(s);
+  // (a directory is asked about before anything in it goes, and removed twice:
+  // the system says "not empty" only when nothing else keeps it, neither the
+  // mode or the sticky bit of the one it is in nor something mounted there)
+  if ((try->again&DIRTREE_COMEAGAIN) || !vp_askreplaceat(fd, try->name)) {
+    if (!unlinkat(fd, try->name, AT_REMOVEDIR*dir) || errno==ENOENT) return 0;
+    if (dir && !(try->again&DIRTREE_COMEAGAIN)
+        && (errno==ENOTEMPTY || errno==EEXIST)) {
+      // (up->parent: below the first one. A btrfs subvolume, say)
+      if (!up->parent || try->st.st_dev==up->st.st_dev) return DIRTREE_COMEAGAIN;
+      errno = EXDEV;
+    }
   }
+  s = dirtree_path(try, 0);
+  perror_msg("%s: Cannot unlink", s);
+  free(s);
 
-  return 0;
+  return DIRTREE_ABORT;
+}
+
+// Is something mounted below the directory LAST in AT? Then it cannot go, and
+// that is known before the first file in it is deleted. When the system does not
+// say, tar_unlinknode() still stops there. Nonzero: told
+static int tar_mounted(char *name, int at, char *last)
+{
+  char path[PATH_MAX], self[64], *list, *line, *next, *s;
+  int fd = openat(at, last, O_PATH|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC), len, i;
+
+  if (fd<0) return 0;
+  sprintf(self, "/proc/thread-self/fd/%d", fd);
+  len = readlink(self, path, sizeof(path)-1);
+  close(fd);
+  if (len<2) return 0;
+  path[len] = 0;
+  if (!(list = readfile("/proc/self/mountinfo", 0, 0))) return 0;
+  // (ID PARENT MAJOR:MINOR ROOT MOUNTPOINT ...)
+  for (line = list; line && *line; line = next) {
+    if ((next = strchr(line, '\n'))) *next++ = 0;
+    for (i = 0, s = line; s && i<4; i++) if ((s = strchr(s, ' '))) s++;
+    if (!s) continue;
+    s[strcspn(s, " ")] = 0;
+    octal_deslash(s);
+    if (strncmp(s, path, len) || s[len]!='/') continue;
+    error_msg("can't remove: %s: %s is a mount point", name, s);
+    break;
+  }
+  i = line && *line;
+  free(list);
+
+  return i;
+}
+
+// dialectsh: remove what is in the way of a member. Nonzero: told, it stays
+static int tar_remove(char *name, int at, char *last)
+{
+  if (!unlinkat(at, last, AT_REMOVEDIR) || errno==ENOENT
+      || !unlinkat(at, last, 0) || errno==ENOENT) return 0;
+  perror_msg("can't remove: %s", name);
+
+  return 1;
 }
 
 // dialectsh: --recursive-unlink: a directory that is in the way of a member goes
 // with all that is in it, but not the one we are in, as GNU tar, nor one that
 // this run already wrote into (there GNU tar deletes what it just extracted)
-static void tar_unlinktree(char *name)
+// Nonzero: told, it stays as it is, and nothing can take its place. The system
+// says that a directory is not empty only when it could go otherwise (its parent
+// can be written, and not only by the owner of what is in it, nothing is mounted
+// there): else nothing in it is touched.
+static int tar_unlinktree(char *name, int at, char *last, struct stat *st)
 {
-  struct stat st, here;
-  char *last = getbasename(name);
+  struct stat here;
+  int stays = 0;
 
-  if (lstat(name, &st) || !S_ISDIR(st.st_mode)) return;
-  if (isdotdot(last) || (!stat(".", &here) && same_file(&st, &here))) {
+  if (!S_ISDIR(st->st_mode)) return 0;
+  if (isdotdot(last) || (!stat(".", &here) && same_file(st, &here))) {
     errno = EINVAL;
     perror_msg("%s: Cannot unlink", name);
-  } else if (!tar_isours(&st)->arg) dirtree_read(name, tar_unlinknode);
+  } else if (!tar_isours(st)->arg) {
+    char *dir, *s;
+
+    if (!unlinkat(at, last, AT_REMOVEDIR) || errno==ENOENT) return 0;
+    if (errno!=ENOTEMPTY && errno!=EEXIST) {
+      perror_msg("can't remove: %s", name);
+      return 1;
+    }
+    if (tar_mounted(name, at, last)) return 1;
+    dir = xstrdup(name);
+    s = dir+strlen(dir);
+    // (the directory it is in, for messages)
+    while (s>dir && s[-1]=='/') s--;
+    while (s>dir && s[-1]!='/') s--;
+    *s = 0;
+    stays = dirtree_readat(at, dir, last, tar_unlinknode)==DIRTREE_ABORTVAL;
+    free(dir);
+  }
+
+  return stays;
 }
 
-static void extract_to_disk(char *name)
+// dialectsh: open the new file of a member. What was there is removed, also with
+// --overwrite, so it is always new: not a second name of another file that some
+// other process puts there meanwhile. A policy is asked about the name as
+// it is written, so with one the file is opened by it, and must then be the one
+// in the directory we hold: another process may have put a link on the way.
+static int tar_openfile(char *name, int at, char *last)
 {
-  int ala = TT.hdr.mode;
+  // Interrupted tar writes must not leave executable files. Limit the initial
+  // mode to the member's masked read bits and owner write, keeping files private
+  // while root may still need to restore ownership. The mode comes at the end.
+  int flags = O_WRONLY|O_CREAT|O_CLOEXEC|O_NOFOLLOW|O_EXCL,
+    mode = TT.hdr.mode & (geteuid() ? 0644 : 0600) & ~toys.old_umask;
 
-  if (tar_badname(name, S_ISDIR(ala))) {
-    if (S_ISREG(ala) && !TT.hdr.link_target) skippy(TT.hdr.size);
+  return vp_restricted() ? open(name, flags, mode) : openat(at, last, flags, mode);
+}
 
+// The owner of a member, as a warning when it cannot be set. (dialectsh: also
+// for --same-owner when not root, which GNU tar tries and reports; the names
+// and --owner/--group are used)
+static void tar_setowner(char *name, int fd, int at, char *last)
+{
+  int u, g;
+
+  if (FLAG(o) || (geteuid() && !FLAG(same_owner))) return;
+  if (TT.owner) TT.hdr.uid = TT.ouid;
+  else if (!FLAG(numeric_owner) && *TT.hdr.uname) {
+    struct passwd *pw = bufgetpwnamuid(TT.hdr.uname, 0);
+    if (pw) TT.hdr.uid = pw->pw_uid;
+  }
+
+  if (TT.group) TT.hdr.gid = TT.ggid;
+  else if (!FLAG(numeric_owner) && *TT.hdr.uname) {
+    struct group *gr = bufgetgrnamgid(TT.hdr.gname, 0);
+    if (gr) TT.hdr.gid = gr->gr_gid;
+  }
+
+  u = TT.hdr.uid, g = TT.hdr.gid;
+  if (fd>=0 ? fchown(fd, u, g) : fchownat(at, last, u, g, AT_SYMLINK_NOFOLLOW))
+    perror_msg("%.*s: Cannot change ownership to uid %d, gid %d",
+      (int)strlen(name)-(strlen(name)>1 && strend(name, "/")), name, u, g);
+}
+
+// dialectsh: --selinux gives the new file its label, after it is made: the
+// label for new files is the thread's, and would stay for others. One that
+// cannot be set is a warning, as in GNU tar. A hard link has its file's. A
+// directory gets it at the end: files without one take after the directory
+static void tar_setlabel(char *name, int fd, int at, char *last)
+{
+  char *label = "security.selinux", *path = last;
+  int len, rc;
+
+  if (!FLAG(selinux) || !TT.hdr.label) return;
+  len = strlen(TT.hdr.label)+1;
+  if (fd>=0) rc = xattr_fset(fd, label, TT.hdr.label, len, 0);
+  else {
+    if (at>=0) path = xmprintf("/proc/thread-self/fd/%d/%s", at, last);
+    rc = xattr_lset(path, label, TT.hdr.label, len, 0);
+    if (path!=last) {
+      int e = errno;
+
+      free(path);
+      errno = e;
+    }
+  }
+  if (rc) fprintf(stderr, "%s: Cannot set SELinux context for file '%s': %s\n",
+    toys.which->name, name, strerror(errno));
+}
+
+// A regular file with its contents, in place of what was removed. Nonzero: the
+// contents are still to be passed over
+static int extract_file(char *name, int at, char *last, int mode)
+{
+  struct timespec times[2] = {{TT.hdr.mtime, TT.hdr.mtime_nsec}};
+  struct stat st, held;
+  int fd = tar_openfile(name, at, last);
+
+  if (fd<0) {
+    perror_msg_raw(name);
+    return 1;
+  }
+  // (never written: another process has moved the directory, or put a link on
+  // the way of the name that tar_openfile() used. A second name: it was made
+  // elsewhere, and linked into the directory we hold)
+  if (fstat(fd, &st) || fstatat(at, last, &held, AT_SYMLINK_NOFOLLOW)
+      || !same_file(&st, &held) || (vp_restricted() && held.st_nlink>1))
+  {
+    error_msg("%s: replaced while it was extracted", name);
+    close(fd);
+    return 1;
+  }
+  sendfile_sparse(fd);
+  tar_setlabel(name, fd, at, last);
+  tar_setowner(name, fd, at, last);
+  if ((fstat(fd, &st) || (st.st_mode&07777)!=mode) && fchmod(fd, mode))
+    perror_msg("%s: Cannot change mode to %04o", name, mode);
+  times[1] = times[0];
+  if (!FLAG(m) && futimens(fd, times))
+    perror_msg("settime %lld %s", (long long)TT.hdr.mtime, name);
+  // (dialectsh: some file systems tell a failed write only here)
+  if (close(fd)) perror_msg("%s: Cannot close", name);
+
+  return 0;
+}
+
+// dialectsh: make a link, a hard link or a node. In place of something, under
+// another name first: what is there goes only when the new one could be made
+static void extract_node(char *name, int at, char *last, struct stat *old,
+  int mode)
+{
+  struct timespec times[2] = {{TT.hdr.mtime, TT.hdr.mtime_nsec}};
+  int ala = TT.hdr.mode, hard = S_ISREG(ala), from = AT_FDCWD, rc;
+  char *dest = last, *target = 0, *to = TT.hdr.link_target;
+
+  // The target of a hard link must be in our directory, as a name. When it is a
+  // symbolic link this makes another name of that link, wherever it leads: only
+  // the directory the target is in counts.
+  if (hard) {
+    if ((from = tar_parent(to, &target, 0, name))==-1) {
+      if (errno==ENOENT)
+        perror_msg("%s: Cannot hard link to '%s'", name, to);
+      return;
+    }
+    // (nothing but a directory has a name with a slash at the end)
+    if (strend(to, "/")) {
+      free(target);
+      if (from>=0) close(from);
+      errno = ENOTDIR;
+      return perror_msg("%s: Cannot hard link to '%s'", name, to);
+    }
+  }
+  if (old) {
+    unsigned long long id;
+
+    xgetrandom(&id, sizeof(id));
+    TT.tempat = at;
+    sprintf(dest = TT.temp, ".tar-%016llx", id);
+  }
+  if (hard) rc = linkat(from, target, at, dest, 0);
+  else if (S_ISLNK(ala)) rc = symlinkat(to, at, dest);
+  else rc = mknodat(at, dest, ala&~toys.old_umask, TT.hdr.device);
+  if (rc) {
+    if (hard) perror_msg("%s: Cannot hard link to '%s'", name, to);
+    else if (S_ISLNK(ala)) perror_msg("can't link '%s' -> '%s'", name, to);
+    else perror_msg("can't create '%s'", name);
+    *TT.temp = 0;
+  } else if (old) {
+    if (FLAG(recursive_unlink) && tar_unlinktree(name, at, last, old)) rc = 1;
+    else if ((S_ISDIR(old->st_mode) && unlinkat(at, last, AT_REMOVEDIR)
+        && errno!=ENOENT) || renameat(at, dest, at, last)) {
+      perror_msg("can't remove: %s", name);
+      rc = 1;
+    }
+    // (after a rename onto another name of the same file it is still there)
+    if (unlinkat(at, dest, 0) && errno!=ENOENT) perror_msg("%s: %s", name, dest);
+    *TT.temp = 0;
+  }
+  free(target);
+  if (from>=0) close(from);
+  // (dialectsh: what a hard link leads to has its owner, mode and time already,
+  // or it is a symbolic link, which keeps its own)
+  if (rc || hard) return;
+
+  tar_setlabel(name, -1, at, last);
+  tar_setowner(name, -1, at, last);
+  if (!S_ISLNK(ala) && chmod_nofollow(at, last, mode))
+    perror_msg("%s: Cannot change mode to %04o", name, mode);
+  times[1] = times[0];
+  if (!FLAG(m) && utimensat(at, last, times, AT_SYMLINK_NOFOLLOW))
+    perror_msg("settime %lld %s", (long long)TT.hdr.mtime, name);
+}
+
+// A directory: what is there stays when it is one
+static void extract_dir(char *name, int at, char *last, struct stat *old,
+  int mode)
+{
+  struct timespec mtime = {TT.hdr.mtime, TT.hdr.mtime_nsec};
+  int cd = TT.dirfds ? TT.dirfds[TT.current] : AT_FDCWD;
+
+  // Keep the entry and its metadata under -k
+  if (old && (FLAG(k) || FLAG(skip_old_files))) return;
+  // dialectsh: a policy is asked before a conflicting file or link is removed. It
+  // may also keep a directory already there from being written (the "./" of an
+  // archive unpacked into a tree whose files only it allows): that keeps its
+  // mode, owner and times; what is in it is still unpacked
+  if (vp_askreplace(name)) {
+    if (!old || !S_ISDIR(old->st_mode)) perror_msg("%s", name);
     return;
   }
+  if (old && !S_ISDIR(old->st_mode) && unlinkat(at, last, 0) && errno!=ENOENT)
+    return perror_msg("can't remove: %s", name);
+  if (old && FLAG(recursive_unlink) && tar_unlinktree(name, at, last, old))
+    return;
+  if (mkdirat(at, last, 0700) && errno != EEXIST)
+    return perror_msg("%s: can't create", name);
+  // Writing files into a directory takes a mode that allows it, and changes its
+  // time, so both are set when the contents are written.
+  if (dirlater_add(&TT.dirs, cd, name, at, last, mode, FLAG(m) ? 0 : &mtime))
+    return perror_msg("%s: Cannot open", name);
+  if (FLAG(selinux) && TT.hdr.label) TT.dirs->label = xstrdup(TT.hdr.label);
+  tar_setowner(name, -1, at, last);
+}
 
-  // dialectsh: -k and --skip-old-files keep a file that is there, as GNU
-  // tar: -k tells it (a hard link quietly), --skip-old-files never does
-  {
-    struct stat st;
+// dialectsh: -k, --skip-old-files and --keep-newer-files: does the entry that is
+// there stay? As GNU tar: -k tells it (a hard link already made is fine),
+// --skip-old-files never does
+static int extract_keeps(char *name, struct stat *old)
+{
+  int ala = TT.hdr.mode, hard = S_ISREG(ala) && TT.hdr.link_target;
+  struct stat target;
 
-    // dialectsh: --keep-newer-files keeps a file at least as new as the member
-    if (FLAG(keep_newer_files) && !S_ISDIR(ala) && !lstat(name, &st)
-        && st.st_mtime >= TT.hdr.mtime) {
-      // (a warning, not an error, as GNU tar)
-      fprintf(stderr, "%s: Current '%s' is newer or same age\n",
-        toys.which->name, name);
-      if (S_ISREG(ala) && !TT.hdr.link_target) skippy(TT.hdr.size);
+  // a file at least as new as the member; a warning, not an error, as GNU tar
+  if (FLAG(keep_newer_files) && old->st_mtime >= TT.hdr.mtime) {
+    fprintf(stderr, "%s: Current '%s' is newer or same age\n",
+      toys.which->name, name);
+    return 1;
+  }
+  if (FLAG(skip_old_files)) return 1;
+  if (!FLAG(k)) return 0;
+  if (hard && !lstat(TT.hdr.link_target, &target) && same_file(old, &target));
+  else if (hard)
+    error_msg("%s: Cannot hard link to '%s': File exists", name,
+      TT.hdr.link_target);
+  else if (S_ISLNK(ala))
+    error_msg("%s: Cannot create symlink to '%s': File exists", name,
+      TT.hdr.link_target);
+  else error_msg("%s: Cannot open: File exists", name);
 
-      return;
+  return 1;
+}
+
+static void tar_refuse(char *name)
+{
+  if (S_ISREG(TT.hdr.mode)) error_msg("refused hard link '%s' -> '%s' (policy or untrusted)", name, TT.hdr.link_target);
+  else error_msg("refused special file '%s' (policy or untrusted)", name);
+}
+
+// Make the member NAME, which is LAST in the directory AT holds. Nonzero: a
+// file's contents are still to be passed over
+static int extract_held(char *name, int at, char *last, int refused)
+{
+  int ala = TT.hdr.mode, mode = FLAG(p) ? ala&07777 : ala&0777&~toys.old_umask;
+  int hard = S_ISREG(ala) && TT.hdr.link_target, file = S_ISREG(ala) && !hard;
+  struct stat st, target, *old = &st;
+
+  if (fstatat(at, last, &st, AT_SYMLINK_NOFOLLOW)) {
+    if (errno != ENOENT) {
+      perror_msg("%s: Cannot stat", name);
+      return 1;
     }
-    if ((FLAG(k) || FLAG(skip_old_files)) && !S_ISDIR(ala) && !lstat(name, &st)) {
-      if (FLAG(skip_old_files) || (S_ISREG(ala) && TT.hdr.link_target));
-      else if (S_ISLNK(ala))
-        error_msg("%s: Cannot create symlink to '%s': File exists", name,
-          TT.hdr.link_target);
-      else error_msg("%s: Cannot open: File exists", name);
-      if (S_ISREG(ala) && !TT.hdr.link_target) skippy(TT.hdr.size);
-
-      return;
-    }
+    old = 0;
+  }
+  if (S_ISDIR(ala)) {
+    extract_dir(name, at, last, old, mode);
+    return 0;
+  }
+  if (old && extract_keeps(name, old)) return 1;
+  if (refused) {
+    tar_refuse(name);
+    return 0;
   }
 
+  // Stripping or transforming both names can leave the link already in place.
+  if (old && hard && !lstat(TT.hdr.link_target, &target)
+      && same_file(old, &target)) return 0;
+  // dialectsh: what is there is removed, so a policy is asked about writing that
+  // name first (core/vp.c), and about the new file, made with O_EXCL, before the
+  // old one goes. A new link is not opened, so it is asked about here (a new file
+  // is where it is opened)
+  if (old && file ? vp_askrenewat(AT_FDCWD, name, 1)
+      : (old || !S_ISREG(ala)) && vp_askreplace(name)) {
+    perror_msg("%s", name);
+    return 1;
+  }
+  // dialectsh: an empty symlink target is refused before the file there goes
+  if (S_ISLNK(ala) && (!TT.hdr.link_target || !*TT.hdr.link_target)) {
+    error_msg("can't link '%s': empty link target", name);
+    return 0;
+  }
+  if (!file) {
+    extract_node(name, at, last, old, mode);
+    return 0;
+  }
+  if (old) {
+    if (FLAG(recursive_unlink) && tar_unlinktree(name, at, last, old)) return 1;
+    if (tar_remove(name, at, last)) return 1;
+  }
+
+  return extract_file(name, at, last, mode);
+}
+
+// Extract a member. Everything is done in its directory, which is held: no path
+// is looked up twice, and none that ends in a slash, with which a link would be
+// followed, reaches the system.
+static void extract_to_disk(char *name)
+{
+  int ala = TT.hdr.mode, hard = S_ISREG(ala) && TT.hdr.link_target, at,
+    len = strlen(name);
+  char *last;
   // dialectsh: under a policy or untrusted code no open event sees a hard link
   // (a second path to a file the policy may deny) or a device node: refused,
   // before anything at that name is removed
-  if (vp_restricted() && ((S_ISREG(ala) && TT.hdr.link_target)
-      || !(S_ISREG(ala) || S_ISDIR(ala) || S_ISLNK(ala)))) {
-    if (S_ISREG(ala)) error_msg("refused hard link '%s' -> '%s' (policy or untrusted)", name, TT.hdr.link_target);
-    else error_msg("refused special file '%s' (policy or untrusted)", name);
-    return;
-  }
+  int refused = vp_restricted()
+    && (hard || !(S_ISREG(ala) || S_ISDIR(ala) || S_ISLNK(ala)));
 
-  // create path before file if necessary
-  if (strrchr(name, '/') && mkpath(name)) {
-    perror_msg("%s: can't mkdir", name);
+  // (a directory's name stays as it is written, for messages and the policy)
+  if (!S_ISDIR(ala)) while (len>1 && name[len-1]=='/') name[--len] = 0;
+  if ((at = tar_parent(name, &last, !refused, 0))==-1) {
+    if (errno==ENOENT) tar_refuse(name);
     return skippy(TT.hdr.size);
   }
-
-  // dialectsh: what is there is removed, so a policy is asked about writing
-  // that name first (core/vp.c)
-  struct stat st;
-  if (!FLAG(k) && !S_ISDIR(ala) && !lstat(name, &st)) {
-    struct stat target;
-
-    // Stripping or transforming both names can leave the link already in place.
-    if (S_ISREG(ala) && TT.hdr.link_target && !lstat(TT.hdr.link_target, &target)
-        && same_file(&st, &target)) return;
-    // (and about the new file, made with O_EXCL, before the old one goes)
-    if (S_ISREG(ala) && !TT.hdr.link_target && !FLAG(overwrite)
-        ? vp_askrenewat(AT_FDCWD, name, 1) : vp_askreplace(name)) {
-      perror_msg("%s", name);
-      return skippy(TT.hdr.size);
-    }
-  // dialectsh: a new directory or link is not opened, so it is asked about
-  // here (a new file is where it is opened)
-  } else if (!S_ISREG(ala) && lstat(name, &st) && vp_askreplace(name)) {
-    perror_msg("%s", name);
-    return;
-  }
-  // dialectsh: a policy that keeps a directory already there from being
-  // written (the "./" of an archive unpacked into a tree whose files only it
-  // allows) keeps its mode, owner and times; what is in it is still unpacked
-  if (S_ISDIR(ala) && !stat(name, &st) && S_ISDIR(st.st_mode)
-      && vp_askreplace(name)) return;
-
-  // dialectsh: a hard link whose target is missing must not cost the file
-  // already there
-  struct stat lt;
-  if (S_ISREG(ala) && TT.hdr.link_target && lstat(TT.hdr.link_target, &lt)
-      && !FLAG(k) && !lstat(name, &st)) {
-    perror_msg("can't link '%s' -> '%s'", name, TT.hdr.link_target);
-    return;
-  }
-
-  // dialectsh: an empty symlink target is refused before the file there goes
-  if (S_ISLNK(ala) && (!TT.hdr.link_target || !*TT.hdr.link_target))
-    return error_msg("can't link '%s': empty link target", name);
-
-  // dialectsh: a hard link target must resolve inside the destination, as a
-  // name; checked before the file already there is removed
-  if (S_ISREG(ala) && TT.hdr.link_target) {
-    char *abs = xabspath(TT.hdr.link_target, 0), *ss = abs;
-
-    if (!abs || (TT.cwd[1] && (!strstart(&ss, TT.cwd) || (*ss && *ss!='/')))) {
-      error_msg("'%s' link target '%s' not under '%s'", name, TT.hdr.link_target, TT.cwd);
-      free(abs);
-      return;
-    }
-    free(abs);
-  }
-
-  if (FLAG(recursive_unlink)) tar_unlinktree(name);
-
-  // remove old file, if exists
-  if (!FLAG(k) && !S_ISDIR(ala) && rmdir(name) && errno!=ENOENT && unlink(name))
-  {
-    perror_msg("can't remove: %s", name);
-    return skippy(TT.hdr.size);
-  }
-
-  if (S_ISREG(ala)) {
-    // hardlink?
-    if (TT.hdr.link_target) {
-      if (link(TT.hdr.link_target, name))
-        perror_msg("%s: Cannot hard link to '%s'", name, TT.hdr.link_target);
-      // (dialectsh: what it links to has its owner, mode and time already, or
-      // it is a symbolic link, and they would be set where that leads)
-      return;
-    // write contents
-    } else {
-      int fd = WARN_ONLY|O_WRONLY|O_CREAT|(FLAG(overwrite) ? O_TRUNC : O_EXCL);
-
-      if ((fd = xcreate(name, fd, 0700)) == -1) return skippy(TT.hdr.size);
-      sendfile_sparse(fd);
-      // (dialectsh: some file systems tell a failed write only here)
-      if (close(fd)) perror_msg("%s: Cannot close", name);
-    }
-  } else if (S_ISDIR(ala)) {
-    if ((mkdir(name, 0700) == -1) && errno != EEXIST)
-      return perror_msg("%s: can't create", name);
-  } else if (S_ISLNK(ala)) {
-    if (symlink(TT.hdr.link_target, name))
-      return perror_msg("can't link '%s' -> '%s'", name, TT.hdr.link_target);
-  } else if (mknod(name, ala&~toys.old_umask, TT.hdr.device))
-    return perror_msg("can't create '%s'", name);
-
-  // dialectsh: --selinux gives the new file its label, after it is made: the
-  // label for new files is the thread's, and would stay for others. One that
-  // cannot be set is a warning, as in GNU tar. A hard link has its file's. A
-  // directory gets it at the end: files without one take after the directory
-  if (FLAG(selinux) && TT.hdr.label && !S_ISDIR(ala)
-      && !(S_ISREG(ala) && TT.hdr.link_target)
-      && xattr_lset(name, "security.selinux", TT.hdr.label,
-        strlen(TT.hdr.label)+1, 0))
-    fprintf(stderr, "%s: Cannot set SELinux context for file '%s': %s\n",
-      toys.which->name, name, strerror(errno));
-
-  // Set ownership (dialectsh: also for --same-owner when not root, which
-  // GNU tar tries and reports; the names and --owner/--group are used)
-  if (!FLAG(o) && (!geteuid() || FLAG(same_owner))) {
-    int u, g;
-
-    if (TT.owner) TT.hdr.uid = TT.ouid;
-    else if (!FLAG(numeric_owner) && *TT.hdr.uname) {
-      struct passwd *pw = bufgetpwnamuid(TT.hdr.uname, 0);
-      if (pw) TT.hdr.uid = pw->pw_uid;
-    }
-
-    if (TT.group) TT.hdr.gid = TT.ggid;
-    else if (!FLAG(numeric_owner) && *TT.hdr.uname) {
-      struct group *gr = bufgetgrnamgid(TT.hdr.gname, 0);
-      if (gr) TT.hdr.gid = gr->gr_gid;
-    }
-
-    u = TT.hdr.uid, g = TT.hdr.gid;
-    if (lchown(name, u, g))
-      perror_msg("%.*s: Cannot change ownership to uid %d, gid %d",
-        (int)strlen(name)-(S_ISDIR(ala) && strlen(name)>1
-        && name[strlen(name)-1]=='/'), name, u, g);
-  }
-
-  int mode = FLAG(p) ? ala&07777 : ala&0777&~toys.old_umask;
-  struct timespec mtime = {TT.hdr.mtime, TT.hdr.mtime_nsec};
-
-  // Writing files into a directory takes a mode that allows it, and changes its
-  // time, so both are set when the contents are written.
-  if (S_ISDIR(ala)) {
-    if (!dirlater_add(&TT.dirs, TT.dirfds ? TT.dirfds[TT.current] : AT_FDCWD,
-        name, mode, FLAG(m) ? 0 : &mtime) && FLAG(selinux) && TT.hdr.label)
-      TT.dirs->label = xstrdup(TT.hdr.label);
-  } else {
-    if (!S_ISLNK(ala)) chmod_nofollow(name, mode);
-    if (!FLAG(m)) wsettime(name, mtime);
-  }
+  if (extract_held(name, at, last, refused)) skippy(TT.hdr.size);
+  if (FLAG(recursive_unlink)) tar_markours(at, last);
+  if (at>=0) close(at);
+  free(last);
 }
 
 // dialectsh: the date column of tar -tv for the time t: the number of seconds
@@ -1619,17 +1896,321 @@ static int sparse0_map(void)
   return 1;
 }
 
+// dialectsh: where the last extent of a sparse map ends
+static long long tar_mapend(void)
+{
+  long long *last = TT.sparse+2*TT.sparselen-2;
+
+  if (tar_badsize(last[0]) || tar_badsize(last[1])) {
+    toys.exitval = 2;
+    error_exit("bad sparse map");
+  }
+
+  return last[0]+last[1];
+}
+
+// dialectsh: Solaris' access control list. It stands between a file's PAX header and
+// the file, which both belong to. A header without magic (v7) has no such type
+static int tar_acl(struct tar_hdr *tar)
+{
+  return tar->type=='A' && *tar->magic;
+}
+
+// dialectsh: a volume label (V) and GNU's old list of long names (N) are no files
+// either, but members to the headers before them
+static int tar_nofile(struct tar_hdr *tar)
+{
+  return tar->type=='V' || (tar->type=='N' && *tar->magic) || tar_acl(tar);
+}
+
+// dialectsh: no type of a member that is known here: it is a regular file, as
+// POSIX has it, and told. (D is a directory of a GNU incremental archive, M the
+// rest of a file that begins in another volume.)
+static int tar_unknown(int type)
+{
+  return type && (type<'0' || type>'7') && type!='D' && type!='M'
+    && type!='S';
+}
+
+// (the type itself may be any byte)
+static char *tar_typename(int type)
+{
+  static char buf[8];
+
+  sprintf(buf, type<32 || type>126 ? "\\%03o" : "%c", type);
+
+  return buf;
+}
+
+// dialectsh: is this a header? Its magic is known or missing, and the checksum is
+// right as GNU tar has it: of the whole block (star has a signature at its end)
+// or of signed bytes (old writers). With a long name outside ASCII the sum has
+// six digits, which is_tar_header() does not take.
+// A listing also takes a PAX header with another magic, and tells it
+static int tar_isheader(struct tar_hdr *h)
+{
+  int i, sum = 8*' ', high = 0;
+  char *p = (void *)h, text[9];
+
+  if (*h->magic && smemcmp(h->magic, "ustar", 5)
+      && !(FLAG(t) && h->type && strchr("gxX", h->type))) return 0;
+  for (i = 0; i<512; i += i==147 ? 9 : 1) {
+    sum += p[i];
+    high += p[i]>127;
+  }
+  memcpy(text, h->chksum, 8);
+  text[8] = 0;
+  p = text+strspn(text, " ");
+  if (!isdigit(*p)) return 0;
+  i = strtol(p, 0, 8);
+
+  return i==sum || i==sum-256*high || is_tar_header(h);
+}
+
+// dialectsh: whatever ends the reading of an archive is status 2, as in GNU tar
+static void tar_status(int sig)
+{
+  if (toys.exitval==1) toys.exitval = 2;
+}
+
+// dialectsh: the data of a large PAX header, read in blocks: it can be made of
+// millions of records
+struct tar_paxin {
+  long long left;
+  unsigned at, got;
+  char buf[4096];
+};
+
+// the next LEN bytes, which must be there; TO can be 0: pass them over
+static void paxin_read(struct tar_paxin *in, char *to, long long len)
+{
+  unsigned n;
+
+  for (; len; len -= n) {
+    if (in->at==in->got) {
+      if (!to && len>=sizeof(in->buf)) {
+        in->left -= len;
+        return skippy(len);
+      }
+      in->at = 0;
+      in->got = in->left>sizeof(in->buf) ? sizeof(in->buf) : in->left;
+      tar_read(in->buf, in->got);
+      in->left -= in->got;
+    }
+    n = in->got-in->at;
+    if (n>len) n = len;
+    if (to) to = (char *)memcpy(to, in->buf+in->at, n)+n;
+    in->at += n;
+  }
+}
+
+// dialectsh: the records of a PAX header over 1 MiB. A large vendor attribute need
+// not prevent extraction: what is kept stays within 1 MiB, and larger values are
+// passed over after a look at their key. A sparse map or a path is never lost
+// without a word
+static unsigned compact_pax(char **result, long long left)
+{
+  unsigned used = 0, limit = 1<<20;
+  struct tar_paxin in = {left};
+  char prefix[256], *buf = *result = xmalloc(limit+sizeof(prefix));
+
+  while (left) {
+    char *key, *end;
+    unsigned n = 0;
+    long long len;
+
+    for (;;) {
+      if (n==sizeof(prefix)-1 || n>=left) error_exit("bad PAX length");
+      paxin_read(&in, prefix+n, 1);
+      // Zeros after the last record are padding.
+      if (!n && !*prefix) {
+        paxin_read(&in, 0, left-1);
+        buf[used] = 0;
+        return used;
+      }
+      if (prefix[n]<'0' || prefix[n]>'9') break;
+      n++;
+    }
+    if (!n || prefix[n]!=' ') error_exit("bad PAX length");
+    prefix[n++] = 0;
+    errno = 0;
+    len = strtoll(prefix, &end, 10);
+    if (errno || *end || len<n+3 || len>left) error_exit("bad PAX length");
+    prefix[n-1] = ' ';
+    // Bound the retained data plus one record length field. The
+    // length itself is framing, not part of the key and value.
+    if (len-n <= (long long)limit-used) {
+      memcpy(buf+used, prefix, n);
+      paxin_read(&in, buf+used+n, len-n);
+      used += len;
+      if (buf[used-1]!='\n') error_exit("bad PAX terminator");
+    } else {
+      char last;
+
+      key = prefix+n;
+      while (1) {
+        if (n==sizeof(prefix)-1 || n>=len-1) error_exit("bad PAX key");
+        paxin_read(&in, prefix+n, 1);
+        if (!prefix[n] || prefix[n]=='\n') error_exit("bad PAX key");
+        if (prefix[n++]=='=') break;
+      }
+      prefix[n-1] = 0;
+      if (!*key || !strcmp(key, "path") || !strcmp(key, "linkpath")
+          || !strcmp(key, "size") || !strcmp(key, "mtime")
+          || !strcmp(key, "security.selinux")
+          || !strcmp(key, "RHT.security.selinux") || !strncmp(key, "GNU.sparse.", 11))
+        error_exit("PAX metadata exceeds 1 MiB");
+      paxin_read(&in, 0, len-n-1);
+      paxin_read(&in, &last, 1);
+      if (last!='\n') error_exit("bad PAX terminator");
+    }
+    left -= len;
+  }
+  buf[used] = 0;
+  return used;
+}
+
+static void tar_nopax(struct tar_pax *pax)
+{
+  free(pax->name);
+  free(pax->link);
+  free(pax->label);
+  memset(pax, 0, sizeof(*pax));
+  pax->size = -1;
+}
+
+// a PAX time: seconds, also negative ones, with or without a fraction
+static int tar_paxtime(char *s, struct timespec *to)
+{
+  int negative = *s=='-';
+  long scale = 100000000;
+  char *end;
+
+  if (!isdigit(s[negative])) return 0;
+  errno = to->tv_nsec = 0;
+  to->tv_sec = strtoll(s, &end, 10);
+  if (*end=='.') {
+    for (end++; isdigit(*end); scale /= 10) to->tv_nsec += (*end++-'0')*scale;
+  }
+  if (errno || *end || (negative && to->tv_nsec && to->tv_sec==LLONG_MIN))
+    return 0;
+  if (negative && to->tv_nsec) {
+    to->tv_sec--;
+    to->tv_nsec = 1000000000-to->tv_nsec;
+  }
+
+  return 1;
+}
+
+// a PAX size, or -1
+static long long tar_paxsize(char *s)
+{
+  long long size;
+  char *end;
+
+  errno = 0;
+  size = strtoll(s, &end, 10);
+
+  return !isdigit(*s) || errno || *end || tar_badsize(size) ? -1 : size;
+}
+
+// dialectsh: read a PAX header, "LEN NAME=VALUE\n" records: x for the next member,
+// g for all that follow. As in GNU tar it takes the place of all that one of its
+// type said before, an empty value is none, and what comes after a malformed
+// record does not count. The archive is read once, from wherever it comes: what a
+// header changes is applied here, never by a look ahead. Returns 1 for a malformed
+// record
+static int tar_readpax(struct tar_pax *pax, int all)
+{
+  char *buf = 0, *p, *pp, *end;
+  unsigned bytes, len;
+  int named = 0, blanks;
+  long long record;
+
+  tar_nopax(pax);
+  if (TT.hdr.size>1<<20) bytes = compact_pax(&buf, TT.hdr.size);
+  else alloread(&buf, bytes = TT.hdr.size);
+  // (zeros after the last record are padding. Not sscanf(), which looks for the
+  // end of all records each time: the time would grow with the square)
+  for (p = buf; p-buf<bytes && *p; p += len) {
+    pp = p+strspn(p, " \t");
+    if (!isdigit(*pp)) break;
+    record = strtoll(pp, &pp, 10);
+    if (record<=pp-p+1 || record>bytes-(p-buf) || p[record-1]!='\n') break;
+    p[(len = record)-1] = 0;
+    if (!(blanks = strspn(pp, " \t"))) break;
+    pp += blanks;
+    // (a zero in the name ends the search)
+    if (!strchr(pp, '=')) break;
+    // (Red Hat's older name of the label: no other key has the prefix)
+    if (strstart(&pp, "RHT.security.selinux=")) pp -= 17;
+    if (strstart(&pp, "mtime=")) {
+      if (!(pax->timed = tar_paxtime(pp, &pax->mtime)))
+        error_msg("Malformed extended header: invalid mtime");
+    // (the member's size, over the ustar field's: a file of 8 GiB or more has it
+    // only here. A listing can go on by the field; to extract it is too unsure)
+    } else if (strstart(&pp, "size=")) {
+      if ((pax->size = tar_paxsize(pp))<0) {
+        if (!FLAG(t)) error_exit("bad PAX size");
+        error_msg("bad PAX size");
+      }
+    // (a sparse member's path is a placeholder)
+    } else if (strstart(&pp, "path=")) {
+      if (*pp && !named) freedup(&pax->name, pp);
+    } else if (strstart(&pp, "linkpath=")) {
+      if (*pp) freedup(&pax->link, pp);
+    } else if (all) continue;
+    else if (strstart(&pp, "security.selinux=")) freedup(&pax->label, pp);
+    else if (strstart(&pp, "GNU.sparse.name=")) {
+      if (*pp) {
+        freedup(&pax->name, pp);
+        named = 1;
+      }
+    } else if (strstart(&pp, "GNU.sparse.realsize=")) {
+      if ((pax->oldsparse = tar_paxsize(pp))<0) error_msg("bad PAX size");
+    }
+    // PAX 0.x stores extents in attributes, 1.0 in the member data.
+    else if (strstart(&pp, "GNU.sparse.") && sparse0_field(pp, !pax->sparse))
+      pax->sparse |= TT.hdr.size>1<<20 ? 2 : 1;
+  }
+  if ((named = p-buf<bytes && *p)) error_msg("Malformed extended header");
+  free(buf);
+
+  return named;
+}
+
+// dialectsh: a number with something else in its field
+static int tar_badfield(char *s, int len)
+{
+  if (*s&128) return 0;
+  while (len && *s==' ') s++, len--;
+  while (len && *s>='0' && *s<='7') s++, len--;
+
+  return len && *s && *s!=' ';
+}
+
+// dialectsh: GNU tar's messages and status 2; LEN bytes of the first block are there
+static void tar_noarchive(int len)
+{
+  error_msg("This does not look like a tar archive");
+  if (len>0) error_msg("Skipping to next header");
+  toys.exitval = 2;
+  error_exit("there were errors (see above)");
+}
+
 static void unpack_tar(char *first)
 {
   struct tar_operand *operand;
   struct tar_hdr tar;
-  int i, and = 0, have_mtime = 0, sparse_v0 = 0;
-  struct timespec pax_mtime;
-  long long pax_size = -1, stored;
+  int i, and = 0, begun = 0, acl, sparse_v0;
+  struct timespec mtime;
+  long long stored;
   unsigned maj, min;
   int sized;
-  char *s, *name, *vname;
+  char *s, *name, *vname, *longname = 0, *longlink = 0;
 
+  tar_nopax(&TT.pax);
+  tar_nopax(&TT.all);
   for (;;) {
     if (first) {
       memcpy(&tar, first, i = 512);
@@ -1637,8 +2218,14 @@ static void unpack_tar(char *first)
     } else {
       // align to next block and read it
       if (TT.hdr.size%512) skippy(512-TT.hdr.size%512);
-      i = readall(TT.fd, &tar, 512);
+      if ((i = readall(TT.fd, &tar, 512))<0) tar_readfail();
+      // (dialectsh: a decompressor gave less than a block: its status first)
+      if (!begun && i!=512) {
+        tar_child();
+        tar_noarchive(i);
+      }
     }
+    begun = 1;
 
     // dialectsh: a header cut short by the end of the input ends the archive
     // quietly, as GNU tar
@@ -1650,107 +2237,55 @@ static void unpack_tar(char *first)
       TT.hdr.size = 0;
       continue;
     }
+    // Is this a valid TAR header?
+    if (!tar_isheader(&tar)) error_exit("bad header");
     // ensure null temination even of pathological packets
     tar.padd[0] = and = 0;
-
-    // Is this a valid TAR header?
-    if (!is_tar_header(&tar)) error_exit("bad header");
     TT.hdr.size = OTOI(tar.size);
-    if (TT.hdr.size<0) error_exit("bad header");
+    if (tar_badsize(TT.hdr.size)) error_exit("bad header");
     // (dialectsh: Solaris' old name for a PAX header)
     if (tar.type=='X') tar.type = 'x';
 
-    // If this header isn't writing something to the filesystem (dialectsh: the
-    // type says so in a header without magic too, where a letter that is not
-    // known is a regular file)
-    if (tar.type && (*tar.magic ? (tar.type<'0' || tar.type>'7')
-        && tar.type!='S' : !!strchr("DKLMVgx", tar.type)))
-    {
-      // Skipping a large PAX header can discard the member's sparse map.
-      if (FLAG(x) && tar.type=='x' && TT.hdr.size>1<<20)
-        error_exit("PAX header exceeds 1 MiB");
-      // Skip to next record if unknown type or payload > 1 megabyte
-      if (!strchr("KLx", tar.type) || TT.hdr.size>1<<20) skippy(TT.hdr.size);
-      // Read link or long name
-      else if (tar.type != 'x')
-        alloread(tar.type=='K'?&TT.hdr.link_target:&TT.hdr.name, TT.hdr.size);
-      // Loop through 'x' payload records in "LEN NAME=VALUE\n" format
-      else {
-        char *p, *pp, *buf = 0;
-        unsigned i, len, n;
-        int named = 0;
-
-        // (dialectsh: of two PAX headers for a member the last tells the label)
-        freedup(&TT.hdr.label, 0);
-        alloread(&buf, TT.hdr.size);
-        for (p = buf; (p-buf)<TT.hdr.size; p += len) {
-          i = TT.hdr.size-(p-buf);
-          if (!*p) break; // dialectsh: zeros after the last record are padding
-          if (1!=sscanf(p, "%u %n", &len, &n) || len<n+4 || len>i || n>i) {
-            error_msg("bad header");
-            break;
-          }
-          p[len-1] = 0;
-          pp = p+n;
-          // Ignore "RHT." prefix, if any.
-          strstart(&pp, "RHT.");
-          if (strstart(&pp, "security.selinux=")) freedup(&TT.hdr.label, pp);
-          else if (strstart(&pp, "mtime=")) {
-            char *end;
-            long ns = 0, scale = 100000000;
-            long long sec;
-            int negative = *pp=='-';
-
-            errno = 0;
-            sec = strtoll(pp, &end, 10);
-            if (errno || end==pp) error_exit("bad PAX mtime");
-            if (*end=='.') {
-              if (!isdigit(*++end)) error_exit("bad PAX mtime");
-              while (isdigit(*end)) {
-                ns += (*end++-'0')*scale;
-                scale /= 10;
-              }
-            }
-            if (*end || (negative && ns && sec==LLONG_MIN)) error_exit("bad PAX mtime");
-            if (negative && ns) sec--, ns = 1000000000-ns;
-            pax_mtime = (struct timespec){sec, ns};
-            have_mtime = 1;
-          // (dialectsh: the member's size, over the ustar field's: a file of
-          // 8 GiB or more has it only here, and was cut short)
-          } else if (strstart(&pp, "size=")) {
-            char *end;
-
-            errno = 0;
-            pax_size = strtoll(pp, &end, 10);
-            if (errno || end==pp || *end || pax_size<0)
-              error_exit("bad PAX size");
-          // (dialectsh: a sparse member's path is a placeholder)
-          } else if (strstart(&pp, "path=")) {
-            if (!named) freedup(&TT.hdr.name, pp);
-          }
-          // (dialectsh: the link's target too, over the ustar field's)
-          else if (strstart(&pp, "linkpath="))
-            freedup(&TT.hdr.link_target, pp);
-          else if (strstart(&pp, "GNU.sparse.name=")) {
-            if (*pp) {
-              freedup(&TT.hdr.name, pp);
-              named = 1;
-            }
-          } else if (strstart(&pp, "GNU.sparse.realsize="))
-            TT.hdr.oldsparse = atoll(pp);
-          // PAX 0.x stores extents in attributes, 1.0 in the member data.
-          else if (strstart(&pp, "GNU.sparse.") && sparse0_field(pp, !sparse_v0))
-            sparse_v0 |= TT.hdr.size>1<<20 ? 2 : 1;
-        }
-        free(buf);
-      }
+    // If this header isn't writing something to the filesystem
+    if (tar.type && strchr("KLgx", tar.type)) {
+      if (*tar.magic && smemcmp(tar.magic, "ustar", 5))
+        error_msg("Invalid extended header signature");
+      if (tar.type=='x') tar_readpax(&TT.pax, 0);
+      else if (tar.type=='g') tar_readpax(&TT.all, 1);
+      // Read link or long name (dialectsh: a member never goes by the cut name in
+      // its header instead)
+      else if (TT.hdr.size>1<<20) error_exit("long name exceeds 1 MiB");
+      else alloread(tar.type=='K'?&TT.hdr.link_target:&TT.hdr.name, TT.hdr.size);
 
       continue;
     }
-    if ((sized = pax_size >= 0)) {
-      TT.hdr.size = pax_size;
-      pax_size = -1;
+
+    // dialectsh: what the PAX headers say counts over GNU's long names and the
+    // fields, as in GNU tar
+    acl = tar_acl(&tar);
+    if ((sized = !acl && (TT.pax.size>=0 || TT.all.size>=0)))
+      TT.hdr.size = TT.pax.size>=0 ? TT.pax.size : TT.all.size;
+    // (dialectsh: no file, so never extracted; a listing shows it as an empty file.
+    // It takes the names and records before it, but an access control list leaves
+    // them to its file, and is listed under the same name)
+    if (tar_nofile(&tar)) {
+      skippy(TT.hdr.size+(-TT.hdr.size&511));
+      TT.hdr.size = 0;
+      if (!FLAG(t)) {
+        if (acl) continue;
+        goto done;
+      }
+      if (acl) {
+        freedup(&longname, TT.hdr.name);
+        freedup(&longlink, TT.hdr.link_target);
+      } else TT.pax.sparse = TT.pax.oldsparse = 0;
+      tar.type = '0';
     }
+    if ((s = TT.pax.name ? : TT.all.name)) freedup(&TT.hdr.name, s);
+    if ((s = TT.pax.link ? : TT.all.link)) freedup(&TT.hdr.link_target, s);
+    freedup(&TT.hdr.label, TT.pax.label);
+    TT.hdr.oldsparse = acl ? 0 : TT.pax.oldsparse;
+    sparse_v0 = acl ? 0 : TT.pax.sparse;
 
     // Handle sparse file type
     TT.sparselen = 0;
@@ -1777,7 +2312,7 @@ static void unpack_tar(char *first)
         // If out of data in block check continue flag, stop or load next block
         if (++i>max || !*s) {
           if (!(*sparse ? sparse[504] : ((char *)&tar)[482])) break;
-          xreadall(TT.fd, s = sparse, 512);
+          tar_read(s = sparse, 512);
           max = 41;
           i = 0;
         }
@@ -1802,7 +2337,7 @@ static void unpack_tar(char *first)
         for (i = 0;;) {
           if (s == sparse+512) {
             if (TT.hdr.size<512) break;
-            xreadall(TT.fd, s = sparse, 512);
+            tar_read(s = sparse, 512);
             TT.hdr.size -= 512;
           } else if (!(c = *s++)) break;
           else if (isdigit(c)) {
@@ -1829,27 +2364,36 @@ static void unpack_tar(char *first)
           }
         }
         if (TT.sparselen) {
-          ll = TT.sparse[2*(TT.sparselen-1)]+TT.sparse[2*TT.sparselen-1];
+          ll = tar_mapend();
           if (TT.hdr.oldsparse>ll)
             TT.sparse[2*TT.sparselen++] = TT.hdr.oldsparse;
         }
         // dialectsh: the member's size is the real one, not the stored one
-        ll = TT.sparselen ? TT.sparse[2*TT.sparselen-1]
-          +TT.sparse[2*TT.sparselen-2] : 0;
+        ll = TT.sparselen ? tar_mapend() : 0;
         TT.hdr.ssize = TT.hdr.oldsparse>ll ? TT.hdr.oldsparse : ll;
         TT.hdr.oldsparse = 0;
       }
     }
 
     // At this point, we have something to output. Convert metadata.
-    TT.hdr.mode = OTOI(tar.mode)&0xfff;
-    // (dialectsh: v7 has no magic, but its links are links)
-    if (tar.type<'0' || tar.type>'7') TT.hdr.mode |= 0x8000;
+    // (dialectsh: a damaged mode does not keep a listing from its name)
+    if (FLAG(t) && tar_badfield(tar.mode, sizeof(tar.mode))) {
+      error_msg("Invalid mode");
+      TT.hdr.mode = 0;
+    } else TT.hdr.mode = OTOI(tar.mode)&0xfff;
+    // (dialectsh: v7 has no magic, but its links are links. The directory of a
+    // GNU incremental archive is type D, its data the names that were in it:
+    // passed over below, and nothing is deleted for it)
+    if (tar.type=='D') TT.hdr.mode |= S_IFDIR;
+    else if (tar.type<'0' || tar.type>'7') TT.hdr.mode |= 0x8000;
     else TT.hdr.mode |= (char []){8,8,10,2,6,4,1,8}[tar.type-'0']<<12;
     TT.hdr.uid = OTOI(tar.uid);
     TT.hdr.gid = OTOI(tar.gid);
-    TT.hdr.mtime = have_mtime ? pax_mtime.tv_sec : OTOI(tar.mtime);
-    TT.hdr.mtime_nsec = have_mtime ? pax_mtime.tv_nsec : 0;
+    if (TT.pax.timed) mtime = TT.pax.mtime;
+    else if (TT.all.timed) mtime = TT.all.mtime;
+    else mtime = (struct timespec){OTOI(tar.mtime), 0};
+    TT.hdr.mtime = mtime.tv_sec;
+    TT.hdr.mtime_nsec = mtime.tv_nsec;
     // (dialectsh: v7 has no device numbers, whatever is there)
     maj = *tar.magic ? OTOI(tar.major) : 0;
     min = *tar.magic ? OTOI(tar.minor) : 0;
@@ -1878,16 +2422,20 @@ static void unpack_tar(char *first)
     stored = tar_stored(tar.type, TT.hdr.name, TT.hdr.size, sized);
 
     // Old broken tar recorded dir as "file with trailing slash"
-    if (S_ISREG(TT.hdr.mode) && (s = strend(TT.hdr.name, "/"))) {
-      *s = 0;
-      TT.hdr.mode = (TT.hdr.mode & ~S_IFMT) | S_IFDIR;
+    // (dialectsh: not as a hard link)
+    if (S_ISREG(TT.hdr.mode) && tar.type!='1'
+        && (s = strend(TT.hdr.name, "/"))) {
+      if (tar_unknown(tar.type)) *s = 0;
+      else TT.hdr.mode = (TT.hdr.mode & ~S_IFMT) | S_IFDIR;
     }
 
     // Non-regular files have no contents (dialectsh: what is stored for one
     // all the same is passed over).
     if (TT.hdr.link_target || !S_ISREG(TT.hdr.mode)) {
       skippy(stored+(-stored&511));
-      stored = TT.hdr.ssize = 0;
+      // (a listing shows how long the list of names is, as GNU tar)
+      if (tar.type!='D') TT.hdr.ssize = 0;
+      stored = 0;
     }
     TT.hdr.size = stored;
 
@@ -1953,6 +2501,9 @@ static void unpack_tar(char *first)
 
     if (*name && sparse_v0) error_msg((sparse_v0&2)
       ? "%s: sparse map in a PAX header over 1 MiB" : "%s: bad sparse map", name);
+    // (dialectsh: GNU tar takes "." for the name, which a file cannot have)
+    if (!*vname && !FLAG(t) && !S_ISDIR(TT.hdr.mode))
+      error_msg("member without a name: not extracted");
     if (!*name) skippy(TT.hdr.size);
     else if (FLAG(t)) {
       if (FLAG(v)) {
@@ -1964,6 +2515,8 @@ static void unpack_tar(char *first)
         // a hard link is type h; --numeric-owner shows the ids
         mode_to_string(TT.hdr.mode, perm);
         if (tar.type == '1') *perm = 'h';
+        else if (tar_unknown(tar.type)) *perm = '?';
+        else if (tar.type == 'M') *perm = 'M';
         printf("%s ", perm);
         if (FLAG(numeric_owner) || !*TT.hdr.uname || !*TT.hdr.gname)
           snprintf(ug, sizeof(ug), "%u/%u", TT.hdr.uid, TT.hdr.gid);
@@ -1982,6 +2535,11 @@ static void unpack_tar(char *first)
         printf(" %s ", tar.type=='2' ? "->" : "link to");
         tar_putname(stdout, TT.hdr.link_target);
       }
+      if (FLAG(v) && tar_unknown(tar.type))
+        printf(" unknown file type '%s'", tar_typename(tar.type));
+      // (where in the file it goes on: GNU's header has it before the sparse map)
+      if (FLAG(v) && tar.type == 'M')
+        printf("--Continued at byte %lld--", otoi(369+(char *)&tar, 12));
       xputc('\n');
       skippy(TT.hdr.size);
     } else if (sparse_v0) {
@@ -1997,7 +2555,16 @@ static void unpack_tar(char *first)
         fputc('\n', out);
         if (fflush(out) || ferror(out)) TT.unshown = 1;
       }
-      if (FLAG(O)) sendfile_sparse(1);
+      // (dialectsh: a warning, not an error, as GNU tar)
+      if (tar_unknown(tar.type))
+        fprintf(stderr, "%s: %s: Unknown file type '%s', extracted as normal "
+          "file\n", toys.which->name, name, tar_typename(tar.type));
+      // (dialectsh: the beginning is not here: no file, told, as GNU tar)
+      if (tar.type == 'M') {
+        error_msg("%s: Cannot extract -- file is continued from another volume",
+          name);
+        skippy(TT.hdr.size);
+      } else if (FLAG(O)) sendfile_sparse(1);
       else if (FLAG(to_command)) {
         if (S_ISREG(TT.hdr.mode)) {
           int fd, pid;
@@ -2013,26 +2580,29 @@ static void unpack_tar(char *first)
           xsetenv(xmprintf("TAR_GID=%o", TT.hdr.gid), 0);
 
           pid = xpopen((char *[]){"sh", "-c", TT.to_command, NULL}, &fd, 0);
-          // TODO: short write exits tar here, other skips data.
+          vp_pipew(1);
           sendfile_sparse(fd);
+          vp_pipew(-1);
           close(fd);
           fd = xpclose_both(pid, 0);
           if (fd) error_msg("%d: Child returned %d", pid, fd);
         }
       } else {
         extract_to_disk(name);
-        if (FLAG(recursive_unlink)) tar_markours(name);
       }
     }
 
 done:
-    have_mtime = sparse_v0 = 0;
+    if (!acl) tar_nopax(&TT.pax);
     free(TT.hdr.name);
     free(TT.hdr.link_target);
     free(TT.hdr.uname);
     free(TT.hdr.gname);
     free(TT.hdr.label);
-    TT.hdr.name = TT.hdr.link_target = TT.hdr.label = 0;
+    TT.hdr.label = TT.hdr.uname = TT.hdr.gname = 0;
+    TT.hdr.name = longname;
+    TT.hdr.link_target = longlink;
+    longname = longlink = 0;
   }
 }
 
@@ -2120,6 +2690,11 @@ static void tar_usage(char *msg)
 // the option for a compressed file that starts with these bytes, or 0
 static long long tar_compression(char *hdr)
 {
+  // (dialectsh: compress, which gzip reads, and lzop)
+  if (SWAP_BE16(*(short *)hdr)==0x1f9d || !smemcmp(hdr, "\x89LZO\0\r\n\x1a\n", 9)) {
+    TT.I = *hdr==0x1f ? "gzip" : "lzop";
+    return FLAG_I;
+  }
   if (SWAP_BE16(*(short *)hdr)==0x1f8b) return FLAG_z;
   if (!smemcmp(hdr, "BZh", 3)) return FLAG_j;
   if (!smemcmp(hdr, "\x28\xb5\x2f\xfd", 4)) return FLAG_Z;
@@ -2148,50 +2723,6 @@ static int tar_onlyzeros(void)
   return !len;
 }
 
-// dialectsh: read what must be there of an archive that is to be written on
-static void tar_need(void *buf, long len)
-{
-  if (readall(TT.fd, buf, len) != len) tar_unusable("Unexpected EOF in archive");
-}
-
-// dialectsh: the records of a PAX header that say where the next member ends
-// and, for -u, what it is
-static void tar_seekpax(char *buf, long left, char **name, long long *size,
-  struct timespec *mtime)
-{
-  int named = 0;
-  char *p, *end;
-  long len;
-
-  // (zeros after the last record are padding)
-  for (; left>0 && *buf; left -= len, buf += len) {
-    len = strtol(buf, &p, 10);
-    if (*p != ' ' || len<=p-buf || len>left) tar_unusable("bad header");
-    buf[len-1] = 0;
-    p++;
-    strstart(&p, "RHT.");
-    if (strstart(&p, "size=")) {
-      errno = 0;
-      *size = strtoll(p, &end, 10);
-      if (errno || end==p || *end || *size<0) tar_unusable("bad PAX size");
-    } else if (strstart(&p, "mtime=")) {
-      long scale = 100000000;
-
-      mtime->tv_sec = strtoll(p, &end, 10);
-      mtime->tv_nsec = 0;
-      if (*end=='.') for (; isdigit(*++end); scale /= 10)
-        mtime->tv_nsec += (*end-'0')*scale;
-      if (*p=='-' && mtime->tv_nsec) {
-        mtime->tv_sec--;
-        mtime->tv_nsec = 1000000000-mtime->tv_nsec;
-      }
-    } else if (strstart(&p, "GNU.sparse.name=")) {
-      named = 1;
-      freedup(name, p);
-    } else if (strstart(&p, "path=") && !named) freedup(name, p);
-  }
-}
-
 // dialectsh: -r and -u write after the last member of the archive (where
 // its zero blocks start); -u keeps each member's name and mtime. What cannot
 // be followed to its end is not written on
@@ -2201,11 +2732,13 @@ static void tar_seekend(void)
   struct stat st;
   // (a header's time stands for its whole second, with a PAX header for its
   // start, as GNU tar has it)
-  struct timespec none = {0, 999999999}, mtime = none;
-  long long off = 0, size, pax_size = -1, all_size = -1;
-  char *name = 0, *buf = 0;
+  struct timespec mtime;
+  long long off = 0, size;
+  char *name = 0, *buf = 0, *s;
   int i, len, zeros = 0, paxed = 0, waiting = 0, was = toys.exitval;
 
+  tar_nopax(&TT.pax);
+  tar_nopax(&TT.all);
   toys.exitval = 2;
   if (fstat(TT.fd, &st)) perror_exit("stat");
   for (;;) {
@@ -2222,7 +2755,7 @@ static void tar_seekend(void)
       if (!off || zeros++) break;
       continue;
     }
-    if (len != 512 || !is_tar_header(&h)) {
+    if (len != 512 || !tar_isheader(&h)) {
       if (zeros) break;
       if (!off && tar_compression((char *)&h))
         tar_unusable("Cannot update compressed archives");
@@ -2232,48 +2765,58 @@ static void tar_seekend(void)
     zeros = 0;
     size = OTOI(h.size);
     // Metadata for the next member, or a member
-    if (h.type && strchr("KLgxX", h.type)) {
+    if (tar_acl(&h)) {
+      if (size<0 || (S_ISREG(st.st_mode) && size>st.st_size))
+        tar_unusable("Unexpected EOF in archive");
+      skippy(size+(-size&511));
+    } else if (h.type && strchr("KLgxX", h.type)) {
       if (size<0 || (S_ISREG(st.st_mode) && size>st.st_size) || size>1<<28)
         tar_unusable("Unexpected EOF in archive");
       if (h.type != 'g') waiting = 1;
-      free(buf);
-      buf = xzalloc(size+512);
-      tar_need(buf, (size+511)/512*512);
-      buf[size] = 0;
-      if (h.type == 'L') freedup(&name, buf);
-      else if (h.type == 'x' || h.type == 'X') {
-        paxed = 1;
-        tar_seekpax(buf, size, &name, &pax_size, &mtime);
-      } else if (h.type == 'g') {
-        struct timespec when;
-        char *path = 0;
-
-        // One size for all members: they are not read like that
-        tar_seekpax(buf, size, &path, &all_size, &when);
-        free(path);
-        if (all_size>=0) tar_unusable("PAX size for all members");
+      if (strchr("KL", h.type)) {
+        free(buf);
+        buf = xzalloc(size+1);
+        tar_read(buf, size);
+        if (h.type == 'L') freedup(&name, buf);
+      } else {
+        // (what is wrong but does not hide the end is told, and is status 2)
+        TT.hdr.size = size;
+        toys.exitval = 0;
+        i = tar_readpax(h.type=='g' ? &TT.all : &TT.pax, h.type=='g');
+        if (toys.exitval) was = 2;
+        toys.exitval = 2;
+        if (i) error_exit("Error is not recoverable: exiting now");
+        // One name or size for all members: the new ones would get it, and with
+        // --remove-files nothing else had their names
+        if (TT.all.size>=0) tar_unusable("PAX size for all members");
+        if (TT.all.name) tar_unusable("PAX path for all members");
+        if (TT.all.link) tar_unusable("PAX linkpath for all members");
+        if (h.type != 'g') paxed = 1;
       }
+      skippy(-size&511);
     } else {
+      if ((s = TT.pax.name ? : TT.all.name)) freedup(&name, s);
       if (!name) name = tar_fieldname(&h);
-      if (pax_size>=0) size = pax_size;
-      size = tar_stored(h.type, name, size, pax_size>=0);
+      if (TT.pax.size>=0) size = TT.pax.size;
+      size = tar_stored(h.type, name, size, TT.pax.size>=0);
       if (FLAG(u)) {
-        struct arg_list *al = xzalloc(sizeof(*al));
+        struct tar_seen *ts;
+        struct timespec *newest;
 
-        if (!mtime.tv_sec && mtime.tv_nsec == none.tv_nsec) {
-          mtime.tv_sec = OTOI(h.mtime);
-          if (paxed) mtime.tv_nsec = 0;
-        }
-        al->arg = xmprintf("%lld %ld %s", (long long)mtime.tv_sec,
-          mtime.tv_nsec, name);
-        al->next = TT.upd;
-        TT.upd = al;
+        if (TT.pax.timed) mtime = TT.pax.mtime;
+        else if (TT.all.timed) mtime = TT.all.mtime;
+        else mtime = (struct timespec){OTOI(h.mtime), paxed ? 0 : 999999999};
+        // (of several members with one name the newest counts)
+        ts = tar_seen(&TT.upd, name, tar_namelen(name));
+        newest = (void *)ts->arg;
+        if (!newest) ts->arg = (void *)(newest = xmemdup(&mtime, sizeof(mtime)));
+        else if (tar_newer(&mtime, newest)) *newest = mtime;
       }
       // The rest of a sparse member's map lies before its data, not counted
       if (h.type == 'S' && ((char *)&h)[482]) {
         char map[512];
 
-        do tar_need(map, 512); while (map[504]);
+        do tar_read(map, 512); while (map[504]);
       }
       off = lseek(TT.fd, 0, SEEK_CUR);
       if (size<0 || size>LLONG_MAX-512-off || (S_ISREG(st.st_mode)
@@ -2281,8 +2824,7 @@ static void tar_seekend(void)
         tar_unusable("Unexpected EOF in archive");
       if (lseek(TT.fd, size+(-size&511), SEEK_CUR)<0) perror_exit("seek");
       freedup(&name, 0);
-      pax_size = -1;
-      mtime = none;
+      tar_nopax(&TT.pax);
       paxed = waiting = 0;
     }
     off = lseek(TT.fd, 0, SEEK_CUR);
@@ -2297,23 +2839,9 @@ static void tar_seekend(void)
 // dialectsh: -u leaves out a file the archive holds as new or newer
 static int tar_uptodate(char *name, struct timespec *mtime)
 {
-  struct arg_list *al;
-  char *s, *n = xstrdup(name);
-  int len = strlen(n);
+  struct tar_seen *ts = tar_find(&TT.upd, name, tar_namelen(name));
 
-  while (len>1 && n[len-1] == '/') n[--len] = 0;
-  for (al = TT.upd; al; al = al->next) {
-    long long t = strtoll(al->arg, &s, 10);
-    long ns = strtol(s, &s, 10);
-    int l = strlen(++s);
-
-    while (l>1 && s[l-1] == '/') l--;
-    if (l == len && !strncmp(s, n, l) && (t > mtime->tv_sec
-        || (t == mtime->tv_sec && ns >= mtime->tv_nsec))) break;
-  }
-  free(n);
-
-  return !!al;
+  return ts && !tar_newer(mtime, (void *)ts->arg);
 }
 
 static char *get_archiver()
@@ -2547,28 +3075,24 @@ void tar_main(void)
   if (FLAG(x)||FLAG(t)) {
     char *hdr = 0;
 
+    vp_atend(tar_status);
+
     // autodetect compression type when not specified
     if (!(FLAG(j)||FLAG(z)||FLAG(I)||FLAG(J)||FLAG(Z))) {
       // dialectsh: the whole first block (or all there is before EOF), as a
       // pipe can hand it over in several reads
       len = readall(TT.fd, hdr = toybuf+sizeof(toybuf)-512, 512);
-      if (len<0) perror_exit("xread");
+      if (len<0) tar_readfail();
       // dialectsh: a first block of zeroes is an archive with no member (as
       // tar -c writes when it leaves everything out), as GNU tar reads it
       for (ii = 0; len==512 && ii<512 && !hdr[ii]; ii++);
       if (ii==512) {
         if (!lseek(TT.fd, -len, SEEK_CUR)) hdr = 0;
-      } else if (len!=512 || !is_tar_header(hdr)) {
+      } else if (len!=512 || !tar_isheader((void *)hdr)) {
         long long how = tar_compression(hdr);
 
         if (how) toys.optflags |= how;
-        else {
-          // (dialectsh: GNU tar's messages and status 2)
-          error_msg("This does not look like a tar archive");
-          if (len>0) error_msg("Skipping to next header");
-          toys.exitval = 2;
-          error_exit("there were errors (see above)");
-        }
+        else tar_noarchive(len);
 
         // if we can seek back we don't need to loop and copy data
         if (!lseek(TT.fd, -len, SEEK_CUR)) hdr = 0;
@@ -2578,7 +3102,7 @@ void tar_main(void)
         // GNU tar refuses it too)
         else {
           error_msg("Archive is compressed. Use %s option", FLAG(z) ? "-z"
-            : FLAG(j) ? "-j" : FLAG(J) ? "-J" : "--zstd");
+            : FLAG(I) ? (*TT.I=='g' ? "-I gzip" : "-I lzop") : FLAG(j) ? "-j" : FLAG(J) ? "-J" : "--zstd");
           toys.exitval = 2;
           error_exit("Error is not recoverable: exiting now");
         }
@@ -2591,8 +3115,9 @@ void tar_main(void)
         FLAG(z)?"zcat" : FLAG(j)?"bzcat" : FLAG(Z)?"zstdcat" : "xzcat");
 
       // Toybox provides more decompressors than compressors, so try them first
+      // (dialectsh: there is a built-in xzcat but no xz)
       TT.pid = xpopen_both(zcat ? (char *[]){zcat->str, 0} :
-        tar_filter("-d"), pipefd);
+        FLAG(J) && !FLAG(I) ? (char *[]){"xzcat", 0} : tar_filter("-d"), pipefd);
       if (CFG_TOYBOX_FREE) llist_traverse(zcat, free);
 
       if (!hdr) {
@@ -2630,7 +3155,7 @@ void tar_main(void)
       }
     }
 
-    if (FLAG(x)) sigatexit(tar_dirsdone);
+    if (FLAG(x)) vp_atend(tar_dirsdone);
     unpack_tar(hdr);
     tar_dirsdone(0);
     if (FLAG(x) && FLAG(k) && toys.exitval) toys.exitval = 2;
@@ -2754,6 +3279,7 @@ void tar_main(void)
     tar_forget(&TT.warned);
     tar_forget(&TT.links);
     tar_forget(&TT.ours);
+    tar_forget(&TT.upd);
     free(TT.cwd);
     close(TT.fd);
   }

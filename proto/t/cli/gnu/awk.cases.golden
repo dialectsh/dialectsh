@@ -1,4 +1,13 @@
 {
+"IFS=a PWD=/nowhere awk 'BEGIN { system(\"x=banana; echo $x; [ \\\"$PWD\\\" = \\\"$(pwd)\\\" ] && echo here\"); ENVIRON[\"IFS\"] = \"n\"; system(\"x=banana; echo $x\") }'": {
+"err": "",
+"out": "YmFuYW5hCmhlcmUKYmFuYW5hCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
 "LC_ALL=C.UTF-8 awk 'BEGIN { print length(\"h\u00e9llo\"), substr(\"h\u00e9llo\", 2, 2), index(\"h\u00e9llo\",\"l\") }'": {
 "err": "",
 "out": "NSDDqWwgMwo=",
@@ -20,6 +29,69 @@
 "LC_ALL=C.UTF-8 awk '{ print toupper($0) }' uni.txt": {
 "err": "",
 "out": "Q0FGw4kg5pel5pysIFgKTkHDj1ZFIFkK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"OLD=old awk 'BEGIN { ENVIRON[\"\"] = \"e\"; ENVIRON[\"A=B\"] = \"e\"; ENVIRON[\"=C\"] = \"e\"; ENVIRON[\"OLD=x\"] = \"e\"; ENVIRON[\"Z\"] = \"z\"; system(\"env | grep -E \\\"^(=|A|OLD=)|=e\\\"; echo [$Z] [$OLD]\") }'": {
+"err": "",
+"out": "T0xEPW9sZApbel0gW29sZF0K",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"POSIXLY_CORRECT=1 awk 'BEGIN { ENVIRON[\"Z\"] = \"new\"; system(\"echo [${Z-unset}]\") }'": {
+"err": "",
+"out": "W3Vuc2V0XQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"Z=old Y=y awk 'function f(a) { a[\"Z\"] = \"f\"; delete a[\"Y\"] } BEGIN { f(ENVIRON); system(\"echo [$Z] [${Y-unset}]\") }'": {
+"err": "",
+"out": "W2ZdIFt1bnNldF0K",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"Z=old awk 'BEGIN { ENVIRON[\"Z\"] = \"new\"; system(\"echo [$Z]\"); delete ENVIRON[\"Z\"]; system(\"echo [${Z-unset}]\"); ENVIRON[\"Z\"] = \"\"; system(\"echo [${Z-unset}]\") }'": {
+"err": "",
+"out": "W25ld10KW3Vuc2V0XQpbXQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"Z=old awk 'BEGIN { delete ENVIRON; system(\"echo [${Z-unset}] [${HOME-unset}]\"); ENVIRON[\"Z\"] = \"again\"; system(\"echo [$Z] [${HOME-unset}]\") }'": {
+"err": "",
+"out": "W3Vuc2V0XSBbdW5zZXRdClthZ2Fpbl0gW3Vuc2V0XQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"Z=old awk 'BEGIN { split(\"a=b=c\", ENVIRON, \"=\"); system(\"echo [${Z-unset}] [${HOME-unset}]\") }'": {
+"err": "",
+"out": "W3Vuc2V0XSBbdW5zZXRdCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"Z=old awk 'BEGIN { sub(/l/, \"L\", ENVIRON[\"Z\"]); system(\"echo [$Z]\"); gsub(/[a-z]/, \"<&>\", ENVIRON[\"Z\"]); system(\"echo \\\"[$Z]\\\"\") }'": {
+"err": "",
+"out": "W29MZF0KWzxvPkw8ZD5dCg==",
 "rc": 0,
 "tree": [
 [],
@@ -107,6 +179,15 @@
 []
 ]
 },
+"awk 'BEGIN { \"echo got\" | getline ENVIRON[\"Z\"]; system(\"echo [$Z]\"); getline ENVIRON[\"Z\"] < \"f1\"; system(\"echo [$Z]\") }'": {
+"err": "",
+"out": "W2dvdF0KWzFdCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
 "awk 'BEGIN { \"echo hi\" | getline x; print x; close(\"echo hi\") }'": {
 "err": "",
 "out": "aGkK",
@@ -146,6 +227,42 @@
 "awk 'BEGIN { ENVIRON[\"HOME\"] != \"\"; print (length(ENVIRON) > 0) }'": {
 "err": "",
 "out": "MQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { ENVIRON[\"Y\"] = \"l1\\nl2\"; ENVIRON[\"Z\"] = \"a=b \\\"c\\\" $HOME\"; system(\"echo \\\"[$Y] [$Z]\\\"\") }'": {
+"err": "",
+"out": "W2wxCmwyXSBbYT1iICJjIiAkSE9NRV0K",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { ENVIRON[\"Z\"] = \"new\"; system(\"echo [$Z]\"); c = \"echo [$Z]\"; c | getline x; print x; fflush(); print \"\" | c; close(c); c |& getline x; print x }'": {
+"err": "",
+"out": "W25ld10KW25ld10KW25ld10KW25ld10K",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { ENVIRON[\"Z\"] = 3; system(\"echo [$Z]\") }'": {
+"err": "",
+"out": "W10K",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { ENVIRON[\"Z\"] = unassigned; system(\"echo [${Z-unset}]\") }'": {
+"err": "",
+"out": "W10K",
 "rc": 0,
 "tree": [
 [],
@@ -269,6 +386,15 @@
 []
 ]
 },
+"awk 'BEGIN { SYMTAB[\"ENVIRON\"][\"Z\"] = \"s\"; system(\"echo [$Z]\") }'": {
+"err": "",
+"out": "W3NdCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
 "awk 'BEGIN { a[\"c\"]=1; a[\"a\"]=2; a[\"b\"]=3; n = asorti(a, b); for (i=1;i<=n;i++) printf \"%s \", b[i]; print \"\" }'": {
 "err": "",
 "out": "YSBiIGMgCg==",
@@ -305,6 +431,15 @@
 []
 ]
 },
+"awk 'BEGIN { a[1] = \"p\"; asort(a, ENVIRON); system(\"echo [${HOME-unset}]\") }'": {
+"err": "",
+"out": "W3Vuc2V0XQo=",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
 "awk 'BEGIN { a[1]; a[2]; delete a; print length(a) }'": {
 "err": "",
 "out": "MAo=",
@@ -326,6 +461,15 @@
 "awk 'BEGIN { a[3]=\"c\"; a[1]=\"a\"; a[2]=\"b\"; n = asort(a); for (i=1;i<=n;i++) printf \"%s \", a[i]; print \"\" }'": {
 "err": "",
 "out": "YSBiIGMgCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk 'BEGIN { c = \"while read -r a; do echo $a [$Z]; done\"; ENVIRON[\"Z\"] = \"one\"; print \"x\" | c; ENVIRON[\"Z\"] = \"two\"; print \"y\" | c; close(c); print \"z\" | c; close(c) }'": {
+"err": "",
+"out": "eCBbb25lXQp5IFtvbmVdCnogW3R3b10K",
 "rc": 0,
 "tree": [
 [],
@@ -1124,6 +1268,15 @@
 []
 ]
 },
+"awk 'BEGIN { x = ENVIRON[\"Z\"]; y = \"Y\" in ENVIRON; system(\"echo [${Z-unset}] [${Y-unset}]\") }'": {
+"err": "",
+"out": "W3Vuc2V0XSBbdW5zZXRdCg==",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
 "awk 'BEGIN { x[\"a\"] = 1; for (k in x) delete x[k]; print length(x) }'": {
 "err": "",
 "out": "MAo=",
@@ -1244,6 +1397,15 @@
 "awk '{ $7 = \"x\"; print; print NF }' data.txt": {
 "err": "",
 "out": "bmFtZSBhZ2UgY2l0eSAgICB4CjcKYWxpY2UgMzAgcGFyaXMgICAgeAo3CmJvYiA0IHJvbWUgICAgeAo3CmNoYXJsb3R0ZSAxMDAgbmV3LXlvcmsgICAgeAo3CmRhdmUgMzAgb3NsbyAgICB4CjcK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk '{ ENVIRON[\"Z\"] = $1; system(\"echo [$Z]\") }' data.txt": {
+"err": "",
+"out": "W25hbWVdClthbGljZV0KW2JvYl0KW2NoYXJsb3R0ZV0KW2RhdmVdCg==",
 "rc": 0,
 "tree": [
 [],
@@ -1512,6 +1674,15 @@
 "awk --lint=fatal 'BEGIN { print \"ok\" }'": {
 "err": "",
 "out": "b2sK",
+"rc": 0,
+"tree": [
+[],
+[]
+]
+},
+"awk --posix 'BEGIN { ENVIRON[\"Z\"] = \"new\"; system(\"echo [${Z-unset}]\") }'": {
+"err": "",
+"out": "W3Vuc2V0XQo=",
 "rc": 0,
 "tree": [
 [],

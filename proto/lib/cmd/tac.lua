@@ -175,15 +175,20 @@ local function tac(o, re, data, ctype)
   return table.concat(out)
 end
 
+local function why(f, e, opened)
+  if not opened then return "failed to open '" .. f .. "' for reading: " .. tostring(e) end
+  return (f == "-" and "'standard input'" or f) .. ": read error: " .. tostring(e)
+end
+
 local function run(S, a)
   local o, files = parse(a)
   local re = o.r and basic(o.s) or nil
   local ctype = re and H.locale(S)
   local status = 0
   for _, f in ipairs(files) do
-    local data, e = H.read(f)
+    local data, e, opened = H.read(f)
     if not data then
-      vp.write(2, "tac: failed to open '" .. f .. "' for reading: " .. tostring(e) .. "\n")
+      vp.write(2, "tac: " .. why(f, e, opened) .. "\n")
       status = 1
     elseif not vp.write(1, tac(o, re, data, ctype)) then
       return 1

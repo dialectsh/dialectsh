@@ -7027,3 +7027,185 @@ tree + q d 755 new
 tree + q/a f 644 5 7bae8076a577 new
 tree + q/b f 644 2 89e6c98d9288 978307200
 tree + q/c f 644 3 2bd2965b6208 1009843200
+@@ show() { for f in $(ls -A); do if [ -d $f ] && [ ! -L $f ]; then for g in $(ls -A $f); do echo \x22$f/$g=$(readlink $f/$g || cat $f/$g)\x22; done; else echo \x22$f=$(readlink $f || cat $f)\x22; fi; done | tr \x22\\n\x22 \x22 \x22; echo; }; for c in 'mv -b a~ a' 'mv -b ./a~ a' 'mv -b d/../a~ a' 'mv -b ld/../a~ a' 'mv -b $PWD/a~ a' 'mv -bf a~ a' 'mv -bT a~ a' 'touch -d 2001-01-01 a; mv -bu a~ a'; do mkdir q; cd q; VERSION_CONTROL=simple; export VERSION_CONTROL; echo A > a; echo S > a~; echo B > a.bak; echo N > a.~1~; ln a~ hl; ln -s a~ sl; mkdir d; echo DA > d/a; ln -s d ld; echo o > o; eval \x22$c\x22; echo \x22$c: $?\x22; show; cd ..; rm -r q; done
+status 0
+out "mv -b a~ a: 1\na=A a.bak=B a.~1~=N a~=S d/a=DA hl=S ld=d o=o sl=a~ \nmv -b ./a~ a: 1\na=A a.bak=B a.~1~=N a~=S d/a=DA hl=S ld=d o=o sl=a~ \nmv -b d/../a~ a: 1\na=A a.bak=B a.~1~=N a~=S d/a=DA hl=S ld=d o=o sl=a~ \nmv -b ld/../a~ a: 1\na=A a.bak=B a.~1~=N a~=S d/a=DA hl=S ld=d o=o sl=a~ \nmv -b $PWD/a~ a: 1\na=A a.bak=B a.~1~=N a~=S d/a=DA hl=S ld=d o=o sl=a~ \nmv -bf a~ a: 1\na=A a.bak=B a.~1~=N a~=S d/a=DA hl=S ld=d o=o sl=a~ \nmv -bT a~ a: 1\na=A a.bak=B a.~1~=N a~=S d/a=DA hl=S ld=d o=o sl=a~ \ntouch -d 2001-01-01 a; mv -bu a~ a: 1\na=A a.bak=B a.~1~=N a~=S d/a=DA hl=S ld=d o=o sl=a~ \n"
+err "mv: backing up 'a' might destroy source;  'a~' not moved\nmv: backing up 'a' might destroy source;  './a~' not moved\nmv: backing up 'a' might destroy source;  'd/../a~' not moved\nmv: backing up 'a' might destroy source;  'ld/../a~' not moved\nmv: backing up 'a' might destroy source;  '@D@/w/q/a~' not moved\nmv: backing up 'a' might destroy source;  'a~' not moved\nmv: backing up 'a' might destroy source;  'a~' not moved\nmv: backing up 'a' might destroy source;  'a~' not moved\n"
+@@ show() { for f in $(ls -A); do if [ -d $f ] && [ ! -L $f ]; then for g in $(ls -A $f); do echo \x22$f/$g=$(readlink $f/$g || cat $f/$g)\x22; done; else echo \x22$f=$(readlink $f || cat $f)\x22; fi; done | tr \x22\\n\x22 \x22 \x22; echo; }; for c in 'mv -S .bak --backup=simple a.bak a' 'SIMPLE_BACKUP_SUFFIX=.bak mv --backup=simple a.bak a' 'VERSION_CONTROL=never mv -b a~ a' 'mv --backup=numbered a~ a' 'mv --backup=numbered a.~1~ a' 'mv --backup=existing a~ a' 'mv --backup=existing a.~1~ a' 'mv --backup=simple hl a' 'mv --backup=simple sl a'; do mkdir q; cd q; echo A > a; echo S > a~; echo B > a.bak; echo N > a.~1~; ln a~ hl; ln -s a~ sl; mkdir d; echo DA > d/a; ln -s d ld; echo o > o; eval \x22$c\x22; echo \x22$c: $?\x22; show; cd ..; rm -r q; done
+status 0
+out "mv -S .bak --backup=simple a.bak a: 1\na=A a.bak=B a.~1~=N a~=S d/a=DA hl=S ld=d o=o sl=a~ \nSIMPLE_BACKUP_SUFFIX=.bak mv --backup=simple a.bak a: 1\na=A a.bak=B a.~1~=N a~=S d/a=DA hl=S ld=d o=o sl=a~ \nVERSION_CONTROL=never mv -b a~ a: 1\na=A a.bak=B a.~1~=N a~=S d/a=DA hl=S ld=d o=o sl=a~ \nmv --backup=numbered a~ a: 0\na=S a.bak=B a.~1~=N a.~2~=A d/a=DA hl=S ld=d o=o sl=a~ \nmv --backup=numbered a.~1~ a: 0\na=N a.bak=B a.~2~=A a~=S d/a=DA hl=S ld=d o=o sl=a~ \nmv --backup=existing a~ a: 1\na=A a.bak=B a.~1~=N a~=S d/a=DA hl=S ld=d o=o sl=a~ \nmv --backup=existing a.~1~ a: 0\na=N a.bak=B a.~2~=A a~=S d/a=DA hl=S ld=d o=o sl=a~ \nmv --backup=simple hl a: 0\na=S a.bak=B a.~1~=N a~=A d/a=DA ld=d o=o sl=a~ \nmv --backup=simple sl a: 0\na=a~ a.bak=B a.~1~=N a~=A d/a=DA hl=S ld=d o=o \n"
+err "mv: backing up 'a' might destroy source;  'a.bak' not moved\nmv: backing up 'a' might destroy source;  'a.bak' not moved\nmv: backing up 'a' might destroy source;  'a~' not moved\nmv: backing up 'a' might destroy source;  'a~' not moved\n"
+@@ show() { for f in $(ls -A); do if [ -d $f ] && [ ! -L $f ]; then for g in $(ls -A $f); do echo \x22$f/$g=$(readlink $f/$g || cat $f/$g)\x22; done; else echo \x22$f=$(readlink $f || cat $f)\x22; fi; done | tr \x22\\n\x22 \x22 \x22; echo; }; for c in 'mv --backup=simple a~ o d' 'mv --backup=simple -t d a~ o' 'mv --backup=simple a~ d/../a' 'cd d; mv --backup=simple ../a~ ../a; cd ..'; do mkdir q; cd q; echo A > a; echo S > a~; echo B > a.bak; echo N > a.~1~; ln a~ hl; ln -s a~ sl; mkdir d; echo DA > d/a; ln -s d ld; echo o > o; eval \x22$c\x22; echo \x22$c: $?\x22; show; cd ..; rm -r q; done
+status 0
+out "mv --backup=simple a~ o d: 0\na=A a.bak=B a.~1~=N d/a=DA d/a~=S d/o=o hl=S ld=d sl=a~ \nmv --backup=simple -t d a~ o: 0\na=A a.bak=B a.~1~=N d/a=DA d/a~=S d/o=o hl=S ld=d sl=a~ \nmv --backup=simple a~ d/../a: 1\na=A a.bak=B a.~1~=N a~=S d/a=DA hl=S ld=d o=o sl=a~ \ncd d; mv --backup=simple ../a~ ../a; cd ..: 0\na=A a.bak=B a.~1~=N a~=S d/a=DA hl=S ld=d o=o sl=a~ \n"
+err "mv: backing up 'd/../a' might destroy source;  'a~' not moved\nmv: backing up '../a' might destroy source;  '../a~' not moved\n"
+@@ show() { for f in $(ls -A); do if [ -d $f ] && [ ! -L $f ]; then for g in $(ls -A $f); do echo \x22$f/$g=$(readlink $f/$g || cat $f/$g)\x22; done; else echo \x22$f=$(readlink $f || cat $f)\x22; fi; done | tr \x22\\n\x22 \x22 \x22; echo; }; for c in 'cp --backup=simple a~ a' 'cp --backup=simple -f a~ a' 'cp --backup=simple -l a~ a' 'cp --backup=simple -s a~ a' 'cp --backup=simple -a a~ a' 'cp --backup=simple hl a' 'cp --backup=simple -l hl a' 'cp --backup=simple --remove-destination a~ a' 'install --backup=simple a~ a' 'install --backup=simple -S .bak a.bak a' 'install --backup=simple -C a~ a'; do mkdir q; cd q; echo A > a; echo S > a~; echo B > a.bak; echo N > a.~1~; ln a~ hl; ln -s a~ sl; mkdir d; echo DA > d/a; ln -s d ld; echo o > o; eval \x22$c\x22; echo \x22$c: $?\x22; show; cd ..; rm -r q; done
+status 0
+out "cp --backup=simple a~ a: 1\na=A a.bak=B a.~1~=N a~=S d/a=DA hl=S ld=d o=o sl=a~ \ncp --backup=simple -f a~ a: 1\na=A a.bak=B a.~1~=N a~=S d/a=DA hl=S ld=d o=o sl=a~ \ncp --backup=simple -l a~ a: 1\na=A a.bak=B a.~1~=N a~=S d/a=DA hl=S ld=d o=o sl=a~ \ncp --backup=simple -s a~ a: 1\na=A a.bak=B a.~1~=N a~=S d/a=DA hl=S ld=d o=o sl=a~ \ncp --backup=simple -a a~ a: 1\na=A a.bak=B a.~1~=N a~=S d/a=DA hl=S ld=d o=o sl=a~ \ncp --backup=simple hl a: 0\na=S a.bak=B a.~1~=N a~=A d/a=DA hl=S ld=d o=o sl=a~ \ncp --backup=simple -l hl a: 0\na=S a.bak=B a.~1~=N a~=A d/a=DA hl=S ld=d o=o sl=a~ \ncp --backup=simple --remove-destination a~ a: 1\na=A a.bak=B a.~1~=N a~=S d/a=DA hl=S ld=d o=o sl=a~ \ninstall --backup=simple a~ a: 1\na=A a.bak=B a.~1~=N a~=S d/a=DA hl=S ld=d o=o sl=a~ \ninstall --backup=simple -S .bak a.bak a: 1\na=A a.bak=B a.~1~=N a~=S d/a=DA hl=S ld=d o=o sl=a~ \ninstall --backup=simple -C a~ a: 1\na=A a.bak=B a.~1~=N a~=S d/a=DA hl=S ld=d o=o sl=a~ \n"
+err "cp: backing up 'a' might destroy source;  'a~' not copied\ncp: backing up 'a' might destroy source;  'a~' not copied\ncp: backing up 'a' might destroy source;  'a~' not copied\ncp: backing up 'a' might destroy source;  'a~' not copied\ncp: backing up 'a' might destroy source;  'a~' not copied\ncp: backing up 'a' might destroy source;  'a~' not copied\ninstall: backing up 'a' might destroy source;  'a~' not copied\ninstall: backing up 'a' might destroy source;  'a.bak' not copied\ninstall: backing up 'a' might destroy source;  'a~' not copied\n"
+@@ show() { for f in $(ls -A); do if [ -d $f ] && [ ! -L $f ]; then for g in $(ls -A $f); do echo \x22$f/$g=$(readlink $f/$g || cat $f/$g)\x22; done; else echo \x22$f=$(readlink $f || cat $f)\x22; fi; done | tr \x22\\n\x22 \x22 \x22; echo; }; for c in 'mv --backup=numbered x/a y/a d' 'mv --backup=simple x/a y/a d' 'cp --backup=numbered x/a y/a d' 'cp --backup=simple x/a y/a d' 'ln --backup=numbered -f x/a y/a d' 'install --backup=numbered x/a y/a d'; do mkdir q; cd q; mkdir d x y; echo D > d/a; echo X > x/a; echo Y > y/a; eval \x22$c\x22; echo \x22$c: $?\x22; show; cd ..; rm -r q; done
+status 0
+out "mv --backup=numbered x/a y/a d: 0\nd/a=Y d/a.~1~=D d/a.~2~=X \nmv --backup=simple x/a y/a d: 1\nd/a=X d/a~=D y/a=Y \ncp --backup=numbered x/a y/a d: 0\nd/a=Y d/a.~1~=D d/a.~2~=X x/a=X y/a=Y \ncp --backup=simple x/a y/a d: 1\nd/a=X d/a~=D x/a=X y/a=Y \nln --backup=numbered -f x/a y/a d: 0\nd/a=Y d/a.~1~=D d/a.~2~=X x/a=X y/a=Y \ninstall --backup=numbered x/a y/a d: 0\nd/a=Y d/a.~1~=D d/a.~2~=X x/a=X y/a=Y \n"
+err "mv: will not overwrite just-created 'd/a' with 'y/a'\ncp: will not overwrite just-created 'd/a' with 'y/a'\n"
+@@ mkdir dd; echo cur > f; echo bak > f~; mv --backup=simple -T dd/. f 2> /dev/null; echo $?; cat f f~; mkdir -p x d/z/k z; mv --backup=simple z d; echo $?; ls d d/z~; mkdir z; mv --backup=numbered -T z d/z; echo $?; ls d; mkdir w; mv --backup=simple -T a.txt w; echo $?; cat w; ls -d w~
+status 0
+out "1\ncur\nbak\n0\nd:\nsub\nx\ny.txt\nz\nz~\n\nd/z~:\nk\n0\nsub\nx\ny.txt\nz\nz.~1~\nz~\n0\nhello\nworld\nw~\n"
+err ""
+tree + d d 755 new
+tree + d/z d 755 new
+tree + d/z.~1~ d 755 new
+tree + d/z~ d 755 new
+tree + d/z~/k d 755 new
+tree + dd d 755 new
+tree + f f 644 4 3c1cfaee77de new
+tree + f~ f 644 4 6eb809ccf5c9 new
+tree + w f 644 12 58853e8a5e82 1577934245
+tree + w~ d 755 new
+tree + x d 755 new
+tree - a.txt
+@@ show() { for f in $(ls -A); do if [ -d $f ] && [ ! -L $f ]; then for g in $(ls -A $f); do echo \x22$f/$g=$([ -d $f/$g ] && [ ! -L $f/$g ] && echo dir || readlink $f/$g || cat $f/$g)\x22; done; else echo \x22$f=$(readlink $f || cat $f)\x22; fi; done | tr \x22\\n\x22 \x22 \x22; echo; }; for c in 'ln --backup=simple o d' 'ln --backup=simple -s o d' 'ln -f o d' 'ln -sf o d' 'ln -s o d' 'ln -sfT --backup=simple o d/o' 'ln -sfn --backup=numbered o d/o' 'ln -sf --backup=simple p o d'; do mkdir q; cd q; mkdir -p d/o; echo k > d/o/k; echo o > o; echo p > p; echo P > d/p; eval \x22$c\x22; echo \x22$c: $?\x22; show; cd ..; rm -r q; done
+status 0
+out "ln --backup=simple o d: 1\nd/o=dir d/p=P o=o p=p \nln --backup=simple -s o d: 1\nd/o=dir d/p=P o=o p=p \nln -f o d: 1\nd/o=dir d/p=P o=o p=p \nln -sf o d: 1\nd/o=dir d/p=P o=o p=p \nln -s o d: 1\nd/o=dir d/p=P o=o p=p \nln -sfT --backup=simple o d/o: 1\nd/o=dir d/p=P o=o p=p \nln -sfn --backup=numbered o d/o: 0\nd/o=dir d/p=P o=o p=p \nln -sf --backup=simple p o d: 1\nd/o=dir d/p=p d/p~=P o=o p=p \n"
+err "ln: d/o: cannot overwrite directory\nln: d/o: cannot overwrite directory\nln: d/o: cannot overwrite directory\nln: d/o: cannot overwrite directory\nln: failed to create symbolic link 'd/o': File exists\nln: d/o: cannot overwrite directory\nln: d/o: cannot overwrite directory\n"
+@@ T=$(mktemp -d /dev/shm/dsh-gnu.XXXXXX) || exit 3; for c in 'mv f $T/d/ff' 'mv f $T/d/ro' 'mv f $T/d/link' 'mv f $T/d/dang' 'mv f $T/d/old' 'mv f $T/d/new'; do mkdir q $T/d; cd q; echo F > f; ln -s f sl; mkfifo pp; mkdir dir; echo x > dir/x; echo OLD > $T/d/old; echo B > $T/d/old~; ln $T/d/old $T/d/hard; echo RO > $T/d/ro; chmod 444 $T/d/ro; mkfifo $T/d/ff; ln -s old $T/d/link; ln -s nowhere $T/d/dang; mkdir $T/d/e $T/d/full; echo k > $T/d/full/k; eval \x22timeout 10 $c\x22 < /dev/null 2>&1 | sed \x22s|$T|T|g\x22; echo \x22$c: ${PIPESTATUS[0]}\x22; for t in . $T/d; do (cd $t; for f in *; do echo \x22$f=$(stat -c \x22%F %h\x22 $f) $([ -p $f ] || readlink $f || cat $f 2> /dev/null || ls $f)\x22; done | tr \x22\\n\x22 \x22|\x22; echo); done; cd ..; rm -r q $T/d; done; rm -r \x22$T\x22
+status 0
+out "mv f $T/d/ff: 0\ndir=directory 2 x|pp=fifo 1 |sl=symbolic link 1 f|\ndang=symbolic link 1 nowhere|e=directory 2 |ff=regular file 1 F|full=directory 2 k|hard=regular file 2 OLD|link=symbolic link 1 old|old=regular file 2 OLD|old~=regular file 1 B|ro=regular file 1 RO|\nmv f $T/d/ro: 0\ndir=directory 2 x|pp=fifo 1 |sl=symbolic link 1 f|\ndang=symbolic link 1 nowhere|e=directory 2 |ff=fifo 1 |full=directory 2 k|hard=regular file 2 OLD|link=symbolic link 1 old|old=regular file 2 OLD|old~=regular file 1 B|ro=regular file 1 F|\nmv f $T/d/link: 0\ndir=directory 2 x|pp=fifo 1 |sl=symbolic link 1 f|\ndang=symbolic link 1 nowhere|e=directory 2 |ff=fifo 1 |full=directory 2 k|hard=regular file 2 OLD|link=regular file 1 F|old=regular file 2 OLD|old~=regular file 1 B|ro=regular file 1 RO|\nmv f $T/d/dang: 0\ndir=directory 2 x|pp=fifo 1 |sl=symbolic link 1 f|\ndang=regular file 1 F|e=directory 2 |ff=fifo 1 |full=directory 2 k|hard=regular file 2 OLD|link=symbolic link 1 old|old=regular file 2 OLD|old~=regular file 1 B|ro=regular file 1 RO|\nmv f $T/d/old: 0\ndir=directory 2 x|pp=fifo 1 |sl=symbolic link 1 f|\ndang=symbolic link 1 nowhere|e=directory 2 |ff=fifo 1 |full=directory 2 k|hard=regular file 1 OLD|link=symbolic link 1 old|old=regular file 1 F|old~=regular file 1 B|ro=regular file 1 RO|\nmv f $T/d/new: 0\ndir=directory 2 x|pp=fifo 1 |sl=symbolic link 1 f|\ndang=symbolic link 1 nowhere|e=directory 2 |ff=fifo 1 |full=directory 2 k|hard=regular file 2 OLD|link=symbolic link 1 old|new=regular file 1 F|old=regular file 2 OLD|old~=regular file 1 B|ro=regular file 1 RO|\n"
+err ""
+@@ T=$(mktemp -d /dev/shm/dsh-gnu.XXXXXX) || exit 3; for c in 'mv sl $T/d/old' 'mv sl $T/d/ff' 'mv pp $T/d/old' 'mv pp $T/d/ff' 'mv dir $T/d/e' 'mv -T dir $T/d/e' 'mv -T f $T/d/e'; do mkdir q $T/d; cd q; echo F > f; ln -s f sl; mkfifo pp; mkdir dir; echo x > dir/x; echo OLD > $T/d/old; echo B > $T/d/old~; ln $T/d/old $T/d/hard; echo RO > $T/d/ro; chmod 444 $T/d/ro; mkfifo $T/d/ff; ln -s old $T/d/link; ln -s nowhere $T/d/dang; mkdir $T/d/e $T/d/full; echo k > $T/d/full/k; eval \x22timeout 10 $c\x22 < /dev/null 2>&1 | sed \x22s|$T|T|g\x22; echo \x22$c: ${PIPESTATUS[0]}\x22; for t in . $T/d; do (cd $t; for f in *; do echo \x22$f=$(stat -c \x22%F %h\x22 $f) $([ -p $f ] || readlink $f || cat $f 2> /dev/null || ls $f)\x22; done | tr \x22\\n\x22 \x22|\x22; echo); done; cd ..; rm -r q $T/d; done; rm -r \x22$T\x22
+status 0
+out "mv sl $T/d/old: 0\ndir=directory 2 x|f=regular file 1 F|pp=fifo 1 |\ndang=symbolic link 1 nowhere|e=directory 2 |ff=fifo 1 |full=directory 2 k|hard=regular file 1 OLD|link=symbolic link 1 old|old=symbolic link 1 f|old~=regular file 1 B|ro=regular file 1 RO|\nmv sl $T/d/ff: 0\ndir=directory 2 x|f=regular file 1 F|pp=fifo 1 |\ndang=symbolic link 1 nowhere|e=directory 2 |ff=symbolic link 1 f|full=directory 2 k|hard=regular file 2 OLD|link=symbolic link 1 old|old=regular file 2 OLD|old~=regular file 1 B|ro=regular file 1 RO|\nmv pp $T/d/old: 0\ndir=directory 2 x|f=regular file 1 F|sl=symbolic link 1 f|\ndang=symbolic link 1 nowhere|e=directory 2 |ff=fifo 1 |full=directory 2 k|hard=regular file 1 OLD|link=symbolic link 1 |old=fifo 1 |old~=regular file 1 B|ro=regular file 1 RO|\nmv pp $T/d/ff: 0\ndir=directory 2 x|f=regular file 1 F|sl=symbolic link 1 f|\ndang=symbolic link 1 nowhere|e=directory 2 |ff=fifo 1 |full=directory 2 k|hard=regular file 2 OLD|link=symbolic link 1 old|old=regular file 2 OLD|old~=regular file 1 B|ro=regular file 1 RO|\nmv dir $T/d/e: 0\nf=regular file 1 F|pp=fifo 1 |sl=symbolic link 1 f|\ndang=symbolic link 1 nowhere|e=directory 3 dir|ff=fifo 1 |full=directory 2 k|hard=regular file 2 OLD|link=symbolic link 1 old|old=regular file 2 OLD|old~=regular file 1 B|ro=regular file 1 RO|\nmv -T dir $T/d/e: 0\nf=regular file 1 F|pp=fifo 1 |sl=symbolic link 1 f|\ndang=symbolic link 1 nowhere|e=directory 2 x|ff=fifo 1 |full=directory 2 k|hard=regular file 2 OLD|link=symbolic link 1 old|old=regular file 2 OLD|old~=regular file 1 B|ro=regular file 1 RO|\nmv: cannot overwrite directory 'T/d/e' with non-directory 'f'\nmv -T f $T/d/e: 1\ndir=directory 2 x|f=regular file 1 F|pp=fifo 1 |sl=symbolic link 1 f|\ndang=symbolic link 1 nowhere|e=directory 2 |ff=fifo 1 |full=directory 2 k|hard=regular file 2 OLD|link=symbolic link 1 old|old=regular file 2 OLD|old~=regular file 1 B|ro=regular file 1 RO|\n"
+err ""
+@@ T=$(mktemp -d /dev/shm/dsh-gnu.XXXXXX) || exit 3; for c in 'mv -n f $T/d/ff' 'mv -f f $T/d/ff' 'mv -b f $T/d/ff' 'mv -b f $T/d/old' 'mv -b f $T/d/ro' 'mv -b f $T/d/link' 'mv -b sl $T/d/old' 'mv --backup=numbered f $T/d/old' 'mv f sl dir $T/d'; do mkdir q $T/d; cd q; echo F > f; ln -s f sl; mkfifo pp; mkdir dir; echo x > dir/x; echo OLD > $T/d/old; echo B > $T/d/old~; ln $T/d/old $T/d/hard; echo RO > $T/d/ro; chmod 444 $T/d/ro; mkfifo $T/d/ff; ln -s old $T/d/link; ln -s nowhere $T/d/dang; mkdir $T/d/e $T/d/full; echo k > $T/d/full/k; eval \x22timeout 10 $c\x22 < /dev/null 2>&1 | sed \x22s|$T|T|g\x22; echo \x22$c: ${PIPESTATUS[0]}\x22; for t in . $T/d; do (cd $t; for f in *; do echo \x22$f=$(stat -c \x22%F %h\x22 $f) $([ -p $f ] || readlink $f || cat $f 2> /dev/null || ls $f)\x22; done | tr \x22\\n\x22 \x22|\x22; echo); done; cd ..; rm -r q $T/d; done; rm -r \x22$T\x22
+status 0
+out "mv -n f $T/d/ff: 0\ndir=directory 2 x|f=regular file 1 F|pp=fifo 1 |sl=symbolic link 1 f|\ndang=symbolic link 1 nowhere|e=directory 2 |ff=fifo 1 |full=directory 2 k|hard=regular file 2 OLD|link=symbolic link 1 old|old=regular file 2 OLD|old~=regular file 1 B|ro=regular file 1 RO|\nmv -f f $T/d/ff: 0\ndir=directory 2 x|pp=fifo 1 |sl=symbolic link 1 f|\ndang=symbolic link 1 nowhere|e=directory 2 |ff=regular file 1 F|full=directory 2 k|hard=regular file 2 OLD|link=symbolic link 1 old|old=regular file 2 OLD|old~=regular file 1 B|ro=regular file 1 RO|\nmv -b f $T/d/ff: 0\ndir=directory 2 x|pp=fifo 1 |sl=symbolic link 1 f|\ndang=symbolic link 1 nowhere|e=directory 2 |ff=regular file 1 F|ff~=fifo 1 |full=directory 2 k|hard=regular file 2 OLD|link=symbolic link 1 old|old=regular file 2 OLD|old~=regular file 1 B|ro=regular file 1 RO|\nmv -b f $T/d/old: 0\ndir=directory 2 x|pp=fifo 1 |sl=symbolic link 1 f|\ndang=symbolic link 1 nowhere|e=directory 2 |ff=fifo 1 |full=directory 2 k|hard=regular file 2 OLD|link=symbolic link 1 old|old=regular file 1 F|old~=regular file 2 OLD|ro=regular file 1 RO|\nmv -b f $T/d/ro: 0\ndir=directory 2 x|pp=fifo 1 |sl=symbolic link 1 f|\ndang=symbolic link 1 nowhere|e=directory 2 |ff=fifo 1 |full=directory 2 k|hard=regular file 2 OLD|link=symbolic link 1 old|old=regular file 2 OLD|old~=regular file 1 B|ro=regular file 1 F|ro~=regular file 1 RO|\nmv -b f $T/d/link: 0\ndir=directory 2 x|pp=fifo 1 |sl=symbolic link 1 f|\ndang=symbolic link 1 nowhere|e=directory 2 |ff=fifo 1 |full=directory 2 k|hard=regular file 2 OLD|link=regular file 1 F|link~=symbolic link 1 old|old=regular file 2 OLD|old~=regular file 1 B|ro=regular file 1 RO|\nmv -b sl $T/d/old: 0\ndir=directory 2 x|f=regular file 1 F|pp=fifo 1 |\ndang=symbolic link 1 nowhere|e=directory 2 |ff=fifo 1 |full=directory 2 k|hard=regular file 2 OLD|link=symbolic link 1 old|old=symbolic link 1 f|old~=regular file 2 OLD|ro=regular file 1 RO|\nmv --backup=numbered f $T/d/old: 0\ndir=directory 2 x|pp=fifo 1 |sl=symbolic link 1 f|\ndang=symbolic link 1 nowhere|e=directory 2 |ff=fifo 1 |full=directory 2 k|hard=regular file 2 OLD|link=symbolic link 1 old|old=regular file 1 F|old.~1~=regular file 2 OLD|old~=regular file 1 B|ro=regular file 1 RO|\nmv f sl dir $T/d: 0\npp=fifo 1 |\ndang=symbolic link 1 nowhere|dir=directory 2 x|e=directory 2 |f=regular file 1 F|ff=fifo 1 |full=directory 2 k|hard=regular file 2 OLD|link=symbolic link 1 old|old=regular file 2 OLD|old~=regular file 1 B|ro=regular file 1 RO|sl=symbolic link 1 f|\n"
+err ""
+@@ T=$(mktemp -d /dev/shm/dsh-gnu.XXXXXX) || exit 3; echo F > f; mkdir $T/ro; echo K > $T/ro/f; ln -s nowhere $T/ro/l; mkfifo $T/ro/ff; chmod 555 $T/ro; mkdir dir; for t in f l ff new; do timeout 10 mv f $T/ro/$t < /dev/null; echo $?; timeout 10 mv -f f $T/ro/$t; echo $?; done 2>&1 | sed \x22s|$T|T|\x22; mv dir $T/ro/f 2>&1 | sed \x22s|$T|T|\x22; cat f $T/ro/f; ls $T/ro; ls -d dir; chmod 755 $T/ro; rm -r \x22$T\x22
+status 0
+out "mv: inter-device move failed: 'f' to 'T/ro/f'; unable to remove target: Permission denied\n1\nmv: inter-device move failed: 'f' to 'T/ro/f'; unable to remove target: Permission denied\n1\nmv: inter-device move failed: 'f' to 'T/ro/l'; unable to remove target: Permission denied\n1\nmv: inter-device move failed: 'f' to 'T/ro/l'; unable to remove target: Permission denied\n1\nmv: inter-device move failed: 'f' to 'T/ro/ff'; unable to remove target: Permission denied\n1\nmv: inter-device move failed: 'f' to 'T/ro/ff'; unable to remove target: Permission denied\n1\nmv: cannot create regular file 'T/ro/new': Permission denied\n1\nmv: cannot create regular file 'T/ro/new': Permission denied\n1\nmv: cannot overwrite non-directory 'T/ro/f' with directory 'dir'\nF\nK\nf\nff\nl\ndir\n"
+err ""
+tree + dir d 755 new
+tree + f f 644 2 f4d604803730 new
+@@ show() { for f in *; do echo \x22$f=$(readlink $f || cat $f 2> /dev/null || ls $f)\x22; done | tr \x22\\n\x22 \x22 \x22; echo; }; for c in 'cp -b f loop' 'cp -b f dang' 'cp -bd f dang' 'cp f dang' 'cp -b f e' 'cp --backup=simple -r dir f' 'cp --backup=simple -rT dir g' 'cp -r dir f' 'mv --backup=simple -T dir g' 'mv --backup=simple -T dir f' 'mv --backup=simple -T f dir' 'mv --backup=simple g k' 'install -b f loop' 'install -b f dang'; do mkdir q; cd q; echo f > f; echo F > f~; echo g > g; mkdir dir e; echo i > dir/i; echo D > dir~; ln -s nowhere dang; ln -s loop loop; ln -s x e/f; mkdir k k~ k~/x; eval \x22$c\x22; echo \x22$c: $?\x22; show; cd ..; rm -r q; done
+status 0
+out "cp -b f loop: 0\ndang=nowhere dir=i dir~=D e=f f=f f~=F g=g k= k~=x loop=f loop~=loop \ncp -b f dang: 0\ndang=f dang~=nowhere dir=i dir~=D e=f f=f f~=F g=g k= k~=x loop=loop \ncp -bd f dang: 0\ndang=f dang~=nowhere dir=i dir~=D e=f f=f f~=F g=g k= k~=x loop=loop \ncp f dang: 1\ndang=nowhere dir=i dir~=D e=f f=f f~=F g=g k= k~=x loop=loop \ncp -b f e: 0\ndang=nowhere dir=i dir~=D e=f f~ f=f f~=F g=g k= k~=x loop=loop \ncp --backup=simple -r dir f: 0\ndang=nowhere dir=i dir~=D e=f f=i f~=f g=g k= k~=x loop=loop \ncp --backup=simple -rT dir g: 0\ndang=nowhere dir=i dir~=D e=f f=f f~=F g=i g~=g k= k~=x loop=loop \ncp -r dir f: 1\ndang=nowhere dir=i dir~=D e=f f=f f~=F g=g k= k~=x loop=loop \nmv --backup=simple -T dir g: 0\ndang=nowhere dir~=D e=f f=f f~=F g=i g~=g k= k~=x loop=loop \nmv --backup=simple -T dir f: 0\ndang=nowhere dir~=D e=f f=i f~=f g=g k= k~=x loop=loop \nmv --backup=simple -T f dir: 1\ndang=nowhere dir=i dir~=D e=f f=f f~=F g=g k= k~=x loop=loop \nmv --backup=simple g k: 0\ndang=nowhere dir=i dir~=D e=f f=f f~=F k=g k~=x loop=loop \ninstall -b f loop: 0\ndang=nowhere dir=i dir~=D e=f f=f f~=F g=g k= k~=x loop=f loop~=loop \ninstall -b f dang: 0\ndang=f dang~=nowhere dir=i dir~=D e=f f=f f~=F g=g k= k~=x loop=loop \n"
+err "cp: not writing through dangling symlink 'dang'\ncp: cannot overwrite non-directory 'f' with directory 'dir'\nmv: cannot backup 'dir': Not a directory\n"
+@@ for c in 'ln f/ d' 'ln -f f/ d' 'ln -s f/ d' 'ln -sf dir/ d' 'cp -s dang c' 'cp -sf dang c' 'cp -lf dang c' 'cp -P ff c' 'cp -P --backup=simple ff c' 'cp -u --backup=simple c new' 'cp --backup=simple -T c ld'; do mkdir q; cd q; echo f > f; echo c > c; echo n > n; ln -s n new; touch -h -d 2001-01-01 new; ln -s nowhere dang; mkdir d dir; ln -s d ld; echo old > d/f; mkfifo ff; echo data > ff & sleep .02; eval \x22$c\x22; echo \x22$c: $?\x22; timeout .1 cat ff > /dev/null; wait; stat -c '%n %F' *; cat c d/f; readlink d/* c ld* new*; cd ..; rm -r q; done
+status 0
+out "ln f/ d: 1\nc regular file\nd directory\ndang symbolic link\ndir directory\nf regular file\nff fifo\nld symbolic link\nn regular file\nnew symbolic link\nc\nold\nd\nn\nln -f f/ d: 1\nc regular file\nd directory\ndang symbolic link\ndir directory\nf regular file\nff fifo\nld symbolic link\nn regular file\nnew symbolic link\nc\nold\nd\nn\nln -s f/ d: 1\nc regular file\nd directory\ndang symbolic link\ndir directory\nf regular file\nff fifo\nld symbolic link\nn regular file\nnew symbolic link\nc\nold\nd\nn\nln -sf dir/ d: 0\nc regular file\nd directory\ndang symbolic link\ndir directory\nf regular file\nff fifo\nld symbolic link\nn regular file\nnew symbolic link\nc\nold\ndir/\nd\nn\ncp -s dang c: 1\nc regular file\nd directory\ndang symbolic link\ndir directory\nf regular file\nff fifo\nld symbolic link\nn regular file\nnew symbolic link\nc\nold\nd\nn\ncp -sf dang c: 1\nc regular file\nd directory\ndang symbolic link\ndir directory\nf regular file\nff fifo\nld symbolic link\nn regular file\nnew symbolic link\nc\nold\nd\nn\ncp -lf dang c: 1\nc regular file\nd directory\ndang symbolic link\ndir directory\nf regular file\nff fifo\nld symbolic link\nn regular file\nnew symbolic link\nc\nold\nd\nn\ncp -P ff c: 0\nc regular file\nd directory\ndang symbolic link\ndir directory\nf regular file\nff fifo\nld symbolic link\nn regular file\nnew symbolic link\ndata\nold\nd\nn\ncp -P --backup=simple ff c: 0\nc regular file\nc~ regular file\nd directory\ndang symbolic link\ndir directory\nf regular file\nff fifo\nld symbolic link\nn regular file\nnew symbolic link\ndata\nold\nd\nn\ncp -u --backup=simple c new: 0\nc regular file\nd directory\ndang symbolic link\ndir directory\nf regular file\nff fifo\nld symbolic link\nn regular file\nnew regular file\nnew~ symbolic link\nc\nold\nd\nn\ncp --backup=simple -T c ld: 0\nc regular file\nd directory\ndang symbolic link\ndir directory\nf regular file\nff fifo\nld regular file\nld~ symbolic link\nn regular file\nnew symbolic link\nc\nold\nd\nn\n"
+err "ln: failed to access 'f/': Not a directory\nln: failed to access 'f/': Not a directory\nln: failed to create symbolic link 'd/f': File exists\ncp: cannot stat 'dang': No such file or directory\ncp: cannot stat 'dang': No such file or directory\ncp: cannot stat 'dang': No such file or directory\n"
+@@ for c in 'cp dir a' 'cp --backup=simple dir a' 'cp --backup=simple dir b d' 'cp -n dir a' 'cp -v dir b d'; do mkdir q; cd q; echo a > a; echo A > a~; echo b > b; mkdir d dir; echo i > dir/i; echo D > d/dir; echo old > d/dir~; eval \x22$c\x22; echo \x22$c: $?\x22; for f in a* b* d/*; do echo \x22$f=$(cat $f)\x22; done; cd ..; rm -r q; done
+status 0
+out "cp dir a: 1\na=a\na~=A\nb=b\nd/dir=D\nd/dir~=old\ncp --backup=simple dir a: 1\na=a\na~=A\nb=b\nd/dir=D\nd/dir~=old\ncp --backup=simple dir b d: 1\na=a\na~=A\nb=b\nd/b=b\nd/dir=D\nd/dir~=old\ncp -n dir a: 1\na=a\na~=A\nb=b\nd/dir=D\nd/dir~=old\n'b' -> 'd/b'\ncp -v dir b d: 1\na=a\na~=A\nb=b\nd/b=b\nd/dir=D\nd/dir~=old\n"
+err "cp: -r not specified; omitting directory 'dir'\ncp: -r not specified; omitting directory 'dir'\ncp: -r not specified; omitting directory 'dir'\ncp: -r not specified; omitting directory 'dir'\ncp: -r not specified; omitting directory 'dir'\n"
+@@ mkdir q; cd q; mkfifo p; echo A > a; ln -s p l; cp -rL p a; echo $?; cp -rH l a; echo $?; cp -rLf p a; echo $?; cp -aLT p a; echo $?; stat -c %F a; cat a; cp -r p a; echo $?; stat -c %F a
+status 0
+out "1\n1\n1\n1\nregular file\nA\n0\nfifo\n"
+err "cp: cannot create fifo 'a': File exists\ncp: cannot create fifo 'a': File exists\ncp: cannot create fifo 'a': File exists\ncp: cannot create fifo 'a': File exists\n"
+tree + q d 755 new
+tree + q/a 10000
+tree + q/l l -> p
+tree + q/p 10000
+@@ mkdir -p q/d; cd q; mkfifo d/a; echo A > a; cp -rLT d .; echo $?; cat a; cp -rHT d .; echo $?; stat -c %F a; cp -rLb p a 2> /dev/null; ls
+status 0
+out "1\nA\n0\nfifo\na\nd\n"
+err "cp: cannot create fifo './a': File exists\n"
+tree + q d 755 new
+tree + q/a 10000
+tree + q/d d 755 new
+tree + q/d/a 10000
+@@ mkdir q; cd q; echo A > a; ln -s no l; cp -rlf l a; echo $?; cp -rl l a; echo $?; cp -rl l new; echo $?; cp -rlb l a; echo $?; cat a; ls; cp -alf l a; echo $?; readlink a
+status 0
+out "1\n1\n1\n1\nA\na\nl\n0\nno\n"
+err "cp: cannot stat 'l': No such file or directory\ncp: cannot stat 'l': No such file or directory\ncp: cannot stat 'l': No such file or directory\ncp: cannot stat 'l': No such file or directory\n"
+tree + q d 755 new
+tree + q/a l -> no
+tree + q/l l -> no
+@@ mkdir -p q/d; cd q; echo F > d/f; ln -s f d/s; cp -rl d e; echo $?; cp -rlP d f; echo $?; cp -al d g; echo $?; cp -rlH d h; echo $?; stat -c '%n %F %h' e/* f/* g/* h/*
+status 0
+out "0\n0\n0\n0\ne/f regular file 6\ne/s regular file 6\nf/f regular file 6\nf/s symbolic link 4\ng/f regular file 6\ng/s symbolic link 4\nh/f regular file 6\nh/s symbolic link 4\n"
+err ""
+tree + q d 755 new
+tree + q/d d 755 new
+tree + q/d/f f 644 2 f4d604803730 new
+tree + q/d/s l -> f
+tree + q/e d 755 new
+tree + q/e/f f 644 2 f4d604803730 new
+tree + q/e/s f 644 2 f4d604803730 new
+tree + q/f d 755 new
+tree + q/f/f f 644 2 f4d604803730 new
+tree + q/f/s l -> f
+tree + q/g d 755 new
+tree + q/g/f f 644 2 f4d604803730 new
+tree + q/g/s l -> f
+tree + q/h d 755 new
+tree + q/h/f f 644 2 f4d604803730 new
+tree + q/h/s l -> f
+@@ mkdir q; cd q; for s in x/ x// / x/y /x x/y/; do for c in 'cp -b' 'mv -b' 'ln -b' 'ln -bf' 'cp -lb' 'install -b'; do rm -f a a~ t; echo A > a; echo O > a~; echo T > t; $c -S $s t a; echo \x22$s $c $? $(cat a a~ | tr '\\n' ' ')$(ls | tr '\\n' ' ')\x22; done; done
+status 0
+out "x/ cp -b 1 A O a a~ t \nx/ mv -b 1 A O a a~ t \nx/ ln -b 1 A O a a~ t \nx/ ln -bf 1 A O a a~ t \nx/ cp -lb 1 A O a a~ t \nx/ install -b 1 A O a a~ t \nx// cp -b 1 A O a a~ t \nx// mv -b 1 A O a a~ t \nx// ln -b 1 A O a a~ t \nx// ln -bf 1 A O a a~ t \nx// cp -lb 1 A O a a~ t \nx// install -b 1 A O a a~ t \n/ cp -b 0 T A a a~ t \n/ mv -b 0 T A a a~ \n/ ln -b 0 T A a a~ t \n/ ln -bf 0 T A a a~ t \n/ cp -lb 0 T A a a~ t \n/ install -b 0 T A a a~ t \nx/y cp -b 0 T A a a~ t \nx/y mv -b 0 T A a a~ \nx/y ln -b 0 T A a a~ t \nx/y ln -bf 0 T A a a~ t \nx/y cp -lb 0 T A a a~ t \nx/y install -b 0 T A a a~ t \n/x cp -b 0 T A a a~ t \n/x mv -b 0 T A a a~ \n/x ln -b 0 T A a a~ t \n/x ln -bf 0 T A a a~ t \n/x cp -lb 0 T A a a~ t \n/x install -b 0 T A a a~ t \nx/y/ cp -b 0 T A a a~ t \nx/y/ mv -b 0 T A a a~ \nx/y/ ln -b 0 T A a a~ t \nx/y/ ln -bf 0 T A a a~ t \nx/y/ cp -lb 0 T A a a~ t \nx/y/ install -b 0 T A a a~ t \n"
+err "cp: cannot backup 'a': Not a directory\nmv: cannot backup 'a': Not a directory\nln: cannot backup 'a': Not a directory\nln: cannot backup 'a': Not a directory\ncp: cannot backup 'a': Not a directory\ninstall: cannot backup 'a': Not a directory\ncp: cannot backup 'a': Not a directory\nmv: cannot backup 'a': Not a directory\nln: cannot backup 'a': Not a directory\nln: cannot backup 'a': Not a directory\ncp: cannot backup 'a': Not a directory\ninstall: cannot backup 'a': Not a directory\n"
+tree + q d 755 new
+tree + q/a f 755 2 29704cb91324 new
+tree + q/a~ f 644 2 7d157d7c000a new
+tree + q/t f 644 2 29704cb91324 new
+@@ cd d; echo O > y.txt~; SIMPLE_BACKUP_SUFFIX=x/ cp -b x y.txt; echo $?; SIMPLE_BACKUP_SUFFIX=x/ ln -b x y.txt; echo $?; cat y.txt y.txt~
+status 0
+out "1\n1\ny\nO\n"
+err "cp: cannot backup 'y.txt': Not a directory\nln: cannot backup 'y.txt': Not a directory\n"
+tree + d d 755 new
+tree + d/y.txt~ f 644 2 79b915f4e442 new
+@@ cd d; for c in 'cp -bn' 'cp -n -b' 'cp --backup=none -n' 'cp -n -S .x' 'mv -bn' 'mv -bfn' 'mv --backup -n'; do $c x y.txt; echo \x22$c $?\x22; ls; done; cat y.txt; mv -bnf x y.txt; echo $?; ls
+status 0
+out "cp -bn 1\nsub\nx\ny.txt\ncp -n -b 1\nsub\nx\ny.txt\ncp --backup=none -n 1\nsub\nx\ny.txt\ncp -n -S .x 1\nsub\nx\ny.txt\nmv -bn 1\nsub\nx\ny.txt\nmv -bfn 1\nsub\nx\ny.txt\nmv --backup -n 1\nsub\nx\ny.txt\ny\n0\nsub\ny.txt\ny.txt~\n"
+err "cp: --backup is mutually exclusive with -n or --update=none-fail\nTry 'cp --help' for more information.\ncp: --backup is mutually exclusive with -n or --update=none-fail\nTry 'cp --help' for more information.\ncp: --backup is mutually exclusive with -n or --update=none-fail\nTry 'cp --help' for more information.\ncp: --backup is mutually exclusive with -n or --update=none-fail\nTry 'cp --help' for more information.\nmv: cannot combine --backup with --exchange, -n, or --update=none-fail\nTry 'mv --help' for more information.\nmv: cannot combine --backup with --exchange, -n, or --update=none-fail\nTry 'mv --help' for more information.\nmv: cannot combine --backup with --exchange, -n, or --update=none-fail\nTry 'mv --help' for more information.\n"
+tree + d d 755 new
+tree + d/y.txt f 644 2 6fcf9dfbd479 1577934245
+tree + d/y.txt~ f 644 2 9063a9f0e032 1577934245
+tree - d/x
+@@ mkdir q; cd q; for c in 'ln -sf l f' 'ln -sf ll f' 'ln -srf l f' 'ln -fL l f' 'ln -bfL l f' 'ln -sbf l f' 'ln -sf l h' 'ln -fL lh h' 'ln -fL lh g' 'ln -f l f'; do echo F > f; echo H > h; ln -f h g; ln -sfn f l; ln -sfn l ll; ln -sfn h lh; $c; echo \x22$c $?\x22; ls; readlink f h; rm f; done
+status 0
+out "ln -sf l f 1\nf\ng\nh\nl\nlh\nll\nln -sf ll f 1\nf\ng\nh\nl\nlh\nll\nln -srf l f 1\nf\ng\nh\nl\nlh\nll\nln -fL l f 1\nf\ng\nh\nl\nlh\nll\nln -bfL l f 1\nf\ng\nh\nl\nlh\nll\nln -sbf l f 0\nf\nf~\ng\nh\nl\nlh\nll\nl\nln -sf l h 0\nf\nf~\ng\nh\nl\nlh\nll\nl\nln -fL lh h 0\nf\nf~\ng\nh\nl\nlh\nll\nln -fL lh g 0\nf\nf~\ng\nh\nl\nlh\nll\nln -f l f 0\nf\nf~\ng\nh\nl\nlh\nll\nf\n"
+err "ln: 'l' and 'f' are the same file\nln: 'll' and 'f' are the same file\nln: 'f' and 'f' are the same file\nln: 'l' and 'f' are the same file\nln: 'l' and 'f' are the same file\n"
+tree + q d 755 new
+tree + q/f~ f 644 2 f4d604803730 new
+tree + q/g f 644 2 b408860bc2c0 new
+tree + q/h f 644 2 b408860bc2c0 new
+tree + q/l l -> f
+tree + q/lh l -> h
+tree + q/ll l -> l
+@@ cd d; export SIMPLE_BACKUP_SUFFIX=.k; for c in 'cp -S /' 'mv -S x/y' 'install -S /' 'ln -sf -S /' 'cp -b --suffix=' 'install -b --suffix='; do rm -f y.txt; echo t > t; echo T > y.txt; $c t y.txt; echo \x22$c $?\x22; ls; rm -f y.txt~ y.txt.k; done
+status 0
+out "cp -S / 0\nsub\nt\nx\ny.txt\ny.txt~\nmv -S x/y 0\nsub\nx\ny.txt\ny.txt~\ninstall -S / 0\nsub\nt\nx\ny.txt\ny.txt~\nln -sf -S / 0\nsub\nt\nx\ny.txt\ny.txt~\ncp -b --suffix= 0\nsub\nt\nx\ny.txt\ny.txt~\ninstall -b --suffix= 0\nsub\nt\nx\ny.txt\ny.txt~\n"
+err ""
+tree + d d 755 new
+tree + d/t f 644 2 34fc7a11cb38 new
+tree + d/y.txt f 755 2 34fc7a11cb38 new
+@@ mkdir q; cd q; mkdir d; echo O > d/x; for c in 'mv -b -T -t d x' 'mv -T -t d x' 'mv -t d -T x' 'mv -T -t none x' 'cp -T -t d x' 'cp -b -T -t d x' 'cp -T -t d x y' 'install -b -T -t d x' 'ln -T -t d x' 'ln -sb -T -t d x' 'ln -T -t none x'; do echo X > x; $c; echo \x22$c $?\x22; ls -A . d; done; cat d/x
+status 0
+out "mv -b -T -t d x 1\n.:\nd\nx\n\nd:\nx\nmv -T -t d x 1\n.:\nd\nx\n\nd:\nx\nmv -t d -T x 1\n.:\nd\nx\n\nd:\nx\nmv -T -t none x 1\n.:\nd\nx\n\nd:\nx\ncp -T -t d x 1\n.:\nd\nx\n\nd:\nx\ncp -b -T -t d x 1\n.:\nd\nx\n\nd:\nx\ncp -T -t d x y 1\n.:\nd\nx\n\nd:\nx\ninstall -b -T -t d x 1\n.:\nd\nx\n\nd:\nx\nln -T -t d x 1\n.:\nd\nx\n\nd:\nx\nln -sb -T -t d x 1\n.:\nd\nx\n\nd:\nx\nln -T -t none x 1\n.:\nd\nx\n\nd:\nx\nO\n"
+err "mv: cannot combine --target-directory (-t) and --no-target-directory (-T)\nmv: cannot combine --target-directory (-t) and --no-target-directory (-T)\nmv: cannot combine --target-directory (-t) and --no-target-directory (-T)\nmv: cannot combine --target-directory (-t) and --no-target-directory (-T)\ncp: cannot combine --target-directory (-t) and --no-target-directory (-T)\ncp: cannot combine --target-directory (-t) and --no-target-directory (-T)\ncp: cannot combine --target-directory (-t) and --no-target-directory (-T)\ninstall: cannot combine --target-directory (-t) and --no-target-directory (-T)\nln: cannot combine --target-directory and --no-target-directory\nln: cannot combine --target-directory and --no-target-directory\nln: failed to access 'none': No such file or directory\n"
+tree + q d 755 new
+tree + q/d d 755 new
+tree + q/d/x f 644 2 79b915f4e442 new
+tree + q/x f 644 2 b5fec669aca1 new
+@@ mkdir q; cd q; echo X > x; echo F > f; ln -s loop loop; for c in 'ln -sfb x f/t' 'ln -sb x f/t' 'ln -sf x loop/t' 'ln -b x loop/t'; do $c; echo \x22$c $?\x22; done; ls -A
+status 0
+out "ln -sfb x f/t 1\nln -sb x f/t 1\nln -sf x loop/t 1\nln -b x loop/t 1\nf\nloop\nx\n"
+err "ln: failed to access 'f/t': Not a directory\nln: failed to access 'f/t': Not a directory\nln: failed to access 'loop/t': Too many levels of symbolic links\nln: failed to access 'loop/t': Too many levels of symbolic links\n"
+tree + q d 755 new
+tree + q/f f 644 2 f4d604803730 new
+tree + q/loop l -> loop
+tree + q/x f 644 2 b5fec669aca1 new
+@@ mkdir q; cd q; echo F > f; ln -s f l; mkfifo p; for c in 'cp -H -a l' 'cp -a -H l' 'cp -L -a l' 'cp -a -L l' 'cp -HaL l' 'cp -LHa l' 'cp --dereference --archive l' 'cp --archive --dereference l' 'cp -H -a p' 'cp -L -a p'; do $c t; echo \x22$c $?\x22; stat -c %F t; rm t; done
+status 0
+out "cp -H -a l 0\nsymbolic link\ncp -a -H l 0\nregular file\ncp -L -a l 0\nsymbolic link\ncp -a -L l 0\nregular file\ncp -HaL l 0\nregular file\ncp -LHa l 0\nsymbolic link\ncp --dereference --archive l 0\nsymbolic link\ncp --archive --dereference l 0\nregular file\ncp -H -a p 0\nfifo\ncp -L -a p 0\nfifo\n"
+err ""
+tree + q d 755 new
+tree + q/f f 644 2 f4d604803730 new
+tree + q/l l -> f
+tree + q/p 10000
+@@ mkdir q; cd q; T=$(mktemp -d /dev/shm/dsh-gnu.XXXXXX) || exit 3; for t in e in in/ in/n; do mkdir d $T/in; echo i > d/i; ln d/i d/j; mkdir d/s; ln d/i d/s/k; mv d/ $T/$t; echo \x22$t $?\x22; ls d 2>/dev/null; (cd $T; find . -type f | sort | xargs stat -c \x22%n %h\x22); rm -r $T; mkdir $T; done; rm -r $T
+status 0
+out "e 0\n./e/i 3\n./e/j 3\n./e/s/k 3\nin 0\n./in/d/i 3\n./in/d/j 3\n./in/d/s/k 3\nin/ 0\n./in/d/i 3\n./in/d/j 3\n./in/d/s/k 3\nin/n 0\n./in/n/i 3\n./in/n/j 3\n./in/n/s/k 3\n"
+err ""
+tree + q d 755 new

@@ -905,9 +905,9 @@ printf0 = function(S, a)
       say(S, var .. ": bad array subscript")
       return 1
     end
-    -- (array_expand_once: the subscript as written; one with no quoting or expansion in it is the key, its bytes its own)
+    -- (array_expand_once: the subscript as written)
     if n then
-      local k = X.aindex(S, n, ix, nil, not S.shopt.array_expand_once, not find(ix, "[$`'\"\\]"))
+      local k = X.aindex(S, n, ix, nil, not S.shopt.array_expand_once)
       if X.emptykey(S, n, k) then
         say(S, var .. ": bad array subscript")
         return 1

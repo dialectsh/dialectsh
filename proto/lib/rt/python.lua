@@ -14,16 +14,22 @@ local parts = {
   "complex", "whole_writes", "typeexpr", "parameters", "dynamic", "async",
 }
 
--- Let a closed stdout pipe reach Python as EPIPE. Restore the strand's
+-- Let a closed stdout pipe reach Python as EPIPE, and a write past the file size limit as EFBIG. Restore the strand's
 -- signal disposition even when the script exits by raising an exception.
-local SIGINT, SIGPIPE = 2, 13
-local function ignore_pipe(S)
-  for _, signal in ipairs(vp.ignored()) do
-    if signal == SIGPIPE then return end
+local SIGINT, SIGPIPE, SIGXFSZ = 2, 13, 25
+local function ignore(S, signal)
+  for _, n in ipairs(vp.ignored()) do
+    if n == signal then return end
   end
-  local trapped = S.traps[SIGPIPE] ~= nil
-  vp.trapmask(SIGPIPE, true, true)
-  return setmetatable({}, {__close=function() vp.trapmask(SIGPIPE, trapped, false) end})
+  local trap = S.traps[signal]
+  -- (vp.realtrap does nothing for SIGPIPE: the strand's mask is enough there)
+  local real = R.needsrealtrap(S, signal)
+  vp.trapmask(signal, true, true)
+  if real then vp.realtrap(signal, "i") end
+  return setmetatable({}, {__close=function()
+    if real then vp.realtrap(signal, trap and "h" or "d") end
+    vp.trapmask(signal, trap ~= nil, false)
+  end})
 end
 
 function M.new_state(S, args, parent)
@@ -38,11 +44,11 @@ function M.new_state(S, args, parent)
     local ok, message, errno = restart.write(1, bytes, P.stdout_queue)
     if not ok then R.need("python/oshost").new(P).check(nil, nil, ok, message, errno) end
   end
-  P.argv = table.move(S.pos, 1, #S.pos, 2, {S.file or (S.script and "-c" or "")})
+  P.argv = table.move(S.pos, 1, #S.pos, 2, {S.file or S.script and "-c" or S.python_dash and "-" or ""})
   -- Use the text already read by the host. A file can be replaced while
   -- the program runs, and a filename supplied to compile is only a label.
   if S.file or S.script then P.source = args.source end
-  P.filename = S.file and R.need("python/source").absolute_entry(S.file)
+  P.filename = S.file and R.need("python/source").program_file(S.file)
     or (S.script and "<string>" or "<stdin>")
   for _, name in ipairs(parts) do
     R.need("python/" .. name).install(P)
@@ -54,13 +60,18 @@ function M.new_state(S, args, parent)
   P.set(globals, "__doc__", P.none)
   P.set(globals, "__package__", P.none)
   P.set(globals, "__spec__", P.none)
-  if S.file and not parent then P.set(globals, "__file__", S.file) end
+  -- (not for -c and the prompt; -m sets the module's own)
+  local own_file = not parent and not S.script and not S.python_repl and P.filename or nil
+  if own_file then
+    P.set(globals, "__file__", own_file)
+    P.set(globals, "__cached__", P.none)
+  end
   P.builtins.open = P.native(function(a,kw)
     -- not a tail call: messages about its arguments look for this function on the stack
     local stream=R.need("python/mod/io").open(P,a,kw)
     return stream
   end)
-  P.setup_modules(globals)
+  P.setup_modules(globals, own_file)
   return P, globals
 end
 
@@ -134,7 +145,8 @@ function M.environment(S, args)
 
   -- Compiled Lua sees only main. Host signals must escape Python handling.
   local function main(init)
-    local pipe <close> = ignore_pipe(S)
+    local pipe <close> = ignore(S, SIGPIPE)
+    local limit <close> = ignore(S, SIGXFSZ)
     watch_interrupt()
     local cleanup <close> = setmetatable({}, {__close=function()
       if P.close_interpreters then P.close_interpreters() end

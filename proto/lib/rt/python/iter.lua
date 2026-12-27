@@ -111,29 +111,27 @@ function M.install(P)
   end
 
   local function dict_iterator(obj)
-    -- index addresses compacted keys. cursor tracks logical insertion position
-    -- across deletions. remaining catches extra keys even if size is unchanged.
-    local cursor, remaining, size = 0, obj.n, obj.n
-    local index, version = 1, obj.version
+    -- cursor tracks logical insertion position across deletions, index is where that key is stored now.
+    -- remaining catches extra keys even if size is unchanged.
+    local cursor, remaining, size = math.mininteger, obj.n, obj.n
+    local index, version, layout, done
+    local after = P.dict_slots.after
     local result = iterator_until_exhausted(function()
       if size ~= obj.n then
         size = -1
         fail("RuntimeError", "dictionary changed size during iteration")
       end
-      if version ~= obj.version then
-        index, version = 1, obj.version
-        while index <= size and (obj.positions and obj.positions[index] or index) <= cursor do
-          index = index + 1
-        end
+      if version ~= obj.version or layout ~= obj.layout then
+        index, version, layout = nil, obj.version, obj.layout
       end
-      if index > size then return nil end
+      local key, at, place = after(obj, cursor, index)
+      if key == nil or done then return nil end
       if remaining == 0 then
-        index = size + 1
+        done = true
         fail("RuntimeError", "dictionary keys changed during iteration")
       end
-      cursor = obj.positions and obj.positions[index] or index
-      remaining, index = remaining - 1, index + 1
-      return obj.keys[index - 1]
+      cursor, remaining, index = place, remaining - 1, at + 1
+      return key
     end)
     result.length_hint = function() return size == obj.n and remaining or 0 end
     return result
@@ -718,6 +716,7 @@ function M.install(P)
 
   function P.reversed_dict(source)
     local obj = kind(source) == "view" and source.source or source
+    P.dict_slots.dense(obj)
     local size, index, version = obj.n, obj.n, obj.version
     -- Reverse traversal includes the position at the cursor.
     local cursor = obj.positions and obj.tail or size
@@ -726,6 +725,7 @@ function M.install(P)
         size = -1
         fail("RuntimeError", "dictionary changed size during iteration")
       end
+      P.dict_slots.dense(obj)
       if version ~= obj.version then
         if cursor > (obj.tail or obj.n) then return nil end
         index, version = size, obj.version

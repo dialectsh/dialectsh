@@ -124,7 +124,7 @@ WCO=; WCW=; [ "$DSH_WCTAB" = 0 ] || {
   $CC $CF -Wall -Wextra -Wno-type-limits -I$O/wc -I$T/pcre2-10.45/src -c core/wctab.c -o $WCO || : > $O/failed &
 }
 printf '%s\n' "$VPF" > $O/vp.flags
-for f in vp vp_locale vp_wire vp_memfd vp_result vp_pool vp_mem vp_stdio vp_heap vp_own vp_pathmap vp_open vp_fds vp_env vp_xcopy vp_lib vp_match vp_time vp_ccache vp_fsinfo vp_path vp_popw vp_hook vp_crash vp_proc vp_sock vp_dgram applets tz pmatch pmatch_cc compat sanopts; do $CC $VPF -c core/$f.c -o $O/$f.o || : > $O/failed & done
+for f in vp vp_locale vp_wire vp_memfd vp_result vp_pool vp_mem vp_stdio vp_heap vp_own vp_pathmap vp_open vp_fds vp_env vp_launch vp_xcopy vp_lib vp_match vp_time vp_ccache vp_fsinfo vp_path vp_popw vp_hook vp_crash vp_proc vp_sock vp_dgram applets tz pmatch pmatch_cc compat sanopts; do $CC $VPF -c core/$f.c -o $O/$f.o || : > $O/failed & done
 # the embedded library (core/mkembed.lua: trains the dictionary and compresses, some seconds) beside the other compiles
 $F rm $O/libembed.c $O/libembed.o; if [ $REL != 0 ]; then { $HL core/mkembed.lua core/embed.lst $O/libembed.c && $CC $CF -w -c $O/libembed.c -o $O/libembed.o; } || : > $O/failed & fi
 # CLI libraries (PCRE2 BSD, zlib, zstd BSD): no shim; their malloc family is renamed to libc wrappers kept in core/mods.c

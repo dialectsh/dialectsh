@@ -35,3 +35,31 @@ val o = cli(args) {
   --out PATH: file = "~/x"
 }
 E
+# -h is --help for dialectsh, alone, with other letters and after another option, whatever comes on standard input; for
+# sh and bash it stays the option hashall
+L=$(dirname "$(readlink -f "$D")")/dialectsh
+"$L" --help > help.txt 2>&1
+dash_h() { # NAME WORD...: what "$L" WORD... prints is --help's, with status 0
+  tn=$1
+  shift
+  if echo 'println("ran")' | timeout 15 "$L" "$@" > got.txt 2>&1 && cmp -s help.txt got.txt; then echo "ok $tn"; else
+    echo "BAD $tn: $(head -2 got.txt)"
+    bad=1
+  fi
+}
+[ -s help.txt ] || bad=1
+dash_h cli-dash-h -h
+dash_h cli-dash-h-code -hc 'println("ran")'
+dash_h cli-dash-h-letters -eh
+dash_h cli-dash-h-untrusted --untrusted -h
+dash_h cli-dash-h-dialect --dialect dsh -h
+dash_is() { # NAME WANT COMMAND...: its output and status
+  tn=$1 tw=$2
+  shift 2
+  got=$(timeout 15 "$@" 2>&1; echo "/$?")
+  check_output
+}
+dash_is cli-dash-h-sh 'sh h/0' "$L-sh" -hc 'echo sh $-'
+dash_is cli-dash-h-bash 'bash hBc/0' "$L-bash" -hc 'echo bash $-'
+dash_is cli-dash-h-dialect-sh 'sh h/0' "$L" --dialect sh -hc 'echo sh $-'
+dash_is cli-dash-h-argument '[-h]/0' "$L" -c 'println(args)' x -h

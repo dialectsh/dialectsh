@@ -481,6 +481,7 @@ function M.init(P, G)
     local s={binary=true,writable=true,whole=raw.stream.queue~=nil or raw.stream.whole}
     function s.push(bytes) H.method(raw,"write",P.bytes(bytes)) end
     function s.tell() return H.method(raw,"tell") end
+    function s.truncate(n) return H.method(raw,"truncate",n) end
     function s.close() H.method(raw,"close") end
     local obj=P.stream(s,G.BufferedWriter)
     obj.attrs.raw=raw

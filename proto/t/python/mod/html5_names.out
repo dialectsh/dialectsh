@@ -1,0 +1,141 @@
+html5 2231 e4a93c8a [('Aacute', '\xc1'), ('aacute', '\xe1'), ('Aacute;', '\xc1'), ('aacute;', '\xe1')]
+name2codepoint 252 9d164c88 [('AElig', 198), ('Aacute', 193), ('Acirc', 194), ('Agrave', 192)]
+codepoint2name 252 28798194 [(198, 'AElig'), (193, 'Aacute'), (194, 'Acirc'), (192, 'Agrave')]
+entitydefs 252 2eaf4e36 [('AElig', '\xc6'), ('Aacute', '\xc1'), ('Acirc', '\xc2'), ('Agrave', '\xc0')]
+9001 '\u27e8' euro
+A 190 3ba0d619
+B 120 f1bc37cf
+C 340 46ef09b6
+D 540 ba9a69ac
+E 250 ea58d461
+F 80 9efd63fd
+G 210 68073fb1
+H 120 89516007
+I 250 f8f492ba
+J 70 862422a8
+K 80 688ede33
+L 590 d19bc31b
+M 90 8cf46a41
+N 710 287a1419
+O 230 408d3097
+P 190 7046d5f0
+Q 40 192fbc1b
+R 440 536737a7
+S 400 66d46ea5
+T 220 0e35b815
+U 360 383a9aa9
+V 170 05b0a973
+W 50 43267f36
+X 40 59958a03
+Y 100 75d5dbef
+Z 100 8da9f3a4
+a 600 bf2df7db
+b 1150 40f03eff
+c 940 2c60733b
+d 640 261e8713
+e 620 07a0f233
+f 360 3c9b4e79
+g 590 32a5ee6d
+h 280 73b46eec
+i 500 4e5437a5
+j 80 da9a41ae
+k 100 f97c456d
+l 1520 5dceea75
+m 370 bbc90b4f
+n 1650 2403e5e5
+o 530 32c60536
+p 660 9ca1dabe
+q 100 3be9b87f
+r 1020 7d2df323
+s 1520 94f4abfe
+t 560 d251ac3e
+u 470 07c6caef
+v 420 a555c4ad
+w 110 42ed73af
+x 240 e5efcb55
+y 110 f76ed19c
+z 130 9853880c
+'J\xfcrgen \xe4 \xc5 \xe7 \xacit; \u2209 &x &bogus; &Eacut; \u2242\u0338'
+0 '\ufffd' '\ufffdx' '\ufffd' '\ufffdg;' '\ufffd'
+1 '' 'x' '' 'g;' ''
+8 '' 'x' '' 'g;' ''
+9 '\t' '\tx' '\t' '\tg;' '\t'
+10 '\n' '\nx' '\n' '\ng;' '\n'
+11 '' 'x' '' 'g;' ''
+12 '\x0c' '\x0cx' '\x0c' '\x0cg;' '\x0c'
+13 '\r' '\rx' '\r' '\rg;' '\r'
+14 '' 'x' '' 'g;' ''
+31 '' 'x' '' 'g;' ''
+32 ' ' ' x' ' ' ' g;' ' '
+126 '~' '~x' '~' '~g;' '~'
+127 '' 'x' '' 'g;' ''
+128 '\u20ac' '\u20acx' '\u20ac' '\u20acg;' '\u20ac'
+129 '\x81' '\x81x' '\x81' '\x81g;' '\x81'
+130 '\u201a' '\u201ax' '\u201a' '\u201ag;' '\u201a'
+131 '\u0192' '\u0192x' '\u0192' '\u0192g;' '\u0192'
+132 '\u201e' '\u201ex' '\u201e' '\u201eg;' '\u201e'
+133 '\u2026' '\u2026x' '\u2026' '\u2026g;' '\u2026'
+134 '\u2020' '\u2020x' '\u2020' '\u2020g;' '\u2020'
+135 '\u2021' '\u2021x' '\u2021' '\u2021g;' '\u2021'
+136 '\u02c6' '\u02c6x' '\u02c6' '\u02c6g;' '\u02c6'
+137 '\u2030' '\u2030x' '\u2030' '\u2030g;' '\u2030'
+138 '\u0160' '\u0160x' '\u0160' '\u0160g;' '\u0160'
+139 '\u2039' '\u2039x' '\u2039' '\u2039g;' '\u2039'
+140 '\u0152' '\u0152x' '\u0152' '\u0152g;' '\u0152'
+141 '\x8d' '\x8dx' '\x8d' '\x8dg;' '\x8d'
+142 '\u017d' '\u017dx' '\u017d' '\u017dg;' '\u017d'
+143 '\x8f' '\x8fx' '\x8f' '\x8fg;' '\x8f'
+144 '\x90' '\x90x' '\x90' '\x90g;' '\x90'
+145 '\u2018' '\u2018x' '\u2018' '\u2018g;' '\u2018'
+146 '\u2019' '\u2019x' '\u2019' '\u2019g;' '\u2019'
+147 '\u201c' '\u201cx' '\u201c' '\u201cg;' '\u201c'
+148 '\u201d' '\u201dx' '\u201d' '\u201dg;' '\u201d'
+149 '\u2022' '\u2022x' '\u2022' '\u2022g;' '\u2022'
+150 '\u2013' '\u2013x' '\u2013' '\u2013g;' '\u2013'
+151 '\u2014' '\u2014x' '\u2014' '\u2014g;' '\u2014'
+152 '\u02dc' '\u02dcx' '\u02dc' '\u02dcg;' '\u02dc'
+153 '\u2122' '\u2122x' '\u2122' '\u2122g;' '\u2122'
+154 '\u0161' '\u0161x' '\u0161' '\u0161g;' '\u0161'
+155 '\u203a' '\u203ax' '\u203a' '\u203ag;' '\u203a'
+156 '\u0153' '\u0153x' '\u0153' '\u0153g;' '\u0153'
+157 '\x9d' '\x9dx' '\x9d' '\x9dg;' '\x9d'
+158 '\u017e' '\u017ex' '\u017e' '\u017eg;' '\u017e'
+159 '\u0178' '\u0178x' '\u0178' '\u0178g;' '\u0178'
+160 '\xa0' '\xa0x' '\xa0' '\xa0g;' '\xa0'
+161 '\xa1' '\xa1x' '\xa1' '\xa1g;' '\xa1'
+55295 '\ud7ff' '\ud7ffx' '\ud7ff' '\ud7ffg;' '\ud7ff'
+55296 '\ufffd' '\ufffdx' '\ufffd' '\ufffdg;' '\ufffd'
+57343 '\ufffd' '\ufffdx' '\ufffd' '\ufffdg;' '\ufffd'
+57344 '\ue000' '\ue000x' '\ue000' '\ue000g;' '\ue000'
+64975 '\ufdcf' '\ufdcfx' '\ufdcf' '\ufdcfg;' '\ufdcf'
+64976 '' 'x' '' 'g;' ''
+65007 '' 'x' '' 'g;' ''
+65008 '\ufdf0' '\ufdf0x' '\ufdf0' '\ufdf0g;' '\ufdf0'
+65533 '\ufffd' '\ufffdx' '\ufffd' '\ufffdg;' '\ufffd'
+65534 '' 'x' '' 'g;' ''
+65535 '' 'x' '' 'g;' ''
+65536 '\U00010000' '\U00010000x' '\U00010000' '\U00010000g;' '\U00010000'
+131070 '' 'x' '' 'g;' ''
+131071 '' 'x' '' 'g;' ''
+1114109 '\U0010fffd' '\U0010fffdx' '\U0010fffd' '\U0010fffdg;' '\U0010fffd'
+1114110 '' 'x' '' 'g;' ''
+1114112 '\ufffd' '\ufffdx' '\ufffd' '\ufffdg;' '\ufffd'
+1000000000000 '\ufffd' '\ufffdx' '\ufffd' '\ufffdg;' '\ufffd'
+1000000000000000000000000000000 '\ufffd' '\ufffdx' '\ufffd' '\ufffdg;' '\ufffd'
+'&#;'
+'&#x;'
+'&#xg;'
+'&'
+'&&'
+'&;'
+'&a b;'
+'&Amp;'
+'&#-1;'
+'&#+5;'
+'&aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;'
+{} 87592 1550 9d9c54de [('p', [('a', '\xc6'), ('b', 'x\xc6'), ('c', '\xc6y'), ('d', '?q&AElig=1&AElig2'), ('e', '\xc6')]), ('data', '\xc6 \xc6 \xc6x \xc6\n'), ('p', [('a', '\u0102'), ('b', 'x&Abreve'), ('c', '\u0102y'), ('d', '?q&Abreve=1&Abreve2'), ('e', '&Abreve')])]
+{} 4001 1550 9d9c54de [('p', [('a', '\xc6'), ('b', 'x\xc6'), ('c', '\xc6y'), ('d', '?q&AElig=1&AElig2'), ('e', '\xc6')]), ('data', '\xc6 \xc6 \xc6x \xc6\n'), ('p', [('a', '\u0102'), ('b', 'x&Abreve'), ('c', '\u0102y'), ('d', '?q&Abreve=1&Abreve2'), ('e', '&Abreve')])]
+{} 17 1550 9d9c54de [('p', [('a', '\xc6'), ('b', 'x\xc6'), ('c', '\xc6y'), ('d', '?q&AElig=1&AElig2'), ('e', '\xc6')]), ('data', '\xc6 \xc6 \xc6x \xc6\n'), ('p', [('a', '\u0102'), ('b', 'x&Abreve'), ('c', '\u0102y'), ('d', '?q&Abreve=1&Abreve2'), ('e', '&Abreve')])]
+{'convert_charrefs': False} 87592 6843 8eb880c0 [('p', [('a', '\xc6'), ('b', 'x\xc6'), ('c', '\xc6y'), ('d', '?q&AElig=1&AElig2'), ('e', '\xc6')]), ('entity', 'AElig'), ('data', ' ')]
+{'convert_charrefs': False} 4001 6843 8eb880c0 [('p', [('a', '\xc6'), ('b', 'x\xc6'), ('c', '\xc6y'), ('d', '?q&AElig=1&AElig2'), ('e', '\xc6')]), ('entity', 'AElig'), ('data', ' ')]
+{'convert_charrefs': False} 17 6843 8eb880c0 [('p', [('a', '\xc6'), ('b', 'x\xc6'), ('c', '\xc6y'), ('d', '?q&AElig=1&AElig2'), ('e', '\xc6')]), ('entity', 'AElig'), ('data', ' ')]

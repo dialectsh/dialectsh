@@ -381,6 +381,7 @@ local function prepare(self)
 -- body of a stage strand
 M.STAGE = R.worker("local S,a=... return R.need('sh').stage(S,a)", {"sh", "tbopts"})
 function M.stage(S, a)
+  vp.plain(true) -- (one command, no trap: a make recipe's shell runs in such a stage)
   if a.cwd then local ok, e = vp.chdir(a.cwd) if not ok then S.st = 1 return {lfail = "cwd: " .. a.cwd .. ": " .. tostring(e), code = 1} end
     S.cwd = vp.getcwd() S.vars.PWD = {v = S.cwd, x = true} end
   for _, r in ipairs(a.rd) do local ok, e = R.redir1(S, r) if not ok then S.st = 1 return {redir = e} end end
@@ -396,7 +397,11 @@ function M.stage(S, a)
     -- after a hangup it got HUP: one that ignores it lives on, R.reap; one that does something else has TERM too
     if R.hungup then
       local own = pid or S.lsh.util
-      if not own then error(st, 0) end
+      if not own then   -- (a shell of ours that ends of it too: its EXIT trap may run)
+        local stop = vp.now() + GRACE - 0.3
+        while vp.kids(1) > 0 and vp.now() < stop do vp.pending() vp.sleep(0.001) end
+        error(st, 0)
+      end
       if R.need("exitjobs").ignoreshup(own) then   -- (the launcher is told which: the script may still kill it, J:kill)
         S.st = 129 vp.died(1)
         return {sig = 1, ext = true, left = own}
@@ -556,8 +561,13 @@ local function finish(P0)
           end
         end
         if not live then shutw() break end end
-      local r
-      if fw then r = FW.wait{fds = ps, ms = ms} else r = vp.poll(ps, ms) end
+      local r, pe, no
+      if fw then
+        r = FW.wait{fds = ps, ms = ms}
+      else
+        r, pe, no = vp.poll(ps, ms)
+        if not r and no ~= 4 then error("poll: " .. tostring(pe), 0) end
+      end
       if not r then R.checksig(S) else for j = 1, #ps do if r[j] then local x = k[j]
         if x == "w" then local w = vp.writesome(P0.w, P0.wbuf, pos)
           if not w then vp.pending(13) shutw() else pos = pos + w if pos >= #P0.wbuf then shutw() end end

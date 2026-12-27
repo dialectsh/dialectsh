@@ -65,8 +65,24 @@ local function ixtilde(idx)
   local t = tilde(c) return t ~= c and t or nil
 end
 -- a subscript: its expanded text (an associative array's key). Bash evaluates an indexed array's subscript as the
--- text of $(( )): where that differs (single quotes, backslashes stay), that text is offered too (S.ixraw)
+-- text of $(( )): where that differs (single quotes, backslashes stay), or has a key of its own in it, v[m[$k]], that
+-- text is offered too, with its marks (S.ixraw: the key, the text, the marks; lib/bash/marks.lua)
+local marks = require("marks")
 local idxcode0
+-- a parameter's plain value, $k or ${k}
+local function scalar(p)
+  return p.t == "var" and not p.op and not p.idx and not p.ind and p.n ~= "@" and p.n ~= "*"
+end
+-- the runs of a text (lib/bash/marks.lua) as the arguments of the runtime's functions: a string, or the fragments of one,
+-- for each, and their kinds, a digit each
+local function marklists(list, kinds)
+  local lists = {}
+  for i, run in ipairs(list) do
+    local plain = marks.constant({run}) or not ZSH and #run == 1 and scalar(run[1])
+    lists[i] = plain and strx(run) or frags(run)
+  end
+  return "{" .. concat(lists, ",") .. "}," .. q(concat(kinds))
+end
 -- (one with an expansion: its text as written is kept too (S.ixsrc), for an unbound variable's message, bash)
 local function idxcode(idx)
   local c = idxcode0(idx)
@@ -77,11 +93,16 @@ end
 function idxcode0(idx)
   if idx == "@" or idx == "*" then return q(idx) end
   local raw = idx.raw
-  if raw and find(raw, "['\\]") and not find(raw, "[`]") and not find(raw, "$(", 1, true) then
-    local w = parse.new("$((" .. raw .. "))", {}).word()
-    local a = w and #w == 1 and w[1].t == "arith" and w[1].parts
-    if a then
-      return "function(S) local s = R.str(S," .. frags(idx) .. ") S.ixraw = {s, " .. fn("return R.str(S," .. frags(a) .. ")") .. "} return s end"
+  if raw and find(raw, "[][\\'\"]") and not ixtilde(idx) then
+    if marks.dynamic(idx) then
+      -- (expanded once, for both texts)
+      return fn("return R.bx.ixmarked(S," .. marklists(marks.index(idx)) .. ")")
+    elseif find(raw, "[\\'\"]") then
+      local w = parse.new("$((" .. raw .. "))", {}).word()
+      local a = w and #w == 1 and w[1].t == "arith" and w[1].parts
+      if a and not marks.dynamic(a) then
+        return "function(S) local s = R.str(S," .. frags(idx) .. ") S.ixraw = {s, R.str(S," .. frags(a) .. ")} return s end"
+      end
     end
   end
   -- (a leading tilde: expanded in an associative array's key, not in an indexed one's arithmetic, bash; that
@@ -111,27 +132,20 @@ local function dqlists(w)
       local c = {} for k, v in pairs(x) do c[k] = v end c.q = true o[i] = c end end
   return o
 end
--- (( )) and $(( )): a single-quoted subscript written in the text, name['key'], is marked (\1 for its quotes):
--- an associative array's key loses them, as in bash; one an expansion gives keeps them
--- (a single-quoted piece anywhere inside an open subscript: h[x'$y'] is key x$y)
--- (an expansion in a subscript: its text marked by \2 on each side, so that a ] or [ in it does not end the
--- subscript, bash)
--- In [[ ]] operands and slices the word scanner already handled quotes.
-local function aqmark(parts, word)
-  if word and (ZSH or #parts < 2) then return parts end
-  local o, depth = {}, 0
-  for _, p in ipairs(parts) do
-    if not word and p.t == "lit" and depth > 0 and #p.s >= 2 and match(p.s, "^'[^']*'$") then
-      local c = {} for k, v in pairs(p) do c[k] = v end c.s = "\1" .. sub(p.s, 2, -2) .. "\1" o[#o + 1] = c
-    elseif p.t == "lit" then
-      local x = p
-      if not word and find(p.s, "['", 1, true) then x = {} for k, v in pairs(p) do x[k] = v end x.s = string.gsub(p.s, "%['([^']*)'%]", "[\1%1\1]") end
-      o[#o + 1] = x
-      for ch in x.s:gmatch("[%[%]]") do if ch == "[" then depth = depth + 1 elseif depth > 0 then depth = depth - 1 end end
-    elseif depth > 0 then o[#o + 1] = {t = "lit", s = "\2"} o[#o + 1] = p o[#o + 1] = {t = "lit", s = "\2"}
-    else o[#o + 1] = p end
+-- The text of (( )), $(( )), a slice's offset or an operand of [[ -eq ]] (word): what its subscripts quote and what an
+-- expansion gave them is told beside the text (lib/bash/marks.lua). The code gives the text and, when there are any,
+-- those marks: a constant for a text without expansions.
+local function atext(parts, word)
+  local list, kinds = marks.kinds(parts, word and "word" or "arith", ZSH)
+  if not list then return "R.str(S," .. frags(parts) .. ")" end
+  if marks.constant(list) then
+    return q(marks.text(list)) .. "," .. marks.places(list, kinds), true
   end
-  return o
+  -- (m[$k] alone: without lists)
+  if concat(kinds) == "020" and marks.constant({list[1], list[3]}) and #list[2] == 1 and scalar(list[2][1]) then
+    return "R.bx.amark(" .. q(marks.text({list[1]})) .. "," .. strx(list[2]) .. "," .. q(marks.text({list[3]})) .. ")", true
+  end
+  return "R.bx.atext(S," .. marklists(list, kinds) .. ")", true
 end
 local sublines = require("sublines")
 local function subgen(p)
@@ -146,10 +160,10 @@ local function subgen(p)
   return r
 end
 -- A literal arithmetic expression needs no fragments to reconstruct its text.
--- Keep the subscript quoting marks even when there are no expansions.
 local function arithx(p)
-  local parts = aqmark(p.parts)
-  local text = #parts == 1 and parts[1].t == "lit" and q(parts[1].s) or frags(parts)
+  local parts = p.parts
+  local text, marked = atext(parts)
+  if not marked then text = #parts == 1 and parts[1].t == "lit" and q(parts[1].s) or frags(parts) end
   return "R.bx.arithx(S," .. text .. ")"
 end
 
@@ -246,8 +260,14 @@ local function frag(p, ctx)
     a[6] = p.rep and kret("R.rep(S,", tilde(p.w2), ")") or "nil"
     ASG = sa
   elseif op == "sub" then
-    a[5] = decimal(p.off) or kret("R.str(S,", aqmark(p.off, true), ")")
-    a[6] = p.len and (decimal(p.len) or kret("R.str(S,", aqmark(p.len, true), ")," .. q(p.len.raw))) or "nil"
+    local off, marked = atext(p.off)
+    a[5] = decimal(p.off) or marked and fn("return " .. off) or kret("R.str(S,", p.off, ")")
+    a[6] = "nil"
+    if p.len then
+      local len, lmarked = atext(p.len)
+      a[6] = decimal(p.len) or lmarked and fn("local s,m=" .. len .. " return s," .. q(p.len.raw) .. ",m")
+        or kret("R.str(S,", p.len, ")," .. q(p.len.raw))
+    end
   elseif op == "@" then
     a[5] = q(p.x)
   end
@@ -370,9 +390,6 @@ local function catx(w, to, field)
   return concat(o, ".."), concat(names, ",")
 end
 -- one word as a string (no splitting, no globbing)
-local function scalar(p)
-  return p.t == "var" and not p.op and not p.idx and not p.ind and p.n ~= "@" and p.n ~= "*"
-end
 local strx1
 function strx(w, assign)
   if not assign then return strx1(w) end
@@ -715,12 +732,12 @@ end
 -- until, for, select, case or arithmetic for are expanded at the line of the frame around the command, as bash's
 -- (the unit's last line, a function's body, the for, select or case it is in), not at their own
 local FRAMERD = {group = true, ["if"] = true, ["while"] = true, ["for"] = true, select = true, arithfor = true, case = true}
-local function wrap(n, body, child)
+local function wrap(n, body, child, whole)
   if not n.rd then return body end
   local ln = n.rd.rline or n.line
   if FRAMERD[n.t] and not n.rd.fn and LINES.ofr[n] then ln = LINES.ofr[n] end
   LINES.base = ln
-  return (ln and "S.line=" .. ln .. " " or "") .. "R.bx.with(S," .. rdl(n.rd) .. "," .. fn(body) .. (child and "," .. q(child) or "") .. ")"
+  return (ln and "S.line=" .. ln .. " " or "") .. "R.bx.with(S," .. rdl(n.rd) .. "," .. fn(body) .. (child and "," .. q(child) or whole and ",nil,true" or "") .. ")"
 end
 
 -- the frame line bash reports a killed command at: for, case and select set their own line while they run
@@ -1100,9 +1117,9 @@ G.arithfor = function(n)
   local function e(w, i) local raw = n.raws and n.raws[i]
     if raw and match(raw, "^[ \t]*$") or not raw and #w == 0 then return "nil" end
     if #w == 0 then return fn("return ''") end
-    local parts = aqmark(w)
-    if not ZSH and #parts == 1 and parts[1].t == "lit" then return q(parts[1].s) end
-    return fn("return R.str(S," .. frags(parts) .. ")") end
+    local code, marked = atext(w)
+    if not ZSH and not marked and #w == 1 and w[1].t == "lit" then return q(w[1].s) end
+    return fn("return " .. code) end
   local t = {} for i = 1, 3 do local r = match(n.raws and n.raws[i] or "", "^%s*(.-)$") t[i] = q("((" .. (r == "" and "1" or r) .. "))") end -- DEBUG: each part as $BASH_COMMAND
   return wrap(n, "do S.line=" .. (n.line or 0) .. " R.bx.afor(S," .. e(n.init, 1) .. "," .. e(n.cond, 2) .. "," .. e(n.step, 3) .. "," .. fn(gen(n.b)) .. ",{" .. concat(t, ",") .. "}) end")
 end
@@ -1168,12 +1185,12 @@ function G.func(n)
   return "R.bx.defun(S," .. q(n.n) .. "," .. body
 end
 function G.arith(n)
-  local parts = aqmark(n.e)
-  if not ZSH and #parts == 1 and parts[1].t == "lit" then
-    return wrap(n, "R.bx.arithlit(S," .. q(parts[1].s) .. "," .. (n.line or 0) .. "," .. cmdtext(n) .. ")")
+  local code, marked = atext(n.e)
+  if not ZSH and not marked and #n.e == 1 and n.e[1].t == "lit" then
+    return wrap(n, "R.bx.arithlit(S," .. q(n.e[1].s) .. "," .. (n.line or 0) .. "," .. cmdtext(n) .. ")", nil, true)
   end
-  local expr = fn("return R.str(S," .. frags(parts) .. ")")
-  return wrap(n, "R.bx.arithcmd(S," .. expr .. "," .. (n.line or 0) .. "," .. cmdtext(n) .. ")")
+  local expr = fn("return " .. code)
+  return wrap(n, "R.bx.arithcmd(S," .. expr .. "," .. (n.line or 0) .. "," .. cmdtext(n) .. ")", nil, true)
 end
 -- zsh: { list } always { list }; repeat N; () { body } args
 function G.always(n) return wrap(n, "R.bx.Z.always(S," .. fn(gen(n.body)) .. "," .. fn(gen(n.fin)) .. ")") end
@@ -1243,17 +1260,25 @@ local function condx(e, neg)
   -- (zsh: the right side is a regular expression however it is quoted)
   if op == "=~" and ZSH then return "R.bx.cregex(S," .. ng .. "," .. condstr(argtilde(e.l)) .. ",R.str(S," .. frags(argtilde(e.r)) .. "))" end
   if op == "=~" then return "R.bx.cregex(S," .. ng .. "," .. strx(argtilde(e.l)) .. ",R.bx.rpat(S," .. frags(argtilde(e.r)) .. "))" end
-  local l, r = e.l, e.r
   if not ZSH and (op == "-eq" or op == "-ne" or op == "-lt" or op == "-le" or op == "-gt" or op == "-ge") then
-    l, r = aqmark(l, true), aqmark(r, true)
+    local l, lmarked = atext(tilde(e.l), true)
+    local r, rmarked = atext(tilde(e.r), true)
+    -- (one side with marks: its two values come last, when the other one's turn does not matter)
+    if rmarked and not lmarked then
+      return "R.bx.ct2right(S," .. ng .. "," .. q(op) .. "," .. l .. "," .. r .. ")"
+    elseif lmarked and not rmarked and marks.constant({e.r}) then
+      return "R.bx.ct2left(S," .. ng .. "," .. q(op) .. "," .. r .. "," .. l .. ")"
+    elseif lmarked or rmarked then
+      return "(function() local l,lm=" .. l .. " local r,rm=" .. r
+        .. " return R.bx.ct2(S," .. ng .. "," .. q(op) .. ",l,r,lm,rm) end)()"
+    end
   end
-  local marked = (l ~= e.l or r ~= e.r) and ",true" or ""
-  return "R.bx.ct2(S," .. ng .. "," .. q(op) .. "," .. condstr(l) .. "," .. condstr(r) .. marked .. ")"
+  return "R.bx.ct2(S," .. ng .. "," .. q(op) .. "," .. condstr(e.l) .. "," .. condstr(e.r) .. ")"
 end
 function G.cond(n)
   local l, sl = n.line or 0, n.sline or n.line or 0
   local expr = fn("return " .. condx(n.e))
-  return wrap(n, "R.bx.condcmd(S," .. expr .. "," .. sl .. "," .. l .. "," .. cmdtext(n) .. ")")
+  return wrap(n, "R.bx.condcmd(S," .. expr .. "," .. sl .. "," .. l .. "," .. cmdtext(n) .. ")", nil, true)
 end
 
 function fe.gen(l)
@@ -1336,10 +1361,15 @@ function fe.word(txt, o)
 end
 -- an array subscript given as text (h[$k] reached through ${!p} or a nameref): expanded as bash expands it there
 -- assoc: an associative array's key (a leading tilde expanded, bash); plain: quotes and backslashes are text (zsh)
-function fe.subscript(txt, assoc, plain)
+-- quoted: an indexed array's, whose arithmetic keeps the quotes of $'...'
+-- a subscript given as text at run time; for an indexed array's arithmetic the code gives its marks too
+function fe.subscript(txt, assoc, plain, indexed)
   ZSH = false
   LINES.base, LINES.frame = nil, nil
   local parts = parse.new(txt .. "]", {}).index(plain)
+  if parts and indexed and marks.dynamic(parts) then
+    return "return function(S) local key, text, marks = R.bx.marktext(S," .. marklists(marks.index(parts, true)) .. ") return text or key, marks end"
+  end
   if parts and assoc then parts = ixtilde(parts) or parts end
   return parts and "return function(S) return R.str(S," .. frags(parts) .. ") end"
 end

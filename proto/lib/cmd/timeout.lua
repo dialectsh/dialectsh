@@ -63,7 +63,7 @@ local function parse(a)
   o.dur=dur(a[i]) if a[i]==nil then return o end
   if not o.dur then o.err="invalid time interval '"..a[i].."'" return o end
   o.cmd=R.subargv(a,i+1) return o end
-return {accepts=function(a) local o,why=parse(a) return o~=nil or why~=nil end,
+return {wraps=true,accepts=function(a) local o,why=parse(a) return o~=nil or why~=nil end,
   run=function(S,a)
     local o,why=parse(a)
     if not o or not o.cmd or #o.cmd==0 then
@@ -87,9 +87,9 @@ return {accepts=function(a) local o,why=parse(a) return o~=nil or why~=nil end,
     local name=o.cmd[1]
     local forward=o.pres and kind=="lua" and (name=="env" or name=="nice")
     local preserve=forward or o.pres and (kind=="external" or kind=="lua" and (name=="sh" or name=="bash"))
-    local worker=R.worker[[local S,o=... if o.forward then S.timeoutcmd=o.cmd end S.st=R.exec(S,o.cmd,nil,"util")]]
+    local worker=R.worker[[local S,o=... if o.forward then S.timeoutcmd=o.cmd end if o.away then vp.plain(false,true) end S.becomes=vp.now() S.st=R.exec(S,o.cmd,nil,"util")]]
     local scope,old=vp.scope()
-    local okl,id=pcall(R.strand,S,worker,nil,false,{cmd=o.cmd,forward=forward}) vp.scope(old) if not okl then error(id,0) end
+    local okl,id=pcall(R.strand,S,worker,nil,false,{cmd=o.cmd,forward=forward,away=not o.fg}) vp.scope(old) if not okl then error(id,0) end
     local t0=vp.now() local deadline=o.dur>0 and t0+o.dur or nil
     local timedout,killed,st=false,false,nil
     local step=0.001

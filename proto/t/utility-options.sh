@@ -89,6 +89,63 @@ printf 'payload\n' > tree/data
 echo tree/data | "$D" --applet cpio -pd copy
 test "$(cat copy/tree/data)" = payload
 echo "ok cpio pass-through creates parent directories"
+# without -u what is older than the archive's entry is replaced, what is newer or of the same age stays (status 0), as
+# with GNU cpio 2.15; what cannot be replaced is left as it was
+mkdir cp-src cp-new
+(cd cp-src && echo new > file && ln -s new link && mkfifo pipe && mkdir dir && echo new > one && ln one two \
+  && touch -h -d @1500000000 file link pipe dir one \
+  && printf '%s\n' file link pipe dir one two | "$D" --applet cpio -o -H newc 2>/dev/null) > cp.cpio
+for age in 1400000000 1500000000 1600000000; do
+  rm -rf cp-new; mkdir cp-new cp-new/dir
+  (cd cp-new
+  for f in file link pipe one two dir/kept; do echo old > $f; touch -d @$age $f; done; ln file other; touch -d @$age dir
+  "$D" --applet cpio -i < ../cp.cpio 2> ../cp.err
+  echo "$age $? $(cat file one two other dir/kept | tr '\n' ' ')$(readlink link) $(stat -c %F pipe) $(stat -c %h one)"
+  grep -c 'not created: newer or same age version exists' ../cp.err || :)
+done > cp.out
+test "$(cat cp.out)" = "1400000000 0 new new new old old new fifo 2
+0
+1500000000 0 old old old old old  regular file 1
+5
+1600000000 0 old old old old old  regular file 1
+5"
+rm -rf cp-new; mkdir cp-new cp-new/link; echo old > cp-new/link/in; touch -d @1 cp-new/link
+if (cd cp-new && "$D" --applet cpio -i link < ../cp.cpio 2> /dev/null); then exit 1; fi
+test "$(cat cp-new/link/in) $(ls cp-new)" = "old link"
+echo "ok cpio -i replaces what is older"
+# GNU ln loses what was in the backup's name here (cp, mv and install refuse it)
+printf 'A\n' > lb; printf 'S\n' > lb~
+for f in -v -f; do status 1 ln --backup=simple $f lb~ lb; done
+test "$("$D" --applet ln --backup=simple ./lb~ lb 2>&1 || cat lb lb~)" = \
+  "ln: backing up 'lb' might destroy source;  './lb~' not linked
+A
+S"
+echo "ok ln: a backup is not made over the file to link"
+# the backup's name is a second name of the file there: a rename of one onto the other does nothing, and the copy went
+# into both (GNU cp, install and mv stop with "File exists")
+for c in 'cp -b' 'cp -bl' 'install -b' 'mv -b'; do
+  rm -f hb hb~ hn; printf 'old\n' > hb; ln hb hb~; printf 'new\n' > hn
+  VERSION_CONTROL=simple "$D" --applet $c hn hb
+  test "$(cat hb hb~ | tr '\n' ' ')" = "new old "
+done
+echo "ok a backup whose name is a second name of the file"
+# a call that fails leaves the file and its older backup as they were (GNU loses the older backup)
+for c in 'cp -b /proc/self/mem' 'cp -bf /proc/self/mem' 'cp -b --remove-destination /proc/self/mem' \
+  'install -b /proc/self/mem' 'cp -bl /proc/version' 'ln -b /proc/version' 'ln -bf /proc/version'; do
+  rm -f fb fb~; printf 'now\n' > fb; printf 'older\n' > fb~
+  if VERSION_CONTROL=simple "$D" --applet $c fb 2> /dev/null; then exit 1; fi
+  test "$c $(cat fb fb~ | tr '\n' ' ')$(ls -A | grep -c '^\.[cl][pn]-' || :)" = "$c now older 0"
+done
+echo "ok a failure keeps the older backup"
+# also one that comes when the file was moved aside already: the opened source cannot be looked at
+# Trace the fstat family: glibc can implement fstat with newfstatat and AT_EMPTY_PATH.
+if command -v strace > /dev/null && strace -P "$PWD/fb" -o /dev/null -e inject=%fstat:error=EIO true 2> /dev/null; then
+  echo new > fsrc
+  if VERSION_CONTROL=simple strace -f -o /dev/null -P "$PWD/fsrc" -e trace=%fstat -e inject=%fstat:error=EIO \
+    "$D" --applet cp -b fsrc fb 2> /dev/null; then exit 1; fi
+  test "$(cat fb fb~ | tr '\n' ' ')$(ls -A | grep -c '^\.cp-' || :)" = "now older 0"
+  echo "ok a failure after the backup puts it back"
+else echo "skip a failure after the backup: no strace"; fi
 if command -v script >/dev/null 2>&1; then
   script -qec "printf 'short page\\n' | '$D' --applet more" /dev/null </dev/null | grep -q 'short page'
   echo "ok more accepts piped input on a terminal"

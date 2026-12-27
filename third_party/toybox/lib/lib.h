@@ -104,6 +104,8 @@ int dirtree_recurse(struct dirtree *node, int (*callback)(struct dirtree *node),
 struct dirtree *dirtree_flagread(char *path, int flags,
   int (*callback)(struct dirtree *node));
 struct dirtree *dirtree_read(char *path, int (*callback)(struct dirtree *node));
+struct dirtree *dirtree_readat(int at, char *dir, char *name,
+  int (*callback)(struct dirtree *node));
 
 // Tell xopen and friends to print warnings but return -1 as necessary
 // The largest O_BLAH flag so far is arch/alpha's O_PATH at 0x800000 so
@@ -220,6 +222,8 @@ off_t lskip(int fd, off_t offset);
 #define MKPATHAT_MODE    8
 int mkpathat(int atfd, char *dir, mode_t lastmode, int flags);
 int mkpath(char *dir);
+int hold_parent(char *name, char **last, int make);
+int held_inside(int fd);
 // dialectsh: the directories of an archive, their modes and times set at the end
 struct dirlater {
   struct dirlater *next;
@@ -230,9 +234,9 @@ struct dirlater {
   int dirfd, timed, depth, order;
   char name[];
 };
-int chmod_nofollow(char *name, mode_t mode);
-int dirlater_add(struct dirlater **list, int dirfd, char *name, mode_t mode,
-  struct timespec *mtime);
+int chmod_nofollow(int at, char *name, mode_t mode);
+int dirlater_add(struct dirlater **list, int dirfd, char *name, int at,
+  char *last, mode_t mode, struct timespec *mtime);
 void dirlater_set(struct dirlater **list);
 struct string_list **splitpath(char *path, struct string_list **list);
 char *readfd(int fd, char *ibuf, off_t *plen);
@@ -274,6 +278,17 @@ long long xsendfile_len(int in, int out, long long len);
 void xsendfile_pad(int in, int out, long long len);
 long long xsendfile(int in, int out);
 int wfchmodat(int rc, char *name, mode_t mode);
+ssize_t xattr_read(int fd, char *path, char *name, char **value);
+int xattr_copy(int from, char *frompath, int to, char *topath, char *name);
+char *gnu_backupname(int dirfd, char *name, int type, char *suffix);
+struct gnu_backup {
+  char *name;   // the backup, 0 when none was made
+  char *old;    // where an older backup of that name waits until all is done
+  int numbered; // the name is a new one, of this backup alone
+};
+int gnu_backup(int dirfd, char *name, int type, char *suffix, char *tag,
+  int renew, struct gnu_backup *bak);
+int gnu_backupnext(int type, struct gnu_backup *bak);
 int copy_tempfile(int fdin, char *name, char **tempname);
 void delete_tempfile(int fdin, int fdout, char **tempname);
 void replace_tempfile(int fdin, int fdout, char **tempname);
@@ -323,6 +338,9 @@ void elf_print_flags(int arch, int flags);
 // hash.c
 
 int hash_by_name(int fd, char *name, char *result);
+void *sha256_start(void);
+void sha256_add(void *hash, char *data, unsigned len);
+void sha256_end(void *state, char *result);
 
 // env.c
 

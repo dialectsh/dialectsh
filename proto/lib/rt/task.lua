@@ -1377,7 +1377,11 @@ function M.cli(S, argv)
         path = findin(d)
         if path or d == "/" or cfg.dir then break end
         d = clean(d .. "/..") end
-      if not path then terr("No Taskfile found in \"" .. start .. "\" (or any of the parent directories). Run `task --init` to create a new Taskfile.", 100) end
+      if not path then
+        -- (go-task names its --init here, which this one has not)
+        terr("No Taskfile found in \"" .. start .. "\" (or any of the parent directories). To begin, create the file "
+          .. "Taskfile.yml there, with the first line: version: '3'", 100)
+      end
     end
     cfg.rootdir = cfg.dir and start or path:match("^(.*)/[^/]*$")
     if cfg.tempdir then cfg.tempdir = join(cfg.rootdir, cfg.tempdir) end

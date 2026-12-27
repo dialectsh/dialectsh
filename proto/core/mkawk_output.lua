@@ -14,11 +14,12 @@ static Cell *awk_io_option(const char *name, const char *option, bool global)
         if (setting)
             return setting;
     }
-    size_t size = strlen(name) + strlen(*SUBSEP) + strlen(option) + 1;
+    const char *separator = getsval(subseploc);
+    size_t size = strlen(name) + strlen(separator) + strlen(option) + 1;
     char *key = malloc(size);
     if (!key)
         FATAL("out of memory looking up output options");
-    snprintf(key, size, "%s%s%s", name, *SUBSEP, option);
+    snprintf(key, size, "%s%s%s", name, separator, option);
     Cell *found = lookup(key, options);
     free(key);
     return found;

@@ -341,7 +341,10 @@ sh: 1: rm: denied by policy
 `R.cooperative = true` says that the policy is for audit and control of scripts you trust: they run as they would without a
 policy, apart from the calls refused under any policy (below, "What a policy always refuses"), and the hooks see what they do. Without it, a policy makes the session untrusted: dialectsh script runs in its
 restricted mode (see below), where for example `.capture()` is refused, and an event kind that the policy does not
-handle (see `R.events` below) is denied instead of allowed.
+declare (see `R.events` below) is denied instead of allowed. The one exception is `look`: undeclared, it is allowed without
+being asked, because the names and facts of files show in other ways too: the globs of a shell word and `test -e` raise
+no event. To have a say, declare it, `R.events = {"exec", "open", "look"}`, and let the hook answer
+`if ev.kind == "look" then return {deny = true} end`.
 
 The nested `sh -c` is not a new process: it re-enters the same resolver, so the hook sees its `rm` too. The same
 holds for `env`, `xargs`, `find -exec`, awk's `system()` and make recipes.
@@ -377,6 +380,7 @@ access, so `pairs(ev)` and `rawget` can miss them.
 | `open` | `excl` | `true` for an exclusive create, including bundled `mktemp`, new `gzip` and `gzip -d` outputs, and `File.createTemp()` |
 | `open` | `tmp` | `true` for an unnamed temporary file made in the directory `real`, which ends in `/` |
 | `open` | `utility` | `true` for opens by C applets such as `cat`. The Lua utilities `jq` and `zip` leave it nil on input reads, as do shell redirections and the File API. |
+| `open` | (names) | `install`, and `mv` to another file system, write the new file under a temporary name beside the target (`.cp-HEX`) and then rename it; `ln -f` makes the link so (`NAME_XXXXXX`). The policy is asked about both names: one that allows only the target must allow these too |
 | `look` | `op` | `"stat"`, `"dir"` (a listing) or `"glob"`: the dialectsh script File API and globs, nu `ls` and `glob` |
 | `look` | `path`, `real` | as for `open`. A glob can give just the pattern in `path`, with `real` nil |
 | `fs` | `op` | `"unlink"`, `"rmdir"`, `"rmtree"` (one event for the whole tree), `"mkdir"`, `"rename"`, `"chmod"`, `"utime"`, `"symlink"`: dialectsh script File API changes only; the `rm` applet is an `exec` |
@@ -438,6 +442,11 @@ A policy that must keep a directory out of reach also needs `fs` rules for File 
 rules for these commands. The `fs` events cover File API renames and removals, not those made by bundled utilities.
 For example, this open-only policy allows `mv secret s2; cat s2/key` to read the renamed file.
 
+`mv` to another file system copies, and that does raise `open` events. Onto a name that exists there are two for writing:
+one for the target and one for a temporary name beside it, `.cp-` and up to 16 hexadecimal digits
+(`/mnt/dir/.cp-32250dd695d3aac2`), which is then renamed over the target. A rule that allows only the target's own path
+refuses the move, and the source stays. Allow the directory, or that name in it.
+
 ```console
 $ mkdir secret; echo key > secret/key
 $ DSH_POLICY=$PWD/deny.lua dialectsh-sh -c 'cat secret/key; read x < secret/key; cd secret && cat ./key'
@@ -491,6 +500,9 @@ R.net = {
   a request of its own, and so is a request on a connection that is still open.
 * A name entry is compared with the name in the URL, an address entry with an address in the URL and else with the one
   the name leads to, before the connection is made. A denied name does not deny its address, nor the other way round.
+  Of a name with several addresses each is judged on its own when its turn comes: a refused one is not connected, and the
+  next is tried. So `deny = {"127.0.0.1"}` lets `http://localhost/` through to a server that also listens on `::1`, where
+  `localhost` is both. Deny every address that is meant, here `"127.0.0.0/8"` and `"::1"`.
   `0.0.0.0` and `::`, which lead to this machine, are judged as `127.0.0.1` and `::1` too. An IPv4 address inside an IPv6
   one (`::ffff:10.0.0.1`, `64:ff9b::a00:1`) is judged as the IPv4 address, so an entry names that one. A range in
   or around `64:ff9b::/96` is therefore an error when the policy is loaded. So is a host of numbers only that is not an
@@ -540,7 +552,7 @@ dialectsh script language, no Lua or Python, and in every language some refused 
 in their place, `/dev/tcp`, HTTP that no policy allows), a cleaned environment for child processes, and a limit on threads (`R.limits.strands`, 1000) and memory. It
 runs any external program that the policy does not refuse. Memory (`R.limits.memory`, 8 GiB unless the policy sets it) is charged
 for strands' Lua states, the utilities' heap and the C libraries (SQLite, zlib, PCRE2, zstd). The script itself runs
-in the main Lua state, which is not capped, and so do the bundled Lua utilities it runs in the foreground: limit them from outside (`ulimit -v`, a cgroup, a container). The limit covers the whole session's use in this process; a C utility that runs as its own process (awk, sort, grep and the other bundled C utilities after `ulimit`, as the last command of `bash -c`, tar, cpio, bzcat, xzcat, or where `unshare` is unavailable), a bundled utility written in Lua (jq, zip, unzip, rg and others) that does, and a shell started as its own process (`sh -c … &`, `nohup sh -c …`, any job) receive a limit set by the policy from their parent. Such a process applies it before it runs, a shell or Lua utility to its main state too (the limit of such a process is the smaller of the policy limit and 8 GiB: a policy that raises `R.limits.memory` above 8 GiB does not raise it for these processes, and a `DSH_MEMLIM` set by anything else can only lower it), and counts its own use against it separately from the parent: each such process may use up to the full limit, so a script that starts many of them can hold more than the limit in total.
+in the main Lua state, which is not capped, and so do the bundled Lua utilities it runs in the foreground (but while a trap on a signal that would end them is set, such as INT or TERM, each has a strand of its own, which is charged): limit them from outside (`ulimit -v`, a cgroup, a container). The limit covers the whole session's use in this process; a C utility that runs as its own process (awk, sort, grep and the other bundled C utilities after `ulimit`, as the last command of `bash -c`, tar, cpio, bzcat, xzcat, or where `unshare` is unavailable), a bundled utility written in Lua (jq, zip, unzip, rg and others) that does, and a shell started as its own process (`sh -c … &`, `nohup sh -c …`, any job) receive a limit set by the policy from their parent. Such a process applies it before it runs, a shell or Lua utility to its main state too (the limit of such a process is the smaller of the policy limit and 8 GiB: a policy that raises `R.limits.memory` above 8 GiB does not raise it for these processes, and a `DSH_MEMLIM` set by anything else can only lower it), and counts its own use against it separately from the parent: each such process may use up to the full limit, so a script that starts many of them can hold more than the limit in total.
 What the script and its commands write is not limited: use `ulimit -f` (the size of each file; the kernel ends a process
 that passes it, or the write fails where SIGXFSZ is ignored), a disk quota or a file system of a fixed size.
 `.capture()` is refused with a message that names `for (line in run { … })` and `.result()` as the ways to read the output.
@@ -682,7 +694,11 @@ The costs and limits of the design:
   subshells alive at once uses more memory than under a forking shell. How much per strand has not been measured
   for 0.1.
 - **Process-wide state.** Resource limits (`ulimit`) are process-wide in Linux, so dialectsh applies them to child
-  processes only. Time zone and locale are process-wide in libc; the utilities carry their own time-zone reader.
+  processes only. `exec` puts them on the shell's own process, which becomes the program. A shell that goes on after a
+  failed `exec` (a prompt, `shopt -s execfail`) first tries the program in a child that `ptrace(2)` stops before its
+  first instruction, and takes the limits on only when it can start. Where that cannot be told, because a sandbox
+  refuses `ptrace` for example, a failed `exec` leaves them on the shell and says so. Any other shell ends when its
+  `exec` fails, and is not tried first: an `EXIT` trap that still runs then runs under the limits of `ulimit`. Time zone and locale are process-wide in libc; the utilities carry their own time-zone reader.
 - **`$$` and `$PPID`**: `$$` is the one dialectsh process and `$PPID` its parent, in every subshell, because subshells are not processes.
 - **Descriptor and directory paths.** For shell redirections the runtime maps `/dev/fd/N`, `/proc/self/fd/N` and
   `/proc/self/cwd` to the calling thread's entries under `/proc/thread-self`, including through symbolic links.

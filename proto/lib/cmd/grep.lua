@@ -76,6 +76,11 @@ function M.ttyreader(a)
   for _,file in ipairs(o.pos) do if file=="-" then return true end end
   return false
 end
+-- without -P only the applet reads
+function M.wraps(a)
+  local b=options.normalize(a)
+  return not b or M.parse(b)==nil
+end
 local function utf8loc(S)
   local function env(k)
     local v=R.get(S,k)

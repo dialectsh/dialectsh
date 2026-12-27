@@ -1047,7 +1047,7 @@ local function main(argv)
     local f = stream.wrap(io.stdin, "error reading input")
     local header = S.header
     local buf = ""
-    for rec, terminated in f:records(term, nil, true) do
+    for rec, terminated in f:records(term) do
       if header > 0 then
         header = header - 1
         local nul = rec:find("\0", 1, true)

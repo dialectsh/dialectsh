@@ -13,6 +13,31 @@ check() {
     fi
 }
 
+# the bytes 1 to 5 in data are characters, not the marks that the pattern translator writes for (#s) and its like
+check '1ok 2ok 3ok 4ok 5ok' '
+    for n in 1 2 3 4 5; do
+      printf -v c "\\x$n"; v="a${c}b" p="*${c}*" r=ok
+      [[ $v == *$c* && $v == ${~p} && $v == a[$c]b && ab != *$c* && $v == a($c|x)b ]] || r=match
+      case $v in *$c*) ;; *) r=case ;; esac
+      [[ "${v//$c/z}${v#a$c}${v%${c}b}" == azbba ]] || r=replace
+      a=("$v" ab); b=(${(M)a:#*$c*}); [[ "$b" == "$v" && $a[(i)*$c*] == 1 ]] || r=filter
+      zstyle ":t${c}:*" k yes; zstyle -s ":t${c}:x" k got && [[ $got == yes ]] || r=style
+      zstyle -s ":t:x" k got && r=style
+      setopt extendedglob
+      [[ $v == (#b)a($c)b(#e) && "$match[1]" == "$c" ]] || r=flags
+      unsetopt extendedglob
+      out+=" $n$r"
+    done
+    print -r -- ${out# }'
+
+# a value that looks like the mark of an array operand (a NUL, arr and a number) is a value
+check '5 m n' '
+    f() { local first=$1; typeset b=$1 c=(m n); print ${#b} $c }
+    f $'"'\\0arr1'"
+check 'a x y d q' '
+    f() { typeset v=(a b c d); typeset v[2,3]=(x y) w=(q); print $v $w }
+    f'
+
 mkdir real
 ln -s real alias
 check 'real

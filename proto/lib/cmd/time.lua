@@ -75,7 +75,12 @@ local function run(S, a)
   local mark = parts and vp.peakrss()
   local t0 = vp.now()
   local u0, s0, cu0, cs0 = vp.rusage()
-  local st = R.exec(S, cmd, nil, "util")
+  -- (a shell of ours that a signal ends is the command's end, not this process's: the times are still told, xargs too)
+  local quiet = S.quietsig
+  S.quietsig = true
+  local ok, st = pcall(R.exec, S, cmd, nil, "util")
+  S.quietsig = quiet
+  if not ok then error(st, 0) end
   local real = vp.now() - t0
   local u, s, cu, cs = vp.rusage()
   local user, sys = (u - u0) + (cu - cu0), (s - s0) + (cs - cs0)

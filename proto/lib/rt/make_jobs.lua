@@ -111,7 +111,8 @@ function M.setup(S, E, opt, env, warn)
   end
   if not opt.j or opt.j == 1 or opt.j == math.huge then return end
   local gate, owned
-  if opt.style ~= "pipe" then
+  -- (under a policy or --untrusted no FIFO is made, whoever asks: the pipe serves)
+  if opt.style ~= "pipe" and #R.hooks == 0 and not vp.untrusted() then
     local dir = env.MAKE_TMPDIR or env.TMPDIR or "/tmp"
     local path = dir .. "/dsh-make-" .. vp.self() .. "-" .. math.random(1 << 30)
     if pcall(function() E.sh.cmd("mkfifo", "-m", "600", path):run() end) then

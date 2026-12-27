@@ -17,7 +17,7 @@ def send(number):
     time.sleep(0.01)
 
 
-names = "HUP QUIT ILL TRAP ABRT BUS FPE USR1 SEGV USR2 PIPE ALRM TERM STKFLT CHLD CONT TSTP TTIN TTOU URG XCPU VTALRM PROF WINCH IO PWR SYS"
+names = "HUP QUIT ILL TRAP ABRT BUS FPE USR1 SEGV USR2 PIPE ALRM TERM STKFLT CHLD CONT TSTP TTIN TTOU URG XCPU VTALRM PROF WINCH IO PWR SYS XFSZ"
 for name in names.split():
     number = getattr(signal, "SIG" + name)
     first = signal.signal(number, handler)

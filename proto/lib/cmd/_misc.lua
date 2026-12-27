@@ -6,6 +6,7 @@ function M.fail(msg,status)
   error({k="exit",n=status or 1},0)
 end
 
+-- the whole of a file | nil, error, true: it opened, but reading failed
 function M.read(path)
   local fd,e
   if not path or path=="-" then fd=0 else fd,e=vp.open(path,"r") end
@@ -15,7 +16,7 @@ function M.read(path)
     local s,err=vp.read(fd,65536)
     if not s or s=="" then
       if fd~=0 then vp.close(fd) end
-      if not s then return nil,err end
+      if not s then return nil,err,true end
       return table.concat(chunks)
     end
     chunks[#chunks+1]=s

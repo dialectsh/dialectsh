@@ -199,7 +199,10 @@ lim() { echo "R.cooperative=true R.limits={memory=$1} R.hooks[1]=function(S,ev) 
 # stage of the same pipeline has said so: its message comes before the pipeline's line, which is written when all stages
 # have ended. Within 2 KB of the edge the process has its state, but no room for the code of a stage (the message is the
 # runtime's then), or none to pass on how the stage ended (the error says so). Where SIGPIPE is ignored from the start,
-# echo tells that the stage after it was refused
+# echo tells that the stage after it was refused.
+# A thread too may have its state and then no room to pass on how it ended: a refusal with 125, with those words only.
+# That edge is 80 bytes wide (0.1.5: limits from 958980 to 959040, and there one pipeline in ten on a busy machine), so
+# the steps meet it or not as a strand needs a few hundred bytes more or less to start
 cat > mode.lua <<'L'
 R.waitfor(R.cur, R.strand(R.cur, R.worker("local S, a = ...")))
 vp.write(1, vp.nounshare() and "process" or "thread")
@@ -226,6 +229,11 @@ cat > edge.awk <<'E'
   said = 0
   next
 }
+/^refused launch 125: [a-z]+: not enough memory to pass the strand's result$/ && mode == "thread" {
+  n++
+  said = 0
+  next
+}
 /^refused (launch|exit) 125: / && mode == "process" {
   n++
   if (!said && !/: not enough memory to pass the strand's result$/) print $0, "without the message of a refused stage"
@@ -236,8 +244,10 @@ cat > edge.awk <<'E'
 END { if (n != 6) print n + 0, "of 6 pipelines told" }
 E
 SIGPIPE=$(sh -c 'kill -PIPE $$; echo ignored')
+case_timeout="timeout 20"
+[ "${2:-}" != --suite-timeout ] || case_timeout=
 m=850000 n=0 odd=
-while [ $m -le 1150000 ]; do lim $m; got=$($E timeout 20 "$D" --dialect dsh pipe.dsh 2>&1 </dev/null)
+while [ $m -le 1150000 ]; do lim $m; got=$($E $case_timeout "$D" --dialect dsh pipe.dsh 2>&1 </dev/null)
   odd=$odd$(printf '%s\n' "$got" | awk -v mode="$MODE" -v sigpipe="$SIGPIPE" -f edge.awk | head -2); n=$((n+1)); m=$((m+2000)); done
 if [ -z "$odd" ]; then echo "ok edge-no-crash"; else echo "BAD edge-no-crash: in $n runs ($MODE): $odd"; bad=1; fi
 # sh and bash there, in three ways, none of which depends on how busy the machine is:
@@ -274,7 +284,7 @@ E
 echo hi > hi
 # try SCRIPT [RESULT]: one run under limit m; true when it gave its result, else why says what is wrong with the refusal
 try() {
-  lim $m; got=$($E timeout 20 "$D" --dialect $l -c "$1" 2>&1 </dev/null); st=$?; why=
+  lim $m; got=$($E $case_timeout "$D" --dialect $l -c "$1" 2>&1 </dev/null); st=$?; why=
   [ "$got/$st" = "${2:-HI}/0" ] && return
   why=$(printf '%s\n' "$got" | awk -v lim=$m -v st=$st -v mode="$MODE" -v sigpipe="$SIGPIPE" -v two="${2:-}" \
     -f refused.awk | head -3)
@@ -333,7 +343,7 @@ E
 while IFS='|' read -r name l from want script; do
   odd='' got='' st=''
   for m in $(seq $from 25000 $((from + 800000))) 7500000; do
-    lim $m; got=$($E timeout 20 "$D" --dialect $l -c "$script" 2>&1 </dev/null); st=$?
+    lim $m; got=$($E $case_timeout "$D" --dialect $l -c "$script" 2>&1 </dev/null); st=$?
     [ "$(printf '%s' "$got" | tr '\n' /)/$st" != "$want/0" ] || { got=''; continue; }
     odd=$odd$(printf '%s\n' "$got" | awk -v lim=$m -v st=$st -f forms.awk | sed "s/^/ $m: /"); done
   [ -z "$got" ] || odd="$odd not with room for all: $got"
@@ -436,14 +446,25 @@ local function launch(r)
 end
 local lo, hi = 100000, 3000000
 while hi - lo > 500 do local m = (lo + hi) // 2 if launch(m) == "refused" then lo = m else hi = m end end
+-- what a launch takes is the same whatever the launch before it came to: nothing of that one is in the new strand's state
+local function least(before)
+  local no, yes = hi - 4000, hi + 4000
+  while yes - no > 1 do
+    local m = (no + yes) // 2
+    launch(before)
+    if launch(m) == "refused" then no = m else yes = m end
+  end
+  return yes
+end
+local differ = least(3000000) - least(100000)
 local n = {runs = 0, early = 0, refused = 0}
 for r = hi, hi + 60000, 500 do
   local w = launch(r)
   n[w] = n[w] + 1
 end
-vp.write(1, "runs " .. n.runs .. " early " .. n.early .. " refused " .. n.refused .. " late " .. late .. "\n")
+vp.write(1, "runs " .. n.runs .. " early " .. n.early .. " refused " .. n.refused .. " late " .. late .. " differ " .. differ .. "\n")
 L
-lim 8000000; c edge-stage "runs 121 early 0 refused 0 late 0/0" $E "$D" --dialect lua stage.lua
+lim 8000000; c edge-stage "runs 121 early 0 refused 0 late 0 differ 0/0" $E "$D" --dialect lua stage.lua
 # a stage whose command ends by itself, while all that comes free is taken at once as another strand would: its status and
 # its output are the command's (125, 126 or 2 came instead, now and then without a word)
 cat > ends.lua <<'L'

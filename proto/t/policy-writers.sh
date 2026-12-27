@@ -95,8 +95,10 @@ snap() { (cd "$1" && { find . -exec ls -ldn {} + | awk '/^d/ { $5 = "-" } 1'; fi
 fresh() { nd=$((nd + 1)); cp -a fx "w$nd"; w=w$nd; find "$w" -type l -exec touch -h -t 200001010000 {} +; }
 drop() { chmod -R u+rwX "$1" 2>/dev/null; rm -rf "$1"; }
 nd=0
+case_timeout="timeout 20"
+[ "${2:-}" != --suite-timeout ] || case_timeout=
 # go DIR COMMAND: run it there; its output and status go to out and st
-go() { (cd "$1" && PATH=$SYS EDITOR=./ed.sh TMPDIR=. timeout 20 "$D" --dialect "$lang" -c "$2") > out 2>&1 < /dev/null; st=$?; }
+go() { (cd "$1" && PATH=$SYS EDITOR=./ed.sh TMPDIR=. $case_timeout "$D" --dialect "$lang" -c "$2") > out 2>&1 < /dev/null; st=$?; }
 no() { echo "BAD $kind $name: $cmd: $1"; head -c 300 out | head -n 4; bad=1; }
 fresh; kept=$w; snap "$kept" > want
 # refused POLICY: run the command under it in the tree that stays as it is; what must hold for every kind

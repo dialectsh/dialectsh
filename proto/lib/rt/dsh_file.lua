@@ -514,6 +514,17 @@ return function(M)
     local h, w, m, no = hold(path, false, "look", {kind = "look", op = "stat"}) if not h then return nil, w, m, no end
     local w2, m2, n2 = ask("look", {op = "stat", path = path, real = real(h)}, path) if w2 then h:close() return nil, w2, m2, n2 end
     local t, msg, en = h:readlink() h:close() if not t then return bad(path, msg, en) end return t end
+  -- why a rename of A over B would lose or not move what it names: B is the file the link A leads to (it would become a
+  -- link to itself), or the same file under another name (rename(2) then does nothing). An entry onto itself is no move
+  local function onto(a, b)
+    local from, to = a:stat(true), b:stat(true)
+    if not from or not to then return end
+    if from.dev == to.dev and from.ino == to.ino then
+      return real(a) ~= real(b) and "another name (a hard link) of the same file"
+    end
+    local target = from.type == "l" and a:stat()
+    return target and target.dev == to.dev and target.ino == to.ino and "what this link leads to"
+  end
   function fs.move(src, dst, overwrite)
     local a, w, m, no = hold(src, false, nil, {kind = "fs", op = "rename", to = dst}) if not a then return nil, w, m, no end
     local b, msg1, n1 = dfs.hold(dst, false)
@@ -523,6 +534,11 @@ return function(M)
     if w2 then
       a:close() b:close()
       return nil, w2, m2, n2
+    end
+    local same = overwrite and onto(a, b)
+    if same then
+      a:close() b:close()
+      return why("other", src, dst .. " is " .. same .. "; nothing was moved", EINVAL)
     end
     local ok, msg, en = dfs.renameh(a, b, not overwrite)
     -- no RENAME_NOREPLACE here: a link and an unlink, which never replace (not for a directory)

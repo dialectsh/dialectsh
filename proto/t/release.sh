@@ -92,6 +92,7 @@ if [ "$rel" = true ]; then
   c release-no-debug "alive/0" env DSH_DUMP=1 DSH_LOSTWAKE=1 DSH_OWNED=1 "$D" --dialect dsh -c 'println("alive")'
   c release-no-btrace "alive/0" env DSH_BTRACE="$T/btrace" "$D" --dialect bash -c 'echo alive'
   c release-no-btrace-file "absent/0" sh -c 'test ! -e "$1" && echo absent' sh "$T/btrace"
+  c release-no-slow "0/1" grep -c DSH_TESTSLOW "$D"
   c release-no-rg-chunk "2:world/0" env PATH="$(dirname "$D")" DSH_RG_CHUNK=0 "$D" -c 'rg -n world rg.txt'
 else
   c dev-rg-chunk "/1" env PATH="$(dirname "$D")" DSH_RG_CHUNK=0 "$D" -c 'rg -n world rg.txt'
@@ -105,7 +106,7 @@ c seam-has "true false false/0" env -u DSH_LIB "$D" --dialect lua -c 'io.write(t
 # in a listing, and a file named as a directory (or a directory as a file) fails the same way
 c seam-outside "nil nil false nil nil/0" env -u DSH_LIB "$D" --dialect lua -c 'io.write(tostring(vp.libread("/etc/passwd")), " ", tostring(vp.libread(DSH_LIB.."/../../third_party/zlib-1.3.1/zlib.h")), " ", tostring(vp.libhas(DSH_LIB.."/../core/vp.c")), " ", tostring(vp.liblist(DSH_LIB.."/..")), " ", tostring(vp.liblist(DSH_LIB.."/../../third_party")))'
 c seam-nul "false false false false/0" env -u DSH_LIB "$D" --dialect lua -c 'local p = DSH_LIB.."/runtime.lua\0x" io.write(tostring(pcall(vp.libread, p)), " ", tostring(pcall(vp.libload, p)), " ", tostring(pcall(vp.libhas, p)), " ", tostring(pcall(vp.liblist, DSH_LIB.."\0x")))'
-c seam-nodots "0 34/0" env -u DSH_LIB "$D" --dialect lua -c 'local d = 0 for _, n in ipairs(vp.liblist(DSH_LIB)) do if n == "." or n == ".." then d = d + 1 end end
+c seam-nodots "0 33/0" env -u DSH_LIB "$D" --dialect lua -c 'local d = 0 for _, n in ipairs(vp.liblist(DSH_LIB)) do if n == "." or n == ".." then d = d + 1 end end
 local k = 0 for _, n in ipairs(vp.liblist(DSH_LIB.."/clitools/")) do if n:sub(-4) == ".lua" then k = k + 1 end end io.write(d, " ", k)'
 c seam-kinds "Not a directory|Not a directory|Not a directory|Is a directory|false/0" env -u DSH_LIB "$D" --dialect lua -c 'local function m(f, p) local _, e = f(DSH_LIB..p) return (e:match(": ([^:]*)$")) end
 io.write(m(vp.libread, "/runtime.lua/"), "|", m(vp.libread, "/runtime.lua/."), "|", m(vp.liblist, "/runtime.lua"), "|", m(vp.libread, "/rt"), "|", tostring(vp.libhas(DSH_LIB.."/runtime.lua/")))'

@@ -159,7 +159,7 @@ local function item(src, i, e, fid, o)
       local ne, er = rawstr(src, i, e, fid)
       if not ne then return e, er end
       i = ne prev = R goto next
-    elseif c == PIPE and REDIRS[sub(src, start, i - 1)] then i = i + 1 break
+    elseif c == PIPE and i - start <= 8 and REDIRS[sub(src, start, i - 1)] then i = i + 1 break
     elseif ns == 0 and (c == SP or c == TAB or c == PIPE or c == SEMI or wsx[c] or special[c]) then break
     else
       -- a run of bytes that change nothing: inside a group only quotes, comments, brackets and raw strings matter
@@ -456,9 +456,11 @@ local UBAD = "invalid unicode escape '\\u{...}', must be 1-6 hex digits, max cod
 -- nu's unescape_string over src[a, b): the bytes, or raises at the bad escape
 local function unescape(src, a, b, fid, e)
   local out, i = {}, a
+  -- up to the last backslash, so that no search goes past the string
+  local last = a - 1 + #(match(sub(src, a, b - 1), "^.*\\") or "")
   while i < b do
-    local q = find(src, "\\", i, true)
-    if not q or q >= b then out[#out + 1] = sub(src, i, b - 1) break end
+    local q = i <= last and find(src, "\\", i, true)
+    if not q then out[#out + 1] = sub(src, i, b - 1) break end
     out[#out + 1] = sub(src, i, q - 1)
     local c = sub(src, q + 1, q + 1)
     if q + 1 >= b then lit_error(fid, q, e, "incomplete escape sequence after '\\'", "string") end

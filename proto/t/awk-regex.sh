@@ -163,3 +163,36 @@ test "$(run 'BEGIN {
 1 0
 0'
 echo 'ok awk repetitions of ordinary patterns'
+# an escape with all of its 8 digits is one character (gawk's text), and a range ends at the last character there is: up to
+# \u7fffffff it took 8 GB, also in a pattern read from data
+test "$(run 'BEGIN { print "\u00000041|", "\u000000e9|", "\u0001F600x", "\u41|" }')" = 'A| é| 😀x A|'
+printf '%s\n' '[\u61-\u7fffffff]' '[\u61-\uffffffff]' '[\u61-\u0010ffff]' '[^\u61-\u7fffffff]' '[\u7fffffff]' \
+  '^\u00000061$' >patterns
+test "$(ulimit -v 2000000; run '{ print "a" ~ $0, "é" ~ $0, "\u0001F600" ~ $0, "A" ~ $0 }' patterns)" = '1 1 1 0
+1 1 1 0
+1 1 1 0
+0 0 0 1
+0 0 0 0
+1 0 0 0'
+echo 'ok awk \u escapes of 8 digits'
+# the classes of one expression, a line of data here, have a limit together
+i=2 classes=
+while [ "$i" -lt 42 ]; do classes="$classes[\\u$i-\\u7fffffff]" i=$((i + 1)); done
+echo "$classes" >patterns
+rc=0
+out=$(ulimit -v 2000000; run '{ print "a" ~ $0 }' patterns 2>&1) || rc=$?
+test "$rc" = 2
+case $out in *'regular expression too big'*) ;; *) echo "$out"; exit 1 ;; esac
+i=2 classes=
+while [ "$i" -lt 20 ]; do classes="$classes[\\u$i-\\u7fffffff]" i=$((i + 1)); done
+echo "$classes" >patterns
+test "$(ulimit -v 2000000; run '{ print "abcdefghijklmnopqrst" ~ $0 }' patterns)" = 1
+# equal ones, as a repetition makes them, are held and counted once (and freed once: 200 expressions after each other)
+printf '%s\n' '^[\u80-\u10ffff]{1,64}$' '^([\u80-\u10ffff]|[\u61-\uffff]){40}$' '^[^\u80-\u10ffff]{64}$' >patterns
+i=0; while [ "$i" -lt 200 ]; do echo "[\\u80-\\uffff]{3}x$i|[\\u80-\\uffff]y"; i=$((i + 1)); done >>patterns
+test "$(ulimit -v 400000; run 'BEGIN { for (i = 0; i < 64; i++) { e = e "é"; a = a "a" } }
+  NR < 4 { print e ~ $0, (e "é") ~ $0, a ~ $0, substr(a, 1, 40) ~ $0; next } { n += "ééé" "x" NR - 4 ~ $0 } END { print n }' patterns)" = '1 0 0 0
+0 0 0 1
+0 0 1 0
+200'
+echo 'ok awk many wide classes in one expression'

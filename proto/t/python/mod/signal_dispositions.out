@@ -25,6 +25,7 @@ WINCH True True True True 1 True True
 IO True True True True 1 True True
 PWR True True True True 1 True True
 SYS True True True True 1 True True
+XFSZ True True True True 1 True True
 0 ValueError signal number out of range
 65 ValueError signal number out of range
 -1 ValueError signal number out of range

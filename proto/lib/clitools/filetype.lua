@@ -752,18 +752,25 @@ function M.buffer(s, opts, fh, size)
 end
 
 local function fileerr(e) return (e or ""):match(": ([^:]*)$") or e end
+local function unread(path, why) return nil, "ERROR: cannot read `" .. path .. "' (" .. fileerr(why) .. ")", true end
 function M.describe(path, opts)
   opts = opts or {}
   if path == "-" then
     -- fuzz F-file-01: stdin redirected from a file is seekable: describe it like the named file (as file(1) does)
     local pos = io.stdin:seek("cur")
-    local s = io.read(READ_MAX) or ""
+    local s, why = io.read(READ_MAX)
+    if why then return unread("/dev/stdin", why) end
+    s = s or ""
     if pos == 0 then
       local size = io.stdin:seek("end")
       if size then return M.buffer(s, opts, io.stdin, size) end
     end
     -- a pipe: file(1) copies it to a temp file for its ELF parser; read the rest of an ELF too (up to PIPE_ELF_MAX)
-    if #s == READ_MAX and s:sub(1, 4) == "\127ELF" then s = s .. (io.read(PIPE_ELF_MAX - READ_MAX) or "") end
+    if #s == READ_MAX and s:sub(1, 4) == "\127ELF" then
+      local more, no = io.read(PIPE_ELF_MAX - READ_MAX)
+      if no then return unread("/dev/stdin", no) end
+      s = s .. (more or "")
+    end
     return M.buffer(s, opts)
   end
   local suid = ""
@@ -796,7 +803,9 @@ function M.describe(path, opts)
     end
     return nil, "cannot open `" .. path .. "' (" .. (fileerr(e) or "?") .. ")"
   end
-  local s = f:read(READ_MAX) or ""
+  local s, why = f:read(READ_MAX)
+  if why then f:close() return unread(path, why) end
+  s = s or ""
   local size = f:seek("end")
   local d, mime, cs = M.buffer(s, opts, f, size)
   f:close()

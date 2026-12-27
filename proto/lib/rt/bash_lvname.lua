@@ -67,8 +67,8 @@ end
 -- The expansion of a subscript given as text. One that does not parse, $(if), fails the command line it is in, told
 -- (bash): the text can come from data, and must not end the script.
 local cache = {}
-local function compile(S, ix, assoc, plain)
-  local ok, code = pcall(R.frontend("bash").subscript, ix, assoc, plain)
+local function compile(S, ix, assoc, plain, indexed)
+  local ok, code = pcall(R.frontend("bash").subscript, ix, assoc, plain, indexed)
   if ok then return code and load(code, "=subscript", "t", R.genv)() end
   local m = type(code) == "table" and code.m or code
   R.bx.say(S, type(m) == "string" and m or ix .. ": bad array subscript")
@@ -80,26 +80,26 @@ end
 local function run(S, f)
   local inlet, base, pfx = S.inlet, S.abase, S.errpfx
   S.inlet, S.abase, S.errpfx = nil, S.adepth, nil
-  local ok, text = pcall(f, S)
+  local ok, text, marks = pcall(f, S)
   S.inlet, S.abase, S.errpfx = inlet, base, pfx
-  if ok then return text end
+  if ok then return text, marks end
   -- (the error of an expansion, 1/0 in $(( )), ends the line as for any command: not told as let's own)
   if type(text) == "table" and text.k == "abort" then text.arith = nil end
   error(text, 0)
 end
--- Returns the text, and whether its bytes are its own (no \1 mark of a $'...' in it).
 -- tilde: a leading ~ is expanded; plain (zsh): quotes are the key's own, and so is a backslash that quotes nothing: it
--- does before $ ` \ and the brackets.
-local function expand(S, ix, tilde, plain)
-  local lit = not find(ix, "$'", 1, true)
-  if not tilde and not find(ix, plain and "[$`\\]" or "[$`'\"\\]") then return ix, lit end
-  local key = R.bx.lockey(S, ix) .. (plain and "\0z" or tilde and "\0" or "") .. ix
+-- does before $ ` \ and the brackets. indexed: the text is an indexed array's arithmetic, with the quotes of $'...'; its
+-- marks come second (rt/bash_marks.lua).
+local function expand(S, ix, tilde, plain, indexed)
+  if not tilde and not find(ix, plain and "[$`\\]" or "[$`'\"\\]") then return ix end
+  local key = R.bx.lockey(S, ix) .. (plain and "\0z" or tilde and "\0" or "") .. (indexed and "\0q" or "") .. ix
   local f = cache[key]
   if not f then
-    f = compile(S, ix, tilde, plain)
+    f = compile(S, ix, tilde, plain, indexed)
     if f and #ix < 4096 then cache[key] = f end
   end
-  return f and run(S, f) or ix, lit
+  if not f then return ix end
+  return run(S, f)
 end
 -- Whether key is an associative array's empty one, which bash refuses and zsh takes
 local function emptykey(S, n, key)
@@ -206,15 +206,14 @@ local function badsubscript(S, aerr, text, why, token)
   e.top = true
   error(e, 0)
 end
--- The key inside an indexed array's subscript in (( )) and [[ -v ]], v[m[$k]], ix with \2 marks around what expansions
--- gave (whole: all of it is): bash refuses one with a $, a backquote or an open double quote. (A backslash and quotes in
+-- The key inside an indexed array's subscript in (( )) and [[ -v ]], v[m[$k]]: text, with the marks of what expansions
+-- gave (whole: all of it is). Bash refuses one with a $, a backquote or an open double quote. (A backslash and quotes in
 -- pairs it takes off, and then uses element 0 or refuses the ] after it: here they are the key's own.)
-local function nested(S, ix, aerr, whole)
-  local text = string.gsub(ix, "\2", "")
+local function nested(S, text, marks, aerr, whole)
   local keys = {}
-  for at, part in string.gmatch(ix, "()\2([^\2]*)\2") do
-    local before = string.gsub(string.gsub(sub(ix, 1, at - 1), "\2[^\2]*\2", ""), "%b[]", "")
-    if whole or find(before, "[", 1, true) then
+  for _, m in ipairs(whole and marks or R.bx.marks.inner(text, marks) or {}) do
+    if m[3] == 2 then
+      local part = sub(text, m[1], m[2])
       if whole then part = match(part, "%[.*") or "" end
       if find(part, "[$`]") then
         text = string.gsub(text, "[][]", "\\%0")
@@ -231,9 +230,9 @@ end
 -- the key's own (bash). Here the first time, for text without expansions; \$ and \` stay, so that nothing more runs.
 local function unquoted(ix)
   if find(ix, "[$`]") or not find(ix, '%[.*["\\]') then return ix end
-  return (string.gsub(string.gsub(ix, '\\?["\\]', function(q)
-    return q == '"' and "" or #q == 2 and "\1" .. sub(q, 2) or q
-  end), "\1", ""))
+  return (string.gsub(ix, '\\?["\\]', function(q)
+    return q == '"' and "" or #q == 2 and sub(q, 2) or q
+  end))
 end
 
 -- The key of an element that arithmetic names, l the name and its subscript as written, or one of two marks of no element,
@@ -255,7 +254,12 @@ local function arithkeys(aerr, X, deref)
     local v, ix = S.vars[deref(S, l.n)], l.ix
     local assoc = v and v.A
     if (ix == "@" or ix == "*") and not assoc then return BADK end
-    if not S.inlet then return X.aindex(S, l.n, ix, nil, not l.done and (S.adepth or 0) > (S.abase or 0)) end
+    if not S.inlet or l.marks then
+      local text = not l.done and not l.marks and (S.adepth or 0) > (S.abase or 0)
+      local marks = l.marks
+      if not marks and not text and not l.done and not S.zsh then marks = false end
+      return X.aindex(S, l.n, ix, nil, text, marks)
+    end
     local let = S.inlet == "let"
     if S.shopt.array_expand_once then
       if let and not assoc and find(ix, "[", 1, true) then

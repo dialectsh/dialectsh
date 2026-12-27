@@ -87,7 +87,7 @@ static int fillpast(Fill *f) {
   pthread_sigmask(SIG_SETMASK, &all, &old);
   char *top = stk + STACK - ((uintptr_t)(stk + STACK) & 15);
   vp_memstep = "clone(2)";
-  pid_t p = clone(fillchild, top, CLONE_VM | CLONE_VFORK | CLONE_FILES, f), w;
+  pid_t p = CLONE(fillchild, top, CLONE_VM | CLONE_VFORK | CLONE_FILES, f), w;
   int e = p < 0 ? errno : 0, st = 0;
   if (p < 0 && refusal(e))
     e = fillfork(f, e);

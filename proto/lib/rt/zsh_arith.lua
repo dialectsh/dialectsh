@@ -2,6 +2,7 @@
 -- Output radix and digit grouping for zsh arithmetic expansions.
 local J = R.need("zsh_opts")
 local X = J.X
+local amarks = X.marks
 -- Newly created arithmetic variables inherit the value's numeric type in native zsh.
 function X.zassignnumber(S, name, value, plain)
   X.Z.warnvar(S, name, "numeric", not plain)
@@ -51,7 +52,7 @@ function X.zbasefmt(S, v, b, omit, size)
   return sign .. prefix .. group(table.concat(digits), size):reverse()
 end
 
-function X.zabase(S, s)
+function X.zabase(S, s, marks)
   local hashes, base, sep, width, rest = s:match("^%s*%[(##?)(%d*)(_?)(%d*)%](.*)$")
   if not hashes or base == "" and sep == "" then J.refuse(S, "arithmetic output base") end
   local b = base == "" and 10 or tonumber(base)
@@ -60,7 +61,7 @@ function X.zabase(S, s)
     error({k = "abort", n = 1}, 0)
   end
   local size = sep == "_" and (tonumber(width) or 3) or nil
-  local v = X.arith(S, rest)
+  local v = X.arith(S, amarks.cut(S, s, marks, #s - #rest + 1, #s))
   if base == "" and math.type(v) == "float" then
     local text = X.zfloat(v)
     local sign, whole, frac, suffix = text:match("^(%-?)(%d+)%.(%d*)(.*)$")
@@ -175,11 +176,11 @@ function X.zmathcall(S, e, aerr)
   if def and def.raw then
     argv[2] = e.raw
   elseif e.raw:find("%S") then
-    local ends = X.acommas(e.raw)
+    local ends = X.acommas(e.raw, e.marks)
     ends[#ends + 1] = #e.raw + 1
     local start = 1
     for _, stop in ipairs(ends) do
-      args[#args + 1] = X.arith(S, e.raw:sub(start, stop - 1))
+      args[#args + 1] = X.arith(S, amarks.cut(S, e.raw, e.marks, start, stop - 1))
       start = stop + 1
     end
   end

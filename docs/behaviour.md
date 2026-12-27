@@ -187,6 +187,8 @@ audit: echo status 2
 status 2
 ```
 
+(The advice after the semicolon depends on the machine: the program is named where gawk is installed.)
+
 A policy file that cannot be read stops startup with status 125. A hook that fails denies the operation, so a
 misspelt event field denies and lists the fields. Nested `sh -c`, `env`, `xargs` and make recipes reach the same
 hooks.
@@ -224,3 +226,25 @@ to avoid silently losing a sparse map.
 Known differences from GNU tar include verbose listing formats, Solaris ACL records in listings, empty names,
 recovery from corrupt headers and the permissions left on partial files after an extraction error. Sparse maps
 with unusual extents or comments can also give different results.
+
+A header of type `M` is the rest of a file that begins in another volume: it is listed, and `tar -x` says "Cannot
+extract -- file is continued from another volume", goes on with the next member and ends with status 2, as GNU tar.
+Headers of type `N` (long names of very old GNU tar) and `A` (Solaris access control lists) are taken for metadata: they
+are left out, in listings too, without a message, status 0. GNU tar extracts both as regular files, with a message.
+
+### Extracting into a directory that others can change
+
+`tar -x` writes nothing outside the directory it extracts into, whatever links the archive or the directory has. It
+holds the directory each member goes to while it makes the member, so that also holds when another process moves
+directories or puts links in their place meanwhile. The other process can still decide what is in the directory itself,
+and with a policy or `--untrusted` a new file may be created outside before `tar` sees the exchange: it stays empty, also
+when the other process gives it a name in the right directory, and the member is refused with a message.
+
+This is not so for `cpio -i` and `cpio -p`, `unzip`, and Python's `zipfile` and `tarfile`: they look at a name and then
+use it, and somebody else who can write to the directory at that moment can put a link in between and have files
+written, or their owner, mode and time set, elsewhere. `cpio` also follows links to directories which are there or which
+the archive itself made, as GNU cpio does. Extract into a new directory that only you can write to.
+
+Ctrl-C, TERM or HUP ends `tar -x` and `cpio -i` at once. A file named `.tar-` or `.cpio-` and 16 or fewer hexadecimal
+digits can then stay behind, a link or file that was about to take its place, and directories keep the mode and time they
+had while they were filled. Run the command again, and delete such files.

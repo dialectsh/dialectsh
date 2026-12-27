@@ -31,6 +31,7 @@ local M = {}
 local D = require("deparse")
 local splicealias = require("aliases")
 local assignword = require("assignword")
+local marks = require("marks")
 local concat, sub, find, match = table.concat, string.sub, string.find, string.match
 
 local RESERVED = {}
@@ -163,7 +164,13 @@ function M.new(src, opts)
     local st, line = P.i, P.line
     local parts, lit, d = {}, {}, 0
     local dq = false
-    local function fl() if #lit > 0 then parts[#parts + 1] = {t = "lit", s = concat(lit), q = true, dqt = dq or nil} lit = {} end end
+    -- (esc: the places in a piece of the characters that a backslash quoted; it is gone, lib/bash/marks.lua)
+    local size, esc = 0, nil
+    local function put(s) lit[#lit + 1] = s size = size + #s end
+    local function fl()
+      if #lit > 0 then parts[#parts + 1] = {t = "lit", s = concat(lit), q = true, dqt = dq or nil, esc = esc} end
+      lit, size, esc = {}, 0, nil
+    end
     while true do ::again::
       cont()
       local k = ch()
@@ -174,24 +181,36 @@ function M.new(src, opts)
       if k == "$" then fl() cont(P.i + 1)
         -- ($'...' decoded, its quotes kept (an associative key loses them, aqmark), and $"...", as bash: $((a[$'\x61'])),
         -- $(( $"2" + 1 )))
-        if not dq and ch(1) == "'" then ansi(parts) parts[#parts].s = "'" .. parts[#parts].s .. "'" elseif not dq and ch(1) == '"' then P.i = P.i + 2 dquote(parts, '"') else dollar(parts, true) end
+        if not dq and ch(1) == "'" then ansi(parts) parts[#parts].s = "'" .. parts[#parts].s .. "'"
+        elseif not dq and ch(1) == '"' then P.i = P.i + 2 dquote(parts, '"') else dollar(parts, true) end
       elseif k == "`" then fl() P.bq(parts, true)
       elseif k == '"' and close == "))" then fl() dq = not dq P.i = P.i + 1
-      elseif dq and k ~= "\\" then if k == "\n" then P.line = P.line + 1 end lit[#lit + 1] = k P.i = P.i + 1
+      elseif dq and k ~= "\\" then if k == "\n" then P.line = P.line + 1 end put(k) P.i = P.i + 1
       elseif close == "))" and k == ")" and d == 0 then
         cont(P.i + 1)
         if ch(1) == ")" then P.i = P.i + 2 break end
         P.i, P.line = st, line return nil
       elseif close == "]" and k == "]" and d == 0 then P.i = P.i + 1 break
-      elseif k == "'" and close == "]" then fl() squote(parts)
+      elseif k == "'" and close == "]" then fl() squote(parts) parts[#parts].s = "'" .. parts[#parts].s .. "'"
       elseif k == "'" and close == "))" and find(src, "'", P.i + 1, true) then -- '...' hides parentheses (bash scans quote-aware); the quotes stay for the evaluator to reject
-        local e = find(src, "'", P.i + 1, true) local t = sub(src, P.i, e) for _ in t:gmatch("\n") do P.line = P.line + 1 end fl() parts[#parts + 1] = {t = "lit", s = t, q = true, dqt = true} P.i = e + 1
+        local e = find(src, "'", P.i + 1, true) local t = sub(src, P.i, e) for _ in t:gmatch("\n") do P.line = P.line + 1 end fl()
+        parts[#parts + 1] = {t = "lit", s = t, q = true, sq = true}
+        P.i = e + 1
       else
         -- (in $(( )) only parentheses nest: a[1 is the evaluator's bad subscript, not an unclosed construct)
         if k == "(" or k == "[" and close ~= "))" then d = d + 1 elseif k == ")" or k == "]" and close ~= "))" then d = d - 1 end
         -- (a backslash quotes only what it quotes inside double quotes; before another character it stays)
-        if k == "\\" then local c1 = ch(1) lit[#lit + 1] = (match(c1, '^[%$`"\\]$') and "" or "\\") .. c1 P.i = P.i + 2
-        else if k == "\n" then P.line = P.line + 1 end if k ~= '"' then lit[#lit + 1] = k end P.i = P.i + 1 end
+        if k == "\\" then
+          local c1 = ch(1)
+          if match(c1, '^[%$`"\\]$') then
+            esc = esc or {}
+            esc[size + 1] = true
+            put(c1)
+          else
+            put("\\" .. c1)
+          end
+          P.i = P.i + 2
+        else if k == "\n" then P.line = P.line + 1 end if k ~= '"' then put(k) end P.i = P.i + 1 end
       end
     end
     fl()
@@ -202,8 +221,10 @@ function M.new(src, opts)
   -- the word of ${x op word}: up to an unquoted term character at nesting level 0
   -- inq: inside "...": single quotes are text (as for - = ? +); stops: a set of characters; dqb: the expansion is in
   -- double quotes, where zsh pairs no braces (a pattern, read with inq false: "${x//{/}")
-  function word_until(stops, inq, dqb, defaultword)
+  -- slice: an offset or a length, arithmetic: '...' in a subscript in it is one piece, nothing in it is expanded
+  function word_until(stops, inq, dqb, defaultword, slice)
     local parts, lit = {}, {}
+    local open = 0
     local function fl() if #lit > 0 then parts[#parts + 1] = {t = "lit", s = concat(lit), q = inq or false} lit = {} end end
     local depth = 0
     -- in double quotes a single quote is text, but bash finds the end with it as a quote: between two, a } is text
@@ -222,9 +243,12 @@ function M.new(src, opts)
       elseif c == "\\" then
         local d = ch(1)
         if inq and not match(d, "[%$`\"\\}]") then lit[#lit + 1] = "\\" .. d
-        else fl() parts[#parts + 1] = {t = "lit", s = d, q = true} end
+        else fl() parts[#parts + 1] = {t = "lit", s = d, q = true, esc = slice and {true}} end
         P.i = P.i + 2
-      elseif c == "'" and not inq then fl() squote(parts)
+      elseif c == "'" and (not inq or slice and open > 0 and not dqt and not sq) then
+        fl()
+        squote(parts)
+        if slice then parts[#parts].s = "'" .. parts[#parts].s .. "'" end
       -- (posix and zsh: text only, zsh's "${x:-it's}")
       elseif c == "'" then if not (opts.posix and opts.posix()) and not P.zsh then sq = not sq end lit[#lit + 1] = c P.i = P.i + 1
       elseif c == '"' and sq then P.i = P.i + 1
@@ -232,6 +256,7 @@ function M.new(src, opts)
       elseif c == "$" and ch(1) == "'" and not sq then -- (in double quotes: decoded under extquote as it is when parsed, else text; posix: text)
         fl() local i0 = P.i ansi(parts)
         if P.hdfix and (P.csdepth or 0) == 0 or P.dqall or opts.extquote and not opts.extquote() then parts[#parts] = {t = "lit", s = sub(src, i0, P.i - 1), q = true} else parts[#parts].xq = true end -- (a here-document: text)
+        if slice and parts[#parts].ansi then parts[#parts].s = "'" .. parts[#parts].s .. "'" end
       elseif c == '"' and inq and (dqt or find(src, '^"%$[%a_][%w_]*"+[%w_]', P.i)) then fl() P.i = P.i + 1
         if dqt then for k = dq0 + 1, #parts do parts[k].xdq = true end end
         dqt = not dqt dq0 = #parts
@@ -255,6 +280,9 @@ function M.new(src, opts)
         if c == "\n" then P.line = P.line + 1 end
         -- (zsh: braces in the word pair up outside double quotes, ${x:-%F{green}})
         if P.zsh and stops["}"] and not sq and not inq and not dqb then if c == "{" then depth = depth + 1 elseif c == "}" then depth = depth - 1 end end
+        if slice and not sq then
+          if c == "[" then open = open + 1 elseif c == "]" and open > 0 then open = open - 1 end
+        end
         lit[#lit + 1] = c P.i = P.i + 1
       end
     end
@@ -263,31 +291,47 @@ function M.new(src, opts)
   end
 
   -- an array index: text up to the matching "]", as pieces in double quotes (plain: quotes and backslashes are text)
-  local function index_text(zkey, plain)
+  local function index_text(plain)
     local parts, lit, d = {}, {}, 0
     local i0 = P.i
-    local function fl() if #lit > 0 then parts[#parts + 1] = {t = "lit", s = concat(lit), q = true} lit = {} end end
+    -- (esc: the places in a piece of what a backslash quoted, dqt: a piece from double quotes; lib/bash/marks.lua)
+    local size, esc = 0, nil
+    local function fl()
+      if #lit > 0 then parts[#parts + 1] = {t = "lit", s = concat(lit), q = true, esc = esc} end
+      lit, size, esc = {}, 0, nil
+    end
+    local function double()
+      local n = #parts
+      dquote(parts, '"')
+      for k = n + 1, #parts do parts[k].dqt = true end
+    end
     while true do ::again::
       cont()
       local c = ch()
       if c == "" then if not more() then return nil end goto again end
       if c == "]" and d == 0 then P.i = P.i + 1 break end
       if c == "[" then d = d + 1 elseif c == "]" then d = d - 1 end
-      -- ($'...' in a subscript decoded, its quotes marked (\1: an associative key loses them, X.aindex), and $"...", as
-      -- bash: ${a[$'\141']})
+      -- ($'...' in a subscript decoded, and $"...", as bash: ${a[$'\141']}; the piece knows that it was quoted: ansi)
       if c == "$" then fl() cont(P.i + 1)
-        if ch(1) == "'" and not plain then ansi(parts) if not zkey then parts[#parts].s = "\1" .. parts[#parts].s .. "\1" end elseif ch(1) == '"' then P.i = P.i + 2 dquote(parts, '"') else dollar(parts, true) end
+        if ch(1) == "'" and not plain then ansi(parts)
+        elseif ch(1) == '"' then P.i = P.i + 2 double()
+        else dollar(parts, true) end
       elseif c == "`" then fl() P.bq(parts, true)
       elseif c == "'" and not plain then fl() squote(parts)
-      elseif c == '"' and not plain then fl() P.i = P.i + 1 dquote(parts, '"')
+      elseif c == '"' and not plain then fl() P.i = P.i + 1 double()
       elseif c == "\\" then
         -- (it stays before most characters of a plain one; a zsh search passes escaped pattern operators to the matcher)
         if plain and not find("$`\\(){}[]", ch(1), 1, true) or not plain and P.zsh and match(src, "^%([rRiI]", i0) and match(ch(1), "[*?()|]") then
           lit[#lit + 1] = c
+          size = size + 1
+        else
+          esc = esc or {}
+          esc[size + 1] = true
         end
         lit[#lit + 1] = ch(1)
+        size = size + #ch(1)
         P.i = P.i + 2
-      else if c == "\n" then P.line = P.line + 1 end lit[#lit + 1] = c P.i = P.i + 1 end
+      else if c == "\n" then P.line = P.line + 1 end lit[#lit + 1] = c size = size + #c P.i = P.i + 1 end
     end
     fl()
     if #parts == 0 then parts[1] = {t = "lit", s = "", q = true} end
@@ -378,9 +422,9 @@ function M.new(src, opts)
       P.i = P.i + 1
       -- a ':' that closes a pending '?' (a ternary) belongs to the expression, not to the length
       local function upto(stops)
-        local w = word_until(stops, true)
+        local w = word_until(stops, true, nil, nil, not P.zsh)
         -- (a ":" goes on the offset while a ?: is open, or a parenthesis: -(h[a:b]))
-        local function pend() local n, k = 0, 0 for _, f in ipairs(w) do if f.t == "lit" then local _, a = f.s:gsub("%?", "") local _, b = f.s:gsub(":", "") n = n + a - b
+        local function pend() local n, k = 0, 0 for _, f in ipairs(w) do if f.t == "lit" and not f.sq and not f.xdq then local _, a = f.s:gsub("%?", "") local _, b = f.s:gsub(":", "") n = n + a - b
           local _, c = f.s:gsub("%(", "") local _, d = f.s:gsub("%)", "") k = k + c - d end end return n > 0 and n or k end
         while stops[":"] and ch() == ":" and pend() > 0 do
           P.i = P.i + 1 w[#w + 1] = {t = "lit", s = ":"}
@@ -690,6 +734,10 @@ function M.new(src, opts)
       local n = #src
       local c = sub(src, k, k)
       if c == "\\" then k = k + 1
+      elseif c == "$" and sub(src, k + 1, k + 1) == "'" then -- (a backslash quotes in $'...')
+        k = k + 2
+        while k <= n and sub(src, k, k) ~= "'" do k = k + (sub(src, k, k) == "\\" and 2 or 1) end
+        if k > n then return nil end
       elseif c == "'" then local e = find(src, "'", k + 1, true) if not e then return nil end k = e
       elseif c == '"' then local e = k + 1 while e <= n and sub(src, e, e) ~= '"' do if sub(src, e, e) == "\\" then e = e + 1 end e = e + 1 end k = e
       elseif c == "[" then d = d + 1
@@ -751,7 +799,7 @@ function M.new(src, opts)
       if c == "\\" then
         local d = ch(1)
         if d == "" then lit[#lit + 1] = "\\" P.i = P.i + 1
-        else fl() parts[#parts + 1] = {t = "lit", s = d, q = true} P.i = P.i + 2 end
+        else fl() parts[#parts + 1] = {t = "lit", s = d, q = true, esc = {true}} P.i = P.i + 2 end
       elseif c == "'" then fl() squote(parts)
       elseif c == '"' then fl() P.i = P.i + 1 dquote(parts, '"')
       elseif c == "$" then fl() dollar(parts, false)
@@ -857,7 +905,7 @@ function M.new(src, opts)
           -- (one with an expansion or quotes and blanks, [$i + 1]=v ["a b"$k]=v: read as ${a[...]}'s subscript, bash)
           local si, sl = P.i, P.line
           P.i = P.i + 1
-          local ok, key = pcall(index_text, P.zsh)
+          local ok, key = pcall(index_text)
           local app = ok and key and at("+=")
           if ok and key and (app or at("=")) and find(key.raw, P.zsh and "[ \t]" or "[ \t;&|<>()]") then
             P.i = P.i + (app and 2 or 1)
@@ -1536,21 +1584,7 @@ function M.new(src, opts)
         local a = arith_text("))")
         if not a then err() end
         local raws = D.forparts(sub(src, s0, P.i - 3))
-        -- split the pieces at top-level ';'
-        local segs, cur = {}, {}
-        for _, p in ipairs(a) do
-          -- (a quoted ; is no separator: $'\x3b', ';')
-          if p.t == "lit" and not p.dqt and not p.ansi and not match(p.s, "^\1.*\1$") then
-            local s = p.s local st = 1
-            while true do
-              local j = find(s, ";", st, true)
-              if not j then if st <= #s then cur[#cur + 1] = {t = "lit", s = sub(s, st), q = true} end break end
-              if j > st then cur[#cur + 1] = {t = "lit", s = sub(s, st, j - 1), q = true} end
-              segs[#segs + 1] = cur cur = {} st = j + 1
-            end
-          else cur[#cur + 1] = p end
-        end
-        segs[#segs + 1] = cur
+        local segs = marks.clauses(a)
         -- (bash: more than three parts is a ; unexpected, fewer no expression; the header is quoted, not the line)
         if #segs ~= 3 then error({k = "syntax", m = #segs > 3 and "syntax error: `;' unexpected" or "syntax error: arithmetic expression required",
           line = line, qline = "syntax error: `((" .. sub(src, s0, P.i - 3) .. "))'"}, 0) end
@@ -2004,7 +2038,7 @@ function M.new(src, opts)
     return l
   end
   function P.heredoc() local parts = {} dquote(parts, nil) return parts end
-  function P.index(plain) return index_text(nil, plain) end -- the text is a subscript followed by its ]
+  function P.index(plain) return index_text(plain) end -- the text is a subscript followed by its ]
   function P.word() return readword() end
   -- a whole text that is an array value "( ... )" (declare -a x='(1 2)')
   function P.arrayvalue() if sub(src, 1, 1) ~= "(" then return nil end P.i = 1 local e = array_value() if P.i <= #src then err() end return e end

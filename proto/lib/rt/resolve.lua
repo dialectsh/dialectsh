@@ -286,10 +286,9 @@ local function cmdload(path)
 end
 -- utilities written in Lua: fn(S,argv)->status
 R.luacmd = {}
--- A prepare-only module keeps native command resolution and isolation. Its
--- argument and descriptor changes run only inside the launched utility.
-R.prepareapplet = {}
 local ttyreader = {}
+-- a utility that only starts another one, or the applet of its name: true, or a function of its arguments (rt/apart.lua)
+local wraps = {}
 -- the utilities written in Lua that answer --help and --version themselves; every other one is answered here when
 -- either is its first argument, as the GNU programs do, so neither is ever read as an operand (a file, a command)
 local OWNHELP = {}
@@ -330,12 +329,12 @@ do
         return run
       end
       local m = f(e, k)
-      if type(m) == "table" and m.prepare then R.prepareapplet[k] = m.prepare end
       if type(m) ~= "table" or not m.run then
         none[k] = true
         return nil
       end
       ttyreader[k] = m.ttyreader
+      wraps[k] = m.wraps
       local run = m.run
       if not OWNHELP[k] then
         local own = run
@@ -670,4 +669,4 @@ function R.resolve(S, name, nofunc, assigns)
   end
 end
 -- what lib/rt/exec.lua shares: the utilities' terminal readers, filled as each is loaded
-return {ttyreader = ttyreader}
+return {ttyreader = ttyreader, wraps = wraps}

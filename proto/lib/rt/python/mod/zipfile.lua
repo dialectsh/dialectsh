@@ -104,11 +104,13 @@ function M.init(P, G)
     obj.level=v.compresslevel==P.none and -1 or P.index(H.optional(v.compresslevel,-1))
     if obj.level< -1 or obj.level>9 then P.fail("ValueError","invalid compression level") end
     obj.attrs.mode=mode
-    obj.entries={}
+    -- (byname: the last entry of a name, for read())
+    obj.entries,obj.byname={},{}
     local stream=type(v.file)=="table" and v.file.stream
     if mode=="r" then
       if stream then H.method(v.file,"seek",0) end
       obj.entries=decode(stream and P.buffer(H.method(v.file,"read")) or A.read(v.file))
+      for _,e in ipairs(obj.entries) do obj.byname[e.name]=e end
     else
       obj.owned=not stream
       obj.file=stream and v.file or H.call(P.builtins.open,v.file,mode.."b")
@@ -144,7 +146,8 @@ function M.init(P, G)
     if level==nil or level==P.none then level=t.level end
     kind,level=method(P.index(kind)),P.index(level)
     if level< -1 or level>9 then P.fail("ValueError","invalid compression level") end
-    t.entries[#t.entries+1]={name=name,data=data,dir=dir,method=dir and STORED or kind,level=level}
+    local e={name=name,data=data,dir=dir,method=dir and STORED or kind,level=level}
+    t.entries[#t.entries+1],t.byname[name]=e,e
     return P.none
   end
   ns.writestr=P.native_method(function(a,k)
@@ -163,10 +166,8 @@ function M.init(P, G)
   end)
   ns.read=P.native_method(function(a)
     if a[1].closed then P.fail("ValueError", "Attempt to use ZIP archive that was already closed") end
-    local entries=a[1].entries
-    for i=#entries,1,-1 do
-      if entries[i].name==a[2] then return P.bytes(entries[i].data) end
-    end
+    local entry=a[2]~=nil and a[1].byname[a[2]]
+    if entry then return P.bytes(entry.data) end
     P.fail("KeyError",a[2])
   end)
   ns.extractall=P.native_method(function(a,k)

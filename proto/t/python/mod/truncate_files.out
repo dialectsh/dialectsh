@@ -1,0 +1,348 @@
+('r', ()) -> ('UnsupportedOperation', None, 'truncate')
+b'0123456789\n0' 33
+('rb', ()) -> ('UnsupportedOperation', None, 'truncate')
+b'0123456789\n0' 33
+('w', ()) -> (0, 0)
+b'' 0
+('wb', ()) -> (0, 0)
+b'' 0
+('a', ()) -> (33, 33)
+b'0123456789\n0' 33
+('ab', ()) -> (33, 33)
+b'0123456789\n0' 33
+('r+', ()) -> (0, 0)
+b'' 0
+('r+b', ()) -> (0, 0)
+b'' 0
+('w+', ()) -> (0, 0)
+b'' 0
+('a+b', ()) -> (33, 33)
+b'0123456789\n0' 33
+('r', (None,)) -> ('UnsupportedOperation', None, 'truncate')
+b'0123456789\n0' 33
+('rb', (None,)) -> ('UnsupportedOperation', None, 'truncate')
+b'0123456789\n0' 33
+('w', (None,)) -> (0, 0)
+b'' 0
+('wb', (None,)) -> (0, 0)
+b'' 0
+('a', (None,)) -> (33, 33)
+b'0123456789\n0' 33
+('ab', (None,)) -> (33, 33)
+b'0123456789\n0' 33
+('r+', (None,)) -> (0, 0)
+b'' 0
+('r+b', (None,)) -> (0, 0)
+b'' 0
+('w+', (None,)) -> (0, 0)
+b'' 0
+('a+b', (None,)) -> (33, 33)
+b'0123456789\n0' 33
+('r', (5,)) -> ('UnsupportedOperation', None, 'truncate')
+b'0123456789\n0' 33
+('rb', (5,)) -> ('UnsupportedOperation', None, 'truncate')
+b'0123456789\n0' 33
+('w', (5,)) -> (5, 0)
+b'\x00\x00\x00\x00\x00' 5
+('wb', (5,)) -> (5, 0)
+b'\x00\x00\x00\x00\x00' 5
+('a', (5,)) -> (5, 33)
+b'01234' 5
+('ab', (5,)) -> (5, 33)
+b'01234' 5
+('r+', (5,)) -> (5, 0)
+b'01234' 5
+('r+b', (5,)) -> (5, 0)
+b'01234' 5
+('w+', (5,)) -> (5, 0)
+b'\x00\x00\x00\x00\x00' 5
+('a+b', (5,)) -> (5, 33)
+b'01234' 5
+('r', (0,)) -> ('UnsupportedOperation', None, 'truncate')
+b'0123456789\n0' 33
+('rb', (0,)) -> ('UnsupportedOperation', None, 'truncate')
+b'0123456789\n0' 33
+('w', (0,)) -> (0, 0)
+b'' 0
+('wb', (0,)) -> (0, 0)
+b'' 0
+('a', (0,)) -> (0, 33)
+b'' 0
+('ab', (0,)) -> (0, 33)
+b'' 0
+('r+', (0,)) -> (0, 0)
+b'' 0
+('r+b', (0,)) -> (0, 0)
+b'' 0
+('w+', (0,)) -> (0, 0)
+b'' 0
+('a+b', (0,)) -> (0, 33)
+b'' 0
+('r', (40,)) -> ('UnsupportedOperation', None, 'truncate')
+b'0123456789\n0' 33
+('rb', (40,)) -> ('UnsupportedOperation', None, 'truncate')
+b'0123456789\n0' 33
+('w', (40,)) -> (40, 0)
+b'\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00' 40
+('wb', (40,)) -> (40, 0)
+b'\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00' 40
+('a', (40,)) -> (40, 33)
+b'0123456789\n0' 40
+('ab', (40,)) -> (40, 33)
+b'0123456789\n0' 40
+('r+', (40,)) -> (40, 0)
+b'0123456789\n0' 40
+('r+b', (40,)) -> (40, 0)
+b'0123456789\n0' 40
+('w+', (40,)) -> (40, 0)
+b'\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00' 40
+('a+b', (40,)) -> (40, 33)
+b'0123456789\n0' 40
+('r', (-1,)) -> ('UnsupportedOperation', None, 'truncate')
+b'0123456789\n0' 33
+('rb', (-1,)) -> ('UnsupportedOperation', None, 'truncate')
+b'0123456789\n0' 33
+('w', (-1,)) -> ('OSError', 22, '[Errno 22] Invalid argument')
+b'' 0
+('wb', (-1,)) -> ('OSError', 22, '[Errno 22] Invalid argument')
+b'' 0
+('a', (-1,)) -> ('OSError', 22, '[Errno 22] Invalid argument')
+b'0123456789\n0' 33
+('ab', (-1,)) -> ('OSError', 22, '[Errno 22] Invalid argument')
+b'0123456789\n0' 33
+('r+', (-1,)) -> ('OSError', 22, '[Errno 22] Invalid argument')
+b'0123456789\n0' 33
+('r+b', (-1,)) -> ('OSError', 22, '[Errno 22] Invalid argument')
+b'0123456789\n0' 33
+('w+', (-1,)) -> ('OSError', 22, '[Errno 22] Invalid argument')
+b'' 0
+('a+b', (-1,)) -> ('OSError', 22, '[Errno 22] Invalid argument')
+b'0123456789\n0' 33
+('r', (1.5,)) -> ('UnsupportedOperation', None, 'truncate')
+b'0123456789\n0' 33
+('rb', (1.5,)) -> ('UnsupportedOperation', None, 'truncate')
+b'0123456789\n0' 33
+('w', (1.5,)) -> ('TypeError', None, "'float' object cannot be interpreted as an integer")
+b'' 0
+('wb', (1.5,)) -> ('TypeError', None, "'float' object cannot be interpreted as an integer")
+b'' 0
+('a', (1.5,)) -> ('TypeError', None, "'float' object cannot be interpreted as an integer")
+b'0123456789\n0' 33
+('ab', (1.5,)) -> ('TypeError', None, "'float' object cannot be interpreted as an integer")
+b'0123456789\n0' 33
+('r+', (1.5,)) -> ('TypeError', None, "'float' object cannot be interpreted as an integer")
+b'0123456789\n0' 33
+('r+b', (1.5,)) -> ('TypeError', None, "'float' object cannot be interpreted as an integer")
+b'0123456789\n0' 33
+('w+', (1.5,)) -> ('TypeError', None, "'float' object cannot be interpreted as an integer")
+b'' 0
+('a+b', (1.5,)) -> ('TypeError', None, "'float' object cannot be interpreted as an integer")
+b'0123456789\n0' 33
+# after a write
+r+ -> (3, 3)
+b'xyz'
+r+b -> (3, 3)
+b'xyz'
+w+ -> (3, 3)
+b'xyz'
+a -> (36, 36)
+b'0123456789\n0123456789\n0123456789\nxyz'
+ab -> (36, 36)
+b'0123456789\n0123456789\n0123456789\nxyz'
+# with data read ahead
+r+ -> (4, 2, '23456789\n0123456789\n0123456789\n', 33)
+r+ -> (4, 2, '23')
+b'0123'
+r+ -> (20000, 3, 19997, 20000)
+r+ -> (9, 9, 9)
+b'l1\nl22\nl1'
+r+b -> (4, 2, b'23', 4)
+r+b -> (2, 2, b'')
+b'01'
+r+b -> (20000, 3, 19997, 20000)
+r+b -> (9, 9, 9)
+b'l1\nl22\nl1'
+# unbuffered, wrapped, closed
+raw -> (3, 3)
+b'012'
+BufferedWriter -> (2, 2)
+b'AB'
+BufferedRandom -> (4, 4, 7, b'\x00\x00\x00')
+b'0123\x00\x00\x00'
+BufferedReader -> ('UnsupportedOperation', None, 'truncate')
+TextIOWrapper -> (2, 4, 4)
+b'a\x00b\x00'
+closed -> ('ValueError', None, 'I/O operation on closed file.')
+('BytesIO', (2,)) -> (2, 3, b'ab')
+('BytesIO', ()) -> (3, 3, b'ab')
+('BytesIO', (50,)) -> (50, 3, b'ab')
+('BytesIO', (None,)) -> (3, 3, b'ab')
+('StringIO', (2,)) -> (2, 3, 'ab')
+('StringIO', ()) -> (3, 3, 'ab')
+('StringIO', (50,)) -> (50, 3, 'ab')
+('StringIO', (None,)) -> (3, 3, 'ab')
+# descriptors: only one open for writing changes the file
+(0, 'wb', 0) -> ('OSError', 22, '[Errno 22] Invalid argument')
+33
+(0, 'wb', 9) -> ('OSError', 22, '[Errno 22] Invalid argument')
+33
+(0, 'wb', 99) -> ('OSError', 22, '[Errno 22] Invalid argument')
+33
+(0, 'w', 0) -> ('OSError', 22, '[Errno 22] Invalid argument')
+33
+(0, 'w', 9) -> ('OSError', 22, '[Errno 22] Invalid argument')
+33
+(0, 'w', 99) -> ('OSError', 22, '[Errno 22] Invalid argument')
+33
+(0, 'r+', 0) -> ('OSError', 22, '[Errno 22] Invalid argument')
+33
+(0, 'r+', 9) -> ('OSError', 22, '[Errno 22] Invalid argument')
+33
+(0, 'r+', 99) -> ('OSError', 22, '[Errno 22] Invalid argument')
+33
+(0, 'r+b', 0) -> ('OSError', 22, '[Errno 22] Invalid argument')
+33
+(0, 'r+b', 9) -> ('OSError', 22, '[Errno 22] Invalid argument')
+33
+(0, 'r+b', 99) -> ('OSError', 22, '[Errno 22] Invalid argument')
+33
+(0, 'ab', 0) -> ('OSError', 22, '[Errno 22] Invalid argument')
+33
+(0, 'ab', 9) -> ('OSError', 22, '[Errno 22] Invalid argument')
+33
+(0, 'ab', 99) -> ('OSError', 22, '[Errno 22] Invalid argument')
+33
+(1, 'wb', 0) -> 0
+0
+(1, 'wb', 9) -> 9
+9
+(1, 'wb', 99) -> 99
+99
+(1, 'w', 0) -> 0
+0
+(1, 'w', 9) -> 9
+9
+(1, 'w', 99) -> 99
+99
+(1, 'r+', 0) -> 0
+0
+(1, 'r+', 9) -> 9
+9
+(1, 'r+', 99) -> 99
+99
+(1, 'r+b', 0) -> 0
+0
+(1, 'r+b', 9) -> 9
+9
+(1, 'r+b', 99) -> 99
+99
+(1, 'ab', 0) -> 0
+0
+(1, 'ab', 9) -> 9
+9
+(1, 'ab', 99) -> 99
+99
+(2, 'wb', 0) -> 0
+0
+(2, 'wb', 9) -> 9
+9
+(2, 'wb', 99) -> 99
+99
+(2, 'w', 0) -> 0
+0
+(2, 'w', 9) -> 9
+9
+(2, 'w', 99) -> 99
+99
+(2, 'r+', 0) -> 0
+0
+(2, 'r+', 9) -> 9
+9
+(2, 'r+', 99) -> 99
+99
+(2, 'r+b', 0) -> 0
+0
+(2, 'r+b', 9) -> 9
+9
+(2, 'r+b', 99) -> 99
+99
+(2, 'ab', 0) -> 0
+0
+(2, 'ab', 9) -> 9
+9
+(2, 'ab', 99) -> 99
+99
+(1025, 'wb', 0) -> 0
+0
+(1025, 'wb', 9) -> 9
+9
+(1025, 'wb', 99) -> 99
+99
+(1025, 'w', 0) -> 0
+0
+(1025, 'w', 9) -> 9
+9
+(1025, 'w', 99) -> 99
+99
+(1025, 'r+', 0) -> 0
+0
+(1025, 'r+', 9) -> 9
+9
+(1025, 'r+', 99) -> 99
+99
+(1025, 'r+b', 0) -> 0
+0
+(1025, 'r+b', 9) -> 9
+9
+(1025, 'r+b', 99) -> 99
+99
+(1025, 'ab', 0) -> 0
+0
+(1025, 'ab', 9) -> 9
+9
+(1025, 'ab', 99) -> 99
+99
+('os.ftruncate', 0) -> ('OSError', 22, '[Errno 22] Invalid argument')
+('os.truncate', 0) -> ('OSError', 22, '[Errno 22] Invalid argument')
+b'0123456789\n0123456789\n0123456789\n'
+('os.ftruncate', 1) -> None
+('os.truncate', 1) -> None
+b'01'
+('os.ftruncate', 2) -> None
+('os.truncate', 2) -> None
+b'01'
+('os.ftruncate', 1025) -> None
+('os.truncate', 1025) -> None
+b'01'
+closed -> ('OSError', 9, '[Errno 9] Bad file descriptor')
+-1 -> ('OSError', 9, '[Errno 9] Bad file descriptor')
+dup -> 4
+negative -> ('OSError', 22, '[Errno 22] Invalid argument')
+float -> ('TypeError', None, "'float' object cannot be interpreted as an integer")
+b'0123'
+pipe -> ('OSError', 22, '[Errno 22] Invalid argument')
+/dev/null -> ('OSError', 22, '[Errno 22] Invalid argument')
+# names
+('f', 3) -> None
+3
+('f', 20) -> None
+20
+('f', -1) -> ('OSError', 22, "[Errno 22] Invalid argument: 'f'")
+33
+('none', 0) -> ('FileNotFoundError', 2, "[Errno 2] No such file or directory: 'none'")
+33
+('.', 0) -> ('IsADirectoryError', 21, "[Errno 21] Is a directory: '.'")
+33
+('p', 0) -> ('OSError', 22, "[Errno 22] Invalid argument: 'p'")
+33
+(b'f', 1) -> None
+1
+# temporary files, and a hole instead of written zeros
+TemporaryFile -> (3, 6, 0, b'abc', 8, b'\x00\x00\x00\x00\x00')
+spooled -> (3, 6, 0, b'abc')
+spooled -> (3, 6, 0, b'abc')
+extended -> 8589934592
+8589934592 True
+cut -> 33554432
+33554432
+supports_fd True

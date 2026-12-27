@@ -6,7 +6,7 @@ local vp, R = vp, R
 local concat, tostring, type = table.concat, tostring, type
 local throw, environ, utilenv, checksig = R.throw, R.environ, R.utilenv, R.checksig
 local POL = R.need("policy")
-local hooks, hook, fbenv, undoall, rdpush, rdpop = POL.hooks, POL.hook, POL.fbenv, POL.undoall, POL.rdpush, POL.rdpop
+local hooks, hook, fbenv, undoall, redirect, rdpop = POL.hooks, POL.hook, POL.fbenv, POL.undoall, POL.redirect, POL.rdpop
 local ttyreader = R.need("resolve").ttyreader
 local shfast = R.need("shfast")
 -- (loaded when a shell needs a process: every strand loads this file)
@@ -168,9 +168,15 @@ local function held(rdl, f)
   if not ok then error(a, 0) end
   return a, b
 end
--- A job still collecting pipeline statuses uses the same fallback as a busy process.
-local function tryexec(S, ...)
-  if not S.jobpipefail then return vp.execve(...) end
+-- is a the command this process was started as (rt/entry.lua)? Then nothing of the process is left to do after what it
+-- starts, and it becomes that
+function R.isown(a) return a == R.ownargv end
+-- A job still collecting pipeline statuses uses the same fallback as a busy process. S.execreturns: the shell goes on when
+-- this fails (B.exec), so the limits of ulimit must not stay on it: vp.execve tries the program in a child first
+local function tryexec(S, path, argv, env, fd, inter, applet)
+  if S.jobpipefail then return end
+  local _, _, _, lost = vp.execve(path, argv, env, fd, inter, applet, S.execreturns)
+  if lost and S.execreturns then say(S, "exec: it failed, and the limits of ulimit are now the shell's own") end
 end
 -- Give a shell reading the terminal the same process group and stop handling as an external command.
 local function fgshell(S, av, envx, rdl, argv)
@@ -195,18 +201,14 @@ local function shreport(S, rdl)
   return true
 end
 -- Keep ordinary pipeline closes and interrupts quiet.
-local function shsignal(st, sg)
-  if sg > 0 and st == 128 + sg and sg ~= 2 and sg ~= 13 then
-    vp.write(2, R.sigdesc(sg) .. "\n")
+local function shsignal(S)
+  return function(st, sg)
+    if sg > 0 and st == 128 + sg and sg ~= 2 and sg ~= 13 and not R.timedout(S, sg) then
+      vp.write(2, R.sigdesc(sg) .. "\n")
+    end
   end
 end
 function R.launch(S, kind, impl, argv, envx, direct, rec)
-  local finish
-  if direct and kind == "applet" and R.prepareapplet[argv[1]] then
-    argv, finish = R.prepareapplet[argv[1]](S, argv)
-  end
-  -- the status as the utility's file in lib/cmd/ wants it, also where the utility is a process
-  local function done(st) return finish and finish(st) or st end
   local last = S.last
   S.last = nil
   local rdl = S.rdnow
@@ -217,7 +219,7 @@ function R.launch(S, kind, impl, argv, envx, direct, rec)
   local apart = lp == "own" or R.utilname ~= argv[1] and (not R.inproc(argv[1]) or R.isoall or lp)
   apart = apart and not direct
   if kind == "applet" and (apart or vp.nounshare()) then
-    return done(R.appletproc(S, argv, envx, rdl, S.bash and (last or S.execreal), nil, apart))
+    return R.appletproc(S, argv, envx, rdl, S.bash and (last or S.execreal), nil, apart)
   end
   -- a utility in the foreground of a prompt with job control and terminal input: a child process
   -- as an external command is (a thread cannot be stopped: Ctrl-Z would do nothing while it runs)
@@ -229,7 +231,7 @@ function R.launch(S, kind, impl, argv, envx, direct, rec)
     local id, e = held(rdl, function()
       return vp.applet(argv[1], argv, utilenv(S, argv[1], envx), rdl ~= nil and not rdl.done, last and S.bash)
     end)
-    if not id and vp.nounshare() then return done(R.appletproc(S, argv, envx, rdl)) end
+    if not id and vp.nounshare() then return R.appletproc(S, argv, envx, rdl) end
     if not id then
       if S.lsh then
         S.lsh.fail = tostring(e)
@@ -247,7 +249,7 @@ function R.launch(S, kind, impl, argv, envx, direct, rec)
     local sg = S.wsig
     if last and sg and sg > 0 and st == 128 + sg then error({k = "sig", n = sg}, 0) end
     -- as for a process killed (below)
-    return done(st)
+    return st
   end
   -- GNU ls exits 2 for a missing operand
   if kind == "external" then
@@ -351,14 +353,12 @@ function R.launch(S, kind, impl, argv, envx, direct, rec)
     end
     if k == "sh" or k == "text" then
       -- scripts run as a strand with a fresh state: no child
-      R.startvars(N)
-      R.shpath(N)
+      R.shstart(N, (select(4, vp.self())))
       N.arg0 = impl
       N.pos = table.move(argv, 2, #argv, 1, {})
       N.pid = S.pid
       N.script = impl
       N.shopts = so
-      N.vars.PPID = {v = tostring(select(4, vp.self()))}
       N.lead = lead or "/bin/sh"
       if rec then
         local f = vp.reopen(rec.fd)
@@ -431,6 +431,7 @@ function R.launch(S, kind, impl, argv, envx, direct, rec)
     else
       pid, e, no = vp.spawn(impl, argv, env, nil, S.inter, nil, mpg)
     end
+    if not pid then S.execmiss = true end -- (exec goes on after it in an interactive shell and under execfail)
     -- (bash: a script whose interpreter is missing is named with it, as the child that tried says it: no line)
     if not pid and no == 2 and S.bash and not S.lsh then
       local h = R.bx.headline(impl)
@@ -456,7 +457,6 @@ function R.launch(S, kind, impl, argv, envx, direct, rec)
       end
     end
     if not pid then
-      S.execmiss = true
       lfail(S, argv[1], e)
       return no == 2 and 127 or 126
     end
@@ -478,7 +478,7 @@ function R.launch(S, kind, impl, argv, envx, direct, rec)
         if not (sg > 0 and st == 128 + sg and (last or wasexec)) then
           R.bx.sigreport(S, pid, sg, co, S.bashcmd or concat(argv, " "))
         end
-      end or report and shsignal)
+      end or report and shsignal(S))
     local sg = S.wsig
     if S.wstop then
       S.wstop = nil
@@ -491,6 +491,15 @@ function R.launch(S, kind, impl, argv, envx, direct, rec)
     return st, e
   end
 end
+-- the command that Ctrl-Z stopped is a job, and the prompt says so (bash: in the form of its jobs list, the current one)
+function R.stoppedjob(S, job)
+  if job.n then
+    R.curjobs(S, S.jobs)
+  else
+    R.addjob(S, job)
+  end
+  vp.write(2, "\n[" .. job.n .. (S.bash and "]+  " .. string.format("%-27s", "Stopped") or "] stopped  ") .. (job.text or "") .. "\n")
+end
 -- the prompt waits for a command that has the terminal; a stopped one becomes a job
 function R.fgwait(S, pid, argv, job, rdl)
   local ok, st = pcall(R.waitfor, S, pid)
@@ -498,7 +507,7 @@ function R.fgwait(S, pid, argv, job, rdl)
   S.wstop = nil
   vp.termfg(pid)
   -- (the terminal is the shell's again: the traps that came meanwhile run now, with the command's status)
-  if ok and S.trapq then
+  if ok and S.trapq and not S.trapdefer then
     local o = S.st
     S.st = st
     R.runtraps(S)
@@ -520,14 +529,15 @@ function R.fgwait(S, pid, argv, job, rdl)
     end
     return st
   end
-  if not job then
-    job = {id = pid, text = rdl and rdl.jobtext or argv.jobtext or concat(argv, " "), fg = true}
-    R.addjob(S, job)
+  job = job or {id = pid, text = rdl and rdl.jobtext or argv.jobtext or concat(argv, " "), fg = true}
+  local u = R.apart
+  if u and not job.n then
+    -- (what a utility in a strand of its own started: the shell's job, once that strand is done, rt/apart.lua)
+    u.stopped = u.stopped or {}
+    u.stopped[#u.stopped + 1] = job
   else
-    R.curjobs(S, S.jobs)
+    R.stoppedjob(S, job)
   end
-  -- (bash: in the form of its jobs list, the stopped job is the current one)
-  vp.write(2, "\n[" .. job.n .. (S.bash and "]+  " .. string.format("%-27s", "Stopped") or "] stopped  ") .. (job.text or "") .. "\n")
   return 148
 end
 -- force: {kind, impl}: what runs was chosen already (a utility that hands over to an applet or the system's program,
@@ -572,6 +582,17 @@ local function shtrace(S, argv)
   end
   vp.write(2, ps .. concat(o, " ") .. "\n")
 end
+-- f(S, ...) runs a utility or a program for the shell. The trap of a signal that comes meanwhile waits for the end of
+-- the whole command, as in bash: for the utilities that run others or themselves again (grep, env, xargs), for the
+-- `command` before it, and until its redirections are undone, or the trap would write into the command's file. Whoever
+-- ran the simple command takes the trap then (simpledone). What a function or eval runs are commands of their own
+local function whole(S, f, ...)
+  local td = S.trapdefer
+  S.trapdefer = true
+  local ok, st, e = pcall(f, S, ...)
+  S.trapdefer = td
+  return ok, st, e
+end
 -- Keep error handling and caller state identical for direct and resolved calls.
 local function invoke(S, argv, kind, impl, nofunc, last, rdl)
   local name = argv[1]
@@ -594,6 +615,9 @@ local function invoke(S, argv, kind, impl, nofunc, last, rdl)
   elseif kind == "function" then
     S.cmdpath = nil
   end
+  -- (exec, and this process could not become the utility: the exec is the utility's, not that of a command it starts)
+  local became = kind == "lua" and S.execreal
+  if became then S.execreal, S.execopt = nil, nil end
   local oiu = S.inutil
   if kind == "lua" and S.bash then S.inutil = true end
   -- A utility such as grep can dispatch the same arguments again. Keep the job text with them.
@@ -614,11 +638,19 @@ local function invoke(S, argv, kind, impl, nofunc, last, rdl)
   local ok, r
   if kind == "function" then
     ok, r = pcall(R.callfn, S, impl, argv)
+  elseif kind == "lua" then
+    if next(S.traps) and R.need("apart").needed(S, name, argv) then
+      ok, r = whole(S, R.need("apart").run, name, argv)
+    else
+      ok, r = R.inown(S, whole, impl, argv)
+    end
   else
     ok, r = pcall(impl, S, argv)
   end
   S.bltn, S.bltnk = ob, obk
   vp.crashtag(ob, obk)
+  -- (a command it could not start is its own failure: the exec has worked)
+  if became then S.execmiss = nil end
   S.asexec = ox
   S.aslast = ol
   S.cmdpath = ocp
@@ -650,9 +682,10 @@ local function invoke(S, argv, kind, impl, nofunc, last, rdl)
     end
   end
   if kind == "lua" and ok then
+    -- (in the order of R.waitfor: a job that ends between the two is noticed)
+    R.bgtake(S)
     R.chld(S)
     R.chldpoll(S)
-    R.bgtake(S)
   end
   return ok, r
 end
@@ -973,7 +1006,9 @@ function R.exec(S, argv, assigns, nofunc, force, lookup)
       lfail(S, name, "denied by policy: rewritten too often")
       return 126
     end
+    local own = R.isown(argv)
     argv = table.move(d.argv, 1, #d.argv, 1, {})
+    if own then R.ownargv = argv end
   end
   -- what a hook writes is resolved and shown again
   if pp ~= nil then S.vars.PATH = pp or nil end
@@ -1092,6 +1127,7 @@ function R.exec(S, argv, assigns, nofunc, force, lookup)
   end
   -- A simple asynchronous external replaces its job process even under errtrace.
   job = S.simplejob and kind == "external"
+  if last or S.execreal or S.becomes then R.becomes(S, lua and "lua" or kind, name, job) end
   if last and not mainc and (not S.sub or S.trapq or R.trapset(S, job) or S.inlast) then last = nil end
   -- inlast: a lastpipe stage run by this shell, which goes on
   -- bash: our bash as the last command of a process (a job's, or the -c string's) is that process, as bash execs
@@ -1130,14 +1166,14 @@ function R.exec(S, argv, assigns, nofunc, force, lookup)
     end
   end
   -- (not a dsh sh { } block: that shell is part of the script and keeps its $$ and $PPID)
-  -- exec of a utility that runs as a process of ours (ulimit set, or isolated): this process becomes it, as for an
-  -- external (busy: launched as a child, below)
+  -- exec of a utility of ours: this process becomes it, as for an external: with the shell go its traps and its variables,
+  -- and what the utility starts (xargs, time, sdiff's editor) is its child (busy: it runs here, or as a child, below)
   -- (nor a shell in a stage of the dsh library's commands, S.lsh: ending the stage ends what its shell has started,
   -- which a signal to a program of its own would not; and make learns from it which signal ended a line, S.mkjob)
   if last and not S.execreal and not S.shblock and (DSH_CHILD or mainc)
           and not (S.lsh and (name == "sh" or name == "bash"))
           and (kind == "applet" or kind == "lua" and R.luacmd[name] and (name ~= "ps" or impl == R.luacmd.ps))
-        or S.execreal and kind == "applet" and not S.shblock then
+        or S.execreal and (kind == "applet" or kind == "lua" and R.luacmd[name]) and not S.shblock then
     -- the last thing a job process does is a utility or a shell of ours: become it, by name (ps and /proc show
     -- `sleep 3`, as for bash's exec'd child; a shell gets its own signals and traps); a utility is authorized
     -- already. Busy (a thread, or other strands live): no-op, run it here
@@ -1250,17 +1286,17 @@ function R.exec(S, argv, assigns, nofunc, force, lookup)
   end
   S.last = last
   S.rdnow = rdl
-  return R.launch(S, kind, impl, argv, eenv, direct, rec)
+  local ok, st, e = whole(S, R.launch, kind, impl, argv, eenv, direct, rec)
+  if not ok then error(st, 0) end
+  return st, e
 end
 -- A Bash CHLD trap sees the pipeline result before errexit. For !, keep the
 -- original status in PIPESTATUS and let the enclosing pipeline negate it once.
 local function simpledone(S, st, neg)
-  if S.bash then
-    S.st = st
-    if neg then
-      S.pipestatus = {st}
-      S.st = st == 0 and 1 or 0
-    end
+  S.st = st
+  if neg and S.bash then
+    S.pipestatus = {st}
+    S.st = st == 0 and 1 or 0
   end
   checksig(S)
   return R.status(S, st)
@@ -1280,6 +1316,8 @@ local function rdexec(S, argv, assigns)
   end
   return R.exec(S, argv, assigns)
 end
+local simple
+local function trapsimple(S, ...) return R.need("apart").command(S, simple, ...) end
 function R.simple(S, argv, assigns, rd, line, neg)
   S.line = line
   if #argv == 0 then
@@ -1313,7 +1351,15 @@ function R.simple(S, argv, assigns, rd, line, neg)
     S.csubst = nil
     return R.status(S, st)
   end
+  local f = next(S.traps) and trapsimple or simple
+  return f(S, argv, assigns, rd, neg)
+end
+function simple(S, argv, assigns, rd, neg)
   S.csubst = nil
+  if next(S.traps) and not S.funcs[argv[1]] then
+    local st = R.need("apart").load(S, argv[1])
+    if st then return simpledone(S, st, neg) end
+  end
   -- A background command expands its prefix assignments on the inherited input too.
   local bgnull = S.bgnull
   if bgnull then S.bgnull = nil end
@@ -1378,17 +1424,26 @@ function R.simple(S, argv, assigns, rd, line, neg)
             return argv[i] == "exec"
           end)()) then
     local u = {}
-    local okr = R.redirs(S, rd, u)
-    if not okr then
-      undoall(u)
-      S.xtdone = nil
+    local k = redirect(S, rd, u)
+    if not k then
       if S.bash and not S.opts.posix then return R.status(S, R.rdfail(S)) end
       throw("exit", R.rdfail(S, true))
     end
-    if assigns then assigns = R.assigns(S, assigns) end
+    -- (exec's stay: no exit undoes them)
+    S.rdu[k].d = -1
+    if assigns then
+      local oka, v = pcall(R.assigns, S, assigns)
+      if not oka then
+        rdpop(S, k)
+        undoall(u)
+        error(v, 0)
+      end
+      assigns = v
+    end
     -- (a command exec could not run, the shell going on (execfail): its redirections were the command's, undone, bash)
     S.execback = nil
     local okx, st = pcall(R.exec, S, argv, assigns)
+    rdpop(S, k)
     if not okx then
       for k = 1, #u do
         if u[k][2] then vp.close(u[k][2]) end
@@ -1405,16 +1460,15 @@ function R.simple(S, argv, assigns, rd, line, neg)
     end
     return R.status(S, st)
   end
-  local u = {}
-  local okr, res = pcall(R.redirs, S, rd, u)
-  if not okr then
-    S.xtdone = nil
-    undoall(u)
-    error(res, 0)
+  -- (loaded before its files are made: whoever is killed meanwhile leaves no empty one behind)
+  local later = S.bash and R.bx.later[argv[1]]
+  if later then
+    R.need(later)
+    R.bx.later[argv[1]] = nil
   end
-  if not res then
-    S.xtdone = nil
-    undoall(u)
+  local u = {}
+  local k = redirect(S, rd, u, true)
+  if not k then
     if (R.special[argv[1]] or S.bash and argv[1] == "source") and not (S.bash and not S.opts.posix) then
       error({k = "exit", n = S.bash and 1 or 2, err = true}, 0)
     end
@@ -1429,12 +1483,11 @@ function R.simple(S, argv, assigns, rd, line, neg)
   if ok then
     local l = {u = u, jobtext = S.prompt and (rd.jobtext or S.bashcmd)}
     S.rdl = l
-    local k = rdpush(S, u, true)
     ok, r = pcall(rdexec, S, argv, assigns)
-    rdpop(S, k)
     S.rdl = nil
     -- Early undo clears the numbered entries. Wait for multios after the child has run.
   end
+  rdpop(S, k)
   undoall(u)
   if not ok then error(r, 0) end
   return simpledone(S, r, neg)

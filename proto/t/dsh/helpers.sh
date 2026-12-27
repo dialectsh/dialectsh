@@ -12,6 +12,8 @@ check_output() {
   fi
 }
 
+case_timeout="timeout 15"
+[ "${2:-}" != --suite-timeout ] || case_timeout=
 # t NAME WANT: the script comes on stdin; WANT is output (both streams, file name cut, lines joined by spaces)/status.
 # Call traces (spec/10 "Call traces") are left out (DSH_NOTRACE); tt NAME WANT keeps them
 # (dsh runs in a subshell whose own stderr is /dev/null: dash reports a child killed by a signal, "Terminated", on
@@ -23,7 +25,7 @@ t() {
   shift 2
   cat > s.dsh
   got=$( {
-    (DSH_NOTRACE=$NT; export DSH_NOTRACE; exec timeout 15 "$D" s.dsh "$@" </dev/null 2>&1)
+    (DSH_NOTRACE=$NT; export DSH_NOTRACE; exec $case_timeout "$D" s.dsh "$@" </dev/null 2>&1)
     echo "/$?"
   } 2>/dev/null)
   check_output
@@ -59,7 +61,7 @@ ck() {
   tn=$1 tw=$2
   shift 2
   cat > s.dsh
-  got=$(timeout 15 "$D" "$@" --check s.dsh </dev/null 2>&1; echo "/$?")
+  got=$($case_timeout "$D" "$@" --check s.dsh </dev/null 2>&1; echo "/$?")
   check_output
 }
 
@@ -67,7 +69,7 @@ ck() {
 lines() {
   cat > s.dsh
   n=$(wc -l < s.dsh)
-  timeout 15 "$D" --dialect dsh --dump "$(cat s.dsh)" </dev/null > s.lua
+  $case_timeout "$D" --dialect dsh --dump "$(cat s.dsh)" </dev/null > s.lua
   st=$?
   m=$(wc -l < s.lua)
   if [ $st = 0 ] && [ -s s.lua ] && [ "$m" -le $((n + 1)) ]; then

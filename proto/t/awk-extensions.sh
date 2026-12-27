@@ -135,3 +135,14 @@ if run -oexisting 'BEGIN {' 2>/dev/null; then exit 1; fi
 test ! -e existing
 if run -o. 'BEGIN {}' 2>/dev/null; then exit 1; fi
 echo 'ok awk pretty printing and continuations'
+
+# In a directory that was removed a shell keeps the PWD it was given: awk's commands and sh -c.
+mkdir gone
+out=$(cd gone && rmdir ../gone && PWD=$dir/gone "$dsh" --dialect sh -c '
+awk "BEGIN { system(\"echo \$PWD; env | grep ^PWD=\") }"
+sh -c "echo \$PWD; env | grep ^PWD="')
+test "$out" = "$dir/gone
+PWD=$dir/gone
+$dir/gone
+PWD=$dir/gone"
+echo 'ok awk PWD of a command in a removed directory'

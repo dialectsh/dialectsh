@@ -160,7 +160,6 @@
 #define copy_tempfile tb_copy_tempfile
 #define count_main tb_count_main
 #define cp_main tb_cp_main
-#define cp_xattr tb_cp_xattr
 #define cpio_main tb_cpio_main
 #define crc32_main tb_crc32_main
 #define crc_init tb_crc_init
@@ -186,6 +185,7 @@
 #define dirtree_parentfd tb_dirtree_parentfd
 #define dirtree_path tb_dirtree_path
 #define dirtree_read tb_dirtree_read
+#define dirtree_readat tb_dirtree_readat
 #define dirtree_recurse tb_dirtree_recurse
 #define dirtree_sort tb_dirtree_sort
 #define dlist_add tb_dlist_add
@@ -244,6 +244,9 @@
 #define getconf_main tb_getconf_main
 #define getgroupname tb_getgroupname
 #define getusername tb_getusername
+#define gnu_backup tb_gnu_backup
+#define gnu_backupname tb_gnu_backupname
+#define gnu_backupnext tb_gnu_backupnext
 #define gnu_quote tb_gnu_quote
 #define grep_main tb_grep_main
 #define groups_main tb_groups_main
@@ -255,9 +258,11 @@
 #define gzip_main tb_gzip_main
 #define hash_by_name tb_hash_by_name
 #define head_main tb_head_main
+#define held_inside tb_held_inside
 #define help_exit tb_help_exit
 #define hexdump_main tb_hexdump_main
 #define highest_bit tb_highest_bit
+#define hold_parent tb_hold_parent
 #define hostname_main tb_hostname_main
 #define human_readable tb_human_readable
 #define human_readable_long tb_human_readable_long
@@ -357,6 +362,9 @@
 #define sendfile_len tb_sendfile_len
 #define seq_main tb_seq_main
 #define set_terminal tb_set_terminal
+#define sha256_add tb_sha256_add
+#define sha256_end tb_sha256_end
+#define sha256_start tb_sha256_start
 #define show_help tb_show_help
 #define show_uuid tb_show_uuid
 #define shred_main tb_shred_main
@@ -430,6 +438,7 @@
 #define uudecode_main tb_uudecode_main
 #define uuencode_main tb_uuencode_main
 #define verror_msg tb_verror_msg
+#define vp_atend tb_vp_atend
 #define vp_tbreaddir tb_vp_tbreaddir
 #define watch_main tb_watch_main
 #define wc_main tb_wc_main
@@ -440,6 +449,7 @@
 #define xabspath tb_xabspath
 #define xaccess tb_xaccess
 #define xargs_main tb_xargs_main
+#define xattr_copy tb_xattr_copy
 #define xattr_fget tb_xattr_fget
 #define xattr_flist tb_xattr_flist
 #define xattr_fset tb_xattr_fset
@@ -448,6 +458,7 @@
 #define xattr_list tb_xattr_list
 #define xattr_llist tb_xattr_llist
 #define xattr_lset tb_xattr_lset
+#define xattr_read tb_xattr_read
 #define xattr_set tb_xattr_set
 #define xbind tb_xbind
 #define xbindany tb_xbindany

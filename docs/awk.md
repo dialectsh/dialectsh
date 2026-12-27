@@ -82,6 +82,10 @@ awk, and what is known to differ from GNU awk.
 * For command pipes, `PROCINFO[cmd, "READ_TIMEOUT"]` specifies milliseconds.
   A timeout sets `ERRNO` and returns -1. With `PROCINFO[cmd, "RETRY"]` present,
   it returns -2 and preserves an incomplete line for the next read.
+* `ENVIRON` is the environment of the commands awk starts. After `ENVIRON["LANG"] = "C"` or `delete ENVIRON["LANG"]`,
+  `system()`, both kinds of pipes and `|&` start their commands with the change. The shell that runs awk and other awks
+  of a pipeline keep theirs. With `--posix`, or `POSIXLY_CORRECT` in the environment, commands get the environment
+  awk was started with. A policy and `--untrusted` treat a name set this way like one the shell exported.
 * In the C locale, `_"text"`, `dcgettext` and `dcngettext` use the supplied
   messages. Directory bindings made by `bindtextdomain` belong to one invocation.
   The applet does not load translation catalogs.
@@ -116,5 +120,6 @@ comments and include directives. Layout differs from GNU awk's pretty printer.
 | Regexes and substitutions | The field and record scanners still use the native DFA. Escapes, collating elements and replacement backslashes differ between engines. |
 | I/O | No socket or pseudo-terminal coprocesses. Read timeouts apply to command pipes. Complex getline expressions can differ in precedence. |
 | PROCINFO, SYMTAB, FUNCTAB and type introspection | GNU internal storage categories and the second argument to typeof are unsupported. |
+| ENVIRON | A number reaches a command as its text (GNU awk passes an empty string), formatted with the `CONVFMT` in force when the command starts. Setting `ENVIRON["TZ"]` changes the time zone of commands, not of awk's own `strftime` and `mktime`. |
 | Binary data | The underlying strings end at NUL. Printing a NUL with %c works, storing embedded NULs remains unsupported. |
 | Numeric extremes, MPFR, random sequences and unusual formats | A number too large for a double reads as 0. The applet uses double precision, its own random sequence and a different format parser. |

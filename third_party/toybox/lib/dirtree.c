@@ -91,7 +91,9 @@ error:
     dirtree_perror(path, parent ? "/" : "", name, 0);
     if (parent) free(path);
   }
-  if (parent) parent->symlink = (char *)1;
+  // (dialectsh: "." and ".." are no entries of it: nothing is missing without
+  // them, as of an empty directory without the right to search it)
+  if (parent && !(name && isdotdot(name))) parent->symlink = (char *)1;
   free(dt);
 
   return 0;
@@ -344,6 +346,7 @@ static int dirtree_walk(struct dirtree *node,
   }
 
   if (!dir) {
+unread:
     if (!(flags & DIRTREE_SHUTUP)) {
       char *path = dirtree_path(node, 0);
 
@@ -352,6 +355,8 @@ static int dirtree_walk(struct dirtree *node,
     }
     if (callback && (flags & DIRTREE_COMEAGAIN) && (flags & DIRTREE_FAILAGAIN)) {
       node->again |= DIRTREE_COMEAGAIN;
+      // (as after an entry that failed: what is in it is not complete)
+      node->symlink = (char *)1;
       callback(node);
     }
     goto done;
@@ -368,13 +373,18 @@ static int dirtree_walk(struct dirtree *node,
       else ddt = &new->next;
     }
   } else {
-    while ((entry = readdir(dir))) {
+    while ((errno = 0, entry = readdir(dir))) {
       if ((flags&DIRTREE_PROC) && !isdigit(*entry->d_name)) continue;
       if ((flags&DIRTREE_BREADTH) && isdotdot(entry->d_name)) continue;
       dirtree_addent(&ee, entry);
     }
+    // dialectsh: a listing that fails is an error as a failed open is, not the
+    // end of the directory: a copy would lack files without a word
+    fd = errno;
     closedir(dir);
     dir = 0;
+    errno = fd;
+    if (errno) goto unread;
     for (at = 0; at < ee.len; at += strlen(ee.buf+at+1)+2) {
       if (!(new = dirtree_add_node(node, ee.buf+at+1, flags))) continue;
       if ((flags&DIRTREE_SYMFOLLOW) && ee.buf[at]==DT_LNK
@@ -439,4 +449,20 @@ struct dirtree *dirtree_flagread(char *path, int flags,
 struct dirtree *dirtree_read(char *path, int (*callback)(struct dirtree *node))
 {
   return dirtree_flagread(path, 0, callback);
+}
+
+// dialectsh: the same for name in the directory at, called dir in messages: the
+// node above the first one is ours, and the walk does not close it
+struct dirtree *dirtree_readat(int at, char *dir, char *name,
+  int (*callback)(struct dirtree *node))
+{
+  struct dirtree *top = xzalloc(sizeof(*top)+strlen(dir)+1), *root;
+
+  top->dirfd = at;
+  strcpy(top->name, dir);
+  root = dirtree_add_node(top, name, 0);
+  if (root) root = dirtree_handle_callback(root, callback);
+  free(top);
+
+  return root;
 }

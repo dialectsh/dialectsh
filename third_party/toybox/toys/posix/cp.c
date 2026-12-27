@@ -141,6 +141,8 @@ struct cp_parent {
   struct cp_parent *next;
   struct stat st;
   int made;
+  char *acl; // its access ACL, acllen bytes, or -errno; 0 for none
+  ssize_t acllen;
   char dest[];
 };
 
@@ -156,11 +158,14 @@ static char *cp_destpath(struct dirtree *try)
 {
   struct dirtree *top = try;
   char *s, *d;
+  int len;
 
   if (!try->parent) return xstrdup(TT.destname);
   while (top->parent) top = top->parent;
   s = dirtree_path(try, 0);
-  d = xmprintf("%s%s", TT.destname, s+strlen(top->name));
+  // (an operand that ends in / keeps it: mv DIR/ to another file system)
+  if ((len = strlen(top->name)) && top->name[len-1]=='/') len--;
+  d = xmprintf("%s%s", TT.destname, s+len);
   free(s);
 
   return d;
@@ -202,35 +207,87 @@ static long long cp_sparse(int fdin, int fdout, off_t size)
   return size;
 }
 
-void cp_xattr(int fdin, int fdout, char *file)
+// dialectsh: an ACL or a mode that the copy cannot have is told with GNU's
+// words, and is a failure but for mv, as there
+static void cp_lostacl(struct dirtree *try)
 {
-  ssize_t listlen, len;
-  char *name, *value, *list;
+  int status = toys.exitval, e = errno;
+  char *d = cp_destpath(try);
 
-  // dialectsh: POSIX ACLs (system.posix_acl_*) go with the mode, as
-  // coreutils cp -p copies them
-  if (!(TT.pflags&(_CP_xattr|_CP_context|_CP_mode))) return;
-  if (fdin<0 || fdout<0) return;
-  if ((listlen = xattr_flist(fdin, 0, 0))<1) return;
+  errno = e;
+  perror_msg("preserving permissions for '%s'", d);
+  if (*toys.which->name == 'm') toys.exitval = status;
+  free(d);
+}
 
-  list = xmalloc(listlen);
-  xattr_flist(fdin, list, listlen);
+// dialectsh: the extended attributes go from the source, open as fdin or at the
+// path in, to the copy, open as fdout or at out. Returns the bits of the mode
+// that the copy may not have: the group bits of a file with an ACL are the
+// ACL's mask, and without the ACL they would let the group in
+static mode_t cp_xattr(int fdin, char *in, int fdout, char *out,
+  struct dirtree *try)
+{
+  ssize_t listlen = 0;
+  char *name, *list = 0, *d;
+  mode_t lost = 0;
+  int e, failed = 0;
+
+  if (!in && fdin<0) return 0;
+  if ((TT.pflags&(_CP_xattr|_CP_context))
+      && (listlen = xattr_read(fdin, in, 0, &list))<0 && errno && TT.xloud) {
+    e = errno;
+    d = dirtree_path(try, 0);
+    errno = e;
+    perror_msg("listing attributes of '%s'", d);
+    free(d);
+  }
   for (name = list; name-list < listlen; name += strlen(name)+1) {
     // context copies security, xattr copies everything else
-    if (!strncmp(name, "system.posix_acl_", 17)) len = _CP_mode;
-    else len = strncmp(name, "security.", 9) ? _CP_xattr : _CP_context;
-    if (!(TT.pflags&len)) continue;
-    if ((len = xattr_fget(fdin, name, 0, 0))>0) {
-      value = xmalloc(len);
-      if (len == xattr_fget(fdin, name, value, len))
-        // (dialectsh: told only when --preserve asked for them; cp -a and mv
-        // copy what the destination takes, as GNU)
-        if (xattr_fset(fdout, name, value, len, 0) && TT.xloud)
-          perror_msg("%s setxattr(%s=%s)", file, name, value);
-      free(value);
-    }
+    if (!strncmp(name, "system.posix_acl_", 17)) continue;
+    if (!(TT.pflags&(strncmp(name, "security.", 9) ? _CP_xattr : _CP_context)))
+      continue;
+    // (dialectsh: told only when --preserve asked for them; cp -a and mv
+    // copy what the destination takes, as GNU. The label of a file system
+    // mounted with context= is the system's: only --preserve=context, which
+    // names it, asks for more)
+    if (!xattr_copy(fdin, in, fdout, out, name) || !errno || !TT.xloud) continue;
+    e = errno;
+    if (TT.xloud==2 && !strcmp(name, "security.selinux")
+        && (e==ENOTSUP || e==EOPNOTSUPP)) continue;
+    d = cp_destpath(try);
+    errno = e;
+    perror_msg("setting attribute '%s' for '%s'", name, d);
+    free(d);
   }
   free(list);
+
+  // dialectsh: POSIX ACLs (system.posix_acl_*) go with the mode, as
+  // coreutils cp -p copies them. Each is asked for by its name: no list that
+  // cannot be read hides it. They come last: the owner's own entry may not give
+  // the right to write, which user.* attributes take
+  if (TT.pflags&_CP_mode) {
+    if (xattr_copy(fdin, in, fdout, out, "system.posix_acl_access") && errno) {
+      failed = errno;
+      lost = 070;
+    }
+    if (S_ISDIR(try->st.st_mode) && !failed && xattr_copy(fdin, in, fdout, out,
+      "system.posix_acl_default")) failed = errno;
+    if (failed) {
+      errno = failed;
+      cp_lostacl(try);
+    }
+  }
+
+  return lost;
+}
+
+// dialectsh: the entry at name in dirfd, not opened, held as *fd, and a path
+// that leads to it (malloced); 0 when there is none
+static char *cp_hold(int dirfd, char *name, int flags, int *fd)
+{
+  if ((*fd = openat(dirfd, name, O_PATH|O_CLOEXEC|flags))<0) return 0;
+
+  return xmprintf("/proc/thread-self/fd/%d", *fd);
 }
 
 // Callback from dirtree_read() for each file/directory under a source dir.
@@ -275,60 +332,131 @@ static char *cp_tempname(char *dest)
   return xmprintf("%.*s.cp-%llx", (int)(getbasename(dest)-dest), dest, id);
 }
 
-// dialectsh: GNU's --backup: rename an existing destination name (in dirfd)
-// out of the way first. TT.backup: 1 simple, 2 numbered, 3 existing.
-// *made: the backup's name (malloced), for cp_unbackup when the copy fails.
-// opened: the name is opened as a new file next.
-static int cp_backup(int dirfd, char *name, char **made, int opened)
+// dialectsh: GNU's --backup. An existing destination name (in dirfd) is renamed
+// to its backup's. TT.backup: 1 simple, 2 numbered, 3 existing.
+// The backup of dest would overwrite the source src itself (mv -b a~ a): told
+// in GNU's words, before anything is renamed. Every spelling of the source's
+// entry counts, another hard link of its file does not. through: the copy will
+// lead to the file by its name (cp -s, cp -lL), so that file is the source too.
+static int cp_ownbackup(int from, char *src, char *shown, int to, char *dest,
+  char *destshown, int through)
 {
-  char *base = getbasename(name), *dir = base == name ? xstrdup(".")
-    : xstrndup(name, base-name), *bak;
-  long n = 0, max = 0;
-  int type = TT.backup, len = strlen(base), fd;
-  DIR *dp;
-  struct dirent *de;
+  struct stat a, b;
+  char *bak;
+  int own = 0;
 
-  if (type > 1 && (fd = openat(dirfd, dir, O_RDONLY|O_DIRECTORY|O_CLOEXEC)) >= 0
-      && (dp = fdopendir(fd))) {
-    while ((de = readdir(dp))) {
-      char *end;
-
-      if (strncmp(de->d_name, base, len) || strncmp(de->d_name+len, ".~", 2)) continue;
-      n = strtol(de->d_name+len+2, &end, 10);
-      if (n > max && end[0] == '~' && !end[1]) max = n;
-    }
-    closedir(dp);
-  }
-  if (type == 2 || (type == 3 && max)) bak = xmprintf("%s.~%ld~", name, max+1);
-  else bak = xmprintf("%s%s", name, TT.suffix);
-  free(dir);
-  // (a policy is asked about both names, core/vp_open.c)
-  if ((opened ? vp_askrenewat(dirfd, name, 0) : vp_askreplaceat(dirfd, name))
-      || vp_askreplaceat(dirfd, bak)
-      || renameat(dirfd, name, dirfd, bak)) {
-    perror_msg("cannot backup '%s'", name);
+  if (TT.backup == 2 || fstatat(from, src, &a, AT_SYMLINK_NOFOLLOW)) return 0;
+  // (as GNU, also when --backup=existing would make a numbered one)
+  bak = xmprintf("%s%s", dest, TT.suffix);
+  if (!fstatat(to, bak, &b, AT_SYMLINK_NOFOLLOW) && same_file(&a, &b))
+    own = S_ISDIR(a.st_mode) || a.st_nlink == 1
+      || !cp_distinct_entries(from, src, to, bak);
+  free(bak);
+  if (!own && through && S_ISLNK(a.st_mode) && !fstatat(from, src, &a, 0)) {
+    bak = gnu_backupname(to, dest, TT.backup, TT.suffix);
+    own = bak && !fstatat(to, bak, &b, AT_SYMLINK_NOFOLLOW)
+      && same_file(&a, &b);
     free(bak);
-    return 1;
   }
-  *made = bak;
+  if (own) error_msg("backing up '%s' might destroy source;  '%s' not %s",
+    destshown, shown, *toys.which->name == 'm' ? "moved" : "copied");
 
-  return 0;
+  return own;
+}
+
+// opened: the name is opened as a new file next. An older backup of the same
+// name is kept until cp_backed, or put back by cp_unbackup (GNU loses it when
+// the copy fails). No backup is made of a name that is gone meanwhile.
+static int cp_backup(int dirfd, char *name, struct gnu_backup *made, int opened)
+{
+  if (gnu_backup(dirfd, name, TT.backup, TT.suffix, ".cp-", opened, made) >= 0)
+    return 0;
+  perror_msg("cannot backup '%s'", name);
+
+  return 1;
+}
+
+// the new file is in place: an older backup goes. One that stays is told, and
+// the copy counts as made; shown: the destination as cp names it
+static void cp_backed(int dirfd, struct gnu_backup *bak, char *shown)
+{
+  if (bak->old && unlinkat(dirfd, bak->old, 0)) {
+    int status = toys.exitval;
+
+    perror_msg("cannot remove the older backup '%.*s%s'",
+      (int)(getbasename(shown)-shown), shown, getbasename(bak->old));
+    toys.exitval = status;
+  }
+  free(bak->old);
+  free(bak->name);
+  *bak = (struct gnu_backup){0};
 }
 
 // dialectsh: put the backup back when nothing took its place, as GNU cp, or
 // (partial) over a copy that a read or write error cut short. When it cannot
 // be moved, say where the original is; shown: the destination as cp names it
-static void cp_unbackup(int dirfd, char *bak, char *name, char *shown,
-  int partial)
+static void cp_unbackup(int dirfd, struct gnu_backup *bak, char *name,
+  char *shown, int partial)
 {
   struct stat st;
-  int e = errno;
+  int e = errno, rc;
 
-  if (bak && (partial || fstatat(dirfd, name, &st, AT_SYMLINK_NOFOLLOW))
-      && renameat(dirfd, bak, dirfd, name))
-    perror_msg("cannot restore '%s', the original is in '%.*s%s'", shown,
-      (int)(getbasename(shown)-shown), shown, getbasename(bak));
+  if (bak->name && (partial || fstatat(dirfd, name, &st, AT_SYMLINK_NOFOLLOW))) {
+    rc = (partial ? renameat : renameat_new)(dirfd, bak->name, dirfd, name);
+    // (what somebody else has just put there stays, and the backup is one)
+    if (rc && errno != EEXIST)
+      perror_msg("cannot restore '%s', the original is in '%.*s%s'", shown,
+        (int)(getbasename(shown)-shown), shown, getbasename(bak->name));
+    else if (!rc && bak->old && !renameat(dirfd, bak->old, dirfd, bak->name)) {
+      free(bak->old);
+      bak->old = 0;
+    }
+    if (bak->old) error_msg("the older backup of '%s' is in '%.*s%s'", shown,
+      (int)(getbasename(shown)-shown), shown, getbasename(bak->old));
+  }
+  free(bak->old);
+  free(bak->name);
+  *bak = (struct gnu_backup){0};
   errno = e;
+}
+
+// dialectsh: from takes the place of name in one step, after a backup when one
+// is asked for. When it cannot, all is as before: -1 with errno, or 1 when
+// the backup failed (told).
+static int cp_replace(int fromfd, char *from, int dirfd, char *name, char *shown)
+{
+  struct gnu_backup bak = {0};
+  struct stat st;
+  int rc;
+
+  for (;;) {
+    if (TT.backup) {
+      if (!fstatat(dirfd, name, &st, AT_SYMLINK_NOFOLLOW)) {
+        if (cp_backup(dirfd, name, &bak, 0)) return 1;
+      } else if (errno != ENOENT) return -1;
+    }
+    if (!gnu_backupnext(TT.backup, &bak)) {
+      rc = renameat(fromfd, from, dirfd, name);
+      break;
+    }
+    rc = renameat_new(fromfd, from, dirfd, name);
+    if (!rc || errno != EEXIST) break;
+    // (somebody else was faster: that gets the next number)
+    cp_backed(dirfd, &bak, shown);
+  }
+  if (rc) cp_unbackup(dirfd, &bak, name, shown, 0);
+  else cp_backed(dirfd, &bak, shown);
+
+  return rc;
+}
+
+// a suffix as it can be used, or 0: not empty, and no / before its end, as GNU
+// (with one at its end the backup fails)
+static char *cp_suffix(char *s)
+{
+  int len = s ? strcspn(s, "/") : 0;
+
+  return len && !s[len+strspn(s+len, "/")] ? s : 0;
 }
 
 static void cp_backupsetup(char *arg)
@@ -350,8 +478,7 @@ static void cp_backupsetup(char *arg)
     xexit();
   }
   TT.backup = i/2;
-  if (!(TT.suffix = getenv("SIMPLE_BACKUP_SUFFIX")) || !*TT.suffix
-      || strchr(TT.suffix, '/')) TT.suffix = "~";
+  if (!(TT.suffix = cp_suffix(getenv("SIMPLE_BACKUP_SUFFIX")))) TT.suffix = "~";
 }
 
 static int cp_confirm(char *dest)
@@ -520,15 +647,94 @@ static void cp_movedone(char *src, int flags)
 }
 
 // dialectsh: a new directory gets the owner bits that its source lacks, to be
-// filled. They go again when it is done with
+// filled. They go again when it is done with. With the mode preserved it is
+// private until then, and gets its mode here when nothing is copied into it
 static void cp_dirmode(struct dirtree *try)
 {
   mode_t lent = 0700 & ~try->st.st_mode;
   struct stat st;
 
+  if (TT.pflags & _CP_mode) {
+    char *in;
+    int fd;
+
+    // (its source could not be opened: the ACL by the name)
+    if (!try->xmade || try->extra<0) return;
+    if ((in = cp_hold(dirtree_parentfd(try), try->name, 0, &fd))) {
+      lent = cp_xattr(-1, in, try->extra, 0, try);
+      free(in);
+      close(fd);
+    } else {
+      cp_lostacl(try);
+      lent = 070;
+    }
+    // (refused, as by some network file systems: it stays private, and is told)
+    if (fchmod(try->extra, try->st.st_mode & 07777 & ~lent)) cp_lostacl(try);
+    return;
+  }
   if (!TT.nomode && try->xmade && lent && try->extra>=0
-      && !fstat(try->extra, &st))
-    fchmod(try->extra, st.st_mode & 07777 & ~lent);
+      && !fstat(try->extra, &st)
+      && fchmod(try->extra, st.st_mode & 07777 & ~lent)) cp_lostacl(try);
+}
+
+// The copy at name in cfd, open as fd (or AT_FDCWD), gets the source's owner
+static void cp_owner(struct dirtree *try, int fd, int cfd, char *name)
+{
+  int rc;
+
+  // permission bits already correct for mknod and don't apply to symlink
+  // If we can't get a filehandle to the actual object, use racy functions
+  if (fd == AT_FDCWD)
+    rc = fchownat(cfd, name, try->st.st_uid, try->st.st_gid,
+                  AT_SYMLINK_NOFOLLOW);
+  else rc = fchown(fd, try->st.st_uid, try->st.st_gid);
+  // dialectsh: a copy that could not be given to the source's owner and
+  // group does not run as somebody else either, as GNU cp and mv
+  if (rc) try->st.st_mode &= ~(S_ISUID|S_ISGID);
+  if (rc && !geteuid()) {
+    char *pp;
+
+    perror_msg("chown '%s'", pp = dirtree_path(try, 0));
+    free(pp);
+  }
+}
+
+// A FIFO or device was made private at name in cfd: it gets the owner, the
+// attributes and then the mode of its source, as a file does
+static void cp_nodeattrs(struct dirtree *try, int cfd, char *name)
+{
+  mode_t lost = 070;
+  struct stat st;
+  int from = -1, to = -1;
+  char *in = cp_hold(dirtree_parentfd(try), try->name, 0, &from),
+    *out = in ? cp_hold(cfd, name, O_NOFOLLOW, &to) : 0;
+
+  if (TT.pflags & _CP_ownership) cp_owner(try, AT_FDCWD, cfd, name);
+  if (!out) cp_lostacl(try);
+  // (the entry just made, not what somebody put there meanwhile)
+  else if (!fstat(to, &st) && !((st.st_mode ^ try->st.st_mode) & S_IFMT)) {
+    lost = cp_xattr(-1, in, -1, out, try);
+    if (chmod(out, try->st.st_mode & 07777 & ~lost)) cp_lostacl(try);
+  }
+  free(in);
+  free(out);
+  if (from>=0) close(from);
+  if (to>=0) close(to);
+}
+
+// dialectsh: make the symbolic link (its text is in toybuf), FIFO, socket or
+// device try again as name. A node that is to have the source's mode is private
+// until it has its owner and ACL
+static int cp_special(struct dirtree *try, int dirfd, char *name)
+{
+  int private = TT.pflags & _CP_mode;
+
+  if (S_ISLNK(try->st.st_mode)) return symlinkat(toybuf, dirfd, name);
+  if (mknodat(dirfd, name, private ? (try->st.st_mode & S_IFMT) | 0600
+    : try->st.st_mode, try->st.st_rdev)) return -1;
+  if (private) cp_nodeattrs(try, dirfd, name);
+
+  return 0;
 }
 
 // traverses two directories in parallel: try->dirfd is source dir,
@@ -538,10 +744,13 @@ static int cp_node(struct dirtree *try)
 {
   int fdout = -1, cfd = try->parent ? try->parent->extra : AT_FDCWD,
       save = CFG_MV && *toys.which->name == 'm', rc = 0, rr = 0,
-      bad = 0, linked = 0, remember = 0, keep = 0,
-      tfd = dirtree_parentfd(try), early = -1, again = 0;
+      bad = 0, linked = 0, remember = 0, keep = 0, inter = 0,
+      tfd = dirtree_parentfd(try), early = -1, again = 0, owned = 0,
+      untimed = 0;
+  mode_t lost = 0;
   char *s = 0, *catch = try->parent ? try->name : TT.destname, *err = "%s",
-    *temp = 0, *bak = 0;
+    *temp = 0, *at;
+  struct gnu_backup bak = {0};
   struct stat cst;
 
   if (!dirtree_notdotdot(try)) return 0;
@@ -597,14 +806,21 @@ static int cp_node(struct dirtree *try)
     // dialectsh: a policy that keeps a directory already there from being
     // written (its files may be allowed) keeps its attributes
     keep = TT.pflags && vp_askreplaceat(cfd, catch);
-    if (!keep) cp_xattr(try->dirfd, try->extra, catch);
-    cp_dirmode(try);
+    // (the owner first: a chown clears security.capability)
+    if (!keep) {
+      if (TT.pflags & _CP_ownership) cp_owner(try, fdout, cfd, catch);
+      owned = 1;
+      lost = cp_xattr(try->dirfd, 0, try->extra, 0, try);
+    }
+    if (keep || !(TT.pflags & _CP_mode)) cp_dirmode(try);
   } else {
     int special, remove_link;
 
     // -d is only the same as -r for symlinks, not for directories
     if (S_ISLNK(try->st.st_mode) && FLAG(d)) rr++;
-    special = !S_ISREG(try->st.st_mode) && (try->parent||FLAG(a)||FLAG(P)||FLAG(r)||rr);
+    // (dialectsh: -P too is about links alone: a FIFO or device is read)
+    special = !S_ISREG(try->st.st_mode) && (try->parent || FLAG(a) || FLAG(r)
+      || rr || (FLAG(P) && S_ISLNK(try->st.st_mode)));
 
     // dialectsh: a link that leads round to itself names no file: refused with
     // GNU's words, also where the copy would be a hard link in its place
@@ -721,16 +937,37 @@ static int cp_node(struct dirtree *try)
       }
     }
 
+    // dialectsh: GNU's words, and the source's name; nothing is moved aside
+    if (S_ISDIR(try->st.st_mode) && !FLAG(a) && !FLAG(r) && !rr) {
+      error_msg("-r not specified; omitting directory '%s'", s = dirtree_path(try, 0));
+      free(s);
+      return 0;
+    }
+
     // Handle -inuvF
-    if (!fstatat(cfd, catch, &cst, (save || FLAG(F) || FLAG(l) || FLAG(s) || special)
+    // (dialectsh: a backup moves a link itself aside, wherever it leads. For a
+    // directory only one that leads nowhere)
+    if ((!fstatat(cfd, catch, &cst, (save || FLAG(F) || FLAG(l) || FLAG(s)
+          || special || (TT.backup && !S_ISDIR(try->st.st_mode)))
         ? AT_SYMLINK_NOFOLLOW : 0)
+        || (TT.backup && !fstatat(cfd, catch, &cst, AT_SYMLINK_NOFOLLOW)))
         && !S_ISDIR(cst.st_mode)) {
-      if (S_ISDIR(try->st.st_mode))
-        error_msg("dir at '%s'", s = dirtree_path(try, 0));
+      if (S_ISDIR(try->st.st_mode)) {
+        // (dialectsh: a backup moves the file there aside, below)
+        if (TT.backup) rc++;
+        else {
+          char *d = cp_destpath(try);
+
+          error_msg("cannot overwrite non-directory '%s' with directory '%s'", d,
+            s = dirtree_path(try, 0));
+          free(d);
+        }
+      }
       // Check freshness before asking whether to replace the destination.
       else if (FLAG(n) || (FLAG(u) && nanodiff(&try->st.st_mtim, &cst.st_mtim)>=0))
         return 0;
       else if (!try->parent && TT.written && !special && S_ISREG(cst.st_mode)
+          && TT.backup != 2
           && !((TT.pflags & _CP_links) && cst.st_nlink > 1) && cp_written(&cst, 0)) {
         error_msg("will not overwrite just-created '%s' with '%s'", catch, try->name);
         return 0;
@@ -745,9 +982,29 @@ static int cp_node(struct dirtree *try)
         perror_msg("%s", catch);
         return 0;
       }
-      if (TT.backup && !save) {
+      if (TT.backup && !S_ISDIR(try->st.st_mode)) {
+        char *d = cp_destpath(try);
+        int own = cp_ownbackup(tfd, try->name, s = dirtree_path(try, 0), cfd,
+          catch, d, FLAG(s) || (FLAG(l) && (FLAG(L) || (FLAG(H) && !try->parent))));
+
+        free(s);
+        free(d);
+        if (own) return 0;
+      }
+      // dialectsh: what replaces the entry there is made beside it and then
+      // renamed over it. mv never writes into a file, FIFO or device that is
+      // there, and the old entry stays when the new one cannot be made.
+      if (!S_ISDIR(try->st.st_mode) && (save
+          || ((special || FLAG(l) || FLAG(s)) && (TT.backup || FLAG(F))))) {
+        if (cp_askat(cfd, catch)) {
+          perror_msg("%s", s = cp_destpath(try));
+          free(s);
+          return 0;
+        }
+        temp = cp_tempname(catch);
+      } else if (TT.backup && !save) {
         // The source is opened first: one that cannot be read costs nothing.
-        if (!special && !FLAG(l) && !FLAG(s) && !S_ISDIR(try->st.st_mode)
+        if (!S_ISDIR(try->st.st_mode)
             && (early = openat(tfd, try->name, O_RDONLY)) < 0) {
           perror_msg("cannot open '%s'", s = dirtree_path(try, 0));
           free(s);
@@ -765,14 +1022,22 @@ static int cp_node(struct dirtree *try)
           cp_forget(i);
           break;
         }
-      // For a content copy, defer removal until the source is open.
-      if (!bak && FLAG(F) && (save || special || FLAG(l) || FLAG(s))
-          && !(save && S_ISLNK(cst.st_mode))
-          && (cp_askat(cfd, catch) || unlinkat(cfd, catch, 0))) {
-        perror_msg("%s", catch);
+    // dialectsh: mv puts nothing but a directory in a directory's place (or
+    // moves it aside)
+    } else if (save && !S_ISDIR(try->st.st_mode)
+        && !fstatat(cfd, catch, &cst, AT_SYMLINK_NOFOLLOW)) {
+      if (!TT.backup) {
+        char *d = cp_destpath(try);
+
+        error_msg("cannot overwrite directory '%s' with non-directory '%s'", d,
+          s = dirtree_path(try, 0));
+        free(s);
+        free(d);
         return 0;
       }
+      temp = cp_tempname(catch);
     }
+    at = temp ? : catch;
 
     // dialectsh: GNU's format, 'a' -> 'b' (mv copying across devices: copied),
     // a file inside a copied directory by its whole destination path (it was
@@ -799,14 +1064,6 @@ static int cp_node(struct dirtree *try)
       if (S_ISDIR(try->st.st_mode)) {
         struct stat st2;
 
-        // dialectsh: GNU's words, and the source's name
-        if (!FLAG(a) && !FLAG(r) && !rr) {
-          error_msg("-r not specified; omitting directory '%s'", s = dirtree_path(try, 0));
-          free(s);
-          err = 0;
-          break;
-        }
-
         // Always make directory writeable to us, so we can create files in it.
         //
         // Yes, there's a race window between mkdir() and open() so it's
@@ -818,14 +1075,26 @@ static int cp_node(struct dirtree *try)
         // with one. Let rmdir check emptiness before moving any children.
         if (save && !fstatat(cfd, catch, &st2, AT_SYMLINK_NOFOLLOW)) {
           if (FLAG(n)) return 0;
-          if (cp_askat(cfd, catch) || unlinkat(cfd, catch, AT_REMOVEDIR)) break;
+          if (TT.backup) {
+            if (cp_ownbackup(tfd, try->name, try->name, cfd, catch, catch, 0)
+                || cp_backup(cfd, catch, &bak, 0)) return 0;
+          } else if (cp_askat(cfd, catch) || unlinkat(cfd, catch, AT_REMOVEDIR)) {
+            inter = 1;
+            break;
+          }
         }
         if (fstatat(cfd, catch, &st2, AT_SYMLINK_NOFOLLOW)
             && vp_askreplaceat(cfd, catch)) break;
         // (dialectsh: --no-preserve=mode makes it as a new directory, 0777
         // less the umask, as GNU)
-        try->xmade = !mkdirat(cfd, catch,
-          TT.nomode ? 0777 : try->st.st_mode | 0700);
+        try->xmade = !mkdirat(cfd, catch, TT.nomode ? 0777
+          : TT.pflags & _CP_mode ? 0700 : try->st.st_mode | 0700);
+        if (!try->xmade && save) err = "cannot create directory '%s'";
+        // (the backup of what was there stands, or goes back)
+        s = cp_destpath(try);
+        if (try->xmade) cp_backed(cfd, &bak, s);
+        else cp_unbackup(cfd, &bak, catch, s, 0);
+        free(s);
         if (try->xmade || (!save && errno == EEXIST))
           if (-1 != (try->extra = openat(cfd, catch, O_NOFOLLOW)))
             if (!fstat(try->extra, &st2) && S_ISDIR(st2.st_mode)) {
@@ -851,11 +1120,11 @@ static int cp_node(struct dirtree *try)
       } else if (FLAG(l)) {
         int flags = FLAG(L) || (FLAG(H) && !try->parent) ? AT_SYMLINK_FOLLOW : 0;
 
-        if (!linkat(tfd, try->name, cfd, catch, flags)) err = 0;
+        if (!linkat(tfd, try->name, cfd, at, flags)) err = 0;
         // Stage forced replacements too. Unlinking first loses the old
         // destination if the source cannot be linked on this filesystem.
         // (dialectsh: with --attributes-only no shared name is separated)
-        else if (errno == EEXIST && (FLAG(f) || ((TT.pflags & _CP_links)
+        else if (!temp && errno == EEXIST && (FLAG(f) || ((TT.pflags & _CP_links)
             && !FLAG(X26) && !fstatat(cfd, catch, &cst, AT_SYMLINK_NOFOLLOW)
             && S_ISREG(cst.st_mode) && cst.st_nlink > 1))) {
           char *tmp = cp_tempname(catch);
@@ -873,7 +1142,7 @@ static int cp_node(struct dirtree *try)
       } else if (FLAG(s)) {
         char *s = dirtree_path(try, 0);
 
-        if ((again || !vp_askreplaceat(cfd, catch)) && !symlinkat(s, cfd, catch)) {
+        if ((again || !vp_askreplaceat(cfd, catch)) && !symlinkat(s, cfd, at)) {
           err = 0;
           fdout = AT_FDCWD;
         }
@@ -882,8 +1151,10 @@ static int cp_node(struct dirtree *try)
       // Do something _other_ than copy contents of a file?
       } else if (special) {
         // dialectsh: --attributes-only replaces nothing, but for -f and a
-        // link, as GNU cp: the entry there and its content stay
-        if (FLAG(X26) && !(FLAG(f) && S_ISLNK(try->st.st_mode)) && !fstatat(cfd, catch, &cst, AT_SYMLINK_NOFOLLOW)) {
+        // link, as GNU cp: the entry there and its content stay. So do they
+        // when the source is one that -L or -H follows links for
+        if (!temp && ((FLAG(X26) && !(FLAG(f) && S_ISLNK(try->st.st_mode)))
+            || FLAG(L) || (FLAG(H) && !try->parent)) && !fstatat(cfd, catch, &cst, AT_SYMLINK_NOFOLLOW)) {
           errno = EEXIST;
           err = S_ISLNK(try->st.st_mode) ? "cannot create symbolic link '%s'"
             : S_ISFIFO(try->st.st_mode) ? "cannot create fifo '%s'"
@@ -891,30 +1162,33 @@ static int cp_node(struct dirtree *try)
           break;
         }
         // make symlink, or make block/char/fifo/socket
-        if (S_ISLNK(try->st.st_mode)
-            ? readlinkat0(tfd, try->name, toybuf, sizeof(toybuf)) &&
-              !vp_askreplaceat(cfd, catch) &&
-              (!unlinkat(cfd, catch, 0) || ENOENT == errno) &&
-              !symlinkat(toybuf, cfd, catch)
-            : !mknodat(cfd, catch, try->st.st_mode, try->st.st_rdev))
-        {
-          err = 0;
-          fdout = AT_FDCWD;
-        // dialectsh: a FIFO or device over a file that is there replaces it,
-        // as GNU cp: made beside it, then renamed over it (no directory)
-        } else if (!S_ISLNK(try->st.st_mode) && errno == EEXIST
-            && !fstatat(cfd, catch, &cst, AT_SYMLINK_NOFOLLOW)
-            && !S_ISDIR(cst.st_mode)) {
+        if (S_ISLNK(try->st.st_mode) && (!readlinkat0(tfd, try->name, toybuf,
+            sizeof(toybuf)) || vp_askreplaceat(cfd, catch))) break;
+        if (!cp_special(try, cfd, at)) err = 0;
+        // dialectsh: over a file that is there it replaces it, as GNU cp: made
+        // beside it, then renamed over it (no directory)
+        else if (!temp && errno == EEXIST
+            && !fstatat(cfd, catch, &cst, AT_SYMLINK_NOFOLLOW)) {
           char *tmp = cp_tempname(catch);
 
-          if (!cp_askat(cfd, catch)
-              && !mknodat(cfd, tmp, try->st.st_mode, try->st.st_rdev)) {
-            if (!renameat(cfd, tmp, cfd, catch)) {
-              err = 0;
-              fdout = AT_FDCWD;
-            } else unlinkat(cfd, tmp, 0);
+          if (S_ISDIR(cst.st_mode)) errno = S_ISLNK(try->st.st_mode) ? EISDIR : EEXIST;
+          else if ((S_ISLNK(try->st.st_mode) || !cp_askat(cfd, catch))
+              && !cp_special(try, cfd, tmp)) {
+            char *d = cp_destpath(try);
+            int rc = cp_replace(cfd, tmp, cfd, catch, d), e = errno;
+
+            free(d);
+            if (rc >= 0) err = 0;
+            // (1: told)
+            if (rc > 0) bad = 1;
+            if (rc) unlinkat(cfd, tmp, 0);
+            errno = e;
           }
           free(tmp);
+        }
+        if (!err && !bad) {
+          fdout = AT_FDCWD;
+          owned = (TT.pflags & _CP_mode) && !S_ISLNK(try->st.st_mode);
         }
 
       // Copy contents of file.
@@ -928,12 +1202,19 @@ static int cp_node(struct dirtree *try)
           perror_msg("cannot open '%s'", s = dirtree_path(try, 0));
           free(s);
           if (fdin >= 0) close(fdin);
+          // (dialectsh: what was moved aside for it goes back)
+          cp_unbackup(cfd, &bak, catch, s = cp_destpath(try), 0);
+          free(s);
+          free(temp);
           return 0;
         }
         if (S_ISDIR(try->st.st_mode)) {
           error_msg("omitting directory '%s'", s = dirtree_path(try, 0));
           free(s);
           close(fdin);
+          cp_unbackup(cfd, &bak, catch, s = cp_destpath(try), 0);
+          free(s);
+          free(temp);
           return 0;
         }
 
@@ -950,8 +1231,8 @@ static int cp_node(struct dirtree *try)
               cp_forget(ii--);
             }
           if (ii < TT.nlinks) {
-            if (!linkat(AT_FDCWD, TT.links[ii].dest, cfd, catch, 0)
-                || (errno == EEXIST && !cp_askat(cfd, catch)
+            if (!linkat(AT_FDCWD, TT.links[ii].dest, cfd, at, 0)
+                || (!temp && errno == EEXIST && !cp_askat(cfd, catch)
                     && !unlinkat(cfd, catch, 0)
                     && !linkat(AT_FDCWD, TT.links[ii].dest, cfd, catch, 0)))
             {
@@ -968,19 +1249,12 @@ static int cp_node(struct dirtree *try)
         // dialectsh: a dangling symlink at the destination is not written
         // through (that made the file it names), as coreutils cp; mv,
         // install and --remove-destination replace it
-        {
+        if (!temp) {
           struct stat lst;
           int exists = !fstatat(cfd, catch, &lst, AT_SYMLINK_NOFOLLOW),
             link = exists && S_ISLNK(lst.st_mode);
 
-          // A move replaces the link itself, even when its target exists.
-          if (save && link) {
-            if (cp_askat(cfd, catch)) {
-              close(fdin);
-              break;
-            }
-            temp = cp_tempname(catch);
-          } else if (FLAG(F) && exists) {
+          if (FLAG(F) && exists) {
             // (dialectsh: a policy is asked about the new file too before the
             // old one goes)
             if (vp_askrenewat(cfd, catch, 1) || unlinkat(cfd, catch, 0)) {
@@ -1010,14 +1284,37 @@ static int cp_node(struct dirtree *try)
           }
           flags |= O_EXCL;
         }
-        if (save) flags |= O_NOFOLLOW;
+        // (mv: nothing was there. A file that somebody else just made stays)
+        if (save) flags |= O_NOFOLLOW|O_EXCL;
         // dialectsh: a FIFO there is written as GNU cp writes it: opened for
         // writing only, which waits for its reader (O_RDWR opened it at once
         // and the data was lost with the last close)
-        if (!temp && !fstatat(cfd, catch, &cst, 0) && S_ISFIFO(cst.st_mode))
+        if (!save && !fstatat(cfd, catch, &cst, 0) && S_ISFIFO(cst.st_mode))
           flags = (flags & ~O_ACCMODE) | O_WRONLY;
-        fdout = temp ? openat(cfd, temp, O_RDWR|O_CREAT|O_EXCL, 0600)
-                     : openat(cfd, catch, flags, TT.nomode ? 0666 : try->st.st_mode & 0777);
+        for (;;) {
+          struct stat now;
+          int next = !temp && !vp_restricted()
+            && gnu_backupnext(TT.backup, &bak);
+
+          // (a directory in the way is refused, not backed up, as GNU)
+          if (next && !fstatat(cfd, catch, &now, AT_SYMLINK_NOFOLLOW)
+              && S_ISDIR(now.st_mode)) next = 0;
+
+          // dialectsh: a copy that is to have the source's mode is private until
+          // it has its owner, content and ACL, as GNU cp makes it
+          fdout = temp ? openat(cfd, temp, O_RDWR|O_CREAT|O_EXCL, 0600)
+                       : openat(cfd, catch, flags|O_EXCL*next, TT.nomode ? 0666
+                         : TT.pflags & _CP_mode ? (try->st.st_mode & 0700) | 0600
+                         : try->st.st_mode & 0777);
+          if (fdout >= 0 || !next || errno != EEXIST) break;
+          // (a file that somebody else has just made there is backed up too)
+          cp_backed(cfd, &bak, catch);
+          if (cp_backup(cfd, catch, &bak, 1)) {
+            close(fdin);
+            free(temp);
+            return 0;
+          }
+        }
         // (dialectsh: the set-id and sticky bits only with the mode, below)
         // dialectsh: GNU's words for a destination it cannot open
         if (fdout < 0) err = "cannot create regular file '%s'";
@@ -1045,11 +1342,23 @@ static int cp_node(struct dirtree *try)
           err = 0;
         }
 
-        cp_xattr(fdin, fdout, catch);
+        // (the owner first: a chown clears security.capability)
+        if (fdout >= 0) {
+          if (TT.pflags & _CP_ownership) cp_owner(try, fdout, cfd, catch);
+          owned = 1;
+          // (user.* attributes take a file its owner may write, as GNU cp)
+          if ((TT.pflags & (_CP_mode|_CP_xattr)) == _CP_xattr
+              && !fstat(fdout, &cst) && !(cst.st_mode & 0200)
+              && !fchmod(fdout, (cst.st_mode & 07777) | 0200)) {
+            cp_xattr(fdin, 0, fdout, 0, try);
+            fchmod(fdout, cst.st_mode & 07777);
+          } else lost = cp_xattr(fdin, 0, fdout, 0, try);
+        }
       }
       if (fdin != -1) close(fdin);
-      // (dialectsh: the new entry is asked about before the old one goes)
-    } while (err && !temp && FLAG(f) && !FLAG(n) && !vp_askrenewat(cfd, catch, 0)
+      // (dialectsh: the new entry is asked about before the old one goes. What
+      // is no regular file was made beside it, or cannot be made at all)
+    } while (err && !temp && !save && !special && FLAG(f) && !FLAG(n) && !vp_askrenewat(cfd, catch, 0)
              && !unlinkat(cfd, catch, 0) && (again = 1));
   }
 
@@ -1060,30 +1369,14 @@ static int cp_node(struct dirtree *try)
     // ownership
     // (dialectsh: not on a hard link to an earlier copy: its chown would
     // clear the set-id bits that copy was given)
-    if ((TT.pflags & _CP_ownership) && !linked && !keep) {
-
-      // permission bits already correct for mknod and don't apply to symlink
-      // If we can't get a filehandle to the actual object, use racy functions
-      if (fdout == AT_FDCWD)
-        rc = fchownat(cfd, catch, try->st.st_uid, try->st.st_gid,
-                      AT_SYMLINK_NOFOLLOW);
-      else rc = fchown(fdout, try->st.st_uid, try->st.st_gid);
-      // dialectsh: a copy that could not be given to the source's owner and
-      // group does not run as somebody else either, as GNU cp and mv
-      if (rc) try->st.st_mode &= ~(S_ISUID|S_ISGID);
-      if (rc && !geteuid()) {
-        char *pp;
-
-        perror_msg("chown '%s'", pp = dirtree_path(try, 0));
-        free(pp);
-      }
-    }
+    if ((TT.pflags & _CP_ownership) && !linked && !keep && !owned)
+      cp_owner(try, fdout, cfd, at);
 
     // timestamp
     if ((TT.pflags & _CP_timestamps) && !linked && !keep) {
       struct timespec times[] = {try->st.st_atim, try->st.st_mtim};
 
-      if (fdout == AT_FDCWD) utimensat(cfd, catch, times, AT_SYMLINK_NOFOLLOW);
+      if (fdout == AT_FDCWD) utimensat(cfd, at, times, AT_SYMLINK_NOFOLLOW);
       // dialectsh: a failure is told with GNU's words and status 1 (the
       // times of a device it does not own, as /dev/null)
       else if (futimens(fdout, times)) {
@@ -1091,12 +1384,17 @@ static int cp_node(struct dirtree *try)
 
         perror_msg("preserving times for '%s'", d);
         free(d);
+        untimed = 1;
       }
     }
 
     // mode comes last because other syscalls can strip suid bit
     if (fdout != AT_FDCWD) {
-      if ((TT.pflags & _CP_mode) && !keep) fchmod(fdout, try->st.st_mode);
+      // (refused, as by some network file systems: it stays private, and told.
+      // After the times cp has failed already, and says no more, as GNU)
+      if ((TT.pflags & _CP_mode) && !keep
+        && fchmod(fdout, try->st.st_mode & ~lost) && (save || !untimed))
+        cp_lostacl(try);
       if (!try->parent && TT.written && !bad && !fstat(fdout, &cst)
           && S_ISREG(cst.st_mode)) cp_written(&cst, 1);
       // dialectsh: some file systems tell a failed write only here: the copy is
@@ -1112,10 +1410,40 @@ static int cp_node(struct dirtree *try)
       }
     }
 
-    if (temp && !bad && renameat(cfd, temp, cfd, catch)) {
-      perror_msg("%s", catch);
-      bad = 1;
+  }
+  // dialectsh: the new entry takes its place, whole or not at all
+  if (temp) {
+    int e = errno;
+    char *d = cp_destpath(try);
+
+    if (!err && !bad && (bad = cp_replace(cfd, temp, cfd, catch, d))) {
+      if (bad < 0) {
+        if (save) inter = 1;
+        else perror_msg("%s", d);
+      }
+      e = errno;
     }
+    // (what could not be made here because of the directory, GNU's words)
+    if (save && err && e == EACCES) inter = 1;
+    // (one hard link renamed over another of the same file stays too)
+    unlinkat(cfd, temp, 0);
+    free(d);
+    errno = e;
+  }
+  if (inter) {
+    char *d = cp_destpath(try);
+    int e = errno;
+
+    s = dirtree_path(try, 0);
+    errno = e;
+    perror_msg("inter-device move failed: '%s' to '%s'; unable to remove target",
+      s, d);
+    free(s);
+    free(d);
+    s = err = 0;
+    bad = 1;
+  }
+  if (fdout != -1) {
     // Only a completed copy can supply the next hard link. On failure
     // the destination might still be the original symlink.
     if (remember && !bad && !fstatat(cfd, catch, &cst, AT_SYMLINK_NOFOLLOW)
@@ -1127,8 +1455,9 @@ static int cp_node(struct dirtree *try)
       TT.links[TT.nlinks++].dest = cp_destpath(try);
     }
     if (save) {
-      if (bad) unlinkat(cfd, temp ? temp : catch, 0);
-      else if (!S_ISDIR(try->st.st_mode) || !try->symlink) cp_moveadd(try);
+      if (bad) {
+        if (!temp) unlinkat(cfd, catch, 0);
+      } else if (!S_ISDIR(try->st.st_mode) || !try->symlink) cp_moveadd(try);
     }
   }
 
@@ -1137,16 +1466,16 @@ static int cp_node(struct dirtree *try)
   if (!try->parent && !S_ISDIR(try->st.st_mode) && !bad
       && (fdout != -1 || (FLAG(l) && !err))) TT.wrote = 1;
 
-  if (bak && (err || bad)) {
+  if (bak.name) {
     int e = errno;
     char *d = cp_destpath(try);
 
     errno = e;
-    cp_unbackup(cfd, bak, catch, d, bad);
+    if (err || bad) cp_unbackup(cfd, &bak, catch, d, bad);
+    else cp_backed(cfd, &bak, d);
     free(d);
     errno = e;
   }
-  free(bak);
   free(temp);
   if (err) {
     if (catch == try->name) {
@@ -1195,6 +1524,7 @@ static void cp_attributes(void)
   int mot = _CP_mode|_CP_ownership|_CP_timestamps, on, off;
   char **a, *s, *val;
   size_t len;
+  int never = 0; // -a, which is -dR, came after every -H and -L
 
   for (a = toys.argv+1; *a && strcmp(*a, "--"); a++) {
     on = off = 0;
@@ -1202,17 +1532,22 @@ static void cp_attributes(void)
     if (strstart(&s, "--")) {
       len = strcspn(s, "=");
       val = s[len] ? s+len+1 : 0;
-      if (!strncmp(s, "archive", len)) on = mot|_CP_xattr|_CP_links;
+      if (!strncmp(s, "dereference", len)) never = 0;
+      if (!strncmp(s, "archive", len)) {
+        on = mot|_CP_xattr|_CP_context|_CP_links;
+        never = 1;
+      }
       else if (!strncmp(s, "preserve", len)) {
         on = val ? cp_attrlist(val, 0) : mot;
-        TT.xloud = 1;
+        TT.xloud = on==~0 ? 2 : 1;
       } else if (!strncmp(s, "no-preserve", len))
         off = cp_attrlist(val ? : *++a, 1);
       // (the value of another option is no option)
       else if (!val && (!strncmp(s, "sparse", len) || !strncmp(s, "suffix", len)
           || !strncmp(s, "target-directory", len))) a++;
     } else if (*s == '-') while (*++s) {
-      if (*s == 'a') on |= mot|_CP_xattr|_CP_links;
+      if (strchr("HLa", *s)) never = *s == 'a';
+      if (*s == 'a') on |= mot|_CP_xattr|_CP_context|_CP_links;
       else if (*s == 'p') on |= mot;
       else if (*s == 'd') on |= _CP_links;
       else if (strchr("tS", *s)) {
@@ -1226,6 +1561,7 @@ static void cp_attributes(void)
     if (off & _CP_mode) TT.nomode = 1;
     else if (on & _CP_mode) TT.nomode = 0;
   }
+  if (never) toys.optflags &= ~(FLAG_H|FLAG_L);
 }
 
 // dialectsh: --parents: make the directories above TT.destname, whose end src
@@ -1269,6 +1605,8 @@ static int cp_parents(char *src)
       if (!p) {
         p = xmalloc(sizeof(*p)+strlen(TT.destname)+1);
         *p = (struct cp_parent){TT.parents, st, made};
+        if ((TT.pflags & _CP_mode) && (p->acllen = xattr_read(-1, src,
+            "system.posix_acl_access", &p->acl)) < 0) p->acllen = -errno;
         strcpy(p->dest, TT.destname);
         TT.parents = p;
       }
@@ -1280,6 +1618,7 @@ static int cp_parents(char *src)
     if (p->made) pp = &p->next;
     else {
       *pp = p->next;
+      free(p->acl);
       free(p);
     }
   }
@@ -1299,6 +1638,7 @@ static void cp_parentattrs(void)
     TT.parents = p->next;
     mode = p->st.st_mode & 07777;
     if (!p->made && vp_askreplaceat(AT_FDCWD, p->dest)) {
+      free(p->acl);
       free(p);
       continue;
     }
@@ -1309,6 +1649,13 @@ static void cp_parentattrs(void)
     if ((TT.pflags & _CP_timestamps) && utimensat(AT_FDCWD, p->dest,
         (struct timespec[]){p->st.st_atim, p->st.st_mtim}, 0))
       perror_msg("preserving times for '%s'", p->dest);
+    // (without its ACL the mode's group bits, the ACL's mask, let the group in)
+    if (p->acllen < 0) errno = -p->acllen;
+    if (p->acllen < 0 || (p->acl && xattr_set(p->dest,
+        "system.posix_acl_access", p->acl, p->acllen, 0))) {
+      perror_msg("preserving permissions for '%s'", p->dest);
+      mode &= ~070;
+    }
     // A new one has the mode less the umask, and the set-group-ID bit its own
     // parent gave it
     if (!(TT.pflags & _CP_mode)) mode = (TT.nomode ? 0777 : mode & 01777)
@@ -1316,6 +1663,7 @@ static void cp_parentattrs(void)
     if ((p->made || (TT.pflags & _CP_mode)) && !stat(p->dest, &st)
         && chmod(p->dest, mode | (st.st_mode & S_ISGID)))
       perror_msg("preserving permissions for '%s'", p->dest);
+    free(p->acl);
     free(p);
   }
 }
@@ -1327,13 +1675,21 @@ void cp_main(void)
   int i, destdir = !stat(destname, &TT.top), staterr = errno;
   unsigned slots = 2u*toys.optc+1;
   // seendir: was that operand copied as a directory (link/ is one, link not)?
-  char **seen = 0, *seendir = 0, *bak = 0;
+  char **seen = 0, *seendir = 0;
 
-  // dialectsh: GNU's words for a missing operand
+  // dialectsh: what -n leaves alone gets no backup: refused, as GNU
+  if (*toys.which->name != 'i' && FLAG(n) && (FLAG(b) || FLAG(X23) || FLAG(S)))
+    help_exit(*toys.which->name == 'm' ? "cannot combine --backup with "
+      "--exchange, -n, or --update=none-fail" : "--backup is mutually exclusive "
+      "with -n or --update=none-fail");
+
+  // (GNU's words and order; ln has its own)
   if (!toys.optc) {
     if (tt) help_exit("missing file operand");
     help_exit("missing destination file operand after '%s'", destname);
   }
+  if (tt && FLAG(T)) error_exit("cannot combine --target-directory (-t) and "
+    "--no-target-directory (-T)");
   if (!destdir && errno==ENOENT && FLAG(D)) {
     if (tt && mkpathat(AT_FDCWD, tt, 0777, MKPATHAT_MAKE|MKPATHAT_MKLAST))
       perror_exit("-t '%s'", tt);
@@ -1361,6 +1717,11 @@ void cp_main(void)
   if (!FLAG(s) && !(FLAG(a) || FLAG(r) || FLAG(d) || FLAG(P) || FLAG(L)))
     toys.optflags |= FLAG_H;
 
+  // dialectsh: -rl follows every link, as GNU cp, unless it is told how
+  if (*toys.which->name == 'c' && FLAG(l) && FLAG(r)
+      && !(FLAG(a) || FLAG(d) || FLAG(P) || FLAG(H) || FLAG(L)))
+    toys.optflags |= FLAG_L;
+
   // (mv keeps everything, install sets its own)
   if (*toys.which->name == 'c') cp_attributes();
   if (*toys.which->name == 'c' && FLAG(X24) && TT.c.reflink
@@ -1369,9 +1730,9 @@ void cp_main(void)
     help_exit("invalid argument '%s' for '--reflink'", TT.c.reflink);
   if (*toys.which->name != 'i' && (FLAG(b) || FLAG(X23) || FLAG(S)))
     cp_backupsetup(FLAG(X23) ? TT.c.backup : 0);
-  // (an empty suffix, or one with a /, leaves the default, as GNU's)
-  if (*toys.which->name != 'i' && FLAG(S) && *TT.c.S && !strchr(TT.c.S, '/'))
-    TT.suffix = TT.c.S;
+  // (one that cannot be used leaves the default, as GNU's, not the variable's)
+  if (*toys.which->name != 'i' && FLAG(S))
+    TT.suffix = cp_suffix(TT.c.S) ? : "~";
   if (TT.pflags & _CP_mode) umask(0);
   if (!TT.callback) TT.callback = cp_node;
   if (toys.optc>1) {
@@ -1451,7 +1812,7 @@ void cp_main(void)
 
       int dir = slot && *slot && seendir[slot-seen];
 
-      if ((m || FLAG(n) || (slot && *slot))
+      if ((m || FLAG(n) || FLAG(s) || FLAG(l) || (slot && *slot))
           && fstatat(AT_FDCWD, src, &ss, follow ? 0 : AT_SYMLINK_NOFOLLOW)) {
         perror_msg("cannot stat '%s'", src);
         no++;
@@ -1466,7 +1827,8 @@ void cp_main(void)
       } else if (m && trail && !S_ISDIR(ss.st_mode)) {
         error_msg("'%s/' is not a directory", src);
         no++;
-      } else if (slot && *slot && !dir) {
+      // (numbered backups: the earlier one is moved aside, as GNU)
+      } else if (slot && *slot && !dir && TT.backup != 2) {
         // The slot already matches the basename. Different spellings of
         // its parent can still name the same directory entry.
         if (*toys.which->name == 'c' && !cp_parentstat(src, &ds, AT_SYMLINK_NOFOLLOW)
@@ -1532,18 +1894,19 @@ void cp_main(void)
         // if -n and dest exists, don't try to rename() or copy
         if (exists && FLAG(n)) send = 0;
       }
-      if (send && TT.backup) {
+      if (send) {
         struct stat bst;
 
-
-        if (!lstat(TT.destname, &bst) && !S_ISDIR(bst.st_mode)
-            && !lstat(src, &bst) && cp_backup(AT_FDCWD, TT.destname, &bak, 0)) send = 0;
-      }
-      if (send) {
-        send = rename(src, TT.destname);
+        // dialectsh: a rename that fails leaves the old entry and its older
+        // backup as they were (another file system: cp_node makes the backup)
+        if (TT.backup && !lstat(TT.destname, &bst) && cp_ownbackup(AT_FDCWD,
+            src, src, AT_FDCWD, TT.destname, TT.destname, 0)) send = 1;
+        else send = cp_replace(AT_FDCWD, src, AT_FDCWD, TT.destname, TT.destname);
         if (!send && !S_ISDIR(ss.st_mode)) TT.wrote = 1;
         // dialectsh: mv -v tells a rename too, as GNU mv (it said nothing)
         if (!send && FLAG(v)) printf("renamed '%s' -> '%s'\n", src, TT.destname);
+        // (1: told)
+        if (send > 0) send = 0;
       }
       if (trail) trail[1] = '/';
     }
@@ -1567,9 +1930,6 @@ void cp_main(void)
         } else if (*toys.which->name == 'm') cp_movedone(src, follow);
       }
     }
-    cp_unbackup(AT_FDCWD, bak, TT.destname, TT.destname, 0);
-    free(bak);
-    bak = 0;
     if (slot && !*slot) {
       struct stat st;
 
@@ -1697,7 +2057,7 @@ static int install_same(int in, struct stat *st, char *dest, mode_t mode)
 
 static int install_node(struct dirtree *try)
 {
-  char *src = try->name, *dest = TT.destname, *temp, *bak = 0;
+  char *src = try->name, *dest = TT.destname, *temp;
   struct stat st, dst;
   int in, out, bad = 1;
   long long got = -3;
@@ -1710,6 +2070,8 @@ static int install_node(struct dirtree *try)
   else if (S_ISDIR(st.st_mode)) error_msg("omitting directory '%s'", src);
   else if (!stat(dest, &dst) && same_file(&st, &dst) && install_samentry(src, dest))
     error_msg("'%s' and '%s' are the same file", src, dest);
+  else if (TT.backup && !lstat(dest, &dst)
+      && cp_ownbackup(AT_FDCWD, src, src, AT_FDCWD, dest, dest, 0));
   else if ((TT.i.flags & FLAG_C) && install_same(in, &st, dest, mode));
   else if (vp_askreplace(dest)) perror_msg("%s", dest);
   else {
@@ -1741,15 +2103,15 @@ static int install_node(struct dirtree *try)
         perror_msg("%s", dest);
         bad = 1;
       }
-      // (dialectsh: -b moves the old file aside just before the new one lands)
-      if (!bad && TT.backup && !lstat(dest, &dst) && !S_ISDIR(dst.st_mode)
-          && cp_backup(AT_FDCWD, dest, &bak, 0)) bad = 1;
-      if (!bad && rename(temp, dest)) {
-        cp_unbackup(AT_FDCWD, bak, dest, dest, 0);
-        perror_msg("%s", dest);
+      // (dialectsh: -b moves the old file aside just before the new one lands,
+      // no directory)
+      if (!bad && TT.backup && !lstat(dest, &dst) && S_ISDIR(dst.st_mode)) {
+        errno = EISDIR;
+        perror_msg("cannot create regular file '%s'", dest);
         bad = 1;
       }
-      free(bak);
+      if (!bad && (bad = cp_replace(AT_FDCWD, temp, AT_FDCWD, dest, dest)) < 0)
+        perror_msg("%s", dest);
       if (bad) unlink(temp);
       else {
         TT.wrote = 1;
@@ -1834,7 +2196,7 @@ void install_main(void)
   // dialectsh: -b, --backup and -S, as GNU install (cp's backups)
   if (FLAG(b) || FLAG(X23) || FLAG(S)) {
     cp_backupsetup(FLAG(X23) ? TT.i.backup : 0);
-    if (FLAG(S) && *TT.i.S && !strchr(TT.i.S, '/')) TT.suffix = TT.i.S;
+    if (FLAG(S)) TT.suffix = cp_suffix(TT.i.S) ? : "~";
   }
 
   // cp_main handles the operands and follows source links. Keep install's

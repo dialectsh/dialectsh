@@ -1,0 +1,154 @@
+3g2 audio/3gpp2 None .3g2 .3g2 .3gpp2
+3gp audio/3gpp None .3gp .3gp .3gpp
+3gpp audio/3gpp None .3gp .3gp .3gpp
+3gpp2 audio/3gpp2 None .3g2 .3g2 .3gpp2
+a application/octet-stream None .bin .bin .a .dll .exe .o .obj .so
+aac audio/aac None .aac .aac .adts .loas .ass
+adts audio/aac None .aac .aac .adts .loas .ass
+ai application/postscript None .ps .ps .ai .eps
+aif audio/x-aiff None .aif .aif .aifc .aiff
+aifc audio/x-aiff None .aif .aif .aifc .aiff
+aiff audio/x-aiff None .aif .aif .aifc .aiff
+ass audio/aac None .aac .aac .adts .loas .ass
+au audio/basic None .au .au .snd
+avi video/x-msvideo None .avi .avi
+avif image/avif None .avif .avif
+bat text/plain None .txt .txt .bat .c .h .ksh .pl .srt
+bcpio application/x-bcpio None .bcpio .bcpio
+bin application/octet-stream None .bin .bin .a .dll .exe .o .obj .so
+bmp image/bmp None .bmp .bmp
+c text/plain None .txt .txt .bat .c .h .ksh .pl .srt
+cdf application/x-netcdf None .cdf .cdf .nc
+cpio application/x-cpio None .cpio .cpio
+csh application/x-csh None .csh .csh
+css text/css None .css .css
+csv text/csv None .csv .csv
+dll application/octet-stream None .bin .bin .a .dll .exe .o .obj .so
+doc application/msword None .doc .doc .dot .wiz
+dot application/msword None .doc .doc .dot .wiz
+dvi application/x-dvi None .dvi .dvi
+eml message/rfc822 None .eml .eml .mht .mhtml .nws
+eps application/postscript None .ps .ps .ai .eps
+etx text/x-setext None .etx .etx
+exe application/octet-stream None .bin .bin .a .dll .exe .o .obj .so
+gif image/gif None .gif .gif
+gtar application/x-gtar None .gtar .gtar
+h text/plain None .txt .txt .bat .c .h .ksh .pl .srt
+h5 application/x-hdf5 None .h5 .h5
+hdf application/x-hdf None .hdf .hdf
+heic image/heic None .heic .heic
+heif image/heif None .heif .heif
+htm text/html None .html .html .htm
+html text/html None .html .html .htm
+ico image/vnd.microsoft.icon None .ico .ico
+ief image/ief None .ief .ief
+jpe image/jpeg None .jpg .jpg .jpe .jpeg
+jpeg image/jpeg None .jpg .jpg .jpe .jpeg
+jpg image/jpeg None .jpg .jpg .jpe .jpeg
+js text/javascript None .js .js .mjs
+json application/json None .json .json
+ksh text/plain None .txt .txt .bat .c .h .ksh .pl .srt
+latex application/x-latex None .latex .latex
+loas audio/aac None .aac .aac .adts .loas .ass
+m1v video/mpeg None .mpeg .mpeg .m1v .mpa .mpe .mpg
+m3u application/vnd.apple.mpegurl None .m3u .m3u .m3u8
+m3u8 application/vnd.apple.mpegurl None .m3u .m3u .m3u8
+man application/x-troff-man None .man .man
+markdown text/markdown None .md .md .markdown
+md text/markdown None .md .md .markdown
+me application/x-troff-me None .me .me
+mht message/rfc822 None .eml .eml .mht .mhtml .nws
+mhtml message/rfc822 None .eml .eml .mht .mhtml .nws
+mif application/x-mif None .mif .mif
+mjs text/javascript None .js .js .mjs
+mov video/quicktime None .mov .mov .qt
+movie video/x-sgi-movie None .movie .movie
+mp2 audio/mpeg None .mp3 .mp3 .mp2
+mp3 audio/mpeg None .mp3 .mp3 .mp2
+mp4 video/mp4 None .mp4 .mp4
+mpa video/mpeg None .mpeg .mpeg .m1v .mpa .mpe .mpg
+mpe video/mpeg None .mpeg .mpeg .m1v .mpa .mpe .mpg
+mpeg video/mpeg None .mpeg .mpeg .m1v .mpa .mpe .mpg
+mpg video/mpeg None .mpeg .mpeg .m1v .mpa .mpe .mpg
+ms application/x-troff-ms None .ms .ms
+n3 text/n3 None .n3 .n3
+nc application/x-netcdf None .cdf .cdf .nc
+nq application/n-quads None .nq .nq
+nt application/n-triples None .nt .nt
+nws message/rfc822 None .eml .eml .mht .mhtml .nws
+o application/octet-stream None .bin .bin .a .dll .exe .o .obj .so
+obj application/octet-stream None .bin .bin .a .dll .exe .o .obj .so
+oda application/oda None .oda .oda
+opus audio/opus None .opus .opus
+p12 application/x-pkcs12 None .p12 .p12 .pfx
+p7c application/pkcs7-mime None .p7c .p7c
+pbm image/x-portable-bitmap None .pbm .pbm
+pdf application/pdf None .pdf .pdf
+pfx application/x-pkcs12 None .p12 .p12 .pfx
+pgm image/x-portable-graymap None .pgm .pgm
+pl text/plain None .txt .txt .bat .c .h .ksh .pl .srt
+png image/png None .png .png
+pnm image/x-portable-anymap None .pnm .pnm
+pot application/vnd.ms-powerpoint None .ppt .ppt .pot .ppa .pps .pwz
+ppa application/vnd.ms-powerpoint None .ppt .ppt .pot .ppa .pps .pwz
+ppm image/x-portable-pixmap None .ppm .ppm
+pps application/vnd.ms-powerpoint None .ppt .ppt .pot .ppa .pps .pwz
+ppt application/vnd.ms-powerpoint None .ppt .ppt .pot .ppa .pps .pwz
+ps application/postscript None .ps .ps .ai .eps
+pwz application/vnd.ms-powerpoint None .ppt .ppt .pot .ppa .pps .pwz
+py text/x-python None .py .py
+pyc application/x-python-code None .pyc .pyc .pyo
+pyo application/x-python-code None .pyc .pyc .pyo
+qt video/quicktime None .mov .mov .qt
+ra audio/x-pn-realaudio None .ra .ra
+ram application/x-pn-realaudio None .ram .ram
+ras image/x-cmu-raster None .ras .ras
+rdf application/xml None .xsl .xsl .rdf .wsdl .xpdl
+rgb image/x-rgb None .rgb .rgb
+roff application/x-troff None .roff .roff .t .tr
+rst text/x-rst None .rst .rst
+rtf text/rtf None .rtf .rtf
+rtx text/richtext None .rtx .rtx
+sgm text/x-sgml None .sgm .sgm .sgml
+sgml text/x-sgml None .sgm .sgm .sgml
+sh application/x-sh None .sh .sh
+shar application/x-shar None .shar .shar
+snd audio/basic None .au .au .snd
+so application/octet-stream None .bin .bin .a .dll .exe .o .obj .so
+src application/x-wais-source None .src .src
+srt text/plain None .txt .txt .bat .c .h .ksh .pl .srt
+sv4cpio application/x-sv4cpio None .sv4cpio .sv4cpio
+sv4crc application/x-sv4crc None .sv4crc .sv4crc
+svg image/svg+xml None .svg .svg
+swf application/x-shockwave-flash None .swf .swf
+t application/x-troff None .roff .roff .t .tr
+tar application/x-tar None .tar .tar
+tcl application/x-tcl None .tcl .tcl
+tex application/x-tex None .tex .tex
+texi application/x-texinfo None .texi .texi .texinfo
+texinfo application/x-texinfo None .texi .texi .texinfo
+tif image/tiff None .tiff .tiff .tif
+tiff image/tiff None .tiff .tiff .tif
+tr application/x-troff None .roff .roff .t .tr
+trig application/trig None .trig .trig
+tsv text/tab-separated-values None .tsv .tsv
+txt text/plain None .txt .txt .bat .c .h .ksh .pl .srt
+ustar application/x-ustar None .ustar .ustar
+vcf text/x-vcard None .vcf .vcf
+vtt text/vtt None .vtt .vtt
+wasm application/wasm None .wasm .wasm
+wav audio/x-wav None .wav .wav
+webm video/webm None .webm .webm
+webmanifest application/manifest+json None .webmanifest .webmanifest
+webp image/webp None .webp .webp
+wiz application/msword None .doc .doc .dot .wiz
+wsdl application/xml None .xsl .xsl .rdf .wsdl .xpdl
+xbm image/x-xbitmap None .xbm .xbm
+xlb application/vnd.ms-excel None .xls .xls .xlb
+xls application/vnd.ms-excel None .xls .xls .xlb
+xml text/xml None .xml .xml
+xpdl application/xml None .xsl .xsl .rdf .wsdl .xpdl
+xpm image/x-xpixmap None .xpm .xpm
+xsl application/xml None .xsl .xsl .rdf .wsdl .xpdl
+xwd image/x-xwindowdump None .xwd .xwd
+zip application/zip None .zip .zip

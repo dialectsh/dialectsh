@@ -179,7 +179,9 @@ local function declare(S, a, kind)
   for c in pairs(off) do
     on[c] = nil
   end
-  if on.n and (on.a or on.A) then
+  -- (-na: an array, though a value must be a reference's all the same)
+  local refarr = on.n and (on.a or on.A)
+  if refarr then
     on.n = nil
   end
   local args = table.move(a, i, #a, 1, {})
@@ -451,7 +453,7 @@ local function declare(S, a, kind)
         n = nil
       end
     end
-    if on.n and ix and ix ~= "" then
+    if n and on.n and ix and ix ~= "" then
       say(S, name .. ": " .. n .. "[" .. ix .. "]: reference variable cannot be an array")
       st = 1
       goto nextarg
@@ -467,10 +469,12 @@ local function declare(S, a, kind)
       goto nextarg
     end
     if value then
-      -- only the marker X.darr made (a NUL cannot come from a word)
+      -- only the marker X.darr made (a NUL cannot come from a word; in zsh it can, so the name must agree there)
       local id = match(value, "^%zarr(%d+)$")
-      if id and S.darr and S.darr[tonumber(id)] then
-        arr = S.darr[tonumber(id)]
+      local made = id and S.darr and S.darr[tonumber(id)]
+      -- (made.n with its slice: typeset a[2,3]=(x y))
+      if made and (not S.zsh or match(made.n, "^[^%[]*") == n) then
+        arr = made
         value = nil
       end
       -- (assigned already, as the words were expanded: its status kept)
@@ -484,6 +488,15 @@ local function declare(S, a, kind)
     if not n then
       say(S, name .. ": `" .. arg .. "': not a valid identifier")
       st = pf(S, 1)
+    elseif (on.n or refarr) and value and value ~= "" and not X.refname(value) then
+      -- (a reference's name must be a variable's: told before anything is made or changed)
+      say(S, name .. ": `" .. value .. "': " .. (append and "not a valid identifier" or "invalid variable name for name reference"))
+      st = 1
+    elseif value and not append and not ix and not on.n and not off.n and not S.zsh and kind == "local" and curframe(S)[n] ~= nil
+      and S.vars[n] and S.vars[n].n and (S.vars[n].v or "") == "" and value ~= n and not X.refname(value) then
+      -- (the same for a local reference that has none yet: local -n r; local r=name)
+      say(S, name .. ": `" .. value .. "': invalid variable name for name reference")
+      st = 1
     elseif (kind == "local" or curframe(S) and not on.g) and X.IGNASG[n] and not S.vars[n] and not (S.undyn and S.undyn[n]) then
       say(S, name .. ": " .. n .. ": variable may not be assigned value")
       st = 1
@@ -695,14 +708,14 @@ local function declare(S, a, kind)
         st = 1
         goto nextarg
       end
-      if on.n and (r.a or r.A) then
+      if on.n and (r.a or r.A) or refarr and value and newlocal then
         say(S, name .. ": " .. n .. ": reference variable cannot be an array")
         st = 1
         goto nextarg
       end
       -- (a reference's name must be a variable's: the value it has, or the one given)
-      if on.n and not r.n and ((value and not X.refname(value)) or (not value and not arr and r.v ~= nil and not X.refname(r.v))) then
-        say(S, name .. ": `" .. (value or r.v) .. "': invalid variable name for name reference")
+      if on.n and not r.n and not value and not arr and r.v ~= nil and not X.refname(r.v) then
+        say(S, name .. ": `" .. r.v .. "': invalid variable name for name reference")
         st = 1
         if made then
           S.vars[n] = nil
@@ -815,21 +828,23 @@ local function declare(S, a, kind)
           goto nextarg
         end
         -- (a function's local naming itself, local -n x=$1 with x: the variable it hides, told, bash; see X.upref)
-        local up = value == n and X.upref(S, n)
+        -- (an element of itself too, r[1])
+        local itself = value == n or sub(value, 1, #n + 1) == n .. "["
+        local up = itself and X.upref(S, n)
         if up then
           say(S, name .. ": warning: " .. n .. ": circular name reference")
-        elseif value == n then
+        elseif itself then
           say(S, name .. ": " .. n .. ": nameref variable self references not allowed")
           st = 1
-          if r.decl and r.v == nil and not r.a and not r.A then
+          if r.decl and r.v == nil and not r.a and not r.A and not r.n then
             S.vars[n] = nil
           end
           goto nextarg
         end
         if not X.refname(value) then
-          say(S, name .. ": `" .. value .. "': invalid variable name for name reference")
+          say(S, name .. ": `" .. value .. "': " .. (value == "" and "not a valid identifier" or "invalid variable name for name reference"))
           st = 1
-          if r.decl and r.v == nil and not r.a and not r.A then
+          if r.decl and r.v == nil and not r.a and not r.A and not r.n and not newlocal then
             S.vars[n] = nil
           end
           goto nextarg
@@ -1042,6 +1057,7 @@ BB.export = function(S, a)
       if v then
         local id = match(v, "^%zarr(%d+)$")
         local dd = id and S.darr and S.darr[tonumber(id)]
+        if dd and S.zsh and dd.n ~= n then id, dd = nil, nil end
         -- a readonly variable is told and marked; the other operands go on (a list made as the words were expanded: done)
         local ok, e = true, nil
         if dd and dd.done then
@@ -1175,7 +1191,7 @@ BB.readonly = function(S, a)
     for j = i, #a do
       local nm = match(a[j], "^([^=]*)")
       if find(nm, "[", 1, true) and match(nm, "^[%a_][%w_]*%[") then
-        say(S, "readonly: `" .. nm .. "': not a valid identifier")
+        say(S, "readonly: `" .. (match(a[j], "^([%a_][%w_]*%[.-%])=") or a[j]) .. "': not a valid identifier")
         bad = 1
       else
         keep[#keep + 1] = a[j]

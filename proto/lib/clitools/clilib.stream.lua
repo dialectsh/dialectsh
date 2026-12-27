@@ -8,8 +8,7 @@
 --   for rec, terminated in f:records(sep) do ... end     sep: one byte, "\n" by default, "\0" allowed; without it
 --   f:all()  f:close()
 -- A read error is raised as a table { read = true, name =, msg =, errno = } (clilib.cli prints it); it is never an end
--- of file. max (records): a longer record is an error, not an endless buffer. cut (records): as glibc's getdelim, a
--- record a read error cut short is returned first (unterminated) and the error is raised at the next call.
+-- of file. max (records): a longer record is an error, not an endless buffer.
 -- close() of a stream on a Lua file the tool does not own (stdin): what records() read ahead and did not return is given
 -- back to a seekable file (the offset goes back), as glibc's fclose(stdin) does, so that the next command of a
 -- "{ tool; next; } <file" reads on from the last record the tool used.
@@ -49,12 +48,11 @@ function F:all()
   for c in self:chunks() do t[#t + 1] = c end
   return table.concat(t)
 end
-function F:records(sep, max, cut)
+function F:records(sep, max)
   sep = sep or "\n"
   if #sep ~= 1 then error("separator must be one byte", 2) end
-  local buf, pos, parts, plen, eof, late = "", 1, nil, 0, false, nil
+  local buf, pos, parts, plen, eof = "", 1, nil, 0, false
   return function()
-    if late then local e = late; late = nil; error(e, 0) end
     while true do
       local e = buf:find(sep, pos, true)
       if e then
@@ -65,16 +63,7 @@ function F:records(sep, max, cut)
       end
       if pos <= #buf then parts = parts or {}; parts[#parts + 1] = buf:sub(pos); plen = plen + #buf - pos + 1 end
       if max and plen > max then error(self.name .. ": record longer than " .. max .. " bytes", 0) end
-      if cut and parts and not eof then
-        local ok, r = pcall(self.read, self)
-        if not ok then
-          if type(r) ~= "table" or not r.read then error(r, 0) end
-          late, eof = r, true
-          local s = table.concat(parts); parts = nil; plen = 0; buf, pos = "", 1; self.ahead = 0
-          return s, false
-        end
-        buf, pos = r, 1
-      else buf, pos = (not eof) and self:read() or nil, 1 end
+      buf, pos = (not eof) and self:read() or nil, 1
       if not buf then
         eof = true; buf = ""; self.ahead = 0
         if parts then local r = table.concat(parts); parts = nil; return r, false end

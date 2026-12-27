@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: MIT
 -- rt/strands.lua: strands (R.strand, R.worker, __strand), the top level of a run, signal delivery (__onsignal,
--- R.checksig, the CHLD trap), waiting and reaping, subshells, pipelines, processes, R.parallel, background jobs
+-- R.checksig, the CHLD trap), waiting and reaping, subshells, pipelines, processes, background jobs
 -- and command and process substitutions. lib/runtime.lua loads it at start, where this code was, so every state
 -- has these R functions.
 local vp, R = vp, R
@@ -38,8 +38,8 @@ local function statecopy(S)
   S.traps = tr
   local j = S.jobs
   S.jobs = {}
-  local tq = S.trapq
-  S.trapq = nil
+  local tq, td = S.trapq, S.trapdefer
+  S.trapq, S.trapdefer = nil, nil
   local pj, nj, pc, pp, jc, jp = S.pjobs, S.nojobs, S.pjcur, S.pjprev, S.jcur, S.jprev
   S.nojobs = nil
   S.jcur = nil
@@ -87,7 +87,7 @@ local function statecopy(S)
     S.traps = keep
     S.ptraps = pt
     S.jobs = j
-    S.trapq = tq
+    S.trapq, S.trapdefer = tq, td
     S.pjobs = pj
     S.pjcur = pc
     S.pjprev = pp
@@ -133,8 +133,8 @@ end
 -- after can fail the launch (spec/16 S6): a later failure (variables of the command's own, X=$big cmd, that there is
 -- no room for) is the stage's outcome, at wait
 -- pg: a job of monitor mode, in its own process group; fds: list of {from,to}; code must be upvalue-free; hold: it
--- waits for vp.go(id)
-function R.strand(S, fn, fds, bg, args, hold, pg, reserve)
+-- waits for vp.go(id); box: box.id is the new strand's, also when a signal that waited for the launch is then raised
+function R.strand(S, fn, fds, bg, args, hold, pg, reserve, box)
   local code
   if type(fn) == "function" then
     code = string.dump(fn)
@@ -173,6 +173,7 @@ function R.strand(S, fn, fds, bg, args, hold, pg, reserve)
   S.rdu = rdu
   restore()
   S.bgnull = bn
+  if box then box.id = okc and id or false end -- (not in S: a trap on EXIT that runs now launches strands of its own)
   vp.mask(m)
   if not okc then error(id, 0) end
   -- R.softstrand (the dsh library's commands): no strand is the command's failure, raised to the script (catchable)
@@ -182,11 +183,32 @@ function R.strand(S, fn, fds, bg, args, hold, pg, reserve)
   end
   return id
 end
+-- a signal that came before the shell began to end (a trap waiting for a command that then failed for good, or under
+-- set -e): its trap runs before the EXIT trap, as in bash. The EXIT trap runs after an exit in it too. (bash leaves it
+-- out where an expansion ended the shell, ${x?} or set -u, but not under set -e; a clean-up too many does less harm than
+-- one too few)
+local function trapsfirst(S)
+  local ok, e = pcall(R.checksig, S)
+  if ok then return end
+  -- (sh: `return` in the trap of a shell that ends is its exit)
+  if type(e) == "table" and (e.k == "exit" or e.k == "ret") then
+    S.st = e.n
+  elseif type(e) == "table" and e.k == "err" then
+    R.report(S, e)
+    S.st = R.errstatus(e)
+  else
+    error(e, 0)
+  end
+end
 -- (make -f -: its temporary copy of standard input goes however the run ends, a makefile that fails to load too)
 function R.runexit(S)
   local mk = S.make
   if mk and mk.owner and mk.tempstdin and mk.owner == R.need("make_cli").me() then
     R.need("make_cli").removeStdin(S, mk)
+  end
+  if S.traps[0] and S.traps[0] ~= "" and not S.intrap then
+    if S.sub then vp.ending(false) end
+    trapsfirst(S)
   end
   local t = S.traps[0]
   if t and t ~= "" and not S.intrap then
@@ -259,7 +281,11 @@ local function inheritedparser(S)
   local ps = S.opts.xtrace and S.vars.PS4
   if ps and type(ps.v) == "string" and ps.v:find("[$`]") then R.trapparser(S) end
 end
-local function toplevel(S, fn)
+-- whether e is a signal that came between a strand's main part and its trap on EXIT, which has not run yet
+local function trapleft(S, e)
+  return S.sub and type(e) == "table" and e.k == "sig" and e.n ~= 9 and S.traps[0] and S.traps[0] ~= "" and not S.intrap
+end
+local function mainpart(S, fn)
   local ok, e = pcall(fn, S)
   if not ok then
     if type(e) == "table" then
@@ -297,12 +323,28 @@ local function toplevel(S, fn)
     end
     return r
   end
-  if type(r) == "table" and r.k == "sig" then
+  if type(r) == "table" and r.k == "sig" and not trapleft(S, r) then
     S.diedof = r.n
     vp.died(r.n)
     return 128 + r.n
   end
   error(r, 0)
+end
+local function toplevel(S, fn)
+  local ok, r = pcall(mainpart, S, fn)
+  while not ok and trapleft(S, r) do
+    local e = r
+    ok, r = pcall(mainpart, S, function() error(e, 0) end)
+  end
+  if not ok then error(r, 0) end
+  return r
+end
+-- the descriptors a strand starts with: from in the place to. One that cannot be put there ends the strand as it begins
+-- (what this returns, for its main part): it would read or write something else, or wait for it for ever
+local function place(S, from, to, bad, st)
+  local ok, why = vp.dup2(from, to)
+  if ok or bad then return bad end
+  return function() R.die(S, "descriptor " .. to .. " cannot be set: " .. tostring(why), st or 126) end
 end
 -- a new strand: __strand(code,S,args) sets it up and returns the function that runs it. The set-up (its state, the
 -- libraries its code needs, the code itself) runs before its launcher goes on (core/vp.c strand_main): a failure there
@@ -317,27 +359,34 @@ function __strand(code, S, args)
     end
     S.pid = select(4, vp.self())
     R.cur = S
-    S.startign = {}
-    for _, n in ipairs(vp.ignored()) do
-      S.startign[n] = true
-      S.traps[n] = ""
+    if P.cmd then
+      -- a command line runs in a shell that starts as sh -c does: IFS, OPTIND and PPID are not taken from the
+      -- environment, PWD only when it names the directory, and PATH has its default when there is none
+      R.shstart(S, (select(5, vp.self())))
+    else
+      S.startign = {}
+      for _, n in ipairs(vp.ignored()) do S.startign[n] = true end
     end
+    for n in pairs(S.startign) do S.traps[n] = "" end
+    vp.plain(true)
     return function()
+      local bad
       if P.in_ then
-        vp.dup2(P.in_, 0)
+        bad = place(S, P.in_, 0)
         vp.close(P.in_)
       end
       if P.out then
-        vp.dup2(P.out, 1)
+        bad = place(S, P.out, 1, bad)
         vp.close(P.out)
       end
+      if not P.argv and P.rep then
+        bad = place(S, P.fd, P.rep, bad)
+        vp.close(P.fd)
+      end
+      if bad then return toplevel(S, bad) end
       if P.argv then
         S.bashpath = hasbashpath(P.env)
         return toplevel(S, function(S) S.st = R.exec(S, P.argv, nil, S.bashpath and "util" or true) end)
-      end
-      if P.rep then
-        vp.dup2(P.fd, P.rep)
-        vp.close(P.fd)
       end
       return toplevel(S, function(S)
         -- (a utility's own sh -c, awk's system(): the utility's environment decides here too)
@@ -405,9 +454,12 @@ function __strand(code, S, args)
   R.inproc("")
   -- bash's runtime, loaded before the job's code runs
   if S.bash then local _ = R.bx.say end
+  -- (a shell's: until it sets a trap it owes nothing at its end)
+  vp.plain(S.bash or S.zsh or S.dialect == "sh")
   return function()
+    local bad
     if fds then
-      for i = 1, #fds do vp.dup2(fds[i][1], fds[i][2]) end
+      for i = 1, #fds do bad = place(S, fds[i][1], fds[i][2], bad) end
       for i = 1, #fds do
         if fds[i][1] > 2 and fds[i][3] ~= "keep" then vp.close(fds[i][1]) end
       end
@@ -415,7 +467,7 @@ function __strand(code, S, args)
     -- a job's process: its code runs now (the shell's exit no longer waits)
     vp.started()
     local res
-    local st = toplevel(S, function(S) res = f(S, args) end)
+    local st = toplevel(S, bad or function(S) res = f(S, args) end)
     return st, res
   end
 end
@@ -437,8 +489,9 @@ function R.chld(S, j)
   S.trapq = S.trapq or {}
   S.trapq[#S.trapq + 1] = 17
 end
+-- (one that ends while a utility of ours runs is noticed when that is done: R.chld counts nothing before)
 function R.chldjob(S, j)
-  if j.st and not j.chld then
+  if j.st and not j.chld and not S.inutil then
     j.chld = true
     R.chld(S, j)
   end
@@ -465,6 +518,11 @@ function R.bgtake(S)
     end
   end
 end
+-- a CHLD trap is set: it is not for the jobs that ended before (the trap builtin, jobs.lua)
+function R.chldold(S)
+  R.bgtake(S)
+  for _, j in ipairs(S.jobs) do j.chld = j.chld or j.st ~= nil end
+end
 -- (wait for it by name still reports it)
 R.chldpoll = function(S)
   if S.bash and S.traps[17] and not S.inutil then chldpoll(S) end
@@ -484,8 +542,7 @@ function __onsignal(n)
     chldpoll(S)
     return
   end
-  -- an input mode between lines (lib/edit/session.lua S.idle): a terminal INT that comes late (the command it was for
-  -- is over: sigwake was slow under load, or a foreground strand held it) belongs to no line; it never ends the shell
+  -- an interactive shell between two lines (rt/idle.lua)
   if n == 2 and S and S.idle and S.traps[2] == nil then return end
   -- a command of the sh library (dsh): while it runs in the foreground, Ctrl-C is the command's. In-process stages are
   -- told, an external one has it from the terminal
@@ -507,7 +564,7 @@ function __onsignal(n)
   -- (spec/10)
   if n == 2 and S and S.lshfg and (S.inter or select(2, vp.inttime())) then
     S.lshint = true
-    for _, id in ipairs(S.lshfg) do vp.kill(id, 2) end
+    for _, id in ipairs(S.lshfg) do vp.passon(id, 2) end
     return
   elseif n == 2 and S and S.lsh and S.lsh.pid then
     if vp.inttime() < S.lsh.at then vp.kill(S.lsh.pid, 2) end
@@ -526,19 +583,31 @@ function __onsignal(n)
   -- (held while a command runs: waitfor1)
   -- (an interactive bash ignores them, any main bash SIGQUIT; its children do not)
   if t == nil and (n == 15 or n == 3) and S and S.bash and not S.sub and (S.inter and S.isig or n == 3 and S.qign) then
+    -- (a utility in the shell's own strand has it as a program would: R.inown)
+    local u = R.inplace
+    if u and select(2, vp.inttime(n)) then
+      u.sig = n
+      throw("sig", n)
+    end
     return
   end
   -- (a signal already waiting for its trap is not waiting twice: the system keeps one of each pending, bash)
   if t == nil then
-    if S and S.bash and n ~= 9 and S.traps[0] and S.traps[0] ~= "" and not S.intrap then
-      R.exitundo(S)
-      R.runexit(S)
+    if S and n ~= 9 and S.traps[0] and S.traps[0] ~= "" and not S.intrap then
+      if S.sub then vp.ending(true) end
+      if S.bash then
+        R.exitundo(S)
+        R.waiting(S)
+        R.runexit(S)
+      end
     end
     -- (from here on what is still running is told of the hangup and left: R.reap)
     if n == 1 then R.hungup = true end
     -- No further signal cuts short: a make's clean-up of its unfinished files, from here to its end; after a hangup
     -- a stage of dialectsh script, which ends its command now (M.stage in lib/rt/sh.lua: the script's own HUP comes too)
     if S and (S.cleansup or n == 1 and S.lsh) then vp.mask(1) end
+    -- (a pcall of a utility may take the error for one of its own: rt/apart.lua)
+    if R.apart then R.apart.sig = n end
     throw("sig", n)
   elseif t ~= "" then
     S.trapq = S.trapq or {}
@@ -572,7 +641,10 @@ local function runone(S, sig, t, q)
   local busy = S.trapbusy or {}
   S.trapbusy = busy
   busy[sig] = true
+  -- (the signal it is for is not that of its own commands)
+  local before = vp.witness(0)
   local ok, e = pcall(R.eval, S, t)
+  vp.witness(before)
   busy[sig] = nil
   if S.bash and sig == 17 then S.pipestatus, S.nost = ps, nost end
   S.chldq = cq
@@ -599,8 +671,8 @@ function R.runtraps(S)
     end
   end
 end
--- (trapdefer: a signal taken while a command's words are expanded, by a substitution, waits for the command: its trap
--- runs after it, bash)
+-- (trapdefer: a signal taken while a command's words are expanded, by a substitution, or while the command runs (rt/exec.lua
+-- whole) waits for the end of the command: its trap runs after it, bash)
 local function checksig(S)
   local n = vp.pending()
   while n ~= 0 do
@@ -704,7 +776,7 @@ function waitfor1(S, id, rep)
   if hold then
     S.wcehold = true
     vp.trapmask(2, true, false)
-    vp.realtrap(2, "h")
+    vp.realtrap(2, "g")
   end
   local function done()
     if hold then
@@ -760,20 +832,20 @@ function waitfor1(S, id, rep)
   end
 end
 
--- what ends a strand that is not wanted any more
-local function endsig(S) return R.hungup and 1 or S.traps[15] == "" and 9 or 15 end
 -- end children for good: signal, grace, KILL; always takes every status. Signals to us wait meanwhile
 -- Without sig it is TERM, but HUP after a hangup, and then they are never killed: one that ignores it was meant to
 -- outlive the terminal (nohup), as under a shell (endkids, core/vp.c). A kill the script asks for says 15
 function R.reap(ids, sig, grace)
   if #ids == 0 then return {} end
   local hungup = R.hungup and not sig
+  local pass = sig and vp.kill or vp.passon
   if hungup then sig = 1 end
   local m = vp.mask(1)
   -- -> {[id]={status,info,signal}}: what each stage ended with
   local got = {}
   local ok, e = pcall(function()
-    for _, id in ipairs(ids) do vp.kill(id, sig or 15) end
+    -- (the last stage first: one that reads would find the end of what a stage before it wrote, and go on)
+    for i = #ids, 1, -1 do pass(ids[i], sig or 15) end
     local left, stop, hard, step = {table.unpack(ids)}, vp.now() + (grace or 2), false, 0.0005
     while #left > 0 do
       for i = #left, 1, -1 do
@@ -796,21 +868,29 @@ function R.reap(ids, sig, grace)
   if not ok then error(e, 0) end
   return got
 end
-function R.subshell(S, fn)
+-- what waits for strands: with a witness while a trap is set (rt/apart.lua)
+function R.watched(f)
+  return function(S, ...)
+    if next(S.traps) then return R.need("apart").watch(S, f, S, ...) end
+    return f(S, ...)
+  end
+end
+R.subshell = R.watched(function(S, fn)
   local id = R.strand(S, fn)
   return R.status(S, R.waitfor(S, id))
-end
+end)
 -- inlast (bash lastpipe): the last stage runs in this shell, reading the pipe; inlast() is called to run it
-function R.pipeline(S, stages, neg, inlast, defer)
+R.pipeline = R.watched(function(S, stages, neg, inlast, defer)
   local pf = S.opts.pipefail
   local last = S.tail
   S.tail = nil
   if last and (not S.sub or next(S.traps) or S.inlast) or inlast then last = nil end
   local n = #stages
-  local ids, prev = {}, nil
+  local ids, prev, box = {}, nil, {id = false}
   for i = 1, inlast and n - 1 or n do
     local r, w
     local ok, id = true
+    box.id = false
     if i < n then
       r, w = vp.pipe()
       if not r then
@@ -821,7 +901,7 @@ function R.pipeline(S, stages, neg, inlast, defer)
     -- (bash: a stage that is a simple command is still in the loop around it: break or continue ends the stage)
     if ok then
       S.keeploops = S.simplest and S.simplest[i] or nil
-      ok, id = pcall(R.stage, S, stages[i], prev, w)
+      ok, id = pcall(R.stage, S, stages[i], prev, w, nil, nil, box)
       S.keeploops = nil
     end
     if prev then vp.close(prev) end
@@ -829,6 +909,7 @@ function R.pipeline(S, stages, neg, inlast, defer)
     prev = r
     if not ok then
       if r then vp.close(r) end
+      ids[i] = box.id or nil
       R.reap(ids)
       if type(id) == "string" then R.die(S, id, 2) end
       error(id, 0)
@@ -840,16 +921,13 @@ function R.pipeline(S, stages, neg, inlast, defer)
   local lst
   if inlast then
     local s0 = save(S, 0)
+    local kept, drop = R.rdkeep(S, {s0})
     local pst = S.bgstage and vp.stat("/dev/fd/" .. prev) or nil
-    vp.dup2(prev, 0)
+    local bad = place(S, prev, 0)
     vp.close(prev)
-    local ok, e = pcall(inlast, stages[n])
-    if s0 then
-      vp.dup2(s0, 0)
-      vp.close(s0)
-    elseif s0 == false then
-      vp.close(0)
-    end
+    local ok, e = pcall(bad or inlast, stages[n])
+    drop()
+    POL.undoall({{0, s0 and kept[1][2]}})
     -- a background pipeline's job only waits from here: user descriptors still on the pipe (exec 3<&0) would keep the
     -- producers writing
     if pst then
@@ -859,7 +937,7 @@ function R.pipeline(S, stages, neg, inlast, defer)
       end
     end
     if not ok then
-      for i = 1, n - 1 do pcall(R.waitfor, S, ids[i]) end
+      R.unstage(S, ids, e)
       error(e, 0)
     end
     lst = S.st
@@ -888,7 +966,7 @@ function R.pipeline(S, stages, neg, inlast, defer)
   if defer then return st end
   if S.dialect == "sh" then S.psfresh = true end
   return R.status(S, st)
-end
+end)
 -- puts each descriptor `from` in the place `to` (list: {from, to}, ...) while a strand is launched. Returns what puts
 -- back what was there; when one cannot be saved (raised), those before it are back already
 local function installfds(S, list)
@@ -897,7 +975,8 @@ local function installfds(S, list)
     for k = #done, 1, -1 do
       local to, old = done[k].to, done[k].old
       if old then
-        vp.dup2(old, to)
+        -- (one that cannot come back is closed: left on a strand's pipe, the shell would wait for its own end of it)
+        if not vp.dup2(old, to) then vp.close(to) end
         vp.close(old)
       else
         vp.close(to)
@@ -911,7 +990,11 @@ local function installfds(S, list)
       error(old, 0)
     end
     done[#done + 1] = {to = f[2], old = old}
-    vp.dup2(f[1], f[2])
+    local bad = place(S, f[1], f[2], nil, 2) -- (a launch refused, as "cannot create strand")
+    if bad then
+      back()
+      bad()
+    end
   end
   return back
 end
@@ -942,7 +1025,7 @@ function R.coprocpipes()
   return table.unpack(fds)
 end
 -- a stage: the new strand inherits fds 0/1 as they are when it is launched
-function R.stage(S, fn, i, o, bg, own)
+local function stage(S, fn, i, o, bg, own, box)
   -- bg: not waited for (a process substitution: a process, as a job is); own: it closes its copies of i and o, keeping
   -- 0 and 1
   local list = {}
@@ -952,9 +1035,17 @@ function R.stage(S, fn, i, o, bg, own)
   -- Bash (including bash --posix) lets a job in a pipeline stage keep the pipe as standard input.
   local pin = S.pipein
   if i and S.bash then S.pipein = true end
-  local ok, id = pcall(R.strand, S, fn, own and i and o and {{i, 0}, {o, 1}} or nil, bg)
+  local ok, id = pcall(R.strand, S, fn, own and i and o and {{i, 0}, {o, 1}} or nil, bg, nil, nil, nil, nil, box)
   S.pipein = pin
   back()
+  if not ok then error(id, 0) end
+  return id
+end
+-- (signals wait until 0 and 1 are the shell's own again: a Ctrl-C would leave a prompt with a closed pipe as its output)
+function R.stage(...)
+  local m = vp.mask(1)
+  local ok, id = pcall(stage, ...)
+  vp.mask(m)
   if not ok then error(id, 0) end
   return id
 end
@@ -1072,12 +1163,13 @@ function R.proc(S, sp)
         m[#ps] = "w"
       end
       if #ps > 0 then
-        local r
+        local r, why, no
         if wait then
           r = wait{fds = ps}
           if r and not next(r) then r = nil end
         else
-          r = vp.poll(ps, -1)
+          r, why, no = vp.poll(ps, -1)
+          if not r and no ~= 4 then R.die(S, "poll: " .. tostring(why), 2) end
         end
         if not r then
           checksig(S)
@@ -1131,7 +1223,7 @@ function R.proc(S, sp)
     end
     errdone()
     if P.id then
-      if not natural then vp.kill(P.id, endsig(S)) end
+      if not natural then vp.kill(P.id, R.endsig(S)) end
       -- the end of the process through the caller's wait first: R.waitfor then returns at once
       if wait then
         while true do
@@ -1147,50 +1239,6 @@ function R.proc(S, sp)
     return P.status, P.result
   end
   return P
-end
--- run body (upvalue-free code) over chunks in parallel strands; results in order. The first failure seen cancels the
--- rest;
--- its message is kept. Which of several failures is seen first is not defined.
-local PAR = [[local S,a=... local f,e=load(a.code,"=parallel","t",R.genv) if not f then return {err=e} end local ok,r=pcall(f,S,a.args) if ok then return {ok=r} end
-  if type(r)=="table" and (r.k=="sig" or r.k=="exit") then error(r,0) end return {err=type(r)=="table" and tostring(r.msg or r.m or r.k) or tostring(r)}]]
-function R.parallel(S, code, argslist)
-  local ids, pos, o, err = {}, {}, {}, nil
-  local function stop()
-    for i = 1, #ids do vp.kill(ids[i], endsig(S)) end
-  end
-  local ok, e = pcall(function()
-    for i = 1, #argslist do
-      ids[i] = R.strand(S, R.worker(PAR), nil, false, {code = code, args = argslist[i]})
-      pos[i] = i
-    end
-    while #ids > 0 do
-      local k = vp.waitany(ids)
-      if not k then
-        checksig(S)
-      else
-        local id, at = table.remove(ids, k), table.remove(pos, k)
-        local st, r = R.waitfor(S, id)
-        local f
-        if type(r) == "table" then f = r.__xerr or r.err or (type(r.ok) == "table" and r.ok.err) end
-        if not f and st ~= 0 then f = "worker exited with status " .. st end
-        if not f and type(r) ~= "table" then f = "the worker's result is lost" end
-        if f then
-          if not err then
-            err = f
-            stop()
-          end
-        else
-          o[at] = r.ok
-        end
-      end
-    end
-  end)
-  if not ok then
-    stop()
-    for i = 1, #ids do R.waitfor(S, ids[i]) end
-    error(e, 0)
-  end
-  return o, err
 end
 -- a trap is set (not only ignored): the shell stays around its last command to run it (an ignored signal stays ignored
 -- across exec)
@@ -1289,49 +1337,49 @@ function R.bg(S, fn, text, ew, keep0, late)
   S.st = 0
   return 0
 end
--- around a job's launch without job control: SIGINT and SIGQUIT ignored, as an asynchronous list starts (POSIX 2.11);
--- S.bgign: the shell's own doing, which a trap in the job undoes. The function it returns puts them back
-function R.bgignore(S)
-  if S.opts.monitor then return function() end end
-  local obg = S.bgign
+-- a job's launch, launch(): without job control it starts with SIGINT and SIGQUIT ignored, as an asynchronous list does
+-- (POSIX 2.11); S.bgign: the shell's own doing, which a trap in the job undoes. The shell itself does not ignore them:
+-- one that comes meanwhile is taken after the launch (a Ctrl-C into a loop that starts jobs was lost)
+function R.bglaunch(S, launch)
+  local obg, add = S.bgign, {}
   for n = 2, 3 do
-    if S.traps[n] ~= "" then
-      vp.trapmask(n, true, true)
+    if not S.opts.monitor and S.traps[n] ~= "" then
+      add[#add + 1] = n
       if not R.startign(S, n) then
         S.bgign = S.bgign == obg and setmetatable({}, {__index = obg}) or S.bgign
         S.bgign[n] = true
       end
     end
   end
-  return function()
+  return R.held(function()
+    vp.kidsignore(table.unpack(add))
+    local ok, e = pcall(launch)
+    vp.kidsignore()
     S.bgign = obg
-    for n = 2, 3 do
-      local t = S.traps[n]
-      if t == nil then
-        vp.trapmask(n, false, false)
-      elseif t ~= "" then
-        vp.trapmask(n, true, false)
-      end
-    end
-  end
+    if not ok then error(e, 0) end
+    return e
+  end)
 end
 -- sh's asynchronous list
 function R.shbg(S, fn, text)
-  local undo = R.bgignore(S)
-  local ok, e = pcall(R.bg, S, fn, text)
-  undo()
-  if not ok then error(e, 0) end
-  return e
+  return R.bglaunch(S, function() return R.bg(S, fn, text) end)
 end
+-- all that r gives until its end; nil, message: it cannot be read
 local function drain(S, r)
   local t = {}
   while true do
-    local d = vp.read(r, 65536)
+    local d, e, no = vp.read(r, 65536)
     if d == "" then return concat(t) end
-    if d then t[#t + 1] = d else checksig(S) end
+    if d then
+      t[#t + 1] = d
+    elseif no == 4 then -- EINTR: a signal waits; its trap runs after the command
+      checksig(S)
+    else
+      return nil, "command substitution: its output cannot be read: " .. tostring(e)
+    end
   end
 end
-function R.csub(S, fn)
+R.csub = R.watched(function(S, fn)
   -- (bash: a command substitution is still in the loop around it: break or continue ends it)
   local r, w = vp.pipe()
   if not r then R.die(S, "pipe: " .. tostring(w), 2) end
@@ -1358,7 +1406,7 @@ function R.csub(S, fn)
   end
   local td = S.trapdefer
   S.trapdefer = true
-  local okr, o = pcall(drain, S, r)
+  local okr, o, lost = pcall(drain, S, r)
   vp.close(r)
   if not okr then -- (Ctrl-C at the prompt: the shell goes on, and the error may come from any instruction of drain)
     S.trapdefer = td
@@ -1367,6 +1415,7 @@ function R.csub(S, fn)
   local okw, cst = pcall(R.waitfor, S, id)
   S.trapdefer = td
   if not okw then error(cst, 0) end
+  if lost then R.die(S, lost, 2) end -- never a part of the output for the whole
   S.csubst = cst
   if not (S.inasg and S.opts.posix) then S.st = cst end
   -- (bash, not interactive: a substitution SIGINT killed is as if the shell had it, its trap runs or it dies of it)
@@ -1377,14 +1426,14 @@ function R.csub(S, fn)
     o = o:gsub("%z", "")
   end
   return (o:gsub("\n+$", ""))
-end
+end)
 -- process substitution building block: returns a /dev/fd path that applets and externals both understand
 -- the highest free descriptor at or below 63 (where bash puts process substitutions and coprocs)
 -- Under an open-files limit at or below 64 (bash's own, which for us is the one ulimit set for this strand's commands,
 -- or the process's) bash cannot go there and keeps the lowest free one, as do we
 function R.hifd()
   local so = vp.rlimit(7)
-  if so < 0 or so > 64 then
+  if so < 0 or so > 63 then
     for t = 63, 10, -1 do
       if not vp.dup2(t, t) then return t end
     end

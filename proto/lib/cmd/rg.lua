@@ -189,11 +189,14 @@ local function setmatch(set,rel,isdir)
     if e.re and (not e.dir or isdir) and e.re:find(rel) then best=e break end end
   if best then return best.neg and "white" or "ignore" end end
 
+-- the whole of a descriptor | nil, error
+local function readfd(fd)
+  local t,n={},0 while true do local d,e=vp.read(fd,1<<20) if not d then return nil,e end if d=="" then break end n=n+1 t[n]=d end
+  return n==1 and t[1] or table.concat(t) end
 local function readall(path)
   local fd,err=vp.open(path,"r") if not fd then return nil,err end
-  local t,n={},0 while true do local d,e=vp.read(fd,1<<20) if not d then vp.close(fd) return nil,e end if d=="" then break end n=n+1 t[n]=d end
-  vp.close(fd) return n==1 and t[1] or table.concat(t) end
-local function readstr(path) return readall(path) end
+  local s,e=readfd(fd)
+  vp.close(fd) return s,e end
 
 local function pathjoin(d,n) if d=="" then return n end if d:sub(-1)=="/" then return d..n end return d.."/"..n end
 local function absdir(p) if p:sub(1,1)=="/" then return p end local c=vp.getcwd() return pathjoin(c,p) end
@@ -265,7 +268,7 @@ local function walker(o,T,say)
   local noign=o.noignore or (o.u and o.u>=1)
   local hidden=o.hidden or (o.u and o.u>=2)
   local home=R.get(R.cur,"HOME")
-  local function loadset(dir,name,ci) local t=readstr(pathjoin(dir,name)) if t then local s=newset(dir) addlines(s,t) return s end end
+  local function loadset(dir,name,ci) local t=readall(pathjoin(dir,name)) if t then local s=newset(dir) addlines(s,t) return s end end
   -- ignore files that apply in dir: list ordered from highest priority
   local function dirsets(dir,ingit)
     local l={}
@@ -301,7 +304,7 @@ local function walker(o,T,say)
       for k=#chain,1,-1 do stack[#stack+1]={dir=chain[k],sets=dirsets(chain[k],true)} end end
     if gitroot then ingit=true
       if not noign and not o.noignore_vcs and not o.noignore_exclude then
-        local t=readstr(gitroot.."/.git/info/exclude")
+        local t=readall(gitroot.."/.git/info/exclude")
         if t then
           local s=newset(gitroot) addlines(s,t) table.insert(stack,1,{dir=gitroot,sets={s},low=true})
         end
@@ -311,7 +314,7 @@ local function walker(o,T,say)
       local xdg=R.get(R.cur,"XDG_CONFIG_HOME")
       local gi=(xdg and xdg~="" and xdg or (home and home.."/.config" or nil))
       if gi then
-        local t=readstr(gi.."/git/ignore")
+        local t=readall(gi.."/git/ignore")
         if t then
           local s=newset("") addlines(s,t) table.insert(stack,1,{dir="",sets={s},low=true})
         end
@@ -379,7 +382,7 @@ function M.run(S,a)
     if not pats and not o.pfiles then if #paths==0 then say("no pattern given") return 2 end pats={paths[1]} paths={table.unpack(paths,2)} end
     if o.pfiles then pats=pats or {}
       for _,f in ipairs(o.pfiles) do local t,e
-        if f=="-" then local b={} while true do local d=vp.read(0) if not d or d=="" then break end b[#b+1]=d end t=table.concat(b) else t,e=readstr(f) end
+        if f=="-" then t,e=readfd(0) else t,e=readall(f) end
         if not t then say(f..": "..tostring(e)) return 2 end
         for l in t:gmatch("[^\n]*\n?") do if l~="" then pats[#pats+1]=(l:gsub("\r?\n$","")) end end end end
   end
@@ -559,8 +562,8 @@ function M.run(S,a)
     end
     for _,p in ipairs(list) do if stop then break end
       if p=="-" and #paths>0 or (p=="-" and not implicit) then
-        if ctx then local b={} while true do local d=vp.read(0) if not d or d=="" then break end b[#b+1]=d end handle("<stdin>",table.concat(b),true)
-        else handle("<stdin>",0,true) end
+        local src,e=0,nil if ctx then src,e=readfd(0) end
+        if src then handle("<stdin>",src,true) else warn("<stdin>: "..tostring(e)) end
       else
         local st=vp.stat(p)
         if not st then warn(p..": No such file or directory (os error 2)")

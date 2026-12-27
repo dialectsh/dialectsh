@@ -240,7 +240,7 @@ local function run(S, args)
   local ok, prog = pcall(jq.compile, src, o)
   if not ok then
     local e = prog
-    if type(e) == "table" and e.k == "exit" then error(e, 0) end
+    if type(e) == "table" and e.k then error(e, 0) end
     if type(e) == "table" and e.compile_errors then
       for _, m in ipairs(e.compile_errors) do errw(m, "\n") end
       local n = #e.compile_errors
@@ -272,11 +272,17 @@ local function run(S, args)
       end
       local d, e = vp.read(In.fd, 65536)
       if not d then
-        errw("jq: error: ", syserr(e), "\n"); In.failures = In.failures + 1
-        In.rdeof = true
+        -- told when what came before it is used up; a value or a line that it cut off is not one
+        In.unread, In.rdeof = syserr(e), true
+        In.buf, In.bpos = parser and b:sub(p):match("^.*%s") or "", 1
       elseif d == "" then In.rdeof = true
       else In.buf, In.bpos = b:sub(p) .. d, 1 end
     end
+  end
+  local function tell_unread()
+    if not In.unread then return end
+    errw("jq: error: ", In.unread, "\n"); In.failures = In.failures + 1
+    In.unread = nil
   end
   local function more_pending() return In.bpos <= #In.buf end
   -- -> buffer, is_last
@@ -285,6 +291,7 @@ local function run(S, args)
       if In.fd then
         if In.fd ~= 0 then vp.close(In.fd) end
         In.fd = nil
+        tell_unread()
         -- (after the last file its name and line stay: jq's error positions name them)
         if In.idx < #files then In.fname = nil; In.line = 0 end
       end
@@ -328,6 +335,7 @@ local function run(S, args)
     repeat
       if not parser then
         local buf; buf, is_last = read_more()
+        if In.unread then parts, np = nil, 0 end
         if #buf > 0 then
           if slurped then slurped[#slurped + 1] = buf
           elseif buf:byte(-1) == 10 then
@@ -508,6 +516,7 @@ local function run(S, args)
   if In.fd and In.fd ~= 0 then vp.close(In.fd) end
   In.fd = nil
   if not okm then error(em, 0) end
+  tell_unread()
   if In.failures ~= 0 then ret = JQ_ERROR_SYSTEM end
   flush()
   if werr then errw("jq: error: writing output failed: ", werr, "\n"); ret = JQ_ERROR_SYSTEM end

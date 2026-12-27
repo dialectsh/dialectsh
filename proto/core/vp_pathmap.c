@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // vp_pathmap.c - a path a utility gives, mapped for the strand's private descriptor table: /dev/fd, /dev/std* and
 // /proc/self through the strand's own entries (vp_openpath, vp_entrypath, vp_metapath, vp_endpoint), and the calls
-// on a directory entry of the bundled C applets that use them (vp_renameat, vp_unlinkat, vp_mkdirat, vp_symlinkat,
-// vp_fchmodat, vp_utimensat). A move out of core/vp.c. MIT
+// on a directory entry of the bundled C applets that use them (vp_renameat, vp_renamenew, vp_unlinkat, vp_mkdirat,
+// vp_symlinkat, vp_fchmodat, vp_utimensat). A move out of core/vp.c. MIT
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -10,6 +10,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include "vp_int.h"
 #include "vp_strand.h"
 static int fdnum(const char *p) {
@@ -166,6 +167,29 @@ int vp_renameat(int a, const char *p, int d, const char *t) {
     return -1;
   t = vp_entrypath(d, t, to);
   return t ? renameat(a, p, d, t) : -1;
+}
+// the same when nothing is at t, else EEXIST. Not every file system and kernel can (EINVAL, ENOSYS): it is looked first
+// there
+int vp_renamenew(int a, const char *p, int d, const char *t) {
+  char from[PATH_MAX], to[PATH_MAX];
+  struct stat st;
+  p = vp_entrypath(a, p, from);
+  if (!p)
+    return -1;
+  t = vp_entrypath(d, t, to);
+  if (!t)
+    return -1;
+#ifdef SYS_renameat2
+  if (!syscall(SYS_renameat2, a, p, d, t, 1u))
+    return 0;
+  if (errno != EINVAL && errno != ENOSYS)
+    return -1;
+#endif
+  if (!fstatat(d, t, &st, AT_SYMLINK_NOFOLLOW))
+    errno = EEXIST;
+  else if (errno == ENOENT)
+    return renameat(a, p, d, t);
+  return -1;
 }
 int vp_unlinkat(int a, const char *p, int flags) {
   char b[PATH_MAX];

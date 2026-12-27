@@ -1340,8 +1340,8 @@ local function rdl(rd)
   end
   if rd.jobtext then o[#o+1]="jobtext="..Q(rd.jobtext) end
   return "{"..concat(o,",").."}" end
-local function wrap(n,body) if not n.rd then return body end
-  return (n.rd.line and "S.line="..n.rd.line.." " or "").."R.with(S,"..rdl(n.rd)..","..fn(body)..")" end
+local function wrap(n,body,whole) if not n.rd then return body end
+  return (n.rd.line and "S.line="..n.rd.line.." " or "").."R.with(S,"..rdl(n.rd)..","..fn(body)..(whole and ",true" or "")..")" end
 local G={} local strandbody
 local function one(n) return G[n.t](n) end
 function gen(l) local o={} for i,n in ipairs(l) do o[i]=one(n) end if #o==0 then return "S.st=0" end return concat(o,"\n") end
@@ -1446,7 +1446,7 @@ end -- already a new strand
 function G.bg(n) return "R.shbg(S,"..fn(strandbody(n.b))..(n.text and ","..Q(n.text) or "")..")" end -- a process; its last command execs (strandbody marks it)
 function G.group(n) return wrap(n,"do "..gen(n.body).." end") end
 function G.subshell(n)
-  return "S.line="..n.line.." "..wrap(n,"R.subshell(S,"..fn(gen(tailmark_(n.body)))..")")
+  return "S.line="..n.line.." "..wrap(n,"R.subshell(S,"..fn(gen(tailmark_(n.body)))..")",true)
 end
 G["if"]=function(n)
   local o={}

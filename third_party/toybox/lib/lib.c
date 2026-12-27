@@ -10,6 +10,9 @@ void verror_msg(char *msg, int err, va_list va)
 {
   char *s = ": %s";
 
+  // dialectsh: a signal that ends the utility interrupted the call: it ends here, and has nothing to complain about
+  if (err == EINTR) vp_poll();
+
   // Exit silently in a pipeline
   if (err != EPIPE) {
     fprintf(stderr, "%s: ", toys.which->name);
@@ -193,6 +196,9 @@ int mkpathat(int atfd, char *dir, mode_t lastmode, int flags)
 
     // find next '/', but don't try to mkdir "" at start of absolute path
     if (*s == '/' && (flags&MKPATHAT_MAKE) && s != dir && s[strspn(s, "/")]) {
+      // dialectsh: "." is there when what it is in is: not looked at, or a name
+      // with many would take time in the square of their number
+      if (s[-1]=='/' || (s[-1]=='.' && (s-dir==1 || s[-2]=='/'))) continue;
       save = *s;
       *s = 0;
     } else if (*s) continue;
@@ -242,6 +248,146 @@ int mkpath(char *dir)
   return mkpathat(AT_FDCWD, dir, 0, MKPATHAT_MAKE);
 }
 
+// dialectsh: is the directory fd holds the current one, or below it?
+int held_inside(int fd)
+{
+  struct stat here, st, up;
+  int at = fd, next, rc = 0;
+
+  if (fd==AT_FDCWD) return 1;
+  if (stat(".", &here) || fstat(fd, &st)) return 0;
+  while (!(rc = same_file(&st, &here))) {
+    if ((next = openat(at, "..", O_PATH|O_DIRECTORY|O_CLOEXEC))<0) break;
+    if (at != fd) close(at);
+    at = next;
+    // (the root is its own parent)
+    if (fstat(at, &up) || same_file(&up, &st)) break;
+    st = up;
+  }
+  if (at != fd) close(at);
+
+  return rc;
+}
+
+// dialectsh: hold the directory that an archive's member NAME goes into, for
+// calls with (it, *last): nobody can put a link in the way between the look at
+// the path and its use any more, and *last has no slash after it, with which a
+// link would be followed. Links on the way may lead anywhere as long as the end
+// is the current directory or below it. Every component is opened once, and "."
+// not at all, so the time is linear in the name's length. MAKE: make what is
+// missing, as mkpath(). AT_FDCWD: the current directory itself; -1 with errno,
+// EXDEV for a directory outside. *last is "." for a name that is a directory by
+// its form (d/., x/..), which is held itself then; free it.
+int hold_parent(char *name, char **last, int make)
+{
+  char part[NAME_MAX+1], *text = 0, *s = name, *mine = name, *rest, *path;
+  int at = AT_FDCWD, loose = *name=='/', links = 0, len, dotdot, fd;
+  struct stat st, here;
+
+  *last = 0;
+  if (loose && (at = open("/", O_PATH|O_DIRECTORY|O_CLOEXEC))<0) return -1;
+  for (;;) {
+    s += strspn(s, "/");
+    if (!(len = strcspn(s, "/"))) {
+      *last = xstrdup(".");
+      break;
+    }
+    rest = s+len;
+    rest += strspn(rest, "/");
+    if (len==1 && *s=='.') {
+      s = rest;
+      continue;
+    }
+    dotdot = len==2 && !strncmp(s, "..", 2);
+    if (!*rest && !dotdot) {
+      *last = xstrndup(s, len);
+      break;
+    }
+    if (len>NAME_MAX) {
+      errno = ENAMETOOLONG;
+      goto error;
+    }
+    memcpy(part, s, len);
+    part[len] = 0;
+    fd = openat(at, part, O_PATH|O_NOFOLLOW|O_CLOEXEC);
+    // (not what a link names and is not there)
+    if (fd<0 && errno==ENOENT && make && s>=mine) {
+      int refused;
+
+      if (loose && !held_inside(at)) goto outside;
+      // (a policy is asked about the name as it is written)
+      path = xstrndup(name, strlen(name)-strlen(s)+len);
+      refused = vp_askreplace(path);
+      free(path);
+      if (refused || (mkdirat(at, part, (0777&~toys.old_umask)|0300)
+          && errno != EEXIST)) goto error;
+      fd = openat(at, part, O_PATH|O_NOFOLLOW|O_CLOEXEC);
+    }
+    if (fd<0) goto error;
+    if (fstat(fd, &st)) {
+      close(fd);
+      goto error;
+    }
+    if (S_ISLNK(st.st_mode)) {
+      char link[PATH_MAX], *new;
+      int n = readlinkat(at, part, link, sizeof(link)-1);
+
+      close(fd);
+      if (n<1 || ++links>40) {
+        if (n>0) errno = ELOOP;
+        else if (!n) errno = ENOENT;
+        goto error;
+      }
+      link[n] = 0;
+      if (*link=='/') {
+        if ((fd = open("/", O_PATH|O_DIRECTORY|O_CLOEXEC))<0) goto error;
+        if (at>=0) close(at);
+        at = fd;
+      }
+      // The link's text, then what is left; where our own name goes on in it
+      new = xmprintf("%s/%s", link, rest);
+      mine = new+n+1+(mine>rest ? mine-rest : 0);
+      free(text);
+      s = text = new;
+      loose = 1;
+      continue;
+    }
+    if (!S_ISDIR(st.st_mode)) {
+      close(fd);
+      errno = ENOTDIR;
+      goto error;
+    }
+    if (dotdot) loose = 1;
+    if (at>=0) close(at);
+    at = fd;
+    s = rest;
+  }
+
+  if (loose && !held_inside(at)) {
+    // (the name of the current directory itself, from outside)
+    if (stat(".", &here) || fstatat(at, *last, &st, AT_SYMLINK_NOFOLLOW)
+        || !same_file(&st, &here)) goto outside;
+    close(at);
+    at = AT_FDCWD;
+    strcpy(*last, ".");
+  }
+  free(text);
+
+  return at;
+
+outside:
+  errno = EXDEV;
+error:
+  len = errno;
+  if (at>=0) close(at);
+  free(text);
+  free(*last);
+  *last = 0;
+  errno = len;
+
+  return -1;
+}
+
 // dialectsh: change the mode of what an O_PATH descriptor holds (fchmod()
 // refuses one), which is no link and was opened as name in dirfd: that is used
 // where there is no /proc. Nonzero with errno: not done
@@ -255,17 +401,30 @@ static int chmod_held(int fd, int dirfd, char *name, mode_t mode)
   return errno==ENOENT ? fchmodat(dirfd, name, mode, 0) : -1;
 }
 
-// dialectsh: change the mode of what name is, never of what a link there leads
-// to. Nonzero with errno: not done
-int chmod_nofollow(char *name, mode_t mode)
+// dialectsh: the same for the times
+static int utime_held(int fd, int dirfd, char *name, struct timespec *when)
 {
-  int fd = open(name, O_PATH|O_NOFOLLOW|O_CLOEXEC), rc = -1, e;
+  struct timespec times[2] = {*when, *when};
+  char self[64];
+
+  sprintf(self, "/proc/thread-self/fd/%d", fd);
+  if (!utimensat(AT_FDCWD, self, times, 0)) return 0;
+
+  return errno==ENOENT ? utimensat(dirfd, name, times, AT_SYMLINK_NOFOLLOW)
+    : -1;
+}
+
+// dialectsh: change the mode of what name in at is, never of what a link there
+// leads to. Nonzero with errno: not done
+int chmod_nofollow(int at, char *name, mode_t mode)
+{
+  int fd = openat(at, name, O_PATH|O_NOFOLLOW|O_CLOEXEC), rc = -1, e;
   struct stat st;
 
   if (fd<0) return -1;
   if (!fstat(fd, &st)) {
     if (S_ISLNK(st.st_mode)) errno = ELOOP;
-    else rc = chmod_held(fd, AT_FDCWD, name, mode);
+    else rc = chmod_held(fd, at, name, mode);
   }
   e = errno;
   close(fd);
@@ -292,18 +451,30 @@ static int dirlater_depth(char *name)
 // member. What goes into it can come at any time, so its owner may write to it
 // until dirlater_set() gives it its mode and time (0: none). Nonzero with errno
 // when there is no directory, but a link to one, say: that is left alone.
-int dirlater_add(struct dirlater **list, int dirfd, char *name, mode_t mode,
-  struct timespec *mtime)
+// (at, last) is the same directory, held.
+int dirlater_add(struct dirlater **list, int dirfd, char *name, int at,
+  char *last, mode_t mode, struct timespec *mtime)
 {
   struct dirlater *dl;
   struct stat st;
-  int len = strlen(name), fd;
+  int len, fd;
+  char *to;
 
-  // (without the slashes at the end, with which a link is followed)
-  while (len>1 && name[len-1]=='/') len--;
-  dl = xzalloc(sizeof(*dl)+len+1);
-  memcpy(dl->name, name, len);
-  fd = openat(dirfd, dl->name, O_PATH|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+  // (without "." components, which could make it longer than a path may be, and
+  // without the slashes at the end, with which a link is followed)
+  dl = xzalloc(sizeof(*dl)+strlen(name)+2);
+  to = dl->name;
+  if (*name=='/') *to++ = '/';
+  for (; *name; name += len) {
+    name += strspn(name, "/");
+    len = strcspn(name, "/");
+    if (!len || (len==1 && *name=='.')) continue;
+    if (to>dl->name && to[-1] != '/') *to++ = '/';
+    memcpy(to, name, len);
+    to += len;
+  }
+  if (to==dl->name) *to = '.';
+  fd = openat(at, last, O_PATH|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
   if (fd<0 || fstat(fd, &st)) {
     if (fd>=0) close(fd);
     free(dl);
@@ -311,9 +482,9 @@ int dirlater_add(struct dirlater **list, int dirfd, char *name, mode_t mode,
   }
   // The final mode at once when it lets the owner in. Else only what is missing
   // for that is lent, so a run that is interrupted opens it to nobody else.
-  // (One that is not ours stays as it is.)
+  // (One that is not ours stays as it is: dirlater_set() tells it.)
   if ((st.st_mode&07777) != (mode|0700))
-    chmod_held(fd, dirfd, dl->name, mode|0700);
+    chmod_held(fd, at, last, mode|0700);
   close(fd);
   dl->id.dev = st.st_dev;
   dl->id.ino = st.st_ino;
@@ -366,7 +537,11 @@ void dirlater_set(struct dirlater **list)
 
   if (!*list) return;
   for (dl = *list; dl; dl = dl->next) count++;
-  all = xmalloc(count*sizeof(*all));
+  // (this can run as the last of a utility that a signal ended: no way out)
+  if (!(all = malloc(count*sizeof(*all)))) {
+    perror_msg("Cannot set modes and times");
+    return;
+  }
   for (i = 0, dl = *list; dl; dl = dl->next) all[i++] = dl;
   *list = 0;
   qsort(all, count, sizeof(*all), dirlater_cmp);
@@ -390,13 +565,10 @@ void dirlater_set(struct dirlater **list)
     if (!fstat(fd, &st) && same_dev_ino(&st, &dl->id)) {
       if (dl->label) dirlater_label(dl);
       // (the time first: "." cannot be reached when its mode has no x)
-      if (dl->timed && utimensat(dl->dirfd, dl->name,
-          (struct timespec[]){dl->mtime, dl->mtime}, AT_SYMLINK_NOFOLLOW))
+      if (dl->timed && utime_held(fd, dl->dirfd, dl->name, &dl->mtime))
         perror_msg("settime %lld %s", (long long)dl->mtime.tv_sec, dl->name);
-      // (a mode that lets the owner in was set, or refused, before)
       if ((st.st_mode&07777) != dl->mode
-          && chmod_held(fd, dl->dirfd, dl->name, dl->mode)
-          && (dl->mode&0700) != 0700)
+          && chmod_held(fd, dl->dirfd, dl->name, dl->mode))
         perror_msg("%s: Cannot change mode to %04o", dl->name, dl->mode);
     }
     close(fd);
@@ -1020,6 +1192,90 @@ static void tempfile_handler(void)
   if (1 < (long)tempfile2zap) unlink(tempfile2zap);
 }
 
+// dialectsh: the whole value of an extended attribute, or the list of names
+// when name is 0, of the file open as fd, or at path when there is one. It is
+// malloced and has room for one byte more. One that grows while it is read is
+// read again. Returns its length, or -1: errno is 0 when there is none or the
+// file system knows none, and else the error (one that went away in between is
+// not "none": the caller may have seen it in the mode)
+ssize_t xattr_read(int fd, char *path, char *name, char **value)
+{
+  ssize_t len = -1;
+  int i;
+
+  *value = 0;
+  for (i = 0; i<10; i++) {
+    if (name) len = path ? xattr_get(path, name, 0, 0) : xattr_fget(fd, name, 0, 0);
+    else len = path ? xattr_list(path, 0, 0) : xattr_flist(fd, 0, 0);
+    if (len<0) {
+      if (errno==ENODATA || errno==ENOTSUP || errno==EOPNOTSUPP) errno = 0;
+      return -1;
+    }
+    *value = xmalloc(len+1);
+    // (a size of 0 would ask for the length again)
+    if (!len) return 0;
+    if (name) len = path ? xattr_get(path, name, *value, len)
+      : xattr_fget(fd, name, *value, len);
+    else len = path ? xattr_list(path, *value, len) : xattr_flist(fd, *value, len);
+    if (len>=0) return len;
+    free(*value);
+    *value = 0;
+    if (errno!=ERANGE) break;
+  }
+
+  return -1;
+}
+
+// dialectsh: one extended attribute of the file open as from, or at frompath,
+// goes to the one open as to, or at topath, unless that has the same already.
+// Returns 0, or -1 with errno as xattr_read()
+int xattr_copy(int from, char *frompath, int to, char *topath, char *name)
+{
+  char *value, *had;
+  ssize_t len = xattr_read(from, frompath, name, &value), hlen;
+  int rc, err;
+
+  if (len<0) return -1;
+  // (asked first: setting a label again can be refused, and is logged)
+  hlen = xattr_read(to, topath, name, &had);
+  if (hlen==len && !memcmp(value, had, len)) rc = 0;
+  else rc = topath ? xattr_set(topath, name, value, len, 0)
+    : xattr_fset(to, name, value, len, 0);
+  err = errno;
+  free(had);
+  free(value);
+  errno = err;
+
+  return rc ? -1 : 0;
+}
+
+// dialectsh: the ACL and the SELinux label of the file that is replaced, as GNU
+// sed keeps them, then its mode. Where the old file has no ACL the new one
+// loses what it got from the directory's default. A mode's group bits are the
+// ACL's mask: without the ACL they would let the group in, so then they go, and
+// the mode comes last, as a file opened too early stays open. (The label of a
+// file system mounted with context= is the system's: nothing is to be told.
+// Another one that is lost is told, and the edit counts as done.)
+static void copy_tempattrs(int from, int to, char *name, mode_t mode)
+{
+  int status = toys.exitval;
+
+  if (xattr_copy(from, 0, to, 0, "system.posix_acl_access")) {
+    if (errno) {
+      perror_msg("%s: the ACL is not kept", name);
+      status = toys.exitval;
+      mode &= ~070;
+    } else if (fremovexattr(to, "system.posix_acl_access") && errno != ENODATA
+      && errno != ENOTSUP && errno != EOPNOTSUPP) mode &= ~070;
+  }
+  if (xattr_copy(from, 0, to, 0, "security.selinux") && errno && errno != ENOTSUP
+    && errno != EOPNOTSUPP) {
+    perror_msg("%s: the SELinux label is not kept", name);
+    toys.exitval = status;
+  }
+  fchmod(to, mode);
+}
+
 // Open a temporary file to copy an existing file into.
 int copy_tempfile(int fdin, char *name, char **tempname)
 {
@@ -1035,15 +1291,19 @@ int copy_tempfile(int fdin, char *name, char **tempname)
   if (!tempfile2zap) sigatexit(tempfile_handler);
   tempfile2zap = *tempname;
 
-  // Set permissions of output file.
-  if (!fstat(fdin, &statbuf)) fchmod(fd, statbuf.st_mode);
+  // (dialectsh: patch makes a new file from none, private until it is chmodded)
+  if (fstat(fdin, &statbuf)) return fd;
 
-  // We chmod before chown, which strips the suid bit. Caller has to explicitly
-  // switch it back on if they want to keep suid.
+  // dialectsh: the file stays private until its owner and its ACL are set. The
+  // mode leaves out the bits a chown strips, suid and an executable's sgid.
+  // Caller has to explicitly switch them back on if they want to keep them.
+  statbuf.st_mode &= ~S_ISUID;
+  if (statbuf.st_mode & S_IXGRP) statbuf.st_mode &= ~S_ISGID;
 
   // Suppress warn-unused-result. Both gcc and clang clutch their pearls about
   // this but it's _supposed_ to fail when we're not root.
   ignored = fchown(fd, statbuf.st_uid, statbuf.st_gid);
+  copy_tempattrs(fdin, fd, name, statbuf.st_mode & 07777);
 
   return fd;
 }
@@ -1874,4 +2134,130 @@ char *gnu_quote(char *s)
   strcpy(o, utf ? "\xe2\x80\x99" : "'");
 
   return out;
+}
+
+// dialectsh: the name of name's backup (cp, mv, install, ln), relative to dirfd.
+// type 1: with the suffix; 2: NAME.~N~, one past the highest there; 3: as 2 when
+// there is a numbered one, else as 1. A directory that cannot be listed, or not
+// to its end, may hold more of them: each number is asked for by its name too,
+// so no numbered backup is ever taken for the next. 0 with errno: not known
+char *gnu_backupname(int dirfd, char *name, int type, char *suffix)
+{
+  char *base = getbasename(name), *bak, *end;
+  long n, max = 0;
+  int len = strlen(base), fd, there;
+  struct dirent *de;
+  struct stat st;
+  DIR *dp;
+
+  if (type > 1) {
+    bak = base == name ? xstrdup(".") : xstrndup(name, base-name);
+    fd = openat(dirfd, bak, O_RDONLY|O_DIRECTORY|O_CLOEXEC);
+    free(bak);
+    if (fd >= 0 && !(dp = fdopendir(fd))) close(fd);
+    else if (fd >= 0) {
+      while ((de = readdir(dp))) {
+        if (strncmp(de->d_name, base, len) || strncmp(de->d_name+len, ".~", 2))
+          continue;
+        n = strtol(de->d_name+len+2, &end, 10);
+        if (n > max && n < LONG_MAX && end[0] == '~' && !end[1]) max = n;
+      }
+      closedir(dp);
+    }
+    for (;; max++) {
+      bak = xmprintf("%s.~%ld~", name, max+1);
+      there = !fstatat(dirfd, bak, &st, AT_SYMLINK_NOFOLLOW);
+      if (!there && (type == 2 || max)
+        && (errno == ENOENT || errno == ENAMETOOLONG)) return bak;
+      free(bak);
+      if (!there) break;
+      if (max >= LONG_MAX-1) {
+        errno = EOVERFLOW;
+        return 0;
+      }
+    }
+    if (errno != ENOENT && errno != ENAMETOOLONG) return 0;
+  }
+
+  return xmprintf("%s%s", name, suffix);
+}
+
+// dialectsh: is what comes in the place of a name to take it only when it is
+// free? With numbered backups: what another program put there is backed up too
+int gnu_backupnext(int type, struct gnu_backup *bak)
+{
+  return type > 1 && (!bak->name || bak->numbered);
+}
+
+// dialectsh: move NAME (in dirfd) aside to its backup. A policy is asked about
+// both names first (renew: NAME is opened as a new file next). An older backup
+// of the same name waits under a name with TAG in it. A numbered backup never
+// takes the place of another, also not of one that somebody makes meanwhile.
+// -> 0 done, 1 NAME is not there any more (nothing to do), -1 and errno
+int gnu_backup(int dirfd, char *name, int type, char *suffix, char *tag,
+  int renew, struct gnu_backup *bak)
+{
+  struct stat st, was;
+  int e, asked = 0, rounds = 0;
+  char *s;
+
+  for (;;) {
+    *bak = (struct gnu_backup){0};
+    if (!(bak->name = gnu_backupname(dirfd, name, type, suffix))) return -1;
+    s = xmprintf("%s%s", name, suffix);
+    bak->numbered = type == 2 || (type == 3 && strcmp(s, bak->name));
+    free(s);
+    if (!asked++ && (renew ? vp_askrenewat(dirfd, name, 0)
+      : vp_askreplaceat(dirfd, name))) break;
+    if (vp_askreplaceat(dirfd, bak->name)) break;
+    if (bak->numbered) {
+      if (!renameat_new(dirfd, name, dirfd, bak->name)) return 0;
+      if (errno == ENOENT) {
+        // (gone meanwhile. Or there again: another program's file. One look
+        // tells, as the next one could say something else)
+        if (fstatat(dirfd, name, &st, AT_SYMLINK_NOFOLLOW)) {
+          if (errno != ENOENT) break;
+          free(bak->name);
+          *bak = (struct gnu_backup){0};
+          return 1;
+        }
+        errno = rounds++ < 1000 ? EEXIST : ENOENT;
+      }
+      if (errno != EEXIST) break;
+      free(bak->name);
+      continue;
+    }
+    // (a directory does not take the place of a file, nor a file that of a
+    // directory: the rename below says so)
+    if (fstatat(dirfd, bak->name, &was, AT_SYMLINK_NOFOLLOW)) {
+      if (errno != ENOENT && errno != ENAMETOOLONG) break;
+    } else if (!fstatat(dirfd, name, &st, AT_SYMLINK_NOFOLLOW)
+      && !S_ISDIR(was.st_mode) && !S_ISDIR(st.st_mode))
+    {
+      unsigned long long id;
+
+      xgetrandom(&id, sizeof(id));
+      bak->old = xmprintf("%.*s%s%llx",
+        (int)(getbasename(bak->name)-bak->name), bak->name, tag, id);
+      if (renameat(dirfd, bak->name, dirfd, bak->old)) {
+        free(bak->old);
+        bak->old = 0;
+      }
+    }
+    if (!renameat(dirfd, name, dirfd, bak->name)) return 0;
+    e = errno;
+    if (bak->old) renameat(dirfd, bak->old, dirfd, bak->name);
+    errno = e;
+    break;
+  }
+  e = errno;
+  free(bak->name);
+  free(bak->old);
+  *bak = (struct gnu_backup){0};
+  errno = e;
+  if (e == ENOENT && fstatat(dirfd, name, &st, AT_SYMLINK_NOFOLLOW)
+    && errno == ENOENT) return 1;
+  errno = e;
+
+  return -1;
 }

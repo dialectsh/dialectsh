@@ -59,6 +59,8 @@ function M.accepts(a)
   return true
 end
 
+M.wraps = true
+
 function M.run(S, a)
   -- (toybox tar runs "sed --tarxform" for --xform: the applet's own mode, not GNU's command line)
   if a[2] == "--tarxform" then return R.exec(S, a, nil, "util", {"applet"}) end

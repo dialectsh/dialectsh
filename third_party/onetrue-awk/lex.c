@@ -474,7 +474,8 @@ int string(void)
 					if (n > 0x10FFFF)
 						n = 0x110000;
 				}
-				unput(c);
+				if (i < 8)	/* dialectsh: after 8 digits c is the last one, not what follows them */
+					unput(c);
 				bp += runetochar(bp, n);
 				break;
 			    }

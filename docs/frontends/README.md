@@ -32,7 +32,8 @@ frontend. A full score on them means that those cases no longer find a differenc
 will run. Scores on a tool's own test suite or on a public suite are the stronger evidence, and they are usually lower.
 
 Every page says how its numbers were measured. Unless a page says otherwise, they are from the 0.1.2 code on an openSUSE
-Tumbleweed host. Zsh's 262 project cases and the reference shells in the sh table were measured earlier. The comparisons normalise temporary paths, and some compare only certain fields (a page says which). The
+Tumbleweed host. Zsh's 262 project cases (93 of them are published, as `zsh-cases`)
+and the reference shells in the sh table were measured earlier. The comparisons normalise temporary paths, and some compare only certain fields (a page says which). The
 harnesses and the borrowed test suites are not in this repository; they are in a separate compatibility repository, [dialectsh/dialectsh-tests](https://github.com/dialectsh/dialectsh-tests).
 
 | Page | Binary | Reference |

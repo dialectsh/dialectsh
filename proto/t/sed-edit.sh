@@ -113,3 +113,10 @@ printf 'first\nA\nsecond\nB\n' | cmp - out
 "$D" --applet sed -sn 'F;p' first second >out
 printf 'first\nA\nsecond\nB\n' | cmp - out
 echo 'ok sed quit, filenames and byte listing'
+# x is a flag of tar's --transform, not of sed's s command (GNU sed 4.9's message)
+for script in s/a/b/x s/a/b/gx; do
+  if echo a | "$D" --applet sed "$script" >out 2>err; then exit 1; fi
+  test ! -s out
+  echo "sed: -e expression #1, char ${#script}: unknown option to \`s'" | cmp - err
+done
+echo 'ok sed s flags'

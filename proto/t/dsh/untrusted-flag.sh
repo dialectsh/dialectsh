@@ -223,6 +223,8 @@ for v in 1 2 '' 3 7; do
     for s in sh bash text; do ne "script-$s-$in" "$v" "./nbin/dialectsh-$in" -c "DSH_UNTRUSTED=\$V ./by-$s; :"
       ne "script-$s-$in-pipe" "$v" "./nbin/dialectsh-$in" -c "export DSH_UNTRUSTED=\$V; ./by-$s | cat"; done
     ne "awk-system-$in" "$v" "./nbin/dialectsh-$in" -c 'export DSH_UNTRUSTED=$V; awk "BEGIN { system(ENVIRON[\"P\"]) }"'
+    ne "awk-environ-$in" "$v" "./nbin/dialectsh-$in" \
+      -c 'awk "BEGIN { ENVIRON[\"DSH_UNTRUSTED\"] = ENVIRON[\"V\"]; system(ENVIRON[\"P\"]) }"'
   done
   printf 'export DSH_UNTRUSTED = %s\nall:\n\t@. ./probe.sh\n\t@sh probe.sh\n\t@./by-sh\n' "$v" > mk
   ne make "$v" sh -c '"$0" --dialect make -k -f mk 2>&1 | grep -v Error' "$X"

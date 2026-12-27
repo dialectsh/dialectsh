@@ -397,4 +397,38 @@ int hash_by_name(int fd, char *name, char *result)
     *pp = 0;
   return rd;
 }
+
+// dialectsh: SHA-256 of data that comes in pieces, for the check of an .xz file.
+// sha256_end() writes the 32 bytes and frees what sha256_start() returned.
+void *sha256_start(void)
+{
+  struct browns *hash = xzalloc(sizeof(*hash)+64*sizeof(unsigned));
+  int i;
+
+  hash->rconsttable32 = (void *)(hash+1);
+  for (i = 0; i<64; i++) hash->rconsttable32[i] = sha512nofloat[i] >> 32;
+  memcpy(hash->state.i32, (unsigned []){0x6a09e667, 0xbb67ae85, 0x3c6ef372,
+    0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19}, 32);
+
+  return hash;
+}
+
+void sha256_add(void *hash, char *data, unsigned len)
+{
+  hash_update(data, len, sha2_32_transform, 64, hash);
+}
+
+void sha256_end(void *state, char *result)
+{
+  struct browns *hash = state;
+  unsigned long long bits = SWAP_BE64(hash->count<<3);
+  char pad[64] = {0x80};
+  int i;
+
+  // the "1" bit, zeros up to 8 bytes before the end of a block, the length
+  hash_update(pad, 1+((55-hash->count)&63), sha2_32_transform, 64, hash);
+  hash_update((void *)&bits, 8, sha2_32_transform, 64, hash);
+  for (i = 0; i<32; i++) result[i] = hash->state.i32[i/4]>>(24-8*(i&3));
+  free(hash);
+}
 #endif

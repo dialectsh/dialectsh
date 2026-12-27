@@ -643,6 +643,7 @@ local function run(S,a)
   if path ~= "-" and path:sub(1,1) ~= "/" then path = dir.."/"..path end
   local ok,data = pcall(C.read,path,vp.open)
   if not ok then
+    if type(data) == "table" then error(data,0) end -- a signal
     vp.write(2,"patch: **** Can't open patch file "..name.." : "..tostring(data):gsub("^.-: ","").."\n")
     return 2
   end

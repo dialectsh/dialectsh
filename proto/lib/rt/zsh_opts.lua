@@ -420,6 +420,8 @@ B.trap = function(S, a)
   end
   local b = {}
   for k, x in ipairs(a) do b[k] = k > 2 and ZSIG[x] or x end
+  -- (a function's EXIT trap is none of the shell's own)
+  vp.plain(false)
   local fr = (S.depth or 0) > 0 and S.zfopt and S.zfopt[#S.zfopt]
   if fr and #b >= 3 and b[2] ~= "-p" and b[2] ~= "-l" then
     local o = {b[1], b[2]}
@@ -451,6 +453,7 @@ function Z.trapfn(S, name, on)
   -- (TRAPEXIT defined in a function is that function's EXIT trap: run as it returns, then gone)
   local fr = (S.depth or 0) > 0 and S.zfopt and S.zfopt[#S.zfopt]
   if fr and sig == "EXIT" then
+    vp.plain(false)
     fr.oldexit = fr.oldexit or Z.definition(S, name)
     fr.exit = on and {text = "TRAPEXIT 0", old = fr.oldexit} or nil
     return

@@ -67,8 +67,10 @@ B.trap = function(S, a)
       if tonumber(n) then vp.trapmask(n, false) end
       if n ~= "ERR" and n > 0 and R.needsrealtrap(S, n) then
         if R.drops(S, n) then
-          vp.trapmask(n, true, false)
-          vp.realtrap(n, "h")
+          R.drop(n)
+        elseif n == 2 and S.inter and not S.bash and not S.sub then
+          -- (sh at its prompt: Ctrl-C ends the line, as before the trap)
+          vp.realtrap(2, "h")
         else
           vp.realtrap(n, "d")
         end
@@ -77,6 +79,7 @@ B.trap = function(S, a)
     end
     return 0
   end
+  vp.plain(false)
   local status = 0
   for j = i + 1, #a do
     local n = signum(a[j])
@@ -94,19 +97,77 @@ B.trap = function(S, a)
     end
     -- (one set while the EXIT trap runs is not run: it takes no room)
     if n == 0 then R.exitroom(act ~= "" and not S.intrap) end
+    if n == 17 and S.bash and not S.traps[17] then R.chldold(S) end
     S.traps[n] = act
     if n ~= "ERR" and n > 0 and R.needsrealtrap(S, n) then vp.realtrap(n, act == "" and "i" or "h") end
     ::skip::
   end
   return status
 end
+-- R.drops(S,n): the main shell catches and drops n while it has no trap (SIGQUIT; SIGTERM too when interactive)
+function R.drops(S, n)
+  return S.bash and not S.sub and (n == 3 and S.qign or n == 15 and S.inter and S.isig or n == 2 and S.intline)
+end
+-- ... from now on. One of the first two that a program sends counts as the group's (vp.realtrap's "g"), which ends the
+-- command that runs: without a trap there is no witness to tell (rt/apart.lua)
+function R.drop(n)
+  vp.trapmask(n, true, false)
+  vp.realtrap(n, n == 2 and "h" or "g")
+end
+-- what ends a strand that is not wanted any more
+function R.endsig(S) return R.hungup and 1 or S.traps[15] == "" and 9 or 15 end
+-- a pipeline's last stage that ran in the shell itself raised e: the others, ids, are waited for. A signal ends the shell,
+-- and with it them: they have it too (it may have come for the shell alone), or one would start its next command while the
+-- trap on EXIT runs
+function R.unstage(S, ids, e)
+  local sig = type(e) == "table" and e.k == "sig"
+  for i = #ids, 1, -1 do
+    if sig then vp.passon(ids[i], e.n) else pcall(R.waitfor, S, ids[i]) end
+  end
+end
+-- a signal ends the shell: the traps that wait run before the one on EXIT, as in bash, also those of signals that came at
+-- the same time (the one that ends is taken first)
+function R.waiting(S)
+  for n = 1, 64 do
+    local t = n ~= 17 and S.traps[n]
+    if t and t ~= "" and vp.pending(n) ~= 0 then __onsignal(n) end
+  end
+  if S.trapq then R.runtraps(S) end
+end
+-- the shell's last command, or the only one of a utility's strand (S.becomes): what a program makes of the group's signal is
+-- the status, as bash would have made an exec of it. Also behind a utility that only starts another.
+local STARTS = {bash = true, env = true, nice = true, nohup = true, sh = true, stdbuf = true, timeout = true}
+function R.becomes(S, kind, name, job)
+  vp.became((kind == "external" or kind == "lua" and STARTS[name]) and (S.execreal or S.becomes
+    or not (S.trapq or S.inlast or R.trapset(S, job) or not S.sub and R.jobrunning(S))))
+  S.timedfrom = S.becomes ~= true and S.becomes or S.timedfrom
+  S.becomes = nil
+end
+-- timeout's strand, where that is a process (S.becomes was the time when it began): signal sg that ended its command is
+-- timeout's, as this process had it too. Nobody reports that death
+function R.timedout(S, sg) return S.timedfrom and vp.inttime(sg) >= S.timedfrom end
+-- a utility in the shell's own strand, where that is a bash that never minds QUIT (nor TERM at a prompt): a program would
+-- end of the group's, so the utility does and the shell goes on. Also when it saw the end of its input first, because
+-- what fed it died. (whole: rt/exec.lua's)
+function R.inown(S, whole, f, argv)
+  if R.inplace or S.sub or not (S.qign or S.isig) then return whole(S, f, argv) end
+  local u, t = {}, vp.now()
+  R.inplace = u
+  local ok, st, e = whole(S, f, argv)
+  R.inplace = nil
+  for _, n in ipairs {3, 15} do
+    if ok and st == 0 and not u.sig and vp.inttime(n) >= t and R.drops(S, n) and not S.traps[n] then
+      vp.settle()
+      if select(3, vp.inttime(n)) >= t then u.sig = n end
+    end
+  end
+  if not u.sig then return ok, st, e end
+  R.bx.sigreport(S, S.pid, u.sig, nil, S.bashcmd or table.concat(argv, " "))
+  return true, 128 + u.sig
+end
 -- bash: a fatal signal the main shell does not trap still runs its EXIT trap (then it dies of the signal), so while
 -- one is set the shell catches the signals whose default is to end it; __onsignal runs the trap and rethrows
 local EXITSIGS = {1, 2, 3, 10, 12, 13, 14, 15}
--- R.drops(S,n): the main shell catches and drops n while it has no trap (SIGQUIT; SIGTERM too when interactive)
-function R.drops(S, n)
-  return S.bash and not S.sub and (n == 3 and S.qign or n == 15 and S.inter and S.isig or n == 2 and S.tty)
-end
 function R.exitsigs(S)
   if not S.bash or S.sub or S.inter then return end
   local id, pid, _, shown = vp.self()
@@ -236,7 +297,13 @@ B.kill = function(S, a)
   end
   local r = S.bash and not S.zsh and sent and 0 or st
   S.st = r
-  checksig(S)
+  -- (a signal to the shell itself is taken here, before the next command; under redirections its trap runs when the
+  -- command is done and they are undone: simpledone in rt/exec.lua)
+  local td = S.trapdefer
+  S.trapdefer = td or S.rdu and #S.rdu > 0
+  local ok, e = pcall(checksig, S)
+  S.trapdefer = td
+  if not ok then error(e, 0) end
   return r
 end
 -- the job table: S.jobs in the order started; j.n is the job's number: one more than the highest in the table (bash).

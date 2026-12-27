@@ -41,3 +41,13 @@ with TemporaryDirectory() as d:
         f.write(b"hello")
     run(Files, b"GET / HTTP/1.0\r\n\r\n", directory=d)
     run(Files, b"HEAD /index.html HTTP/1.0\r\n\r\n", directory=d)
+
+with TemporaryDirectory() as d:
+    # a packed file is sent as that, not as what is in it
+    for name in ("a.tar.gz", "a.GZ", "a.svg.gz", "a.Z", "a.tar.bz2", "a.xz"):
+        with open(d + "/" + name, "wb") as f:
+            f.write(b"x")
+        peer = Peer(b"GET /" + name.encode() + b" HTTP/1.0\r\n\r\n")
+        Files(peer, ("127.0.0.1", 9000), None, directory=d)
+        lines = peer.output.getvalue().lower().splitlines()
+        print(name, *[line for line in lines if line.startswith(b"content-type")])

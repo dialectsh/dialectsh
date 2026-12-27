@@ -23,6 +23,11 @@ program does, and they are not a dry run: a redirection has already opened its f
 trust: a reduced dialectsh script language, no Lua or Python, and some refused operations and limits in every
 language. It still runs any external program.
 
+Extract archives into a new directory that only you can write to. `cpio`, `unzip` and Python's `zipfile` and `tarfile`
+do not protect against another user or process that changes the directory at the same time: it can lead them to write
+outside. `tar -x` does; see
+[Extracting into a directory that others can change](docs/behaviour.md#extracting-into-a-directory-that-others-can-change).
+
 Gaps in either are ordinary bugs: please open a public issue. See
 [Hooks and policy](docs/architecture.md#hooks-and-policy) for what both do.
 

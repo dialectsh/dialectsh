@@ -804,6 +804,18 @@ static int l_blocking(lua_State *L) {
   int f = fcntl(fd, F_GETFL);
   return dfs_hok(L, f < 0 ? -1 : fcntl(fd, F_SETFL, f & ~O_NONBLOCK));
 }
+// An SELinux label that could not be set (errno e) is no loss where it is the system's: on a file system mounted with
+// context= every file has the mount's label, listed but not settable (EOPNOTSUPP: every container's root on an SELinux
+// host), or the new file has the same label already. Every other attribute, and another label, stays an error
+static int label_is_systems(int t, const char *nm, const char *val, size_t vl, int e) {
+  if (strcmp(nm, "security.selinux"))
+    return 0;
+  if (e == EOPNOTSUPP || e == ENOTSUP)
+    return 1;
+  char have[4096];
+  ssize_t n = fgetxattr(t, nm, have, sizeof have);
+  return n >= 0 && (size_t)n == vl && !memcmp(have, val, vl);
+}
 // dfs.keepid(tmp, old) -> true | nil, what, errno : the replaced file's owner and group, its extended attributes (ACLs,
 // the SELinux label, capabilities: after fchown, which clears capabilities), then its mode last (set-id bits too)
 static int l_keepid(lua_State *L) {
@@ -859,8 +871,12 @@ static int l_keepid(lua_State *L) {
         break;
       }
       if (fsetxattr(t, nm, val, (size_t)vl, 0)) {
-        bad = nm;
         e = errno;
+        if (label_is_systems(t, nm, val, (size_t)vl, e)) {
+          e = 0;
+          continue;
+        }
+        bad = nm;
         break;
       }
     }

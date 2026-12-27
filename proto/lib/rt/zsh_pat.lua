@@ -3,7 +3,8 @@
 -- zp writes a pattern with these flags as bash's pattern text with marks in it: \1 before a group
 -- that captures, \2 for (#s), \3 for (#e), \4 when (#m) is on, \5 when (#b) is on. Such a pattern is matched here
 -- as a POSIX extended regular expression (the vendored engine, leftmost longest), which also gives where each
--- group matched: $match, $mbegin and $mend for (#b), $MATCH, $MBEGIN and $MEND for (#m). MIT
+-- group matched: $match, $mbegin and $mend for (#b), $MATCH, $MBEGIN and $MEND for (#m). Only a byte without a
+-- backslash is a mark: zp writes one before each such byte that the script's or the data's text has itself. MIT
 local J = R.need("zsh_opts")
 local concat, find, gsub, match, sub, X, Z = J.concat, J.find, J.gsub, J.match, J.sub, J.X, J.Z
 local refuse = J.refuse
@@ -88,6 +89,12 @@ local function ere(p, atstart, atend)
   return concat(o), caps
 end
 
+-- the pattern without its escaped characters: what is left of the bytes \1 to \5 are marks
+local function bare(p) return find(p, "\\", 1, true) and gsub(p, "\\.", "") or p end
+-- a text from outside as a pattern: these bytes, which stand for themselves, get a backslash
+local function noticed(c) if find(c, "^[\1-\5]$") then return "\\" .. c end end
+local function plain(s) return find(s, "[\1-\5]") and gsub(s, "\\?.", noticed) or s end
+
 local cache = {}
 local function compiled(S, p, atstart, atend)
   local k = (atstart and "s" or "-") .. (atend and "e" or "-") .. p
@@ -110,13 +117,14 @@ end
 
 -- a match m (groups, and e where they are) of the part of w after byte offset off: the variables (#b) and (#m) set
 local function setvars(S, p, w, off, m, e, caps)
-  if find(p, "\4", 1, true) then
+  local marks = bare(p)
+  if find(marks, "\4", 1, true) then
     local a, b = off + e[3], off + e[4]
     S.vars.MATCH = {v = m[1] or ""}
     S.vars.MBEGIN = {v = tostring(chpos(S, w, a - 1) + 1)}
     S.vars.MEND = {v = tostring(chpos(S, w, b))}
   end
-  if find(p, "\5", 1, true) then
+  if find(marks, "\5", 1, true) then
     local a, mb, me = {}, {}, {}
     for k, g in ipairs(caps) do
       local x = m[g + 1]
@@ -150,7 +158,7 @@ local function part(S, p, w, i, j)
 end
 
 -- a pattern with any of the marks: matched here, never by bash's matcher
-function P.has(p) return find(p, "[\1-\5]") ~= nil end
+function P.has(p) return find(p, "[\1-\5]") and find(bare(p), "[\1-\5]") ~= nil end
 function P.test(S, p, s) return (part(S, p, s, 1, #s)) end
 
 -- the byte offsets where characters end (0 the start), in a multibyte locale; bytes elsewhere
@@ -255,7 +263,7 @@ end
 
 -- in filename generation these flags are not done: refused
 function P.noglob(S, p)
-  if find(p, "[\1-\5]") then refuse(S, "glob flags (#b), (#m), (#s) or (#e) in filename generation") end
+  if P.has(p) then refuse(S, "glob flags (#b), (#m), (#s) or (#e) in filename generation") end
   return p
 end
 
@@ -385,7 +393,7 @@ local function zclass(S, t, filename)
       return nil
     end
     if filename then chars = gsub(chars, "/", "") end
-    return (name == "WORD" and "[:alnum:]" or "") .. gsub(chars, "[!%^%[%]%-\\]", "\\%0")
+    return (name == "WORD" and "[:alnum:]" or "") .. gsub(chars, "[!%^%[%]%-\\\1-\5]", "\\%0")
   end
   t = gsub(t, "%[:(%u+):%]", members)
   if t == "[]" then return "!(*)" end
@@ -445,6 +453,7 @@ end
 
 local function zp(S, s, filename, extended)
   local off = S.zdisabled
+  s = plain(s)
   if not off and not find(s, "[(^#~<|]") and not find(s, "%[:%u+:%]") then return s end
   local eg = extended or opt(S, "extendedglob")
   local shglob = opt(S, "shglob")
@@ -590,6 +599,6 @@ function Z.pat(S, fr, cs, extended)
   return zp(S, p, false, extended), anc, hq
 end
 
-X.zrx = P.test
+X.zrx = P
 J.zrx = P
 return P

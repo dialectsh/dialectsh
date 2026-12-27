@@ -161,7 +161,7 @@ Measured after the clang-format pass; `proto/t/shape.baseline` has the numbers f
 2. **`core/vp.c`** (6,277 lines, once 10,948): the thread, signal and futex core, the most dangerous code and the
    hardest to review. Moved out so far, with the internal headers `core/vp_int.h` and `core/vp_strand.h`: heap
    accounting, owned resources, the child environment, stdio, opening and file queries, the pool of Lua states, the
-   byte form of a strand, its result and the runtime's own anonymous files.
+   byte form of a strand, its result, the runtime's own anonymous files, and the limits and the hand-over of a launch.
    Left, along its `// ----------` seams: the strand table, the strand count, the Lua API, the process strands.
 3. **The dsh language**. Done. The runtime parts live in `lib/rt/` and the shared script library in `lib/pure/`.
    `lib/fe_dsh.lua` loads the parser, resolver and emitter from `lib/dsh/` through the frontend's `require`.

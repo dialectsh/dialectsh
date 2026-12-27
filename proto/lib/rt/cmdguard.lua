@@ -48,6 +48,13 @@ for _, name in ipairs({"unlink", "mkdir", "chmod", "chown", "utime", "symlink"})
     return self.h[name](self.h, ...)
   end
 end
+-- the extended attributes of from, another hold: their values are read, so from is asked about as a file read is. One
+-- that is refused is told to the hold, which then copies none
+function Held:copyxattr(from, mode)
+  local ok, e, no = self:claim()
+  if not ok then return nil, e, no end
+  return self.h:copyxattr(from.h, mode, refused(from.path, from.real, "<"))
+end
 -- the entry removed to be made again by h:open("wx"): the new file is asked about before the old one goes
 function Held:renew()
   local ok, e, no = self:claim()

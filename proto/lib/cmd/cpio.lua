@@ -58,4 +58,4 @@ local function run(S,a)
   end
   return R.exec(S,a,nil,"util",{"applet"})
 end
-return {run=run,accepts=R.accepts.cpio}
+return {run=run,accepts=R.accepts.cpio,wraps=true}

@@ -2,7 +2,7 @@
 // fuzz_applet.c - the C utilities that read archives and compressed data, and onetrue-awk, as dialectsh runs them:
 // compiled and linked as in dialectsh (build.sh's objects of a V=-fuzz build) and started the way
 // `dialectsh --applet-c NAME ARGS` starts one (core/vp.c's main, compiled here as dsh_main). APPLET picks the target:
-//   tar    toybox tar -t (-v) or -x into a scratch directory; cpio  toybox cpio -t or -id from standard input;
+//   tar    toybox tar -t (-v), -x into a scratch directory, -r or -u, from a file or a pipe; cpio  toybox cpio -t, -id or -idu from standard input;
 //   bzcat, xzcat  toybox's decoders, standard input to /dev/null;  awk  onetrue-awk -f PROGRAM INPUT
 // Each input runs in a process of its own (fuzz_fork: the utility ends the process; a program may loop on purpose,
 // so a timeout is not a finding). The process cannot execute programs (seccomp: execve fails), so awk's system() and
@@ -67,6 +67,29 @@ static void wfile(const char *p, const uint8_t *d, size_t n) {
   }
   close(fd);
 }
+// the input behind a pipe, written by a process of its own
+static int feed(const uint8_t *d, size_t n) {
+  int p[2];
+  if (pipe(p))
+    _exit(3);
+  pid_t pid = fork();
+  if (pid < 0)
+    _exit(3);
+  if (!pid) {
+    signal(SIGPIPE, SIG_DFL);
+    close(p[0]);
+    while (n) {
+      ssize_t w = write(p[1], d, n);
+      if (w <= 0)
+        break;
+      d += w;
+      n -= (size_t)w;
+    }
+    _exit(0);
+  }
+  close(p[1]);
+  return p[0];
+}
 static void child(const uint8_t *d, size_t n) {
   // a clean scratch directory w/ under the run's directory (what the last input extracted is removed first)
   nftw("w", opendirs, 16, FTW_PHYS);
@@ -90,17 +113,28 @@ static void child(const uint8_t *d, size_t n) {
   } else {
     wfile("in", d, n);
     if (!strcmp(APPLET, "tar")) {
-      if (fl & 1) {
-        v[c++] = "-xf";
+      // (8: from standard input, a pipe's reader for all but the seeks; 16: append; 32: names change on the way)
+      if (fl & 16) {
+        v[c++] = fl & 1 ? "-uf" : "-rf";
         v[c++] = "in";
-        v[c++] = "-C";
         v[c++] = "w";
       } else {
-        v[c++] = fl & 2 ? "-tvf" : "-tf";
-        v[c++] = "in";
+        v[c++] = fl & 1 ? "-xf" : fl & 2 ? "-tvf" : "-tf";
+        v[c++] = fl & 8 ? "-" : "in";
+        if (fl & 1) {
+          v[c++] = "-C";
+          v[c++] = "w";
+        }
+        if (fl & 32) {
+          v[c++] = "--strip-components=1";
+          v[c++] = "--xform=s,a,../b,";
+          v[c++] = "--show-transformed-names";
+        }
+        if (fl & 8)
+          in = feed(d, n);
       }
     } else if (!strcmp(APPLET, "cpio")) {
-      v[c++] = fl & 1 ? "-id" : "-it";
+      v[c++] = fl & 1 ? (fl & 8 ? "-idu" : "-id") : "-it";
       if (fl & 2)
         v[c++] = "-v";
       in = open("in", O_RDONLY);

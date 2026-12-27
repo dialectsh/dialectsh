@@ -972,6 +972,9 @@ void grep_main(void)
 
   if (FLAG(r)) {
     // Iterate through -r arguments. Use "." as default if none provided.
+    // (dialectsh: a file or directory that cannot be read makes the status 2
+    // also when something matched, as GNU)
+    toys.exitval = 0;
     for (ss = *ss ? ss : (char *[]){".", 0}; *ss; ss++) {
       // (dialectsh: "-" counts as tried, so a match there exits 0)
       if (!strcmp(*ss, "-")) {
@@ -981,6 +984,8 @@ void grep_main(void)
       // (dialectsh: a symlink named as an argument is followed, also by -r)
       else dirtree_flagread(*ss, DIRTREE_SYMFOLLOW, do_grep_r);
     }
+    if (toys.exitval) grep_rderr = 1;
+    toys.exitval = 2;
   } else {
     if (*ss && (TT.S || TT.M)) {
       char **src = ss, **dst = ss;

@@ -1,0 +1,122 @@
+== relative
+file D/app/bin/run.py argv ['app/bin/run.py', 'one', 'two'] path 'D/app/bin'
+main None True <module '__main__' from 'D/app/bin/run.py'>
+code D/app/bin/run.py
+inspect D/app/bin/run.py D/app/bin/run.py D/app/bin/run.py
+trace File "D/app/bin/run.py", line 28, in <module>
+warning D/app/bin/run.py 33
+after chdir True
+== dot
+file D/./app/bin/run.py argv ['./app/bin/run.py'] path 'D/app/bin'
+main None True <module '__main__' from 'D/./app/bin/run.py'>
+code D/./app/bin/run.py
+inspect D/./app/bin/run.py D/./app/bin/run.py D/app/bin/run.py
+trace File "D/./app/bin/run.py", line 28, in <module>
+warning D/./app/bin/run.py 33
+after chdir True
+== dotdot
+file D/app/lib/../bin//run.py argv ['app/lib/../bin//run.py'] path 'D/app/bin'
+main None True <module '__main__' from 'D/app/lib/../bin//run.py'>
+code D/app/lib/../bin//run.py
+inspect D/app/lib/../bin//run.py D/app/lib/../bin//run.py D/app/bin/run.py
+trace File "D/app/lib/../bin//run.py", line 28, in <module>
+warning D/app/lib/../bin//run.py 33
+after chdir True
+== link
+file D/app/link.py argv ['app/link.py'] path 'D/app/bin'
+main None True <module '__main__' from 'D/app/link.py'>
+code D/app/link.py
+inspect D/app/link.py D/app/link.py D/app/link.py
+trace File "D/app/link.py", line 28, in <module>
+warning D/app/link.py 33
+after chdir True
+== link-directory
+file D/linked/bin/run.py argv ['linked/bin/run.py'] path 'D/app/bin'
+main None True <module '__main__' from 'D/linked/bin/run.py'>
+code D/linked/bin/run.py
+inspect D/linked/bin/run.py D/linked/bin/run.py D/linked/bin/run.py
+trace File "D/linked/bin/run.py", line 28, in <module>
+warning D/linked/bin/run.py 33
+after chdir True
+== absolute
+file D/app/bin/run.py argv ['D/app/bin/run.py'] path 'D/app/bin'
+main None True <module '__main__' from 'D/app/bin/run.py'>
+code D/app/bin/run.py
+inspect D/app/bin/run.py D/app/bin/run.py D/app/bin/run.py
+trace File "D/app/bin/run.py", line 28, in <module>
+warning D/app/bin/run.py 33
+after chdir True
+== module
+file D/app/lib/mod.py argv ['D/app/lib/mod.py'] path 'D'
+main D/app/lib/mod.py False -
+code D/app/lib/mod.py
+inspect D/app/lib/mod.py D/app/lib/mod.py D/app/lib/mod.py
+trace File "D/app/lib/mod.py", line 28, in <module>
+warning D/app/lib/mod.py 33
+after chdir True
+== stdin
+file <stdin> argv [''] path ''
+main None True -
+code <stdin>
+trace File "<stdin>", line 28, in <module>
+warning <stdin> 33
+after chdir False
+== stdin-dash
+file <stdin> argv ['-', 'one', 'two'] path ''
+main None True -
+code <stdin>
+trace File "<stdin>", line 28, in <module>
+warning <stdin> 33
+after chdir False
+== stdin-dash-options
+file <stdin> argv ['-', '--', 'one', '--', 'two'] path ''
+main None True -
+code <stdin>
+trace File "<stdin>", line 28, in <module>
+warning <stdin> 33
+after chdir False
+== options-stdin-dash
+file <stdin> argv ['-', 'one'] path ''
+main None True -
+code <stdin>
+trace File "<stdin>", line 28, in <module>
+warning <stdin> 33
+after chdir False
+== command
+absent absent None
+== name
+file D/app/bin/run.py argv ['run.py'] path 'D/app/bin'
+main None True <module '__main__' from 'D/app/bin/run.py'>
+code D/app/bin/run.py
+inspect D/app/bin/run.py D/app/bin/run.py D/app/bin/run.py
+trace File "D/app/bin/run.py", line 28, in <module>
+warning D/app/bin/run.py 33
+after chdir True
+== up
+file D/app/bin/../bin/run.py argv ['../bin/run.py'] path 'D/app/bin'
+main None True <module '__main__' from 'D/app/bin/../bin/run.py'>
+code D/app/bin/../bin/run.py
+inspect D/app/bin/../bin/run.py D/app/bin/../bin/run.py D/app/bin/run.py
+trace File "D/app/bin/../bin/run.py", line 28, in <module>
+warning D/app/bin/../bin/run.py 33
+after chdir True
+== shebang
+file D/app/bin/./prog argv ['./prog'] path 'D/app/bin'
+main None True <module '__main__' from 'D/app/bin/./prog'>
+code D/app/bin/./prog
+inspect D/app/bin/./prog D/app/bin/./prog D/app/bin/prog
+trace File "D/app/bin/./prog", line 29, in <module>
+warning D/app/bin/./prog 34
+after chdir True
+== path
+file D/app/bin/prog argv ['D/app/bin/prog'] path 'D/app/bin'
+main None True <module '__main__' from 'D/app/bin/prog'>
+code D/app/bin/prog
+inspect D/app/bin/prog D/app/bin/prog D/app/bin/prog
+trace File "D/app/bin/prog", line 29, in <module>
+warning D/app/bin/prog 34
+after chdir True
+== syntax error
+  File "D/app/bin/./bad.py", line 1
+== deleted directory
+D/app/bin/short.py ['D/app/bin/short.py']

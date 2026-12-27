@@ -126,6 +126,9 @@ function M.init(P, G)
     if x.attrs.command~="HEAD" then H.method(x.attrs.wfile,"write",P.bytes(s)) end
     return N
   end)
+  -- (a packed file is sent as that, not as what is in it; other names are mimetypes' matter)
+  local packed={[".gz"]="application/gzip",[".Z"]="application/octet-stream",[".bz2"]="application/x-bzip2",
+    [".xz"]="application/x-xz"}
   local function serve(a)
     local x=a[1]
     local path=P.import_module("posixpath",0)
@@ -138,7 +141,8 @@ function M.init(P, G)
     local f=H.call(P.builtins.open,file,"rb")
     local data=H.method(f,"read")
     H.method(f,"close")
-    local mime=P.get(H.method(P.import_module("mimetypes",0),"guess_type",file),0)
+    local ext=file:match("%.[^./]+$") or ""
+    local mime=packed[ext] or packed[ext:lower()] or P.get(H.method(P.import_module("mimetypes",0),"guess_file_type",file),0)
     H.method(x,"send_response",200)
     H.method(x,"send_header","Content-Type",mime==N and "application/octet-stream" or mime)
     H.method(x,"send_header","Content-Length",#data.raw)

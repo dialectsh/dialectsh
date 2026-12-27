@@ -162,9 +162,10 @@ local function apply(o, k, v)
     if not fd then return false, v .. ": " .. tostring(e) end
     local t = {}
     repeat
-      local d = vp.read(fd, 65536)
+      local d, why = vp.read(fd, 65536)
+      if not d then vp.close(fd) return false, v .. ": " .. tostring(why) end
       t[#t + 1] = d
-    until not d or d == ""
+    until d == ""
     vp.close(fd)
     for line in table.concat(t):gmatch("[^\n]+") do o.x[#o.x + 1] = line end
   elseif k == "ignore-matching-lines" then o.I[#o.I + 1] = v

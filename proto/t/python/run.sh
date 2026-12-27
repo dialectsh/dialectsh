@@ -13,7 +13,13 @@ check() {
   name=$1 status=$2 out=$3 err=$4
   shift 4
   rc=0
-  "$D" "$@" >"$T/out" 2>"$T/err" || rc=$?
+  if [ "$name" = limit-dbm-killed ]; then
+    # Keep sh's signal diagnostic on wait's stderr, separate from the interpreter's.
+    "$D" "$@" >"$T/out" 2>"$T/err" &
+    wait $! 2>/dev/null || rc=$?
+  else
+    "$D" "$@" >"$T/out" 2>"$T/err" || rc=$?
+  fi
   if [ "$rc" = "$status" ] && [ "$(cat "$T/out")" = "$out" ] &&
       { if [ -z "$err" ]; then [ ! -s "$T/err" ]; else grep -Fq "$err" "$T/err"; fi; }; then
     echo "ok $name"
@@ -81,6 +87,47 @@ print(tarfile.open(fileobj=io.BytesIO(out.getvalue())).getnames())'
   check policy-sockets-control 0 "$(sed 's/PermissionError 13$/ConnectionRefusedError 111/
     s/PermissionError \[.*/ConnectionRefusedError [Errno 111] Connection refused/; s/^bind .*/bind done/' "$P/smoke/policy_net.out")" "" \
     --dialect python "$P/smoke/policy_net.py"
+)
+# dbm.dumb replaces its index whole: other working directories, links, readers, and a kill at any moment.
+(
+  D=$(readlink -f "$D")
+  mkdir "$T/dbm"
+  cd "$T/dbm"
+  check dbm-replace 0 "$(cat "$P/smoke/dbm_replace.out")" "" --dialect python "$P/smoke/dbm_replace.py" "$D"
+  mkdir signals
+  cd signals
+  check dbm-signals 0 "$(cat "$P/smoke/dbm_signals.out")" "" --dialect python "$P/smoke/dbm_signals.py" "$D"
+  cd ..
+  mkdir shared
+  cd shared
+  ulimit -f 20000
+  check dbm-shared 0 "$(cat "$P/smoke/dbm_shared.out")" "" --dialect python "$P/smoke/dbm_shared.py" "$D"
+)
+(
+  D=$(readlink -f "$D")
+  mkdir "$T/policy-dbm"
+  cd "$T/policy-dbm"
+  printf "'a', (0, 1)\n" > ro.dir
+  printf 1 > ro.dat
+  DSH_POLICY=$P/smoke/policy_dbm.lua; export DSH_POLICY
+  check policy-dbm 0 "$(cat "$P/smoke/policy_dbm.out")" "" --dialect python "$P/smoke/policy_dbm.py"
+)
+# A file size limit: a file longer than it can still be cut, and what cannot be written loses nothing that was there.
+# (Python ignores SIGXFSZ, so a write past the limit fails, as in CPython; the programs it starts do not)
+(
+  D=$(readlink -f "$D")
+  mkdir "$T/limit"
+  cd "$T/limit"
+  head -c 1200000 /dev/zero > big
+  ulimit -f 200
+  check limit-truncate 0 "$(cat "$P/smoke/limit_truncate.out")" "" --dialect python "$P/smoke/limit_truncate.py"
+  check limit-write 0 "$(cat "$P/smoke/limit_write.out")" "" --dialect python "$P/smoke/limit_write.py"
+  check limit-dbm 0 "$(cat "$P/smoke/limit_dbm.out")" "" --dialect python "$P/smoke/limit_dbm.py"
+  ulimit -c 0
+  check limit-dbm-killed 153 True "" --dialect python "$P/smoke/limit_dbm_killed.py" write
+  check limit-dbm-after 0 "{b'a': b'old'}" "" --dialect python "$P/smoke/limit_dbm_killed.py" read
+  trap '' XFSZ
+  check limit-dbm-ignored 0 "$(cat "$P/smoke/limit_dbm.out")" "" --dialect python "$P/smoke/limit_dbm.py"
 )
 # Run as a real script. The differential exec wrapper retains its globals.
 check generator-shutdown 0 "$(cat "$P/smoke/generator_shutdown.out")" "" --dialect python "$P/smoke/generator_shutdown.py"
@@ -185,6 +232,27 @@ PY
 print(site.ENABLE_USER_SITE, site.getsitepackages() == ['$v'], site.USER_SITE == '$u')
 n = len(sys.path); site.addsitedir('$T/extra'); site.addsitedir('$T/extra'); print(sys.path[n:])"
 )
+# __file__ and the other names of the program's file, by every kind of path, compared with CPython 3.13's answers
+if sh "$P/smoke/main_file.sh" "$(dirname "$(readlink -f "$D")")/dialectsh-python" >"$T/out" 2>"$T/err" &&
+    diff "$P/smoke/main_file.out" "$T/out" >"$T/diff"; then
+  echo "ok main-file"
+else
+  echo "BAD main-file"
+  cat "$T/err" "$T/diff"
+  : >"$T/bad"
+fi
+# -h is --help before -c, alone or with it; the rest of the word -c is in is the program, and so is no option after it
+py=$(dirname "$(readlink -f "$D")")/dialectsh-python
+"$py" --help >"$T/help"
+if [ -s "$T/help" ] && echo 'print(1)' | "$py" -h | cmp - "$T/help" && "$py" -hc 'print(1)' | cmp - "$T/help" &&
+    echo 'print(1)' | "$py" -u -h | cmp - "$T/help" &&
+    [ "$("$py" '-ucimport sys; print(sys.argv)' -h)" = "['-c', '-h']" ] &&
+    [ "$("$py" -c 'import sys; print(sys.argv)' -h)" = "['-c', '-h']" ]; then
+  echo "ok help-letter"
+else
+  echo "BAD help-letter"
+  : >"$T/bad"
+fi
 check command-path 0 "''" "" --dialect python -c 'import sys; print(repr(sys.path[0]))'
 echo 'value = 1' >"$T/editable.py"
 cat >"$T/change.py" <<'PY'

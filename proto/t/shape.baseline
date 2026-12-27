@@ -4,8 +4,8 @@
 # never grow. Written only by sh proto/t/shape.sh --update, which lowers numbers and never raises one.
 # format 2
 proto/core/gate.lua 201 4 388 0
-proto/core/vp.c 6240 0 139 0
-proto/lib/bash/parse.lua 2014 37 251 0
+proto/core/vp.c 6067 0 139 0
+proto/lib/bash/parse.lua 2014 34 251 0
 proto/lib/cmd/grep.lua 260 2 438 0
 proto/lib/cmd/jq.lua 515 0 159 0 0 2 0
 proto/lib/cmd/rg.lua 391 8 209 0

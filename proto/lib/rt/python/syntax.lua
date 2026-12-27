@@ -43,7 +43,7 @@ local function detail(err, text, previous, line)
 end
 
 function M.report(S, source, err)
-  local filename = S.file and R.need("python/source").absolute_entry(S.file)
+  local filename = S.file and R.need("python/source").program_file(S.file)
     or (S.script and "<string>" or "<stdin>")
   local line = err.line or 1
   local text, previous = location(source, line)

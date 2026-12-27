@@ -1,0 +1,83 @@
+a.tar.gz ('application/x-tar', 'gzip') ('application/x-tar', 'gzip') ('application/x-tar', 'gzip') ('application/x-tar', 'gzip')
+a.tgz ('application/x-tar', 'gzip') ('application/x-tar', 'gzip') ('application/x-tar', 'gzip') ('application/x-tar', 'gzip')
+a.TGZ ('application/x-tar', 'gzip') ('application/x-tar', 'gzip') ('application/x-tar', 'gzip') ('application/x-tar', 'gzip')
+a.gz (None, 'gzip') (None, 'gzip') (None, 'gzip') (None, 'gzip')
+a.GZ (None, None) (None, None) (None, None) (None, None)
+a.Z (None, 'compress') (None, 'compress') (None, 'compress') (None, 'compress')
+a.z (None, None) (None, None) (None, None) (None, None)
+a.tar.Z ('application/x-tar', 'compress') ('application/x-tar', 'compress') ('application/x-tar', 'compress') ('application/x-tar', 'compress')
+a.tbz2 ('application/x-tar', 'bzip2') ('application/x-tar', 'bzip2') ('application/x-tar', 'bzip2') ('application/x-tar', 'bzip2')
+a.svgz ('image/svg+xml', 'gzip') ('image/svg+xml', 'gzip') ('image/svg+xml', 'gzip') ('image/svg+xml', 'gzip')
+a.svg.gz ('image/svg+xml', 'gzip') ('image/svg+xml', 'gzip') ('image/svg+xml', 'gzip') ('image/svg+xml', 'gzip')
+a.txz ('application/x-tar', 'xz') ('application/x-tar', 'xz') ('application/x-tar', 'xz') ('application/x-tar', 'xz')
+a.tz ('application/x-tar', 'gzip') ('application/x-tar', 'gzip') ('application/x-tar', 'gzip') ('application/x-tar', 'gzip')
+a.taz ('application/x-tar', 'gzip') ('application/x-tar', 'gzip') ('application/x-tar', 'gzip') ('application/x-tar', 'gzip')
+a.html.br ('text/html', 'br') ('text/html', 'br') ('text/html', 'br') ('text/html', 'br')
+a.xz (None, 'xz') (None, 'xz') (None, 'xz') (None, 'xz')
+A.PY ('text/x-python', None) ('text/x-python', None) ('text/x-python', None) ('text/x-python', None)
+a.py ('text/x-python', None) ('text/x-python', None) ('text/x-python', None) ('text/x-python', None)
+a.md ('text/markdown', None) ('text/markdown', None) ('text/markdown', None) ('text/markdown', None)
+a (None, None) (None, None) (None, None) (None, None)
+.py (None, None) (None, None) (None, None) (None, None)
+.bashrc (None, None) (None, None) (None, None) (None, None)
+a. (None, None) (None, None) (None, None) (None, None)
+d.py/file (None, None) (None, None) (None, None) (None, None)
+... (None, None) (None, None) (None, None) (None, None)
+..py (None, None) (None, None) (None, None) (None, None)
+a.unknown (None, None) (None, None) (None, None) (None, None)
+x.html?y (None, None) (None, None) (None, None) (None, None)
+x#y.html ('text/html', None) ('text/html', None) ('text/html', None) ('text/html', None)
+//h/x.png ('image/png', None) ('image/png', None) ('image/png', None) ('image/png', None)
+c:/x.html ('text/html', None) ('text/html', None) ('text/html', None) ('text/html', None)
+http://h/x.html?q=a.png#f.js ('text/html', None) ('text/html', None) ('text/javascript', None) ('text/javascript', None)
+http://h.com (None, None) (None, None) (None, None) (None, None)
+http://h/a.tar.gz ('application/x-tar', 'gzip') ('application/x-tar', 'gzip') ('application/x-tar', 'gzip') ('application/x-tar', 'gzip')
+http://h/x.tar.gz;type=a ('application/x-tar', 'gzip') ('application/x-tar', 'gzip') (None, None) (None, None)
+file:///x/y.pdf ('application/pdf', None) ('application/pdf', None) ('application/pdf', None) ('application/pdf', None)
+mailto:x.html ('text/html', None) ('text/html', None) ('text/html', None) ('text/html', None)
+data:text/html,abc ('text/html', None) ('text/html', None) (None, None) (None, None)
+data:,x ('text/plain', None) ('text/plain', None) (None, None) (None, None)
+data:image/png;base64,xx ('image/png', None) ('image/png', None) (None, None) (None, None)
+data:;charset=u,x ('text/plain', None) ('text/plain', None) (None, None) (None, None)
+data:foo (None, None) (None, None) (None, None) (None, None)
+data:foo,x ('text/plain', None) ('text/plain', None) (None, None) (None, None)
+data:a=b,x ('text/plain', None) ('text/plain', None) (None, None) (None, None)
+DATA:text/css,x ('text/css', None) ('text/css', None) (None, None) (None, None)
+x.gz.gz (None, 'gzip') (None, 'gzip') (None, 'gzip') (None, 'gzip')
+x.rtf ('text/rtf', None) ('text/rtf', None) ('text/rtf', None) ('text/rtf', None)
+x.jpg ('image/jpeg', None) ('image/jpeg', None) ('image/jpeg', None) ('image/jpeg', None)
+x.xul (None, None) ('text/xul', None) (None, None) ('text/xul', None)
+x.mid (None, None) ('audio/midi', None) (None, None) ('audio/midi', None)
+x.pict (None, None) ('image/pict', None) (None, None) ('image/pict', None)
+ (None, None) (None, None) (None, None) (None, None)
+a b.txt ('text/plain', None) ('text/plain', None) ('text/plain', None) ('text/plain', None)
+é.txt ('text/plain', None) ('text/plain', None) ('text/plain', None) ('text/plain', None)
+b'x.txt' ('text/plain', None) ('text/plain', None) ('text/plain', None) ('text/plain', None)
+q/x.tar.gz ('application/x-tar', 'gzip') ('application/x-tar', 'gzip') ('application/x-tar', 'gzip') ('application/x-tar', 'gzip')
+3 TypeError: expected str, bytes or os.PathLike object, not int TypeError: expected str, bytes or os.PathLike object, not int TypeError: expected str, bytes or os.PathLike object, not int TypeError: expected str, bytes or os.PathLike object, not int
+None TypeError: expected str, bytes or os.PathLike object, not NoneType TypeError: expected str, bytes or os.PathLike object, not NoneType TypeError: expected str, bytes or os.PathLike object, not NoneType TypeError: expected str, bytes or os.PathLike object, not NoneType
+text/html .html .html ['.html', '.htm'] ['.html', '.htm']
+TEXT/HTML .html .html ['.html', '.htm'] ['.html', '.htm']
+image/jpg None .jpg [] ['.jpg']
+image/jpeg .jpg .jpg ['.jpg', '.jpe', '.jpeg'] ['.jpg', '.jpe', '.jpeg']
+foo/bar None None [] []
+audio/midi None .midi [] ['.midi', '.mid']
+ None None [] []
+text/html; charset=utf-8 None None [] []
+3 AttributeError: 'int' object has no attribute 'lower' AttributeError: 'int' object has no attribute 'lower' AttributeError: 'int' object has no attribute 'lower' AttributeError: 'int' object has no attribute 'lower'
+('text/html', None) ['.foo'] ['.html', '.htm', '.foo']
+(None, None) ('x/y', None) x/y
+('k/k', None) ('k/k', 'enc') []
+text/one text/html text/x-python False False None
+('text/one', None) (None, None) ['.html', '.htm', '.one2'] 2 ['.one', '.uno'] False
+('a/b', None) (None, None) .uno
+(None, None) ('i/o', None)
+FileNotFoundError
+('text/one', None) ('text/html', None) text/one
+True ('text/one', None) (None, None) (None, None)
+('TEXT/X-PYTHON', None) ('APPLICATION/X-TAR', 'gzip')
+TypeError: guess_type() missing 1 required positional argument: 'url'
+TypeError: guess_type() got an unexpected keyword argument 'x'
+TypeError: guess_file_type() takes 1 positional argument but 2 were given
+TypeError: add_type() missing 1 required positional argument: 'ext'
+(url, strict=True) (path, *, strict=True) (type, strict=True) (type, ext, strict=True) (files=None) (file) (filenames=(), strict=True) (self, url, strict=True)

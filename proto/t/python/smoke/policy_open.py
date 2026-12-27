@@ -55,4 +55,32 @@ try:
     os.truncate("fa", 0)
 except PermissionError as e:
     print("os.truncate", e.strerror)
+fd = os.open("fa", W | A)
+for fn in (os.ftruncate, os.truncate):
+    try:
+        fn(fd, 0)
+    except PermissionError as e:
+        print("os." + fn.__name__, e.strerror)
+os.close(fd)
 print(open("fa").read())
+# a file told as read is not changed through its descriptor, whatever the file object is for; nothing is asked again
+def size(what, name, flags, mode, n):
+    try:
+        with os.fdopen(os.open(name, flags), mode) as f:
+            f.truncate(n)
+        print(what, os.path.getsize(name))
+    except OSError as e:
+        print(what, e.errno, os.path.getsize(name))
+for mode in ("wb", "w", "r+", "r+b", "ab"):
+    size("read, cut", "fw", R, mode, 0)
+    size("read, extended", "fw", R, mode, 9)
+fd = os.open("fw", R)
+try:
+    os.ftruncate(fd, 0)
+except OSError as e:
+    print("read, os.ftruncate", e.errno)
+os.close(fd)
+# one told as a write is not asked about again
+size("write", "f", W, "wb", 3)
+size("both", "f", RW, "r+b", 2)
+size("both append", "f", RW | A, "r+b", 1)

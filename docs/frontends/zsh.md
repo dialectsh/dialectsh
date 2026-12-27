@@ -10,7 +10,7 @@ $ dialectsh-zsh -c 'files=(a.txt b.log c.txt); print -l ${(o)files:#*.log}'
 a.txt
 c.txt
 $ dialectsh-zsh --version | head -n 1
-dialectsh 0.1.5 (zsh 5.9 compatible script mode, non-interactive)
+dialectsh 0.1.6 (zsh 5.9 compatible script mode, non-interactive)
 ```
 
 A link named `zsh` runs the same mode.
@@ -48,7 +48,8 @@ without that file, but the explicit load still reports the missing file.
 
 The [compatibility harness](https://github.com/dialectsh/dialectsh-tests) runs each upstream
 case with its file's setup in a fresh directory. With the 0.1.2 release build, 1,314 of the 2,110 `zsh-ztst` cases
-match, where the stored reference zsh passes 1,387, and 89 of the 93 `zsh-cases`. Many of the other upstream cases also
+match, where the stored reference zsh passes 1,387, and 89 of the 93 `zsh-cases`,
+the part of the project cases above that is published there. Many of the other upstream cases also
 fail for the reference: they depend on state from earlier cases, an upstream build tree, or interactive facilities.
 
 Of 711 files from oh-my-zsh, zsh-users, pure and zsh-defer, 608 behave as in zsh when sourced, 98 are refused with a

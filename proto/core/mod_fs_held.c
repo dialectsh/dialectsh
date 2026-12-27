@@ -200,6 +200,89 @@ static int h_chmod(lua_State *L) {
   }
   return dfs_hok(L, fchmodat(h->fd, h->name, m, 0));
 }
+// left out by h:copyxattr as python's shutil leaves it out: the file system or the user cannot have this attribute
+static int xattr_not_here(int e) {
+  return e == ENOTSUP || e == EOPNOTSUPP || e == ENODATA || e == EINVAL || e == EPERM || e == EACCES;
+}
+// the value of an extended attribute, or the list of the names (name NULL), of the file at path, as a userdata on the
+// stack (nil when it fails). One that grows while it is read is read again. -> its length, or -1 (errno)
+static ssize_t readxattr(lua_State *L, const char *path, const char *name, char **value) {
+  ssize_t n = -1;
+  lua_pushnil(L);
+  for (int i = 0; i < 10; i++) {
+    n = name ? getxattr(path, name, NULL, 0) : listxattr(path, NULL, 0);
+    if (n < 0)
+      break;
+    size_t room = (size_t)n + 1;
+    lua_pop(L, 1);
+    // (Lua's memory, which an error in between cannot leak)
+    *value = lua_newuserdatauv(L, room, 0);
+    n = name ? getxattr(path, name, *value, room) : listxattr(path, *value, room);
+    if (n >= 0 || errno != ERANGE)
+      break;
+  }
+  return n;
+}
+// a path for what a hold leads to, in b or the hold's own; NULL (errno): nothing, or a link that was not followed
+static const char *heldpath(const Held *h, char *b) {
+  if (h->ref < 0 && h->fd == AT_FDCWD)
+    return h->name;
+  errno = h->ref < 0 ? ENOENT : ELOOP;
+  if (h->ref < 0 || S_ISLNK(h->mode))
+    return NULL;
+  refpath(h, b);
+  return b;
+}
+// the extended attribute name goes from the file at from to the one at to -> 0 or errno
+static int copyone(lua_State *L, const char *from, const char *to, const char *name) {
+  char *value;
+  ssize_t size = readxattr(L, from, name, &value);
+  int e = size < 0 || setxattr(to, name, value, (size_t)size, 0) ? errno : 0;
+  lua_pop(L, 1);
+  return e;
+}
+// h:copyxattr(from, mode, refused) -> true, lost | nil, message, errno: the extended attributes of the held from (its
+// ACL and SELinux label are among them) go to this entry, which is to have mode next. What cannot be set there is left
+// out; refused: nothing is read, as a policy keeps from from being read. lost: an ACL was left out, and the group bits
+// of mode are its mask. Until then the entry has no right that mode does not give it, so an error leaves it private
+static int h_copyxattr(lua_State *L) {
+  char pf[64], pt[64];
+  const char *to = heldpath(dfs_ckheld(L, 1), pt), *from = to ? heldpath(dfs_ckheld(L, 2), pf) : NULL;
+  mode_t mode = (mode_t)luaL_checkinteger(L, 3);
+  int refused = lua_toboolean(L, 4);
+  struct stat st;
+  if (!from || stat(to, &st))
+    return dfs_fderr(L, errno);
+  static const char ACL[] = "system.posix_acl_access";
+  // (an ACL that cannot be read is there all the same)
+  int lost = getxattr(from, ACL, NULL, 0) >= 0 || (errno != ENODATA && errno != ENOTSUP && errno != EOPNOTSUPP);
+  mode_t less = (st.st_mode & mode & (lost ? 07707 : 07777)) | 0600;
+  // (one that cannot be made is no error: vfat takes few modes)
+  if (less != (st.st_mode & 07777) && chmod(to, less))
+    errno = 0;
+  if (refused) {
+    lua_pushboolean(L, 1);
+    lua_pushboolean(L, lost);
+    return 2;
+  }
+  char *names;
+  ssize_t n = readxattr(L, from, NULL, &names);
+  if (n < 0 && !xattr_not_here(errno))
+    return dfs_fderr(L, errno);
+  for (ssize_t i = 0; i < n; i += (ssize_t)strlen(names + i) + 1) {
+    int e = strcmp(names + i, ACL) ? copyone(L, from, to, names + i) : 0;
+    if (e && !xattr_not_here(e))
+      return dfs_fderr(L, e);
+  }
+  // (last: the owner's own entry may not give the right to write, which user.* attributes take)
+  int e = lost ? copyone(L, from, to, ACL) : 0;
+  if (e && !xattr_not_here(e))
+    return dfs_fderr(L, e);
+  lost = e != 0;
+  lua_pushboolean(L, 1);
+  lua_pushboolean(L, lost);
+  return 2;
+}
 // h:chown(uid, gid): -1 keeps an id; the entry itself, so a link that was not followed is changed, not its target
 static int h_chown(lua_State *L) {
   Held *h = dfs_ckheld(L, 1);
@@ -841,6 +924,7 @@ void dfs_heldopen(lua_State *L) {
                                {"mkdir", h_mkdir},
                                {"chmod", h_chmod},
                                {"chown", h_chown},
+                               {"copyxattr", h_copyxattr},
                                {"utime", h_utime},
                                {"symlink", h_symlink},
                                {"readlink", h_readlink},

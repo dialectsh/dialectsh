@@ -19,13 +19,26 @@ local function dlen(c)
   return 4
 end
 -- codepoint offsets of byte offsets in one subject, counted forward from the last one asked (jq's loop
--- `for (idx = 0; fr < input+b; idx++) fr += decode_length(*fr)`); an ASCII subject counts bytes
+-- `for (idx = 0; fr < input+b; idx++) fr += decode_length(*fr)`); an ASCII subject counts bytes. For an offset before
+-- that one (a capture after its match) the count goes on from the nearest of the places noted at every 64th codepoint
 local function cp_counter(s)
   if not s:find("[\128-\255]") then return function(b) return b end end
   local fr, idx = 0, 0
+  local places = {[0] = 0}
   return function(b)
-    if b < fr then fr, idx = 0, 0 end
-    while fr < b do fr = fr + dlen(s:byte(fr + 1)); idx = idx + 1 end
+    if b < fr then
+      local lo, hi = 0, idx // 64
+      while lo < hi do
+        local mid = (lo + hi + 1) // 2
+        if places[mid] <= b then lo = mid else hi = mid - 1 end
+      end
+      fr, idx = places[lo], lo * 64
+    end
+    while fr < b do
+      fr = fr + dlen(s:byte(fr + 1))
+      idx = idx + 1
+      if idx % 64 == 0 then places[idx // 64] = fr end
+    end
     return idx
   end
 end
