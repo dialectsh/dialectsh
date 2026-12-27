@@ -5,6 +5,7 @@
 #   --full            the complete gate: also every suite of t/full/list.sh (reference programs, Python, compilers,
 #                     a terminal multiplexer); development tree only. t/suites.sh is the same thing
 #   --release BINARY  with --full: the default checks once more on this (release) binary, as suites named rel-NAME
+#   --only NAME,...   of all these the named suites only; not a complete run
 #   --list            print the suites (name, tab, command) and stop
 # -j N (or DSH_CHECK_JOBS=N) runs up to N suites at once; the default is half the processors, at least 1 and at
 # most 8, and -j 1 runs them one after another. The summary lines come in the listed order either way. Each suite
@@ -22,13 +23,14 @@ set -u
 case $0 in */*) cd "${0%/*}/.." || exit 2;; esac
 P=$PWD
 jobs=${DSH_CHECK_JOBS:-}
-full=0 list=0 release=
+full=0 list=0 release= only=
 while :; do
   case ${1:-} in
   -j) [ $# -ge 2 ] || { echo "check: -j needs a number" >&2; exit 2; }; jobs=$2; shift 2;;
   -j*) jobs=${1#-j}; shift;;
   --full) full=1; shift;;
   --list) list=1; shift;;
+  --only) [ -n "${2:-}" ] || { echo "check: --only needs names" >&2; exit 2; }; only=$2; shift 2;;
   --release) [ $# -ge 2 ] || { echo "check: --release needs a binary" >&2; exit 2; }; release=$2; shift 2;;
   -*) echo "check: unknown option $1" >&2; exit 2;;
   *) break;;
@@ -113,6 +115,7 @@ suite() {
   done
   case $names in *" $prefix$1 "*) echo "check: two suites are named $prefix$1" >&2; exit 2;; esac
   names="$names$prefix$1 "
+  case ",$only," in ,,|*",$prefix$1,"*) ;; *) KNOWN= KNOWNSUM=; return;; esac
   total=$((total + 1))
   eval "name_$total=\$prefix\$1 when_$total=\$when kind_$total=\$kind tmo_$total=\$tmo host_$total=\$host" \
     "vlimit_$total=\$vlimit known_$total=\${KNOWN:-} knownsum_$total=\${KNOWNSUM:-}"
@@ -378,8 +381,11 @@ suite shape-test sh "$P"/t/shape-test.sh  # the gate's own tests, under each awk
 # the host-fallback gate: its test, and the other suites' logs joined
 suite --last fallback sh "$P"/t/fallback.sh "$D" "$T/fallback.log"
 if [ "$full" = 1 ]; then . ./t/full/list.sh; fi
+for n in $(printf %s "$only" | tr , ' '); do
+  case $names in *" $n "*) ;; *) echo "check: --only: no suite $n" >&2; exit 2;; esac
+done
 if [ "$list" = 1 ]; then print_list; exit 0; fi
-if [ "$full" = 1 ]; then
+if [ "$full" = 1 ] && [ -z "$only" ]; then
   echo "check: the complete gate in $P, $total suites, $jobs at once"
   floors || exit 2
   for o in '' --full; do

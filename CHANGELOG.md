@@ -13,7 +13,8 @@ never force-pushed, so the `v0.1.0` tag and every commit under it stay as they a
 
 - **Python: a program that signals its parent as soon as it starts** (`kill -USR1 $PPID` in a script that `subprocess`
   started) could be ended by that signal itself, though the parent has a handler for it: one in 1,000 starts on a busy
-  machine, in containers that refuse `unshare`. New in 0.1.6; shell scripts with a trap were not affected.
+  machine, in containers that refuse `unshare`. An older fault, seen far more often in 0.1.6; shell scripts with a trap
+  were not affected.
 - Tests: `launch.sh` no longer needs an `env` that ends by the signal of its command (Ubuntu 26.04's does not), and a
   suite has 900 seconds instead of 300.
 

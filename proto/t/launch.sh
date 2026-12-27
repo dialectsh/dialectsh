@@ -18,13 +18,13 @@ $CC -O1 -shared -fPIC -o launch.so "$H/launch.c" 2>/dev/null || { echo "skip no 
 LAUNCH_HIT=$T/hit; export LAUNCH_HIT D
 ulimit -c 0
 # c NAME FAULT WANT ARG...: dialectsh ARG... with this fault (NAME@N: the N-th time; none: no fault) prints WANT, both
-# streams, and its status last; the fault was reached. $RUN goes before it
-RUN=
+# streams, and its status last; the fault was reached. $RUN goes before it, $PRE before timeout too
+RUN= PRE=
 c() {
   name=$1 fault=${2%@*} nth=1 want=$3 why=; case $2 in *@*) nth=${2#*@};; esac; shift 3
   rm -f hit
   # shellcheck disable=SC2086
-  got=$(LAUNCH_FAULT=$fault LAUNCH_NTH=$nth LD_PRELOAD=$T/launch.so timeout 60 $RUN "$D" "$@" 2>&1 < /dev/null; echo "$?")
+  got=$(LAUNCH_FAULT=$fault LAUNCH_NTH=$nth LD_PRELOAD=$T/launch.so $PRE timeout 60 $RUN "$D" "$@" 2>&1 < /dev/null; echo "$?")
   got=$(printf '%s\n' "$got" | sed -e "s,$D: \(1: \)*,sh: ," -e 's,^bash: line [0-9]*: ,bash: ,')
   [ "$fault" = none ] || [ -e hit ] || why="the fault was not reached; "
   [ "$got" = "$want" ] || why="$why'$got', not '$want'"
@@ -177,13 +177,13 @@ if [ "$got" = "after 126
 
 # ---- signals at the start and at the end
 # Both this signal and the writer in subst-read need the default even under a runner that ignores PIPE.
-# (not env --default-signal: that of Ubuntu 26.04 stays, and gives the signal's number as its status)
+# (before timeout: that of Ubuntu 26.04, with PIPE ignored, gives 13 for a command that PIPE ended)
 $CC -x c -o dflpipe - <<'E' || bad=1
 #include <signal.h>
 #include <unistd.h>
-int main(int n, char **a) { signal(SIGPIPE, SIG_DFL); return n < 2 || execv(a[1], a + 1); }
+int main(int n, char **a) { signal(SIGPIPE, SIG_DFL); return n < 2 || execvp(a[1], a + 1); }
 E
-RUN=./dflpipe
+PRE=./dflpipe
 c start-pipe pipe 141 $sh 'echo ran'
 # (the trap waits for the substitution, and the command it is in ends the shell)
 c trap-before-exit none 'bash: y: bad
@@ -201,7 +201,7 @@ exit
 LOST='command substitution: its output cannot be read: Input/output error'
 (ulimit -v 4000000 2> /dev/null; c subst-read read "bash: $LOST
 2" $bash 'x=$(echo a); echo "x=$x"'; exit $bad) || bad=1
-RUN=
+PRE=
 # (16 EBUSY, which passes; 24 EMFILE)
 c place-again dup2:16 'in 0
 0' $bash 'x=$(echo in); echo "$x $?"'
