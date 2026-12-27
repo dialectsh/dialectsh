@@ -34,6 +34,7 @@ local function new(P,G,H)
   end
   local function launch(av,env,path)
     local signals <close> = default_signals()
+    local held <close> = P.hold_handlers and P.hold_handlers()
     local cmd = av[1]
     if #R.hooks > 0 then return os.check(cmd,nil,R.need("spawnask")(av,env,path)) end
     if cmd:find("/",1,true) then return os.check(cmd,nil,vp.spawn(cmd,av,env)) end

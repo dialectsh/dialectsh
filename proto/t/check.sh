@@ -84,7 +84,8 @@ mkdir -p "$LOGS" || exit 2
 # INT and QUIT (and the terminal's stop signals) at their default action: a suite started with & inherits them ignored
 . ./t/signals.sh
 ok=0 bad=0 skip=0 total=0 shown=0 out= names=' ' prefix=
-suite_timeout=${CHECK_TIMEOUT:-300}  # per suite; a loaded host can triple the measured 25-50 s
+CHECK_TIMEOUT=${CHECK_TIMEOUT:-900}; export CHECK_TIMEOUT
+suite_timeout=$CHECK_TIMEOUT  # per suite; a small hosted runner needs 300 s for one that takes 50 s here
 # started first, longest first (seconds measured serially), so that the longest one does not start last
 first="dsh bash-loop python untrusted untrusted-flag hookdemand drift values"
 # quote ARG...: each argument in single quotes, for eval

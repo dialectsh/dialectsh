@@ -43,7 +43,7 @@ done
 echo "combinations $count"
 E
 # (what an endless loop would write or hold is limited)
-( cd "$tmp" && ulimit -v "${VLIMIT:-4000000}" && ulimit -f 20000 && timeout 300 "$bash" table.sh ) > "$tmp/out" 2>&1
+( cd "$tmp" && ulimit -v "${VLIMIT:-4000000}" && ulimit -f 20000 && timeout "${CHECK_TIMEOUT:-900}" "$bash" table.sh ) > "$tmp/out" 2>&1
 if [ "$(cat "$tmp/out")" = "combinations 7452" ]; then
   echo "ok bash hostile keys: 7452 combinations"
 else

@@ -177,7 +177,13 @@ if [ "$got" = "after 126
 
 # ---- signals at the start and at the end
 # Both this signal and the writer in subst-read need the default even under a runner that ignores PIPE.
-RUN="env --default-signal=PIPE"
+# (not env --default-signal: that of Ubuntu 26.04 stays, and gives the signal's number as its status)
+$CC -x c -o dflpipe - <<'E' || bad=1
+#include <signal.h>
+#include <unistd.h>
+int main(int n, char **a) { signal(SIGPIPE, SIG_DFL); return n < 2 || execv(a[1], a + 1); }
+E
+RUN=./dflpipe
 c start-pipe pipe 141 $sh 'echo ran'
 # (the trap waits for the substitution, and the command it is in ends the shell)
 c trap-before-exit none 'bash: y: bad

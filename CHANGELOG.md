@@ -9,6 +9,14 @@ Before 1.0 there is no compatibility promise between minor versions: 0.2 will ch
 script language. In this repository 0.2 will land as a new commit on top of 0.1. History is never rewritten and
 never force-pushed, so the `v0.1.0` tag and every commit under it stay as they are, and existing clones can pull.
 
+## Unreleased
+
+- **Python: a program that signals its parent as soon as it starts** (`kill -USR1 $PPID` in a script that `subprocess`
+  started) could be ended by that signal itself, though the parent has a handler for it: one in 1,000 starts on a busy
+  machine, in containers that refuse `unshare`. New in 0.1.6; shell scripts with a trap were not affected.
+- Tests: `launch.sh` no longer needs an `env` that ends by the signal of its command (Ubuntu 26.04's does not), and a
+  suite has 900 seconds instead of 300.
+
 ## 0.1.6 - 2026-12-27
 
 Fixes from our own reviews of 0.1.5. The ones that matter most:

@@ -107,6 +107,19 @@ function M.init(P, G)
     if h == 0 or not queued(PIPE) then __onsignal(PIPE) end
     P.check_signals(P.current_frame())
   end
+  -- While a program starts, the core gives it a signal that waits here and has no trap. One with a handler is not for it
+  function P.hold_handlers()
+    local held = {}
+    for n,h in pairs(handlers) do
+      if h ~= 0 and h ~= 1 and not harmless[n] then
+        held[#held+1] = n
+        vp.trapmask(n,true,false)
+      end
+    end
+    return setmetatable({},{__close=function()
+      for _,n in ipairs(held) do vp.trapmask(n,false,false) end
+    end})
+  end
   function P.restore_signals()
     for n,old in pairs(saved) do
       S.traps[n] = old.trap
